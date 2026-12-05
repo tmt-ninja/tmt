@@ -1553,7 +1553,6 @@ function OpenPage({
   // A wide screen's menu floats over the page (#6833, #7026): the bar leads with the way back and
   // the outline becomes a strip, only for the route's own page, not one hosted in a panel or Design.
   const railCollapsed = !compactBar && !embedded;
-  const mountedShell = useContext(ShellHostSlot)?.main.closest('.tmt-ui-shell');
   const uiTheme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const [manualStateOpen, setManualStateOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -2589,12 +2588,15 @@ function OpenPage({
       signal: AbortSignal,
       theme?: Theme,
       onReady?: () => void,
-      inlinePreview?: boolean,
+      fit?: boolean,
+      onFitWidth?: (width: number) => void,
     ) =>
       mountRenderer(frameHost, source, {
         signal,
         fitContent: true,
-        inlinePreview,
+        // A mockup's frame carries no page markers: it uses its stage's whole width (#7244).
+        inlinePreview: true,
+        ...(fit ? { mockupFit: true, onFitWidth } : {}),
         theme,
         onState: () => onReady?.(),
         onLink: requestPageLink,
@@ -4058,7 +4060,6 @@ function OpenPage({
                     onCopyBlockLink={embedded ? undefined : copyBlockLink}
                     pageViewSource={pageViewSource}
                     mountMockup={mountMockup}
-                    fillMockupPreview={!!mountedShell && mountedBlockPage && !compactBar}
                     imageSource={blockImageSource}
                     onDownloadFile={(id) => attachmentDownload.request(id)}
                     questionPage={{

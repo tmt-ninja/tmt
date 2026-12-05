@@ -4,7 +4,11 @@ Space-defined systems are `tmt:design-system` page trees: configuration and
 components are page content, and published bundles are release attachments.
 `design/systems/compiler.mjs` owns compilation and validation. The app's
 `design-system.ts` resolves a page's draft-following or release-locked pin;
-mockup stages render in a sized scope. `design-system-pages.ts` and
+a mockup block's stages render in scopes as tall as their content (#7244).
+`compiler.mjs` `checkElements` and `page_check/design.rs` are the one design-system
+page check, worded from `finding-texts.json` and held together by
+`design-component-check-v1.json`; `mockups.rs` runs it on a mockup's pinned markup.
+`design-system-pages.ts` and
 `design-system-ui.tsx` own creating and presenting those page trees.
 
 `cli_design.rs` implements read-only `tmt colab design` queries. The built-in GUI

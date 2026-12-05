@@ -123,6 +123,42 @@
       }
     }
   }
+  /* A mockup's Auto stage (#7244): the page at its natural width, centred, never wider than the
+     stage; a root the frame marks as one that would collapse there takes the whole width. */
+  html[data-colab-mockup-fit] > body {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: safe center !important;
+
+    > * {
+      max-width: 100% !important;
+    }
+  }
+  html[data-colab-mockup-fit] [data-colab-fill] {
+    align-self: stretch !important;
+  }
+  /* For a moment while the frame measures the narrowest width the page fits in: each root at its
+     own width, not held to the frame's. */
+  html[data-colab-mockup-fit] > body[data-colab-measure] {
+    width: min-content !important;
+
+    > * {
+      max-width: none !important;
+    }
+
+    /* A design-system stage is a size container, and size containment would hide its content's
+       width from the measure: the stage would be squeezed to the column, not scaled. */
+    [data-tmt-ds-scope] {
+      container-type: normal !important;
+    }
+  }
+
+  /* A design-system stage with no height of its own, which the frame found drawing nothing,
+     hugs its content (#7244). */
+  [data-colab-scope-fallback] {
+    container-type: inline-size !important;
+  }
+
   /* A template rule the frame draws above its block (#6333), only for someone who may edit the
      page. The frame owns the node; the author's CSS cannot restyle it. Its colours follow the
      scheme the page paints, which the frame sets on it as `data-scheme` (generate-renderer-style.mjs

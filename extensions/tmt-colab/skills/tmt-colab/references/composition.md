@@ -31,7 +31,7 @@ block carries what, and how much colour it uses. Commands, props and the Markdow
 | `question` | One decision, next to the context it needs | Several decisions in one block, or a question the page answers itself |
 | `todo` | Work that someone checks off. It drives the section's progress | Status words in a list |
 | `image` | Evidence: screenshots before and after, each with a caption that says what to look at | Decoration |
-| `mockup` | A UI proposal made of design-system tags (`tmt colab skill tmt-design-system`) | A screenshot of something that already ships |
+| `mockup` | A UI proposal made of design-system tags (`tmt colab skill tmt-design-system`). Leave `preset` out for a part of a UI; `390` or `1440` only for a whole screen; `theme: both` for light and dark from one markup; a `data-tmt-ds-scope` stage sets its width with its height, so Auto scales it whole | A screenshot of something that already ships |
 | `code` | Commands, configuration and output a reader copies | One identifier in a sentence (use inline code) |
 
 ## Inline formatting and colour
@@ -143,5 +143,6 @@ Read the page back with `tmt colab block ls PAGE --json` and check:
 - Tables keep to four columns or fewer, since a phone scrolls a wider table sideways.
 - A refused batch saved nothing: read its `findings`, fix the ops and run the whole file again.
 - A saved batch has passed the drawability checks for diagrams and the page check for mockup
-  markup. Mermaid syntax and design-system problems (an unknown tag, an invalid prop) show only when
-  the page is drawn, so open the page and look at every diagram and mockup before handing it over.
+  markup, which for the built-in `tmt-gui` includes its design-system checks. Mermaid syntax and
+  another system's problems show only when the page is drawn, so open the page and look at every
+  diagram and mockup before handing it over.

@@ -47,16 +47,20 @@ the person that publishing is their step in the Design tab.
    It follows the draft unless `props.lock` names a release. Put the component tags in
    `props.markup`; the block renderer supplies the pin. For legacy HTML pages, put the
    `meta` or `lockMeta` line from `show` in the source instead.
-2. Put components directly in page flow. For a device-sized mockup stage, wrap them in an
-   explicitly sized scope such as `<div data-tmt-ds-scope style="width:390px;height:844px">`.
-   Each stage owns its overlays, focus and responsive size; controls outside it stay usable.
-   Start overlays closed.
+2. Put components directly in page flow; a mockup block draws them at their natural size. Use
+   its `preset` `390` or `1440` only for a whole screen. For a device-sized stage inside the
+   markup, wrap them in a scope sized in its own `style`, width and height together, such as
+   `<div data-tmt-ds-scope style="width:390px;height:844px">`. A scope with no height draws
+   nothing, and the check refuses it; one with a height but no width takes the column's width in
+   Auto, so its content wraps and can overflow that height. Each stage owns its overlays, focus and responsive size;
+   controls outside it stay usable. Start overlays closed.
 3. Build with the system's tags only. Start from its `examples`, keep their markup shape, and
    set only the listed props with listed values. Put content in the default slot, or in a named
    slot with `slot="<name>"`.
 4. Follow the release's `principles`, for example one primary action per surface.
 5. Plain HTML can sit around the components for layout and text. Do not restyle a component's
-   inside with your own CSS; choose its props instead.
+   inside with your own CSS; choose its props instead. Your own CSS reads only the `--tmt-ui-*`
+   tokens that `show --json` lists as `tokens`: the check refuses any other.
 6. On a page in another language, give the words a component would otherwise show in English.
    Each takes one comma list with an exact count; any other count keeps the English words:
 
@@ -69,7 +73,7 @@ the person that publishing is their step in the Design tab.
    | `tmt-ui-work-field-chips` | `words` | Priority, High, Next, Blocked, PR, Parent, Subpages |
    | `tmt-ui-work-next-line` | `words` | Next, No ranked items |
    | `tmt-ui-block-menu` | `hint-labels` | choose, insert, close |
-   | `tmt-ui-mockup-block` | `toolbar-labels` | Custom, Light, Dark, Viewer |
+   | `tmt-ui-mockup-block` | `toolbar-labels` | Auto, Light, Dark, Both, Full screen, Close full screen, Mockup settings, This mockup sets its own colours |
 
    A block menu's `items` name rows as `<id>:<label>` (the catalog row, with no English
    description) or `<id>:<label>:<description>`, and `group:<id>:<heading>` renames a group

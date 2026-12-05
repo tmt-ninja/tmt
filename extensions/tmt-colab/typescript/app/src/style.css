@@ -749,14 +749,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   /* Browser page canvas stays white; theme tokens belong to the surrounding chrome. */
   background: #fff;
 }
-/* A mockup block's sandboxed frame takes the page frame's look inside the mockup stage. */
-/* The stage's sheet insets its content as the DS stage example does; the frame still hugs it. */
+/* A mockup block's sandboxed frame fills its stage; in Auto the frame centres the page itself. */
 .tmt-block-mockup-frame {
-  padding: var(--tmt-ui-space-m);
+  align-self: stretch;
   background: var(--tmt-ui-surface-paper);
-}
-.tmt-block-mockup-frame[data-inline-preview] {
-  padding: 0;
 }
 /* While the frame waits for its design system, the stage says so quietly instead of a notice. */
 .tmt-block-mockup-loading {
@@ -773,12 +769,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   width: 100%;
   border: 0;
   background: #fff;
-}
-/* The authored floor belongs to the mounted preview's stage. The frame can still grow as its
-   content measures taller, so a taller stage never feeds back into the frame's minimum. */
-.tmt-block-mockup-frame[data-inline-preview],
-.tmt-block-mockup-frame[data-inline-preview] iframe {
-  min-block-size: inherit;
 }
 /* The cards drawn over a page (#4081): a wrapper that only scopes the page's painted scheme to them,
    not to the review and reading bands, which sit on the app's paper. */

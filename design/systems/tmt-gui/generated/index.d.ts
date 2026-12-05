@@ -282,7 +282,8 @@ export interface ChartBlockProps {
 export interface MockupBlockProps {
   system?: string;
   lock?: string;
-  preset?: "390" | "1440" | "custom";
+  preset?: "auto" | "390" | "1440" | "custom";
+  theme?: "light" | "dark" | "both";
   width?: string;
   height?: string;
   "toolbar-labels"?: string;

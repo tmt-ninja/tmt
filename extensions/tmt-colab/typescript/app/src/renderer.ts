@@ -43,6 +43,8 @@ export const MAX_RENDER_SOURCE_BYTES = 2 * 1024 * 1024;
 export const MAX_SELECTION_BYTES = 16 * 1024;
 /** Cosmetic layout claims never allocate an unbounded frame or resize it faster than 10 Hz. */
 export const MAX_RENDER_HEIGHT = 1_000_000;
+/** The widest fit width a mockup's frame may claim: past the widest stage. */
+const MAX_FIT_WIDTH = 4096;
 const HEIGHT_UPDATE_MS = 100;
 /** How long a reveal waits for the frame's answer before reporting that nothing was found. */
 const REVEAL_MS = 3000;
@@ -304,6 +306,11 @@ export async function mountRenderer(
     fitContent?: boolean;
     /** A desktop block preview uses the full iframe width, without a page annotation lane. */
     inlinePreview?: boolean;
+    /** A mockup's Auto stage (#7244): the frame lays the page out at its natural width, centred,
+     * and a root that would collapse at that width takes the whole width. */
+    mockupFit?: boolean;
+    /** With `mockupFit`: the narrowest width the page fits in, each time it changes. */
+    onFitWidth?(width: number): void;
     /** The theme the frame paints instead of the app's (a mockup stage's Light or Dark); the
      * handle's `setTheme` changes it, and absent follows the app. */
     theme?: Theme;
@@ -601,8 +608,17 @@ export async function mountRenderer(
     settleTimer = undefined;
     growthReports = 0;
   };
+  // A mockup's Auto fit width rides on its height reports and keeps their pace (#7244).
+  let pendingFitWidth: number | undefined;
+  const applyFitWidth = () => {
+    if (pendingFitWidth === undefined || stopped) return;
+    const width = pendingFitWidth;
+    pendingFitWidth = undefined;
+    options.onFitWidth?.(width);
+  };
   const applyHeight = () => {
     heightTimer = undefined;
+    applyFitWidth();
     if (stopped || innerScroll || pendingHeight === undefined) return;
     const now = performance.now(),
       claimed = pendingHeight,
@@ -776,14 +792,30 @@ export async function mountRenderer(
       else pendingLink = { request: value, active };
       return;
     }
-    if (ready && value.renderId === snapshot.renderId && Object.keys(value).length === 3) {
+    // A mockup's Auto page adds the width it fits in to its height reports (#7244).
+    const fields =
+      options.mockupFit && value.type === 'colab.render.height' && Object.hasOwn(value, 'width')
+        ? 4
+        : 3;
+    if (ready && value.renderId === snapshot.renderId && Object.keys(value).length === fields) {
       if (
         value.type === 'colab.render.height' &&
         typeof value.height === 'number' &&
         Number.isFinite(value.height) &&
         value.height > 0
       ) {
-        if (innerScroll) return;
+        // A mockup's Auto page also says the narrowest width it fits in (#7244).
+        if (
+          options.mockupFit &&
+          typeof value.width === 'number' &&
+          Number.isFinite(value.width) &&
+          value.width >= 0
+        )
+          pendingFitWidth = Math.min(MAX_FIT_WIDTH, Math.ceil(value.width));
+        if (innerScroll) {
+          applyFitWidth();
+          return;
+        }
         pendingHeight = Math.min(MAX_RENDER_HEIGHT, Math.ceil(value.height));
         const remaining = HEIGHT_UPDATE_MS - (performance.now() - updatedAt);
         // Admit the first report after a source update promptly, then resume the normal throttle.
@@ -1875,6 +1907,7 @@ export async function mountRenderer(
         ...(taskCheckboxes ? { taskCheckboxes: true } : {}),
         ...(options.layout ? { layout: options.layout } : {}),
         ...(options.inlinePreview ? { inlinePreview: true } : {}),
+        ...(options.mockupFit ? { mockupFit: true } : {}),
         ...(boundRuntime ? { runtime: boundRuntime } : {}),
         ...(bundle && ds ? { ds: { script: ds.script, style: ds.style } } : {}),
       },

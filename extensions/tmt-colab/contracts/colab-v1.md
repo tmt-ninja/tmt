@@ -2844,7 +2844,7 @@ After the bootstrap document loads, the parent sends exactly one source-init
 message containing `type:"colab.render.bind"`, `renderId`, `sourceDigest`,
 `source` and `theme` (`"light"` or `"dark"`), and optionally `layout` (`"column"`,
 `"full"`, `"canvas"` or `"freeform"`; absent is `freeform`), `runtime`, `ds`,
-`taskCheckboxes: true`, and `inlinePreview: true`, plus one MessagePort. The renderer accepts only these exact fields,
+`taskCheckboxes: true`, `inlinePreview: true` and `mockupFit: true`, plus one MessagePort. The renderer accepts only these exact fields,
 valid UUIDv4/digest metadata and source at most 2 MiB UTF-8, from
 `event.source === window.parent`; origin is not an admission predicate for this
 opaque channel. Direct top-level opening cannot initialize source. Invalid or
@@ -3016,9 +3016,14 @@ with `!important` still wins: the frame is a cosmetic projection like the theme 
 code may tamper with it. Every page, whatever its layout, also reserves the marker lane in
 that stylesheet: `<html>` gets a 28 px `padding-inline-end` (`--colab-lane`) from the first
 paint, so a comment's marker never stands on text and the first thread moves none; the
-column above is the width left of the lane. The mounted desktop mockup preview binds with
-`inlinePreview: true` and uses the full iframe width for its presentation. The authored
-viewport is kept for scaling and for the full-size view. `canvas`, `freeform` and an absent layout set
+column above is the width left of the lane. A mockup's frame binds with `inlinePreview: true`
+and uses the whole width of its stage, with no lane; an Auto stage's also binds with
+`mockupFit: true`, and the frame lays its page out at its natural width, centred, giving a root
+that would collapse there the whole width (#7244). Its `colab.render.height` messages also carry
+`width`: the narrowest width the page fits in, its body's min-content width with its margins. The
+parent admits it only from a frame it bound with `mockupFit`, at most 4096. Any frame draws a `data-tmt-ds-scope` element that
+measures no height while it holds something with `container-type: inline-size`, so it hugs its
+content. `canvas`, `freeform` and an absent layout set
 nothing else: no `data-colab-layout` and no column. The frame's own spacers are not blocks, and the parent draws its bands
 and question lines on the same column. The layout is the page's verified `meta.layout`; the
 browser binds the frame from the live view, so a change that arrives without a new source
@@ -3308,7 +3313,7 @@ back with it on `restore`.
 | `callout`     | rich  | `tone` `working\|waiting\|review\|blocked`, `label`, `heading`                                                                                                 |
 | `code`        | plain | `language`, `filename`                                                                                                                                         |
 | `image`       | none  | `images` (at most 100 of `{src, alt?, caption?, tag?, filename?, status?}`), `files`, `layout` `carousel\|grid\|single`, `size` `s\|m\|l`, `variant`           |
-| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `390\|1440\|custom`, `width`, `height`, `toolbarLabels`                                                |
+| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (legacy), `toolbarLabels`    |
 | `work-bundle` | none  | `page` (required page ID), `number`, `work`, `editable`, `tickets` (at most 20, `https://github.com/` links only)                                              |
 | `page-view`   | none  | `label`, `rows` (at most 200, 24 KiB), `filters`, `columns`, `sort` `updated\|title`, `limit` 1-200, `groupBy`, `state`, `density`, `selected`, `selectable`   |
 | `chart`       | none  | `kind` (required) `bar\|stacked-bar\|meter`, `title` (required, 128 bytes), `categories` (required), `series` (required), `max`, `decimals` 0-3                |
@@ -3325,6 +3330,23 @@ values' units) is the top of the axis, or a meter's whole, 100 when absent; a me
 percent of it with the same places, after the series name ("Left 55%"). A `bar` writes each value above
 its bar where it fits. The export writes a chart as its data, a `<figure data-chart>` whose table has a
 row per series, each value with exactly `decimals` places (`60.0`), and `—` for no value.
+
+A `mockup` (#7244) draws in a card with an always-visible toolbar. It opens at `preset`, `auto` when
+absent: Auto draws the markup at its natural width, centred in the column, and a flex, grid or table
+root, or one that measures nothing wide, takes the whole width instead of collapsing. Markup whose
+narrowest width (its min-content width) is wider than the column is laid out at that width and scaled
+down to fit, its aspect kept: Auto never clips. `390`, `1440` and
+`custom` (with `width`) draw a stage of that width, scaled down to the column. Every stage is as tall as
+its content: a stored `height` is legacy, accepted and never read. `theme` paints the stage `light` or
+`dark`, or draws one of each (`both`), side by side when each keeps 11/14 of its size (an Auto stage
+320 px) and Light above Dark otherwise; absent follows the viewer. Built-in `tmt-gui` markup that
+reads no `--tmt-ui-*` token and uses no `tmt-ui-` tag or class paints its own colours: it draws once,
+and Light, Dark and Both are off, each described by the reason. A space system's markup always offers
+them, since its names are known only to its bundle. `toolbarLabels` is the toolbar's words in the
+page's language, one comma list in the order Auto, Light, Dark, Both, Full screen, Close full screen,
+Mockup settings (the toolbar's name), This mockup sets its own colours: all eight or none, so any
+other count keeps English. The toolbar changes only the viewer's view and
+never writes the page.
 
 A `diagram` (#6746) holds its Mermaid source as plain text. The block stores any text, so typing through
 a half-written source is never refused; the page draws a source only when its first line that is neither
@@ -3508,8 +3530,13 @@ Two blocks have a side effect that the batch carries in the same publication:
   block leaves the entry, and deleting it does too, as removing a `<tmt-question>` from HTML does.
   Answers, state and routing are the existing [question metadata](#question-metadata-5052).
 - A `mockup` block's `markup` passes the page check (`tmt colab page check`) when the batch adds or
-  changes it: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The parent admits it before the
-  decoder is asked to prepare the batch, as it does an HTML page's source.
+  changes it, or its `system` or `lock`: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The
+  markup is checked as the frame draws it, with the block's pin written in (#7244), so for the built-in
+  `tmt-gui` the design-system findings refuse it too, among them a `data-tmt-ds-scope` stage whose own
+  `style` sets no height (`ds-scope-unsized`) and a `var(--tmt-ui-…)` the release never names
+  (`unknown-ds-token`). Another system's release is not at hand, so its markup is checked when drawn.
+  The parent admits it before the decoder is asked to prepare the batch, as it does an HTML page's
+  source.
 
 #### Attachments on a page of blocks
 

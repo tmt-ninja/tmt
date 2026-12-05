@@ -38,10 +38,10 @@
     },
     {
       "name": "blocks",
-      "path": "assets/colab-runtime-blocks-0c52988e33e5c654.js",
-      "sha256": "0c52988e33e5c654cc017508c421c18557885dce748432d388c368882fb155ab",
-      "length": 67363,
-      "gzip": 19657
+      "path": "assets/colab-runtime-blocks-b29a2761a5a7d94d.js",
+      "sha256": "b29a2761a5a7d94d295bdc43b6c99109e4f52f7630533a329b5fa3d1132c2f43",
+      "length": 70079,
+      "gzip": 20787
     },
     {
       "name": "rich-input",
@@ -52,10 +52,10 @@
     },
     {
       "name": "docs",
-      "path": "assets/colab-runtime-docs-5c0b39641c9ed4a2.js",
-      "sha256": "5c0b39641c9ed4a2b66a89551205c220fac223fa0a184626c84d73b3640554e0",
-      "length": 272724,
-      "gzip": 75172
+      "path": "assets/colab-runtime-docs-3a34fa76dff2b0c2.js",
+      "sha256": "3a34fa76dff2b0c20eb3e6193c502b0df6df47626e0a871eaa0e3eed4596874f",
+      "length": 272983,
+      "gzip": 75218
     },
     {
       "name": "terminal-frame",
@@ -78,7 +78,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "00140d34c37637c386bb7fd6a2f80dcca24fa2883a7c41a1ef9bcb3e58064bad",
-    "length": 91151
+    "sha256": "eb461fbe44174c549777a28b6a82601a4e411cb9fcce57ee3cc158f47ad86361",
+    "length": 93380
   }
 }

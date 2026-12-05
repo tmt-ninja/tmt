@@ -5,6 +5,8 @@ import pageVectors from '../../../contracts/vectors/blocks-page-v1.json';
 import { canonical } from '../src/closed.js';
 import { autolinks, richFromRuns, validateBlocks, type Mark } from '../src/blocks.js';
 import { inlineMarkdown } from '../src/block-markdown.js';
+import { mockupThemed } from '../src/block-parts.js';
+import type { BlockRecord } from '../src/block-model.js';
 import { validateProjection, type DecoderCommand } from '../src/fold-protocol.js';
 
 const page = (blocks: unknown) => ({
@@ -370,4 +372,24 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('a mockup follows the theme when its built-in markup reads a token or uses a tag or class (#7244)', () => {
+  const mockup = (props: Record<string, unknown>) => ({ props }) as unknown as BlockRecord;
+  for (const markup of [
+    '<p style="color: var( --tmt-ui-color-text)">Token</p>',
+    '<tmt-ui-card heading="Tag"></tmt-ui-card>',
+    '<div class="wide tmt-ui-foundation">Class</div>',
+  ])
+    expect(mockupThemed(mockup({ markup }))).toBe(true);
+  // Its own colours, and a word that only contains the prefix, look the same in any theme.
+  for (const markup of [
+    '<main style="background:#fff;color:#222">Own colours</main>',
+    '<div class="my-tmt-ui-like">Not the prefix</div>',
+  ])
+    expect(mockupThemed(mockup({ markup }))).toBe(false);
+  // A space system's names are known only to its bundle: its markup always offers the themes.
+  expect(
+    mockupThemed(mockup({ system: 'acme', markup: '<main style="color:#222">x</main>' })),
+  ).toBe(true);
 });

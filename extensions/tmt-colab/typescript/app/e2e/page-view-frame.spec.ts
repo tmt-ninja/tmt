@@ -942,14 +942,15 @@ test('the frame hands over a data: image download link, and the parent admits on
 });
 
 // A window-high size inside a page frame reads the frame's own viewport, which is the page, so it
-// grew a window-scrolled frame. A stage bounds a sheet menu by the stage; at page level the
-// visible band bounds the sheet menu and the shell (#5981).
+// grew a window-scrolled frame. A sized stage bounds a sheet menu by the stage; at page level the
+// visible band bounds the sheet menu and the shell (#5981). (A mockup block's stage hugs its
+// content instead, #7244.)
 const sheetMenu =
   '<tmt-ui-block-menu label="Insert block" items="Paragraph, Heading, Table, To-do, Question, Code, Quote, Divider, Image, Mockup, Callout, Toggle, List, Numbers, Board, Calendar, Embed, File, Link, Columns" placement="sheet"></tmt-ui-block-menu>';
 const windowHigh = [
   {
     where: 'a sheet block menu in a stage',
-    html: `<tmt-ui-mockup-block preset="390" height="420">${sheetMenu}</tmt-ui-mockup-block>`,
+    html: `<div data-tmt-ds-scope style="width:390px;height:420px">${sheetMenu}</div>`,
     part: '.tmt-block-menu[data-placement="sheet"]',
     // The menu is longer than this bound, so its height is the bound.
     fits: (height: number) => height <= 0.6 * 420 + 1,
@@ -1010,13 +1011,13 @@ for (const { where, html, part, fits } of windowHigh) {
   });
 }
 
-// #5981: a mockup stage hugs its content (`height` is a minimum), sits centred when narrower than
-// the block, and shows a phone sheet whole; its toolbar is two segmented groups that wrap whole.
+// #5981, #7244: a mockup stage hugs its content (a stored `height` is legacy and never read), sits
+// centred when narrower than the block, and shows a phone sheet whole; its toolbar's segmented
+// groups each keep one row.
 const stages = `
   <tmt-ui-mockup-block id="hug" preset="390"><div id="hug-content" style="height:150px">Short</div></tmt-ui-mockup-block>
   <tmt-ui-mockup-block id="min" preset="390" height="300"><div style="height:150px">Short</div></tmt-ui-mockup-block>
-  <tmt-ui-mockup-block id="sheet" preset="390"><tmt-ui-block-menu label="Insert block" items="Paragraph, Heading, Table" placement="sheet"></tmt-ui-block-menu></tmt-ui-mockup-block>
-  <tmt-ui-mockup-block id="sheet-min" preset="390" height="200"><tmt-ui-block-menu label="Bounded sheet" items="Paragraph, Heading, Table" placement="sheet"></tmt-ui-block-menu></tmt-ui-mockup-block>`;
+  <tmt-ui-mockup-block id="sheet" preset="390"><tmt-ui-block-menu label="Insert block" items="Paragraph, Heading, Table" placement="sheet"></tmt-ui-block-menu></tmt-ui-mockup-block>`;
 for (const width of [390, 1440])
   test(`mockup stages hug their content, centre and keep a segmented toolbar at ${width}`, async ({
     page,
@@ -1052,13 +1053,13 @@ for (const width of [390, 1440])
     // The stage's own height, before any fit-to-block scale.
     const height = (id: string) => stage(id).evaluate((node: HTMLElement) => node.offsetHeight);
     await expect(stage('hug').getByText('Short')).toBeVisible();
-    // The stage is its content's height, and follows it; a minimum holds a shorter content.
+    // The stage is its content's height, and follows it; a legacy height is not a floor.
     await expect.poll(() => height('hug')).toBe(150);
-    await expect.poll(() => height('min')).toBe(300);
+    await expect.poll(() => height('min')).toBe(150);
     await content.locator('#hug-content').evaluate((node) => (node.style.height = '220px'));
     await expect.poll(() => height('hug')).toBe(220);
-    // With no minimum the stage hugs a phone sheet too: every row shows, nothing scrolls, and
-    // no empty tail is left below the sheet.
+    // The stage hugs a phone sheet too: every row shows, nothing scrolls, and no empty tail is
+    // left below the sheet.
     const sheet = content.locator('#sheet .tmt-block-menu[data-placement="sheet"]');
     const fit = await sheet.evaluate((node: HTMLElement) => ({
       client: node.clientHeight,
@@ -1070,14 +1071,6 @@ for (const width of [390, 1440])
     const tail =
       (drawn?.y ?? 0) + (drawn?.height ?? 0) - ((drawer?.y ?? 0) + (drawer?.height ?? 0));
     expect(Math.abs(tail)).toBeLessThanOrEqual(1);
-    // With a minimum the stage is a device: it holds the minimum, and its sheet keeps the
-    // phone's 60% bound and scrolls within it.
-    expect(await height('sheet-min')).toBe(200);
-    const bounded = await content
-      .locator('#sheet-min .tmt-block-menu[data-placement="sheet"]')
-      .evaluate((node: HTMLElement) => ({ height: node.offsetHeight, scroll: node.scrollHeight }));
-    expect(bounded.height).toBeLessThanOrEqual(120.5);
-    expect(bounded.scroll).toBeGreaterThan(bounded.height);
     await expect(sheet.getByRole('option')).toHaveCount(3);
     const bounds = await stage('sheet').boundingBox();
     for (const option of await sheet.getByRole('option').all()) {
@@ -1130,7 +1123,7 @@ for (const width of [390, 1440])
     // Each group keeps its segments on one row inside the block; the chosen one takes the
     // neutral selection surface (as a flat tab), never the accent fill of a primary action.
     const block = await content.locator('#hug').boundingBox();
-    for (const name of ['Stage width', 'Theme']) {
+    for (const name of ['Size', 'Theme']) {
       const group = content.locator('#hug').getByRole('group', { name });
       const tops = await group
         .getByRole('button')
@@ -1144,9 +1137,9 @@ for (const width of [390, 1440])
       );
     }
     const toolbar = content.locator('#hug').getByRole('toolbar', { name: 'Mockup settings' });
-    // The pin shows its release on one line; the full pin, hash included, is its title and name.
+    // The pin shows its system on one line; the full pin, hash included, is its title and name.
     const pin = toolbar.locator('.tmt-block-mockup-pin');
-    await expect(pin).toHaveText('tmt-gui@0.1.0');
+    await expect(pin).toHaveText('tmt-gui');
     const full = await pin.getAttribute('title');
     expect(full).toMatch(/^tmt-gui@0\.1\.0#sha256-[0-9a-f]{64}$/);
     await expect(pin).toHaveAttribute('aria-label', full!);
@@ -1156,10 +1149,9 @@ for (const width of [390, 1440])
     const other = toolbar.getByRole('button', { name: '1440' });
     await expect(chosen).toHaveAttribute('aria-pressed', 'true');
     await expect(other).toHaveAttribute('aria-pressed', 'false');
-    await expect(toolbar.getByRole('button', { name: 'Viewer' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    // No theme is pressed: the stage follows the viewer's.
+    for (const name of ['Light', 'Dark', 'Both'])
+      await expect(toolbar.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
     const fill = (button: typeof chosen) =>
       button.evaluate((node) => getComputedStyle(node).backgroundColor);
     expect(await fill(chosen)).not.toBe(await fill(other));
@@ -1216,7 +1208,7 @@ test('the block-menu tag draws catalog rows with icon, description, shortcut and
     document.body.prepend(host);
     await mountRenderer(
       host,
-      `<meta name="tmt-ds" content="tmt-gui@0.1.0#${release.hash}"><tmt-ui-block-menu label="Insert block" placement="sheet" items="Paragraph, Table, Code, Callout, Unlisted row" active="Table"></tmt-ui-block-menu><tmt-ui-block-menu label="Block actions" kind="actions" items="Duplicate, Delete"></tmt-ui-block-menu><tmt-ui-block-menu label="插入區塊" items="group:basic:基本, quote:引文, group:structure:結構, table:表格, code:程式碼:檔案或指令" hints hint-labels="選, 插入, 關閉"></tmt-ui-block-menu><tmt-ui-block-menu label="Plain hints" items="Table" hints></tmt-ui-block-menu><tmt-ui-mockup-block id="zh-stage" toolbar-labels="自訂, 亮, 暗, 檢視"><p>內容</p></tmt-ui-mockup-block><tmt-ui-mockup-block id="short-stage" toolbar-labels="自訂, 亮, 暗"><p>內容</p></tmt-ui-mockup-block>`,
+      `<meta name="tmt-ds" content="tmt-gui@0.1.0#${release.hash}"><tmt-ui-block-menu label="Insert block" placement="sheet" items="Paragraph, Table, Code, Callout, Unlisted row" active="Table"></tmt-ui-block-menu><tmt-ui-block-menu label="Block actions" kind="actions" items="Duplicate, Delete"></tmt-ui-block-menu><tmt-ui-block-menu label="插入區塊" items="group:basic:基本, quote:引文, group:structure:結構, table:表格, code:程式碼:檔案或指令" hints hint-labels="選, 插入, 關閉"></tmt-ui-block-menu><tmt-ui-block-menu label="Plain hints" items="Table" hints></tmt-ui-block-menu><tmt-ui-mockup-block id="zh-stage" toolbar-labels="自動, 亮, 暗, 兩者, 全螢幕, 關閉全螢幕, 示意圖設定, 這個示意圖自帶顏色"><p>內容</p></tmt-ui-mockup-block><tmt-ui-mockup-block id="short-stage" toolbar-labels="自動, 亮, 暗"><p>內容</p></tmt-ui-mockup-block>`,
       {
         signal: new AbortController().signal,
         onState: () => {},
@@ -1279,18 +1271,27 @@ test('the block-menu tag draws catalog rows with icon, description, shortcut and
     frame.getByRole('listbox', { name }).locator('[data-slot="block-menu-footer"]');
   await expect(footer('插入區塊')).toHaveText('↑↓ 選Enter 插入Esc 關閉');
   await expect(footer('Plain hints')).toHaveText('↑↓ chooseEnter insertEsc close');
-  // The mockup toolbar takes the page's words for its four segments; any other count keeps
-  // the English ones.
-  const segments = (id: string) =>
-    frame.locator(`#${id}`).getByRole('toolbar', { name: 'Mockup settings' }).getByRole('button');
-  await expect(segments('zh-stage')).toHaveText(['390', '1440', '自訂', '亮', '暗', '檢視']);
-  await expect(segments('short-stage')).toHaveText([
+  // The mockup toolbar takes the page's eight words, its own name included; any other count
+  // keeps the English ones (#7244).
+  const segments = (id: string, name: string) =>
+    frame.locator(`#${id}`).getByRole('toolbar', { name }).getByRole('button');
+  await expect(segments('zh-stage', '示意圖設定')).toHaveText([
+    '自動',
     '390',
     '1440',
-    'Custom',
+    '亮',
+    '暗',
+    '兩者',
+    '全螢幕 ↗',
+  ]);
+  await expect(segments('short-stage', 'Mockup settings')).toHaveText([
+    'Auto',
+    '390',
+    '1440',
     'Light',
     'Dark',
-    'Viewer',
+    'Both',
+    'Full screen ↗',
   ]);
 });
 

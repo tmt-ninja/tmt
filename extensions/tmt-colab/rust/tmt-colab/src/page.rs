@@ -160,7 +160,7 @@ impl std::fmt::Display for Fault {
                 "The text to replace occurs more than once in the block. Quote more of it. Nothing was written."
             }
             Self::BlockMarkup => {
-                "A mockup's markup does not pass the page check. Save it to a file and run `tmt colab page check FILE` to see what to fix. Nothing was written."
+                "A mockup's markup does not pass the page check, which includes the design-system checks for its pin. Save it to a file that starts with the block's pin (<meta name=\"tmt-ds\" content=\"tmt-gui\">) and run `tmt colab page check FILE` to see what to fix. Nothing was written."
             }
             Self::BlockAttachment => {
                 "An image or file names an attachment (`colab-attachment:` plus the full ID or 8 hex digits of one) that this page does not hold, or the change removes an attachment a block still shows. Attach the file first (`tmt colab block attach`), or delete the block before detaching. Nothing was written."

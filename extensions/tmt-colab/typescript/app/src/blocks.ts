@@ -547,8 +547,10 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
   mockup: {
     system: line(64),
     lock: line(64),
-    preset: choice('390', '1440', 'custom'),
+    preset: choice('auto', '390', '1440', 'custom'),
     width: int(1, 4000),
+    theme: choice('light', 'dark', 'both'),
+    // Legacy (#7244): accepted so stored blocks stay valid; the page fits the content instead.
     height: int(0, 100_000),
     toolbarLabels: line(512),
     markup: custom(markup),

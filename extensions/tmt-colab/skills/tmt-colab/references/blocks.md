@@ -205,8 +205,17 @@ card.
 A `question` block registers itself in the page's questions with the batch that adds it, as a
 `<tmt-question>` does (the entry stays if you delete or edit the block); the page's creator receives
 the answers, unless the page's owner picks another agent on the question editor's recipient line in
-the browser. Block `props.agent` is ignored for routing. Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt colab page check`: a finding refuses the batch
-as `COLAB_BLOCK_MARKUP`, so save the markup to a file and check it first.
+the browser. Block `props.agent` is ignored for routing. Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt colab page check` under the block's design-system pin: a finding refuses the batch
+as `COLAB_BLOCK_MARKUP`. Check it first in a file that starts with the pin, `<meta name="tmt-ds" content="tmt-gui">`.
+Besides unknown components and props, the check refuses a `data-tmt-ds-scope` stage whose `style`
+sets no height and a `var(--tmt-ui-…)` token the system does not have.
+
+A mockup draws in its own card with a toolbar. Leave `preset` out (Auto) for a part of a UI: it
+draws at its natural size, centred, as tall as it is, and scaled down when wider than the column.
+Give a `data-tmt-ds-scope` stage its width with its height, so Auto scales the whole stage. Use `390` or `1440` only for a whole screen;
+it scales to the column and opens at full size. Set `theme` to `light`, `dark` or `both` (one of
+each, from one markup) rather than writing two blocks. Only markup that reads `--tmt-ui-*` tokens
+or uses design-system tags follows a theme. `height` is legacy and never read.
 
 ## Limits and deleting
 

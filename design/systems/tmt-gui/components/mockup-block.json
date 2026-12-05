@@ -6,7 +6,8 @@
   "props": {
     "system": {"type": "string", "default": "tmt-gui"},
     "lock": {"type": "string", "default": "follow"},
-    "preset": {"enum": ["390", "1440", "custom"], "default": "390"},
+    "preset": {"enum": ["auto", "390", "1440", "custom"], "default": "auto"},
+    "theme": {"enum": ["light", "dark", "both"]},
     "width": {"type": "string"},
     "height": {"type": "string", "default": "0"},
     "toolbar-labels": {"type": "string"}
@@ -14,8 +15,8 @@
   "slots": ["default"],
   "css": "callout.css",
   "examples": [{
-    "title": "A scoped stage",
-    "markup": "<tmt-ui-mockup-block system=\"tmt-gui\" preset=\"390\"><tmt-ui-button>Save</tmt-ui-button></tmt-ui-mockup-block>",
+    "title": "A stage at its content's size",
+    "markup": "<tmt-ui-mockup-block system=\"tmt-gui\"><tmt-ui-button>Save</tmt-ui-button></tmt-ui-mockup-block>",
     "widths": [1440, 390]
   }],
   "uiParts": ["MockupBlock"]

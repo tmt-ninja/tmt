@@ -9,7 +9,7 @@
 
 mod anchors;
 mod design;
-pub use design::{design_message, space_findings};
+pub use design::{design_message, release_tokens, space_findings};
 mod group;
 mod hints;
 mod image;

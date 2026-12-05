@@ -592,7 +592,7 @@ test('the collapsed desktop board uses one centered column for all block types a
     await expect(stage.getByRole('img', { name: '發佈預覽' })).toBeVisible();
     const previewFrame = stage.locator('.tmt-block-mockup-viewport iframe');
     const previewSurface = previewFrame.contentFrame().locator('#release-preview');
-    const fullSize = stage.getByRole('button', { name: 'Open at full size', exact: true });
+    const fullSize = stage.getByRole('button', { name: 'Full screen', exact: true });
     for (const id of Object.values(ids))
       await expect(
         stage.locator(`[data-block-id="${id}"] > .structured-comment-action button`),
@@ -694,10 +694,12 @@ test('the collapsed desktop board uses one centered column for all block types a
       expect.soft(crumbPrefixCount, `${width}px no crumb prefix`).toBe(0);
       near(image.left, content.left, 'image left');
       near(image.right, content.right, 'image right');
-      near(frame.x, content.left, 'mockup frame left');
-      near(frame.x + frame.width, content.right, 'mockup frame right');
-      near(surface.x, content.left, 'mockup paint left');
-      near(surface.x + surface.width, content.right, 'mockup paint right');
+      // The mockup's card is the column's (its block edges above); the stage sits in its well, the
+      // 1px rule and the 16px inset in from each side, and the page paints the whole stage (#7244).
+      near(frame.x, content.left + 17, 'mockup frame left');
+      near(frame.x + frame.width, content.right - 17, 'mockup frame right');
+      near(surface.x, frame.x, 'mockup paint left');
+      near(surface.x + surface.width, frame.x + frame.width, 'mockup paint right');
       await expect.soft(fullSize).toBeVisible();
       if (process.env.COLAB_CAPTURE_DIR) {
         console.log('BOARD_COLUMN', width, JSON.stringify(rects));
@@ -769,6 +771,7 @@ for (const media of ['image', 'mockup'] as const) {
           markup:
             '<style>body{margin:0;background:#eef0ed;color:#253429;font:16px system-ui}main{padding:24px}article{background:white;border-radius:12px;padding:16px;margin-top:12px}</style>' +
             '<main><h2>Phone mockup</h2><article>Review release notes</article><article>Publish the checklist</article></main>',
+          // A legacy height: the stage takes its content's height instead (#7244).
           preset: '390',
           height: 390,
         };
@@ -800,17 +803,25 @@ for (const media of ['image', 'mockup'] as const) {
               mockupStage.boundingBox(),
               viewport.boundingBox(),
             ]);
+            const content = await frame
+              .contentFrame()
+              .locator('main')
+              .evaluate((node) => node.getBoundingClientRect().height);
             return {
               width: rendered?.width,
-              height: rendered?.height,
+              fitsContent: rendered?.height === Math.ceil(content),
               sameBox: JSON.stringify(rendered) === JSON.stringify(box),
               noGutter: JSON.stringify(clipped) === JSON.stringify(box),
             };
           })
-          .toEqual({ width: 390, height: 390, sameBox: true, noGutter: true });
-        const titleRow = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!;
-        expect((await frame.boundingBox())!.x).toBe(titleRow.x);
-        await stage.getByRole('button', { name: 'Open at full size', exact: true }).click();
+          .toEqual({ width: 390, fitsContent: true, sameBox: true, noGutter: true });
+        // The phone stage sits in the middle of its well (#7244).
+        const well = (await stage.locator('.tmt-block-mockup-well').boundingBox())!;
+        const drawn = (await frame.boundingBox())!;
+        expect(
+          Math.abs(drawn.x - well.x - (well.x + well.width - drawn.x - drawn.width)),
+        ).toBeLessThanOrEqual(1);
+        await stage.getByRole('button', { name: 'Full screen', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
         await expect(dialog).toBeVisible();
         await expect(dialog.locator('.tmt-block-mockup-stage')).toHaveCSS('width', '390px');
@@ -1241,17 +1252,17 @@ test('keyboard activation stays on selected mockup controls', async () => {
       '--type',
       'mockup',
       '--props',
-      JSON.stringify({ markup: '<p>Release sketch</p>', preset: '390' }),
+      // Markup that reads a theme token, so its Light, Dark and Both are on (#7244).
+      JSON.stringify({
+        markup: '<p style="color:var(--tmt-ui-color-text)">Release sketch</p>',
+        preset: '390',
+      }),
     ]);
     const page = await browser.context.newPage();
     await page.goto(new URL(created.path, door.origin).href);
     const block = page.locator(`[data-block-id="${id}"]`);
     await selectBlockByFocus(block);
-    // The width and theme sit behind one Mockup settings control (#6749): a key opens it, as a
-    // click does, and the block stays selected.
-    const settings = block.getByRole('button', { name: 'Mockup settings', exact: true });
-    await settings.press('Enter');
-    await expect(settings).toHaveAttribute('aria-expanded', 'true');
+    // The toolbar always shows (#7244): its controls answer keys, and the block stays selected.
     const dark = block.getByRole('button', { name: 'Dark', exact: true });
     await dark.press('Space');
     await expect(dark).toHaveAttribute('aria-pressed', 'true');
@@ -1259,71 +1270,6 @@ test('keyboard activation stays on selected mockup controls', async () => {
     await wide.press('Enter');
     await expect(wide).toHaveAttribute('aria-pressed', 'true');
     await expect(block).toHaveAttribute('data-selected', '');
-  });
-});
-
-test('an empty mockup width field cannot delete its selected block', async () => {
-  await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
-    const browser = await pairBrowser(world, 'mockup-width-owner');
-    const cli = (args: string[]) =>
-      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Custom preview width', '--no-open']);
-    const markup = '<p>Release sketch</p>';
-    const {
-      blockIds: [id],
-    } = cli([
-      'block',
-      'insert',
-      created.pageId,
-      '--type',
-      'mockup',
-      '--props',
-      JSON.stringify({ markup, preset: 'custom', width: 500 }),
-    ]);
-    const page = await browser.context.newPage();
-    await page.goto(new URL(created.path, door.origin).href);
-    const block = page.locator(`[data-block-id="${id}"]`);
-    await selectBlockByFocus(block);
-    // The width sits behind Mockup settings (#6749), opened by key as in the case above.
-    const settings = block.getByRole('button', { name: 'Mockup settings', exact: true });
-    await settings.press('Enter');
-    await expect(settings).toHaveAttribute('aria-expanded', 'true');
-    const width = block.getByRole('spinbutton', { name: 'Stage width' });
-    await width.focus();
-    // Clear the number input in the trusted key's capture phase. A controlled render between
-    // separate Playwright calls could otherwise restore the width before the app sees the key.
-    for (const key of ['Backspace', 'Delete']) {
-      const observed = await width.evaluateHandle((node: HTMLInputElement, expectedKey) => {
-        const evidence: { valueAtKeydown?: string } = {};
-        window.addEventListener(
-          'keydown',
-          (event) => {
-            if (!event.isTrusted || event.key !== expectedKey || event.target !== node) return;
-            node.value = '';
-            evidence.valueAtKeydown = node.value;
-          },
-          { capture: true, once: true },
-        );
-        return evidence;
-      }, key);
-      await page.keyboard.press(key);
-      expect(await observed.jsonValue()).toEqual({ valueAtKeydown: '' });
-      await observed.dispose();
-      // The key cannot turn the empty native input into a new width. A controlled render may
-      // restore the stored width without changing what the page saves.
-      expect(await width.inputValue()).toMatch(/^(?:500)?$/);
-      await expect(width).toBeFocused();
-      await expect(block).toHaveAttribute('data-selected', '');
-    }
-    expect(cli(['block', 'get', created.pageId, id]).block).toMatchObject({
-      type: 'mockup',
-      props: { markup, preset: 'custom', width: 500 },
-    });
-    await page.reload();
-    await selectBlockByFocus(block);
-    await settings.press('Enter');
-    await expect(width).toHaveValue('500');
   });
 });
 

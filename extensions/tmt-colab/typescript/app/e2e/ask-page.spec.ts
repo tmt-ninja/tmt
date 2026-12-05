@@ -2448,7 +2448,7 @@ test('a structured text selection can ask an agent with the selected quote', asy
 });
 
 // A full-screen viewer paints above the open side panel (#7193), focus stays in it, and closing it
-// returns focus to its opener with the panel as it was. The mockup's full-size view stands for
+// returns focus to its opener with the panel as it was. The mockup's full-screen view stands for
 // every block viewer: each one portals through its block's UiTheme.
 for (const width of [1440, 390])
   test(`a full-screen mockup view paints above the open side panel at ${width} (#7193)`, async ({
@@ -2467,7 +2467,7 @@ for (const width of [1440, 390])
       .getByRole('tab', { name: 'To-dos', exact: true });
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     // At 390px the panel lies over the page, so the opener is reached by keyboard.
-    const opener = page.getByRole('button', { name: 'Open at full size', exact: true });
+    const opener = page.getByRole('button', { name: 'Full screen', exact: true });
     await opener.press('Enter');
     const viewer = page.getByRole('dialog');
     await expect(viewer).toBeVisible();

@@ -619,6 +619,10 @@ export function mount(
     follows?: boolean;
     /** Hold the mockup design system until the fixture releases it. */
     slowMockup?: boolean;
+    /** The spec page's mockup with these props instead, as stored (#7244). */
+    mockup?: Record<string, unknown>;
+    /** Mockups drawn after the spec page's own, with their stored props (a board's, #7244). */
+    mockups?: { id: string; props: Record<string, unknown> }[];
     copyBlockLink?: boolean;
   } = {},
 ) {
@@ -644,6 +648,23 @@ export function mount(
                 : content.startsWith('empty')
                   ? []
                   : start;
+  if (options.mockup) {
+    const props = options.mockup;
+    blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
+  }
+  if (options.mockups) {
+    // Right after the page's own mockup: its position, then one more character each.
+    const at = blocks.findIndex((b) => b.id === 'mock');
+    const added = options.mockups.map(({ id, props }, index): BlockRecord => ({
+      id,
+      type: 'mockup',
+      parent: 'root',
+      pos: `${blocks[at]!.pos}M${String.fromCharCode(65 + index)}`,
+      props,
+      deleted: false,
+    }));
+    blocks = [...blocks.slice(0, at + 1), ...added, ...blocks.slice(at + 1)];
+  }
   if (options.questionKind) {
     const kind = options.questionKind;
     blocks = blocks.map((b) =>
@@ -981,12 +1002,16 @@ export function mount(
     signal: AbortSignal,
     theme?: 'light' | 'dark',
     onReady?: () => void,
+    fit?: boolean,
+    onFitWidth?: (width: number) => void,
   ) =>
     mountRenderer(frameHost, source, {
       signal,
       onState: () => onReady?.(),
       designSystem,
       fitContent: true,
+      inlinePreview: true,
+      ...(fit ? { mockupFit: true, onFitWidth } : {}),
       theme,
     });
   const pageViewSource: ParentPageViewSource = (publish, failed) => {
