@@ -129,6 +129,7 @@ export class Fold {
             ...(Object.hasOwn(value.projection, 'attachments') ? ['attachments'] : []),
             ...(Object.hasOwn(value.projection, 'work') ? ['work'] : []),
             ...(Object.hasOwn(value.projection, 'pageState') ? ['pageState'] : []),
+            ...(Object.hasOwn(value.projection, 'resources') ? ['resources'] : []),
             ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(value.projection, key)),
           ]);
           validateProjection(value.projection);
@@ -169,6 +170,7 @@ export class Fold {
           ...(Object.hasOwn(event.data as object, 'blockPatch') ? ['blockPatch'] : []),
           ...(Object.hasOwn(event.data as object, 'work') ? ['work'] : []),
           ...(Object.hasOwn(event.data as object, 'pageState') ? ['pageState'] : []),
+          ...(Object.hasOwn(event.data as object, 'resources') ? ['resources'] : []),
           ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(event.data as object, key)),
           ...(Object.hasOwn(event.data as object, 'creator') ? ['creator'] : []),
           ...(Object.hasOwn(event.data as object, 'questions') ? ['questions'] : []),
@@ -233,6 +235,7 @@ export class Fold {
             blocks: value.blocks,
             work: value.work,
             pageState: value.pageState,
+            resources: value.resources,
             owner: value.owner,
             priority: value.priority,
             next: value.next,
@@ -267,6 +270,7 @@ export class Fold {
           ...(Object.hasOwn(value, 'blocks') ? { blocks: value.blocks } : {}),
           ...(Object.hasOwn(value, 'work') ? { work: value.work } : {}),
           ...(Object.hasOwn(value, 'pageState') ? { pageState: value.pageState } : {}),
+          ...(Object.hasOwn(value, 'resources') ? { resources: value.resources } : {}),
           ...(Object.hasOwn(value, 'owner') ? { owner: value.owner } : {}),
           ...(Object.hasOwn(value, 'priority') ? { priority: value.priority } : {}),
           ...(Object.hasOwn(value, 'next') ? { next: value.next } : {}),
@@ -322,6 +326,7 @@ export class Fold {
       ...(Object.hasOwn(base, 'attachments') ? ['attachments'] : []),
       ...(Object.hasOwn(base, 'work') ? ['work'] : []),
       ...(Object.hasOwn(base, 'pageState') ? ['pageState'] : []),
+      ...(Object.hasOwn(base, 'resources') ? ['resources'] : []),
       ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(base, key)),
     ]);
     validateProjection(base);

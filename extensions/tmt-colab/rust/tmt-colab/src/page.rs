@@ -1137,8 +1137,10 @@ fn prepare_structured(
         decoder::{ContentBatch, StructuredEdit},
         publication::PublicationKind,
     };
-    if action.kind == crate::decoder::StructuredKind::Conversion
-        && action.expected_revision.is_none()
+    if matches!(
+        action.kind,
+        crate::decoder::StructuredKind::Conversion | crate::decoder::StructuredKind::Resources
+    ) && action.expected_revision.is_none()
     {
         return Err(Fault::Invalid.into());
     }

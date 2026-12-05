@@ -704,6 +704,24 @@ def page(name, meta, ok, html=None, blocks_root=None):
 page("an ordinary page", {}, True)
 page("a new page of blocks, with no legacy source and no conversion time", blocks_meta(), True)
 page("a page of blocks with work", blocks_meta(work={"version": 2, "order": []}), True)
+resource_key = "url:" + "0" * 64
+resource_state = {"version": 1, "entries": {resource_key: {"title": "Review", "pinned": True, "removed": True}}}
+page("an ordinary page keeps resource overrides", {"resources": resource_state}, True)
+page("a page of blocks keeps resource overrides", blocks_meta(resources=resource_state), True)
+page("a dashboard cannot carry resources",
+     {"pageType": "shell", "shell": {"version": 1, "items": {}, "order": []}, "resources": resource_state},
+     False)
+for name, value in [
+    ("unsupported resource version", {**resource_state, "version": 2}),
+    ("empty resource map", {"version": 1, "entries": {}}),
+    ("raw resource URL", {"version": 1, "entries": {"https://example.com": {"removed": True}}}),
+    ("empty resource override", {"version": 1, "entries": {resource_key: {}}}),
+    ("false resource flag", {"version": 1, "entries": {resource_key: {"pinned": False}}}),
+    ("resource title over its byte limit", {"version": 1, "entries": {resource_key: {"title": "é" * 65}}}),
+    ("unknown resource field", {"version": 1, "entries": {resource_key: {"removed": True, "extra": 1}}}),
+]:
+    page(name, blocks_meta(resources=value), False)
+
 page("a page of blocks with attachments", blocks_meta(attachments=[]), True)
 page("a page of blocks made from a template", blocks_meta(fromTemplate={"name": "report"}), True)
 page("a page of blocks with a state", blocks_meta(pageState="done"), True)

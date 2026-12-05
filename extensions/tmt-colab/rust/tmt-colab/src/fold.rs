@@ -1201,6 +1201,11 @@ impl Snapshot {
             StructuredKind::Icon => {
                 crate::page_state::validate_icon(&edit.action, &edit.body).map(drop)
             }
+            StructuredKind::Resources if !shell && edit.action == "page.resource" => {
+                crate::resources::apply(base.meta.get("resources"), &edit.body)
+                    .map_err(crate::page::Fault::from)?;
+                Ok(())
+            }
             StructuredKind::WorkFields if !shell && edit.action == "page.set" => {
                 crate::page_state::validate_work_edit(&edit.body)
             }
@@ -1292,6 +1297,7 @@ impl Snapshot {
             let view = BaselineInput {
                 page_state: None,
                 icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,

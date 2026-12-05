@@ -1,5 +1,6 @@
 import { validateEditLockLimits } from './edit-locks.js';
 import { validPageIcon } from './page-icon.js';
+import { validateResourceState, type ResourceState } from './resource-state.js';
 import { metadataRequest } from '@tmt/colab-client';
 import { validateNeedsYouAcknowledgement } from './needs-you-acknowledgement.js';
 import { validateDiscussionRecord } from './thread-records.js';
@@ -105,6 +106,7 @@ export interface Projection {
   /** An ordinary page's sub-pages and summary (`meta.work`); never on a dashboard. */
   work?: StoredWork;
   pageState?: 'todo' | 'in-progress' | 'done';
+  resources?: ResourceState;
   owner?: RegisteredAgent;
   priority?: 'high' | 'normal' | 'low';
   next?: string;
@@ -267,7 +269,7 @@ export function validateProjection(value: unknown): asserts value is Projection 
   // A dashboard has none of these; a page of blocks has a creator, questions and a state, and what
   // it was made from, but no template; an ordinary page has them all.
   if (
-    ['creator', 'questions', 'pageState', ...WORK_FIELD_KEYS].some((key) =>
+    ['creator', 'questions', 'pageState', 'resources', ...WORK_FIELD_KEYS].some((key) =>
       Object.hasOwn(value, key),
     )
   )
@@ -304,6 +306,7 @@ export function validateProjection(value: unknown): asserts value is Projection 
       ['todo', 'in-progress', 'done'].includes((value as Projection).pageState as string),
     );
   if (Object.hasOwn(value, 'icon')) requireValue(validPageIcon((value as Projection).icon));
+  if (Object.hasOwn(value, 'resources')) validateResourceState((value as Projection).resources);
   const workFields = value as Projection;
   if (Object.hasOwn(value, 'owner')) validateRegisteredAgent(workFields.owner);
   if (Object.hasOwn(value, 'priority'))
@@ -412,6 +415,7 @@ export function sameContent(a: ContentSnapshot, b: ContentSnapshot): boolean {
     a.source === b.source &&
     a.title === b.title &&
     a.icon === b.icon &&
+    canonical(a.resources) === canonical(b.resources) &&
     Object.hasOwn(a, 'pageState') === Object.hasOwn(b, 'pageState') &&
     a.pageState === b.pageState &&
     WORK_FIELD_KEYS.every(
