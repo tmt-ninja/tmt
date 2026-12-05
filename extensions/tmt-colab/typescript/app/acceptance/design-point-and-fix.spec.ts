@@ -3,7 +3,7 @@
 // works on the same page.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Locator, type WebSocket } from '@playwright/test';
+import { expect, test, type Locator, type Page, type WebSocket } from '@playwright/test';
 import { capturePath } from '../e2e/captures.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
@@ -502,20 +502,9 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
               'none',
             );
             // The main area reserves no band (#7113): it starts under the bar, and its content
-            // starts at the head top. A route that marks its head row puts it in the pill's row
-            // on a wide screen and right below the pill on a phone (a page's title row since
-            // #7305); the others keep the bar's height and their own 16px lead until they adopt.
-            const pillRow = [
-              'remote',
-              'colab',
-              'all-pages',
-              'work',
-              'to-dos',
-              'digest',
-              'gui',
-              'user',
-            ].includes(route.name);
-            const headTop = pillRow && width === 1440 ? pillTop : barHeight;
+            // starts at the head top. Every route's head row is the pill's row on a wide screen
+            // and right below the pill on a phone (#7305).
+            const headTop = width === 1440 ? pillTop : barHeight;
             const main = page.locator('.tmt-ui-shell-main');
             const content = await main.boundingBox();
             const heading = await route.heading.boundingBox();
@@ -524,10 +513,8 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
             expect(await main.evaluate((node) => getComputedStyle(node).paddingBlockStart)).toBe(
               `${headTop}px`,
             );
-            const restY = pillRow
-              ? headTop + (width === 390 && route.name === 'all-pages' ? 0.59375 : 0)
-              : barHeight + 16;
-            if (pillRow && width === 1440) {
+            const restY = headTop + (width === 390 && route.name === 'all-pages' ? 0.59375 : 0);
+            if (width === 1440) {
               // Beside the pill, never under it. A system's overview has no page tree.
               expect(heading!.x).toBeGreaterThanOrEqual(pill!.x + pill!.width + 8);
               if (route.name === 'gui' || route.name === 'user')
@@ -655,6 +642,13 @@ test('every remaining hosted route puts its first row in the pill row, and a cen
         first: heading('Team reference', 1),
         body: page.locator('.shell-page > :not([data-shell-head-row])').first(),
       },
+      // The TUI docs: the article's title is the head row, past the docs nav (#7305).
+      {
+        name: 'tui',
+        path: '/design/ds/tui',
+        first: heading('TMT TUI design system', 1),
+        body: page.locator('.docs-article > .docs-lead'),
+      },
       { name: 'my-remotes', path: '/remote/', first: heading('My Remotes') },
       { name: 'members', path: '/remote/members', first: heading('People'), lines: identity },
       {
@@ -766,6 +760,61 @@ test('every remaining hosted route puts its first row in the pill row, and a cen
         expect(card.y).toBeGreaterThan(pill.y + pill.height);
       });
     }
+    await test.step('views with no head row keep the bar offset', async () => {
+      // A view with no head row of its own says so and keeps the bar's offset, where a head row
+      // would start in the pill's row (#7305): a Design system the space doesn't hold, and the
+      // Colab list while it loads. The paired space opens on its first page list read, so the
+      // list's hold starts after it; it comes last, so no later step loads after a held read.
+      const views: {
+        name: string;
+        path: string;
+        state: (tab: Page) => Locator;
+        hold?: string;
+        /** Requests that pass before the hold starts. */
+        pass?: number;
+        fresh?: boolean;
+      }[] = [
+        {
+          name: 'design',
+          path: '/design/systems/00000000-0000-4000-8000-000000000000',
+          state: (tab) =>
+            tab.getByRole('alert').filter({ hasText: 'not in the space’s Design trees' }),
+        },
+        {
+          name: 'list',
+          path: '/colab/work/list',
+          state: (tab) => tab.getByLabel('Loading pages', { exact: true }),
+          hold: '**/x/colab/api/pages',
+          pass: 1,
+        },
+      ];
+      for (const { name, path, state, hold, pass = 0, fresh } of views) {
+        const tab = fresh ? await owner.context.newPage() : page;
+        await tab.setViewportSize({ width: 1440, height: 900 });
+        let release = () => {};
+        if (hold) {
+          const held = new Promise<void>((resolve) => (release = resolve));
+          let seen = 0;
+          await tab.route(hold, async (route) => {
+            if (++seen <= pass) return route.continue();
+            await held;
+            await route.continue().catch(() => undefined);
+          });
+        }
+        await tab.goto(new URL(path, door.origin).href);
+        await expect(state(tab), name).toBeVisible({ timeout: 15_000 });
+        await expect(tab.locator('[data-shell-head-row]:visible'), name).toHaveCount(0);
+        await expect(tab.locator('[data-shell-head-none]'), name).toHaveCount(1);
+        const bar = (await tab.locator('.tmt-ui-shell-bar:visible').boundingBox())!;
+        await expect(tab.locator('.tmt-ui-shell-main'), name).toHaveCSS(
+          'padding-block-start',
+          `${bar.height}px`,
+        );
+        release();
+        if (hold) await tab.unroute(hold);
+        if (fresh) await tab.close();
+      }
+    });
   });
 });
 

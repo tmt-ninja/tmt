@@ -881,7 +881,12 @@ const root = createRootRouteWithContext<AppContext>()({
         />
         <main>
           {listFailure ? (
-            <section className="home tmt-ui-page" data-page-list data-shell-content-column="padded">
+            <section
+              className="home tmt-ui-page"
+              data-page-list
+              data-shell-content-column="padded"
+              data-shell-head-none
+            >
               <ColdPageList theme={theme} canCreate>
                 <PageListError onRetry={() => void router.invalidate()} />
               </ColdPageList>
@@ -967,7 +972,13 @@ function HomePending() {
   }, [opening]);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   return (
-    <section className="home tmt-ui-page" data-page-list data-shell-content-column="padded">
+    // A pending list has no head row yet: it keeps the bar's offset (#7305).
+    <section
+      className="home tmt-ui-page"
+      data-page-list
+      data-shell-content-column="padded"
+      data-shell-head-none
+    >
       <AppHeader workView={workView} remote={{}} />
       <ColdPageList theme={theme}>
         <PageListLoading />
@@ -1075,7 +1086,8 @@ function PageFrame() {
     listed.state === 'ready' ? listed.pages.find((row) => row.id === pageId)?.title : undefined;
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   return (
-    <div data-page-frame="" aria-busy="true">
+    // The opening frame has no head row: it keeps the bar's offset until the page draws (#7305).
+    <div data-page-frame="" aria-busy="true" data-shell-head-none>
       <ColabHeader
         page
         pageRoute
