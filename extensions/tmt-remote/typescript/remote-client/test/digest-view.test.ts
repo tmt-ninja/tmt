@@ -419,7 +419,7 @@ it('uses the display h2 tokens and an extra space step only for Digest analysis 
   font: var(--tmt-ui-type-h2-weight) var(--tmt-ui-type-h2-size) /
     var(--tmt-ui-type-h2-line-height) var(--tmt-ui-font-display);
   letter-spacing: var(--tmt-ui-type-h2-tracking);
-  margin-block-end: var(--tmt-ui-space-s);
+  margin-block-end: 0;
 }`);
 });
 

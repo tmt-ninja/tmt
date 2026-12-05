@@ -348,6 +348,34 @@ for (const [name, size] of [
     expect(Math.round((tabs.y + tabs.height / 2) * 64)).toBe((pill.y + pill.height / 2) * 64);
     expect(heading.x).toBe(main.x);
     const width = await page.locator('#digest-sections').evaluate((node) => node.clientWidth);
+    const sectionSpacing = await page
+      .locator('#digest-sections .tmt-ui-section-heading + .digest-subtitle')
+      .evaluateAll((subtitles) =>
+        subtitles.map((subtitle) => {
+          const head = subtitle.previousElementSibling!;
+          const headBox = head.getBoundingClientRect();
+          const subtitleBox = subtitle.getBoundingClientRect();
+          return {
+            section: head.id,
+            distance: subtitleBox.top - headBox.bottom,
+            headingLineHeight: getComputedStyle(head).lineHeight,
+            headingMargin: getComputedStyle(head).marginBlockEnd,
+            rowGap: getComputedStyle(subtitle.parentElement!).rowGap,
+          };
+        }),
+      );
+    expect(sectionSpacing.map(({ section }) => section)).toEqual(
+      expect.arrayContaining([
+        'digest-allowance-title',
+        'digest-shares-title',
+        'digest-trend-title',
+      ]),
+    );
+    for (const spacing of sectionSpacing) expect(spacing.distance, JSON.stringify(spacing)).toBe(4);
+    await testInfo.attach('digest-section-spacing.json', {
+      body: JSON.stringify(sectionSpacing, null, 2),
+      contentType: 'application/json',
+    });
     if (name === '1440') {
       expect(heading.y).toBe(pill.y);
       expect(tabs.y).toBe(pill.y);

@@ -486,11 +486,14 @@ html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section .tmt-ui-section-
   font: var(--tmt-ui-type-h2-weight) var(--tmt-ui-type-h2-size) /
     var(--tmt-ui-type-h2-line-height) var(--tmt-ui-font-display);
   letter-spacing: var(--tmt-ui-type-h2-tracking);
-  margin-block-end: var(--tmt-ui-space-s);
+  margin-block-end: 0;
+}
+/* The intro owns title-to-subtitle spacing. The section still separates its intro and card. */
+html[data-tmt-page='digest'] .digest-sections :is(.digest-section-title, .digest-allowance-intro) {
+  row-gap: var(--tmt-ui-space-xs);
 }
 .digest-section-title {
   display: grid;
-  gap: var(--tmt-ui-space-xs);
 }
 /* Coverage first (#6751 F): the seats the report cannot see, above every number. */
 .digest-coverage {
