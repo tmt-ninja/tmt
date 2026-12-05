@@ -918,13 +918,21 @@ fn entry(key: String, label: String, choice: Choice) -> MenuEntry {
 
 impl App {
     pub(in crate::board) fn matrix_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        // Esc on a selected rule hands the behaviour card back to the selected agent (#7253).
+        if key.code == KeyCode::Esc
+            && key.modifiers == KeyModifiers::NONE
+            && self.orchestration.on_page(super::DeckPage::Rules)
+            && self.orchestration.selected_plan().is_some()
+        {
+            return Some(self.orchestration_control(Control::SelectSection(Section::Agents)));
+        }
         if self.orchestration.focus() != Section::Matrix || key.modifiers != KeyModifiers::NONE {
             return None;
         }
         let control = match key.code {
             KeyCode::Char('s') => Control::MatrixScope,
             KeyCode::Esc if self.orchestration.matrix.expanded => Control::MatrixExpand,
-            // Esc hands the context panel back to the selected agent.
+            // Esc hands the behaviour card back to the selected agent.
             KeyCode::Esc => Control::SelectSection(Section::Agents),
             _ => return None,
         };
