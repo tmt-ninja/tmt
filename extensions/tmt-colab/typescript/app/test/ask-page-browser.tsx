@@ -6,7 +6,7 @@ import '../src/style.css';
 import { createRoot, type Root } from 'react-dom/client';
 import { StrictMode, type ReactNode } from 'react';
 import { RouterProvider } from '@tanstack/react-router';
-import { ReadRefusedError } from '../src/ask-remote.js';
+import { ReadRefusedError, type TerminalSend } from '../src/ask-remote.js';
 import type { AskBinding, PageAsk } from '../src/ask-panel.js';
 import type { MessageAttachments, ThreadBinding } from '../src/thread-store.js';
 import { statusBatch } from './status-batch.js';
@@ -336,6 +336,9 @@ export async function mount(
     /** Hold only notification completion, after the ordinary record and status are admitted. */
     holdStatusNotice?: boolean;
     drafts?: 'session' | 'failing' | 'split';
+    /** A Remote that offers terminal sends (#7184): the owner's own browser, or `false` for any
+     * other device, whose capabilities do not list them. */
+    terminalSends?: boolean;
     /** Hold the existing draft-store read to test shortcut lifetime fences. */
     holdDraftRead?: boolean;
     /** In-memory storage; a file name steers the outcome: `refuse`, `unknown`, `stale`. */
@@ -1422,7 +1425,12 @@ export async function mount(
       ...(projectState!.pinned ? { pinned: true } : {}),
     },
   ];
+  terminalSendState.offered = options.terminalSends ?? false;
+  terminalSendState.reads = 0;
+  terminalSendState.answers = [];
+  terminalSendState.sends = [];
   const transport: PageTransport = {
+    ...(options.terminalSends !== undefined ? { orderAgents: terminalSendRemote } : {}),
     management: options.management ?? projectPort,
     drafts: options.drafts ? sessionDrafts(options.drafts, draftRead) : undefined,
     async spaceHome(signal) {
@@ -1542,6 +1550,89 @@ export async function mount(
     app = <FixtureThreadFragment threadId={thread.threadId}>{app}</FixtureThreadFragment>;
   }
   root.render(options.strict ? <StrictMode>{app}</StrictMode> : app);
+}
+/** Remote's terminal sends as this fixture's owner (#7184): what it lists, what was asked. */
+const terminalSendState: {
+  offered: boolean;
+  reads: number;
+  answers: [string, boolean][];
+  sends: TerminalSend[];
+  gate?: Promise<void>;
+  release?: () => void;
+  refuse?: string;
+} = { offered: false, reads: 0, answers: [], sends: [] };
+const terminalSendRemote: NonNullable<PageTransport['orderAgents']> = {
+  listAgents: async () => [],
+  send: async () => {
+    throw new Error('not in this fixture');
+  },
+  terminalSendsOffered: async () => terminalSendState.offered,
+  terminalSends: async () => {
+    if (!terminalSendState.offered) throw new Error('a non-owner session asked for terminal sends');
+    terminalSendState.reads++;
+    return structuredClone(terminalSendState.sends);
+  },
+  answerTerminalSend: async (sendId, allow) => {
+    if (!terminalSendState.offered) throw new Error('a non-owner session answered');
+    terminalSendState.answers.push([sendId, allow]);
+    await terminalSendState.gate;
+    if (terminalSendState.refuse) {
+      const refusal = terminalSendState.refuse;
+      terminalSendState.refuse = undefined;
+      throw new Error(refusal);
+    }
+    const index = terminalSendState.sends.findIndex((send) => send.sendId === sendId);
+    const settled: TerminalSend = {
+      ...terminalSendState.sends[index]!,
+      state: allow ? 'typed' : 'denied',
+      answeredVia: 'Owner browser',
+      settledAtMs: Date.now(),
+    };
+    terminalSendState.sends[index] = settled;
+    return structuredClone(settled);
+  },
+};
+/** A line `Atlas` (the conversation's agent) asks to type, expiring in `minutes`. */
+export function seedTerminalSend(
+  options: { line?: string; minutes?: number; sender?: string } = {},
+) {
+  const now = Date.now();
+  const send: TerminalSend = {
+    sendId: `req_${id(70 + terminalSendState.sends.length)}`,
+    terminalId: `term_${'a'.repeat(32)}`,
+    memberId: id(71),
+    member: 'gui-4',
+    terminal: 'Terminal 1',
+    senderId: options.sender ?? id(6),
+    sender: options.sender ? 'Other agent' : 'Atlas',
+    line: options.line ?? 'cargo test -p tmt-ops header::spinner',
+    createdAtMs: now,
+    expiresAtMs: now + (options.minutes ?? 9) * 60_000,
+    state: 'pending',
+  };
+  terminalSendState.sends.push(send);
+  return send.sendId;
+}
+/** Another device answered: the next read shows the settled line. */
+export function settleTerminalSendElsewhere(options: { sendId: string; allow: boolean }) {
+  const index = terminalSendState.sends.findIndex((send) => send.sendId === options.sendId);
+  terminalSendState.sends[index] = {
+    ...terminalSendState.sends[index]!,
+    state: options.allow ? 'typed' : 'denied',
+    answeredVia: 'Phone',
+    settledAtMs: Date.now(),
+  };
+}
+export function holdTerminalAnswer() {
+  terminalSendState.gate = new Promise((resolve) => (terminalSendState.release = resolve));
+}
+export function finishTerminalAnswer(options: { refuse?: string } = {}) {
+  terminalSendState.refuse = options.refuse;
+  terminalSendState.release?.();
+  terminalSendState.gate = undefined;
+}
+export function terminalSendProof() {
+  return { reads: terminalSendState.reads, answers: terminalSendState.answers };
 }
 /** The local device loses owner-member provenance (a non-owner member). */
 export function nonOwnerDevice() {
