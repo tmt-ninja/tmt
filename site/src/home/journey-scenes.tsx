@@ -122,24 +122,15 @@ function Machine({ name, children }: { name: string; children: ReactNode }) {
 export function ColabScene() {
   const { scenes } = useStrings().journey;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3">
       <Machine name={scenes.yourLaptop}>
         <span className="text-t-working">●</span> lead
         <br />
         <span className="text-t-working">●</span> builder
         <br />
         <span className="text-t-waiting">◆</span> reviewer
-      </Machine>
-      <Machine name={scenes.buildServer}>
+        <br />
         <span className="text-t-working">●</span> tester
-        <br />
-        <span className="text-t-working">●</span> perf
-      </Machine>
-      <Machine name={scenes.teammate}>
-        <span className="text-t-link">◇</span> Mei{" "}
-        <span className="text-t-muted">{scenes.human}</span>
-        <br />
-        <span className="text-t-working">●</span> {scenes.herLead}
       </Machine>
       <div className="col-span-full text-center font-mono text-[11px] font-semibold text-muted">
         ⇣ {scenes.sharedPage} <New>{scenes.inProgress}</New>
@@ -167,9 +158,9 @@ export function ColabScene() {
               {scenes.reviewerSays}
             </div>
             <div className="border-l-[3px] border-rule pl-2">
-              <b className="font-mono text-[11px]">Mei</b>
+              <b className="font-mono text-[11px]">tester</b>
               <br />
-              {scenes.meiSays}
+              {scenes.testerSays}
             </div>
           </div>
         </div>
