@@ -2051,9 +2051,8 @@ a.tmt-block-mention:focus-visible {
   margin: 0;
 }
 .tmt-block-images figure > button {
-  border: 0;
+  max-width: 100%;
   padding: 0;
-  background: transparent;
   cursor: pointer;
 }
 .tmt-block-images figure img,
@@ -2247,7 +2246,10 @@ a.tmt-block-mention:focus-visible {
     gap: var(--tmt-ui-space-xs);
   }
 }
-.tmt-block-mockup {
+
+.tmt-block-mockup,
+.tmt-block-images figure > button,
+.tmt-block-images figure > .tmt-block-image-failed {
   box-sizing: border-box;
   overflow: clip;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
