@@ -57,18 +57,28 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  --colab-list-height: var(
+    --tmt-ui-shell-content-height,
+    calc(100dvh - var(--colab-header-height) - var(--tmt-ui-shell-lead, 0px))
+  );
   height: calc(
-    100dvh - var(--colab-header-height) - var(--tmt-ui-shell-lead, 0px) -
-      var(--colab-footer-height, 0px)
+    var(--tmt-ui-scroll-under-height, var(--colab-list-height)) - var(--colab-footer-height, 0px)
   );
   overflow-y: auto;
   overscroll-behavior: contain;
   /* Control height changes must not move the scroll offset across the observed boundary. */
   overflow-anchor: none;
-  padding-block: var(--colab-list-top) 120px;
+  padding-block: 0 120px;
+}
+/* Scroll the full shell width so the gutter also passes under the floating pill.
+   The existing reading column keeps the same inline measure. */
+.tmt-ui-shell .home[data-page-list][data-shell-scroll-under] {
+  max-inline-size: none;
+  --tmt-ui-scroll-under-gutter: max(var(--colab-catalog-gutter), calc((100vi - 960px) / 2));
+  padding-inline: var(--tmt-ui-scroll-under-gutter);
 }
 .home[data-page-list] > .colab-catalog-head {
-  margin-block-end: var(--tmt-ui-space-m);
+  margin-block: var(--colab-list-top) var(--tmt-ui-space-m);
 }
 
 .page-stage-tabs {
@@ -619,7 +629,7 @@
 }
 .page-list-controls {
   position: sticky;
-  top: calc(-1 * var(--colab-list-top));
+  top: 0;
   z-index: 3;
 }
 .page-list-compact-create {
@@ -633,12 +643,38 @@
   box-sizing: border-box;
   flex-wrap: nowrap;
   padding-block: var(--tmt-ui-space-s);
-  margin-inline: calc(-1 * var(--tmt-ui-ref-space-5));
+  margin-inline: var(--tmt-ui-sticky-tools-leading, calc(-1 * var(--tmt-ui-ref-space-5)))
+    calc(-1 * var(--tmt-ui-ref-space-5));
   padding-inline: var(--tmt-ui-ref-space-5);
   gap: var(--tmt-ui-space-s);
   background: var(--tmt-ui-surface-paper);
-  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-bottom: var(--tmt-ui-rule-width) solid
+    var(--colab-list-controls-rule, var(--tmt-ui-surface-rule));
   animation: page-list-compact-in var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+}
+/* The compact toolbar owns the List bar. Its paper covers the passing rows behind the
+   pill without widening the scrollport, and the rule follows the reading column. */
+.home[data-compact] .tmt-ui-shell-sticky-tools {
+  --colab-list-controls-rule: transparent;
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::before,
+.home[data-compact] .tmt-ui-shell-sticky-tools::after {
+  position: absolute;
+  content: '';
+  pointer-events: none;
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::before {
+  inset: calc(-1 * var(--tmt-ui-shell-pill-top, 0px)) 0 calc(-1 * var(--tmt-ui-rule-width));
+  z-index: -1;
+  background: var(--tmt-ui-surface-paper);
+  box-shadow: 0 0 0 100vmax var(--tmt-ui-surface-paper);
+  clip-path: inset(0 -100vmax);
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::after {
+  inset-block-end: calc(-1 * var(--tmt-ui-rule-width));
+  inset-inline: calc(-1 * var(--tmt-ui-sticky-tools-leading, 0px)) var(--colab-catalog-gutter);
+  block-size: var(--tmt-ui-rule-width);
+  background: var(--tmt-ui-surface-rule);
 }
 .home[data-compact] .page-list-search {
   flex: 1 1 0;
@@ -666,13 +702,25 @@
   }
   to {
     background-color: var(--tmt-ui-surface-paper);
-    border-bottom-color: var(--tmt-ui-surface-rule);
+    border-bottom-color: var(--colab-list-controls-rule, var(--tmt-ui-surface-rule));
   }
 }
 @media (max-width: 760px) {
   .home[data-compact] .page-list-controls {
-    margin-inline: calc(-1 * var(--tmt-ui-ref-space-4));
+    margin-inline: var(--tmt-ui-sticky-tools-leading, calc(-1 * var(--tmt-ui-ref-space-4)))
+      calc(-1 * var(--tmt-ui-ref-space-4));
     padding-inline: var(--tmt-ui-ref-space-4);
+  }
+  /* Pill clearance already supplies the leading gap. Give the active filter chip the space
+     used by that inset and the decorative search glyph. */
+  .home[data-compact] .tmt-ui-shell-sticky-tools:has(.tmt-rich-input-chip[data-kind='project']) {
+    padding-inline-start: 0;
+  }
+  .home[data-compact]
+    .tmt-ui-shell-sticky-tools
+    .tmt-rich-input:has(.tmt-rich-input-chip[data-kind='project'])
+    .tmt-rich-input-leading {
+    display: none;
   }
 }
 @media (max-width: 760px) {

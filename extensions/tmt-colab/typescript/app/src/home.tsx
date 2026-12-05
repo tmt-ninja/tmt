@@ -305,7 +305,10 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     if (!root || !boundary) return;
     // Observe normal flow, never the sticky row: its changing height must not move the trigger.
     const measure = () => {
-      const next = boundary.getBoundingClientRect().bottom <= root.getBoundingClientRect().top;
+      const inset =
+        Number.parseFloat(getComputedStyle(root).getPropertyValue('--tmt-ui-shell-pill-top')) || 0;
+      const next =
+        boundary.getBoundingClientRect().bottom <= root.getBoundingClientRect().top + inset;
       const active = document.activeElement;
       if (active instanceof HTMLElement && root.contains(active)) {
         if (next && active.closest('.page-list-create'))
@@ -724,7 +727,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     <>
       <div className="page-list-controls-boundary" ref={controlsBoundary} aria-hidden="true" />
       <PageListControls
-        className="page-list-controls"
+        className={compact ? 'page-list-controls tmt-ui-shell-sticky-tools' : 'page-list-controls'}
         stuck={compact}
         search={
           <div className="page-list-search">
@@ -1230,6 +1233,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     <section
       className="home tmt-ui-page"
       data-page-list
+      data-shell-scroll-under
       data-shell-content-column="padded"
       data-compact={compact ? '' : undefined}
       ref={section}

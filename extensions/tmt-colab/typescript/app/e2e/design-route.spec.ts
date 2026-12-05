@@ -439,7 +439,9 @@ for (const width of [1440, 390])
       .boundingBox();
     expect(workspace).not.toBeNull();
     expect(heading).not.toBeNull();
-    expect(heading!.y).toBe(workspace!.y + 16);
+    expect(workspace!.y).toBe(0);
+    const content = await page.locator('.tmt-ui-shell-main').boundingBox();
+    expect(heading!.y).toBe(content!.y + 16);
   });
 
 for (const width of [1440, 390]) {
@@ -658,7 +660,13 @@ for (const width of [1440, 390])
         // In page coordinates: whichever box scrolls (the frame or the workspace), it is on screen.
         const inView = async () => {
           const box = await last.boundingBox();
-          return !!box && box.y >= 0 && box.y < page.viewportSize()!.height;
+          const bar = await page.locator('.tmt-ui-shell-bar:visible').boundingBox();
+          return (
+            !!box &&
+            !!bar &&
+            Math.round(box.y) >= Math.round(bar.y + bar.height) &&
+            box.y < page.viewportSize()!.height
+          );
         };
         const component = page.url();
         await page.goto(`${component}#${encodeURIComponent('button:disabled')}`);

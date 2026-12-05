@@ -435,6 +435,11 @@ test.describe('the door serving the TMT app', () => {
       await expect(row).toBeVisible();
       await expect(row).toHaveAttribute('role', 'status');
       expect(reads).toBeGreaterThanOrEqual(1);
+      await Promise.all([
+        page.waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame() }),
+        row.getByRole('button', { name: 'Reload', exact: true }).click(),
+      ]);
+      await expect(page.locator('.colab-route')).toBeVisible();
     });
 
     test('a tab that runs the build the door serves shows no update row', async ({ page }) => {

@@ -421,7 +421,12 @@ for (const width of [1440, 390])
       await mount(page, width, theme);
       const home = app(page).locator('[data-page-list]');
       await expect(home).toHaveClass(/tmt-ui-page/);
-      await expect(home).toHaveCSS('padding-left', width === 1440 ? '24px' : '16px');
+      expect((await home.boundingBox())!.width).toBe(width);
+      const gutter = width === 1440 ? 240 : 16;
+      await expect(home).toHaveCSS('padding-left', `${gutter}px`);
+      const column = (await home.locator('.colab-catalog-head').boundingBox())!;
+      expect(column.x).toBe(gutter);
+      expect(column.width).toBe(width - 2 * gutter);
       await expect(rows(page).first().locator('progress')).toHaveCount(0);
       await expect(rows(page).first().locator('.page-comments')).toHaveCount(0);
       const sort = app(page).getByRole('button', { name: 'Sort: Recently updated' });
@@ -618,7 +623,12 @@ for (const width of [1440, 390])
         const search = node.querySelector('.page-list-search')!.getBoundingClientRect();
         const action = node.querySelector('.page-list-compact-create')!.getBoundingClientRect();
         return {
-          top: box.top - root.getBoundingClientRect().top,
+          top: box.top,
+          expectedTop:
+            root
+              .closest('.tmt-ui-shell')
+              ?.querySelector('.tmt-ui-shell-open')
+              ?.getBoundingClientRect().top ?? root.getBoundingClientRect().top,
           height: box.height,
           searchTop: search.top,
           searchBottom: search.bottom,
@@ -627,7 +637,7 @@ for (const width of [1440, 390])
           overflow: root.scrollWidth > root.clientWidth,
         };
       });
-      expect(Math.abs(geometry.top)).toBeLessThan(1);
+      expect(geometry.top).toBe(geometry.expectedTop);
       expect(geometry.height).toBe(53);
       expect(geometry.searchTop).toBeLessThan(geometry.actionBottom);
       expect(geometry.actionTop).toBeLessThan(geometry.searchBottom);

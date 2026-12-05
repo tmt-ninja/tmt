@@ -377,6 +377,17 @@ test('hosted Colab, Digest and Design share the route content and title start (#
     const routes = [
       { name: 'colab', path: colab.path, heading: page.locator('.page-mobile-title h1') },
       {
+        name: 'all-pages',
+        path: '/colab/work/list',
+        heading: page.getByRole('heading', { level: 2, name: 'All pages', exact: true }),
+      },
+      ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
+        name: mode === 'Pages only' ? 'work' : 'to-dos',
+        path: '/colab/work',
+        heading: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
+        mode,
+      })),
+      {
         name: 'digest',
         path: '/digest/',
         heading: page.getByRole('heading', { level: 2, name: 'Digest', exact: true }),
@@ -413,6 +424,13 @@ test('hosted Colab, Digest and Design share the route content and title start (#
             await go(route.path);
             await expect(route.heading).toHaveCount(1, { timeout: 15_000 });
             await expect(route.heading).toBeVisible();
+            if ('mode' in route && route.mode) {
+              const mode = page
+                .getByRole('group', { name: 'Work Home view', exact: true })
+                .getByRole('button', { name: route.mode, exact: true });
+              await mode.click();
+              await expect(mode).toHaveAttribute('aria-pressed', 'true');
+            }
             await route.heading.evaluate(() => document.fonts.ready.then(() => undefined));
             const bar = page.locator('.tmt-ui-shell-bar:visible');
             await expect(bar.locator('.tmt-ui-shell-open')).toBeVisible();
@@ -423,7 +441,15 @@ test('hosted Colab, Digest and Design share the route content and title start (#
             const content = await page.locator('.tmt-ui-shell-main').boundingBox();
             const heading = await route.heading.boundingBox();
             expect(content?.y).toBe(contentTop);
-            expect(heading?.y).toBe(headingTop + (route.name === 'user' && width === 390 ? 40 : 0));
+            const restY =
+              route.name === 'work' || route.name === 'to-dos'
+                ? width === 1440
+                  ? 111
+                  : 104
+                : headingTop +
+                  (width === 390 && route.name === 'user' ? 40 : 0) +
+                  (width === 390 && route.name === 'all-pages' ? 0.59375 : 0);
+            expect(heading?.y).toBe(restY);
             if (width === 390) {
               // Keep the same reading widths as the original routes, with the Pages/Menu
               // affordance occupying only the top line.
@@ -461,6 +487,267 @@ test('hosted Colab, Digest and Design share the route content and title start (#
                 path: capturePath(`7220-${route.name}-${width}-${theme}.png`),
                 animations: 'disabled',
               });
+            }
+          });
+        }
+      }
+    }
+  });
+});
+
+test('hosted routes scroll behind the floating pill without clipping or blocking content (#7242)', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'shared-shell-scroll');
+    const create = (title: string) =>
+      JSON.parse(
+        run(world, world.binaries.colab, [
+          'page',
+          'create',
+          '--title',
+          title,
+          '--no-open',
+          '--json',
+        ]),
+      ) as { pageId: string; path: string };
+    const colab = create('A long Colab page heading that must leave room beside the pill');
+    run(
+      world,
+      world.binaries.colab,
+      ['block', 'batch', colab.pageId, '--file', '-', '--json'],
+      JSON.stringify(
+        Array.from({ length: 30 }, (_, i) => ({
+          op: 'insert',
+          type: 'paragraph',
+          text: `Private scroll row ${i + 1}`,
+          id: `60000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+        })),
+      ),
+    );
+    const catalogSize = 28;
+    for (let i = 1; i <= catalogSize; i++) {
+      const entry = create(`Private catalog page ${i}`);
+      run(world, world.binaries.colab, [
+        'block',
+        'insert',
+        entry.pageId,
+        '--type',
+        'todo',
+        '--text',
+        `Review the release checklist for page ${i}`,
+        '--props',
+        JSON.stringify({ assignee: 'Release reviewer' }),
+        '--json',
+      ]);
+    }
+
+    const page = await owner.context.newPage();
+    const shellMain = page.locator('.tmt-ui-shell-main');
+    const bar = page.locator('.tmt-ui-shell-bar:visible');
+    const pill = bar.locator('.tmt-ui-shell-open');
+    const routes = [
+      { name: 'colab', path: colab.path, ready: page.locator('.page-mobile-title h1') },
+      {
+        name: 'all-pages',
+        path: '/colab/work/list',
+        ready: page.getByRole('heading', { level: 2, name: 'All pages', exact: true }),
+        inner: '.home[data-page-list]',
+      },
+      ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
+        name: mode === 'Pages only' ? 'work' : 'to-dos',
+        path: '/colab/work',
+        ready: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
+        mode,
+      })),
+      {
+        name: 'design-gui',
+        path: '/design/ds/gui',
+        ready: page
+          .frameLocator('.design-workspace .canvas iframe')
+          .getByRole('heading', { level: 1, name: 'tmt GUI', exact: true }),
+        inner: '.design-workspace',
+      },
+      {
+        name: 'design-tui',
+        path: '/design/ds/tui',
+        ready: page.getByRole('heading', {
+          level: 1,
+          name: 'TMT TUI design system',
+          exact: true,
+        }),
+        inner: '.design-workspace',
+      },
+      {
+        name: 'digest',
+        path: '/digest/',
+        ready: page.getByRole('heading', { level: 2, name: 'Digest', exact: true }),
+      },
+      { name: 'remote', path: '/remote/overview', ready: page.locator('#remote-overview-head h2') },
+      {
+        name: 'settings',
+        path: '/settings#general',
+        ready: page.getByRole('heading', { name: 'Appearance', exact: true }),
+      },
+    ];
+
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        for (const route of routes) {
+          await test.step(`${route.name} ${width} ${theme}`, async () => {
+            await page.goto(new URL(route.path, door.origin).href);
+            await expect(route.ready).toBeVisible({ timeout: 15_000 });
+            if ('mode' in route && route.mode) {
+              const mode = page
+                .getByRole('group', { name: 'Work Home view', exact: true })
+                .getByRole('button', { name: route.mode, exact: true });
+              await mode.click();
+              await expect(mode).toHaveAttribute('aria-pressed', 'true');
+            }
+            const workRows =
+              route.name === 'work'
+                ? page.locator('.work-home-page-row').filter({ hasText: 'Private catalog page' })
+                : route.name === 'to-dos'
+                  ? page.locator('.work-home-todo')
+                  : undefined;
+            if (workRows) {
+              if (route.name === 'work') {
+                const expanded = page.locator(
+                  '.work-home-page-group .work-home-more[aria-expanded="false"]',
+                );
+                await expect(expanded).toHaveCount(1);
+                await expanded.click();
+                await expect(
+                  page.locator('.work-home-page-group .work-home-more[aria-expanded="true"]'),
+                ).toBeVisible();
+              }
+              await expect(workRows).toHaveCount(catalogSize);
+              await page.evaluate(() => window.scrollTo(0, 0));
+            }
+            await route.ready.evaluate(() => document.fonts.ready.then(() => undefined));
+            await expect(pill).toBeVisible();
+            expect((await shellMain.boundingBox())?.y).toBe(width === 1440 ? 62 : 56);
+            const inner = 'inner' in route ? route.inner : undefined;
+            if (inner) expect((await page.locator(inner).boundingBox())?.y).toBe(0);
+            const capture = async (state: 'rest' | 'scrolled') => {
+              if (!process.env.COLAB_CAPTURE_DIR) return;
+              await page.screenshot({
+                path: capturePath(`7242-${route.name}-${width}-${theme}-${state}.png`),
+                animations: 'disabled',
+              });
+            };
+            await capture('rest');
+
+            const crossingRow = workRows?.nth(5);
+            const scroll = crossingRow
+              ? await crossingRow.evaluate((row) =>
+                  Math.round(row.getBoundingClientRect().top + window.scrollY - 8),
+                )
+              : route.name === 'all-pages'
+                ? 520
+                : 240;
+            await shellMain.evaluate(
+              (main, { inner, populated, scroll }) => {
+                const scroller = inner ? main.querySelector(inner)! : document.scrollingElement!;
+                if (populated && scroller.scrollHeight - scroller.clientHeight < scroll) {
+                  throw new Error(
+                    'Populated List, Work and To-dos must scroll without fixture padding',
+                  );
+                }
+                if (scroller.scrollHeight - scroller.clientHeight < scroll) {
+                  // Empty private routes still exercise their real scroller. Trailing room
+                  // cannot be the hit target at the top of the viewport.
+                  const tail = document.createElement('div');
+                  tail.dataset.geometryTail = '';
+                  tail.style.minBlockSize = '100vh';
+                  (inner ? scroller : main).append(tail);
+                }
+                scroller.scrollTo(0, scroll);
+              },
+              { inner, populated: route.name === 'all-pages' || !!crossingRow, scroll },
+            );
+            const compact = page.locator('.page-list-controls');
+            if (route.name === 'all-pages') {
+              await expect(page.locator('.home[data-page-list]')).toHaveAttribute(
+                'data-compact',
+                '',
+              );
+              expect((await compact.boundingBox())?.y).toBe((await pill.boundingBox())?.y);
+              const search = await compact.locator('.page-list-search').boundingBox();
+              const capsule = await pill.boundingBox();
+              expect(search!.x).toBeGreaterThanOrEqual(capsule!.x + capsule!.width);
+              const paint = await compact.evaluate((row) => {
+                const box = row.getBoundingClientRect();
+                const paper = getComputedStyle(row, '::before');
+                const rule = getComputedStyle(row, '::after');
+                const catalog = row
+                  .closest('.home')!
+                  .querySelector('.colab-catalog-head')!
+                  .getBoundingClientRect();
+                return {
+                  paper: paper.backgroundColor,
+                  canvas: getComputedStyle(row.closest('.tmt-ui-shell')!).backgroundColor,
+                  top: box.top + Number.parseFloat(paper.top),
+                  ruleLeft: box.left + Number.parseFloat(rule.left),
+                  ruleRight: box.right - Number.parseFloat(rule.right),
+                  columnLeft: catalog.left,
+                  columnRight: catalog.right,
+                };
+              });
+              expect(paint.paper).toBe(paint.canvas);
+              expect(paint.paper).not.toBe('rgba(0, 0, 0, 0)');
+              expect(paint.top).toBe(0);
+              // CSSOM rounds the pseudo-element's inset when serializing it. Compare exact
+              // Chromium layout units (1/64 CSS px), the precision of the actual column rect.
+              const layoutUnit = (px: number) => Math.round(px * 64);
+              expect(layoutUnit(paint.ruleLeft)).toBe(layoutUnit(paint.columnLeft));
+              expect(layoutUnit(paint.ruleRight)).toBe(layoutUnit(paint.columnRight));
+            }
+            if (crossingRow) {
+              await expect
+                .poll(() =>
+                  crossingRow.evaluate((row) => {
+                    const { top, bottom } = row.getBoundingClientRect();
+                    return top < 20 && bottom > 20;
+                  }),
+                )
+                .toBe(true);
+            }
+
+            await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+            await expect
+              .poll(() =>
+                pill.evaluate((button, selector) => {
+                  const main = document.querySelector('.tmt-ui-shell-main')!;
+                  const content = selector ? main.querySelector(selector)! : main;
+                  const scroller = selector ? content : document.scrollingElement!;
+                  const x = button.getBoundingClientRect().right + 40;
+                  const hit = document.elementFromPoint(x, 20);
+                  return {
+                    xInViewport: x < innerWidth,
+                    scroll: scroller.scrollTop,
+                    hitsContent:
+                      !!hit && content.contains(hit) && !hit.closest('[data-geometry-tail]'),
+                    shellHit: !!hit?.closest('.tmt-ui-shell-bar'),
+                  };
+                }, inner),
+              )
+              .toEqual({ xInViewport: true, scroll, hitsContent: true, shellHit: false });
+            await capture('scrolled');
+            if (route.name === 'colab') {
+              const title = pill.locator('.tmt-ui-shell-pill-title');
+              await expect(title).toHaveAttribute(
+                'title',
+                'A long Colab page heading that must leave room beside the pill',
+              );
+              await title.hover();
+              expect(await title.evaluate((node) => node.matches(':hover'))).toBe(true);
+              await title.click();
+              await expect(pill).toHaveAttribute('aria-expanded', 'true');
+              await page.keyboard.press('Escape');
+              await expect(pill).toHaveAttribute('aria-expanded', 'false');
             }
           });
         }

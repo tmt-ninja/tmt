@@ -12,8 +12,19 @@ describe('browser-ui CSS tokens', () => {
         (match) => match[1],
       ),
     );
-    // ListTable hosts define this layout value in their own stylesheets.
-    const hostValues = new Set(['--tmt-ui-list-tracks', '--tmt-ui-list-tracks-compact']);
+    // The shell measures the pill's physical geometry and publishes it inline.
+    const shell = read('src/shell.ts');
+    for (const token of ['--tmt-ui-shell-pill-top', '--tmt-ui-shell-pill-inline-end']) {
+      expect(shell).toContain(`'${token}':`);
+      defined.add(token);
+    }
+    // Hosts own their column tracks and the optional gutter within a full-width scrollport.
+    const hostValues = new Set([
+      '--tmt-ui-list-tracks',
+      '--tmt-ui-list-tracks-compact',
+      '--tmt-ui-scroll-under-gutter',
+    ]);
+    expect(read('src/shell.css')).toContain('var(--tmt-ui-scroll-under-gutter, 0px)');
     const undefinedTokens = new Map<string, string[]>();
     for (const file of readdirSync(new URL('src/', root)).filter((name) => name.endsWith('.css'))) {
       for (const [, token] of read(`src/${file}`).matchAll(/var\((--tmt-ui-[a-z0-9-]+)/g)) {

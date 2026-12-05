@@ -848,11 +848,14 @@ export async function mountRenderer(
         // A host that scrolls its own box (Design's workspace) takes the scroll; else the window.
         const box = scrollingAncestor(frame);
         if (box) {
+          const scrollPadding =
+            Number.parseFloat(getComputedStyle(box).scrollPaddingBlockStart) || 0;
           const within =
             frame.getBoundingClientRect().top -
             box.getBoundingClientRect().top +
             box.scrollTop +
-            (innerScroll ? 0 : value.top);
+            (innerScroll ? 0 : value.top) -
+            scrollPadding;
           box.scrollTo({ top: Math.max(0, within), behavior: 'instant' });
           return;
         }

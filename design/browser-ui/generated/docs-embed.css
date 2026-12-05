@@ -5753,8 +5753,8 @@ tmt-tui-frame,
   overflow-x: auto;
 }
 :scope[data-chrome='hosted'] .docs {
-  --docs-viewport: var(--tmt-ui-shell-content-height, 100dvh);
-  --docs-top: 0px;
+  --docs-viewport: var(--tmt-ui-scroll-under-height, var(--tmt-ui-shell-content-height, 100dvh));
+  --docs-top: var(--tmt-ui-shell-bar-height, 0px);
 }
 :scope[data-chrome='hosted'] .docs-main {
   padding-block-start: var(--tmt-ui-space-l);
@@ -5800,6 +5800,28 @@ tmt-tui-frame,
   );
 }
 
+.tmt-ui-shell [data-shell-scroll-under] {
+  --tmt-ui-scroll-under-height: calc(100dvh - var(--tmt-ui-shell-lead));
+  margin-block-start: calc(-1 * var(--tmt-ui-shell-bar-height));
+  scroll-padding-block-start: var(--tmt-ui-shell-bar-height);
+  &::before {
+    content: '';
+    display: block;
+    flex: none;
+    block-size: var(--tmt-ui-shell-bar-height);
+  }
+}
+.tmt-ui-shell [data-shell-scroll-under] .tmt-ui-shell-sticky-tools {
+  top: var(--tmt-ui-shell-pill-top, 0px);
+  --tmt-ui-sticky-tools-leading: max(
+    0px,
+    calc(
+      var(--tmt-ui-shell-pill-inline-end, 0px) + var(--tmt-ui-space-s) -
+        var(--tmt-ui-scroll-under-gutter, 0px)
+    )
+  );
+}
+
 .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {
   display: flow-root;
 }
@@ -5809,20 +5831,24 @@ tmt-tui-frame,
   overflow-wrap: anywhere;
 }
 
-.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar,
-.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-bar > .tmt-ui-topbar,
-.tmt-ui-shell-bar[data-flat-topbar='flat'],
-.tmt-ui-shell-bar[data-flat-topbar='flat'] > .tmt-ui-topbar {
+:is([data-hosted-topbar] .tmt-ui-shell-bar, .tmt-ui-shell-bar[data-flat-topbar='flat']) {
   background: transparent;
-}
-.tmt-ui-shell-bar[data-flat-topbar]::after {
-  content: none;
+  pointer-events: none;
+  & > .tmt-ui-topbar {
+    background: transparent;
+  }
+  & > :not(.tmt-ui-topbar),
+  &
+    :is(.tmt-ui-topbar, .tmt-ui-topbar-navigation, .tmt-ui-topbar-title)
+    > :not(.tmt-ui-topbar-navigation, .tmt-ui-topbar-title) {
+    pointer-events: auto;
+  }
 }
 
 .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open {
   flex: 0 1 auto;
   min-inline-size: 0;
-  max-inline-size: min(620px, 100%);
+  max-inline-size: min(620px, calc(100% - var(--tmt-ui-space-2xl)));
 }
 .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open > :not(.tmt-ui-shell-pill-identity) {
   flex-shrink: 0;

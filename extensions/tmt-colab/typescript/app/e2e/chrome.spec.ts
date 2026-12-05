@@ -527,7 +527,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
-    test(`shared top bar paints above controls and update row in its band: ${width}px ${theme}`, async ({
+    test(`the shared pill stays above controls while the empty band passes input: ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 800 });
@@ -537,28 +537,73 @@ for (const width of [1440, 390, 320])
         const path = '/test/chrome-browser.tsx';
         await (await import(path)).mount('page');
       });
-      const bar = page.locator('#chrome-fixture .tmt-ui-topbar');
+      const shellBar = page.locator('#chrome-fixture .tmt-ui-shell-bar:visible');
+      const bar = shellBar.locator('.tmt-ui-topbar');
+      const pill = bar.locator('.tmt-ui-shell-open');
       await expect(bar).toBeVisible();
+      await expect(pill).toBeVisible();
+      const covered = await shellBar.evaluate((root) => {
+        const topbar = root.querySelector(':scope > .tmt-ui-topbar')!;
+        const nav = topbar.querySelector(':scope > .tmt-ui-topbar-navigation')!;
+        const title = nav.querySelector(':scope > .tmt-ui-topbar-title')!;
+        const boxes = (node: Element): Element[] =>
+          getComputedStyle(node).display === 'contents'
+            ? [...node.children].flatMap(boxes)
+            : [node];
+        const targets = [
+          ...[...root.children].filter((node) => node !== topbar),
+          ...[...topbar.children].filter((node) => node !== nav),
+          ...[...nav.children].filter((node) => node !== title),
+          ...title.children,
+        ].flatMap(boxes);
+        return targets
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            if (!box.width || !box.height || getComputedStyle(node).visibility !== 'visible')
+              return false;
+            const hit = document.elementFromPoint(
+              box.left + box.width / 2,
+              box.top + box.height / 2,
+            );
+            return !node.contains(hit);
+          })
+          .map((node) => node.getAttribute('class') ?? node.tagName);
+      });
+      expect(covered).toEqual([]);
+      await page.waitForFunction(() => document.documentElement.scrollHeight >= innerHeight + 240);
+      await page.evaluate(() => window.scrollTo(0, 240));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(240);
+      await expect(pill.locator('.tmt-ui-shell-pill-title')).toBeVisible();
+      await expect
+        .poll(() =>
+          pill.evaluate((button) => {
+            const x = button.getBoundingClientRect().right + 40;
+            const hit = document.elementFromPoint(x, 20);
+            return {
+              inside: x < innerWidth,
+              content: !!hit?.closest('#chrome-fixture .tmt-ui-shell-main'),
+            };
+          }),
+        )
+        .toEqual({ inside: true, content: true });
       for (const className of ['selection-control', 'update-notice']) {
-        const painted = await page.evaluate((className) => {
-          const bar = document.querySelector('#chrome-fixture .tmt-ui-topbar')!;
-          const box = bar.getBoundingClientRect();
-          // The overlay sits across the middle of the bar, clear of the shell's menu button on a phone.
-          const left = box.left + box.width / 2 - 16;
+        const painted = await pill.evaluate((pill, className) => {
+          const button = pill.getBoundingClientRect();
+          const x = button.left + button.width / 2;
+          const y = button.top + button.height / 2;
           const overlay = document.createElement('div');
           overlay.className = className;
           overlay.textContent = 'Overlapping control';
-          // Stress the actual host classes in the header band without changing their z-index.
+          // Stress the real host overlay styles without changing their z-index.
           Object.assign(overlay.style, {
-            left: `${left + 8}px`,
-            top: `${box.top + 8}px`,
+            left: `${x - 8}px`,
+            top: `${y - 8}px`,
             width: '80px',
             height: '32px',
           });
           document.body.append(overlay);
-          const hit = document.elementFromPoint(left + 16, box.top + 16);
           const result = {
-            barOnTop: !!hit?.closest('.tmt-ui-topbar'),
+            pillOnTop: pill.contains(document.elementFromPoint(x, y)),
             position: getComputedStyle(overlay).position,
             zIndex: Number(getComputedStyle(overlay).zIndex),
           };
@@ -567,7 +612,7 @@ for (const width of [1440, 390, 320])
         }, className);
         expect(painted.position).toBe('fixed');
         expect(painted.zIndex).toBeGreaterThan(0);
-        expect(painted.barOnTop, `${className} must not cover the shared top bar`).toBe(true);
+        expect(painted.pillOnTop, `${className} must not cover the shared pill`).toBe(true);
       }
     });
 

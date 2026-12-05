@@ -402,6 +402,7 @@ export function DesignLibrary({
       <section
         ref={workspace}
         className="design-workspace"
+        data-shell-scroll-under
         data-shell-content-column
         aria-label="Design system library"
       >

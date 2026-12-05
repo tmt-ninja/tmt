@@ -1,13 +1,3 @@
-/* The List view scrolls within the viewport. */
-.colab-work-tabs[data-work-view='list'] {
-  height: calc(
-    100dvh - var(--colab-header-height) - var(--tmt-ui-shell-lead, 0px) -
-      var(--colab-footer-height, 0px)
-  );
-}
-.colab-work-tabs[data-work-view='list'] .home[data-page-list] {
-  height: 100%;
-}
 /* Work home (#6474): the page's layout around the browser-ui Work home parts, as the spec's Work
    mockup lays it out. The parts own their own look. */
 .work-home.tmt-ui-page {
