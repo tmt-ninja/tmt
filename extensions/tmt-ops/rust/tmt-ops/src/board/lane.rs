@@ -43,6 +43,7 @@ pub(super) enum Job {
     IdleAlert(super::idle_alert_editor::Task),
     Orchestration(super::orchestration::write::Task),
     Open(Opening),
+    ReadProviders,
     /// Save the header's token-rate window with no settings overlay open.
     TokenWindow(String),
     ViewState(super::view_state::Writer),
@@ -80,6 +81,7 @@ impl Job {
                 | Self::Notes(_)
                 | Self::Skills(_)
                 | Self::Versions
+                | Self::ReadProviders
                 | Self::DriverKeys { .. }
                 | Self::OfflineResume(_)
                 | Self::Standalone(_)
@@ -98,6 +100,7 @@ impl Job {
             Self::AcknowledgeAnswers(_) => "Acknowledging answers…",
             Self::Notes(_) => "Reading the checklist…",
             Self::Skills(_) => "Reading skills…",
+            Self::ReadProviders => "Reading providers…",
             Self::Versions => "Reading the versions…",
             Self::DriverKeys { .. } => "Reading the keys…",
             Self::SaveDriverKey(_) => "Saving the key…",
@@ -223,6 +226,7 @@ pub(super) fn run(core: &Core, labels: Option<&Refresh>, job: Job) -> BoardEvent
                 outcome,
             }
         }
+        Job::ReadProviders => BoardEvent::ProvidersRead(super::settings::read_providers(core)),
         Job::Open(opening) => {
             let board_pane = matches!(&opening, Opening::HostAction(_))
                 .then(|| {

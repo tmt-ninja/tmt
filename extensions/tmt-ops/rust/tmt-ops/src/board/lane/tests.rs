@@ -22,6 +22,7 @@ case "$1:$2" in
   config:show) printf '{"paths":{"global":"%s/config.json"},"resolved":{}}\n' "$root" ;;
   api:--session) IFS= read -r request; printf '%s\n' "$request" > "$root/api-input"; printf '%s\n' '{"identityId":"member","cwd":"/work","stdout":"","stderr":"","exitCode":0,"signal":null,"timedOut":false,"truncated":false}'; cat >/dev/null ;;
   api:*) cat > "$root/api-input"; if grep -q '"operation":"shell.run"' "$root/api-input"; then printf '%s\n' '{"identityId":"member","cwd":"/work","stdout":"","stderr":"","exitCode":0,"signal":null,"timedOut":false,"truncated":false}'; else printf '{"dataRoot":"%s/data"}\n' "$root"; fi ;;
+  providers:show) printf '%s\n' '{"providers":[{"provider":"agy","command":{"value":["agy"],"source":"file"},"env":{"SECRET":{"value":"never-print-test-value","source":"file"}}}]}' ;;
   whoami:*) cat "$root/caller" ;;
   *) printf '%s\n' '{"error":{"code":"UNEXPECTED","message":"Unexpected fake-Core call."}}'; exit 1 ;;
 esac
@@ -177,5 +178,20 @@ fn checklist_reads_use_the_worker_while_mutations_and_jumps_use_the_action_lane(
         },
         |_| panic!("jump reached the checklist worker"),
         |job| assert!(matches!(job, Job::Jump { member } if member == MEMBER)),
+    );
+}
+
+#[test]
+fn provider_read_uses_only_the_show_command_and_discards_values_on_the_lane() {
+    let f = Fixture::new();
+    let BoardEvent::ProvidersRead(Ok(providers)) = run(&f.core, None, Job::ReadProviders) else {
+        panic!("expected a loaded Providers section");
+    };
+    let printable = format!("{providers:?}");
+    assert!(printable.contains("SECRET"));
+    assert!(!printable.contains("never-print-test-value"));
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("calls")).unwrap(),
+        "providers show --json\n",
     );
 }
