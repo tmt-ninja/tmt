@@ -11,7 +11,6 @@ import {
 } from './design-system.js';
 import { pageLinkRequest, type PageLinkRequest } from './page-link-request.js';
 import { admitImageDownload, type ImageDownload } from './image-download.js';
-import { isHostedOrigin } from './hosted-location.js';
 import { validShellAnchor } from './shell.js';
 import { validateSelector, type QuoteSelector } from './thread-records.js';
 import type { PageLayout } from './page-layout.js';
@@ -219,10 +218,9 @@ function sameFrameDesign(
  * update or the end of the render replaced it. */
 export type SourceUpdate = 'applied' | 'remount' | 'superseded';
 
-/** Short hosted routes share the root build-owned renderer; mounted routes stay mount-relative. */
+/** The renderer resolves against the mounted app. */
 export function rendererUrl(baseUri: string): string {
-  const base = new URL(baseUri);
-  return new URL(isHostedOrigin(base.origin) ? '/renderer.html' : './renderer.html', base).href;
+  return new URL('./renderer.html', baseUri).href;
 }
 
 /** Only plaintext HTML and render metadata enter the opaque frame. Page scripts

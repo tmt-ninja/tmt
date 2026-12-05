@@ -35,11 +35,7 @@ and `limits.rs`; do not restate them.
   equality guard; `prune` keeps the update at the fold's sequence as its anchor. Native
   admission reads folds through `fold.rs` (`open_fold_object`, anchors from `fold_anchors`); catch-up
   sends the anchor frame, then the fold; the browser admits both in `Objects` through
-  `Admission.readFold`. A fold is not accepted as an `append` from another device yet. The cloud
-  publisher sends its retained anchor in `log` before the fold pair in `checkpoints`; the hosted
-  reader admits the anchor frame before either fold. Native cloud inbound installs a pair (and a
-  fold's anchor) for a stream it holds nothing of with `Store::bootstrap`, one transaction; the
-  stream position is `store::position`, the one definition `stream_head` and `append_in` share.
+  `Admission.readFold`. A fold is not accepted as an `append` from another device.
   `contracts/vectors/fold-v1.json` is replayed by `src/fold_vectors.rs`, `tests/fold_vectors.rs` and
   `test/fold-own.test.ts`.
 - Overflow, an unknown or pruned cursor and any abnormal close end in `RESYNC_REQUIRED`:
@@ -72,28 +68,6 @@ and `limits.rs`; do not restate them.
   Own publication completes only after the submitting tab's connection has admitted and
   folded its records. A relay acknowledgement alone cannot authorize dependent discussion
   or Ask reads; a bounded catchup failure ends the connection without another send.
-
-## Hosted reader
-
-`hosted-main`/`hosted-entry` own origin routing, explicit sign-in and the selected parsed link;
-`reader-keys` selects the reviewed door/hosted link-device derivation. `hosted-bootstrap` loads one exact release
-declaration and Remote SDK, and keeps the reference the SDK verified for the page origin (the origin,
-which may be a dedicated Hosting site, and the public config; Colab never derives a host from the
-project) that `hosted-entry` requires every sealed port's config to equal; `hosted-admission` retains the single enrollment attempt and reads
-page hints. `hosted-session` and `hosted-interests` fence, close and join one three-interest group
-before switching or bounded recovery. `hosted-budget` owns the cross-tab origin ledger.
-`hosted-discovery`/`hosted-query` bound finite reads; `hosted-documents` reconstructs the native
-mapping's exact originals. `hosted-authority` feeds Admission; `hosted-reader` routes wake reads through the chain
-inventory and admitted heads, verifies observed writers, then reuses Objects/Catchup/Fold before ReaderApp. For an
-editor link, `hosted-entry` answers a confirmed edit request with the same `PageAnswer` and `EditTooLarge` as
-the door, kept per selected page across hidden and recovered sessions and ended when the page is
-left; only not sent and unconfirmed (`EditRequestOutcome`) are hosted-only; a race lost to another holder of the link reads as not sent.
-The [hosted contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#hosted-page-consumer-2452-b4-3122)
-owns limits, refusals and the committed epoch-baseline carrier.
-`hosted-documents` selects its unique complete original from existing checkpoints discovery;
-`hosted-reader` reuses Catchup/Admission and the Worker before applying checkpoints or the tail. `link-edit.sendEditRequest` prepares the request;
-`hosted-publish` sends frozen originals once. `own-seal` shares native Writer's `Admission.ownAuthor` path.
-Hosted owns the serialized own-record sender, never Firebase or content writes.
 
 ## Isolated decoder
 
@@ -140,7 +114,7 @@ Hosted owns the serialized own-record sender, never Firebase or content writes.
   owner. The isolated decoder prepares and replays each action; no parent parses Yjs.
   Dashboard metadata survives fresh epoch baselines. Source operations refuse dashboards; export
   publishes their canonical value as `shell.json`. The owner app draws a dashboard as the
-  [dashboard](architecture-state.md#the-dashboard); the shared and hosted readers show a
+  [dashboard](architecture-state.md#the-dashboard); the shared reader shows a
   neutral notice, never the empty wire text container.
   The [Dashboards contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#dashboards-3648)
   owns roots, action grammar, attribution and shared validation vectors.
@@ -351,7 +325,7 @@ Hosted owns the serialized own-record sender, never Firebase or content writes.
 - `document-images.ts` resolves only verified current document descriptors through the existing
   `AttachmentBinding.open` read owner; `renderer.ts` fences the bounded raster copies by render,
   image request and disclosure scope. The opaque port carries display copies/placeholders, never
-  keys or object authority. ReaderApp uses the same read-only binding; Firebase has no blob path.
+  keys or object authority. ReaderApp uses the same read-only binding.
 - `block-image-session.ts` owns a trusted block page's raster queue. The Live attachment gate
   starts it after the first verified view. It keeps bounded full-size blob copies by attachment ID
   and descriptor identity, and revokes them on descriptor replacement, scope loss or page teardown.

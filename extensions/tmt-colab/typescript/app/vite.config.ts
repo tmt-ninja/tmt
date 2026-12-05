@@ -150,15 +150,12 @@ export default defineConfig(({ mode }) => ({
   // The page runtime's compiler is a prebuilt browser script, so the lib build appends it as text
   // instead of bundling it (see src/runtime/entry.ts and scripts/verify-runtime.mjs).
   plugins: [
-    ...(mode === 'production' || mode === 'hosted'
+    ...(mode === 'production'
       ? [
           bundledLicenseOutput({
             sourceRoot: fileURLToPath(new URL('../../../../', import.meta.url)),
             metadataFile: fileURLToPath(
-              new URL(
-                `../../../../rust/target/bundled-notices/colab-${mode === 'hosted' ? 'hosted' : 'app'}.json`,
-                import.meta.url,
-              ),
+              new URL('../../../../rust/target/bundled-notices/colab-app.json', import.meta.url),
             ),
           }),
         ]
@@ -166,14 +163,6 @@ export default defineConfig(({ mode }) => ({
     mermaidFiveKinds(),
     react(),
     designTokens(),
-    {
-      name: 'colab-hosted-entry',
-      apply: () => mode === 'hosted',
-      transformIndexHtml: {
-        order: 'pre',
-        handler: (html) => html.replace('/src/main.tsx', '/src/hosted-index.tsx'),
-      },
-    },
     {
       name: 'colab-shared-design-data',
       apply: () => mode === 'module',
@@ -372,9 +361,7 @@ export default defineConfig(({ mode }) => ({
                 rollupOptions: { output: diagramChunk },
                 license: {
                   fileName:
-                    mode === 'production' || mode === 'hosted'
-                      ? 'THIRD-PARTY-NOTICES.json'
-                      : 'THIRD-PARTY-NOTICES.txt',
+                    mode === 'production' ? 'THIRD-PARTY-NOTICES.json' : 'THIRD-PARTY-NOTICES.txt',
                 },
               },
 }));

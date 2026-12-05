@@ -169,10 +169,10 @@ it('reports a stale tab and an older serve independently of a failing read', asy
   expect(w.notified()).toBe(1);
 });
 
-it.each(['/', '/colab', '/pair', '/read/page', '/p/page'])(
-  'never probes the native serve release from hosted entry %s',
+it.each(['/', '/pair'])(
+  'never probes the native serve release from a detached route %s',
   async (path) => {
-    const url = new URL(path, 'https://demo-colab-reader.web.app');
+    const url = new URL(path, 'https://preview.example.test');
     const requests: string[] = [];
     vi.stubGlobal('location', url);
     vi.stubGlobal('document', {

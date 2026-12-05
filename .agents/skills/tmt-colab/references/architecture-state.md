@@ -24,10 +24,8 @@ The [Ask agent reference](ask-agent.md) owns SDK operations and the read-only
 Agents observation boundary; the [message editing boundary](#message-editing-boundary)
 owns composer dispatch. [Discussion](discussion.md) and [page chrome](page-chrome.md)
 own parent-admitted thread activation, inline question space, slots and themes.
-[Stream sync and publication](architecture-sync-decoder.md) owns hosted links,
-log-anchor/checkpoint admission and per-action routing. The hidden
-`deploy-declaration --json` command follows the contract's Firestore declaration
-admission, rather than defining a second codec here.
+[Stream sync and publication](architecture-sync-decoder.md) owns log-anchor and checkpoint
+admission and per-action routing.
 
 [Attachment grammar](../../../../extensions/tmt-colab/contracts/attachment-v1.md)
 and colab-v1 own authenticated staging and removal. The mount's object adapter
@@ -85,44 +83,7 @@ read-only. Native Session reads use registration/readers' actual context and eli
 addressed wraps or owner-signed public keys; browser history keys are opaque addressed-wrap
 handles. `object_channel.rs` owns the raw handshake on the existing MountSocket,
 fresh public Remote discovery and replacement/join of each neutral Bus generation.
-The dormant sealed-document client shares that generation's one dispatcher and
-ordered request counter with objects. `object_channel/sealed.rs` correlates sync
-results, coalesces Changed hints and retains terminal interests until confirmed
-cancellation or generation close. `object_channel/documents.rs` maps Colab fields to
-canonical REST Values and page-bound IDs; checksums and routing metadata confer
-no admission. The public opaque SealedClient has no standalone constructor.
-`object_channel/cloud_sync.rs` is the serve's one cloud-sync worker, started by `socket.rs` beside the rekeyer
-and stopped after the object channel closes. Per generation it asks Remote to activate (the
-binary injects `supervisor::activate_sync`), waits for that generation's channel, binds, and
-keeps the most recently active page published: `object_channel/cloud_sync/publisher.rs` creates the page's
-admission rows (including a live link's `links` row), then the signed membership and chain
-originals of the streams this machine writes and the chains of each live link's unrevoked
-devices (`link_device_chains`), the epoch's signed baseline (from the second epoch, in
-the `checkpoints` carrier under the hash its `epoch.advance` names), the wraps (including those addressed to
-links), then each local original in sequence, and `object_channel/cloud_sync/local.rs` reads them from the
-Store and records a position only after the exact original was created or read back identical
-(`store/publication.rs` owns the positions). An ended link's cloud rows are removed by the publisher's
-retirement step (`links` row, then its `holders`), driven by `link_publications`. This machine writes the
-root-local writer its keyring names (every CLI write and browser Save, with no registration row) and the devices
-it registered; `OwnerTransaction::is_local_device` is the one decision, used by both the publisher and the inbound
-path, and a chain imported from the cloud stays foreign. `sync.rs` reports the page a peer opened or wrote
-through `ActivePage`, and `socket.rs` also touches it after a management change (`Applied.touched`); the worker never retries a refusal Remote will not change by itself
-(`object_channel/cloud_sync/activation.rs`) and shows its one line once. The same worker is the reader of that page:
-`object_channel/cloud_sync/interests.rs` holds the three interests whose notices only wake it,
-`reader.rs` discovers the signed authority, one foreign stream's log tail and, for a stream this
-machine holds nothing of, the page's checkpoints, and
-`inbound.rs` (`Puller`) compares the cloud's membership log with the owner log, then follows
-each foreign stream from the Store's `stream_head`; the worker reads only when a read is due (a
-newly watched page, a notice, an unfinished read), and chains are read again at most once per
-`CHAIN_RECHECK` after a log notice. `inbound/store.rs` admits an original with
-`Snapshot::open_stream_object` (the fold that reads stored objects), keeps the writer's verified
-chain for later catch-up, and applies it through
-`Server::ingest`, the split of the browser append path, so one apply path serves both and nothing
-that arrived is queued for publication; a checkpoint pair (and a fold's anchor) goes through
-`Server::ingest_bootstrap` and `Store::bootstrap` instead. A refused writer stops alone, per page and epoch; `stops.rs` keeps the
-page's stopped state in the worker's memory and the lines announce each transition.
-Adopting a cloud-only log, forks, attachments and a second machine's own
-enrollment are not implemented.
+The public opaque SealedClient has no standalone constructor.
 Its `admission` module captures the actual peer, current native context, exact
 request and reference/target; `peer` serializes bounded original-ID calls without
 retries. Reader tickets take precedence over a paired cookie and never upload.
@@ -179,7 +140,7 @@ owns fields, bounds and CLI repairs. `page/metadata.rs` adapts the closed owner-
 through the same conditional publisher and operation/status store. The browser's
 `metadata-dialogs.tsx` owns only its selection/refusal lifetime; verified registry/answer projections
 supply its state and creator defaults. `question-registry-view.tsx` shares read-only rows with Reader
-Info; the native/hosted readers reuse admitted own records and existing writer-provenance checks. See [page chrome](page-chrome.md) for controls and role limits.
+Info; the local share-link readers reuse admitted own records and existing writer-provenance checks. See [page chrome](page-chrome.md) for controls and role limits.
 
 ## App build entries
 
@@ -612,27 +573,18 @@ is added.
 - Receipts are create-only: an exact retry returns the stored receipt, a conflicting
   envelope freezes its stream. Checkpoint publication prunes a shared prefix only when
   every namespace with updates there has a checkpoint at the same sequence/hash; pinned
-  checkpoints and receipt identities survive. `store/publication.rs` tracks
-  a stable verified binding and own stream without copying payloads. Initial tracking
-  starts from the current paired checkpoint and contiguous retained tail; its cut
-  is pending, never presumed published. Exact acknowledgements/readbacks advance
-  progress; protected update pruning stops there. The newest paired checkpoint
-  remains available while historical pairs may be superseded. A wrong binding,
-  uid, hash, sequence or epoch cannot advance progress, and missing history refuses.
-  Metadata counts toward page capacity, is bounded by the namespace budget, and
-  is deleted with page data. The metadata itself does no networking: `serve` attaches
-  the native cloud-sync worker (`socket.rs` `with_cloud_sync`) only when its deploy
-  declaration can be produced and the sync server is registered.
-  Capacity returns `Fault::Capacity`; nothing is evicted.
+  checkpoints and receipt identities survive. `store/publication.rs` bounds local pruning at
+  the verified paired checkpoint and preserves owner-fold anchors. A retained legacy stream
+  publication cursor does not affect local pruning or recovery eligibility. The retirement keeps
+  stored rows intact. Capacity returns `Fault::Capacity`; it does not evict data.
 - The shared create-only append samples the injected server clock only for new
   content, in the same transaction as its receipt. Page time is nondecreasing; exact
   replay, own/discussion/Ask updates, checkpoints and policy/epoch changes do not
   refresh it. A failed later operation receipt rolls back content and time together.
   `owner/bootstrap.rs` verifies the owner log and supplies one retention/expiry
-  projection to inspection and mounted discovery. The expiry is the cloud's: the cloud-sync
-  publisher reports each confirmed write of a page row (`Local::page_row_confirmed`) and
-  `Store::confirm_page_row` keeps the latest expiry per page and epoch (`cloud_page_rows`,
-  schema 11); nothing is derived from local activity, and unsigned dates remain display hints.
+  projection to inspection and mounted discovery. Older stores can retain a confirmed expiry
+  in `cloud_page_rows` (schema 11). The mounted runtime reads that history and writes no new
+  confirmations. An unsigned date is only a display hint.
 - The store never decides authority. Callers verify signatures, roles, sessions and epochs
   before an append (`Admission`, below).
 
@@ -947,8 +899,7 @@ policy while committing the statement, projection, monotonic `pages.last_activit
 `pages.last_update_at_ms` remains the last content edit and is unchanged by restore.
 Exact receipt replay does not refresh activity. Archive and restore end existing page sessions
 with `RESYNC_REQUIRED`; replacement verifies current policy before writing and never submits
-retained drafts automatically. The existing touched-page cloud activation republishes the open
-state; confirmed cloud expiry remains the result of a confirmed publication, not a local guess.
+retained drafts automatically.
 
 Each row has a leading checkbox (`BrowserListRow`'s `leading` slot) when the transport has
 `management`. The selection is a set of page IDs in `Home`; what counts is the selected pages the
@@ -1027,25 +978,23 @@ changed scope, a second stale head and unknown outcomes never rebuild (colab-v1 
   `Expired` is the link's answer and refuses, any other error leaves the request undecided) and runs
   the request as a `SaveJob` with `for_request` through the same `run_save_job` and `finish_save` as
   a browser Save, answering no peer. Decisions live in the Store's `edit_decisions` (schema 12), at
-  most `EDIT_DECISIONS` per epoch, checked before a request is saved. Two callers: a link session's
-  connection after its own original is stored (the pages in `State::requests_due`, all settled by
-  the next connection to poll), and the cloud pass (`Inbound::settle`) after it read new link
-  originals or first read a page.
+  most `EDIT_DECISIONS` per epoch, checked before a request is saved. A link session schedules
+  settlement after storing its own original; the next connection poll settles the pages in
+  `State::requests_due`.
 - Version-2 `edit-request` records carry only creator/handled/reopen metadata. `edit_request/metadata.rs`
   owns grammar, target comparison and the existing bounded Core identity read; `sync/edit_requests.rs`
   automatically publishes through the existing metadata `SaveJob`, without an approval queue.
   The relevant content before-image is checked before a fresh conditional revision, so the request's
   own append does not invalidate its base. Schema 19 retains the first terminal save result with
-  the decision; owner-authenticated `edit-result` own records transport it to door and hosted
-  readers. Recovery uses the same operation journal before reevaluating a target and republishes
+  the decision; owner-authenticated `edit-result` own records transport it to the local share-link
+  reader. Recovery uses the same operation journal before reevaluating a target and republishes
   only a lost receipt. Source-request behavior is unchanged. The [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#editor-metadata-requests-5195-a-5256)
   owns fields, identity refusals, provenance and replay rules. `link-metadata.ts` builds requests
   and retains their receipt observations and UI status across dialog closure, UI recovery and
   same-epoch reconnects;
   `Objects.statusWriter` and the client codec bind results to verified owner membership and the
   exact request. `reader-metadata.tsx` owns direct editor controls, the frozen creator before-image
-  and focus restoration, independently of Source drafts. Door and hosted entries supply only their
-  existing own senders; page/epoch replacement ends observations and the door writer/tab channel.
+  and focus restoration, independently of Source drafts. The local entry supplies its existing own sender; page/epoch replacement ends observations and the door writer/tab channel.
   Viewers, commenters, archived pages and absent legacy registries gain no actions.
 
 `quick-switcher-dialog.tsx` composes the website Search presentation over the existing
@@ -1173,7 +1122,7 @@ transport port `readingDetails`) of the first `READING_DETAILS_PAGES` chapters, 
 as `unavailable`, so a chapter never loads forever. The dashboard stores and writes none: opening a
 chapter never marks a reading read (only the page's own `Mark read` does), and returning to the
 dashboard reads again. Editing stays with the seven validated actions; the browser has no edit
-controls, and the shared and hosted readers keep `ShellNotice`.
+controls, and the shared readers keep `ShellNotice`.
 
 ## Trusted browser management
 
@@ -1308,7 +1257,7 @@ through `PageRouting.open`; and `AddSubpageDialog` (`work-add-dialog.tsx`), whic
   path without Live, Ask, an editor or Subscribe. It serializes canceled generations until
   their read work joins; `TitleCache.fillMissing` cannot replace a foreground/cached hint.
 - Paired Live and the shared reader explicitly Subscribe after catch-up. A valid
-  Subscribe selects the cloud active page, as does every successful store; existing early
+  Subscribe selects the foreground stream; existing early
   write wakes are unchanged. A Home Hello/ACK does not select it.
 - `router.tsx` and `share-dialog.tsx` use them as display labels, with UUIDs under Details and the
   explicit unopened fallback; the parent tab title follows the live page. A later

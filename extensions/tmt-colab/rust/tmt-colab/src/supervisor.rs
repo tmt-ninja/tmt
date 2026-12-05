@@ -17,7 +17,6 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use tmt_colab::cloud_sync::{Activation, ActivationFailure, Refusal};
 
 /// How long a starting door may take to print its descriptor.
 const READY: Duration = Duration::from_secs(15);
@@ -91,72 +90,6 @@ impl Access {
             },
         }
     }
-}
-
-/// Called by the generation worker only after Colab's listener is accepting.
-/// The running Remote owns startup selection; no private records or fallback.
-pub(crate) fn activate_sync(deadline: Instant) -> Result<Activation, ActivationFailure> {
-    let invoke = |words: &[&str]| -> Result<String, ActivationFailure> {
-        let (success, reply) =
-            crate::door::remote_call_until(words, deadline).ok_or(ActivationFailure::Local)?;
-        if success {
-            Ok(reply)
-        } else {
-            Err(
-                RemoteFailure::parse(&reply).map_or(ActivationFailure::Local, |failure| {
-                    ActivationFailure::Remote(Refusal {
-                        code: failure.code,
-                        state: failure.state,
-                    })
-                }),
-            )
-        }
-    };
-    let left = deadline
-        .checked_duration_since(Instant::now())
-        .ok_or(ActivationFailure::Local)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| ActivationFailure::Local)?;
-    let milliseconds = now
-        .checked_add(left)
-        .and_then(|n| u64::try_from(n.as_millis()).ok())
-        .ok_or(ActivationFailure::Local)?
-        .to_string();
-    let reply = invoke(&[
-        "__activate",
-        "--extension",
-        "colab",
-        "--deadline-ms",
-        &milliseconds,
-        "--json",
-    ])?;
-    activation_of(&reply)
-}
-
-/// The activation a successful `__activate` reply describes: exactly the generation and the
-/// project serve resolved at its start. A reply without a project is refused; an older Remote
-/// answers with its own outdated-serve error instead of a reply.
-fn activation_of(reply: &str) -> Result<Activation, ActivationFailure> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Activated {
-        generation: String,
-        project: String,
-    }
-    let Activated {
-        generation,
-        project,
-    } = serde_json::from_str(reply).map_err(|_| ActivationFailure::Local)?;
-    let valid = !project.is_empty()
-        && project.len() <= 64
-        && project
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if !valid {
-        return Err(ActivationFailure::Local);
-    }
-    Activation::from_reply(project, &generation).ok_or(ActivationFailure::Local)
 }
 
 /// Owns one started door until dropped. Remote owns the port policy.
@@ -543,38 +476,6 @@ fn join_until<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const GENERATION: &str = "22222222-2222-4222-8222-222222222222";
-
-    #[test]
-    fn a_reply_binds_to_the_project_it_names() {
-        let reply = format!(r#"{{"generation":"{GENERATION}","project":"demo-one"}}"#);
-        let activation = activation_of(&reply).unwrap();
-        assert_eq!(activation.project, "demo-one");
-    }
-
-    #[test]
-    fn a_reply_without_a_project_is_refused() {
-        let reply = format!(r#"{{"generation":"{GENERATION}"}}"#);
-        assert_eq!(activation_of(&reply).err(), Some(ActivationFailure::Local));
-    }
-
-    #[test]
-    fn a_reply_with_an_unknown_field_or_a_bad_project_or_generation_is_refused() {
-        for reply in [
-            format!(r#"{{"generation":"{GENERATION}","project":"demo-one","extra":1}}"#),
-            format!(r#"{{"generation":"{GENERATION}","project":"Demo One"}}"#),
-            format!(r#"{{"generation":"{GENERATION}","project":""}}"#),
-            r#"{"generation":"not-an-id","project":"demo-one"}"#.to_owned(),
-            r#"{"project":"demo-one"}"#.to_owned(),
-        ] {
-            assert_eq!(
-                activation_of(&reply).err(),
-                Some(ActivationFailure::Local),
-                "{reply}"
-            );
-        }
-    }
 
     #[test]
     fn failed_start_cleanup_remains_unconfirmed_at_close() {

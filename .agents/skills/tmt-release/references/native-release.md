@@ -13,10 +13,10 @@ prove archives or public installation.
 Archive, installer, upgrade and public smoke verifiers share `native-runtime-proof.mjs`
 for linkage, exact embedded skills and SQLite reopen behavior; each caller retains
 its independent inventory/checksum/notices and failure/cleanup checks. Colab release
-builds prepare Remote’s Firebase client before the hosted app and pin both mounted
-and hosted inputs for Cargo. The Colab proof requires `hosting-bundle --json` to
-match `deploy-declaration --json` exactly, including manifest CSP and file hashes,
-and checks that archive notices cover the hosted dependencies.
+builds pin the mounted app inputs for Cargo. The release proof checks the embedded
+app over the local socket against the expected inventory and verifies its notices.
+Historical archives declaring a plain hosted tree still undergo archive inventory
+and extraction validation.
 
 ## Native pipeline
 
@@ -157,7 +157,7 @@ only cargo-about inventories; the ordinary notice/archive modes retain combined 
 Inventories, diagnostics and timings remain under `rust/target/native-notices/verified/` and
 are uploaded as CI evidence. This performs no native compilation and proves notices only.
 
-Colab's default/hosted Vite notice output retains private JSON under
+Colab's Vite notice output retains private JSON under
 `rust/target/bundled-notices/`, outside the served and embedded app inventories.
 Code quality evaluates the default build's JSON after `build:bundles` with
 `bundled-license-policy.mjs`; failure names the package at that step, not inside Vite.

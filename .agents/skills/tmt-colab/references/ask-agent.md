@@ -202,8 +202,7 @@ there is no controller-lifetime cap. Explicit Send admission reads remain indepe
 owns one page rendering clock, and the shared `AskPanel` renders the same line in
 Chat and annotations. Stopped, missing, invalid or stale observation never animates.
 The contract's [working-state line](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-working-state-line-3331)
-owns exact copy, owner-clock comparisons, horizon and hosted cost limits. No hosted
-inventory operation is introduced.
+owns exact copy, owner-clock comparisons and the observation horizon.
 
 ## Core's message state
 

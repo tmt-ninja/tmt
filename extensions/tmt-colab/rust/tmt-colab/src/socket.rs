@@ -8,7 +8,6 @@ use crate::{
     Result,
     assets::{self, App},
     attachments::slots::StagingSlots,
-    cloud_sync::{self, ActivePage, CloudSync, PageRef},
     control::{self, Control, StopReply},
     keyring::{Layout, StateFault},
     limits, management,
@@ -118,14 +117,6 @@ pub struct MountSocket {
     sync: Option<Server<OwnerAdmission>>,
     objects: Arc<ChannelOwner>,
     slots: Option<Arc<StagingSlots>>,
-    cloud: Option<Cloud>,
-}
-/// Everything the cloud-sync worker is started with, held until the serve loop begins.
-struct Cloud {
-    activity: ActivePage,
-    config: cloud_sync::Config,
-    layout: Layout,
-    owner: [u8; 32],
 }
 #[derive(Clone)]
 struct Browser {
@@ -189,7 +180,6 @@ impl MountSocket {
             sync: None,
             objects: Arc::new(ChannelOwner::new(Arc::new(|| None))),
             slots: None,
-            cloud: None,
         })
     }
     /// Share the serve's owner-activity observations with the owner list (#6474).
@@ -232,29 +222,6 @@ impl MountSocket {
         self.slots = Some(Arc::new(StagingSlots::open(layout)?));
         Ok(self)
     }
-    /// Run the native cloud-sync worker for this space while serving. It follows the pages the
-    /// sync server reports as active and needs the registered sync server first.
-    pub fn with_cloud_sync(
-        mut self,
-        layout: &Layout,
-        owner: [u8; 32],
-        config: cloud_sync::Config,
-    ) -> Result<Self> {
-        let sync = self
-            .sync
-            .as_ref()
-            .ok_or("Cloud sync needs the registered sync server.")?;
-        let activity = ActivePage::default();
-        sync.set_activity(activity.clone())
-            .map_err(|_| "Sync lock poisoned.")?;
-        self.cloud = Some(Cloud {
-            activity,
-            config,
-            layout: layout.clone(),
-            owner,
-        });
-        Ok(self)
-    }
     pub fn run(self, stop: &AtomicBool) -> Result<()> {
         self.run_until_replacement(stop, &AtomicBool::new(false))
             .map(|_| ())
@@ -264,7 +231,7 @@ impl MountSocket {
     /// no new request is admitted; already admitted saves and maintenance finish before close.
     /// The caller performs normal door cleanup after this socket and registration close.
     pub fn run_until_replacement(
-        mut self,
+        self,
         stop: &AtomicBool,
         replacement: &AtomicBool,
     ) -> Result<bool> {
@@ -279,19 +246,6 @@ impl MountSocket {
                 Arc::clone(&self.objects),
                 Arc::clone(slots),
                 Arc::clone(registration),
-                sync.clone(),
-            )?),
-            _ => None,
-        };
-        let activity = self.cloud.as_ref().map(|cloud| cloud.activity.clone());
-        let cloud = match (self.cloud.take(), &self.sync) {
-            (Some(cloud), Some(sync)) => Some(CloudSync::serve(
-                Arc::clone(&self.objects),
-                cloud.activity,
-                cloud.config,
-                cloud.layout,
-                cloud.owner,
-                self.browser.space_id.clone(),
                 sync.clone(),
             )?),
             _ => None,
@@ -372,7 +326,6 @@ impl MountSocket {
                     let objects = Arc::clone(&self.objects);
                     let slots = self.slots.clone();
                     let rekey = rekeyer.as_ref().map(Rekeyer::nudge);
-                    let activity = activity.clone();
                     let handle =
                         thread::Builder::new()
                             .name("colab-socket".into())
@@ -389,7 +342,6 @@ impl MountSocket {
                                         objects: &objects,
                                         slots: slots.as_deref(),
                                         rekey: rekey.as_ref(),
-                                        activity: activity.as_ref(),
                                     },
                                 )
                             })?;
@@ -411,9 +363,6 @@ impl MountSocket {
         self.objects.close();
         if let Some(rekeyer) = rekeyer {
             rekeyer.stop();
-        }
-        if let Some(cloud) = cloud {
-            cloud.stop();
         }
         let mut panicked = false;
         for worker in workers {
@@ -463,8 +412,6 @@ struct MountedServices<'a> {
     objects: &'a ChannelOwner,
     slots: Option<&'a StagingSlots>,
     rekey: Option<&'a Nudge>,
-    /// Wakes the cloud-sync worker for a page.
-    activity: Option<&'a ActivePage>,
 }
 fn serve(
     mut socket: UnixStream,
@@ -480,7 +427,6 @@ fn serve(
         objects,
         slots,
         rekey,
-        activity,
     } = services;
     let request = match acquire(&mut socket) {
         Ok(request) => request,
@@ -826,20 +772,6 @@ fn serve(
                 // A change may have advanced an epoch; the worker looks for attachments to re-seal.
                 if let Some(rekey) = rekey {
                     rekey.now();
-                }
-                // Links, members and policy decide what the cloud copy must hold or no longer hold,
-                // so the worker looks at the pages they concern without waiting for an edit.
-                if let (Some(activity), Some(registration)) = (activity, registration) {
-                    for page in &committed.touched {
-                        let epoch = registration.lock().ok().and_then(|r| r.page_epoch(page));
-                        if let Some(epoch) = epoch {
-                            activity.touch(PageRef {
-                                space: browser.space_id.clone(),
-                                page: page.clone(),
-                                epoch,
-                            });
-                        }
-                    }
                 }
                 if let Some(page) = committed.deleted_page
                     && let Some(source) =

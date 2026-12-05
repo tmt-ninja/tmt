@@ -10,21 +10,16 @@ import '@tmt/browser-ui/static.css';
 import './reader-style.css';
 import { probeCapabilities } from '@tmt/colab-client';
 import { UnsupportedBrowserNotice } from './notice-card.js';
-import { isHostedOrigin } from './hosted-location.js';
-import { startHosted } from './hosted-main.js';
 
 /** Public entry for a share link. The fragment holds the seed: it leaves the address bar
  * before anything else runs and is never stored, logged or sent to the server. */
-const hosted = isHostedOrigin(location.origin);
-let fragment = hosted ? '' : location.hash;
-if (!hosted) {
-  history.replaceState(history.state, '', location.pathname + location.search);
-  // Pasting the original link into this tab is a same-document navigation.
-  // Re-enter through the normal link parser and retire any previous reader session.
-  addEventListener('hashchange', () => {
-    if (location.hash) location.reload();
-  });
-}
+let fragment = location.hash;
+history.replaceState(history.state, '', location.pathname + location.search);
+// Pasting the original link into this tab is a same-document navigation.
+// Re-enter through the normal link parser and retire any previous reader session.
+addEventListener('hashchange', () => {
+  if (location.hash) location.reload();
+});
 const root = createRoot(document.getElementById('root')!);
 let shown: ReaderState = { kind: 'opening' };
 let files: AttachmentBinding | undefined;
@@ -46,10 +41,6 @@ const show = (state: ReaderState) => {
   render();
 };
 async function start() {
-  if (hosted) {
-    await startHosted(root);
-    return;
-  }
   try {
     await probeCapabilities();
   } catch {

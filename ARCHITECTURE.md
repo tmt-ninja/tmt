@@ -237,6 +237,6 @@ parses Yjs. No browser route serves plaintext except owner-only local page title
 the browser Worker provides resource containment, not a security sandbox.
 
 The [Colab contract](extensions/tmt-colab/contracts/colab-v1.md) owns behavior and
-hosted packaging. The [Colab skill](.agents/skills/tmt-colab/SKILL.md) routes module,
+the mounted application boundary. The [Colab skill](.agents/skills/tmt-colab/SKILL.md) routes module,
 content, attachment, design-system and verification details. Shared visual sources
 remain owned by [tmt-design](.agents/skills/tmt-design/SKILL.md).

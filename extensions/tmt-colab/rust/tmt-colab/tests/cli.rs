@@ -6257,7 +6257,6 @@ fn full_management_confirmation_input_and_retention_reads_preserve_state() {
         assert!(help.contains("tmt colab"));
         if command == ["share", "member", "add"] {
             assert!(help.contains("Advanced or scripted use"));
-            assert!(help.contains("Member invitation flows come with the Firestore stage"));
         }
         assert!(!pilot.root.join("selected").exists());
     }

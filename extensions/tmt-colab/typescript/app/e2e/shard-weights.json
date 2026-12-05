@@ -68,7 +68,6 @@
     "gallery-hosted.spec.ts": 5,
     "header-actions-look.spec.ts": 25,
     "home-fill.spec.ts": 30,
-    "hosted-reader.spec.ts": 70,
     "inline-slots.spec.ts": 5,
     "large-page-idle.spec.ts": 27,
     "large-page-update.spec.ts": 7,

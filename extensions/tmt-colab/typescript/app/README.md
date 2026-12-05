@@ -1,11 +1,8 @@
 # Colab browser app
 
-The React/Vite app serves paired mounted pages, a detached local sample preview and hosted
-read-only links. The mounted controller uses Remote's session/key certification and Colab's
-verified bootstrap. The hosted entry uses Remote's Firebase SDK with the reviewed Colab
-mapping and existing Admission/Objects/Catchup verification; it exposes no Writer or Ask.
-The [hosted consumer contract](../../contracts/colab-v1.md#hosted-read-only-page-consumer-2452-b4)
-owns enrollment, the origin guard, cancellation/recovery and the epoch-1 limit.
+The React/Vite app serves paired mounted pages, local share-link readers and a detached sample
+preview. The mounted controller uses Remote's session and key certification and Colab's verified
+bootstrap.
 
 The executable serves an immutable app inventory at startup. Build with
 `TMT_COLAB_APP_DIR=/absolute/path/to/dist` to embed the complete Vite output,

@@ -112,10 +112,7 @@ describe('Colab acceptance shards', () => {
       'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"'
     );
     const acceptanceJob = workflow.split('\n  colab-acceptance:\n')[1];
-    expect(acceptanceJob).toContain('read -r -a selected <<< "$shard_files"');
-    expect(acceptanceJob).toContain(
-      'if [ "$file" != acceptance/hosted-bundle.spec.ts ]; then files+=("$file"); fi'
-    );
+    expect(acceptanceJob).toContain('read -r -a files <<< "$shard_files"');
     expect(acceptanceJob).toContain('if [ "${#files[@]}" -eq 0 ]; then');
     expect(files.every((file) => /^[a-z0-9-]+\.spec\.ts$/.test(file))).toBe(true);
   });

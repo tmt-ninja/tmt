@@ -422,12 +422,7 @@ jobs:
         run: |
           set -euo pipefail
           shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"
-          read -r -a selected <<< "$shard_files"
-          files=()
-          # The GUI handoff deletes the retired spec after this change lands (#7264).
-          for file in "${selected[@]}"; do
-            if [ "$file" != acceptance/hosted-bundle.spec.ts ]; then files+=("$file"); fi
-          done
+          read -r -a files <<< "$shard_files"
           if [ "${#files[@]}" -eq 0 ]; then
             echo "Shard ${{ matrix.shard }} of 4 has no spec files; refusing to run the whole suite." >&2
             exit 1

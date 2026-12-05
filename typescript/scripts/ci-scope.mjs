@@ -534,7 +534,7 @@ export function selectColabHarness(paths, map = componentMap()) {
 
 // The app component suite renders the app in Chromium against its own dev server, so it
 // reads the app, the client and design system it imports, and the lockfile; it needs no
-// Rust. Native-fixture specs skip there; the PR-selected hosted job owns the served proof.
+// Rust. Native-fixture specs skip there; the PR-selected native served job owns that proof.
 // Keep the selector's lockfile reader here. The native verification image
 // copies this module for its Node-only component policy consumers.
 const PNPM_LOCKFILE = 'typescript/pnpm-lock.yaml';

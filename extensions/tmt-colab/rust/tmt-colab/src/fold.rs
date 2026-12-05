@@ -398,44 +398,6 @@ impl Snapshot {
     ) -> Result<Self> {
         Self::capture_epoch(store, key, page, epoch, false)
     }
-    /// The authority for admitting originals of a page at its current epoch, with none of its
-    /// stored objects: the verified owner log, the page secret and the retained devices, plus
-    /// `extra` chains read from the cloud. Each chain is verified against the log when an
-    /// original names its device, never here.
-    pub(crate) fn admission(
-        store: &Store,
-        key: &Keyring,
-        page: &str,
-        extra: Vec<Device>,
-    ) -> Result<Self> {
-        values::generated_id(page)?;
-        store.owner_read(&key.space_id, &key.owner_public(), |tx| {
-            let (states, payloads) = verify_log(&tx.log()?, key, page)?;
-            let authority = states.last().ok_or(OwnerFault::Invalid)?.clone();
-            let epoch = tx.current_epoch(page)?;
-            if tx.head() != Some(&authority.head)
-                || authority.policy.deleted
-                || epoch != authority.policy.epoch
-            {
-                return Err(OwnerFault::Invalid.into());
-            }
-            let secret = tx.epoch_secret(page, epoch)?.ok_or(OwnerFault::Invalid)?;
-            let mut devices = tx.devices()?;
-            devices.extend(extra);
-            Ok(Self {
-                authority,
-                epoch,
-                cuts: Vec::new(),
-                secret,
-                devices,
-                states,
-                payloads,
-                baseline: None,
-                objects: Vec::new(),
-                anchors: BTreeMap::new(),
-            })
-        })
-    }
     fn capture_epoch(
         store: &Store,
         key: &Keyring,
