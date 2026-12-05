@@ -250,7 +250,9 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+/* Its spoken word is clipped inside the cell, so it never sizes the page outside the list. */
 .tmt-page-list-none {
+  position: relative;
   color: var(--tmt-ui-color-secondary);
 }
 

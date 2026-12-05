@@ -78,7 +78,13 @@ for (const width of [1440, 390])
       await page.screenshot({ path: await capturePath(`2168-few-${width}-${theme}.png`) });
       await fixture.getByRole('tab', { name: /^Archived/ }).click();
       await expect(rows).toHaveCount(2);
-      await expect(rows.locator('.tmt-page-list-stage')).toHaveText(['Archived', 'Archived']);
+      // Each row's stage is a fact in its menu (#7113).
+      await expect(rows.locator('.tmt-page-list-stage')).toHaveCount(0);
+      for (const row of [rows.first(), rows.last()]) {
+        await row.getByRole('button', { name: /^More for/ }).click();
+        await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('Archived');
+        await page.keyboard.press('Escape');
+      }
       await expect(rows.getByRole('link')).toHaveCount(2);
       await expect(
         rows.first().getByRole('link', { name: 'Archived notes', exact: true }),
