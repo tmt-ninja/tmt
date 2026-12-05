@@ -1254,6 +1254,7 @@ fn verified_stop_types_claude_quit_only_in_the_agent_foreground() {
         let ready = root.join("ready");
         let keys = root.join("keys");
         let term = root.join("term");
+        let release = root.join("release");
         let mut behavior = if foreground {
             format!(
                 "stty -echo -icanon min 1 time 0; touch {}; dd bs=1 count=7 of={} 2>/dev/null",
@@ -1262,8 +1263,9 @@ fn verified_stop_types_claude_quit_only_in_the_agent_foreground() {
             )
         } else {
             format!(
-                "touch {}; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done",
-                quote_path(&ready)
+                "touch {}; i=0; while [ $i -lt 400 ] && [ ! -e {} ]; do sleep 0.05; i=$((i+1)); done",
+                quote_path(&ready),
+                quote_path(&release)
             )
         };
         if foreground && ignore_quit {
@@ -1284,17 +1286,25 @@ fn verified_stop_types_claude_quit_only_in_the_agent_foreground() {
             String::new()
         } else {
             format!(
-                " & stty -echo -icanon min 1 time 0; dd bs=1 count=1 of={} 2>/dev/null",
+                " & fixture_pid=$!; stty -echo -icanon min 1 time 0; dd bs=1 count=1 of={} 2>/dev/null; wait \"$fixture_pid\"",
                 quote_path(&sentinel)
             )
         };
-        let launch = format!(
-            "set -m; HOME={} TMT_HOME={} {} {}{suffix}",
-            quote_path(&root.join("home")),
-            quote_path(&state),
-            quote_path(&executable),
-            quote_path(&script),
-        );
+        let reaped = root.join("reaped");
+        let launch_file = root.join("fixture-launch.sh");
+        fs::write(
+            &launch_file,
+            format!(
+                "set -m\nHOME={} TMT_HOME={} {} {}{suffix}\ntouch {}\n",
+                quote_path(&root.join("home")),
+                quote_path(&state),
+                quote_path(&executable),
+                quote_path(&script),
+                quote_path(&reaped),
+            ),
+        )
+        .unwrap();
+        let launch = format!(". {}", quote_path(&launch_file));
         assert!(
             tmux.tmux(&["send-keys", "-t", &tmux.pane_id, "-l", "--", &launch])
                 .status
@@ -1305,7 +1315,7 @@ fn verified_stop_types_claude_quit_only_in_the_agent_foreground() {
                 .status
                 .success()
         );
-        wait_until("Claude quit stand-in is ready", || {
+        wait_until(&format!("Claude quit stand-in is ready ({label})"), || {
             ready.is_file() && (foreground || sentinel.is_file())
         });
 
@@ -1345,6 +1355,21 @@ fn verified_stop_types_claude_quit_only_in_the_agent_foreground() {
             .unwrap();
         storage.close().unwrap();
         let result = tmux.tmt(&["stop", "stop-claude", "--json"]);
+        if !foreground {
+            // Let the pane shell reap its background child while the shell is still alive.
+            // The sentinel's only input must be this fixture's delimiter after Stop.
+            fs::write(&release, []).unwrap();
+            assert!(
+                tmux.tmux(&["send-keys", "-t", &tmux.pane_id, "-l", "--", "x"])
+                    .status
+                    .success()
+            );
+        }
+        wait_until("pane shell reaped the owned Claude fixture", || {
+            reaped.is_file()
+                && observe_runtime_process(&UnixCommandRunner, pid, Instant::now() + POLL)
+                    .is_ok_and(|observed| observed.matches(&incarnation) == RuntimeLiveness::Gone)
+        });
         let document: Value = serde_json::from_slice(&result.stdout).unwrap();
         assert!(result.stderr.is_empty(), "{result:?}");
         assert_eq!(
@@ -1366,17 +1391,12 @@ fn verified_stop_types_claude_quit_only_in_the_agent_foreground() {
                     .contains("pane foreground"),
                 "{document}"
             );
-            assert!(fs::read(&sentinel).unwrap().is_empty());
+            assert_eq!(fs::read(&sentinel).unwrap(), b"x");
         }
         assert!(
             tmux.tmux(&["has-session", "-t", "=pi-test"])
                 .status
                 .success()
         );
-        drop(tmux);
-        wait_until("owned Claude fixture exited", || {
-            observe_runtime_process(&UnixCommandRunner, pid, Instant::now() + POLL)
-                .is_ok_and(|observed| observed.matches(&incarnation) == RuntimeLiveness::Gone)
-        });
     }
 }
