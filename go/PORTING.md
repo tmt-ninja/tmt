@@ -2912,7 +2912,17 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   It preserves the preferred driver and channel, with no launch owner or
   intent. Independent already-bound tmux Claude prompts use the proved
   main process and the same render fence, with no synthetic launch owner.
-  Independent Codex, startup, Stop and SessionEnd remain open.
+  Ownerless tmux Claude startup for an already learned same key commits
+  native after_start before rendering SessionStart context. Same-key ends
+  use the existing lifecycle commit. Ordinary Stop prepares against the
+  exact ownerless binding and capture selection and uses the existing queue
+  and definite-unavailability fallback. Independent Codex, initial adoption
+  from SessionStart, replacement and other lifecycle transitions remain open.
+  Prompt input batches remain open: native consumption_history.rs opens a
+  batch on each admitted prompt and links a later unadmitted Stop receipt
+  to that batch. Go first creates the batch with an admitted capture.
+  Native direct capture with a provisional batch records the absent
+  pre-write batch on its receipt; Go records the prepared UUID.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,

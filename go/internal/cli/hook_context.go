@@ -225,7 +225,7 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 // withIndependentClaude observes one exact ownerless tmux caller and keeps
 // its bounded store open for the callback. The handled flag distinguishes a
 // matched binding with an unproved process from a caller with no such binding.
-func (app application) withIndependentClaude(ctx context.Context, root home.Root,
+func (app application) withIndependentClaude(ctx context.Context, root home.Root, selection *string,
 	use func(ports.Store, *core.ResumeSnapshot, core.EndpointProbe, core.ProcessIncarnation, func() (*core.ResumeSnapshot, error)) output.Report,
 ) (output.Report, bool) {
 	tmuxEnv, _ := app.caller.lookup("TMUX")
@@ -266,6 +266,12 @@ func (app application) withIndependentClaude(ctx context.Context, root home.Root
 				return err
 			}
 			if state, _ := core.EvaluateBinding(current.Identity, binding, probe); state == core.BindingActive {
+				if selection != nil {
+					*selection, err = repo.ReadCaptureSelectionFingerprint(binding.ID)
+					if err != nil {
+						return err
+					}
+				}
 				snapshot = current
 			}
 			return nil
@@ -287,7 +293,7 @@ func (app application) withIndependentClaude(ctx context.Context, root home.Root
 // runIndependentClaudePrompt mirrors native observe_main_event for an
 // already-bound, independently started Claude in a verified tmux pane.
 func (app application) runIndependentClaudePrompt(ctx context.Context, root home.Root, body []byte, session string) output.Report {
-	report, _ := app.withIndependentClaude(ctx, root, func(store ports.Store, current *core.ResumeSnapshot,
+	report, _ := app.withIndependentClaude(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
 		return app.commitIndependentClaudePrompt(ctx, root, body, session, store, current, probe, incarnation, read)
@@ -299,35 +305,11 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe, incarnation core.ProcessIncarnation,
 	read func() (*core.ResumeSnapshot, error),
 ) output.Report {
-	initial := *current.PriorBinding
-	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
-		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
-			Driver: core.DriverClaude, ProviderSession: session, ObservedAtMs: hookNowMs()}
-		var adopted bool
-		if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
-			var err error
-			adopted, err = tx.Bindings().AdoptInitialSession(event)
-			return err
-		}); err != nil || !adopted {
-			return hookReport{}
-		}
-		var err error
-		current, err = read()
-		if err != nil || current == nil {
-			return hookReport{}
-		}
-		original := *current.PriorBinding
-		original.Session = initial.Session
-		if !reflect.DeepEqual(original, initial) {
-			return hookReport{}
-		}
-	}
-	binding := *current.PriorBinding
-	state := binding.Session
-	if state.RuntimeState != "running" || state.PlainProgram != nil || state.Runtime == nil ||
-		*state.Runtime != incarnation || state.ProviderSessionID == nil || *state.ProviderSessionID != session {
+	current = admitIndependentClaudeKey(ctx, store, current, incarnation, session, read)
+	if current == nil {
 		return hookReport{}
 	}
+	binding := *current.PriorBinding
 	target := managedPromptTarget{binding: binding, probe: probe, driver: core.DriverClaude, session: session}
 	event := ports.DigestPromptObservation{Expected: binding, Runtime: incarnation, ProviderSession: session, ObservedAtMs: hookNowMs()}
 	text, committed, err := commitManagedPrompt(ctx, store, target,
@@ -342,10 +324,45 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	return hookReport{context: text}
 }
 
+func admitIndependentClaudeKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	incarnation core.ProcessIncarnation, session string, read func() (*core.ResumeSnapshot, error),
+) *core.ResumeSnapshot {
+	initial := *current.PriorBinding
+	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
+		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
+			Driver: core.DriverClaude, ProviderSession: session, ObservedAtMs: hookNowMs()}
+		var adopted bool
+		if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+			var err error
+			adopted, err = tx.Bindings().AdoptInitialSession(event)
+			return err
+		}); err != nil || !adopted {
+			return nil
+		}
+		var err error
+		current, err = read()
+		if err != nil || current == nil {
+			return nil
+		}
+		original := *current.PriorBinding
+		original.Session = initial.Session
+		if !reflect.DeepEqual(original, initial) {
+			return nil
+		}
+	}
+	binding := *current.PriorBinding
+	state := binding.Session
+	if state.RuntimeState != "running" || state.PlainProgram != nil || state.Runtime == nil ||
+		*state.Runtime != incarnation || state.ProviderSessionID == nil || *state.ProviderSessionID != session {
+		return nil
+	}
+	return current
+}
+
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
 	lifecycle claude.Lifecycle, model *string,
 ) (output.Report, bool) {
-	return app.withIndependentClaude(ctx, root, func(store ports.Store, current *core.ResumeSnapshot,
+	return app.withIndependentClaude(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
 	) output.Report {
 		binding := *current.PriorBinding

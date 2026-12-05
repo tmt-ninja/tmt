@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -211,6 +212,9 @@ func (app application) prepareClaudeDigestFromStore(ctx context.Context, root ho
 func (app application) observeClaudeStop(ctx context.Context, root home.Root, stop claude.Stop,
 	launch *core.HookCaptureLaunch, activityOnly bool,
 ) {
+	if launch == nil && !activityOnly && app.observeIndependentClaudeStop(ctx, root, stop) {
+		return
+	}
 	store, closeStore, err := app.openDigestStore(ctx, root)
 	if err != nil || store == nil {
 		return
@@ -237,6 +241,64 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 		noteHookFailure(ctx)
 	} else if captured {
 		noteHookWorkspace(ctx, capture.Binding.Server)
+	}
+}
+
+func (app application) observeIndependentClaudeStop(ctx context.Context, root home.Root, stop claude.Stop) bool {
+	var selection string
+	_, handled := app.withIndependentClaude(ctx, root, &selection, func(store ports.Store, current *core.ResumeSnapshot,
+		_ core.EndpointProbe, runtime core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		capture, ok := store.(ports.CaptureStore)
+		if !ok {
+			return hookReport{}
+		}
+		current = admitIndependentClaudeKey(ctx, store, current, runtime, stop.Session, read)
+		if current == nil || !hookCommitAllowed(ctx) {
+			return hookReport{}
+		}
+		binding := *current.PriorBinding
+		event, err := capture.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+			Expected: binding, Runtime: runtime, Driver: core.DriverClaude, ProviderSession: stop.Session,
+			Model: stop.Model, Continuation: stop.Continuation, Final: stop.Final, ObservedAtMs: hookNowMs(),
+			CaptureSelectionFingerprint: selection,
+		})
+		if err != nil {
+			noteHookFailure(ctx)
+		} else if event != nil {
+			app.publishIndependentClaudeStop(ctx, root, capture, binding, *event)
+		}
+		return hookReport{}
+	})
+	return handled
+}
+
+func (app application) publishIndependentClaudeStop(ctx context.Context, root home.Root, capture ports.CaptureStore,
+	binding core.Binding, event core.HookCaptureEvent,
+) {
+	open := func(ctx context.Context) (ports.CaptureStore, func() error, error) {
+		writer, err := openExistingHookStore(ctx, root)
+		if err != nil || writer == nil {
+			return nil, nil, err
+		}
+		return writer, writer.Close, nil
+	}
+	captured, err := app.publishPreparedProviderCaptureWithFailure(ctx, root, capture, event, open,
+		func(publication core.HookPublication, cause error) {
+			if event.Capture == nil || event.Capture.Response == nil {
+				return
+			}
+			writer, err := openExistingHookStore(ctx, root)
+			if err != nil || writer == nil {
+				return
+			}
+			defer writer.Close()
+			_ = writer.RecordUnpublishedCapture(ctx, event, publication, cause)
+		})
+	if err != nil {
+		noteHookFailure(ctx)
+	} else if captured {
+		noteHookWorkspace(ctx, binding.Server)
 	}
 }
 
