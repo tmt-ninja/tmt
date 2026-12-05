@@ -704,7 +704,7 @@ fn fit_truncates_by_display_width_and_selected_workspace_targets_scroll_into_vie
 }
 
 #[test]
-fn refresh_hint_reads_caret_r_and_help_keeps_lowercase_ctrl_r() {
+fn refresh_hint_and_help_read_caret_r() {
     let mut app = workspace_board();
     let screen = draw(&app, 160, 12);
     assert!(hints(&app, usize::MAX).contains("^R refresh"));
@@ -714,7 +714,7 @@ fn refresh_hint_reads_caret_r_and_help_keeps_lowercase_ctrl_r() {
     assert!(
         screen
             .iter()
-            .any(|line| line == "ctrl-r  refresh the board now"),
+            .any(|line| line == "^R  refresh the board now"),
         "{screen:?}"
     );
     assert!(

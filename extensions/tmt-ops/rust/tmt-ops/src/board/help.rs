@@ -235,7 +235,7 @@ impl Help {
 fn entry(id: &str, keys: &str, description: impl Into<String>) -> KeyHelpEntry {
     KeyHelpEntry {
         id: id.into(),
-        keys: keys.into(),
+        keys: super::view::footer::short_keys(keys),
         description: description.into(),
     }
 }

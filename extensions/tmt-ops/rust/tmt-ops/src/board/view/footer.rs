@@ -82,12 +82,27 @@ pub(in crate::board) fn key_label(event: &str) -> &str {
         "tab" => "Tab",
         "pageup" => "PgUp",
         "pagedown" => "PgDn",
+        other => ctrl_label(other).unwrap_or(other),
+    }
+}
+
+/// The short spelling of a control chord, the same in footers, Help and Settings (#7256).
+fn ctrl_label(event: &str) -> Option<&'static str> {
+    Some(match event {
         "ctrl-l" => "^L",
         "ctrl-k" => "^K",
         "ctrl-g" => "^G",
         "ctrl-r" => "^R",
-        other => other,
-    }
+        _ => return None,
+    })
+}
+
+/// A list of keys as Help and Settings print it: control chords short, the rest as written.
+pub(in crate::board) fn short_keys(keys: &str) -> String {
+    keys.split(", ")
+        .map(|key| ctrl_label(key).unwrap_or(key))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Whether the selected row allows the action. Board-level actions always do;

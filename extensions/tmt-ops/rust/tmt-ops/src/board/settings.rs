@@ -1205,6 +1205,9 @@ pub(super) fn render(frame: &mut Frame, overlay: &Overlay, look: Look, body: Rec
             Value::Null if overlay.host_action.is_some() => "unassigned".into(),
             Value::Null => "unset".into(),
             Value::Array(items) if items.is_empty() => "none".into(),
+            Value::String(keys) if entry.key.starts_with("keys.") => {
+                super::view::footer::short_keys(keys)
+            }
             value => crate::settings::display(value),
         };
         let name = format!(
