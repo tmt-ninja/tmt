@@ -140,8 +140,8 @@ for (const width of [1440, 390])
             .map((node) => node.className),
         };
       });
-      // Home remains the only scroll viewport. Its controls now stick below the shell chrome;
-      // this adds no nested scroller and does not make the document scroll.
+      // Home remains the only scroll viewport. The sticky controls share the pill line,
+      // without adding a nested scroller or making the document scroll.
       expect(scroll).toEqual({
         window: false,
         horizontal: false,
@@ -149,7 +149,7 @@ for (const width of [1440, 390])
         // The pill sits in the shared bar at every width, and the closed menu draws nothing (#7026).
         fixed: [
           'tmt-ui-shell-bar',
-          'tmt-page-list-controls page-list-controls',
+          'tmt-page-list-controls page-list-controls tmt-ui-shell-sticky-tools',
           'tmt-data-table-head',
         ],
       });

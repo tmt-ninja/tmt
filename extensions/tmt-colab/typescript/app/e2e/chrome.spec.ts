@@ -527,7 +527,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
-    test(`shared top bar paints above controls and update row in its band: ${width}px ${theme}`, async ({
+    test(`the shared pill stays above controls while the empty band passes input: ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 800 });
@@ -539,26 +539,28 @@ for (const width of [1440, 390, 320])
       });
       const bar = page.locator('#chrome-fixture .tmt-ui-topbar');
       await expect(bar).toBeVisible();
+      await expect(bar.locator('.tmt-ui-shell-open')).toBeVisible();
       for (const className of ['selection-control', 'update-notice']) {
-        const painted = await page.evaluate((className) => {
-          const bar = document.querySelector('#chrome-fixture .tmt-ui-topbar')!;
+        const painted = await bar.evaluate((bar, className) => {
           const box = bar.getBoundingClientRect();
-          // The overlay sits across the middle of the bar, clear of the shell's menu button on a phone.
-          const left = box.left + box.width / 2 - 16;
+          const pill = bar.querySelector('.tmt-ui-shell-open')!;
+          const button = pill.getBoundingClientRect();
           const overlay = document.createElement('div');
           overlay.className = className;
           overlay.textContent = 'Overlapping control';
-          // Stress the actual host classes in the header band without changing their z-index.
-          Object.assign(overlay.style, {
-            left: `${left + 8}px`,
-            top: `${box.top + 8}px`,
-            width: '80px',
-            height: '32px',
-          });
+          // Stress the real host overlay styles without changing their z-index.
+          Object.assign(overlay.style, { width: '80px', height: '32px' });
           document.body.append(overlay);
-          const hit = document.elementFromPoint(left + 16, box.top + 16);
+          const hitAt = (x: number, y: number) => {
+            overlay.style.left = `${x - 8}px`;
+            overlay.style.top = `${y - 8}px`;
+            return document.elementFromPoint(x, y);
+          };
+          const emptyHit = hitAt(box.left + box.width / 2, box.top + 16);
+          const pillHit = hitAt(button.left + button.width / 2, button.top + button.height / 2);
           const result = {
-            barOnTop: !!hit?.closest('.tmt-ui-topbar'),
+            emptyBandPassesInput: overlay.contains(emptyHit),
+            pillOnTop: pill.contains(pillHit),
             position: getComputedStyle(overlay).position,
             zIndex: Number(getComputedStyle(overlay).zIndex),
           };
@@ -567,7 +569,11 @@ for (const width of [1440, 390, 320])
         }, className);
         expect(painted.position).toBe('fixed');
         expect(painted.zIndex).toBeGreaterThan(0);
-        expect(painted.barOnTop, `${className} must not cover the shared top bar`).toBe(true);
+        expect(
+          painted.emptyBandPassesInput,
+          `${className} must receive input through the empty band`,
+        ).toBe(true);
+        expect(painted.pillOnTop, `${className} must not cover the shared pill`).toBe(true);
       }
     });
 

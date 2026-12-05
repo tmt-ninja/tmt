@@ -434,6 +434,7 @@ test.describe('the door serving the TMT app', () => {
       const row = page.locator('.tmt-ui-shell-bar > [data-update-notice]');
       await expect(row).toBeVisible();
       await expect(row).toHaveAttribute('role', 'status');
+      await row.getByRole('button', { name: 'Reload', exact: true }).click({ trial: true });
       expect(reads).toBeGreaterThanOrEqual(1);
     });
 
