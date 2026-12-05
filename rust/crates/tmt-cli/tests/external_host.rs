@@ -93,6 +93,9 @@ if [ -f "$d/hook-clock" ]; then
   case "$3" in
     caller|server|snapshot) op=$3; stamp "$op" enter; trap 'stamp "$op" return' 0 ;;
   esac
+elif [ -f "$d/op-clock" ]; then
+  . "$d/op-clock"
+  op=$3; stamp "$op" enter; trap 'stamp "$op" return' 0
 fi
 echo "$3" >> "$d/calls"
 echo $$ >> "$d/pids"
@@ -359,6 +362,64 @@ impl Fixture {
         registry::approve(&self.state(), &self.driver, &Patient).unwrap()
     }
 
+    /// Stamps every driver operation on the same monotonic clock, so a failure can name
+    /// the operation that stalled (#7141, #7147). On Linux the clock read and the append
+    /// are shell builtins; nothing is printed unless a test fails.
+    fn stamp_driver_ops(&self) {
+        fs::write(
+            self.root.join("driver/op-clock"),
+            r#"stamp() {
+  if [ -r /proc/uptime ]; then
+    read -r now _ < /proc/uptime
+  else
+    now=$(/usr/bin/perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'print clock_gettime(CLOCK_MONOTONIC)' 2>/dev/null) || return 0
+  fi
+  printf '%s %s %s %s\n' "$now" "$$" "$1" "$2" >> "$d/op-timing"
+}"#,
+        )
+        .unwrap();
+    }
+
+    /// The stamped driver operations, newest last: how long each took, and those that
+    /// entered but never returned (stalled, or killed before their trap ran).
+    fn driver_ops(&self) -> String {
+        let Ok(trace) = fs::read_to_string(self.root.join("driver/op-timing")) else {
+            return "driver operations: not stamped".into();
+        };
+        let mut open: Vec<(String, String, f64)> = Vec::new();
+        let mut done = Vec::new();
+        for line in trace.lines() {
+            let mut fields = line.split(' ');
+            let (Some(at), Some(pid), Some(op), Some(boundary)) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let Ok(at) = at.parse::<f64>() else { continue };
+            if boundary == "enter" {
+                open.push((pid.to_owned(), op.to_owned(), at));
+            } else if let Some(index) = open.iter().position(|(p, o, _)| p == pid && o == op) {
+                let (_, op, entered) = open.remove(index);
+                done.push(format!("{op} {:.2}s (pid {pid})", at - entered));
+            }
+        }
+        let last = done.len().saturating_sub(32);
+        let mut report = format!(
+            "driver operations (last {} of {}): {}",
+            done.len() - last,
+            done.len(),
+            done[last..].join(", ")
+        );
+        if !open.is_empty() {
+            let open: Vec<_> = open
+                .iter()
+                .map(|(pid, op, at)| format!("{op} entered at {at:.2}s (pid {pid})"))
+                .collect();
+            report.push_str(&format!("; never returned: {}", open.join(", ")));
+        }
+        report.chars().take(4096).collect()
+    }
+
     fn calls(&self) -> Vec<String> {
         fs::read_to_string(self.root.join("driver/calls"))
             .unwrap_or_default()
@@ -436,7 +497,9 @@ fn bind_pane(fixture: &Fixture, record: registry::DriverRecord, pane: &str, name
     };
     let host = Host::for_server_with(&server, UnixCommandRunner).with_drivers(vec![record]);
     let mut session = host.session();
-    bind_identity(&mut storage, &mut session, pane, name, true).unwrap();
+    bind_identity(&mut storage, &mut session, pane, name, true).unwrap_or_else(|error| {
+        panic!("bind {name} to {pane}: {error:?}; {}", fixture.driver_ops())
+    });
     storage.close().unwrap();
 }
 
