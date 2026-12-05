@@ -63,7 +63,7 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   CLI-owned or unknown native inputs require full scope.
 - Colab browser source/test/spec trees select Code quality, browser lanes and the gating
   `colab-chrome` job without the full native gate.
-  Native chrome CSS, hosted-build inputs, entry/build/config, public assets,
+  Native chrome CSS, release-build inputs, entry/build/config, public assets,
   vectors, native skills and unknown inputs retain full verification. Unconditional
   app quality/build checks the renderer-style generator; browser selectors are independent.
 - Colab `contracts/colab-v1.md` prose selects Code quality, whose app unit tests
@@ -72,7 +72,7 @@ CI scope, ownership, binary consumption and version inheritance are separate con
 - Workspace Rust checks retain every member, without retired product exclusions
   or producers. Reject empty Remote discovery before execution.
 
-The required `Unit tests` context collects three parallel consumers. Retained
+The required `Unit tests` context collects two parallel consumers. Retained
 tooling uses four Vitest workers in CI; local runs keep two. The shell project
 contains the onboarding contracts and alone installs zsh. Both projects use one
 source-file inventory; the collector requires their successful results and a
@@ -82,34 +82,10 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
-Remote and Colab Rules emulators run in the selected Rules consumer, requiring
-full scope. The collector requires it only when either Rules flag is true.
-`remote_firestore` covers Remote's suite, fixtures, `rules.rs` or
-`ci.yml`; `colab_firestore` covers Colab's `firestore/`, `deploy-declaration-*`
-vectors, emulator suite or `ci.yml`. The [workflow](../../../../.github/workflows/ci.yml)
-owns Java/Node pins. All hosted Firebase CLI consumers use the
-[locked installer](../../../../.github/actions/setup-firebase-tools/action.yml): one isolated
-`package-lock.json`, `npm ci --ignore-scripts`, and its local `firebase` binary on PATH;
-no global or floating install. Installer changes select Remote Rules, native sync and hosted-reader proofs. Remote uses hosted Temurin; Colab's digest-pinned
-image uses the same pins, `--rm --init --network none`, a read-only extension mount
-and no credentials. Both fail closed within step bounds, without retries or cache.
-
-[Remote squads emulator qualifier](../../../../.github/workflows/remote-squads-emulator.yml)
-is advisory and outside required aggregates: PRs and main pushes touching Remote Rust,
-the workflow, shared Firebase installer, its script, `rust/Cargo.toml` or `rust/Cargo.lock` run
-[the qualifier script](../../../../typescript/scripts/remote-squads-qualifier.mjs). It reads
-the Remote squads README command at run time, because Remote's emulator guard keeps the
-default-off feature out of `.github/`. It runs against loopback Auth and Firestore emulators
-with the same pins and compiles first, so the qualifier step stays bounded at 10 minutes.
-
 ## Worker gates
 
 `Native Rust contracts` aggregates fmt/Clippy, workspace test/build, native process
-and MSRV. In the full scope, the Clippy worker also lints every tmt-remote target with
-the default-off emulator feature through
-[the Remote emulator lint script](../../../../typescript/scripts/remote-emulator-lint.mjs),
-so a stale caller in a feature-gated test fails a required check. It compiles only,
-with no emulator, credential or account, and the guard keeps the flag out of `.github/`.
+and MSRV. In the full scope, the Clippy worker lints all workspace targets.
 MSRV reads `rust/Cargo.toml` and checks every retained package target; process
 verification discovers every retained suite without a product blacklist.
 Full/Ops scopes require every selected worker; `none` skips the aggregate. Invalid
@@ -306,26 +282,13 @@ and always install system dependencies. Dot/JSON reporters share the results art
 per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
-`colab-hosted` PRs run the bundle spec for `colab_hosted` or `colab_hosted_emulator`. The
-same job's final step runs `e2e/served.spec.ts` against the embedded binary and a private
+`colab-served` PRs run `e2e/served.spec.ts` against the embedded binary and a private
 expected-byte copy of `dist` (checkout `dist` is hidden and restored by an exit trap) when
-`selectColabHosted` selects the exact serve/door/assets/reader-entry inputs. There
+`selectColabServed` selects the exact serve/door/assets/reader-entry inputs. There
 `COLAB_SERVE_REQUIRED=1` fails a missing binary, and the JSON report guard requires every
 listed case to pass exactly once with zero skips; component-only runs keep the named
 missing-native skip. Record the first three real timings on #3126; stop and report if the
 served step exceeds 90 seconds or the job 15 minutes.
-`selectHostedReaderEmulator` in `ci-scope.mjs` selects hosted-reader inputs (Objects,
-Catchup/reader keys), signed-proof client, native producer/composer and Remote
-production Rust/assets/SDK; it excludes client tests, Remote tests/docs and the
-test-only Colab pin. The [shared action](../../../../.github/actions/hosted-reader-emulator/action.yml)
-owns Java and the populated emulator cache, consumes the same locked Firebase installer, and uses the unchanged owner wrapper,
-private state, loopback demo Auth/Firestore and Chromium. The qualifier follows the
-ordinary spec because it rebuilds Remote with `test-emulator`. Full label/weekly/manual
-acceptance runs it once on shard 1 after ordinary acceptance, even on failure,
-unless cancelled; build hashes are recorded first. It adds no permission/aggregate;
-on failure, the action retains proof test-results and two demo-emulator logs for
-three days. The wrapper copies only those logs before removing its private world.
-
 Real-binary acceptance runs weekly/manually or on `colab-acceptance` PRs. Only adding
 that exact label triggers acceptance; removing it never does. Opening a PR never does:
 a PR created with the label also gets its `labeled` event, which starts the one wave for
@@ -333,7 +296,7 @@ that head. Pushes and reopening a labelled PR start a wave. Label edits skip
 selector/interop; job concurrency prevents cancelling in-flight checks. Four shards
 use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
-per file. Each tests the default merge ref and records head/merge SHAs in
+per direct file. Each tests the default merge ref and records head/merge SHAs in
 `tested-head.txt`, builds the app then all three executables once, and runs Ubuntu
 x64 Chromium with one worker in 30 minutes. Rust restores never save. Seven-day
 evidence retains only source/build hashes/outcomes with bounded assertion
@@ -344,8 +307,7 @@ print the bounded private-JSON summary; acceptance never cancels active runs.
 
 Full scope calls `workspace-partitions.yml` under the workspace worker ID; Ops
 keeps Cargo/architecture verification. The producer retains independent Cargo/libtest
-discovery with a nonempty active Remote inventory, separate doctests, dev build and selected
-native sync. A package-only `cargo check --locked -p tmt-remote --tests` type-checks Remote
+discovery with a nonempty active Remote inventory, separate doctests and a development build. A package-only `cargo check --locked -p tmt-remote --tests` type-checks Remote
 without workspace feature unification. Required `partitions`
 (K) admits 2 or 3. Each Ubuntu consumer admits producer source/run/toolchain/archive digest
 separately from execution attempt, proves its slice and records actual PASS identities.
@@ -356,7 +318,7 @@ Producer/consumers share pinned nextest and record actual Cargo/rustc versions.
 Consumers install pinned Rust for tests using Cargo metadata, pass real Cargo in
 `CARGO`, extract/run without cache restore or build. Only the admitted main producer
 writes caches. Phase evidence covers compile/list/archive/extract/execute; Actions
-steps retain setup/transfer/emulator/collection cost. Separate VMs own cleanup;
+steps retain setup/transfer/collection cost. Separate VMs own cleanup;
 local heavy proofs require Infra's run grant. All phases drain captured output
 before returning or throwing, keeping names/details/summary in job logs and phase artifacts. Identity failures name the partition, binary/case and terminal status; leaked handles remain rejected and are distinguished from missing completion evidence. `nextest list` (inventory, slice checks and downloaded-archive extraction/listing) has a 60 s command bound; compile/archive/execute retain 18 min. A timeout names the phase and bound while preserving its original cause/output and `timeoutMs`/`errorCode` phase evidence. It is not retried.
 

@@ -6,9 +6,6 @@ on:
       scope:
         required: true
         type: string
-      native-sync:
-        required: true
-        type: boolean
       save-cache:
         required: true
         type: boolean
@@ -91,32 +88,6 @@ jobs:
         if: inputs.scope == 'full'
         working-directory: rust
         run: node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" dev-build cargo build --locked --workspace
-      - name: Select hosted Temurin 21 for native sync acceptance
-        if: inputs.scope == 'full' && inputs.native-sync
-        run: |
-          test -n "$JAVA_HOME_21_X64"
-          printf 'JAVA_HOME=%s\n' "$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          printf '%s\n' "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-          "$JAVA_HOME_21_X64/bin/java" -version
-      - name: Install pinned native sync emulator tools
-        if: inputs.scope == 'full' && inputs.native-sync
-        uses: ./.github/actions/setup-firebase-tools
-      - name: Prove native Auth and sealed sync against Colab Rules
-        if: inputs.scope == 'full' && inputs.native-sync
-        timeout-minutes: 8
-        run: node extensions/tmt-remote/typescript/remote-client/test/emulator/native-qualify.mjs
-      - name: Prove Colab cloud sync between real serves and Colab Rules
-        id: cloud-sync
-        if: inputs.scope == 'full' && inputs.native-sync
-        timeout-minutes: 8
-        # #5987: retain output even when the runner truncates the job log.
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/workspace-proof"
-          node extensions/tmt-colab/scripts/cloud-sync-emulator.mjs 2>&1 | tee "$RUNNER_TEMP/workspace-proof/colab-cloud-sync.log"
-      - name: Print the failed Colab cloud sync evidence
-        if: failure() && steps.cloud-sync.outcome == 'failure'
-        run: tail -n 120 "$RUNNER_TEMP/workspace-proof/colab-cloud-sync.log"
       - name: Test Ops and architecture
         if: inputs.scope == 'ops'
         working-directory: rust

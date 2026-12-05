@@ -1,4 +1,4 @@
-export const UNIT_CONSUMER_NAMES: Readonly<Record<'tooling' | 'shell' | 'rules', string>>;
+export const UNIT_CONSUMER_NAMES: Readonly<Record<'tooling' | 'shell', string>>;
 export const SHELL_TEST: string;
 export default class UnitDeclarationReporter {
   onTestModuleCollected(module: unknown): void;
@@ -11,11 +11,7 @@ export interface UnitPlan {
   tests: string[][];
 }
 export function createUnitPlan(discovery: unknown, cwd: string): UnitPlan;
-export function checkUnitResults(
-  results: { tooling?: string; shell?: string; rules?: string },
-  remoteRules: string | undefined,
-  colabRules: string | undefined
-): void;
+export function checkUnitResults(results: { tooling?: string; shell?: string }): void;
 export function verifyUnitReports(
   plan: UnitPlan,
   consumers: Record<
