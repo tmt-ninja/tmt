@@ -1259,6 +1259,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
 - [x] GO2-19: Port vt100 0.16.2 (MIT, with the vte parser states it needs) as `internal/vt100`, limited to the API tmt uses, and keep the crate's MIT notice. Pins: the PTY supervisor snapshot and capture, and tmt-tui `components/terminal.rs` (18 Rust tests). `TestNativeScreenState` records all nine screen tests from `terminal/tests.rs` as Rust-derived per-cell goldens, including their distinct intermediate states. The first slice matched 700/700 seeded private differential streams for its implemented screen operations. Eight further goldens and 1,100 seeded private differential streams cover editing, styled erasure, scroll ranges, reverse index and origin mode. `TestNativeFormattedScreen` and 1,822 private Rust/Go cases compare formatted state byte for byte. A further 900 seeded CSI/OSC/UTF-8/wide-cell/resize streams matched byte for byte for all 895 native successes. Five streams hit a native panic after clipping a wide cell; `TestExpectedDivergenceOverwritingClippedWideCell` pins the minimized native panic and the live Go replacement. `TestMemberSnapshotAndCaptureUseOrderedNativeScreen` maps snapshot ordering, alternate screen, styled state, bracketed paste and plain capture to the private service. Under mandate `b8b804d0f4`, `TestTerminalFrameNativeCases` and `TestTerminalInputNativeCases` map all 18 native tests by their exact subtest names. The unsupported CapsLock input is represented by the Go key model's unsupported discriminant. No third-party Go emulator.
 - [x] GO2-17: Fixed Darwin `TestStdioReadinessAndTransferPreserveFlags` failing when the zero-timeout `poll(2)` returned `EINTR`. The fixture now honors the existing low-level retry contract and never waits for data on the empty-pipe check. Production framed stdio, response input, channel reads and handoff already retry against their original deadlines, matching native `framed_stdio.rs::wait` and `response_input.rs`.
 - [x] GO2-01: Native selected-process start reads on Darwin and Linux before the bounded ps fallback. Rust `process/process_info.rs::stopped_and_exited_owned_children_keep_batch_parity` → `TestNativeProcessStartsForLiveStoppedAndGone` and `TestNativeStartTokenMatchesTheBoundedPSFallback`; Linux stat parsing → `TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand`. Under concurrent test suites, repeated batched ps reads exhausted the swap budget, including the fresh post-swap check. Native reads preserve the persisted token and remove those subprocesses. Each focus ancestry proof also checks both required links from one snapshot (`TestProcessTreeProvesBothSegmentsFromOneSnapshot`), with fresh rechecks and deadlines intact.
+  - Known parity limit (#7390): verified native walks (caller chain, `MainInPane`, `processText`) compare each link's two reads on the start that Linux rebuilds from `/proc/stat` `btime` on every read, exactly like native `ancestry.rs::verified_native_walk` and `process_info.rs::LinuxClock::read`. A wall-clock step between the two reads can fail such a walk closed (never open). Native moves the comparison to the kernel start ticks under #7390, and Go follows the same rule when it lands.
 - [x] GO2-02: Launch a missing exact tmux session detached on the explicitly selected socket. Native `tmux/launch.rs` uses exact `has-session`, `new-window` when present and `new-session -d -P -F` when absent. `host-templates.test.ts` first-window, unrelated-session and empty-input assertions map to `TestLaunchCreatesMissingSessionDetachedWithOneWindow` and `TestLaunchDoesNotRetryAfterProbeOrCommandFailure`. The adapter keeps the existing argv, environment and optional owned-pane recording. CLI-44 covers the separately published launch template.
 - [x] GO2-03: Gemini launch preserves discovery from the shared `~/.agents/skills` root. Native `drivers/gemini.rs::locate` and `skill_installation/providers.rs::target_paths_match_the_canonical_provider_locations` specify the root, with no runtime or launch hooks. `TestGeminiLaunchPreservesSharedSkillDiscovery` pins the inherited provider environment, ordinary launch argv, unchanged fixture skill and absence of launch-time publication. Approved setup owns publication.
 - [x] GO2-04: Claude Digest continuation output and Stop completion. Verified prompt routing uses the existing writer. Native `runtime/prompt_tests.rs::prompt_hooks_decode_only_submissions_and_encode_their_own_event` (Claude decode cases) → `TestClaudePromptDecodesOnlySubmissions`; the prompt/blocked-Stop boundary in `a_stop_blocked_continuation_stays_open_until_its_own_stop_or_a_prompt` → `TestClaudeDigestPromptUsesExactAdmissionAndLeavesStopSeparate` plus the GO1-13 storage tests. Codec and handoff parity: native `drivers/claude/digest/tests.rs::only_unrecursive_documented_main_stop_claims_and_output_uses_block_reason` and `responses.rs::byte_cap_preserves_scalars_and_line_endings_without_a_marker` → `TestClaudeStopOnlyOffersDigestForDocumentedUnrecursiveMainStop` and `TestClaudeStopBoundsProviderFinalAtScalarBoundary`; `process/handoff.rs` exact/partial/expired output and flag restoration → `TestWriteHandoffPublishesExactBytes`, `TestWriteHandoffDistinguishesBlockedPartialAndExpired` and `TestNonblockingHandoffRestoresOriginalStatusFlags`.
@@ -2984,14 +2985,19 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Resume and terminal consumer rows (go-3/day, run 47649536188 against
   baseline 47649165336). The Go allowlist runs the Ops live-screen case
   (#3536), driver-switch 2 and run-harness 3 (move, auto-name, exact
-  remembered resume). Parked, owners named, until their port lands (they
+  remembered resume) and direct-session 4 (refusals). Parked, owners named, until their port lands (they
   run on go-3/agy-hooks, which merges go-2/remembered-bind):
-  - hand-resume 32 (tmux and external, Claude and Codex): hook-time
-    adoption of an ended or remembered session, CLI-29b2 (go-2) and R4
-    (go-1). All 32 failed on Go.
-  - direct-session 4 failed (Codex fresh/remembered/hook-switch resume
-    addresses; the output-first flush) and 14 whose titles never matched
-    the parameterized test names (corrected, not yet run).
+  - hand-resume 32 (tmux and external, Claude and Codex): unselected
+    after run 47657078428. go-3 owns native complete_binding and
+    caller-session discovery needed by this/name/add before the first
+    hook; independent hook startup admission is already ported.
+  - direct-session 14 (Codex fresh/remembered/hook-switch resume
+    addresses, the output-first flush, and the 10 'preserves successful
+    commands and admits only exact main sessions' rows): all need native's
+    direct provider conversation discovery (caller_session_command, the
+    `--caller-session` worker and caller-session-refusals.json), not ported
+    and not yet owned (run 47653800693). The 4 'refuses an unbound provider
+    or unrelated bound shell' rows pass and run on Go.
   - run-harness 'resumes a verified bound seat through its recorded
     wrapper, observed model and bounded preset': failed on Go.
   - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over
@@ -5809,3 +5815,11 @@ both runtimes after receiving sync was added.
   exercised the exact rendered bridge before activation.
   Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.
+
+## gui-7 (GUI area: Remote and Colab through tmt-go)
+
+- [x] `GUI-01` Remote owner-device suites on both parity arms: remote-operations (7) and remote-recovery (both phases) run the native tmt-remote the e2e image ships; it reaches Core through TMT_EXECUTABLE, the selected CLI (`.github/workflows/go.yml` typescript-parity allowlist).
+- [ ] `GUI-02` Colab real-binary acceptance on both arms (`colab-parity` job): Core-heavy subset first, then all specs.
+  - Claimed for this item, by tmt-go-lead's assignment (2026-12-06): `internal/adapters/drivers/codex` (`driver.go` launchCommand, `hooks.go` hook table writer) together with `hook_launch.go`'s call to PrepareManagedLaunch.
+  - Fixed: a fresh managed Codex launch put `--add-dir <root>` before `--no-daemon`. launchCommand added `--no-daemon` for a fresh launch, so PrepareManagedLaunch only inserted the root. Now only an exact resume carries `--no-daemon` from the driver (native `CodexRuntime::resume`), and native `prepare_managed_launch` order is kept. The invocation hook table writes Core's entries in native insertion order (`hook_protocol::flat_command_entry`: type, command, timeout; added events after the caller's, in the order Core adds them). `TestFreshManagedCodexArgvMatchesNative` pairs the full fresh managed argv; `TestPlainDriverLaunchArguments` checks the driver and managed steps.
+  - A caller's own `-c hooks` tables keep their source event and key order, like native's toml_edit decode with serde_json preserve_order (`digest/settings.rs::launch_settings`): `toml_order.go` reads the key order from the TOML source and orders the decoded values. `TestCallerHookTablesKeepSourceOrder` checks native's override bytes, and the pair's "caller hooks out of sorted order" row compares the whole argv against native.

@@ -50,7 +50,7 @@ func TestPinnedCallerAncestryUsesExactBoundedLinks(t *testing.T) {
 		truncated bool
 		want      []int
 	}{
-		{name: "complete", parent: parent, want: []int{101, 71, 1}},
+		{name: "complete", parent: parent, want: []int{101, 71}},
 		{name: "wrong PID", parent: strings.Replace(parent, "71", "72", 1)},
 		{name: "later parent", parent: strings.Replace(parent, "00:00:00", "02:00:00", 1)},
 		{name: "multiple rows", parent: parent + "\n" + init},
@@ -85,10 +85,8 @@ func TestPinnedCallerAncestryUsesExactBoundedLinks(t *testing.T) {
 			for _, link := range chain {
 				got = append(got, link.PID)
 			}
+			// PID 1 is the chain's anchor and is never read (#7368).
 			wantCalls := []string{"101", "71"}
-			if scenario.want != nil {
-				wantCalls = append(wantCalls, "1")
-			}
 			if (err == nil) != (scenario.want != nil) || !slices.Equal(got, scenario.want) || !slices.Equal(calls, wantCalls) {
 				t.Fatalf("pinned chain = %v, error %v, calls %v", chain, err, calls)
 			}

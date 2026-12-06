@@ -27,8 +27,11 @@ const (
 	ctrlTerminal       byte = 0x2e
 	ctrlTerminalDetail byte = 0x2f
 	ctrlTerminalRun    byte = 0x30
-	ctrlStopKey        byte = 0x33
-	ctrlFeatures       byte = 0x34
+	ctrlTerminalRename byte = 0x31
+	// ctrlTerminalNamedDetail asks for details including the custom name.
+	ctrlTerminalNamedDetail byte = 0x32
+	ctrlStopKey             byte = 0x33
+	ctrlFeatures            byte = 0x34
 
 	replyState           byte = 0xa0
 	replyApplied         byte = 0xa1
@@ -39,8 +42,10 @@ const (
 	replyTerminalOwner   byte = 0xa6
 	replyTerminalDetails byte = 0xa7
 	replyTerminalRan     byte = 0xa8
-	replyStopKeyed       byte = 0xaa
-	replyFeatureBits     byte = 0xab
+	// replyTerminalNamedDetails is replyTerminalDetails plus the custom name.
+	replyTerminalNamedDetails byte = 0xa9
+	replyStopKeyed            byte = 0xaa
+	replyFeatureBits          byte = 0xab
 
 	flagResume         byte = 0x01
 	flagRelaunch       byte = 0x02
@@ -48,6 +53,9 @@ const (
 	flagTerminal       byte = 0x08
 	flagTerminalDetail byte = 0x10
 	flagTerminalRun    byte = 0x20
+	// flagTerminalRename is bit 6: the extra terminal answers TerminalRename
+	// and TerminalNamedDetail.
+	flagTerminalRename byte = 0x40
 	// flagTerminalScript is bit 7: the terminal's shell runs a multi-line
 	// script as one unit (#7254).
 	flagTerminalScript byte = 0x80
@@ -221,6 +229,12 @@ const (
 	ControlTerminal
 	ControlTerminalDetail
 	ControlTerminalRun
+	// ControlTerminalNamedDetail asks for the details including the name,
+	// on a supervisor that grants the rename capability.
+	ControlTerminalNamedDetail
+	// ControlTerminalRename sets (Name) or clears (nil) the display name of
+	// a live extra terminal.
+	ControlTerminalRename
 	// ControlFeatures asks for the features beyond the capability byte.
 	ControlFeatures
 	// ControlStopKey types one quit key only while MemberPID/MemberStart
@@ -244,6 +258,7 @@ type Control struct {
 	MemberStart  string
 	Command      string
 	StopKey      StopKey
+	Name         *string
 }
 
 // Kind returns the wire kind byte of the control frame.
@@ -283,6 +298,10 @@ func (c Control) Kind() byte {
 		return ctrlTerminalDetail
 	case ControlTerminalRun:
 		return ctrlTerminalRun
+	case ControlTerminalNamedDetail:
+		return ctrlTerminalNamedDetail
+	case ControlTerminalRename:
+		return ctrlTerminalRename
 	case ControlFeatures:
 		return ctrlFeatures
 	case ControlStopKey:
@@ -320,6 +339,12 @@ func (c Control) WritePayload(out *[]byte) {
 		if c.StopKey == StopKeyCommand {
 			putString(out, c.Command)
 		}
+	case ControlTerminalRename:
+		name := ""
+		if c.Name != nil {
+			name = *c.Name
+		}
+		putString(out, name)
 	case ControlClear:
 		putString(out, c.Key)
 	case ControlPaste:
@@ -365,6 +390,21 @@ func ReadControl(kind byte, payload []byte) (Control, error) {
 		c = Control{Tag: ControlTerminal}
 	case ctrlTerminalDetail:
 		c = Control{Tag: ControlTerminalDetail}
+	case ctrlTerminalNamedDetail:
+		c = Control{Tag: ControlTerminalNamedDetail}
+	case ctrlTerminalRename:
+		raw, err := readString(&b, NameLimit)
+		if err != nil {
+			return Control{}, err
+		}
+		c = Control{Tag: ControlTerminalRename}
+		if raw != "" {
+			clean, ok := DisplayName(raw)
+			if !ok {
+				return Control{}, malformedControl()
+			}
+			c.Name = &clean
+		}
 	case ctrlFeatures:
 		c = Control{Tag: ControlFeatures}
 	case ctrlStopKey:
@@ -553,14 +593,18 @@ type ControlReply struct {
 	CapTerminal   bool
 	CapTermDetail bool
 	CapTermRun    bool
+	CapTermRename bool
 	CapTermScript bool
 	Owner         string
 	CreatedMs     uint64
 	Busy          bool
 	ShellName     *string
 	ProgramName   *string
-	StopKeyed     StopKeyResult
-	Features      uint32
+	// CustomName is a TerminalDetail reply's custom name; only a reply to
+	// TerminalNamedDetail carries one (wire kind 0xa9).
+	CustomName *string
+	StopKeyed  StopKeyResult
+	Features   uint32
 }
 
 // Kind returns the wire kind byte of the control reply.
@@ -583,6 +627,9 @@ func (r ControlReply) Kind() byte {
 	case ReplyTerminal:
 		return replyTerminalOwner
 	case ReplyTerminalDetail:
+		if r.CustomName != nil {
+			return replyTerminalNamedDetails
+		}
 		return replyTerminalDetails
 	case ReplyStopKeyed:
 		return replyStopKeyed
@@ -651,6 +698,9 @@ func (r ControlReply) WritePayload(out *[]byte) {
 		if r.CapTermRun {
 			flags |= flagTerminalRun
 		}
+		if r.CapTermRename {
+			flags |= flagTerminalRename
+		}
 		if r.CapTermScript {
 			flags |= flagTerminalScript
 		}
@@ -677,6 +727,10 @@ func (r ControlReply) WritePayload(out *[]byte) {
 			}
 		}
 		putString(out, program)
+		if r.CustomName != nil {
+			name, _ := DisplayName(*r.CustomName)
+			putString(out, name)
+		}
 	case ReplyScreen, ReplyError, ReplyLaunched:
 		*out = append(*out, r.Text...)
 	}
@@ -822,9 +876,10 @@ func ReadControlReply(kind byte, payload []byte) (ControlReply, error) {
 			CapTerminal:   flags&flagTerminal != 0,
 			CapTermDetail: flags&flagTerminalDetail != 0,
 			CapTermRun:    flags&flagTerminalRun != 0,
+			CapTermRename: flags&flagTerminalRename != 0,
 			CapTermScript: flags&flagTerminalScript != 0,
 		}
-	case replyTerminalOwner, replyTerminalDetails:
+	case replyTerminalOwner, replyTerminalDetails, replyTerminalNamedDetails:
 		owner, err := readNonEmptyString(&b, ownerLimit)
 		if err != nil {
 			return ControlReply{}, err
@@ -869,6 +924,15 @@ func ReadControlReply(kind byte, payload []byte) (ControlReply, error) {
 				Busy:        busy,
 				ShellName:   shellPtr,
 				ProgramName: progPtr,
+			}
+			if kind == replyTerminalNamedDetails {
+				rawName, err := readString(&b, NameLimit)
+				if err != nil {
+					return ControlReply{}, err
+				}
+				if clean, ok := DisplayName(rawName); ok {
+					r.CustomName = &clean
+				}
 			}
 		}
 	case replyLaunched:

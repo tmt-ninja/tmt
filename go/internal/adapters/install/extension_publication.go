@@ -42,9 +42,16 @@ func (e *LocalExtensionCLIRequired) Error() string {
 	return fmt.Sprintf("%s requires tmt %s or newer; running tmt %s. No files were changed.", e.Product, strings.TrimPrefix(e.Requirement, ">="), e.Running)
 }
 
-type LocalExtensionSlotConflict struct{ message string }
+type LocalExtensionSlotConflict struct {
+	message string
+	cause   error
+}
 
 func (e *LocalExtensionSlotConflict) Error() string { return e.message }
+
+// Unwrap keeps the verification failure, so a damaged release still names
+// its repair (RepairRequiredFrom).
+func (e *LocalExtensionSlotConflict) Unwrap() error { return e.cause }
 
 // InstallLocalExtension publishes a consented local archive into a fresh slot
 // or into an exact existing installation, subject to installed version policy.
@@ -73,7 +80,7 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) {
 		selected, err = observeLocalExtensionSelection(prefix, product, binary)
 		if err != nil {
-			return LocalExtensionInstallation{}, &LocalExtensionSlotConflict{err.Error()}
+			return LocalExtensionInstallation{}, &LocalExtensionSlotConflict{message: err.Error(), cause: err}
 		}
 	} else if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), command); err != nil {
 		return LocalExtensionInstallation{}, err
@@ -682,7 +689,7 @@ func requireFreshExtensionSlot(current, command string) error {
 		link, linkErr := os.Readlink(command)
 		if linkErr == nil && link == localExtensionCommandTarget(binary) {
 			if _, err := os.Lstat(current); err == nil {
-				return &LocalExtensionSlotConflict{"The extension already has an activation. Fresh local installation requires an unused product slot."}
+				return &LocalExtensionSlotConflict{message: "The extension already has an activation. Fresh local installation requires an unused product slot."}
 			}
 		}
 		return extensionForeignCommand(command)
@@ -691,7 +698,7 @@ func requireFreshExtensionSlot(current, command string) error {
 	}
 	if _, err := os.Lstat(current); err == nil {
 		product := strings.TrimPrefix(filepath.Base(command), "tmt-")
-		return &LocalExtensionSlotConflict{fmt.Sprintf("%s has an activation but no command link. Finish removal with: %s extension rm %s --yes",
+		return &LocalExtensionSlotConflict{message: fmt.Sprintf("%s has an activation but no command link. Finish removal with: %s extension rm %s --yes",
 			product, flavor.Binary, product)}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -700,7 +707,7 @@ func requireFreshExtensionSlot(current, command string) error {
 }
 
 func extensionForeignCommand(path string) error {
-	return &LocalExtensionSlotConflict{fmt.Sprintf("Refusing to replace %s. Remove it using its original package manager or choose another prefix.", path)}
+	return &LocalExtensionSlotConflict{message: fmt.Sprintf("Refusing to replace %s. Remove it using its original package manager or choose another prefix.", path)}
 }
 
 // The requested prefix leaf must be a real directory. Native permits aliases

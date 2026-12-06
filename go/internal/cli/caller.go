@@ -126,12 +126,21 @@ func (s callerSelector) observe(ctx context.Context) (callerClaim, core.Endpoint
 
 // observeCaller preserves whether the one-shot endpoint probe actually ran.
 func (s callerSelector) observeCaller(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
-	claim, probe, failure, probed, _ := s.observeCallerWithError(ctx, false)
+	claim, probe, failure, probed, _ := s.observeCallerWith(ctx, false, true)
 	return claim, probe, failure, probed
 }
 
 // observeCallerWithError preserves explicit unobserved callers and probe errors.
 func (s callerSelector) observeCallerWithError(ctx context.Context, retry bool) (callerClaim, core.EndpointProbe, *output.Failure, bool, error) {
+	return s.observeCallerWith(ctx, retry, false)
+}
+
+// observeCallerWith observes the caller's pane. A command (talk, terminal)
+// reads it through the endpoint snapshot like native current_snapshot; a
+// provider callback probes it without initializing a server's TMT
+// identity, so a pane on an unregistered server stays unproved there, as
+// native answers such a callback {} (TestPrivateAgyUnboundRememberedStartupMatchesNative).
+func (s callerSelector) observeCallerWith(ctx context.Context, retry, snapshot bool) (callerClaim, core.EndpointProbe, *output.Failure, bool, error) {
 	if s.lookup == nil || s.probe == nil {
 		return callerClaim{}, core.EndpointProbe{}, identityRequired(), false, nil
 	}
@@ -142,7 +151,7 @@ func (s callerSelector) observeCallerWithError(ctx context.Context, retry bool) 
 		}
 		return callerClaim{}, core.EndpointProbe{}, failure, false, nil
 	}
-	if claim.process.PID == 0 && s.discover != nil {
+	if snapshot && claim.process.PID == 0 && s.discover != nil {
 		// Native caller.rs resolve checks supplied TMUX and TMUX_PANE with
 		// one display-message on the claimed pane (claims_pane) and fails
 		// closed when it is not the claimed pane on the claimed server.
@@ -151,7 +160,7 @@ func (s callerSelector) observeCallerWithError(ctx context.Context, retry bool) 
 			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true, err
 		}
 	}
-	observed, failure, err := s.probeCallerPane(ctx, claim, retry)
+	observed, failure, err := s.probeCallerPane(ctx, claim, retry, snapshot)
 	if failure != nil {
 		return callerClaim{}, core.EndpointProbe{}, failure, true, err
 	}
@@ -179,16 +188,16 @@ func (s callerSelector) observeHookCaller(ctx context.Context) (callerClaim, cor
 }
 
 func (s callerSelector) observeHookPane(ctx context.Context, claim callerClaim) (core.EndpointProbe, *output.Failure) {
-	probe, failure, _ := s.probeCallerPane(ctx, claim, true)
+	probe, failure, _ := s.probeCallerPane(ctx, claim, true, false)
 	return probe, failure
 }
 
 var errPinnedCallerPanePID = errors.New("pinned tmux caller pane PID changed")
 
-func (s callerSelector) probeCallerPane(ctx context.Context, claim callerClaim, retry bool) (core.EndpointProbe, *output.Failure, error) {
-	observe := s.snapshot
-	if observe == nil {
-		observe = s.probe
+func (s callerSelector) probeCallerPane(ctx context.Context, claim callerClaim, retry, snapshot bool) (core.EndpointProbe, *output.Failure, error) {
+	observe := s.probe
+	if snapshot && s.snapshot != nil {
+		observe = s.snapshot
 	}
 	for {
 		observed, err := observe(ctx, claim.pane)

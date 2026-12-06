@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -60,7 +61,10 @@ type bindingCLI struct {
 	// externalCaller is instead the caller's verified pane on an approved
 	// external host, resolved at the same point.
 	externalCaller *host.ExternalFocusCaller
-	now            func() uint64
+	// ptyCaller is instead the caller's built-in member pane, authenticated
+	// by its supervisor (selectPTYCaller).
+	ptyCaller *pty.MemberCallerEvidence
+	now       func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -113,15 +117,20 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		// is the caller's (binding_command.rs run_with, caller_host with
 		// CallerNeed::Pane): a verified pane of an approved external host the
 		// caller's locators name, after tmux precedence, else tmux.
+		member, failure := selectPTYCaller(ctx, root, cli.lookup)
+		if failure != nil {
+			return failure
+		}
+		cli.ptyCaller = member
 		approvals := host.ReadExternalApprovals(root)
-		if approvals.NamesExternalCaller(cli.lookup) {
+		if member == nil && approvals.NamesExternalCaller(cli.lookup) {
 			selected, failure := app.selectExternalFocus(ctx, approvals)
 			if failure != nil {
 				return failure
 			}
 			cli.externalCaller = selected.Caller
 		}
-		if cli.externalCaller == nil {
+		if cli.externalCaller == nil && cli.ptyCaller == nil {
 			claim, failure := cli.callerClaim(ctx)
 			if failure != nil {
 				return failure

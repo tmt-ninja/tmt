@@ -30,6 +30,14 @@ type auxiliaryTerminal struct {
 	owner AuxiliaryOwner
 	shell *string
 	image string
+	// name is the display name TerminalRename set, nil while unnamed.
+	name *string
+}
+
+// memberTerminal is native supervisor.rs member_terminal: an extra terminal
+// of a member (a saved shell has no member process).
+func (t *auxiliaryTerminal) memberTerminal() bool {
+	return t != nil && t.owner.Member.PID != 0
 }
 
 // IsAuxiliaryID recognizes the native term_ socket identifier.
@@ -120,7 +128,7 @@ func (t auxiliaryTerminal) watchOwner(ctx context.Context, gone chan<- struct{})
 	}
 }
 
-func (s *memberService) terminalDetails(detail bool) ptyprotocol.ControlReply {
+func (s *memberService) terminalDetails(detail, named bool) ptyprotocol.ControlReply {
 	terminal := s.member.terminal
 	reply := ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyTerminal,
 		Owner: string(terminal.owner.Identity), CreatedMs: terminal.owner.CreatedMs}
@@ -131,6 +139,9 @@ func (s *memberService) terminalDetails(detail bool) ptyprotocol.ControlReply {
 		reply.ShellName = terminal.shell
 		if reply.Busy {
 			reply.ProgramName = terminalDisplayName(sys.ProcessName(group))
+		}
+		if named {
+			reply.CustomName = terminal.name
 		}
 	}
 	return reply

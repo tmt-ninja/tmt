@@ -364,3 +364,16 @@ func TestProbeBindingsKeepsIncompleteInventoryUnknown(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatEqualEncodesLiteralHashes(t *testing.T) {
+	for _, tc := range []struct{ key, value, want string }{
+		{"pane_id", "%42", "#{==:#{pane_id},%42}"},
+		{"pane-border-format", "#[align=left]#{pane_index}",
+			"#{==:#{pane-border-format},#{a:35}[align=left]#{a:35}{pane_index#}}"},
+		{"marker", "#[fg=red],}", "#{==:#{marker},#{a:35}[fg=red]#,#}}"},
+	} {
+		if got := formatEqual(tc.key, tc.value); got != tc.want {
+			t.Errorf("formatEqual(%q, %q) = %q, want %q", tc.key, tc.value, got, tc.want)
+		}
+	}
+}

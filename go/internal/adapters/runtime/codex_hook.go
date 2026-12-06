@@ -9,11 +9,9 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -242,14 +240,13 @@ func (o Observer) ObserveCodexDigestHost(ctx context.Context, caller int) (Codex
 		if row.command != "codex" {
 			continue
 		}
-		args, err := o.queryPS(ctx, 16*1024, "-o", "args=", "-p", strconv.Itoa(pid))
+		// Native CallerSnapshot::arguments (#7366): argv natively between two
+		// agreeing link reads, never ps for a runner that reads it natively.
+		args, err := o.processText(ctx, pid, psArgs, 16*1024)
 		if err != nil {
 			return CodexDigestHostEvidence{}, err
 		}
-		if args.ExitCode != 0 || !utf8.Valid(args.Stdout) {
-			return CodexDigestHostEvidence{}, errCallerAncestry
-		}
-		embedded, parsed := embeddedCodexHookCommand(row.rawCommand, strings.TrimSpace(string(args.Stdout)))
+		embedded, parsed := embeddedCodexHookCommand(row.rawCommand, strings.TrimSpace(args))
 		if !parsed {
 			return CodexDigestHostEvidence{}, errCallerAncestry
 		}

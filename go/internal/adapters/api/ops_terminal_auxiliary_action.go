@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 
@@ -15,9 +16,52 @@ import (
 )
 
 const (
-	opsTerminalClose = "terminal.close"
-	opsTerminalRun   = "terminal.run"
+	opsTerminalClose  = "terminal.close"
+	opsTerminalRun    = "terminal.run"
+	opsTerminalRename = "terminal.rename"
 )
+
+// respondOpsAuxiliaryRename is native api/terminal.rs decode_rename and
+// rename: a string name is cleaned for display (blank refuses), null clears.
+func respondOpsAuxiliaryRename(ctx context.Context, root home.Root, request Request) (any, *Fault) {
+	var input struct {
+		ID   string         `json:"terminalId"`
+		Name jsontext.Value `json:"name"`
+	}
+	if !decodeObject(request.Input, &input) || !pty.IsAuxiliaryID(input.ID) || input.Name == nil {
+		return nil, invalid()
+	}
+	var name *string
+	switch input.Name.Kind() {
+	case 'n':
+	case '"':
+		var raw string
+		if json.Unmarshal(input.Name, &raw) != nil {
+			return nil, invalid()
+		}
+		clean, ok := ptyprotocol.DisplayName(raw)
+		if !ok {
+			return nil, &Fault{Code: "TERMINAL_NAME_INVALID", Message: "Enter a terminal name."}
+		}
+		name = &clean
+	default:
+		return nil, invalid()
+	}
+	err := pty.RenameAuxiliary(ctx, root, input.ID, name)
+	switch {
+	case errors.Is(err, pty.ErrAuxiliaryNotFound):
+		return nil, &Fault{Code: "TERMINAL_NOT_FOUND", Message: "No running terminal has this id."}
+	case errors.Is(err, pty.ErrAuxiliaryRenameUnsupported):
+		return nil, &Fault{Code: "TERMINAL_RENAME_UNSUPPORTED", Message: "This terminal does not support renaming."}
+	case err != nil:
+		return nil, &Fault{Code: "API_UNAVAILABLE", Message: fmt.Sprintf("The terminal name could not be confirmed: %v.", err)}
+	}
+	// Native json! order (preserve_order): terminalId, then name.
+	return struct {
+		TerminalID string  `json:"terminalId"`
+		Name       *string `json:"name"`
+	}{input.ID, name}, nil
+}
 
 func respondOpsAuxiliaryClose(ctx context.Context, root home.Root, request Request) (any, *Fault) {
 	var input struct {

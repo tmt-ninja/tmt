@@ -157,6 +157,23 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 	if err := os.WriteFile(oldBinary, []byte("damaged fixture"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	// Native extension_install_command.rs failure() (:199-210): an install over
+	// a damaged managed release names its one exact repair, with the archive
+	// placeholders of repair_argv (:170-190), and changes nothing.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.run(t.Context(), append(slices.Clone(args), "--yes"), &stdout, &stderr); code != 1 ||
+		!strings.Contains(stdout.String(), `"EXTENSION_REPAIR_REQUIRED"`) ||
+		!strings.Contains(stdout.String(), "Managed ops release "+version+" failed verification: ") ||
+		!strings.Contains(stdout.String(), "No files were changed. Repair this release with: ") ||
+		!strings.Contains(stdout.String(), "--repair --yes --prefix ") ||
+		!strings.Contains(stdout.String(), "--archive '<original-archive>' --manifest '<matching-manifest>'") ||
+		strings.Contains(stdout.String(), "Inspect with:") {
+		t.Fatalf("install over damage = %d %s %s", code, &stdout, &stderr)
+	}
+	if old, err := os.ReadFile(oldBinary); err != nil || string(old) != "damaged fixture" {
+		t.Fatalf("refused install changed old payload %q (%v)", old, err)
+	}
 	stdout.Reset()
 	stderr.Reset()
 	if code := app.run(t.Context(), append(repair, "--yes"), &stdout, &stderr); code != 0 || stderr.Len() != 0 ||
