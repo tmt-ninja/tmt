@@ -49,6 +49,9 @@ type bindingCLI struct {
 	process  func(context.Context, int) (runtime.Observation, error)
 	ancestry func(context.Context, int, int, int) (bool, error)
 	here     *tmux.PaneSnapshot
+	// hereExternal is ls --here's caller session on an approved external
+	// host: its pane target before ':', empty when the target has none.
+	hereExternal *string
 	// caller is the caller pane a command resolved before opening storage.
 	caller *callerClaim
 	// externalCaller is instead the caller's verified pane on an approved
@@ -79,9 +82,26 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	}
 	if inv.path[0] == "ls" && inv.has("here") {
 		var failure *output.Failure
-		cli.here, failure = cli.listHere(ctx)
-		if failure != nil {
-			return failure
+		// Native labeled_caller_pane on the caller's host: an approved
+		// external host's verified pane before tmux.
+		if approvals := host.ReadExternalApprovals(root); approvals.NamesExternalCaller(cli.lookup) {
+			selected, failure := app.selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
+			}
+			if selected.Caller != nil {
+				session, failure := listHereExternal(ctx, root, selected.Caller)
+				if failure != nil {
+					return failure
+				}
+				cli.hereExternal = &session
+			}
+		}
+		if cli.hereExternal == nil {
+			cli.here, failure = cli.listHere(ctx)
+			if failure != nil {
+				return failure
+			}
 		}
 	}
 	if inv.path[0] == "name" || inv.path[0] == "whoami" {

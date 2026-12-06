@@ -73,6 +73,7 @@ func TestExternalCallerNameWhoamiUnbindMatchesNative(t *testing.T) {
 			{"whoami", "--json"},
 			{"name", "Member", "--json"},
 			{"whoami", "--json"},
+			{"ls", "--here", "--json"},
 			{"unbind", "--json"},
 			{"whoami", "--json"},
 		} {
