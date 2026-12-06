@@ -33,6 +33,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			report = hookReport{context: "{}"}
 		}
 	}()
+	if launch != nil {
+		recordAgyInputStage(ctx, root, *launch, body)
+	}
 	stop, isStop := agy.DecodeStopCapture(body)
 	var prompt agy.PreInvocation
 	var tool agy.ToolActivity
@@ -897,6 +900,24 @@ func recordUndecodedAgyEvent(ctx context.Context, root home.Root, launch hookCoo
 	}
 	_, _ = writer.RecordHookNote(ctx, coordinates, core.DriverAgy, "refused:"+event)
 	_ = writer.Close()
+}
+
+// recordAgyInputStage is native execute's learning.stage(Input) before any
+// observation. A turn end defers its diagnostics to the Stop capture, so it
+// stages nothing. Only the live launch owner's existing row changes.
+func recordAgyInputStage(ctx context.Context, root home.Root, launch hookCoordinates, body []byte) {
+	name := agy.HookEventName(body)
+	if hookTurnEnd("agy", body) || name == "Stop" || name == "Interrupt" || !proveHookLearningOwner(ctx, launch.Owner) {
+		return
+	}
+	writer, err := openExistingHookStore(ctx, root)
+	if err != nil || writer == nil {
+		return
+	}
+	defer writer.Close()
+	_, _ = writer.RecordHookInputStage(ctx, core.HookCaptureLaunch{
+		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+	}, core.DriverAgy, agyBindingRole(body))
 }
 
 // recordAgyHookFailure is native execute's learning.fail for a failed Agy

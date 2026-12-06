@@ -126,6 +126,58 @@ func (s *Storage) RecordHookFailure(ctx context.Context, launch core.HookCapture
 	}, "", binding)
 }
 
+// RecordHookInputStage is native Learning::stage(Input) for a callback that
+// is not a turn end (provider_hook_command.rs execute). A cleanly admitted or
+// settled launch keeps its row; an admitted launch with a diagnostic returns
+// to input/in_progress (a no-admitted-start note is cleared instead); a
+// launch not admitted yet records input/not_admitted unless an observer
+// would overwrite what an earlier run stored there.
+func (s *Storage) RecordHookInputStage(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName, bindingRole bool) (bool, error) {
+	if !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
+		launch.OwnerPID == 0 || !safeTime(launch.OwnerPID) || !validStart(launch.OwnerStart) {
+		return false, nil
+	}
+	var changed bool
+	err := s.transact(ctx, false, func(r records) error {
+		var status string
+		var old storedHookDiagnostic
+		err := r.one(`SELECT status,step,reason,detail FROM launch_observations
+			WHERE binding_id=? AND owner_pid=? AND owner_start=? AND driver=?`,
+			launch.BindingID, launch.OwnerPID, launch.OwnerStart, driver).
+			Scan(&status, &old.step, &old.reason, &old.detail)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var detail string
+		if old.detail != nil {
+			detail = *old.detail
+		}
+		admitted := status == "admitted"
+		digestOwned := strings.HasPrefix(detail, "digest_stop:") || strings.HasPrefix(detail, "digest_empty:")
+		if status == "settled" || admitted && (digestOwned || old.step == nil) ||
+			!bindingRole && !admitted && old.step != nil {
+			return nil
+		}
+		var step, reason *string
+		switch {
+		case admitted && detail == core.HookLearningNoAdmittedStart:
+		case admitted:
+			step, reason = new("input"), new("in_progress")
+		default:
+			step, reason = new("input"), new("not_admitted")
+		}
+		changed, err = affectedOne(r.exec(`UPDATE launch_observations SET step=?1,reason=?2,detail=NULL
+			WHERE binding_id=?3 AND owner_pid=?4 AND owner_start=?5 AND driver=?6
+			AND (step IS NOT ?1 OR reason IS NOT ?2 OR detail IS NOT NULL)`,
+			step, reason, launch.BindingID, launch.OwnerPID, launch.OwnerStart, driver))
+		return err
+	})
+	return changed && err == nil, err
+}
+
 func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.HookCaptureLearning, workingSession string) (bool, error) {
 	return s.recordDirectHookLearningAs(ctx, learning, workingSession, false)
 }

@@ -3431,7 +3431,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		for _, step := range []struct{ stage, want string }{
 			{"tool-invalid", `["admitted","input","not_admitted","stopped:unknown:activity_missing"]`},
-			{"tool-post-no-call", `["admitted","input","not_admitted","stopped:activity_session:PostToolUse:activity_missing"]`},
+			// Native stages Input first: an admitted launch with a diagnostic
+			// returns to input/in_progress before the note (session_learning.rs).
+			{"tool-post-no-call", `["admitted","input","in_progress","stopped:activity_session:PostToolUse:activity_missing"]`},
 			{"undecoded-event", `["admitted","input","worker_error","refused:unknown"]`},
 		} {
 			if got := callback(step.stage); got != "{}" {

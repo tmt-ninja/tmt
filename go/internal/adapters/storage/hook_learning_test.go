@@ -478,3 +478,35 @@ func TestHookFailureKeepsAnEarlierDiagnosticOnlyForAnObserver(t *testing.T) {
 		t.Fatalf("admitted observer failure = %v %+v", apply, next)
 	}
 }
+
+// Native session_learning.rs stage(Input, None): a cleanly admitted launch
+// keeps its row; a diagnostic on an admitted launch returns to
+// input/in_progress; a no-admitted-start note is cleared; a launch not
+// admitted yet keeps an earlier observer's diagnostic unless this callback
+// binds.
+func TestHookInputStageFollowsNativeStage(t *testing.T) {
+	store, learning, _ := hookLearningFixture(t)
+	ctx := t.Context()
+	stage := func(binding bool, want string) {
+		t.Helper()
+		if _, err := store.RecordHookInputStage(ctx, learning.Launch, core.DriverAgy, binding); err != nil {
+			t.Fatal(err)
+		}
+		if got := hookLearningRow(t, store); got != want {
+			t.Fatalf("staged row = %s, want %s", got, want)
+		}
+	}
+	editResumeFixture(t, store, "UPDATE launch_observations SET driver='agy',status='admitted',step=NULL,reason=NULL,detail=NULL")
+	stage(false, `["admitted",null,null,null]`)
+	editResumeFixture(t, store, "UPDATE launch_observations SET step='input',reason='not_admitted',detail='stopped:unknown:activity_missing'")
+	stage(false, `["admitted","input","in_progress",null]`)
+	editResumeFixture(t, store, "UPDATE launch_observations SET step='storage',reason='not_admitted',detail='stopped:turn:Stop:no_admitted_start'")
+	stage(false, `["admitted",null,null,null]`)
+	editResumeFixture(t, store, "UPDATE launch_observations SET step='context',reason='in_progress',detail='digest_empty:due_unclaimable'")
+	stage(false, `["admitted","context","in_progress","digest_empty:due_unclaimable"]`)
+	editResumeFixture(t, store, "UPDATE launch_observations SET status='intent',step='host_discovery',reason='not_admitted',detail=NULL")
+	stage(false, `["intent","host_discovery","not_admitted",null]`)
+	stage(true, `["intent","input","not_admitted",null]`)
+	editResumeFixture(t, store, "UPDATE launch_observations SET status='settled'")
+	stage(true, `["settled","input","not_admitted",null]`)
+}
