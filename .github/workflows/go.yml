@@ -213,7 +213,7 @@ jobs:
   typescript-parity:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CGO_ENABLED: '0'
     steps:
@@ -345,9 +345,14 @@ jobs:
             --mount "type=bind,source=$fixtures,target=/fixtures" \
             "$image" sh -eu -c '
               cargo build --locked -p tmt-colab -p tmt-digest -p tmt-driver-herdr --bins
+              cargo build --locked -p tmt-test-support --example recording-cli-fixture
               cp target/debug/tmt-colab target/debug/tmt-digest /fixtures/
               cp target/debug/tmt-driver-herdr /fixtures/native-release-fixture/
+              cp target/debug/examples/recording-cli-fixture /fixtures/
             '
+          # createArtifact copies the CLI release's Herdr companion from the
+          # selected CLI's directory, so the Go arm gets it beside /parity-bin/tmt.
+          cp "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
@@ -679,6 +684,125 @@ jobs:
                   ("test/native/extension-install.test.ts", "interrupt follows consent without executing the original command or leaving a partial install"),
                   ("test/native/extension-install.test.ts", "enter follows consent without executing the original command or leaving a partial install"),
                   ("test/native/extension-install.test.ts", "agent follows consent without executing the original command or leaving a partial install"),
+                  ("test/native/ops.test.ts", "refuses an indirect Ops configuration launcher after one wrapper invocation"),
+                  ("test/native/ops.test.ts", "checks layout files offline without core, configuration or board startup"),
+                  ("test/native/ops.test.ts", "config show reports effective sources without writing or executing configured commands"),
+                  ("test/native/ops.test.ts", "ignores the obsolete HOME replies setting without rewriting authored TOML"),
+                  ("test/native/ops.test.ts", "config set validates, preserves unrelated TOML and hides tracks without removing JSON values"),
+                  ("test/native/ops.test.ts", "refuses retired board picks without writing config or changing ls tab resolution"),
+                  ("test/native/ops.test.ts", "named view validation and noninteractive reset preserve all retained bytes"),
+                  ("test/native/ops.test.ts", "launch scope refuses retired rooms and lists only active valid names"),
+                  ("test/native/ops.test.ts", "lists built-in tabs with their board rows, including hidden and empty squads"),
+                  ("test/native/ops.test.ts", "reports the resolved default layout in ls JSON for team and legacy simple boards"),
+                  ("test/native/ops.test.ts", "defaults to team rows and refreshes only linked PRs through the existing provider"),
+                  ("test/native/ops.test.ts", "dispatches rm and remove identically while retaining the identity and its other metadata"),
+                  ("test/native/ops.test.ts", "delivers a claimed reminder only once and revalidates notes and leadership"),
+                  ("test/native/ops.test.ts", "keeps cold and fresh context silent and invokes core for stale context"),
+                  ("test/native/ops.test.ts", "kills context hooks and seeded descendants within local and outer deadlines"),
+                  ("test/native/ops.test.ts", "reports observed age without changing board metadata or creating missing notes"),
+                  ("test/native/ops.test.ts", "exposes only Ops at the product root and keeps the squad alias below it"),
+                  ("test/native/ops.test.ts", "prints exactly ops <version> for --version and -V, directly and through tmt"),
+                  ("test/native/ops.test.ts", "behaves identically through tmt ops squad, tmt ops sq and both help paths"),
+                  ("test/native/ops.test.ts", "has no JSON form for help or version, answering like Core"),
+                  ("test/native/ops.test.ts", "keeps the offending argument in a JSON usage error and exits 1 like Core"),
+                  ("test/native/ops.test.ts", "lists and edits view layers through real dispatch without changing workflow state"),
+                  ("test/native/ops.test.ts", "keeps working when the global theme is wrong"),
+                  ("test/native/ops.test.ts", "follows a renamed user through user.name, with hooks off and then on"),
+                  ("test/native/ops.test.ts", "carries an ops.toml me into user.name once and drops it"),
+                  ("test/native/ops.test.ts", "initializes without asking; --me sets the user name before anything else"),
+                  ("test/native/ops.test.ts", "shows and sets who you are with sq me, never asking"),
+                  ("test/native/ops.test.ts", "has no conversation or annotate commands: they are core verbs or board-only"),
+                  ("test/native/ops.test.ts", "keeps leadership separate from role and lead fields through legacy conversion and re-add"),
+                  ("test/native/ops.test.ts", "keeps a failed legacy conversion from mutating roles or demoting another legacy lead"),
+                  ("test/native/ops.test.ts", "masks pre-existing lead data before an addition and leaves a capped addition untouched"),
+                  ("test/native/ops.test.ts", "leaves a capped old legacy lead as the only lead when replacement cannot record its marker"),
+                  ("test/native/ops.test.ts", "retires row notes without deleting legacy metadata and still accepts an explicit clear"),
+                  ("test/native/ops.test.ts", "manages lead and members through core rooms and namespaced metadata only"),
+                  ("test/native/ops.test.ts", "distinguishes new membership, duplicate operands and unchanged re-adds"),
+                  ("test/native/ops.test.ts", "bare sq lists members with a board hint; explicit ls/status/board keep list bytes"),
+                  ("test/native/ops.test.ts", "publishes opt-in percent and overflow metadata while fitting text and preserving full rows"),
+                  ("test/native/ops.test.ts", "marks uncovered columns value-only while preserving their values and ignoring text sizing"),
+                  ("test/native/ops.test.ts", "keeps several squads apart: ls lists each, changes require a choice"),
+                  ("test/native/ops.test.ts", "resolves state patterns into the same order and color tokens in JSON and text"),
+                  ("test/native/ops.test.ts", "renders user-defined sections from ops.toml and rejects invalid filters"),
+                  ("test/native/ops.test.ts", "orders status by the configured state sort before the layout default"),
+                  ("test/native/ops.test.ts", "opens and copies a member through configured argv programs, never a shell"),
+                  ("test/native/ops.test.ts", "talks, annotates and answers as the user through core commands only"),
+                  ("test/native/ops.test.ts", "lists, shows, installs and removes playbooks through core only, with consent"),
+                  ("test/native/ops.test.ts", "generates tmux hotkeys with consent and leaves the user configuration intact"),
+                  ("test/native/ops.test.ts", "keeps a dotfile-managed tmux.conf and its former source line intact"),
+                  ("test/native/ops.test.ts", "lets an agent add, list and complete items on its own checklist with no UUIDs"),
+                  ("test/native/ops.test.ts", "retains every accepted concurrent job write, refuses stale previews, and lands independent checklist edits"),
+                  ("test/native/ops.test.ts", "refuses a database written by a newer Ops with an upgrade hint and changes nothing"),
+                  ("test/native/ops.test.ts", "keeps status read-only and admits exact paused manual sends through the explicit actor"),
+                  ("test/native/ops.test.ts", "renames the same room and timer namespace without reusing deleted job ids"),
+                  ("test/native/ops.test.ts", "keeps missing-owner pause after re-add and keeps an empty-store counter across rename"),
+                  ("test/native/ops.test.ts", "admits the user and lead, preserves exact jobs, and records announcements independently"),
+                  ("test/native/ops.test.ts", "pauses retired ownership, acknowledges its hook and never follows a reused room name"),
+                  ("test/native/ops.test.ts", "binds real dispatch, alias, streams, revisions, full inventory, tombstones and inert content"),
+                  ("test/native/ops.test.ts", "reads the mutation log of a list oldest first, pages it by cursor and logs a no-op as nothing"),
+                  ("test/native/ops.test.ts", "rejects operation inputs and grammar inputs alike with exit 1 without changing bytes"),
+                  ("test/native/ops.test.ts", "keeps two squads, renamed rooms, readonly orphans and corrupt reads distinct"),
+                  ("test/native/ops.test.ts", "admits owner and lead, refuses other callers, preserves CAS and projects shared row policies"),
+                  ("test/native/ops.test.ts", "copies or confirms the exact UUID command with restored modes: {\"move\":false,\"host\":\"tmux\",\"reload\":false}"),
+                  ("test/native/ops.test.ts", "copies or confirms the exact UUID command with restored modes: {\"move\":true,\"host\":\"tmux\",\"reload\":false}"),
+                  ("test/native/ops.test.ts", "copies or confirms the exact UUID command with restored modes: {\"move\":false,\"host\":\"tmux\",\"unbound\":true,\"reload\":false}"),
+                  ("test/native/ops.test.ts", "copies or confirms the exact UUID command with restored modes: {\"move\":false,\"host\":\"herdr\",\"unbound\":true,\"reload\":false}"),
+                  ("test/native/ops.test.ts", "copies or confirms the exact UUID command with restored modes: {\"move\":false,\"host\":\"tmux\",\"reload\":true}"),
+                  ("test/native/ops.test.ts", "preserves multiline source and restores terminal modes: {\"enhanced\":true,\"lifecycle\":\"quit\",\"longBody\":true}"),
+                  ("test/native/ops.test.ts", "preserves multiline source and restores terminal modes: {\"enhanced\":true,\"lifecycle\":\"quit\"}"),
+                  ("test/native/ops.test.ts", "preserves multiline source and restores terminal modes: {\"enhanced\":false,\"lifecycle\":\"quit\"}"),
+                  ("test/native/ops.test.ts", "preserves multiline source and restores terminal modes: {\"enhanced\":true,\"lifecycle\":\"suspend\"}"),
+                  ("test/native/ops.test.ts", "preserves multiline source and restores terminal modes: {\"enhanced\":true,\"lifecycle\":\"reload\"}"),
+                  ("test/native/ops.test.ts", "preserves multiline source and restores terminal modes: {\"enhanced\":true,\"lifecycle\":\"term\"}"),
+                  ("test/native/ops.test.ts", "preserves multiline source and restores terminal modes: {\"enhanced\":true,\"lifecycle\":\"quit\",\"requestTransition\":\"settled\"}"),
+                  ("test/native/ops.test.ts", "preserves multiline source and restores terminal modes: {\"enhanced\":true,\"lifecycle\":\"quit\",\"requestTransition\":\"newer\"}"),
+                  ("test/native/ops.test.ts", "selects rendered text on the first drag and sends inline quote folds: {\"theme\":\"tmt\",\"width\":160}"),
+                  ("test/native/ops.test.ts", "selects rendered text on the first drag and sends inline quote folds: {\"theme\":\"tmt-light\",\"width\":160}"),
+                  ("test/native/ops.test.ts", "selects rendered text on the first drag and sends inline quote folds: {\"theme\":\"NO_COLOR\",\"width\":60}"),
+                  ("test/native/ops.test.ts", "member mention links keep raw drafts and open adjacent actions on the real board"),
+                  ("test/native/ops.test.ts", "restores the sends of the user to an agent after an Ops restart without touching delivery state"),
+                  ("test/native/ops.test.ts", "writes OSC 8 around an http(s) link label only when the terminal is known to support it"),
+                  ("test/native/ops.test.ts", "Digest window and Estimate basis controls open from real terminal clicks"),
+                  ("test/native/ops.test.ts", "tmux gives the board a new-line key (Shift+Enter with csi-u, else Alt+Enter) while Enter still sends"),
+                  ("test/native/ops.test.ts", "named view layers restore independently, reset one layer and retain controls through reload"),
+                  ("test/native/ops.test.ts", "quits the owned board when a post-launch assertion fails"),
+                  ("test/native/ops.test.ts", "paints a placeholder before configuration and switches tabs and panes off the input thread"),
+                  ("test/native/ops.test.ts", "is offered for a message Core says can go now, and Ctrl-S reaches the raw-mode board"),
+                  ("test/native/ops.test.ts", "clears leadership without removing members, and explains leaderless recovery"),
+                  ("test/native/ops.test.ts", "reports lead, add, set and remove as text without --json"),
+                  ("test/native/uninstall.test.ts", "removes everything TMT installed, keeps data and user files, and repeats as a no-op"),
+                  ("test/native/uninstall.test.ts", "keeps symlinked settings and their target with actionable guidance"),
+                  ("test/native/uninstall.test.ts", "deletes nothing without consent, with or without --purge"),
+                  ("test/native/uninstall.test.ts", "offers --purge before consent and names no tmt command once tmt is gone"),
+                  ("test/native/uninstall.test.ts", "deletes the data directory only with --purge"),
+                  ("test/native/uninstall.test.ts", "keeps an edited hook, adopts hooks without a record and fails closed on a bad record"),
+                  ("test/native/setup-guided.test.ts", "shares bare-root guidance with the inventory without executing extensions or creating state"),
+                  ("test/native/setup-guided.test.ts", "requires consent for present Muse skills and preserves its settings"),
+                  ("test/native/setup-guided.test.ts", "sets up every detected agent after one approval and is idempotent"),
+                  ("test/native/setup-guided.test.ts", "replaces planned published names without backups and leaves source destinations untouched"),
+                  ("test/native/setup-guided.test.ts", "proceeds with other providers when agy has a dangling symlink and supports symlinked agy hooks.json"),
+                  ("test/native/setup-guided.test.ts", "requires consent for missing extensions even when no agent needs setup"),
+                  ("test/native/setup-guided.test.ts", "keeps healthy binaries and retries only missing bundled skills from the active release"),
+                  ("test/native/setup-guided.test.ts", "reports partial failure in one JSON document, skips Colab and preserves completed products"),
+                  ("test/native/native-installation.test.ts", "the active CLI refreshes recorded integrations without widening provider consent"),
+                  ("test/native/native-installation.test.ts", "moves a former default only from the active managed release and reports once"),
+                  ("test/native/native-installation.test.ts", "refreshes first from the active managed release without a cutover diagnostic in the frozen protocol"),
+                  ("test/native/native-installation.test.ts", "versioned candidate handoff fences publication and retains provenance and same-version repair"),
+                  ("test/native/native-installation.test.ts", "prints the requested command path even through an aliased prefix ancestor"),
+                  ("test/native/native-installation.test.ts", "installs a real copied native executable from spaced paths and runs it with an empty PATH"),
+                  ("test/native/native-installation.test.ts", "repeats as a no-op while application-state selectors change"),
+                  ("test/native/native-installation.test.ts", "records pin and unpin transitions while retaining the rollback release bytes"),
+                  ("test/native/native-installation.test.ts", "rejects an equal-version artifact with changed file bytes even when its archive digest is forged into the receipt"),
+                  ("test/native/native-installation.test.ts", "refuses unmanaged collisions and a tampered receipt without changing owned bytes or pointer"),
+                  ("test/native/native-installation.test.ts", "keeps the internal installer out of help and completion output"),
+                  ("test/native/extension-upgrade-proof.test.ts", "preserves argv, input, output, cwd, empty PATH and a failing delegate status"),
+                  ("test/native/extension-upgrade-proof.test.ts", "upgrades ops through public commands, driven by a current CLI"),
+                  ("test/native/extension-upgrade-proof.test.ts", "upgrades ops through public commands, driven by a CLI published before companions"),
+                  ("test/native/extension-upgrade-proof.test.ts", "upgrades remote through public commands, driven by a current CLI"),
+                  ("test/native/extension-upgrade-proof.test.ts", "upgrades remote through public commands, driven by a CLI published before companions"),
+                  ("test/native/extension-upgrade-proof.test.ts", "upgrades colab through public commands, driven by a current CLI"),
+                  ("test/native/extension-upgrade-proof.test.ts", "upgrades colab through public commands, driven by a CLI published before companions"),
               ],
               "e2e": [
                   ("test/e2e/performance-baseline.e2e.test.ts", "measures fresh CLI processes against observable output, state, and tmux fan-out"),
@@ -847,6 +971,28 @@ jobs:
                   ("test/e2e/driver-switch.e2e.test.ts", "retains codex's exact session across a claude switch in a caller pane"),
                   ("test/e2e/run-harness.e2e.test.ts", "moves an exact session only after its old agent ends and keeps both panes"),
                   ("test/e2e/run-harness.e2e.test.ts", "auto-names a launch, names the same live identity, and resumes its hook-recorded session"),
+                  ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),
+                  ("test/e2e/ops.e2e.test.ts", "closes a --popup board after its jump and keeps the pane board open"),
+                  ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),
+                  ("test/e2e/ops.e2e.test.ts", "creates one saved member through the public host template and joins the frozen squad"),
+                  ("test/e2e/ops.e2e.test.ts", "switches the selected UUID through its host template and preserves its handoff"),
+                  ("test/e2e/ops.e2e.test.ts", "reaches the squad settings from the workspace menu, flips the idle alert with Space and returns to the menu on Esc"),
+                  ("test/e2e/ops.e2e.test.ts", "adopts an edited ops.toml key on Ctrl-R with automatic refresh off"),
+                  ("test/e2e/ops.e2e.test.ts", "delivers an admitted scheduled slot to its peer once across exact replays"),
+                  ("test/e2e/ops.e2e.test.ts", "queues cron announcements for the right owners and reconciles retirement in isolated storage"),
+                  ("test/e2e/ops.e2e.test.ts", "drops a lost temporary member on the first read and retains a saved member offline"),
+                  ("test/e2e/ops.e2e.test.ts", "loads hotkeys into the running server, refuses a taken key, and unbinds only its own"),
+                  ("test/e2e/ops.e2e.test.ts", "uses the settings Actions row for an empty room and persists explicit checklist updates without dispatch"),
+                  ("test/e2e/ops.e2e.test.ts", "publishes Checklist completion to its chip and member row"),
+                  ("test/e2e/ops.e2e.test.ts", "asks the terminal for the mouse again after a resize or a closed overlay, so the wheel stays with the board"),
+                  ("test/e2e/ops.e2e.test.ts", "keeps a dragged chat selection and its Quote button while the sent line ticks"),
+                  ("test/e2e/ops.e2e.test.ts", "keeps a chat selection, its Copy and its Quote while the agent is busy (#4344)"),
+                  ("test/e2e/ops.e2e.test.ts", "pages retained pane answers and names truncation, loss and disabled capture (#4938)"),
+                  ("test/e2e/ops.e2e.test.ts", "shows the full chat link and copies it from the same popover (#4377)"),
+                  ("test/e2e/ops.e2e.test.ts", "reloads an open board in place when its installed binary is replaced or a reload is requested"),
+                  ("test/e2e/ops.e2e.test.ts", "creates from the empty workspace only after exact review and keeps section keys out of fields"),
+                  ("test/e2e/extension-upgrade-notice.e2e.test.ts", "restarts at the same endpoint with intact grants and keeps calling Core after its old release is pruned"),
+                  ("test/e2e/extension-upgrade-notice.e2e.test.ts", "replaces real release bytes, hints once and preserves the door, paired device and held approval"),
               ],
           }
           project = "/workspace/typescript"
@@ -889,6 +1035,10 @@ jobs:
           reports = root / "reports"
           image = f"tmt-go-parity:{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
           runtimes = {"native": "/workspace/rust/target/debug/tmt", "go": "/parity-bin/tmt"}
+          # The image's own PATH, with the mounted cargo in front of it.
+          image_env = subprocess.check_output(
+              ["docker", "image", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", image], text=True)
+          image_path = next(line[5:] for line in image_env.splitlines() if line.startswith("PATH="))
           rows = ["| Runtime | Suite | Passed | Selected |", "| --- | --- | ---: | ---: |"]
           failed = False
           for runtime, executable in runtimes.items():
@@ -928,6 +1078,10 @@ jobs:
                           "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
                           "--mount", f"type=bind,source={reports},target=/parity-reports",
                           "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
+                          # The native arm's CLI release companion (createArtifact reads it beside
+                          # target/debug/tmt) and extension-upgrade-proof's recording delegate.
+                          "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture' / 'tmt-driver-herdr'},target=/workspace/rust/target/debug/tmt-driver-herdr,readonly",
+                          "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/rust/target/debug/examples/recording-cli-fixture,readonly",
                           "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
                           # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
                           "--env", "TMT_PERFORMANCE_BASELINE=1",
