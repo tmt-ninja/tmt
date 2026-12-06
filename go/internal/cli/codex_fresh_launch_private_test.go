@@ -1,0 +1,105 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// A fresh managed Codex launch hands the provider native's exact argv: native
+// prepare_managed_launch puts --no-daemon and then the state root first, and the
+// invocation hook override keeps native's insertion order (serde_json
+// preserve_order: type, command, timeout). The provider is a private fake that
+// records its argv; colab-parity's Codex Ask case found the Go order reversed.
+func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	launcher := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "-t", "t:", "#{pane_id}"))
+
+	results := map[string]string{}
+	for _, tc := range []struct{ flavor, executable, rootKey string }{
+		{"go", launcher, flavor.EnvHome},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	} {
+		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
+			continue
+		}
+		private := filepath.Join(world, tc.flavor)
+		home, bin, root := filepath.Join(private, "home"), filepath.Join(private, "bin"), filepath.Join(private, "state")
+		for _, dir := range []string{home, bin} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tmt := filepath.Join(bin, "tmt")
+		if err := os.Symlink(tc.executable, tmt); err != nil {
+			t.Fatal(err)
+		}
+		record := filepath.Join(private, "argv")
+		fake := filepath.Join(private, "codex")
+		if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+shellWord(record)+".partial\nmv "+
+			shellWord(record)+".partial "+shellWord(record)+"\nexec sleep 30\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), tc.rootKey + "=" + root}
+
+		setup := exec.CommandContext(ctx, tmt, "setup", "codex", "--yes", "--no-usage")
+		setup.Env = append(tmuxtest.GuardEnv(), append(env, "PATH="+clitest.ToolPath)...)
+		if out, err := clitest.CombinedOutput(setup); err != nil {
+			t.Fatalf("%s setup codex: %v %s", tc.flavor, err, out)
+		}
+		launch := "exec env " + strings.Join(shellWords(env), " ") + " " + shellWord(tmt) + " run codex-recipient " +
+			shellWord(fake) + " /h/recipient.mjs /b/tmt /r/log - codex - >" + shellWord(filepath.Join(private, "launch.log")) + " 2>&1"
+		server.Run("respawn-pane", "-k", "-t", pane, launch)
+		// Bounded readiness: the fake renames its record into place once written.
+		var argv []byte
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			var err error
+			if argv, err = os.ReadFile(record); err == nil {
+				break
+			} else if !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			if time.Now().After(deadline) {
+				log, _ := os.ReadFile(filepath.Join(private, "launch.log"))
+				t.Fatalf("%s launch never reached the provider: %s", tc.flavor, log)
+			}
+		}
+		results[tc.flavor] = strings.ReplaceAll(string(argv), private, "<private>")
+	}
+
+	// Native's order, checked on the Go arm even when no native oracle is present.
+	want := strings.Join([]string{"--no-daemon", "--add-dir", "<private>/state", "/h/recipient.mjs", "/b/tmt", "/r/log", "-", "codex", "-", "-c",
+		`hooks={"Stop"=[{"hooks"=[{"type"="command","command"="'<private>/bin/tmt' __digest-hook codex --discover-launch","timeout"=3}]}]}`}, "\n") + "\n"
+	if results["go"] != want {
+		t.Fatalf("Go fresh managed Codex argv:\n%s\nwant native order:\n%s", results["go"], want)
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("fresh managed Codex argv differs:\ngo:\n%s\nnative:\n%s", results["go"], native)
+	}
+}
+
+func shellWord(value string) string { return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'" }
+
+func shellWords(values []string) []string {
+	words := make([]string, len(values))
+	for i, value := range values {
+		words[i] = shellWord(value)
+	}
+	return words
+}
