@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -500,5 +501,20 @@ func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
 				t.Fatalf("host input = %+v (%+v), want %s", keys, failure, tc.code)
 			}
 		})
+	}
+}
+
+func TestTalkPaneTimeoutShowsNativeInspectionHint(t *testing.T) {
+	failure := talkObserverState(t.Context(), talkPlan{timeout: time.Second},
+		talkReport{RequestID: "req_test", Target: "%3", Pane: "%3"}, time.Now())
+	var stdout, stderr bytes.Buffer
+	if got := publish(&stdout, &stderr, failure, false); got != 4 {
+		t.Fatalf("exit = %d, want 4", got)
+	}
+	want := "error: Timed out waiting for %3 after 1s\n" +
+		"hint: Inspect with '" + flavor.Binary + " result req_test' and '" +
+		flavor.Binary + " check %3' before deciding whether to retry\n"
+	if stdout.Len() != 0 || stderr.String() != want {
+		t.Fatalf("stdout = %q, stderr = %q; want empty stdout and %q", stdout.String(), stderr.String(), want)
 	}
 }

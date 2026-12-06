@@ -249,10 +249,24 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		failure := &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
-	root, err := home.Resolve(invoke.LookupEnv, userHome)
-	if err != nil {
-		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
-		return publish(stdout, stderr, failure, invocation.json)
+	var root home.Root
+	if nativeWorkerCutover && !plainNativeRoot(invocation.path) {
+		var failure *output.Failure
+		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
+		if failure != nil {
+			// Native identity_command.rs:153 wraps discovery failures in the
+			// same bounded error as storage. Rename is a binding command.
+			if invocation.path[0] == "identity" && invocation.path[1] != "mv" {
+				failure = identityOperationFailure()
+			}
+			return publish(stdout, stderr, failure, invocation.json)
+		}
+	} else {
+		root, err = home.Resolve(invoke.LookupEnv, userHome)
+		if err != nil {
+			failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
+			return publish(stdout, stderr, failure, invocation.json)
+		}
 	}
 	if invocation.path[0] == "providers" {
 		// Native main.rs dispatches ProvidersShow before every optional effect.
@@ -352,7 +366,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "config":
 		return publish(stdout, stderr, runConfig(ctx, root, invocation), invocation.json)
 	case "identity":
-		return app.presentBinding(ctx, root, stdout, stderr, app.runIdentity(ctx, root, invocation), invocation.json)
+		return app.presentIdentity(ctx, root, stdout, stderr, invocation)
 	case "notes":
 		return publish(stdout, stderr, app.runNotes(ctx, root, invocation), invocation.json)
 	case "role", "preamble":
@@ -417,6 +431,33 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		Code: "NOT_PORTED", Message: fmt.Sprintf("Command '%s' is not yet ported.", strings.Join(invocation.path, " ")), Status: 2,
 	}
 	return publish(stdout, stderr, failure, invocation.json)
+}
+
+// plainNativeRoot identifies entry points that handle or skip managed discovery.
+func plainNativeRoot(path []string) bool {
+	// Native provider_config_command::show explicitly uses discover_read_only.
+	if slices.Equal(path, []string{"providers", "show"}) {
+		return true
+	}
+	switch path[0] {
+	case "completion":
+		// Native completion_command::run only inspects the selected shell startup file.
+		return true
+	case "__channel-server", "__pty-serve":
+		// Native passes these workers their private directory explicitly (main::dispatch).
+		return true
+	case "__hook", "__digest-hook":
+		// These callbacks own their provider-facing discovery failure output.
+		return true
+	}
+	return false
+}
+
+func (app application) callbackRoot(root home.Root) (home.Root, *output.Failure) {
+	if explicit, _ := invoke.LookupEnv(home.EnvHome); !nativeWorkerCutover || explicit != "" {
+		return root, nil
+	}
+	return app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 }
 
 // workspaceRefreshEligible mirrors native workspace_command.rs. Pure reads

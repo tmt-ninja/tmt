@@ -270,18 +270,26 @@ func preparePlainRun(root home.Root, name core.ValidatedName, executable string,
 	return plan, nil
 }
 
+func requireLaunchChannel(root home.Root, inv invocation) *output.Failure {
+	if !inv.has("channel") {
+		return nil
+	}
+	settings, err := loadSettings(root)
+	if err != nil {
+		return talkConfigFailure()
+	}
+	if settings["experimental.channel"].value != true {
+		return bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
+	}
+	return nil
+}
+
 // prepareAgentRun prepares a run. herdrCaller reports whether the caller is in
 // a herdr pane (native Host::for_caller); nil means it is not.
 func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts runCallerHosts,
 	providers providerconfig.Config) (prepared runPlan, refused *output.Failure) {
-	if inv.has("channel") {
-		settings, err := loadSettings(root)
-		if err != nil {
-			return runPlan{}, talkConfigFailure()
-		}
-		if settings["experimental.channel"].value != true {
-			return runPlan{}, bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
-		}
+	if failure := requireLaunchChannel(root, inv); failure != nil {
+		return runPlan{}, failure
 	}
 	if len(inv.operands) < 2 {
 		// selectRunCommand always names the command a run launches.
