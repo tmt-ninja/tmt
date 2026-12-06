@@ -37,7 +37,8 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 	switch request.Tag {
 	case ptyprotocol.ControlCapabilities:
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true, CapResume: true,
-			CapRelaunch: terminal == nil, CapTerminal: terminal != nil, CapTermDetail: terminal != nil, CapTermRun: terminal != nil}
+			CapRelaunch: terminal == nil, CapTerminal: terminal != nil, CapTermDetail: terminal != nil, CapTermRun: terminal != nil,
+			CapTermScript: terminal != nil && terminal.posixShell()}
 	case ptyprotocol.ControlTerminal, ptyprotocol.ControlTerminalDetail:
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "this supervisor serves a member, not a terminal"}
 	case ptyprotocol.ControlTerminalRun:

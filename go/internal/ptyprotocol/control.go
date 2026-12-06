@@ -48,6 +48,9 @@ const (
 	flagTerminal       byte = 0x08
 	flagTerminalDetail byte = 0x10
 	flagTerminalRun    byte = 0x20
+	// flagTerminalScript is bit 7: the terminal's shell runs a multi-line
+	// script as one unit (#7254).
+	flagTerminalScript byte = 0x80
 
 	// FeatureStopKeys is bit 0 of a Features reply: a member supervisor
 	// answers StopKey (native control.rs FEATURE_STOP_KEYS, #7252).
@@ -65,6 +68,29 @@ const (
 	keyLimit     = 128
 	markerLimit  = 2048
 )
+
+// Script is native control.rs script: a human-confirmed shell script, like
+// ValidCommand but with LF and TAB allowed and CRLF made LF. It returns the
+// normalized script that alone may run (#7254).
+func Script(command string) (string, bool) {
+	script := strings.ReplaceAll(command, "\r\n", "\n")
+	if strings.TrimSpace(script) == "" || len(script) > CommandLimit {
+		return "", false
+	}
+	for _, r := range script {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' || isHiddenCommandChar(r) {
+			return "", false
+		}
+	}
+	return script, true
+}
+
+// Staged reports whether a terminal must run this admitted script from a
+// file rather than type it: a typed LF would submit early and a typed TAB
+// would ask the shell to complete (native control.rs staged).
+func Staged(script string) bool {
+	return strings.ContainsAny(script, "\n\t")
+}
 
 // ValidCommand reports whether command is non-blank, within CommandLimit bytes, and free of
 // control characters, line breaks, and hidden Unicode formatting.
@@ -390,7 +416,8 @@ func ReadControl(kind byte, payload []byte) (Control, error) {
 		if err != nil {
 			return Control{}, err
 		}
-		if memberPID == 0 || !ValidCommand(command) {
+		// The wire carries only an already-normalized script.
+		if normalized, ok := Script(command); memberPID == 0 || !ok || normalized != command {
 			return Control{}, malformedControl()
 		}
 		c = Control{
@@ -526,6 +553,7 @@ type ControlReply struct {
 	CapTerminal   bool
 	CapTermDetail bool
 	CapTermRun    bool
+	CapTermScript bool
 	Owner         string
 	CreatedMs     uint64
 	Busy          bool
@@ -622,6 +650,9 @@ func (r ControlReply) WritePayload(out *[]byte) {
 		}
 		if r.CapTermRun {
 			flags |= flagTerminalRun
+		}
+		if r.CapTermScript {
+			flags |= flagTerminalScript
 		}
 		*out = append(*out, flags)
 	case ReplyTerminal:
@@ -791,6 +822,7 @@ func ReadControlReply(kind byte, payload []byte) (ControlReply, error) {
 			CapTerminal:   flags&flagTerminal != 0,
 			CapTermDetail: flags&flagTerminalDetail != 0,
 			CapTermRun:    flags&flagTerminalRun != 0,
+			CapTermScript: flags&flagTerminalScript != 0,
 		}
 	case replyTerminalOwner, replyTerminalDetails:
 		owner, err := readNonEmptyString(&b, ownerLimit)

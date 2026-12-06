@@ -189,14 +189,14 @@ func TestStateBackwardCompatibilityAndCapabilityFlags(t *testing.T) {
 		}
 	}
 
-	// Capability flags ignore unknown bits and require exactly one byte.
+	// Capability flags read every bit and require exactly one byte.
 	allCaps, err := ReadServerMessage(0xa5, []byte{0xff})
 	if err != nil || !allCaps.Control.CapResume || !allCaps.Control.CapRelaunch || !allCaps.Control.CapClose ||
-		!allCaps.Control.CapTerminal || !allCaps.Control.CapTermDetail || !allCaps.Control.CapTermRun {
+		!allCaps.Control.CapTerminal || !allCaps.Control.CapTermDetail || !allCaps.Control.CapTermRun || !allCaps.Control.CapTermScript {
 		t.Errorf("0xff capability flags: %+v err=%v", allCaps.Control, err)
 	}
 	unknownOnly, err := ReadServerMessage(0xa5, []byte{0xc0})
-	if err != nil || unknownOnly.Control.CapResume || unknownOnly.Control.CapTermRun {
+	if err != nil || unknownOnly.Control.CapResume || unknownOnly.Control.CapTermRun || !unknownOnly.Control.CapTermScript {
 		t.Errorf("0xc0 capability flags: %+v err=%v", unknownOnly.Control, err)
 	}
 	if _, err := ReadServerMessage(0xa5, nil); err == nil {
@@ -311,11 +311,9 @@ func TestRelaunchCloseTerminalDetailAndTerminalRunStrictness(t *testing.T) {
 		t.Errorf("0xa7 accepted truncated short name")
 	}
 
-	// TerminalRun validation.
-	for _, cmd := range []string{"", "   ", "echo a\necho b", "echo a\r", "echo \x1b[0m", "echo \u202ehidden"} {
-		if ValidCommand(cmd) {
-			t.Errorf("ValidCommand(%q) = true, want false", cmd)
-		}
+	// TerminalRun carries only a normalized script (native
+	// terminal_run_refuses_hidden_empty_unnormalized_and_oversized_scripts).
+	for _, cmd := range []string{"", "   ", " \n\t\n", "echo a\recho b", "echo a\r\necho b", "echo \x00", "echo a\r", "echo \x1b[0m", "echo \u202ehidden"} {
 		ctrl := Control{Tag: ControlTerminalRun, Owner: "owner", MemberPID: 1, MemberStart: "start", Command: cmd}
 		if _, err := ReadClientMessage(ctrl.Kind(), ctrl.Encode()[5:]); err == nil {
 			t.Errorf("TerminalRun accepted invalid command %q", cmd)
@@ -395,5 +393,34 @@ func TestFeaturesAndStopKeyRepliesRoundTrip(t *testing.T) {
 	}
 	if _, err := ReadControlReply(0xab, []byte{0, 0, 1}); err == nil {
 		t.Fatal("a short features reply decoded")
+	}
+}
+
+// Native control_tests.rs a_script_keeps_lines_and_tabs_normalizes_crlf_and_refuses_the_rest
+// and the admitted half of terminal_run_refuses_hidden_empty_unnormalized_and_oversized_scripts.
+func TestScriptKeepsLinesAndTabsNormalizesCRLFAndRefusesTheRest(t *testing.T) {
+	if got, ok := Script("cd /tmp\r\n\tpwd\n"); !ok || got != "cd /tmp\n\tpwd\n" {
+		t.Fatalf("script = %q, %t", got, ok)
+	}
+	if ValidCommand("cd /tmp\npwd") {
+		t.Fatal("one-line uses stay one line")
+	}
+	if !Staged("cd /tmp\npwd") || !Staged("printf\tx") || Staged("printf x") {
+		t.Fatal("staged mismatch")
+	}
+	for _, refused := range []string{"", " \n\t", "a\rb", "a\x1bb", "a\x00b", "a\x7fb", "a\u200bb", "a\u2028b"} {
+		if _, ok := Script(refused); ok {
+			t.Fatalf("script admitted %q", refused)
+		}
+	}
+	if got, ok := Script(strings.Repeat("x", CommandLimit-1) + "\r\n"); !ok || len(got) != CommandLimit {
+		t.Fatal("the cap applies after normalization")
+	}
+	if _, ok := Script(strings.Repeat("x", CommandLimit+1)); ok {
+		t.Fatal("an oversized script was admitted")
+	}
+	run := Control{Tag: ControlTerminalRun, Owner: "owner", MemberPID: 1, MemberStart: "start", Command: "cd /tmp\n\tpwd"}
+	if got, err := ReadClientMessage(run.Kind(), run.Encode()[5:]); err != nil || got.Control == nil || !reflect.DeepEqual(*got.Control, run) {
+		t.Fatalf("multi-line terminal run = %+v, %v", got, err)
 	}
 }
