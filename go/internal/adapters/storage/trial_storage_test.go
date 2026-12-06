@@ -75,9 +75,9 @@ func TestTrialOpenRequiresExactNativeSchemaWithoutProvisioning(t *testing.T) {
 		name, mutation, want string
 	}{
 		{"current", "", ""},
-		{"past", "DROP TABLE quiet_responses; DELETE FROM _migrations WHERE version=101", "requires schema version 101, found 100"},
-		{"future", "INSERT INTO _migrations(version,name,applied_at) SELECT 102,'future',applied_at FROM _migrations WHERE version=101", "database schema version 102 is newer than supported version 101"},
-		{"malformed", "UPDATE _migrations SET name='wrong' WHERE version=101", "wrong"},
+		{"past", "DROP TABLE terminal_sends; DELETE FROM _migrations WHERE version=103", "requires schema version 103, found 102"},
+		{"future", "INSERT INTO _migrations(version,name,applied_at) SELECT 104,'future',applied_at FROM _migrations WHERE version=103", "database schema version 104 is newer than supported version 103"},
+		{"malformed", "UPDATE _migrations SET name='wrong' WHERE version=103", "wrong"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := trialFixture(t, false)
