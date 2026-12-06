@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -212,6 +213,36 @@ func (c Config) Show() []Defaults {
 	}
 	slices.SortFunc(shown, func(a, b Defaults) int { return strings.Compare(a.Provider, b.Provider) })
 	return shown
+}
+
+// ApplyCommand is native ProviderConfig::apply_command for a new run of a
+// provider: a bare executable name takes the file's executable, and a run
+// with no provider arguments takes the file's arguments. It reports whether
+// the file supplied either.
+func (c Config) ApplyCommand(provider, executable string, args []string) (string, []string, bool) {
+	words := c.overrides[provider].command
+	if words == nil {
+		return executable, args, false
+	}
+	fromFile := false
+	if bare := !strings.Contains(executable, "/") && executable != "." && executable != ".."; bare {
+		executable, fromFile = words[0], true
+	}
+	if len(args) == 0 && len(words) > 1 {
+		args, fromFile = slices.Clone(words[1:]), true
+	}
+	return executable, args, fromFile
+}
+
+// ChildEnvironment is native ProviderConfig::child_environment: the file's
+// variables for provider as KEY=VALUE entries in key order.
+func (c Config) ChildEnvironment(provider string) []string {
+	env := c.overrides[provider].env
+	entries := make([]string, 0, len(env))
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		entries = append(entries, key+"="+env[key])
+	}
+	return entries
 }
 
 // lineColumn is native line_column: one-based line and character column of

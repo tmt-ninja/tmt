@@ -168,3 +168,97 @@ func TestProvidersShowMatchesNative(t *testing.T) {
 			strings.Join(mismatches, "\n"))
 	}
 }
+
+// TestInvalidProviderFileRefusesLaunchMatchesNative is the non-tmux slice of
+// native tests/external_host/run_exit.rs
+// provider_config_reaches_only_the_selected_child_and_invalid_input_refuses_spawn
+// (#7316, P2): an invalid providers.toml refuses run and resume with
+// PROVIDER_CONFIG_INVALID before anything is created or launched.
+func TestInvalidProviderFileRefusesLaunchMatchesNative(t *testing.T) {
+	oracle := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible {
+		oracle = ""
+	}
+	scratch := t.TempDir()
+	bin := filepath.Join(scratch, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\ntouch \"$0.ran\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		"HOME=" + scratch, "PATH=" + bin + ":/usr/bin:/bin", "TMUX_TMPDIR=" + scratch,
+		"XDG_CONFIG_HOME=" + filepath.Join(scratch, "config"),
+		"XDG_DATA_HOME=" + filepath.Join(scratch, "data"), "XDG_STATE_HOME=" + filepath.Join(scratch, "state"),
+		"XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
+	}
+	for _, entry := range append(slices.Clone(env), "TMT_HOME="+filepath.Join(scratch, "native-unused")) {
+		key, value, _ := strings.Cut(entry, "=")
+		t.Setenv(key, value)
+	}
+	const file = "[claude]\ncommand = ['secret', 1]\n"
+	prepare := func(root string) {
+		t.Helper()
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "providers.toml"), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mismatches []string
+	for i, args := range [][]string{{"run", "Worker", "claude"}, {"run", "claude"}, {"resume", "Worker"}} {
+		goRoot := filepath.Join(scratch, fmt.Sprintf("go-%d", i))
+		prepare(goRoot)
+		t.Setenv(flavor.EnvHome, goRoot)
+		var stdout, stderr bytes.Buffer
+		app := application{hookFlusherExecutable: filepath.Join(scratch, "unmanaged")}
+		status := app.run(t.Context(), args, &stdout, &stderr)
+		got := fmt.Sprintf("status=%d\nstdout=%s\nstderr=%s\nroot=%s", status, stdout.String(),
+			strings.ReplaceAll(stderr.String(), goRoot, "<root>"), rootEntries(t, goRoot))
+		want := "status=1\nstdout=\nstderr=error: <root>/providers.toml:2:22: command words must be strings without NUL\n\nroot=providers.toml"
+		if got != want {
+			t.Fatalf("Go %v:\n%s\nwant\n%s", args, got, want)
+		}
+		if _, err := os.Stat(filepath.Join(bin, "claude.ran")); err == nil {
+			t.Fatalf("Go %v launched the provider", args)
+		}
+		if oracle == "" {
+			continue
+		}
+		nativeRoot := filepath.Join(scratch, fmt.Sprintf("native-%d", i))
+		prepare(nativeRoot)
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: oracle, Args: args, Dir: scratch, Env: append(slices.Clone(env), "TMT_HOME="+nativeRoot),
+			Timeout: 8 * time.Second, MaxOut: 64 << 10,
+		})
+		if err != nil {
+			t.Fatalf("native %v: %v", args, err)
+		}
+		native := fmt.Sprintf("status=%d\nstdout=%s\nstderr=%s\nroot=%s", result.ExitCode, result.Stdout,
+			strings.ReplaceAll(string(result.Stderr), nativeRoot, "<root>"), rootEntries(t, nativeRoot))
+		if native != got {
+			mismatches = append(mismatches, fmt.Sprintf("%v\nGo:     %q\nnative: %q", args, got, native))
+		}
+		if _, err := os.Stat(filepath.Join(bin, "claude.ran")); err == nil {
+			t.Fatalf("native %v launched the provider", args)
+		}
+	}
+	if len(mismatches) > 0 {
+		t.Fatalf("%d launch refusals differ from native:\n%s", len(mismatches), strings.Join(mismatches, "\n"))
+	}
+}
+
+func rootEntries(t *testing.T, root string) string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return strings.Join(names, ",")
+}

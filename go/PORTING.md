@@ -4897,11 +4897,28 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     `TestProvidersShowMatchesNative` (35 files × human/JSON, root unchanged).
     Help pages are hand-built from the native spec until Step 0 lets
     `TestHelpMatchesNative` check them.
+  - Launch: `run` and `resume` read the file once at entry (after resume
+    --show/--forget) and an invalid file refuses before anything is created
+    or launched (pair `TestInvalidProviderFileRefusesLaunchMatchesNative`).
+    A new launch of a known provider (run, fresh resume, driver switch)
+    takes the file command when typed bare and its arguments when none are
+    typed (`ApplyCommand`); the child gets the file environment, after a
+    replayed preset's; no launch preset is captured; a required channel
+    refuses a file environment that changes the child (CHANNEL_UNSUPPORTED).
+    An exact resume takes only the session driver's file environment.
+    `TestRunTakesProviderLaunchDefaultsFromTheFile`,
+    `TestExactResumeTakesOnlyTheProviderFileEnvironment`.
   - Open: the "invalid TOML" location comes from go-toml's decoder position,
     native's from toml_edit's error span; any malformed row that differs in
-    the pair is listed here as a known difference. Launch wiring (run, resume,
-    switch, channel preflight; P2 `run` refusal pair) and the pty pair (P3,
-    native `pty_host.rs` provider_config_show_and_builtin_preflight) follow.
+    the pair is listed here as a known difference. Native reads config.json
+    (CHANNEL_DISABLED) before providers.toml; Go checks the channel setting
+    later, so with both refusals Go reports the provider file first. Go
+    refuses a required channel before its channel preflight; native refuses
+    inside it. Not ported: resume.rs probe environment
+    (`with_child_overrides` for the remembered provider's HOME/PATH), the
+    session-only Digest hook environment and its masked spawn reason (Go has
+    no session-only hook preparation). P3 pty pair (native `pty_host.rs`
+    provider_config_show_and_builtin_preflight) follows.
 
 ### Native test mappings from merged main
 

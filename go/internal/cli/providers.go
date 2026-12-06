@@ -51,3 +51,32 @@ func (r providersReport) Human(w io.Writer) error {
 
 // plainJSON is serde_json::to_string: compact, without HTML escaping.
 func plainJSON(value any) string { return strings.TrimSuffix(callerContextJSON(value), "\n") }
+
+// readLaunchProviders is native run_observed's providers.toml read: an
+// invalid file refuses a run or resume before anything is launched.
+func readLaunchProviders(root home.Root) (providerconfig.Config, *output.Failure) {
+	config, failure := providerconfig.Read(root.Dir)
+	if failure != nil {
+		return providerconfig.Config{}, providerConfigFailure(failure)
+	}
+	return config, nil
+}
+
+// providerEnvChangesChild is native run.rs file_env_changes_child: a file
+// variable differs from the launcher's own environment.
+func providerEnvChangesChild(entries []string, lookup func(string) (string, bool)) bool {
+	for _, entry := range entries {
+		key, value, _ := strings.Cut(entry, "=")
+		if current, ok := lookup(key); !ok || current != value {
+			return true
+		}
+	}
+	return false
+}
+
+// providerEnvChannelRefused is native channel.rs's refusal of a required
+// channel when providers.toml changes the child environment.
+func providerEnvChannelRefused() *output.Failure {
+	return bindingFailure("CHANNEL_UNSUPPORTED",
+		"Provider env from providers.toml changes the child environment and is unsupported by message channels.", 1)
+}

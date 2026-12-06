@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -146,7 +147,7 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 	if value, ok := inv.options["channel"]; ok {
 		fresh.options["channel"] = value
 	}
-	plan, failure := prepareAgentRun(ctx, root, fresh, nil)
+	plan, failure := prepareAgentRun(ctx, root, fresh, nil, app.providers)
 	if failure != nil {
 		return runPlan{}, "", failure
 	}
@@ -166,7 +167,8 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 		return runPlan{}, "", bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1)
 	}
 	plan.command.Path = executable
-	plan.command.Env = resumeEnvironment(plan.command.Env, replay.Env)
+	// Native run.rs: the preset environment first, then providers.toml's.
+	plan.command.Env = invoke.OverlayEnv(resumeEnvironment(plan.command.Env, replay.Env), app.providers.ChildEnvironment(string(*driver)))
 	preset := *replay
 	plan.rebound = func(binding core.BindingID, owner core.ProcessIncarnation) *ports.LaunchPresetCapture {
 		return reboundPreset(preset, binding, owner, nil, request.model, request.effort, app.caller.lookup)

@@ -160,7 +160,7 @@ func (app application) recordLaunchPreset(ctx context.Context, store ports.Store
 	switch {
 	case plan.rebound != nil:
 		preset = plan.rebound(binding.ID, owner)
-	case plan.resume == nil && plan.launcher != "":
+	case plan.resume == nil && plan.launcher != "" && !plan.fileSettings:
 		preset = capturePreset(plan.launcher, plan.command.Args, binding.ID, owner, app.caller.lookup)
 	}
 	clear := plan.resume == nil || plan.rebound != nil

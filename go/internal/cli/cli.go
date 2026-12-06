@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
@@ -53,9 +54,11 @@ func systemApplication() application {
 }
 
 type application struct {
-	stdin    *os.File
-	requests ports.RequestService
-	store    ports.Store
+	// providers is the providers.toml a run or resume read once at entry.
+	providers providerconfig.Config
+	stdin     *os.File
+	requests  ports.RequestService
+	store     ports.Store
 	// hookStarted replaces a provider callback's budget start in tests.
 	hookStarted           time.Time
 	caller                callerSelector
