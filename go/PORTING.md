@@ -573,8 +573,19 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
       refresh (host.rs -> driver.rs refresh_marker_name), none on pty.
       Open: native refresh_server's external workspace capture, and
       pane_badge::refresh after admission and exit on external hosts.
-    - [ ] Still HOST_NOT_AVAILABLE "not available in tmt-go" 3 inside a herdr
-      pane: `tmt resume --host herdr` (resume.go). A run with no --host in a herdr pane follows native
+    - [x] `tmt resume` in a herdr pane (CLI-25 R3): native run_observed
+      elects the caller's herdr pane for --host herdr or no host, and
+      refuses --host tmux there. A resume's destination is one
+      resumeDestination (verified recheck + bind): the tmux claim, or the
+      herdr caller re-elected and bound through bindExternalCaller. With no
+      name the herdr pane's bound identity is resumed by name (native
+      resume_command.rs prepare). --move and --driver take
+      externalMoveTarget. TestResumeInHerdrPaneMatchesNative: a session
+      recorded in a tmux pane resumed by name, with no name, and --new.
+      Open: no pair yet for --move/--driver into a herdr pane; Claude,
+      Codex and Pi callbacks in an external pane (only Agy observes an
+      external hook caller), so a session cannot yet be recorded there.
+    - [ ] A run with no --host in a herdr pane follows native
       Host::for_caller: prepareAgentRun asks the herdr caller once and
       launches as the explicit herdr run (TestRunInHerdrPaneMatchesNative
       'elected' outcome, CI-only). Open without a refusal: native

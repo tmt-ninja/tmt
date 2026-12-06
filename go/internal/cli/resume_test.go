@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -560,7 +561,11 @@ func TestResumeRejectsPlanMismatchBeforeBinding(t *testing.T) {
 					resume:  &core.ResumeExpectation{ResumePlan: plans[1]},
 				}
 				binder := bindingCLI{}
-				bound, failure := binder.bindExactResume(t.Context(), callerClaim{}, plan)
+				destination := resumeDestination{bind: func(context.Context, bindingSelection) (bindingEntry, *output.Failure) {
+					t.Fatal("a mismatched resume plan reached the destination bind")
+					return bindingEntry{}, nil
+				}}
+				bound, failure := binder.bindExactResume(t.Context(), destination, plan)
 				if bound.identity != nil || bound.binding != nil || failure == nil || failure.Code != "RUNTIME_CONFLICT" {
 					t.Fatalf("mismatched resume plan reached binding: entry %+v, failure %v", bound, failure)
 				}

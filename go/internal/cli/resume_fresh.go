@@ -22,10 +22,10 @@ import (
 // request metadata as its first input. It never moves or stops the old agent:
 // preflight_attached refuses while the remembered session's agent may live.
 func (app application) runResumeFresh(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
-	store ports.Store, selection identitySelection, claim callerClaim, closeStore func() error, stdout, stderr io.Writer,
+	store ports.Store, selection identitySelection, destination resumeDestination, closeStore func() error, stdout, stderr io.Writer,
 ) int {
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
-	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, claim, stderr)
+	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, destination, stderr)
 	if failure = freshSnapshotFailure(snapshot, failure); failure != nil {
 		return fail(failure)
 	}
@@ -38,7 +38,7 @@ func (app application) runResumeFresh(ctx context.Context, root home.Root, inv i
 		if failure != nil {
 			return bindingEntry{}, failure
 		}
-		return bindings.bind(ctx, claim.pane, claim, plan.binding)
+		return destination.bind(ctx, plan.binding)
 	}
 	return app.launchHandoff(ctx, root, store, snapshot.Identity, driver, plan, closeStore, fail, bind, nil, stdout, stderr)
 }
