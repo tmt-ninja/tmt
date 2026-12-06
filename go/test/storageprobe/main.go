@@ -58,6 +58,8 @@ func main() {
 			failure.Message = fmt.Sprintf("Migration %d failed", migration.Version)
 			failure.MigrationVersion = &migration.Version
 			failure.Retryable = migration.Retryable()
+		case storage.IsIncompatibleSchema(err):
+			failure.Code = "incompatible-schema"
 		case storage.IsBusy(err):
 			failure.Code = "busy"
 			failure.Retryable = true

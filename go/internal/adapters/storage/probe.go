@@ -4,7 +4,7 @@ package storage
 
 import (
 	"context"
-	"fmt"
+	"errors"
 )
 
 type ProbeHealth struct {
@@ -38,7 +38,7 @@ func (s *Storage) ObserveProbe(ctx context.Context) (ProbeHealth, error) {
 		return ProbeHealth{}, err
 	}
 	if !health.ForeignKeys || health.JournalMode != "wal" || health.BusyTimeoutMs != int(busyTimeout.Milliseconds()) || synchronous != 1 {
-		return ProbeHealth{}, fmt.Errorf("The SQLite connection does not match storage policy")
+		return ProbeHealth{}, incompatibleSchemaError{errors.New("The SQLite connection does not match storage policy")}
 	}
 	health.SchemaVersion, err = recordedThrough(ctx, conn)
 	if err != nil {
