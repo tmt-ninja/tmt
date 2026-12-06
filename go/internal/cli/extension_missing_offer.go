@@ -77,7 +77,7 @@ func (ui missingExtensionOfferUI) prepareMissingExtensionOffer(
 func (ui missingExtensionOfferUI) writeQuestion(product, version, size, prefix string) error {
 	decision := clistyle.MarkDecision
 	_, err := fmt.Fprintf(ui.stdout, "\n  %s %s comes from the official %s extension, which is not installed.\n\n    %s %s\n    %s\n\n",
-		ui.terminal.Paint(decision.Token(), decision.Symbol()),
+		ui.terminal.Paint(decision.Token(), decision.Glyph(clistyle.CurrentGlyphs())),
 		ui.terminal.Paint(clistyle.TokenLiteral, flavor.Binary+" "+product),
 		ui.terminal.Paint(clistyle.TokenLiteral, product),
 		product, version,

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -115,6 +116,9 @@ func (s *RequestService) AdmitReplyNoticeFrame(ctx context.Context, id core.Repl
 	})
 }
 
+// ErrJoinedReplyNoticeClaim identifies the attempted-input write failure.
+var ErrJoinedReplyNoticeClaim = errors.New("Claim joined reply notice input failed")
+
 func (s *RequestService) AdmitReplyNoticeFallback(ctx context.Context, id core.ReplyNoticeBatchID, worker core.ProcessIncarnation) (core.ReplyNoticeAdmission, error) {
 	return s.admitReplyNotice(ctx, func(r records, now uint64, cal digestCalendar) (core.ReplyNoticeAdmission, error) {
 		batch, err := sendingReplyNoticeBatch(r, id, worker)
@@ -142,8 +146,10 @@ func (s *RequestService) AdmitReplyNoticeFallback(ctx context.Context, id core.R
 		if lost {
 			return core.ReplyNoticeAdmissionLost, nil
 		}
-		_, err = r.exec("UPDATE reply_notices SET attempted=1 WHERE batch_id=? AND attempted=0", id)
-		return core.ReplyNoticeAdmitted, err
+		if _, err := r.exec("UPDATE reply_notices SET attempted=1 WHERE batch_id=? AND attempted=0", id); err != nil {
+			return core.ReplyNoticeAdmissionLost, errors.Join(ErrJoinedReplyNoticeClaim, err)
+		}
+		return core.ReplyNoticeAdmitted, nil
 	})
 }
 
