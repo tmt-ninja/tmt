@@ -4,12 +4,16 @@ package tmux
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -206,6 +210,97 @@ func TestPublishBindingKeepsNativeMetadataOnPrivateServer(t *testing.T) {
 	wrong, _ := client.ProbeBinding(t.Context(), ports.PaneRef{Server: pane.Server, PaneID: "%9999"})
 	if wrong.State != core.EndpointProbeUnknown {
 		t.Fatalf("missing exact pane proved a binding: %+v", wrong)
+	}
+}
+
+func TestSnapshotServerIDReadsBackCompletedInitialization(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		existing    string
+		setExit     int
+		setErr      error
+		readback    string
+		readbackErr error
+		denied      bool
+		want        string
+		wantErr     error
+		calls       int
+	}{
+		{name: "existing", existing: testServerID, want: testServerID, calls: 1},
+		{name: "set succeeded", readback: testServerID, want: testServerID, calls: 3},
+		{name: "concurrent winner", setExit: 1, readback: testServerID, want: testServerID, calls: 3},
+		{name: "invalid after success", readback: "invalid", calls: 3},
+		{name: "invalid after refusal", setExit: 1, readback: "invalid", calls: 3},
+		{name: "readback timed out", setExit: 1, readbackErr: context.DeadlineExceeded, wantErr: context.DeadlineExceeded, calls: 3},
+		{name: "set timed out", setErr: context.DeadlineExceeded, wantErr: context.DeadlineExceeded, calls: 2},
+		{name: "could not spawn", setErr: process.ErrChildNotStarted, wantErr: process.ErrChildNotStarted, calls: 2},
+		{name: "output limit", setErr: process.ErrOutputLimit, wantErr: process.ErrOutputLimit, calls: 2},
+		{name: "cleanup unconfirmed", setExit: 1, setErr: process.ErrChildCleanupUnconfirmed, wantErr: process.ErrChildCleanupUnconfirmed, calls: 2},
+		{name: "signal", setExit: -1, calls: 2},
+		{name: "socket permission denied", setExit: 1, denied: true, calls: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("/tmp", "tmt-sid-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			socket := filepath.Join(dir, "s")
+			if tc.denied {
+				if os.Geteuid() == 0 {
+					t.Fatal("the private socket permission fixture requires a non-root effective UID")
+				}
+				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = listener.Close() })
+				if err := os.Chmod(socket, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := []string{"-u", "-S", socket, "show-options", "-s", "-q", "-v", ServerIDOption}
+			set := []string{"-u", "-S", socket, "set-option", "-s", "-o", ServerIDOption}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			deadline, _ := ctx.Deadline()
+			calls := 0
+			client := Client{Path: "/fixture/tmux", Process: runFunc(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				calls++
+				if got, _ := ctx.Deadline(); got != deadline {
+					t.Fatalf("tmux call changed the deadline: %v, want %v", got, deadline)
+				}
+				switch calls {
+				case 1, 3:
+					if !slices.Equal(spec.Args, read) {
+						t.Fatalf("read args = %q, want %q", spec.Args, read)
+					}
+					if calls == 3 {
+						return ports.Bounded{Stdout: []byte(tc.readback + "\n")}, tc.readbackErr
+					}
+					if tc.existing != "" {
+						return ports.Bounded{Stdout: []byte(tc.existing + "\n")}, nil
+					}
+					return ports.Bounded{}, nil
+				case 2:
+					if len(spec.Args) != len(set)+1 || !slices.Equal(spec.Args[:len(set)], set) || !serverID(spec.Args[len(set)]) {
+						t.Fatalf("set args = %q, want %q and a UUID", spec.Args, set)
+					}
+					diagnostic := "already set"
+					if tc.denied {
+						diagnostic = "error connecting to " + socket + " (Permission denied)"
+					}
+					return ports.Bounded{ExitCode: tc.setExit, Stderr: []byte(diagnostic)}, tc.setErr
+				default:
+					t.Fatalf("unexpected tmux call %q", spec.Args)
+					return ports.Bounded{}, nil
+				}
+			})}
+			got, err := client.ensureServerID(ctx, socket, nil, true)
+			if got != tc.want || (err == nil) != (tc.want != "") || tc.wantErr != nil && !errors.Is(err, tc.wantErr) || calls != tc.calls {
+				t.Fatalf("server identity = %q, %v, %d calls; want %q, %v, %d calls", got, err, calls, tc.want, tc.wantErr, tc.calls)
+			}
+		})
 	}
 }
 

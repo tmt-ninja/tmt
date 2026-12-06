@@ -87,6 +87,81 @@ func directCheckSnapshotReply(spec ports.ProcessSpec, socket, pane string) (port
 	return ports.Bounded{}, false
 }
 
+// Both check modes initialize only the selected private tmux server, then
+// capture the same pane with the same ID on subsequent calls.
+func TestDirectCheckInitializesTmuxServerIdentityMatchesNative(t *testing.T) {
+	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if goCLI.err != nil {
+		t.Fatal(goCLI.err)
+	}
+	for _, impl := range []struct{ name, path string }{
+		{"Go", goCLI.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+	} {
+		t.Run(impl.name, func(t *testing.T) {
+			if impl.name == "Rust" && (impl.path == "" || !flavor.NativeCompatible) {
+				t.Skip("nativecompat oracle not configured")
+			}
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := storagetest.Seed(t, filepath.Join(world, "state"))
+			nativeRoot, goRoot := filepath.Join(world, "unused-native"), root.Dir
+			if flavor.NativeCompatible {
+				nativeRoot, goRoot = root.Dir, filepath.Join(world, "unused-go")
+			}
+			server := tmuxtest.Start(t)
+			pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
+				"/bin/sh", "-c", `printf 'private server identity fixture\n'; read -r ignored`))
+			pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
+			var screen string
+			waitForPrivateFake(t, t.Context(), func() (bool, error) {
+				screen = server.Run("capture-pane", "-p", "-t", pane, "-S", "-1")
+				return strings.Contains(screen, "private server identity fixture"), nil
+			})
+			option := func(name string) string {
+				return strings.TrimSuffix(server.Run("show-options", "-s", "-q", "-v", name), "\n")
+			}
+			if id := option(tmux.ServerIDOption); id != "" {
+				t.Fatalf("private server already has an ID: %q", id)
+			}
+			const unrelated = "@fixture-check-identity-peer"
+			server.Run("set-option", "-s", unrelated, "stay")
+			marker := server.Run("show-options", "-p", "-q", "-v", "-t", pane, tmux.AgentOption)
+			want, err := json.Marshal(checkReport{Target: pane, Pane: pane, Lines: 1, Output: screen})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var firstID string
+			for _, captureOnly := range []bool{true, false} {
+				args := []string{"check", pane, "--lines=1", "--json"}
+				if captureOnly {
+					args = append(args, "--capture-only")
+				}
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: impl.path, Args: args, Dir: world, Timeout: 8 * time.Second, MaxOut: 16 << 10, MaxStderr: 4096,
+					Env: []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+						"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot, "PATH=" + clitest.ToolPath,
+						"TMUX=" + server.Socket + "," + pid + ",0", "TMUX_PANE=" + pane},
+				})
+				if err != nil || result.Truncated || result.ExitCode != 0 || len(result.Stderr) != 0 ||
+					!bytes.Equal(result.Stdout, append(want, '\n')) {
+					t.Fatalf("%v exit=%d stdout=%q stderr=%q (%v), want %s", args, result.ExitCode, result.Stdout, result.Stderr, err, want)
+				}
+				gotID := option(tmux.ServerIDOption)
+				if !core.IsCanonicalIdentityID(gotID) || gotID[14] != '4' || firstID != "" && firstID != gotID {
+					t.Fatalf("invalid or replaced server ID: prior=%q current=%q", firstID, gotID)
+				}
+				firstID = gotID
+			}
+			if option(unrelated) != "stay" ||
+				server.Run("show-options", "-p", "-q", "-v", "-t", pane, tmux.AgentOption) != marker {
+				t.Fatal("check changed unrelated server or pane metadata")
+			}
+		})
+	}
+}
+
 func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "private.sock")
