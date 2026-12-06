@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -190,4 +191,36 @@ func mustCallerSessionBinding(t *testing.T, root home.Root) core.Binding {
 		t.Fatalf("fixture binding = %+v, %v", binding, err)
 	}
 	return *binding
+}
+
+// Native main.rs: after dispatch and extension hooks, caller-session
+// discovery runs before the workspace refresh.
+func TestCallerSessionDiscoveryPrecedesTheWorkspaceRefresh(t *testing.T) {
+	steps := postCommandSteps(true, true)
+	if len(steps) != 2 || steps[0] != postCommandCallerSession || steps[1] != postCommandWorkspace {
+		t.Fatalf("post-command order = %v", steps)
+	}
+	if steps := postCommandSteps(false, true); len(steps) != 1 || steps[0] != postCommandWorkspace {
+		t.Fatalf("refresh only = %v", steps)
+	}
+	if steps := postCommandSteps(true, false); len(steps) != 1 || steps[0] != postCommandCallerSession {
+		t.Fatalf("discovery only = %v", steps)
+	}
+}
+
+// Only ProcessMain spawns the worker; an in-process application never does,
+// even with an executable and a provider marker.
+func TestCallerSessionWorkerSpawnsOnlyFromTheProcessEntry(t *testing.T) {
+	for _, name := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "ANTIGRAVITY_CONVERSATION_ID", "PI_SESSION_ID"} {
+		t.Setenv(name, "") // restores the caller's value afterwards
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CODEX_THREAD_ID", callerSessionThread)
+	runner := &callerSessionRunner{}
+	app := application{hookFlusherExecutable: "/fixture/tmt-go"}
+	if layer := app.observeCallerSessionWith(t.Context(), runner); layer != "worker" || runner.runs != 0 {
+		t.Fatalf("in-process discovery = %q after %d runs", layer, runner.runs)
+	}
 }

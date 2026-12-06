@@ -73,6 +73,26 @@ func debugCallerSessionRefusal(stderr io.Writer, layer string) {
 	_ = clistyle.WriteWarning(stderr, outputTerminal(stderr), "caller session not recorded: "+layer, "")
 }
 
+type postCommandStep uint8
+
+const (
+	postCommandCallerSession postCommandStep = iota + 1
+	postCommandWorkspace
+)
+
+// postCommandSteps is native main.rs's order after a command's output:
+// caller-session discovery before the workspace refresh.
+func postCommandSteps(learn, refresh bool) []postCommandStep {
+	var steps []postCommandStep
+	if learn {
+		steps = append(steps, postCommandCallerSession)
+	}
+	if refresh {
+		steps = append(steps, postCommandWorkspace)
+	}
+	return steps
+}
+
 type callerSessionCandidate struct {
 	harness core.DriverName
 	session core.CallerSession
@@ -125,10 +145,10 @@ func (app application) observeCallerSessionWith(ctx context.Context, runner port
 	if err != nil {
 		return "storage"
 	}
-	// Main records the running executable; an application built elsewhere
-	// (a unit test) has none and never spawns a worker.
+	// Only ProcessMain, the executable's own entry, spawns the worker: an
+	// in-process caller's (a test's) executable is not tmt.
 	executable := app.hookFlusherExecutable
-	if executable == "" {
+	if !app.processEntry || executable == "" {
 		return "worker"
 	}
 	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
