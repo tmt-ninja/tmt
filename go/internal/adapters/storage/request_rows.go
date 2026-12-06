@@ -154,6 +154,10 @@ func (r requestRows) FindByAttemptID(id core.AttemptID) (*core.RequestAttempt, e
 }
 
 func (r requestRows) Insert(a core.RequestAttempt, prompt string) error {
+	return r.insert(a, prompt, 0, false)
+}
+
+func (r requestRows) insert(a core.RequestAttempt, prompt string, every uint64, injectPreamble bool) error {
 	values, err := routeValues(a.Route)
 	if err != nil {
 		return err
@@ -169,9 +173,14 @@ func (r requestRows) Insert(a core.RequestAttempt, prompt string) error {
 	if a.Origin != core.RequestOriginUnknown && a.Origin != "" {
 		origin = a.Origin
 	}
+	var cadenceOwner *core.IdentityID
+	var cadenceEvery *uint64
+	if every > 0 {
+		cadenceOwner, cadenceEvery = a.Recipient, &every
+	}
 	metadata := []any{a.AttemptID, a.RequestID, a.Kind, origin, a.Originator.Kind, a.Originator.IdentityID, a.Recipient, a.RoomID,
 		a.WaitActive, a.Status, a.CadenceReserved, a.PreparedAtMs, a.ExpiresAtMs, a.RetentionDays,
-		a.RetentionExpiresAtMs, prompt, len(prompt), promptExpires}
+		a.RetentionExpiresAtMs, prompt, len(prompt), promptExpires, cadenceOwner, cadenceEvery, injectPreamble}
 	remote := []any{nil, nil, nil, nil}
 	if peer := a.Route.Remote; peer != nil {
 		remote = []any{peer.Remote, peer.TargetID, peer.TargetName, peer.SenderName}
@@ -179,8 +188,9 @@ func (r requestRows) Insert(a core.RequestAttempt, prompt string) error {
 	_, err = r.exec(`INSERT INTO request_attempts (
 		attempt_id, request_id, request_kind, origin, originator_kind, originator_identity_id, recipient_identity_id, room_id,
 		wait_active, status, cadence_reserved, prepared_at_ms, expires_at_ms, retention_days,
-		retention_expires_at_ms, message_text, message_bytes, message_expires_at_ms, inject_preamble, `+routeColumns+`, `+attemptRemoteColumns+`
-	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?)`, slices.Concat(metadata, values, remote)...)
+		retention_expires_at_ms, message_text, message_bytes, message_expires_at_ms, identity_id,
+		preamble_every, inject_preamble, `+routeColumns+`, `+attemptRemoteColumns+`
+	) VALUES (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?)`, slices.Concat(metadata, values, remote)...)
 	return err
 }
 
@@ -208,15 +218,36 @@ func (r requestRows) UpdateState(plan core.AttemptTransition) (bool, error) {
 	if err != nil || count != 1 {
 		return false, err
 	}
-	if refund != nil {
-		_, err := r.exec(`INSERT INTO preamble_counters (identity_id, reserved_count, updated_at_ms)
-			VALUES (?, 0, ?) ON CONFLICT(identity_id) DO UPDATE SET
-				reserved_count = MAX(reserved_count - 1, 0), updated_at_ms = excluded.updated_at_ms`, *refund, plan.AtMs)
-		if err != nil {
-			return false, err
-		}
+	if err := r.refundPreamble(refund, plan.AtMs); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+// reservePreamble runs in the same write transaction as the attempt insert.
+func (r requestRows) reservePreamble(id core.IdentityID, every, now uint64) (bool, error) {
+	var count uint64
+	err := r.one(`SELECT reserved_count FROM preamble_counters WHERE identity_id = ?`, id).Scan(&count)
+	if err != nil && !isNoRows(err) {
+		return false, err
+	}
+	if count >= core.MaxJSSafeInteger {
+		return false, requestFailure("REQUEST_STATE_ERROR", "Preamble cadence counter is exhausted.", 1)
+	}
+	_, err = r.exec(`INSERT INTO preamble_counters (identity_id, reserved_count, updated_at_ms)
+		VALUES (?, ?, ?) ON CONFLICT(identity_id) DO UPDATE SET
+			reserved_count = excluded.reserved_count, updated_at_ms = excluded.updated_at_ms`, id, count+1, now)
+	return count%every == 0, err
+}
+
+func (r requestRows) refundPreamble(id *core.IdentityID, now uint64) error {
+	if id == nil {
+		return nil
+	}
+	_, err := r.exec(`INSERT INTO preamble_counters (identity_id, reserved_count, updated_at_ms)
+		VALUES (?, 0, ?) ON CONFLICT(identity_id) DO UPDATE SET
+			reserved_count = MAX(reserved_count - 1, 0), updated_at_ms = excluded.updated_at_ms`, *id, now)
+	return err
 }
 
 func (r requestRows) ReleaseWait(id core.AttemptID, nowMs uint64) error {

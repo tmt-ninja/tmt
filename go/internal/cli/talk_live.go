@@ -437,7 +437,10 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 	}
 	frame := payload.Message
 	if !plan.passthrough {
-		frame = output.RequestFrame(payload.Message, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
+		if prepared.InjectPreamble {
+			frame = "[SYSTEM: " + plan.preamble + "]\n\n" + frame
+		}
+		frame = output.RequestFrame(frame, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
 	}
 	return app.sendTalkFrame(ctx, plan, target, report, frame, deadline)
 }

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,11 +15,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 type liveRequestFake struct {
@@ -516,5 +520,65 @@ func TestTalkPaneTimeoutShowsNativeInspectionHint(t *testing.T) {
 		flavor.Binary + " check %3' before deciding whether to retry\n"
 	if stdout.Len() != 0 || stderr.String() != want {
 		t.Fatalf("stdout = %q, stderr = %q; want empty stdout and %q", stdout.String(), stderr.String(), want)
+	}
+}
+
+func TestTalkPreambleCadenceRefundsOnlyProvenUnsentWake(t *testing.T) {
+	world := t.TempDir()
+	t.Setenv("HOME", world)
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	t.Setenv(home.EnvHome, root.Dir)
+	t.Chdir(world)
+
+	ctx := t.Context()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	_, recipient, _ := requestIdentitiesFixture()
+	clock := wallClock{}
+	now := uint64(clock.NowMs())
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(*recipient, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := storage.NewRequestService(store, clock)
+	const original = "if (!ready) { return; }"
+	for i, tc := range []struct {
+		inject bool
+		wake   core.WakeState
+	}{
+		{true, core.WakeUnavailable},
+		{true, core.WakeUncertain},
+		{false, core.WakeSent},
+	} {
+		id := core.RequestID(fmt.Sprintf("req_00000000-0000-4000-8000-%012d", i+1))
+		prepared, err := service.Enqueue(ctx, core.PrepareRequest{
+			RequestID: id, AttemptID: core.AttemptID(id), Kind: core.RequestKindRequest,
+			Originator: core.Originator{Kind: core.OriginatorUnknown},
+			Route:      core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID},
+			Recipient:  &recipient.ID, Message: original, ExpiresAtMs: now + 30000, RetentionDays: 1,
+			DeliveryPolicy: &core.RequestDeliveryPolicy{
+				Kind: core.DigestKindFyi, Mode: core.RequestDeliveryRequest, Automatic: true,
+			},
+			PreambleEvery: 3,
+		})
+		if err != nil || prepared.InjectPreamble != tc.inject {
+			t.Fatalf("request %d prepare = %+v, %v; want injection %t", i+1, prepared, err, tc.inject)
+		}
+		claim, err := service.ClaimReleasedWake(ctx, core.ReleasedWakeQuery{RequestID: id, RecipientID: recipient.ID})
+		if err != nil || !claim.Claimed || claim.Generation == nil {
+			t.Fatalf("request %d claim = %+v, %v", i+1, claim, err)
+		}
+		proof := core.ReleasedWakeProof{RequestID: id, RecipientID: recipient.ID, Generation: *claim.Generation}
+		payload, err := service.ReadClaimedWake(ctx, proof)
+		if err != nil || payload == nil || payload.Message != original {
+			t.Fatalf("request %d payload = %+v, %v; want unchanged prompt", i+1, payload, err)
+		}
+		if err := service.SettleReleasedWake(ctx, core.ReleasedWakeSettlement{Proof: proof, Outcome: tc.wake}); err != nil {
+			t.Fatalf("request %d settle %s: %v", i+1, tc.wake, err)
+		}
 	}
 }
