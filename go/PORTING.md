@@ -4937,10 +4937,13 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     Tests: `TestTerminalSendLineIsOneNonblankLineOfScriptText` (native),
     `TestTerminalSendsListAndAnswerWithNothingOpen`, live pair
     `TestTerminalSendRefusalsAndAnswersMatchNativeBytes`.
-  - Open: the typed and pending paths run only from a bound pane, so no pair
-    covers them yet (a live pair needs the send run inside the member's or a
-    second agent's tmux pane); the list/show terminalSend object is paired
-    only once such a send exists.
+    Live pair `TestTerminalSendTypedAndPendingMatchNativeBytes`: the member
+    types from its own pane (human and JSON, screen shows the line); a
+    second agent pane's line waits for the configured person, list and
+    requests.show carry it, Allow types it (screen) and a second answer is
+    not open, Deny settles another; list and show after each answer.
+  - Open: the rate and queue limits are paired only through go-1's storage
+    tests (a live 1 s window is timing-sensitive).
 
 ### Native test mappings from merged main
 

@@ -761,3 +761,160 @@ func TestTerminalSendRefusalsAndAnswersMatchNativeBytes(t *testing.T) {
 		}
 	}
 }
+
+var liveUUID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// TestTerminalSendTypedAndPendingMatchNativeBytes pairs the #7302 paths a
+// person uses: the owning member types from its own pane at once; a second
+// agent's line waits for the configured person, who Allows one (typed into
+// the terminal) and Denies another; list, show and the terminal's screen
+// follow each answer. Ids, the root, the person's name and times are
+// normalized.
+func TestTerminalSendTypedAndPendingMatchNativeBytes(t *testing.T) {
+	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		t.Cleanup(w.closeAll)
+		var person struct {
+			IdentityID string `json:"identityId"`
+			Name       string `json:"name"`
+		}
+		_, user := w.api("user.identity", `{}`)
+		if err := json.Unmarshal([]byte(strings.SplitN(user, "|", 2)[0]), &person); err != nil || person.IdentityID == "" {
+			t.Fatalf("%s user.identity = %s", w.rt.name, user)
+		}
+		var terminals, ids []string
+		normalize := func(text string) string {
+			for _, id := range liveTerminalID.FindAllString(text, -1) {
+				if !slices.Contains(terminals, id) {
+					terminals = append(terminals, id)
+				}
+			}
+			for i, id := range terminals {
+				text = strings.ReplaceAll(text, id, fmt.Sprintf("<terminal-%d>", i+1))
+			}
+			text = strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>",
+				person.IdentityID, "<person>").Replace(text)
+			for _, id := range liveUUID.FindAllString(text, -1) {
+				if !slices.Contains(ids, id) {
+					ids = append(ids, id)
+				}
+			}
+			for i, id := range ids {
+				text = strings.ReplaceAll(text, id, fmt.Sprintf("<id-%d>", i+1))
+			}
+			if person.Name != "" {
+				text = strings.ReplaceAll(text, `"`+person.Name+`"`, `"<person-name>"`)
+			}
+			return clock.ReplaceAllString(text, `$1:0`)
+		}
+		var got []string
+		record := func(label string, status int, answer string) {
+			got = append(got, fmt.Sprintf("%s -> %d %s", normalize(label), status, normalize(answer)))
+		}
+		call := func(operation, input string) string {
+			status, answer := w.api(operation, input)
+			record(operation+" "+input, status, answer)
+			return answer
+		}
+		send := func(env []string, terminal, line string, json bool) (int, string) {
+			args := []string{"terminal", "send", "tmt/terminal/" + terminal, line}
+			if json {
+				args = append(args, "--json")
+			}
+			res := w.run(env, nil, args...)
+			return res.ExitCode, strings.TrimSpace(string(res.Stdout)) + "|" + string(res.Stderr)
+		}
+		idle := func(terminal string) {
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				_, listed := w.api("terminal.list", `{"identityId":"`+w.memberID+`"}`)
+				if strings.Contains(listed, `"terminalId":"`+terminal+`"`) &&
+					regexp.MustCompile(`"terminalId":"`+terminal+`"[^}]*"busy":false`).MatchString(listed) {
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			t.Fatalf("%s terminal %s never became idle", w.rt.name, terminal)
+		}
+		screen := func(terminal, marker string) {
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				status, answer := w.api("terminal.read", `{"terminalId":"`+terminal+`"}`)
+				if strings.Contains(answer, marker+`\n`) || time.Now().After(deadline) {
+					record("terminal.read shows "+marker, status, fmt.Sprint(strings.Contains(answer, marker+`\n`)))
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+
+		opened := call("terminal.open", `{"identityId":"`+w.memberID+`"}`)
+		terminal := liveTerminalID.FindString(opened)
+		if terminal == "" {
+			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
+		}
+		idle(terminal)
+		// The owning member types at once from its own pane.
+		status, answer := send(w.inPane, terminal, "printf 'tmt-send-%s\\n' owner", false)
+		record("member send human", status, answer)
+		screen(terminal, "tmt-send-owner")
+		idle(terminal)
+		status, answer = send(w.inPane, terminal, "printf 'tmt-send-%s\\n' json", true)
+		record("member send json", status, answer)
+		screen(terminal, "tmt-send-json")
+
+		// A second agent pane on the same private server asks the person.
+		w.server.Run("new-window", "-d", "-t", "live:", "-c", w.sandbox)
+		second := strings.TrimSpace(w.server.Run("display-message", "-p", "-t", "live:1.0", "#{pane_id}"))
+		asker := slices.Clone(w.outside)
+		for _, entry := range w.inPane {
+			if strings.HasPrefix(entry, "TMUX=") {
+				asker = append(asker, entry)
+			}
+		}
+		asker = append(asker, "TMUX_PANE="+second)
+		if res := w.run(asker, nil, "name", "Asker", "--json"); res.ExitCode != 0 {
+			t.Fatalf("%s name Asker = %d %s %s", w.rt.name, res.ExitCode, res.Stdout, res.Stderr)
+		}
+		status, answer = send(asker, terminal, "printf 'tmt-send-%s\\n' allowed", true)
+		record("asker send json", status, answer)
+		var pending struct {
+			SendID string `json:"sendId"`
+		}
+		_ = json.Unmarshal([]byte(strings.SplitN(answer, "|", 2)[0]), &pending)
+		call("terminalSends.list", `{}`)
+		call("requests.show", `{"requestId":"`+pending.SendID+`"}`)
+		idle(terminal)
+		call("terminalSends.answer", `{"sendId":"`+pending.SendID+`","allow":true,"via":"phone"}`)
+		screen(terminal, "tmt-send-allowed")
+		call("terminalSends.answer", `{"sendId":"`+pending.SendID+`","allow":true}`)
+		// One line a second per sender and terminal is a protocol window,
+		// not readiness: the next stored send must start outside it.
+		time.Sleep(1100 * time.Millisecond)
+		status, answer = send(asker, terminal, "printf 'tmt-send-%s\\n' denied", false)
+		record("asker send human", status, answer)
+		_, listed := w.api("terminalSends.list", `{}`)
+		denied := regexp.MustCompile(`"sendId":"([^"]+)"[^}]*"line":"printf 'tmt-send-%s\\\\n' denied"`).FindStringSubmatch(listed)
+		if len(denied) < 2 {
+			t.Fatalf("%s pending denied send not listed: %s", w.rt.name, listed)
+		}
+		call("terminalSends.answer", `{"sendId":"`+denied[1]+`","allow":false}`)
+		call("terminalSends.list", `{}`)
+		call("requests.show", `{"requestId":"`+denied[1]+`"}`)
+		call("terminal.close", `{"terminalId":"`+terminal+`","force":true}`)
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	native, ok := answers["native"]
+	if !ok {
+		return
+	}
+	for i, goAnswer := range answers["go"] {
+		if goAnswer != native[i] {
+			t.Errorf("terminal send path differs\n    go: %s\nnative: %s", goAnswer, native[i])
+		}
+	}
+}
