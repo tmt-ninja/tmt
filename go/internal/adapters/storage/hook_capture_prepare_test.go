@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -649,13 +651,18 @@ func TestClaudeIdleStopSettlesBoundPassthroughMatchesNative(t *testing.T) {
 					t.Fatal(err)
 				}
 				fakeHome := t.TempDir()
-				result, err := clitest.RunSpec(ctx, ports.ProcessSpec{
-					Path: native, Args: []string{"__flush", string(second.ID)}, Dir: fakeHome,
-					Env:     []string{"HOME=" + fakeHome, "XDG_CONFIG_HOME=" + filepath.Join(fakeHome, "config"), "TMT_HOME=" + root.Dir},
-					Timeout: 5 * time.Second, MaxOut: 4096,
-				})
-				if err != nil || result.ExitCode != 0 || result.Truncated {
-					t.Fatalf("native Stop flush = %+v, %v", result, err)
+				flushCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				// Like the other __flush fixtures, let the worker create its
+				// own session. The bounded runner makes it a group leader first.
+				cmd := exec.CommandContext(flushCtx, native, "__flush", string(second.ID))
+				cmd.Dir = fakeHome
+				cmd.Env = []string{"HOME=" + fakeHome, "XDG_CONFIG_HOME=" + filepath.Join(fakeHome, "config"), "TMT_HOME=" + root.Dir}
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				stdout, err := clitest.Output(cmd)
+				if err != nil || string(stdout) != "R" {
+					t.Fatalf("native Stop flush stdout=%q stderr=%q: %v", stdout, stderr.String(), err)
 				}
 			}
 			var state, captured, after, pending, receipt string
