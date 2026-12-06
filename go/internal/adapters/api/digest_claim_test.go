@@ -19,6 +19,35 @@ type digestTestClock int64
 
 func (c digestTestClock) NowMs() int64 { return int64(c) }
 
+func TestUnmanagedTmuxDigestTargetRefusesRecordedOrUnprovedRuntime(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*core.ResumeSnapshot)
+	}{
+		{"non-tmux", func(s *core.ResumeSnapshot) { s.PriorBinding.Server.Host = "pty" }},
+		{"unproved pane", func(s *core.ResumeSnapshot) { s.PriorBinding.PaneIncarnation = nil }},
+		{"ended", func(s *core.ResumeSnapshot) { s.PriorBinding.Session.RuntimeState = "ended" }},
+		{"recorded runtime", func(s *core.ResumeSnapshot) { s.PriorBinding.Session.Runtime = &core.ProcessIncarnation{PID: 10} }},
+		{"plain program", func(s *core.ResumeSnapshot) { s.PriorBinding.Session.PlainProgram = new("cat") }},
+		{"preferred driver", func(s *core.ResumeSnapshot) { s.PreferredDriver = new(core.DriverClaude) }},
+		{"remembered session", func(s *core.ResumeSnapshot) { s.Selected = &core.ResumeSession{Driver: core.DriverClaude} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := &core.ResumeSnapshot{PriorBinding: &core.Binding{
+				Server: core.ServerEvidence{Host: "tmux"}, PaneIncarnation: new("start"),
+				Session: core.BindingSessionState{RuntimeState: "unknown"},
+			}}
+			if !unmanagedTmuxDigestTarget(snapshot) {
+				t.Fatal("unmanaged tmux binding refused")
+			}
+			tc.edit(snapshot)
+			if unmanagedTmuxDigestTarget(snapshot) {
+				t.Fatal("unproved or managed binding took the ordinary route")
+			}
+		})
+	}
+}
+
 func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 	dir := t.TempDir()
 	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}

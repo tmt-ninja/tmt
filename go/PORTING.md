@@ -5257,7 +5257,11 @@ both runtimes after receiving sync was added.
     `TestAPIChecklistFlushLiveMatchesNativeBytes` (whenBusy false then true
     for the live member Peer, whose pane runs cat; it compares each answer
     and what reached the pane). It has run only in hosted CI, not yet
-    green.
+    green. The unmanaged tmux branch takes one guarded full checklist for
+    an exact current binding with no runtime or provider evidence, following
+    native `api/digest.rs:375–395` and `digest.rs:969–987`. The live pair pins
+    first delivery and no repeat; the offline and recorded-runtime controls
+    keep the claim gate closed.
   - [ ] digest.wake.step. Storage-only rows are paired by
     `TestAPIWakeStepOfflineMatchesNativeBytes`: the budget and limit
     bounds, a fractional budget and an unknown field, an empty world, and a

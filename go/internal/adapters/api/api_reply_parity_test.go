@@ -195,11 +195,25 @@ func TestAPIChecklistFlushLiveMatchesNativeBytes(t *testing.T) {
 		var got []string
 		for _, busy := range []bool{false, true} {
 			status, answer := call("", "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":%t}`, w.memberID, busy), "")
-			delivering := status == 0 && !strings.Contains(answer, `"nothing_due"`) && !strings.Contains(answer, `"not_idle"`)
+			want := "delivered"
+			if busy {
+				want = "nothing_due"
+			}
+			if status != 0 || !strings.Contains(answer, `"state":"`+want+`"`) {
+				t.Fatalf("%s flush whenBusy=%t: %d %s, want %s", w.rt.name, busy, status, answer, want)
+			}
+			delivering := !busy
 			text := strings.NewReplacer(w.root, "<root>", w.memberID, "<member>").Replace(answer)
 			text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
-			got = append(got, fmt.Sprintf("flush whenBusy=%t -> %d %s | pane %s", busy, status, text,
-				deliveredText(t, delivered, message, delivering)))
+			pane := deliveredText(t, delivered, message, delivering)
+			if delivering && pane != "received=true message=true receipt=true" {
+				t.Fatalf("%s did not deliver one replyable checklist: %s", w.rt.name, pane)
+			}
+			got = append(got, fmt.Sprintf("flush whenBusy=%t -> %d %s | pane %s", busy, status, text, pane))
+		}
+		body, err := os.ReadFile(delivered)
+		if err != nil || strings.Count(string(body), message) != 1 {
+			t.Fatalf("%s typed the checklist more or less than once: %q (%v)", w.rt.name, body, err)
 		}
 		answers[w.rt.name] = got
 	})
