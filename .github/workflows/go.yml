@@ -2,9 +2,10 @@
 #
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
-# head. The race detector and macOS run only on workflow_dispatch, which the
-# lead triggers at milestones; the race build of modernc.org/sqlite needs
-# about 7 min locally for storage alone.
+# head. The race detector and parity jobs run only on workflow_dispatch. The
+# macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
+# runs it only when asked (macos: true), which the lead does for integration
+# heads; member branches dispatch without it.
 name: go
 on:
   push:
@@ -14,6 +15,11 @@ on:
       - '.github/workflows/go.yml'
       - 'rust/crates/tmt-adapters/src/storage/schema/**'
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run the test job on macOS (integration heads only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.macos && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 22
     env:
@@ -165,7 +171,8 @@ jobs:
           mkdir -p dist
           # Two flavors per target: isolated tmt-go, and the native-compatible
           # tmt (-tags nativecompat) that replaces native after merge.
-          for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
+          # Intel Macs are not a native target since #7275.
+          for target in darwin/arm64 linux/arm64 linux/amd64; do
             os=${target%/*}; arch=${target#*/}
             GOOS=$os GOARCH=$arch go build -trimpath \
               -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
