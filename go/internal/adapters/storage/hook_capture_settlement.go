@@ -167,11 +167,11 @@ func recordCapturedFinal(r records, id core.RequestID, body string, now uint64) 
 	if !core.ValidExchangeText(body) {
 		return "too_large", nil
 	}
-	policy, err := deliveryPolicy(r, id)
+	refusal, err := answerRefusal(r, *attempt, now)
 	if err != nil {
 		return "", err
 	}
-	if firstFinalRefusal(*attempt, policy.mode, now) != nil {
+	if refusal != nil {
 		return "closed", nil
 	}
 	_, err = storeFinal(r, *attempt, body, now)

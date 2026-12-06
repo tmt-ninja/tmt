@@ -31,8 +31,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full final under a savepoint, keeps a bounded captured copy, and
     projects the native reply-not-recorded state on refusal. Routing
     callers still need to invoke the capture start methods.
-  - Terminal-send readers and writers follow the DDL. go-2 owns terminal-send
-    CLI/API and terminal I/O.
+  - Schema 103 stores terminal sends with their request, applies the native
+    rate and pending limits, and records the first final on Deny, expiry or
+    typing result. Ordinary replies cannot settle terminal sends. go-2 owns
+    terminal-send CLI/API and terminal I/O, including request-detail projection.
 
 - [x] Trial-switch storage. Only the `nativecompat,trial` build selects
   strict native-root storage. Open uses the existing regular database in

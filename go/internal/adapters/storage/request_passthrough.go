@@ -105,7 +105,7 @@ func settlePassthroughCapture(r records, q releasedWakeIntent, outcome core.Wake
 	}
 	// The typed input is already in the pane. Saving it as the answer to
 	// the oldest reverse request never claims an advisory hint.
-	answers, err := openRequests(r, *attempt.Originator.IdentityID, &q.RecipientID, 1, now)
+	answers, err := openRequests(r, *attempt.Originator.IdentityID, &q.RecipientID, defaultExchangeLimit, now)
 	if err != nil || len(answers) == 0 {
 		return err
 	}
