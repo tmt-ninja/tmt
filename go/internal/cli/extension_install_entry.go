@@ -180,11 +180,28 @@ func standaloneExtensionPrefix(inv invocation, defaultPrefix func() (string, err
 	return prefix, nil
 }
 
+// extensionRepairRequired is native extension_install_command.rs failure()
+// (:199-210) for a RepairRequired cause: one exact repair command, no
+// 'Inspect with:'.
+func extensionRepairRequired(err error) *output.Failure {
+	required := install.RepairRequiredFrom(err)
+	if required == nil {
+		return nil
+	}
+	command := extensionCommand(extensionRepairArgv(required.Product, required.Prefix, required.RequiresArchive))
+	return bindingFailure("EXTENSION_REPAIR_REQUIRED", fmt.Sprintf(
+		"Managed %s release %s failed verification: %s No files were changed. Repair this release with: %s",
+		required.Product, required.Version, required.Detail, command), 1)
+}
+
 func extensionInstallFailure(code string, result install.LocalExtensionInstallation, err error) *output.Failure {
 	var required *install.LocalExtensionCLIRequired
 	if errors.As(err, &required) {
 		failure := bindingFailure(code, err.Error(), 1)
 		failure.Suggestion = flavor.Binary + " upgrade"
+		return failure
+	}
+	if failure := extensionRepairRequired(err); failure != nil {
 		return failure
 	}
 	status := 1
@@ -552,6 +569,9 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		}
 		if errors.Is(err, context.Canceled) {
 			return fail(code, "Extension update interrupted before activation.", 130)
+		}
+		if failure := extensionRepairRequired(err); failure != nil {
+			return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)
 		}
 		failure := bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", 1)
 		return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)
