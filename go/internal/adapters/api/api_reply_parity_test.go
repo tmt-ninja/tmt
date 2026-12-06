@@ -3,14 +3,19 @@
 package api
 
 import (
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // TestAPIRepliedRequestAnswersMatchNativeBytes pairs the request answers
@@ -229,37 +234,125 @@ func TestAPIChecklistFlushLiveMatchesNativeBytes(t *testing.T) {
 	}
 }
 
-// TestAPIWakeStepLiveMatchesNativeBytes is the live row of digest.wake.step:
-// with a held, due request for the live member Peer, whose pane runs cat,
-// one step and then a second one are taken. Each answer is compared, and
-// so is what reached the pane, read with a bounded wait only after an
-// answer that reports a wake. Masked: ids, *Ms clock values and the root.
+// TestAPIWakeStepLiveMatchesNativeBytes distinguishes pane presence from
+// recorded idle readiness on the same private, held and released request.
 func TestAPIWakeStepLiveMatchesNativeBytes(t *testing.T) {
-	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
-	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	const message = "Held for the live wake"
 	answers := map[string][]string{}
 	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
 		delivered, call := digestLiveWorld(t, w, message)
-		var got []string
-		for _, label := range []string{"first step", "second step"} {
-			status, answer := call("", "digest.wake.step", `{"budgetMs":2000,"limit":8}`, "")
-			waking := status == 0 && !strings.Contains(answer, `"nothing_due"`)
-			text := strings.NewReplacer(w.root, "<root>", w.memberID, "<member>").Replace(answer)
-			text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
-			got = append(got, fmt.Sprintf("%s -> %d %s | pane %s", label, status, text, deliveredText(t, delivered, message, waking)))
+		if status, answer := call("", "digest.receiving.sync",
+			`{"expectedRevision":0,"enabled":true,"defaultReceiving":{"mode":"direct"},"members":[]}`, ""); status != 0 {
+			t.Fatalf("configure released receiving: %d %s", status, answer)
 		}
-		answers[w.rt.name] = got
-	})
-	for _, line := range answers["go"] {
-		t.Logf("go: %s", line)
-	}
-	if native, ok := answers["native"]; ok {
-		for i, goAnswer := range answers["go"] {
-			if goAnswer != native[i] {
-				t.Errorf("live wake step differs\n    go: %s\nnative: %s", goAnswer, native[i])
+		db, err := sql.Open("sqlite", filepath.Join(w.root, w.rt.database))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		exec := func(query string, args ...any) {
+			t.Helper()
+			result, err := db.ExecContext(w.ctx, query, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+				t.Fatalf("fixture changed %d rows: %v", changed, err)
 			}
 		}
+		now := time.Now().UnixMilli()
+		exec(`INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?1,1,?2)
+			ON CONFLICT(identity_id) DO UPDATE SET released_classes=1,released_at_ms=excluded.released_at_ms
+			WHERE checklist_id IS NULL`, w.memberID, now)
+
+		var got []string
+		step := func(label, want string) int64 {
+			t.Helper()
+			status, answer := call("", "digest.wake.step", `{"budgetMs":2000,"limit":8}`, "")
+			body, stderr, _ := strings.Cut(answer, "|")
+			var result struct {
+				SchemaVersion              int
+				State, Projection          string
+				IdentityID                 *string
+				NextAtMs                   *int64
+				IncomingCount, UrgentCount *int
+			}
+			if err := json.Unmarshal([]byte(body), &result); status != 0 || stderr != "" || err != nil ||
+				result.SchemaVersion != 1 || result.State != want || result.Projection != "incoming_summary" {
+				t.Fatalf("%s %s: %d %s, want %s (%v)", w.rt.name, label, status, answer, want, err)
+			}
+			var nextAt int64
+			if want == "delivered" {
+				if result.IdentityID == nil || *result.IdentityID != w.memberID || result.NextAtMs == nil ||
+					result.IncomingCount == nil || *result.IncomingCount != 1 || result.UrgentCount == nil || *result.UrgentCount != 0 {
+					t.Fatalf("%s wrong identity or summary counts: %s", w.rt.name, body)
+				}
+				nextAt = *result.NextAtMs
+				body = strings.ReplaceAll(body, w.memberID, "<member>")
+				body = regexp.MustCompile(`("nextAtMs"):\d+`).ReplaceAllString(body, `$1:0`)
+			} else if result.IdentityID != nil || result.NextAtMs != nil || result.IncomingCount != nil || result.UrgentCount != nil {
+				t.Fatalf("%s %s spent an unexpected wake: %s", w.rt.name, label, body)
+			}
+			got = append(got, body)
+			return nextAt
+		}
+		// An ordered terminal marker fences input from each completed API
+		// call, so the no-input controls do not rely on a single racy read.
+		transcript := func(marker string) string {
+			t.Helper()
+			w.server.Run("send-keys", "-t", w.pane, "-l", marker)
+			w.server.Run("send-keys", "-t", w.pane, "Enter")
+			for deadline := time.Now().Add(10 * time.Second); ; {
+				data, err := os.ReadFile(delivered)
+				if err == nil && strings.HasSuffix(string(data), marker+"\n") {
+					return string(data)
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: terminal did not consume %s: %q (%v)", w.rt.name, marker, data, err)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+		step("unmanaged", "unavailable")
+		const first = "unmanaged-fence"
+		if got := transcript(first); got != first+"\n" {
+			t.Fatalf("%s unmanaged wake typed input: %q", w.rt.name, got)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(w.server.Run("display-message", "-p", "-t", w.pane, "#{pane_pid}")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts, ok := sys.ReadProcessStarts(w.ctx, []int{pid})
+		if !ok || len(starts) != 1 {
+			t.Fatalf("%s: missing private cat incarnation: %v", w.rt.name, starts)
+		}
+		const session = "d0b03032-8626-4cc7-895e-296db6ae2696"
+		exec(`UPDATE bindings SET runtime_state='running',runtime_pid=?2,runtime_start_identity=?3,
+			observed_provider_session_id=?4 WHERE identity_id=?1`, w.memberID, pid, starts[0], session)
+		exec(`INSERT INTO identity_session_preferences
+			(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+			VALUES (?1,'agy','agy','default',?4,3,json_object('activity',json_object(
+			'session',?4,'pid',?2,'start',?3,'state','idle','turn',NULL,'sinceMs',?5,'lastActivityMs',?5)))`,
+			w.memberID, pid, starts[0], session, now)
+		nextAt := step("verified idle", "delivered")
+		var storedNext int64
+		if err := db.QueryRowContext(w.ctx, `SELECT next_admission_ms FROM orchestration_wake_clock WHERE id=1`).Scan(&storedNext); err != nil ||
+			storedNext != nextAt {
+			t.Fatalf("%s wake clock = %d (%v), response = %d", w.rt.name, storedNext, err, nextAt)
+		}
+		// Advance past the one-second spacing in the private fixture without
+		// sleeping, so the replay verifies no claim even with admission open.
+		exec(`UPDATE orchestration_wake_clock SET next_admission_ms=0 WHERE id=1 AND next_admission_ms=?`, nextAt)
+		step("after spacing", "nothing_due")
+		const last = "replay-fence"
+		pane := strings.ReplaceAll(transcript(last), filepath.Base(w.rt.executable)+" inbox", "tmt inbox")
+		if want := first + "\nyou have 1 messages, 0 urgent: tmt inbox\n\n" + last + "\n"; pane != want {
+			t.Fatalf("%s expected exactly one count-only paste: got %q, want %q", w.rt.name, pane, want)
+		}
+		answers[w.rt.name] = append(got, pane)
+	})
+	if native, ok := answers["native"]; ok && !slices.Equal(answers["go"], native) {
+		t.Fatalf("live wake step differs\n    go: %q\nnative: %q", answers["go"], native)
 	}
 }
 
