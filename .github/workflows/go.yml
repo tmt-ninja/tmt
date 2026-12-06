@@ -713,10 +713,15 @@ jobs:
     # both arms: the native bin dir, and a dir holding the Go tmt beside the same native
     # tmt-remote, tmt-colab and provider fixture. tmt-colab and tmt-remote reach Core only
     # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
-    # Dispatch only, like typescript-parity; dist does not depend on it.
+    # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
+    # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       CGO_ENABLED: '0'
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -769,14 +774,16 @@ jobs:
           cp "$native/tmt-remote" "$native/tmt-colab" "$arm/"
           cp "$native/examples/provider-script-fixture" "$arm/examples/"
           sha256sum "$native/tmt" "$arm/tmt" "$arm/tmt-remote" "$arm/tmt-colab" "$arm/examples/provider-script-fixture" | tee "$RUNNER_TEMP/colab-parity/reports/binaries.sha256"
-      - name: Run the Colab acceptance subset on both arms
+      - name: Run this Colab acceptance shard on both arms
         working-directory: typescript
         shell: bash
         run: |
           set -uo pipefail
-          # Core-heavy subset first; widen to every spec once both arms are green.
-          specs=(acceptance/management.spec.ts acceptance/page-check.spec.ts acceptance/agent-status.spec.ts
-                 acceptance/mention-send.spec.ts acceptance/chat.spec.ts acceptance/ask.spec.ts)
+          read -r -a specs <<< "$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"
+          if [ "${#specs[@]}" -eq 0 ]; then
+            echo "Shard ${{ matrix.shard }} of 4 has no spec files; refusing to run the whole suite." >&2
+            exit 1
+          fi
           base="$RUNNER_TEMP/colab-parity"
           rows="| Arm | Passed | Failed | Flaky | Skipped |"$'\n'"| --- | ---: | ---: | ---: | ---: |"
           failed=0
@@ -797,12 +804,12 @@ jobs:
               node typescript/scripts/colab-acceptance-report.mjs) || echo "$arm report unavailable"
             if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
           done
-          printf '## Colab acceptance parity\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Colab acceptance parity, shard ${{ matrix.shard }}/4\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: colab-parity
+          name: colab-parity-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/colab-parity/reports/
             ${{ runner.temp }}/colab-parity/*/colab-acceptance-results/
