@@ -221,6 +221,7 @@ defaults to the configured `flushCount`.
       "wakeUps": {
         "delivered": 3,
         "measured": 2,
+        "partial": 1,
         "tokensPerWake": {
           "measured": { "count": 2, "mean": 2150, "median": 1200 },
           "partial": { "count": 1, "mean": 55, "median": 55 }
@@ -229,7 +230,9 @@ defaults to the configured `flushCount`.
       },
       "avoidedCost": { "usdMicros": 4000, "estimate": true },
       "excluded": { "notDelivered": 0, "incomplete": 0, "clock": 0 },
-      "coverage": { "startsAtMs": 0, "collectedThroughMs": 0, "complete": true, "gap": null }
+      "coverage": { "startsAtMs": 0, "collectedThroughMs": 0, "complete": true, "gap": null },
+      "setting": { "mode": "auto", "inherited": false, "maxWaitMs": 90000, "maxCount": 3 },
+      "commands": { "restore": "tmt digest worker auto --max-wait 90s --max-count 3" }
     }
   ],
   "total": {
@@ -240,7 +243,8 @@ defaults to the configured `flushCount`.
     "turnsSaved": 3,
     "wakeUps": {},
     "avoidedCost": {},
-    "excluded": {}
+    "excluded": {},
+    "setting": { "mode": "auto", "enabled": true }
   },
   "wakeMethod": {}
 }
@@ -263,7 +267,9 @@ reports no activity and history kept before the phase was recorded, and such che
 have no `measuredSaved` (null when none qualifies).
 
 `wakeUps` reads Core's measured wake-up turns ([`digest.wakeTurns`](../../../contracts/extension-api.md#digest-wake-up-turns))
-that ended in the window: `delivered` turns, of which `measured`; `tokensPerWake` gives the
+that ended in the window: `delivered` turns, of which `measured` are complete samples and
+`partial` carried some tokens without both boundary reads (`delivered` minus both is the turns
+with no tokens at all); `tokensPerWake` gives the
 count, rounded mean and nearest-rank median of input plus output tokens, separately for
 measured and partial turns. `costPerWake` is the median API-equivalent cost of the measured
 turns that could be priced: each model's tokens [quoted](#quotes) over every class at
@@ -302,6 +308,32 @@ member written between its claim and two minutes after its settle, each used onc
 of the window start, collection start and the oldest retained settlement), the collection
 watermark and a recorded gap; `complete` is false for a late start or a gap. A member with
 no coverage row has `coverage` null. A figure is zero or null only when measured so.
+
+A member has a row when it has a settlement in the window or, when Core answered
+`digest.wakeTurns`, a wake-up turn that ended in it. A member woken only by hand-overs Digest
+never held has zero `messages` and `deliveries`, null delays and `measuredSaved`, and its own
+`wakeUps`; `total` is unchanged by such rows, since it already counts every turn. Rows are
+ordered by UUID; a client that ranks members sorts them by `wakeUps.delivered`.
+
+The idle-arrival share is defined here once and computed by the client from `arrivals`:
+`idle / (idle + working + waiting)`. `waiting` (an approval or question pending) and `unknown`
+are shown beside it, never folded into it, and a zero denominator shows no share. A client
+shows a null figure blank, never as zero; a `lowerBound` cost with `≥`; a negative
+`measuredSaved` or `avoidedCost.usdMicros` as added wake-ups or cost; and a member with no
+`wakeUps.measured` as having no complete sample.
+
+`setting` is the member's stored setting when the report was read: `mode` (`auto`, `off` or
+an interval as stored), `inherited` (true when it has no setting of its own and follows the
+global default) and, only on its own `auto` setting, the caps it stores itself (`maxWaitMs`,
+`maxCount`). `total.setting` is the global `{mode, enabled}`. `commands.restore` is the command
+that puts that setting back: `tmt digest <member> default` when inherited, otherwise
+`tmt digest <member> <mode>` with `--max-wait` and `--max-count` for each cap the member
+stores, which a change to an interval removes. With `--recompute`, `commands.set` is
+`tmt digest <member> <interval>`. `<member>` is the roster name when it has only ASCII
+letters, digits, `.`, `_` and `-` and does not start with `-`, otherwise the UUID. The
+commands are text; the report writes nothing, and `restore` reflects the setting at read time,
+not a setting changed since; it does not restore `setAtMs` or the recorded setter. When the
+settings cannot be read, `setting`, `commands` and `total.setting` are null.
 
 With `--recompute`, each member and `total` also carry `recomputed` (`deliveries`,
 `delayMs`, `turnsSaved`), and the document carries `recompute` `{method:"arrival-batching-v1",

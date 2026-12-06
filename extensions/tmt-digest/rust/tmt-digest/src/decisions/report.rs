@@ -5,10 +5,12 @@
 use crate::{
     history::{ChecklistSettlement, Coverage, Decision},
     pricing::Resolved,
+    settings::DigestConfig,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+pub mod setting;
 pub mod wake;
 use wake::{Arrivals, WakeTurn};
 
@@ -35,6 +37,8 @@ pub struct Input<'a> {
     /// Core's measured wake-up turns in the window; none when Core could not answer.
     pub wake_turns: Option<&'a [WakeTurn]>,
     pub prices: &'a Resolved,
+    /// The stored settings, for each member's `setting` and `commands`; none when unreadable.
+    pub settings: Option<&'a DigestConfig>,
 }
 
 #[derive(Default)]
@@ -69,6 +73,10 @@ pub fn document(input: &Input<'_>) -> Value {
             .or_insert_with(|| delivered_rules(input.decisions, id));
         tally(members.entry(id).or_default(), checklist, pool);
     }
+    // A member woken only by hand-overs Digest never held still ranks by its wake-ups (#7347).
+    for turn in input.wake_turns.into_iter().flatten() {
+        members.entry(&turn.identity_id).or_default();
+    }
     let mut total = Tally::default();
     let mut rows = vec![];
     for (id, mut member) in members {
@@ -88,6 +96,7 @@ pub fn document(input: &Input<'_>) -> Value {
         input,
     );
     summary["avoidedCost"] = wake::total_cost(&rows, input.wake_turns.is_some());
+    summary["setting"] = setting::global(input.settings);
     let mut document = json!({
         "version": 1,
         "since": input.since,
@@ -278,6 +287,14 @@ fn member_json(id: &str, tally: &Tally, input: &Input<'_>) -> Value {
     );
     value["id"] = json!(id);
     value["name"] = json!(input.names.get(id));
+    let stored = setting::member(input.settings, id);
+    value["commands"] = setting::commands(
+        &stored,
+        id,
+        input.names.get(id).map(String::as_str),
+        input.recompute.map(|recompute| recompute.interval_ms),
+    );
+    value["setting"] = stored;
     value["coverage"] = match input.coverage.get(id) {
         Some(coverage) => {
             let starts = input.from_ms.max(coverage.started).max(coverage.raw_from);

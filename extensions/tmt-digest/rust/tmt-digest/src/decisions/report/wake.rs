@@ -237,6 +237,7 @@ pub fn figures(turns: Option<&[&WakeTurn]>, arrivals: &Arrivals, prices: &Table)
     value["wakeUps"] = json!({
         "delivered": turns.len(),
         "measured": measured.len(),
+        "partial": partial.len(),
         "tokensPerWake": {"measured": stats(&mut measured), "partial": stats(&mut partial)},
         "costPerWake": {
             "medianUsdMicros": median_cost,
