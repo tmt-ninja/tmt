@@ -3457,9 +3457,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   a test-only release seam. That is Core's decision.
   Run 47699948402 passes all 11 selected `native-installation.test.ts`
   cases on both executables (refresh, cutover, pin/unpin, candidate
-  handoff, tampered-receipt refusal, help/completion). The row stays open
-  until its Go pairs are confirmed green.
-- [ ] `CLI-39` Compose `uninstall` with go-4.
+  handoff, tampered-receipt refusal, help/completion). Run 47705773579
+  confirms the Go pairs ran and passed (none of their trial or oracle skip
+  guards holds in native-pairs), and passes the 8 `extension-upgrade-proof`
+  cases on both executables. Only the release-seam item above remains open
+  (Core's decision).
+- [x] `CLI-39` Compose `uninstall` with go-4.
   Uninstall plans and removes, in native's order, TMT's provider hooks
   (native setup::removal: the recorded and each hook driver's settings file,
   remove/forget/keep, a hooks-only file deleted, the Claude allowance mod,
@@ -3481,7 +3484,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   owns a skill; its purge world has the keeps: an edited Codex hook, an
   unparsable Agy file, a recorded hook for an unknown driver and a foreign
   Pi extension. A guard refuses any HOME, XDG, data, provider, settings or
-  prefix path outside the test's world.
+  prefix path outside the test's world. Closed on run 47705773579: both
+  pairs ran in native-pairs (nativecompat, `TMT_GO_PARITY_NATIVE` set, so
+  neither skip guard holds) and passed, and all 7 `uninstall.test.ts`
+  cases pass on both executables.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`
@@ -4243,9 +4249,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   go-1/cli48b-wip, pending hosted native-pair verification. The current-layout
   predecessor check goes to the final gap review with the CLI-48d archive fence.
   Run 47699948402 passes the TS frozen-protocol and versioned-handoff
-  cases in `native-installation.test.ts` on both executables; the row stays
-  open until `TestLegacyNativeHandoffSameLayoutMatchesNative` is confirmed
-  green.
+  cases in `native-installation.test.ts` on both executables, and
+  `TestLegacyNativeHandoffSameLayoutMatchesNative` ran and passed in
+  47705773579 (nativecompat && !trial, oracle set). Only the final gap
+  review item above remains open.
 - [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
