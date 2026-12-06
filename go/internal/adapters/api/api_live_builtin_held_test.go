@@ -57,8 +57,22 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 			return clock.ReplaceAllString(text, `$1:0`)
 		}
 		var got []string
+		// cursor logs the state's change cursor after each step (not a
+		// compared row): run 47668033796 had Go's history 3 sequences ahead.
+		cursor := func(step string) {
+			db, err := sql.Open("sqlite", readOnlyOracleDSN(filepath.Join(w.root, w.rt.database)))
+			if err != nil {
+				return
+			}
+			defer db.Close()
+			var value int64
+			_ = db.QueryRowContext(w.ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&value)
+			t.Logf("%s change cursor after %s: %d", w.rt.name, step, value)
+		}
+		cursor("world")
 		record := func(label string, status int, answer string) {
 			got = append(got, fmt.Sprintf("%s -> %d %s", label, status, normalize(answer)))
+			cursor(label)
 		}
 		as := func(identity, operation string, input any) (int, string) {
 			t.Helper()
@@ -88,6 +102,7 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 		// auxiliary terminal's shell is not a caller pane on either runtime
 		// (run 47657265044: name refused PANE_NOT_FOUND on both).
 		worker := struct{ ID string }{w.startBuiltInMember("Worker", "sh")}
+		cursor("run --host pty")
 		read := func() string {
 			_, out := cli("check", "Worker", "--lines", "20", "--capture-only", "--json")
 			return out

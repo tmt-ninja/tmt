@@ -315,7 +315,9 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 		waitFor(argv+" start", func() bool { return exists(filepath.Join(claudeDir, "ready")) || exists(statusFile) })
 		if !exists(filepath.Join(claudeDir, "ready")) {
 			data, _ := os.ReadFile(statusFile)
-			lines := strings.Split(strings.TrimSpace(server.Run("capture-pane", "-p", "-J", "-t", pane, "-S", "-5")), "\n")
+			screen := strings.TrimSpace(server.Run("capture-pane", "-p", "-J", "-t", pane, "-S", "-12"))
+			t.Logf("%s %s refused; pane:\n%s", filepath.Base(executable), argv, screen)
+			lines := strings.Split(screen, "\n")
 			return string(data) + " refused: " + strings.TrimSpace(lines[len(lines)-1]), "false", statusFile
 		}
 		for _, step := range steps {
