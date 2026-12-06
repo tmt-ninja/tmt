@@ -681,6 +681,8 @@ jobs:
                   ("test/native/extension-install.test.ts", "agent follows consent without executing the original command or leaving a partial install"),
               ],
               "e2e": [
+                  ("test/e2e/performance-baseline.e2e.test.ts", "measures fresh CLI processes against observable output, state, and tmux fan-out"),
+                  ("test/e2e/large-session.e2e.test.ts", "keeps fresh binding, routing, conflicts, and inspection cost scoped to selected panes"),
                   ("test/e2e/remote-operations.e2e.test.ts", "bullets 1/4: delivers direct intent once, recovers its receipt and refuses changed intent"),
                   ("test/e2e/remote-operations.e2e.test.ts", "#6967: a short owner message is answered from its wake alone; a long one keeps the pointer"),
                   ("test/e2e/remote-operations.e2e.test.ts", "bullet 2: held intent has no core effect until explicit local confirmation; refusal/EOF/cancel never dispatch"),
@@ -927,6 +929,8 @@ jobs:
                           "--mount", f"type=bind,source={reports},target=/parity-reports",
                           "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
                           "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
+                          # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
+                          "--env", "TMT_PERFORMANCE_BASELINE=1",
                           "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",
                           "--workdir", project, image, "env", "-u", "TMUX", "-u", "TMUX_PANE",
                           *command, "exec", "vp", "test", "run", "--config", f"test/{suite}/vitest.config.ts",
