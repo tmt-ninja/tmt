@@ -118,24 +118,53 @@ func (f Files) Prepare(scope Scope, edit func(*Document) error) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	doc, err := parse(path, scope, current.data)
+	after, err := editBytes(path, scope, current.data, edit)
 	if err != nil {
 		return Plan{}, err
 	}
+	return Plan{path: path, scope: scope, before: current.data, after: after}, nil
+}
+
+// Update applies a direct, already authorized edit to the latest document.
+// A preview passed to Plan.Apply still requires its exact prior bytes.
+func (f Files) Update(ctx context.Context, scope Scope, edit func(*Document) error) error {
+	path := f.Path(scope)
+	current, err := read(path)
+	if err != nil {
+		return err
+	}
+	// Reject malformed input before creating the global parent or taking a lock.
+	if _, err := parse(path, scope, current.data); err != nil {
+		return err
+	}
+	return withLockedConfig(ctx, path, scope, func(dir *os.Root, lock *os.File, current snapshot) error {
+		after, err := editBytes(path, scope, current.data, edit)
+		if err != nil {
+			return err
+		}
+		return publishLocked(ctx, dir, lock, path, current, after)
+	})
+}
+
+func editBytes(path string, scope Scope, content []byte, edit func(*Document) error) ([]byte, error) {
+	doc, err := parse(path, scope, content)
+	if err != nil {
+		return nil, err
+	}
 	if err := edit(doc); err != nil {
-		return Plan{}, err
+		return nil, err
 	}
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(doc); err != nil {
-		return Plan{}, err
+		return nil, err
 	}
 	if _, err := parse(path, scope, encoded.Bytes()); err != nil {
-		return Plan{}, err
+		return nil, err
 	}
-	return Plan{path: path, scope: scope, before: current.data, after: encoded.Bytes()}, nil
+	return encoded.Bytes(), nil
 }
 
 // Apply acquires a directory lock and publishes only the previewed change.
@@ -146,12 +175,21 @@ func (p Plan) Apply(ctx context.Context, approved bool) error {
 	if p.path == "" {
 		return errors.New("missing configuration preview")
 	}
+	return withLockedConfig(ctx, p.path, p.scope, func(dir *os.Root, lock *os.File, current snapshot) error {
+		if !sameSnapshot(current.data, p.before) {
+			return fmt.Errorf("%w: %s", ErrChanged, p.path)
+		}
+		return publishLocked(ctx, dir, lock, p.path, current, p.after)
+	})
+}
+
+func withLockedConfig(ctx context.Context, path string, scope Scope, apply func(*os.Root, *os.File, snapshot) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	parent, name := filepath.Dir(p.path), filepath.Base(p.path)
-	if p.scope == Global {
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	if scope == Global {
 		if err := os.MkdirAll(parent, 0700); err != nil {
 			return err
 		}
@@ -173,10 +211,12 @@ func (p Plan) Apply(ctx context.Context, approved bool) error {
 	if err != nil {
 		return err
 	}
-	if !sameSnapshot(current.data, p.before) {
-		return fmt.Errorf("%w: %s", ErrChanged, p.path)
-	}
-	if bytes.Equal(current.data, p.after) {
+	return apply(dir, lock, current)
+}
+
+func publishLocked(ctx context.Context, dir *os.Root, lock *os.File, path string, current snapshot, after []byte) error {
+	name := filepath.Base(path)
+	if bytes.Equal(current.data, after) {
 		return nil
 	}
 
@@ -187,7 +227,7 @@ func (p Plan) Apply(ctx context.Context, approved bool) error {
 	}
 	defer dir.Remove(stage)
 	defer file.Close()
-	if _, err := file.Write(p.after); err != nil {
+	if _, err := file.Write(after); err != nil {
 		return err
 	}
 	if err := file.Chmod(current.mode); err != nil {
@@ -206,14 +246,14 @@ func (p Plan) Apply(ctx context.Context, approved bool) error {
 	if err != nil {
 		return err
 	}
-	if !sameSnapshot(latest.data, p.before) || latest.mode != current.mode {
-		return fmt.Errorf("%w: %s", ErrChanged, p.path)
+	if !sameSnapshot(latest.data, current.data) || latest.mode != current.mode {
+		return fmt.Errorf("%w: %s", ErrChanged, path)
 	}
 	if err := dir.Rename(stage, name); err != nil {
 		return err
 	}
 	if err := lock.Sync(); err != nil {
-		return fmt.Errorf("%s was replaced but its directory could not be synced: %w", p.path, err)
+		return fmt.Errorf("%s was replaced but its directory could not be synced: %w", path, err)
 	}
 	return nil
 }

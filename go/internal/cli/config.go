@@ -262,7 +262,7 @@ func setConfig(ctx context.Context, files config.Files, key, text string, global
 
 func applyConfigSetting(ctx context.Context, files config.Files, scope config.Scope, path string, value any, message string) output.Report {
 	container, key := splitSettingPath(path)
-	plan, err := files.Prepare(scope, func(doc *config.Document) error {
+	err := files.Update(ctx, scope, func(doc *config.Document) error {
 		target, err := settingsContainer(doc, files.Path(scope), container)
 		if err != nil {
 			return err
@@ -292,10 +292,6 @@ func applyConfigSetting(ctx context.Context, files config.Files, scope config.Sc
 		}
 		return nil
 	})
-	if err == nil {
-		// The explicit config set invocation approves this exact edit.
-		err = plan.Apply(ctx, true)
-	}
 	if err != nil {
 		return configFileFailure(err)
 	}
@@ -319,7 +315,7 @@ func clearConfig(ctx context.Context, files config.Files, args []string) output.
 		}
 		message = "Cleared local override for " + key
 	}
-	plan, err := files.Prepare(config.Local, func(doc *config.Document) error {
+	err := files.Update(ctx, config.Local, func(doc *config.Document) error {
 		const container = "$config"
 		if len(args) == 0 {
 			doc.Delete(container)
@@ -344,9 +340,6 @@ func clearConfig(ctx context.Context, files config.Files, args []string) output.
 		}
 		return nil
 	})
-	if err == nil {
-		err = plan.Apply(ctx, true)
-	}
 	if err != nil && !errors.Is(err, errNoLocalOverride) {
 		return configFileFailure(err)
 	}

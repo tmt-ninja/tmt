@@ -307,6 +307,7 @@ jobs:
           # One list selects the suite cases and defines the expected counts.
           cases = {
               "native": [
+                  ("test/native/config.test.ts", "keeps concurrent config writes and opaque project data without sibling locks"),
                   ("test/native/config.test.ts", "sets every CLI theme base globally while preserving token overrides and opaque keys"),
                   ("test/native/config.test.ts", "lists valid bases on invalid writes and leaves both configuration files unchanged"),
                   ("test/native/config.test.ts", "shows the pane badge on by default and keeps an explicit off"),

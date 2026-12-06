@@ -210,3 +210,54 @@ func TestEditableConfigPreservesOrderAndNormalizesOpaqueNumbers(t *testing.T) {
 		t.Fatalf("config bytes = %q, want %q", got, expected)
 	}
 }
+
+func TestDirectConfigUpdatesKeepBothKeysAndRefuseAnOlderPreview(t *testing.T) {
+	root := privateRoot(t)
+	files, err := Resolve(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := files.Path(Local)
+	write(t, path, `{"keep":true}`)
+	preview, err := files.Prepare(Local, func(doc *Document) error {
+		doc.Set("preview", json.RawMessage("true"))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, key := range []string{"first", "second"} {
+		go func() {
+			<-start
+			results <- files.Update(t.Context(), Local, func(doc *Document) error {
+				doc.Set(key, json.RawMessage("true"))
+				return nil
+			})
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, err := files.Read(Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"keep", "first", "second"} {
+		if string(doc.Get(key)) != "true" {
+			t.Fatalf("concurrent edit lost %q: %q", key, readString(t, path))
+		}
+	}
+	before := readString(t, path)
+	if err := preview.Apply(t.Context(), true); !errors.Is(err, ErrChanged) {
+		t.Fatalf("applying the older preview: %v", err)
+	}
+	if after := readString(t, path); after != before {
+		t.Fatalf("stale preview changed %q to %q", before, after)
+	}
+}
