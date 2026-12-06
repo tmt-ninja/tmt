@@ -60,7 +60,10 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		return r.endPiHook(*binding, event.ObservedAtMs)
 	}
 	late := event.Owner != nil && sameRuntime && session.RuntimeState == "running" && session.ProviderSessionID == nil
-	if !late && !replacement && !validPiHookStart(*binding, event, sameRuntime, sameSession) {
+	admissible := late || replacement || validPiHookStart(*binding, event, sameRuntime, sameSession)
+	initial := event.Owner == nil && session.RuntimeState == "unknown" && session.Runtime == nil &&
+		session.PlainProgram == nil && event.Runtime.PID != binding.PanePID
+	if !admissible && !initial {
 		return false, nil
 	}
 	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
@@ -74,8 +77,22 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		}
 	}
 	prefs, err := r.piStartupPreferences(binding.IdentityID)
-	if err != nil || !prefs.allowsPiStart(session, sameSession) {
+	if err != nil {
 		return false, err
+	}
+	allowed := prefs.allowsPiStart(session, sameSession)
+	if initial && prefs.remembered != nil {
+		// Native refused_start reports the remembered driver mismatch before
+		// observe_bound_lifecycle_event reports a refused Pi proposal.
+		switch {
+		case !allowed:
+			return r.recordStartRefusal(binding, piDriver, event.Session, ports.StartRefusalDriverMismatch, event.ObservedAtMs)
+		case !admissible:
+			return r.recordStartRefusal(binding, piDriver, event.Session, ports.StartRefusalAdmissionRefused, event.ObservedAtMs)
+		}
+	}
+	if !allowed || !admissible {
+		return false, nil
 	}
 	if err := r.rememberPiHook(event, prefs, late); err != nil {
 		return false, err
