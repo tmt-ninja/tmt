@@ -178,10 +178,7 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 			row.notes = append(row.notes, row.Hint)
 		case "repairRequired":
 			row.Path = path
-			repair := []string{flavor.Binary, "extension", "install", product.name, "--repair", "--yes", "--prefix", installation.Repair.Prefix}
-			if installation.Repair.RequiresArchive {
-				repair = append(repair, "--archive", "<original-archive>", "--manifest", "<matching-manifest>")
-			}
+			repair := extensionRepairArgv(product.name, installation.Repair.Prefix, installation.Repair.RequiresArchive)
 			row.Hint = "repair this release with: " + extensionCommand(repair)
 			row.notes = append(row.notes, row.Hint)
 			recovery = append(recovery, extensionAction{"repair-" + product.name, "repair", repair, "Repair this release"})
@@ -325,4 +322,14 @@ func extensionShadows(command, installed, searchPath string) []string {
 		seen[path] = true
 	}
 	return shadowed
+}
+
+// extensionRepairArgv is native extension_install_command.rs repair_argv
+// (:170-190), shared by the list's hint and the install refusal.
+func extensionRepairArgv(product, prefix string, requiresArchive bool) []string {
+	argv := []string{flavor.Binary, "extension", "install", product, "--repair", "--yes", "--prefix", prefix}
+	if requiresArchive {
+		argv = append(argv, "--archive", "<original-archive>", "--manifest", "<matching-manifest>")
+	}
+	return argv
 }
