@@ -230,6 +230,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
+	if invocation.path[0] == "providers" {
+		// Native main.rs dispatches ProvidersShow before every optional effect.
+		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
+	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
 	if workspaceRefreshEligible(invocation) {
 		defer func() {

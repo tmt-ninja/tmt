@@ -4882,6 +4882,27 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   replacement and recovery case passed on both main-derived Rust and
   nativecompat Go in private fixtures and is in the parity manifest.
 
+- [ ] `CLI-54` #7316 global provider launch overrides (go-2, Phase 2). Native
+  `runtime/provider_config.rs` and `provider_config_command.rs` (main
+  8d5217e5ff).
+  - Done: `adapters/runtime/providerconfig` reads `providers.toml` (64 KiB,
+    no-follow, UTF-8) and validates it in native order. Its document model
+    follows toml_edit 0.25 assembly: a `[table]` moves to the end of its parent
+    when its section ends, an array of tables spans from its first header, and
+    implicit or dotted tables have no span (1:1). go-toml/v2 decodes; errors
+    use one-based character columns. `tmt providers show [--json]` runs before
+    every optional effect and opens no database; help pages follow native
+    `grammar/settings.rs`. Native unit table →
+    `TestInvalidDocumentsNameTheSourceWithoutEchoingValues`; pair
+    `TestProvidersShowMatchesNative` (35 files × human/JSON, root unchanged).
+    Help pages are hand-built from the native spec until Step 0 lets
+    `TestHelpMatchesNative` check them.
+  - Open: the "invalid TOML" location comes from go-toml's decoder position,
+    native's from toml_edit's error span; any malformed row that differs in
+    the pair is listed here as a known difference. Launch wiring (run, resume,
+    switch, channel preflight; P2 `run` refusal pair) and the pty pair (P3,
+    native `pty_host.rs` provider_config_show_and_builtin_preflight) follow.
+
 ### Native test mappings from merged main
 
 - `typescript/test/native/room.test.ts` scopes direct Talk to one member and rejects outsiders without fan-out. Its historical leave/retire cases verify scoped listening, reply, result and acknowledgement without consuming another room. All run unchanged in the parity manifest. `TestRoomTalkRefusesAnUnidentifiedPaneWithoutPreparing` checks the private tmux fallback leaves no request or server marker.

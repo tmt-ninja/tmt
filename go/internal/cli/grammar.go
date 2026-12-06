@@ -187,6 +187,9 @@ var grammar = commandSpec{
 			{name: "set", summary: "Set a setting", options: []string{"global"}, operands: []operandSpec{required("key"), required("value")}},
 			{name: "rm", aliases: []string{"clear"}, summary: "Reset local setting overrides", operands: []operandSpec{optional("key")}},
 		}},
+		{name: "providers", summary: "Inspect provider launch configuration", children: []commandSpec{
+			{name: "show", summary: "Show effective global provider launch settings and their sources"},
+		}},
 		{name: "identity", summary: "Manage identity records, metadata and self-reported status", children: []commandSpec{
 			{name: "create", summary: "Create or save an identity", operands: []operandSpec{required("name")}},
 			{name: "mv", aliases: []string{"rename"}, summary: "Rename an identity", operands: []operandSpec{required("old"), required("new")}},
