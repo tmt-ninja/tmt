@@ -35,11 +35,25 @@ func migrateThrough(ctx context.Context, conn *sql.Conn, last int) error {
 	}
 	for version := current + 1; version <= last; version++ {
 		if err := applyMigration(ctx, conn, version); err != nil {
-			return fmt.Errorf("migration %d: %w", version, err)
+			return err
 		}
 	}
 	return nil
 }
+
+// MigrationError identifies a failure while applying one numbered migration.
+type MigrationError struct {
+	Version int
+	cause   error
+}
+
+func (e *MigrationError) Error() string {
+	return fmt.Sprintf("migration %d: %v", e.Version, e.cause)
+}
+
+func (e *MigrationError) Unwrap() error { return e.cause }
+
+func (e *MigrationError) Retryable() bool { return IsBusy(e.cause) }
 
 func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error) {
 	var hostReference []schemaObject
@@ -63,7 +77,14 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 			return err
 		}
 	}
-	return migrationWrite(ctx, conn, version, func(tx *sql.Tx) error {
+	return migrationWrite(ctx, conn, version, func(tx *sql.Tx) (err error) {
+		// Writer acquisition and commit have their own outcomes. Only a failure
+		// inside the admitted migration body carries its version.
+		defer func() {
+			if err != nil {
+				err = &MigrationError{Version: version, cause: err}
+			}
+		}()
 		current, err := validateHistory(ctx, tx)
 		if err != nil || current >= version {
 			return err
@@ -221,7 +242,7 @@ func validateHistoryTable(ctx context.Context, tx *sql.Tx) error {
 		}
 		actual.kind = strings.ToUpper(actual.kind)
 		if count >= len(expected) || actual != expected[count] {
-			return errors.New("the _migrations table does not match the supported schema")
+			return incompatibleSchemaError{errors.New("The _migrations table does not match the supported schema")}
 		}
 		count++
 	}
@@ -229,7 +250,7 @@ func validateHistoryTable(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if count != len(expected) {
-		return errors.New("the _migrations table does not match the supported schema")
+		return incompatibleSchemaError{errors.New("The _migrations table does not match the supported schema")}
 	}
 	return nil
 }
@@ -245,10 +266,10 @@ func validateHistory(ctx context.Context, tx *sql.Tx) (int, error) {
 		var version int
 		var name string
 		if err := rows.Scan(&version, &name); err != nil {
-			return 0, fmt.Errorf("invalid migration history: %w", err)
+			return 0, incompatibleSchemaError{fmt.Errorf("Migration history contains invalid values: %w", err)}
 		}
 		if version != count+1 {
-			return 0, fmt.Errorf("migration history is not contiguous at version %d", version)
+			return 0, incompatibleSchemaError{fmt.Errorf("Migration history is not contiguous at version %d", version)}
 		}
 		if version > SchemaVersion {
 			return 0, newerSchemaError{version}
@@ -259,6 +280,18 @@ func validateHistory(ctx context.Context, tx *sql.Tx) (int, error) {
 		count++
 	}
 	return count, rows.Err()
+}
+
+type incompatibleSchemaError struct{ cause error }
+
+func (e incompatibleSchemaError) Error() string { return e.cause.Error() }
+
+func (e incompatibleSchemaError) Unwrap() error { return e.cause }
+
+// IsIncompatibleSchema distinguishes unsupported schema from operational SQLite failures.
+func IsIncompatibleSchema(err error) bool {
+	var incompatible incompatibleSchemaError
+	return errors.As(err, &incompatible) || IsNewerSchema(err)
 }
 
 type newerSchemaError struct{ version int }
@@ -275,7 +308,7 @@ func IsNewerSchema(err error) bool {
 
 func validateMigrationName(version int, name string) error {
 	if expected := migrationNames[version-1]; name != expected {
-		return fmt.Errorf("migration %d has changed from %q to %q", version, name, expected)
+		return incompatibleSchemaError{fmt.Errorf("Migration %d has changed from %s to %s", version, name, expected)}
 	}
 	return nil
 }
