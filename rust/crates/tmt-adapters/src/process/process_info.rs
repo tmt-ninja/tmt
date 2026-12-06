@@ -1,6 +1,7 @@
 //! Native selected-process acquisition. Callers retain policy and ps fallback.
 
 use super::{
+    NativeText,
     ancestry::{ProcessLink, StartOrder},
     runtime::ProcessObservation,
 };
@@ -93,23 +94,62 @@ pub(super) fn link(pid: u64, deadline: Instant) -> Option<ProcessLink> {
     })
 }
 
-/// The command name as `ps -o comm=` prints it; Linux only, where both read
-/// `/proc/<pid>/comm`. Elsewhere ps prints argv[0], which no native read here gives.
-pub(super) fn name(pid: u64, deadline: Instant) -> Option<String> {
+/// The command name as `ps -o comm=` prints it: Linux `/proc/<pid>/comm`, macOS
+/// `argv[0]` (#7366). A read past `deadline` is unreadable.
+pub(super) fn name(pid: u64, deadline: Instant) -> Option<NativeText<String>> {
     #[cfg(target_os = "linux")]
     {
-        if Instant::now() >= deadline {
-            return None;
-        }
-        let raw = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
-        let name = tmt_sys::process_name(raw)?;
-        (Instant::now() < deadline).then_some(name)
+        Some(within(deadline, || {
+            let raw = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
+            tmt_sys::process_name(raw).map(NativeText::Read)
+        }))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        Some(match argv(pid, deadline)? {
+            NativeText::Read(argv) => NativeText::Read(argv.into_iter().next()?),
+            NativeText::Denied => NativeText::Denied,
+            NativeText::Unreadable => NativeText::Unreadable,
+        })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (pid, deadline);
         None
     }
+}
+
+/// The argument vector `ps -o args=` joins (macOS `KERN_PROCARGS2`, Linux
+/// `/proc/<pid>/cmdline`). A read past `deadline` is unreadable.
+pub(super) fn argv(pid: u64, deadline: Instant) -> Option<NativeText<Vec<String>>> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        Some(within(deadline, || {
+            let raw = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
+            Some(match tmt_sys::process_argv(raw) {
+                Ok(argv) => NativeText::Read(argv),
+                Err(tmt_sys::ArgsError::Denied) => NativeText::Denied,
+                Err(_) => NativeText::Unreadable,
+            })
+        }))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (pid, deadline);
+        None
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn within<T>(deadline: Instant, read: impl FnOnce() -> Option<NativeText<T>>) -> NativeText<T> {
+    if Instant::now() >= deadline {
+        return NativeText::Unreadable;
+    }
+    let text = read().unwrap_or(NativeText::Unreadable);
+    if Instant::now() >= deadline {
+        return NativeText::Unreadable;
+    }
+    text
 }
 
 pub(super) fn parent(pid: u64, deadline: Instant) -> Option<u64> {
