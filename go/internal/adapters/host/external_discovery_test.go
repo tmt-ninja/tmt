@@ -156,9 +156,17 @@ func TestExternalDiscoveryRefusesForeignAnswersAndExecutableDrift(t *testing.T) 
 				wantCalls = append(wantCalls, "snapshot")
 			}
 			got, err := DiscoverExternal(t.Context(), root, runner, "fixture", discoverySocket, "fixture_1")
-			if err == nil || len(got.Candidates) != 0 || !slices.Equal(calls, wantCalls) ||
-				mode == "changed executable" && !errors.Is(err, ErrDriverUnavailable) {
+			if err == nil || len(got.Candidates) != 0 || !slices.Equal(calls, wantCalls) {
 				t.Fatalf("scan = %+v, calls %v, %v", got, calls, err)
+			}
+			// Native driver_protocol/process.rs run and
+			// host/external/tests.rs a_changed_executable_is_not_run_until_approved_again:
+			// a change after the driver opened is CallError::Untrusted, and
+			// the next call never runs.
+			var failure *DriverFailure
+			if mode == "changed executable" && (!errors.As(err, &failure) || failure.Kind != DriverUntrusted ||
+				failure.HostText() != "Driver fixture is not trusted until it is approved again: the executable changed or is no longer private") {
+				t.Fatalf("changed executable = %v", err)
 			}
 		})
 	}
