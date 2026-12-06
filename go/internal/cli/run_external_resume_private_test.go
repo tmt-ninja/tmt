@@ -299,8 +299,10 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 		counts[tag]++
 		n := counts[tag]
 		writeFile(fmt.Sprintf("cmd-%s-%d", tag, n), argv)
-		if !strings.Contains(argv, "claude") {
-			// A command that starts no agent (unbind) only ends.
+		if strings.HasPrefix(argv, "unbind") {
+			// A command that starts no agent only ends. Every other row,
+			// resume included, may start the fake Claude (run 47665027050:
+			// resume rows waited here as if they never launched).
 			statusFile = filepath.Join(world, fmt.Sprintf("status-%s-%d", tag, n))
 			waitFor(argv+" exit", func() bool { return exists(statusFile) })
 			data, _ := os.ReadFile(statusFile)
