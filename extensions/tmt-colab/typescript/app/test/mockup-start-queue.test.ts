@@ -1,0 +1,91 @@
+import { expect, it } from 'vite-plus/test';
+import { createStartQueue } from '../src/mockup-start-queue.js';
+
+/** A queue over a hand-driven observer: `near` moves a node into or out of the start margin. */
+function queue(limit = 2) {
+  const watched = new Set<Element>();
+  let changed!: (node: Element, near: boolean) => void;
+  // A hand-driven scroll: while it runs, no stage starts; settling resumes the queue.
+  let scrolling = false;
+  let resume: (() => void) | undefined;
+  const starts = createStartQueue(
+    (report) => {
+      changed = report;
+      return { watch: (node) => watched.add(node), unwatch: (node) => watched.delete(node) };
+    },
+    () => limit,
+    (next) => {
+      if (scrolling) resume = next;
+      return !scrolling;
+    },
+  );
+  const started: { node: Element; done(): void }[] = [];
+  const request = (node: Element) => starts.request(node, (done) => started.push({ node, done }));
+  const near = (node: Element, value = true) => changed(node, value);
+  const scroll = () => (scrolling = true);
+  const settle = () => {
+    scrolling = false;
+    resume?.();
+  };
+  return { request, near, started, watched, scroll, settle };
+}
+const node = (name: string) => ({ name }) as unknown as Element;
+
+it('starts only stages near the viewport, two at a time, the next once one has drawn', () => {
+  const q = queue(2);
+  const [a, b, c, far] = ['a', 'b', 'c', 'far'].map(node);
+  for (const stage of [a!, b!, c!, far!]) q.request(stage);
+  expect(q.started).toEqual([]);
+  for (const stage of [a!, b!, c!]) q.near(stage);
+  expect(q.started.map((entry) => entry.node)).toEqual([a, b]);
+  // A started stage is no longer watched: it stays started out of view.
+  expect(q.watched.has(a!)).toBe(false);
+  q.started[0]!.done();
+  // Done twice frees one place, never two.
+  q.started[0]!.done();
+  expect(q.started.map((entry) => entry.node)).toEqual([a, b, c]);
+  // B and C hold both places: a stage coming near now waits for one of them.
+  q.near(far!);
+  expect(q.started.map((entry) => entry.node)).toEqual([a, b, c]);
+  expect(q.watched.has(far!)).toBe(true);
+});
+
+it('passes over a stage that moved away again, starts one at phone width, and forgets a cancelled one', () => {
+  const q = queue(1);
+  const [a, b, c] = ['a', 'b', 'c'].map(node);
+  q.request(a!);
+  const cancelB = q.request(b!);
+  q.request(c!);
+  q.near(a!);
+  q.near(b!);
+  q.near(c!);
+  expect(q.started.map((entry) => entry.node)).toEqual([a]);
+  // B scrolled away before a place came free: C, still near, goes first.
+  q.near(b!, false);
+  q.started[0]!.done();
+  expect(q.started.map((entry) => entry.node)).toEqual([a, c]);
+  cancelB();
+  expect(q.watched.has(b!)).toBe(false);
+  q.near(b!);
+  q.started[1]!.done();
+  expect(q.started.map((entry) => entry.node)).toEqual([a, c]);
+});
+
+it('starts no stage while the page scrolls, and the near ones once it settles', () => {
+  const q = queue(2);
+  const [a, b, c] = ['a', 'b', 'c'].map(node);
+  for (const stage of [a!, b!, c!]) q.request(stage);
+  q.scroll();
+  q.near(a!);
+  q.near(b!);
+  expect(q.started).toEqual([]);
+  q.settle();
+  expect(q.started.map((entry) => entry.node)).toEqual([a, b]);
+  // A finished frame frees a place mid-scroll; the next start still waits for the scroll to end.
+  q.near(c!);
+  q.scroll();
+  q.started[0]!.done();
+  expect(q.started.map((entry) => entry.node)).toEqual([a, b]);
+  q.settle();
+  expect(q.started.map((entry) => entry.node)).toEqual([a, b, c]);
+});

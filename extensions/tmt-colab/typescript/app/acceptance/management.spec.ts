@@ -69,7 +69,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
       'aria-expanded',
       'false',
     );
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await expect(page.getByRole('button', { name: 'More', exact: true })).toBeFocused();
     await page.setViewportSize({ width: 1280, height: 900 });
     dialog = await manage(page);
@@ -99,8 +99,8 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     const scrollCaptures = process.env.COLAB_MANAGE_SCROLL_CAPTURE_DIR;
     if (scrollCaptures) {
       mkdirSync(scrollCaptures, { recursive: true });
-      const body = dialog.locator('.management-dialog-body');
-      const close = dialog.getByRole('button', { name: 'Close', exact: true });
+      const body = dialog.locator('.tmt-ui-dialog-body');
+      const close = dialog.getByRole('button', { name: /^Close / });
       for (const [width, theme] of [
         [1440, 'light'],
         [390, 'dark'],
@@ -130,7 +130,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     expect(forever.expiresAtMs).toBeNull();
     expect(forever.warnings).toEqual([]);
     await expect(page.getByTestId('ask-preview')).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await expect(page.locator('iframe')).toBeVisible();
     expect(recipient.received()).toHaveLength(0);
 
@@ -195,7 +195,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await expect(dialog).toContainText('Existing links stop working on these pages');
     await dialog.getByRole('button', { name: 'Stop access through existing links' }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await expect(page.locator('iframe')).toBeVisible();
     await page.reload();
     await expect(commentsAction(page)).toBeVisible();
@@ -209,7 +209,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await dialog.getByRole('button', { name: 'Archive and stop edits', exact: true }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
     // Navigate explicitly: the archived page has no editing route.
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     const mount = `${door.address}/x/colab/`;
     await openMountedList(page, mount, '/colab/work/list');
     await expect(homeList(page)).toBeVisible();
@@ -229,7 +229,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
       dialog.getByRole('button', { name: 'Delete page', exact: true }).click(),
     );
     await expect(managementStatus(dialog)).toContainText('Done.');
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await page.getByRole('tab', { name: /^All, \d+\+?$/ }).click();
     const remaining = page.locator(
       `.page-list-table [role="row"][data-page-id="${second.pageId}"]`,
@@ -318,7 +318,7 @@ test('member roles, shared/current joins and epoch advance admit the same owner 
     await dialog.getByRole('button', { name: 'Start new history' }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
     expect(BigInt(detail().page.epoch)).toBe(beforeCurrent + 2n);
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await page.reload();
     await expect(
       page.frameLocator('iframe').getByText('Current baseline survives policy changes.'),
@@ -433,7 +433,7 @@ test('archive commit reopens paired tabs read-only while retaining unsent Chat d
     await dialog.getByRole('button', { name: 'Archive and stop edits…', exact: true }).click();
     await dialog.getByRole('button', { name: 'Archive and stop edits', exact: true }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     for (const tab of [page, second]) {
       await expect(tab.locator('.status')).toContainText('Archived · Read only');
       await expect(tab.getByRole('button', { name: 'Agents', exact: true })).toHaveCount(0);

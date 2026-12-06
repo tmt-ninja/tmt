@@ -2910,7 +2910,7 @@ test('accepted fold titles persist as encrypted display hints for home, dialog a
   await expect(dialog.getByText(`Page ID: ${v.page}`, { exact: true })).toBeHidden();
   await dialog.getByText('Details', { exact: true }).click();
   await expect(dialog.getByText(`Page ID: ${v.page}`, { exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: `Close ${title}`, exact: true }).click();
   await backToList(page);
   await showAllPages(page);
   await expect(row().locator('.tmt-ui-list-title')).toHaveText(title);

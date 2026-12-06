@@ -1,7 +1,7 @@
 import './page-outline.css';
 import { ChevronDown, List, Pin } from 'lucide-react';
 import { BrowserIconAction, BrowserProgressBar } from '@tmt/browser-ui/react';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { text } from './strings.js';
 import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
@@ -166,48 +166,17 @@ export function PageOutline({
   const list = useRef<HTMLOListElement>(null);
   const [listFade, setListFade] = useState({ moreTop: false, moreBottom: false });
   const [stripFade, setStripFade] = useState({ moreTop: false, moreBottom: false });
-  useEffect(() => {
-    const node = list.current;
-    if (!node) return;
-    const measure = () =>
-      setListFade(
-        scrollEdgeFade({
-          scrollTop: node.scrollTop,
-          clientHeight: node.clientHeight,
-          scrollHeight: node.scrollHeight,
-        }),
-      );
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    node.addEventListener('scroll', measure, { passive: true });
-    measure();
-    return () => {
-      observer.disconnect();
-      node.removeEventListener('scroll', measure);
-    };
-  }, [expanded, floating, inlinePinned, headings]);
-  useEffect(() => {
-    const node = stripTicks.current;
-    if (!node) return;
-    const measure = () =>
-      setStripFade(
-        scrollEdgeFade({
-          scrollTop: node.scrollTop,
-          clientHeight: node.clientHeight,
-          scrollHeight: node.scrollHeight,
-        }),
-      );
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    node.addEventListener('scroll', measure, { passive: true });
-    measure();
-    return () => {
-      observer.disconnect();
-      node.removeEventListener('scroll', measure);
-    };
-  }, [strip, inlinePinned, headings]);
+  // Known before the first paint, so a long list opens with its fades and its current row in place.
+  useLayoutEffect(
+    () => (list.current ? watchFade(list.current, setListFade) : undefined),
+    [expanded, floating, inlinePinned, headings],
+  );
+  useLayoutEffect(
+    () => (stripTicks.current ? watchFade(stripTicks.current, setStripFade) : undefined),
+    [strip, inlinePinned, headings],
+  );
   // Keep the current tick centered inside a long scrollable strip (#7108).
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = stripTicks.current;
     if (!container) return;
     const active = container.querySelector<HTMLElement>('.page-outline-bar[data-current]');
@@ -218,16 +187,10 @@ export function PageOutline({
       clientHeight: container.clientHeight,
       scrollHeight: container.scrollHeight,
     });
-    setStripFade(
-      scrollEdgeFade({
-        scrollTop: container.scrollTop,
-        clientHeight: container.clientHeight,
-        scrollHeight: container.scrollHeight,
-      }),
-    );
+    setStripFade(fadeOf(container));
   }, [current, strip, inlinePinned, headings]);
   // Keep the current section row centered when the popover opens or inside the pinned column (#7108).
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = list.current;
     if (!container || (!floating && !inlinePinned)) return;
     const active = container.querySelector<HTMLElement>('button[aria-current]');
@@ -239,13 +202,7 @@ export function PageOutline({
       clientHeight: container.clientHeight,
       scrollHeight: container.scrollHeight,
     });
-    setListFade(
-      scrollEdgeFade({
-        scrollTop: container.scrollTop,
-        clientHeight: container.clientHeight,
-        scrollHeight: container.scrollHeight,
-      }),
-    );
+    setListFade(fadeOf(container));
   }, [current, floating, inlinePinned, headings]);
   useEffect(() => {
     if (!headings.length) return;
@@ -765,4 +722,29 @@ function OutlineBar({
       {view?.questions ? <span className="page-outline-ask">?</span> : null}
     </span>
   );
+}
+
+/** Whether more of a scroller is above or below its visible part (#7108). */
+function fadeOf(node: HTMLElement) {
+  return scrollEdgeFade({
+    scrollTop: node.scrollTop,
+    clientHeight: node.clientHeight,
+    scrollHeight: node.scrollHeight,
+  });
+}
+
+/** Keep a scroller's fades current as it resizes or scrolls; the returned function stops. */
+function watchFade(
+  node: HTMLElement,
+  set: (fade: { moreTop: boolean; moreBottom: boolean }) => void,
+) {
+  const measure = () => set(fadeOf(node));
+  const observer = new ResizeObserver(measure);
+  observer.observe(node);
+  node.addEventListener('scroll', measure, { passive: true });
+  measure();
+  return () => {
+    observer.disconnect();
+    node.removeEventListener('scroll', measure);
+  };
 }

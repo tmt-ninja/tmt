@@ -150,7 +150,10 @@ test('the header selection includes matching pages not drawn yet and clears as o
 }) => {
   await page.setViewportSize({ width: 1586, height: 992 });
   await mount(page);
-  await expect(app(page).locator('.page-list-table [data-page-id]')).toHaveCount(50);
+  // The table draws only the rows near the viewport: some of the 75 are not drawn.
+  const drawn = app(page).locator('.page-list-table [data-page-id]');
+  await expect(drawn.first()).toBeVisible();
+  expect(await drawn.count()).toBeLessThan(75);
   await app(page).getByRole('checkbox', { name: 'Select all matching pages' }).check();
   await expect(app(page).getByRole('region', { name: 'Bulk actions' })).toContainText('75');
   await app(page).getByRole('button', { name: 'Clear selection', exact: true }).click();

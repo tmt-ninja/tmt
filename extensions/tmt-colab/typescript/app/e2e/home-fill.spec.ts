@@ -111,8 +111,16 @@ for (const width of [1440, 390, 320])
     const rows = list.locator('.page-list-table [data-page-id]');
     const scroller = list.locator('[data-page-list]');
     await expect(rows.first()).toBeVisible();
+    // All 130 pages count in the grid; only the rows near the view are drawn (gui-smooth).
+    await expect(list.locator('.page-list-table [role="grid"]')).toHaveAttribute(
+      'aria-rowcount',
+      '131',
+    );
     await scroller.evaluate((node) => (node.scrollTop = node.scrollHeight));
-    await expect(rows).toHaveCount(100);
+    await expect(
+      list.locator('.page-list-table [role="row"][aria-rowindex="131"]'),
+    ).toBeInViewport();
+    expect(await rows.count()).toBeLessThan(80);
     await scroller.evaluate((node) => {
       node.scrollTop = (node.scrollHeight - node.clientHeight) / 2;
       // The lowest offset a scroll event ever reports: a reset to the top would show as 0.
@@ -122,6 +130,18 @@ for (const width of [1440, 390, 320])
     });
     const before = await scroller.evaluate((node) => node.scrollTop);
     expect(before).toBeGreaterThan(100);
+    // The pages in view: a re-read must keep them drawn where they are.
+    const inView = () =>
+      rows.evaluateAll((nodes) =>
+        nodes
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            return box.bottom > 0 && box.top < innerHeight;
+          })
+          .map((node) => node.getAttribute('data-page-id')),
+      );
+    await expect.poll(async () => (await inView()).length).toBeGreaterThan(3);
+    const shown = await inView();
     const reads = await page.evaluate(() => window.__listReads);
     // The first re-read is done once the second one starts: it is scheduled after the render.
     await expect
@@ -131,7 +151,13 @@ for (const width of [1440, 390, 320])
       await page.evaluate(() => (window as unknown as { seen: { lowest: number } }).seen.lowest),
     ).toBe(before);
     expect(await scroller.evaluate((node) => node.scrollTop)).toBe(before);
-    await expect(rows).toHaveCount(100);
+    expect(await inView()).toEqual(shown);
+    // The last page is reached by the keyboard as well as by scrolling.
+    await rows.first().focus();
+    await page.keyboard.press('End');
+    const last = list.locator('.page-list-table [role="row"][aria-rowindex="131"]');
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport();
   });
 
 test('a reader who scrolls while a re-read is pending keeps the new position', async ({ page }) => {

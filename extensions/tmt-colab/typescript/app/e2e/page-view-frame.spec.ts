@@ -1011,7 +1011,7 @@ for (const { where, html, part, fits } of windowHigh) {
   });
 }
 
-// #5981, #7244: a mockup stage hugs its content (a stored `height` is legacy and never read), sits
+// #5981, #7244: a mockup stage hugs its content (a `height` never sizes a drawn stage), sits
 // centred when narrower than the block, and shows a phone sheet whole; its toolbar's segmented
 // groups each keep one row.
 const stages = `

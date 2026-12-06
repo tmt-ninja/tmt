@@ -69,7 +69,7 @@ for (const width of [1440, 390])
         });
         if (count === 7) {
           await panel.getByRole('button', { name: 'Show 2 more images' }).click();
-          await expect(page.locator('.attachment-viewer img')).toBeVisible();
+          await expect(page.locator('.tmt-block-image-viewer img')).toBeVisible();
           await page.screenshot({ path: `${captures}/2554-chat-viewer-${width}-${scheme}.png` });
           await page.keyboard.press('Escape');
           await expect(panel.getByRole('button', { name: 'Show 2 more images' })).toBeFocused();

@@ -30,8 +30,13 @@ export interface MockupBlockProps {
    * any theme, so it draws once and Light, Dark and Both are off. Default true. */
   themed?: boolean;
   /** The content reports the width it fits in through `fitWidth` (a frame, whose page the stage
-   * cannot see): the stage never measures it. */
+   * cannot see): the stage never measures it, nor looks for overlays the frame holds itself. */
   reportsFit?: boolean;
+  /** The host's stable name for this block (its ID): the stages reserve the height they last drew
+   * under it, kept in memory only, before their content measures. */
+  heightKey?: string;
+  /** A height to reserve when none was drawn yet in this session (a block's stored height). */
+  heightHint?: number;
   /** No stage: true, or the reason shown instead (a page pin that does not match), as text or as
    * a heading that names what differs plus the message that says what the viewer can do. */
   unavailable?: boolean | string | MockupUnavailable;
@@ -107,6 +112,16 @@ const AUTO_SIDE_WIDTH = 320;
 /** The room between two stages. */
 const GAP = 16;
 
+/** The last height each block's stages drew, in this session's memory only (never storage): a
+ * stage drawn again reserves it, so the page does not jump while its content loads. */
+const drawnHeights = new Map<string, number>();
+const DRAWN_HEIGHTS = 500;
+function rememberHeight(key: string, height: number) {
+  drawnHeights.delete(key);
+  drawnHeights.set(key, height);
+  if (drawnHeights.size > DRAWN_HEIGHTS) drawnHeights.delete(drawnHeights.keys().next().value!);
+}
+
 const boundedWidth = (width: number) =>
   Number.isFinite(width) ? Math.max(1, Math.min(4096, Math.round(width))) : 390;
 const presets = [390, 1440];
@@ -143,6 +158,8 @@ export function MockupBlock({
   theme: initialTheme,
   themed = true,
   reportsFit = false,
+  heightKey,
+  heightHint,
   unavailable = false,
   systems = [],
   onSystemChange,
@@ -346,6 +363,8 @@ export function MockupBlock({
                     scale={scale}
                     fit={size === 'auto'}
                     measure={!reportsFit}
+                    heightKey={heightKey && `${heightKey}|${index}|${size}|${stage ?? ''}`}
+                    heightHint={heightHint}
                     theme={stage}
                     caption={stages.length > 1 && stage ? words[stage] : undefined}
                     onNeed={(next) => onNeed(index, next)}
@@ -467,6 +486,8 @@ function MockupStage({
   scale,
   fit,
   measure = true,
+  heightKey,
+  heightHint,
   theme,
   caption,
   onNeed,
@@ -475,8 +496,12 @@ function MockupStage({
   width: number;
   scale: number;
   fit: boolean;
-  /** Measure the content's fit width here; false when the content reports it. */
+  /** Measure the content's fit width and overlays here; false when the content (a frame) reports
+   * its width and holds its own overlays. */
   measure?: boolean;
+  /** Where this stage keeps the height it drew, to reserve it when drawn again. */
+  heightKey?: string;
+  heightHint?: number;
   theme?: 'light' | 'dark';
   caption?: string;
   /** Auto: the narrowest width the content fits in, measured here or reported by the content. */
@@ -484,7 +509,10 @@ function MockupStage({
   children: (fitWidth: (width: number) => void) => ReactNode;
 }) {
   const content = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(0);
+  // Reserved before the content measures: what this stage drew last, else the host's hint.
+  const [height, setHeight] = useState(
+    () => (heightKey && drawnHeights.get(heightKey)) || heightHint || 0,
+  );
   const [reported, setReported] = useState(0);
   const fitWidth = useCallback((next: number) => setReported(Math.max(0, next)), []);
   const needRef = useRef(onNeed);
@@ -494,15 +522,28 @@ function MockupStage({
     if (!node) return;
     const update = () => {
       if (fit) {
-        fillCollapsingRoots(node);
+        if (measure) fillCollapsingRoots(node);
         needRef.current?.(measure ? Math.max(reported, minContentWidth(node)) : reported);
       }
       const stage = node.parentElement;
-      setHeight(Math.min(8192, Math.max(node.offsetHeight, stage ? overlayHeight(stage) : 0)));
+      const drawn = Math.min(
+        8192,
+        Math.max(node.offsetHeight, measure && stage ? overlayHeight(stage) : 0),
+      );
+      // Content that says it is loading (a frame drawing new markup) keeps the height the stage
+      // has, so the page does not shrink and jump back. So does a frame that has drawn but not yet
+      // reported its height: it measures at most its 1px edge until it does, and the stage
+      // dropped its reserved height for that moment (a shift on the first draw).
+      const busy = node.querySelector('[aria-busy="true"]') !== null;
+      const sized = drawn > 1;
+      setHeight((now) => ((busy || !sized) && drawn < now ? now : drawn));
+      if (!busy && sized && heightKey) rememberHeight(heightKey, drawn);
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(node);
+    // A frame holds its own overlays and reports its own size: nothing deep in the stage to watch.
+    if (!measure) return () => observer.disconnect();
     // Any change deep in the stage can change its content's width or height, or open an overlay in
     // the stage's portal beside the content.
     const mutations = new MutationObserver(update);
@@ -510,13 +551,13 @@ function MockupStage({
       childList: true,
       subtree: true,
       characterData: true,
-      attributeFilter: ['style', 'class', 'hidden', 'width', 'height'],
+      attributeFilter: ['style', 'class', 'hidden', 'width', 'height', 'aria-busy'],
     });
     return () => {
       observer.disconnect();
       mutations.disconnect();
     };
-  }, [fit, measure, width, reported]);
+  }, [fit, measure, width, reported, heightKey]);
   return (
     <figure className="tmt-block-mockup-figure">
       {caption && <figcaption className="tmt-block-mockup-caption">{caption}</figcaption>}

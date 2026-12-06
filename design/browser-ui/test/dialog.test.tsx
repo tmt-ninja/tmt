@@ -66,6 +66,61 @@ describe('content-fitting controlled Dialog', () => {
       ),
     ).toContain('Draft');
   });
+  it('keeps a dialog whose change is still applying: Close is busy, Escape and the backdrop wait', () => {
+    const close = (html: string) => html.match(/<button[^>]*aria-label="Close Share"[^>]*>/)![0];
+    const busy = renderToStaticMarkup(
+      <BrowserDialog open dismissBusy title="Share" onDismiss={() => {}}>
+        Body
+      </BrowserDialog>,
+    );
+    // Focusable, so focus on it is never lost, and named as unavailable.
+    expect(close(busy)).toContain('aria-disabled="true"');
+    expect(close(busy)).not.toContain('disabled=""');
+    hooks.refs = [];
+    hooks.index = 0;
+    expect(
+      close(
+        renderToStaticMarkup(
+          <BrowserDialog open title="Share" onDismiss={() => {}}>
+            Body
+          </BrowserDialog>,
+        ),
+      ),
+    ).not.toContain('aria-disabled');
+    const node = { open: true, closest: () => null };
+    const event = {
+      target: node,
+      currentTarget: node,
+      isTrusted: true,
+      key: 'Escape',
+      defaultPrevented: false,
+      nativeEvent: { isComposing: false },
+      clientX: 0,
+      clientY: 0,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    };
+    const dismissals = (dismissBusy: boolean) => {
+      hooks.refs = [];
+      hooks.index = 0;
+      const onDismiss = vi.fn();
+      const tree = BrowserDialog({
+        open: true,
+        dismissBusy,
+        title: 'Share',
+        onDismiss,
+        children: 'Body',
+      });
+      const dialog = (tree as { props: { children: unknown[] } }).props.children[1] as {
+        props: { onKeyDown(event: unknown): void; onClick(event: unknown): void };
+      };
+      dialog.props.onKeyDown(event);
+      dialog.props.onClick(event);
+      return onDismiss.mock.calls.map(([reason]) => reason);
+    };
+    expect(dismissals(true)).toEqual([]);
+    expect(dismissals(false)).toEqual(['escape', 'backdrop']);
+  });
 });
 
 function fixture(restoreFocus = true) {

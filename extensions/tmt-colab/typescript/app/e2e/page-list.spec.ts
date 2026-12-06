@@ -1635,11 +1635,20 @@ test('rename is one request for every page in the project, archived included, an
   await scopeTo(page, 'current');
   await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
   await expect(app(page).getByRole('tab', { name: 'All, 99+', exact: true })).toBeVisible();
+  // All 130 pages count in the grid; only the rows near the view are drawn (gui-smooth). The last
+  // one is reached by scrolling and by the keyboard.
+  const grid = app(page).locator('.page-list-table [role="grid"]');
+  const last = app(page).locator('.page-list-table [role="row"][aria-rowindex="131"]');
+  await expect(grid).toHaveAttribute('aria-rowcount', '131');
   const list = app(page).locator('[data-page-list]');
-  for (const expected of [100, 130]) {
-    await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
-    await expect(rows(page)).toHaveCount(expected);
-  }
+  await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
+  await expect(last).toBeInViewport();
+  expect(await rows(page).count()).toBeLessThan(80);
+  await list.evaluate((node) => (node.scrollTop = 0));
+  await app(page).locator('.page-list-table [role="row"][aria-rowindex="2"]').focus();
+  await page.keyboard.press('End');
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
 });
 
 test('renaming onto an existing project says it merges', async ({ page }) => {

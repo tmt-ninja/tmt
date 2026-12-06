@@ -34,6 +34,7 @@ import { WORK_HOME_PATH, WORK_LIST_PATH, isListPath } from './list-history.js';
 import type { PageSummary, PageTransport } from './transport.js';
 import { useShortcuts } from './use-shortcuts.js';
 import { onTemplateCount, templateCount } from './templates.js';
+import { ShellNotices } from './shell-notices.js';
 
 /** The TMT app's slot when Colab runs as its `/colab/` route; the app owns the rail then. */
 export const ShellHostSlot = createContext<ShellSlot | null>(null);
@@ -281,7 +282,9 @@ export function ColabShell({
     return false;
   };
   const content = (
-    <ShortcutMenuRequestSlot value={shortcutRequest}>{children}</ShortcutMenuRequestSlot>
+    <ShortcutMenuRequestSlot value={shortcutRequest}>
+      <ShellNotices>{children}</ShellNotices>
+    </ShortcutMenuRequestSlot>
   );
   return hostSlot ? (
     <HostedShell slot={hostSlot} menu={view.menu} select={select}>

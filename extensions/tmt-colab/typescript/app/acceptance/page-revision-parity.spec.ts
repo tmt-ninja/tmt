@@ -102,7 +102,7 @@ test('a document file still downloads and previews after the serve combined its 
 
     expect(sha(await download(page, row))).toBe(sha(PNG));
     await row.getByRole('button', { name: text.attachmentPreview }).click();
-    await expect(page.getByTestId('file-preview').locator('img')).toHaveAttribute(
+    await expect(page.locator('.tmt-block-image-viewer img')).toHaveAttribute(
       'src',
       /^data:image\/png;base64,/,
     );
@@ -156,7 +156,7 @@ test('a document file still downloads and previews after another browser combine
     await expect.poll(() => reader.admitted(writer.writer())).toBe(true);
     expect(sha(await download(open, row))).toBe(sha(PNG));
     await row.getByRole('button', { name: text.attachmentPreview }).click();
-    await expect(open.getByTestId('file-preview').locator('img')).toHaveAttribute(
+    await expect(open.locator('.tmt-block-image-viewer img')).toHaveAttribute(
       'src',
       /^data:image\/png;base64,/,
     );

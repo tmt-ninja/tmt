@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 
-/** Home is the one vertical viewport for the website hero, controls and lazy-drawn rows. */
+/** Home is the one vertical viewport for the website hero, controls and windowed rows. */
 async function mount(
   page: Page,
   width: number,
@@ -66,6 +66,11 @@ async function mount(
 }
 const app = (page: Page) => page.locator('#list-fixture');
 const rows = (page: Page) => app(page).locator('.page-list-table [data-page-id]');
+/** The list's grid counts every page and its header row, drawn or not (gui-smooth). */
+const grid = (page: Page) => app(page).locator('.page-list-table [role="grid"]');
+/** The row at `rowIndex` in the grid (the header is 1), once it is drawn. */
+const rowAt = (page: Page, rowIndex: number) =>
+  app(page).locator(`.page-list-table [role="row"][aria-rowindex="${rowIndex}"]`);
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
@@ -92,7 +97,11 @@ for (const width of [1440, 390])
       );
       await expect(app(page).getByRole('tablist', { name: 'Page views' })).toBeVisible();
       await expect(app(page).getByRole('button', { name: 'New page' })).toBeVisible();
-      await expect(rows(page)).toHaveCount(50);
+      // All 75 pages count; only the rows near the viewport are drawn.
+      await expect(grid(page)).toHaveAttribute('aria-rowcount', '76');
+      const drawn = await rows(page).count();
+      expect(drawn).toBeGreaterThan(width === 390 ? 5 : 10);
+      expect(drawn).toBeLessThan(40);
       await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
 
       const top = async () => {
@@ -184,7 +193,7 @@ for (const width of [1440, 390])
 
       const list = app(page).locator('[data-page-list]');
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
-      await expect(rows(page)).toHaveCount(75);
+      await expect(rowAt(page, 76)).toBeVisible();
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight / 2));
       expect((await top()).search.y).toBeLessThan(before.search.y);
       expect(
@@ -236,7 +245,8 @@ test('Needs you is a tab: it lists the pages waiting on you and leaves with anot
   await expect(rows(page).locator('.tmt-ui-list-title > a')).toHaveText('Review 2');
   expect(new URL(page.url()).hash).toContain('needs=true');
   await app(page).getByRole('tab', { name: 'Discussion, 25' }).click();
-  await expect(rows(page)).toHaveCount(25);
+  await expect(grid(page)).toHaveAttribute('aria-rowcount', '26');
+  expect(await rows(page).count()).toBeLessThanOrEqual(25);
   expect(new URL(page.url()).hash).not.toContain('needs');
 });
 
@@ -857,12 +867,12 @@ test('compact list keeps row keys, bulk selection, lazy drawing and pin changes 
   await mount(page, 1440, 'light');
   const home = app(page).locator('[data-page-list]');
   await home.evaluate((node) => (node.scrollTop = node.scrollHeight));
-  await expect(rows(page)).toHaveCount(75);
+  await expect(rowAt(page, 76)).toBeVisible();
   await expect(home).toHaveAttribute('data-compact', '');
   const link = rows(page).last().locator('.tmt-ui-list-title > a');
   await link.focus();
   await page.keyboard.press('k');
-  await expect(rows(page).nth(73).locator('.tmt-ui-list-title > a')).toBeFocused();
+  await expect(rowAt(page, 75).locator('.tmt-ui-list-title > a')).toBeFocused();
   await page.keyboard.press('x');
   await expect(home.getByRole('region', { name: 'Bulk actions' })).toContainText('1');
   await page.keyboard.press('l');

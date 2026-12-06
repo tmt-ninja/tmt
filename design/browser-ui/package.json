@@ -33,6 +33,7 @@
     "./test-fixtures/*": "./test/fixtures/*",
     "./list-table": "./src/list-table-host.ts",
     "./emoji-picker": "./src/emoji-picker/index.ts",
+    "./windowed-list": "./src/windowed-list/index.ts",
     "./emoji-picker/catalogue": "./src/emoji-picker/catalogue.ts",
     "./chat": "./src/chat/index.ts",
     "./side-rail": "./src/side-rail/index.ts",

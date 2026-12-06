@@ -638,7 +638,6 @@ export const text = {
   filesRemoveHint:
     'The file reference will be removed from this page. Files on your computer stay unchanged.',
   filesRemoveConfirm: 'Remove file',
-  filesClose: 'Close',
   filesCancel: 'Cancel',
   filesEmpty: 'No files yet.',
   filesListLabel: 'Page files',
