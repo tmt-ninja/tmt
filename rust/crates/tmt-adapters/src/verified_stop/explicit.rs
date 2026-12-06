@@ -9,7 +9,7 @@ use crate::{
     process::{
         UnixCommandRunner,
         runtime::{
-            StopRuntimeError, StopSignal, observe_runtime_process, request_runtime_signal,
+            StopRuntimeError, StopSignal, request_runtime_signal, verified_liveness,
             wait_for_runtime_exit,
         },
         terminal::foreground,
@@ -21,7 +21,7 @@ use std::{
     slice,
     time::{Duration, Instant},
 };
-use tmt_core::{binding::session::RuntimeLiveness, host::HostKind, request::RequestEndpoint};
+use tmt_core::{host::HostKind, request::RequestEndpoint};
 use tmt_pty_protocol::{StopKey, StopKeyResult, stop_command};
 
 const GRACE: Duration = Duration::from_secs(10);
@@ -158,14 +158,9 @@ fn exited(
     source: &Source<'_>,
     deadline: Instant,
 ) -> Result<bool, StopRefusal> {
-    match observe_runtime_process(runner, source.key.incarnation.pid(), deadline)
-        .map_err(|error| StopRefusal::process(StopRuntimeError::Command(error), false))?
-        .matches(&source.key.incarnation)
-    {
-        RuntimeLiveness::Gone => Ok(true),
-        RuntimeLiveness::Alive => Ok(false),
-        RuntimeLiveness::Unknown => Err(StopRefusal::process(StopRuntimeError::Unverified, false)),
-    }
+    verified_liveness(runner, &source.key.incarnation, deadline)
+        .map(|alive| !alive)
+        .map_err(|error| StopRefusal::process(error, false))
 }
 
 /// One quit key on the built-in host, after the same exact-process recheck as tmux. The
