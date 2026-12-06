@@ -4041,7 +4041,7 @@ func managedAgyIdleDigestCapture(t *testing.T, ctx context.Context, db *sql.DB, 
 			(SELECT COUNT(*) FROM request_passthrough WHERE request_id=?2),
 			(SELECT COUNT(*) FROM request_responses WHERE request_id=?2),
 			(SELECT COUNT(*) FROM focus_items WHERE request_id=?2 AND checklist_id IS NULL),
-			(SELECT json_group_array(json_array(projection,state,sealed_count)) FROM focus_checklists))`, first, second).Scan(&state); err != nil ||
+			json((SELECT json_group_array(json_array(projection,state,sealed_count)) FROM focus_checklists)))`, first, second).Scan(&state); err != nil ||
 		state != `["answered",0,0,1,[["full","delivered",1]]]` {
 		t.Fatalf("captured Digest state = %s, %v", state, err)
 	}
