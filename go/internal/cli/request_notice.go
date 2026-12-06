@@ -182,19 +182,18 @@ func (app application) noticeTarget(ctx context.Context, id core.IdentityID, exp
 }
 
 func (app application) noticeChannelOrUnknown(ctx context.Context, root home.Root, target delivery.PasteTarget) bool {
-	binding := target.Binding
-	enrolled, err := channel.CodexEnrolled(root, binding.ID)
-	if err != nil || enrolled || app.tmux == nil {
+	if app.tmux == nil {
 		return true
 	}
 	client, err := app.tmux()
 	if err != nil {
 		return true
 	}
-	evidence, err := channel.CheckPaneEvidence(ctx, client.Process, root, channel.PaneAddress{
+	binding := target.Binding
+	enrolled, err := channel.ReplyNoticeEnrollment(ctx, client.Process, root, channel.PaneAddress{
 		Server: binding.Server, PaneID: binding.PaneID, PanePID: binding.PanePID,
 	}, binding.ID)
-	return err != nil || evidence.Enrolled
+	return err != nil || enrolled
 }
 
 func (app application) sendRegisteredNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendOutcome {
@@ -229,27 +228,41 @@ func (app application) pasteNotice(ctx context.Context, root home.Root, target d
 }
 
 func (app application) pasteBatchNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) core.WakeState {
-	if !tmux.LegacyReplyNoticeBinding(*target.Binding) {
-		return app.pasteNotice(ctx, root, target, text)
-	}
-	return app.pasteNoticeVia(ctx, root, target, text, app.deliverLegacyReplyNotice)
+	return app.pasteNoticeVia(ctx, root, target, text, app.deliverBatchNotice)
 }
 
-func (app application) deliverLegacyReplyNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+func (app application) deliverBatchNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+	if app.tmux == nil {
+		return ports.DeliveryNotStarted, nil
+	}
 	client, err := app.tmux()
 	if err != nil {
 		return ports.DeliveryNotStarted, err
 	}
-	active, err := client.ObserveLegacyReplyNotice(ctx, target.Identity, *target.Binding)
-	if err != nil || !active {
-		return ports.DeliveryNotStarted, err
-	}
 	binding := target.Binding
-	_, err = delivery.CheckChannelEvidence(ctx, client.Process, root, channel.PaneAddress{
+	enrolled, err := channel.ReplyNoticeEnrollment(ctx, client.Process, root, channel.PaneAddress{
 		Server: binding.Server, PaneID: binding.PaneID, PanePID: binding.PanePID,
 	}, binding.ID)
-	if err != nil {
+	if err != nil || enrolled {
 		return ports.DeliveryNotStarted, err
+	}
+	if tmux.LegacyReplyNoticeBinding(*binding) {
+		active, err := client.ObserveLegacyReplyNotice(ctx, target.Identity, *binding)
+		if err != nil || !active {
+			return ports.DeliveryNotStarted, err
+		}
+	} else {
+		probe, err := client.ProbeBinding(ctx, target.Pane)
+		if err != nil {
+			return ports.DeliveryNotStarted, err
+		}
+		state, pane := core.EvaluateBinding(target.Identity, binding, probe)
+		if state != core.BindingActive || pane.Incarnation == nil || binding.PaneIncarnation == nil {
+			return ports.DeliveryNotStarted, nil
+		}
+	}
+	if !app.noticeTargetMatches(ctx, target) {
+		return ports.DeliveryNotStarted, nil
 	}
 	return client.Deliver(ctx, target.Pane, input)
 }

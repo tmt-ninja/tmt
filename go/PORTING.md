@@ -1292,6 +1292,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
 - [ ] #7001 Digest follow-up. The API keeps the due/pending gate and then checks held count and `DigestHeldWakes` before readiness, matching native `digest.rs::flush`. `TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline` pins quiet-only `not_idle` for both readiness modes, unchanged cursors and pending state, and a later turn-boundary claim that includes the final. Handoff: shared checklist closing guidance and short queued wakes remain.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
+- [ ] Divergence for the final gap review (Ben decides): Go's generic channel
+  reads and writers require owner-only 0700 directories and 0600 records
+  (`adapters/channel/record.go`), and its generic pane evidence requires a
+  canonical process-start token before observing the recorded PID
+  (`adapters/channel/evidence.go`). Native Claude passive notice evidence reads
+  bounded regular records without those mode or token-form filters
+  (`drivers/claude/channel.rs:734–825,1094–1113`). Go matches that passive
+  evidence for reply notices only. A plain timestamp never proves a live match.
+
 - [x] GO2-22: SessionStart context output for every provider. Native
   `provider_hook_command.rs::observe_bound_lifecycle_event` prints the
   runtime's `encode_context` (hookSpecificOutput SessionStart
