@@ -70,6 +70,23 @@ func (o DigestLearningOutcome) Diagnostic() (step, reason, detail string, valid 
 
 const HookLearningNoAdmittedStart = "stopped:turn:Stop:no_admitted_start"
 
+// HookLearningEvent is native launch.rs SessionLearningEvent::from_hook_name
+// with its decoder: the event part of a refused or stopped detail, by name
+// only ("activity_session:PostToolUse", "unknown").
+func HookLearningEvent(name string) string {
+	switch name {
+	case "SessionStart", "SessionEnd":
+		return "lifecycle:" + name
+	case "UserPromptSubmit":
+		return "prompt:" + name
+	case "Stop", "Interrupt":
+		return "turn:" + name
+	case "Notification", "PostToolUse", "PostToolUseFailure":
+		return "activity_session:" + name
+	}
+	return "unknown"
+}
+
 // ResolveHookLearningUpdate mirrors session_learning.rs::apply_queued. Unknown
 // queue tokens do not reach SQLite, and an invalid detail may fall back to a
 // valid failure, as native does.
@@ -121,6 +138,9 @@ func validHookLearningFailure(value string) bool {
 }
 
 // Closed SessionLearningDetail::parse tokens in native launch.rs and schema 099.
+
+// ValidHookLearningDetail reports whether native can store detail.
+func ValidHookLearningDetail(value string) bool { return validHookLearningDetail(value) }
 
 func validHookLearningDetail(value string) bool {
 	switch value {

@@ -99,6 +99,18 @@ func (s *Storage) RecordAgyToolNotWaiting(ctx context.Context, launch core.HookC
 	}, session)
 }
 
+// RecordHookNote applies one native Run::stopped or Refused note (a
+// non-deferred learning.note) to the exact launch row. Only a detail native
+// can store is written.
+func (s *Storage) RecordHookNote(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName, detail string) (bool, error) {
+	if !core.ValidHookLearningDetail(detail) {
+		return false, nil
+	}
+	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
+		Provider: string(driver), Launch: launch, Detail: &detail,
+	}, "")
+}
+
 func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.HookCaptureLearning, workingSession string) (bool, error) {
 	launch := learning.Launch
 	if learning.Provider == "" || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||

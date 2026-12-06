@@ -57,6 +57,13 @@ func TestManagedAgyPostToolUseNotWaitingMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"tool not waiting"})
 }
 
+// Native provider_hook_command.rs observe (CLI-29e): an activity event with
+// no decodable activity notes activity_missing; a payload no decoder accepts
+// notes refused:<event> and fails with worker_error.
+func TestManagedAgyUndecodedEventsMatchNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"undecoded events"})
+}
+
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
 }
@@ -3407,6 +3414,34 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				got, want, state, after, snapshot())
 		}
 		evidence += "\n" + want
+	}
+	if scenario == "undecoded events" {
+		diagnostic := func() string {
+			t.Helper()
+			var row string
+			err := db.QueryRowContext(ctx, `SELECT json_array(l.status,l.step,l.reason,l.detail)
+				FROM launch_observations l JOIN bindings b ON b.id=l.binding_id WHERE b.identity_id=?`, member).Scan(&row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		if got := diagnostic(); got != `["admitted",null,null,null]` {
+			t.Fatalf("undecoded events fixture starts with diagnostic=%s", got)
+		}
+		for _, step := range []struct{ stage, want string }{
+			{"tool-invalid", `["admitted","input","not_admitted","stopped:unknown:activity_missing"]`},
+			{"tool-post-no-call", `["admitted","input","not_admitted","stopped:activity_session:PostToolUse:activity_missing"]`},
+			{"undecoded-event", `["admitted","input","worker_error","refused:unknown"]`},
+		} {
+			if got := callback(step.stage); got != "{}" {
+				t.Fatalf("%s returned %q", step.stage, got)
+			}
+			if got := diagnostic(); got != step.want || snapshot() != running {
+				t.Fatalf("%s: diagnostic=%s, want %s; launch=%s", step.stage, got, step.want, snapshot())
+			}
+			evidence += "\n" + step.stage + " " + step.want
+		}
 	}
 	if scenario == "stop" {
 		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)

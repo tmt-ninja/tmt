@@ -45,7 +45,21 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			if !isTool {
 				var ok bool
 				startup, ok = agy.DecodeStartup(body)
-				if !ok || startup.Transition != agy.StartupStarted {
+				if !ok {
+					// Native observe: an activity event without decodable
+					// activity stops quietly; any other payload no decoder
+					// accepts is the hook's Err.
+					name := agy.HookEventName(body)
+					activity := name == "PreToolUse" || name == "PostToolUse"
+					if launch != nil {
+						recordUndecodedAgyEvent(ctx, root, *launch, name, activity)
+					}
+					if !activity {
+						return app.hookFailed("agy", body, false)
+					}
+					return hookReport{}
+				}
+				if startup.Transition != agy.StartupStarted {
 					return hookReport{}
 				}
 			}
@@ -857,6 +871,39 @@ func recordAgyToolNotWaiting(ctx context.Context, root home.Root, launch hookCoo
 	_, _ = writer.RecordAgyToolNotWaiting(ctx, core.HookCaptureLaunch{
 		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
 	}, session)
+}
+
+// recordUndecodedAgyEvent is native provider_hook_command.rs observe for an
+// event no Agy decoder accepted. An activity event (PreToolUse, PostToolUse)
+// without decodable activity stops with activity_missing (Run::stopped).
+// Anything else notes refused:<event>, by name only, and the failed worker
+// records worker_error. Only the live launch owner's existing row changes.
+func recordUndecodedAgyEvent(ctx context.Context, root home.Root, launch hookCoordinates, name string, activity bool) {
+	if !proveHookLearningOwner(ctx, launch.Owner) {
+		return
+	}
+	event := core.HookLearningEvent(name)
+	coordinates := core.HookCaptureLaunch{
+		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+	}
+	writer, err := openExistingHookStore(ctx, root)
+	if err != nil || writer == nil {
+		return
+	}
+	if activity {
+		_, _ = writer.RecordHookNote(ctx, coordinates, core.DriverAgy, "stopped:"+event+":activity_missing")
+		_ = writer.Close()
+		return
+	}
+	_, _ = writer.RecordHookNote(ctx, coordinates, core.DriverAgy, "refused:"+event)
+	_ = writer.Close()
+	// Native Learning::fail tries once within the remaining budget.
+	failure, err := storage.OpenExistingCapture(ctx, root, 0)
+	if err != nil || failure == nil {
+		return
+	}
+	defer failure.Close()
+	_, _ = failure.RecordHookWorkerFailure(ctx, coordinates, core.DriverAgy)
 }
 
 // Native observe_main_event and observe_bound_main_event_with note Unbound or

@@ -272,6 +272,10 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","invocationNum":1}`
 		case "tool-invalid":
 			body = `{"conversationId":"` + session + `","hookEventName":"PreToolUse","toolCall":{"name":"other"}}`
+		case "tool-post-no-call":
+			body = `{"conversationId":"` + session + `","hookEventName":"PostToolUse"}`
+		case "undecoded-event":
+			body = `{"conversationId":"` + session + `","hookEventName":"Mystery"}`
 		case "tool-post", "managed-forged-tool-post", "tool-post-launch-drift", "tool-post-activity-drift":
 			body = `{"conversationId":"` + session + `","hookEventName":"PostToolUse","toolCall":null}`
 		case "tool-idle", "tool-foreign", "tool-pre", "tool-replay", "tool-form-failure", "tool-recover", "managed-forged-tool":
