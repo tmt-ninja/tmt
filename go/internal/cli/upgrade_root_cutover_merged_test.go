@@ -57,6 +57,46 @@ func TestActivatedWorkersRefuseUnmanagedRootCutoverBeforeEffects(t *testing.T) {
 	}
 }
 
+func TestNativeIdentityRedactsBlockedStorageDiscovery(t *testing.T) {
+	world := t.TempDir()
+	t.Chdir(world)
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", world)
+	t.Setenv("TMT_HOME", "")
+	blocked := filepath.Join(world, "tmt")
+	const blocker = "directory blocker"
+	if err := os.WriteFile(blocked, []byte(blocker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := application{}
+	var stdout, stderr bytes.Buffer
+	status := app.run(t.Context(), []string{"identity", "list", "--json"}, &stdout, &stderr)
+	want := map[string]any{"error": map[string]any{
+		"code": "IDENTITY_ERROR", "message": "Could not complete the identity operation.",
+	}}
+	var got map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) ||
+		status != 1 || stderr.Len() != 0 {
+		t.Errorf("identity exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+	}
+
+	for _, args := range [][]string{{"config", "--json"}, {"identity", "rename", "Old", "New", "--json"}} {
+		stdout.Reset()
+		stderr.Reset()
+		if status := app.run(t.Context(), args, &stdout, &stderr); status != 1 ||
+			!strings.Contains(stdout.String(), "INTERNAL_ERROR") || !strings.Contains(stdout.String(), "Cannot inspect") || stderr.Len() != 0 {
+			t.Errorf("%q exit=%d stdout=%q stderr=%q", args, status, &stdout, &stderr)
+		}
+	}
+	if contents, err := os.ReadFile(blocked); err != nil || string(contents) != blocker {
+		t.Fatalf("blocked data root changed: %q (%v)", contents, err)
+	}
+	entries, err := os.ReadDir(world)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "tmt" {
+		t.Fatalf("refusal changed private namespace: %v (%v)", entries, err)
+	}
+}
+
 func TestNativeRootCutoverHooksFailOpen(t *testing.T) {
 	world := t.TempDir()
 	env := installProviderFixture(t, world)

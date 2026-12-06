@@ -230,6 +230,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		var failure *output.Failure
 		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 		if failure != nil {
+			// Native identity_command.rs:153 wraps discovery failures in the
+			// same bounded error as storage. Rename is a binding command.
+			if invocation.path[0] == "identity" && invocation.path[1] != "mv" {
+				failure = identityOperationFailure()
+			}
 			return publish(stdout, stderr, failure, invocation.json)
 		}
 	} else {
