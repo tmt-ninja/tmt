@@ -20,6 +20,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -34,7 +35,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-func TestIndependentClaudeStartupAdmitsInitialKeyAndPreferredDriver(t *testing.T) {
+func TestIndependentStartupAdmitsInitialKeyAndPreferredDriver(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		t.Run(string(driver), func(t *testing.T) { testIndependentStartup(t, driver) })
+	}
+}
+
+func testIndependentStartup(t *testing.T, driver core.DriverName) {
+	t.Helper()
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "data"))
 	ctx := t.Context()
 	store, err := storage.Open(ctx, root)
@@ -81,27 +89,37 @@ func TestIndependentClaudeStartupAdmitsInitialKeyAndPreferredDriver(t *testing.T
 		before.PriorBinding.Session.RuntimeState != "unknown" || before.Selected != nil {
 		t.Fatalf("invalid startup fixture: %+v (%v)", before, err)
 	}
-	incarnation := core.ProcessIncarnation{PID: 30, StartIdentity: "claude-start"}
+	incarnation := core.ProcessIncarnation{PID: 30, StartIdentity: "provider-start"}
 	body := []byte(`{"hook_event_name":"SessionStart","session_id":"fixture-session","source":"startup"}`)
-	lifecycle, ok := claude.DecodeLifecycle(body)
-	if !ok {
-		t.Fatal("startup fixture did not decode")
-	}
+	const session = "fixture-session"
 	marker := before.PriorBinding.Marker(*identity)
 	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server, Panes: []core.PaneObservation{{
 		ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker,
 	}}}
 
 	app := application{}
-	app.independentClaudeLifecycle(ctx, root, body, lifecycle, nil)(store, before, probe, incarnation, read)
+	switch driver {
+	case core.DriverClaude:
+		event, ok := claude.DecodeLifecycle(body)
+		if !ok {
+			t.Fatal("Claude startup fixture did not decode")
+		}
+		app.independentClaudeLifecycle(ctx, root, body, event, nil)(store, before, probe, incarnation, read)
+	case core.DriverCodex:
+		event, ok := codex.DecodeLifecycleHook(body)
+		if !ok {
+			t.Fatal("Codex startup fixture did not decode")
+		}
+		app.independentCodexLifecycle(ctx, root, event)(store, before, probe, incarnation, read)
+	}
 	after, err := read()
 	if err != nil || after == nil || after.PriorBinding == nil || after.Selected == nil ||
-		after.Selected.ProviderSession != lifecycle.Session || after.PreferredDriver == nil || *after.PreferredDriver != core.DriverClaude {
-		t.Fatalf("startup did not learn Claude's first session and preference: %+v (%v)", after, err)
+		after.Selected.Driver != driver || after.Selected.ProviderSession != session || after.PreferredDriver == nil || *after.PreferredDriver != driver {
+		t.Fatalf("%s startup did not learn its first session and preference: %+v (%v)", driver, after, err)
 	}
 	state := after.PriorBinding.Session
 	if state.RuntimeState != "running" || state.Runtime == nil || *state.Runtime != incarnation ||
-		state.ProviderSessionID == nil || *state.ProviderSessionID != lifecycle.Session || state.LaunchOwner != nil {
+		state.ProviderSessionID == nil || *state.ProviderSessionID != session || state.LaunchOwner != nil {
 		t.Fatalf("startup stored the wrong runtime key: %+v", state)
 	}
 }

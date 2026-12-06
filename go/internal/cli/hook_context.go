@@ -365,11 +365,15 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	return hookReport{context: text}
 }
 
+func canAdmitInitialHookKey(snapshot *core.ResumeSnapshot) bool {
+	return snapshot.PriorBinding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && snapshot.Selected == nil
+}
+
 func admitIndependentHookKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
 	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
 ) *core.ResumeSnapshot {
 	initial := *current.PriorBinding
-	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
+	if canAdmitInitialHookKey(current) {
 		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
 			Driver: driver, ProviderSession: session, ObservedAtMs: hookNowMs()}
 		var adopted bool
@@ -414,8 +418,7 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 	) output.Report {
 		// Native provider_hook_command.rs:299–334 admits the first proved
 		// key before running the normal independent startup observation.
-		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted &&
-			current.PriorBinding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && canAdmitInitialHookKey(current) {
 			current = admitIndependentHookKey(ctx, store, current, runtime, core.DriverClaude, lifecycle.Session, read)
 			if current == nil {
 				return hookReport{}

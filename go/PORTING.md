@@ -5367,11 +5367,14 @@ both runtimes after receiving sync was added.
       runtime, and the quiet post-commit badge refresh. Other hosts, providers,
       direct/passthrough talk and ended-without-replacement settlement remain
       outside the Go talk recovery slice.
-    - Other allowlist candidates that need a check first (15): run-harness:144,
+    - Hand-resume selects the 32 unchanged tmux and external rows parked in
+      `6e4f159701`. The ownerless tmux Claude and Codex fresh starts share
+      initial-key admission before their existing startup observations.
+      The hosted matrix also checks the distinct resumed and external paths.
+    - Other allowlist candidates that need a check first: run-harness:144,
       :300, :416, :620, :658, :841, :1201 (job control, wrapper resume and
       preset; :658's collision message is paired by
-      `TestRunCommandSelectionMatchesNative`, not its launch), hand-resume
-      (5 describe.each blocks over tmux and pty hosts and Claude and Codex),
+      `TestRunCommandSelectionMatchesNative`, not its launch),
       runtime-caller:41, :122 and driver-switch:16.
     Trial (go-2/ts-allow-binding, typescript-parity run 47424134459): 37 of
     the 53 passed on Go, native clean. Of the 16 Go failures:
