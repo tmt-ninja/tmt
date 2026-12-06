@@ -1090,10 +1090,6 @@ fn hook_storage_packet_keeps_operation_and_sqlite_result_without_error_text() {
         worker_storage_failure(format!("unrelated stderr\n{line}\n").as_bytes()),
         Some("tmt: hook storage failure deferred-start-transaction begin busy 5 unspent")
     );
-    assert_eq!(
-        worker_storage_failure(b"tmt: hook storage failure /arbitrary/path - busy 5 unspent\n"),
-        None
-    );
     let io = StorageError::new(
         tmt_adapters::storage::StorageErrorCode::Unknown,
         "private path",
@@ -1126,10 +1122,30 @@ fn deferred_ancestry_packet_distinguishes_probe_deadline_and_refusal_classes() {
         let line = format!("tmt: hook storage failure deferred-start-ancestry - {class} - -");
         assert_eq!(worker_storage_failure(line.as_bytes()), Some(line.as_str()));
     }
-    assert!(
-        worker_storage_failure(
-            b"tmt: hook storage failure deferred-start-ancestry - order - /tmp/name"
-        )
-        .is_none()
+}
+
+#[test]
+fn hook_storage_forwarding_accepts_first_bounded_ascii_record_after_stderr_noise() {
+    let line = "tmt: hook storage failure future-operation - future-class 123 unspent";
+    let mut mixed = vec![b'x'; 2047];
+    mixed.extend_from_slice("é".as_bytes());
+    mixed.extend_from_slice(b"\xff\n");
+    mixed.extend_from_slice(line.as_bytes());
+    mixed.extend_from_slice(b"\ntmt: hook storage failure later-record\n");
+    assert_eq!(worker_storage_failure(&mixed), Some(line));
+
+    let max_length = format!(
+        "{HOOK_STORAGE_PREFIX}{}",
+        "x".repeat(256 - HOOK_STORAGE_PREFIX.len())
     );
+    assert_eq!(
+        worker_storage_failure(max_length.as_bytes()),
+        Some(max_length.as_str())
+    );
+    let too_long = format!("{max_length}x\n{line}\n");
+    assert_eq!(worker_storage_failure(too_long.as_bytes()), None);
+    let non_ascii = format!("{HOOK_STORAGE_PREFIX}é\n{line}\n");
+    assert_eq!(worker_storage_failure(non_ascii.as_bytes()), None);
+    let control = format!("{HOOK_STORAGE_PREFIX}\t\n{line}\n");
+    assert_eq!(worker_storage_failure(control.as_bytes()), None);
 }

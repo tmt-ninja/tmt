@@ -55,67 +55,15 @@ pub(super) fn hook_debug_enabled() -> bool {
     std::env::var_os("TMT_HOOK_DEBUG").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
 
-/// The worker owns the error and the parent exposes only this bounded record.
+/// The worker owns the vocabulary. The parent forwards at most one printable record.
 pub(super) fn worker_storage_failure(stderr: &[u8]) -> Option<&str> {
-    std::str::from_utf8(stderr.get(..stderr.len().min(2048))?)
-        .ok()?
-        .lines()
-        .find(|line| {
-            let Some(fields) = line.strip_prefix(HOOK_STORAGE_PREFIX) else {
-                return false;
-            };
-            let parts: Vec<_> = fields.split(' ').take(6).collect();
-            let [operation, phase, class, code, allowance] = parts.as_slice() else {
-                return false;
-            };
-            matches!(
-                *operation,
-                PANE_CONTEXT
-                    | DEFER_OPEN
-                    | DEFER_WRITE
-                    | DEFER_CLOSE
-                    | DEFER_BINDING
-                    | DEFER_OWNER
-                    | DEFER_ANCESTRY
-                    | DEFER_MODE
-                    | DEFER_TRANSITION
-                    | SESSION_OPEN
-                    | SESSION_WRITE
-                    | SESSION_CLOSE
-                    | SESSION_PREFERENCES
-                    | SESSION_PRESET
-                    | SESSION_REFRESH
-            ) && matches!(*phase, "begin" | "commit" | "-")
-                && (if *operation == DEFER_ANCESTRY {
-                    matches!(
-                        *class,
-                        "probe-unavailable"
-                            | "probe-deadline"
-                            | "probe-error"
-                            | "missing-membership"
-                            | "order"
-                            | "incarnation-mismatch"
-                    )
-                } else {
-                    matches!(
-                        *class,
-                        "busy"
-                            | "locked"
-                            | "deadline"
-                            | "refused"
-                            | "io"
-                            | "corrupt"
-                            | "permission"
-                            | "not-writable"
-                            | "incompatible-schema"
-                            | "migration"
-                            | "unknown"
-                            | "closed"
-                    )
-                })
-                && (*code == "-" || code.parse::<u16>().is_ok())
-                && matches!(*allowance, "spent" | "unspent" | "-")
-        })
+    let line = stderr
+        .split(|byte| *byte == b'\n')
+        .find(|line| line.starts_with(HOOK_STORAGE_PREFIX.as_bytes()))?;
+    if line.len() > 256 || !line.iter().all(|byte| (b' '..=b'~').contains(byte)) {
+        return None;
+    }
+    std::str::from_utf8(line).ok()
 }
 
 fn hook_storage_error_line(operation: &str, error: &StorageError) -> String {
