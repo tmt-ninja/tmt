@@ -110,7 +110,7 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			if err != nil {
 				return err
 			}
-			_, err = delivery.CheckPasteTarget(ctx, client, client.Process, root, target)
+			_, err = delivery.CheckPasteTarget(ctx, snapshotPasteHost{client}, client.Process, root, target)
 			return err
 		},
 		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
@@ -118,10 +118,19 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			if err != nil {
 				return ports.DeliveryNotStarted, err
 			}
-			outcome, _, err := delivery.GuardedPaste(ctx, client, client.Process, root, target, input)
+			outcome, _, err := delivery.GuardedPaste(ctx, snapshotPasteHost{client}, client.Process, root, target, input)
 			return outcome, err
 		},
 	}
+}
+
+// snapshotPasteHost is talk's paste boundary: native host::driver::send
+// observes the recipient's pane through the endpoint snapshot (server
+// identity, one scoped list-panes) right before input.
+type snapshotPasteHost struct{ tmux.Client }
+
+func (h snapshotPasteHost) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+	return h.SnapshotPane(ctx, pane)
 }
 
 // tryCodexChannel uses only fresh endpoint and enrollment evidence for a
