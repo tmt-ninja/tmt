@@ -647,7 +647,17 @@ func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
 			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
 		}
 		run := `{"identityId":"` + w.memberID + `","terminalId":"` + terminal + `","command":"printf 'tmt-read-%s\\n' marker"}`
+		read := `{"terminalId":"` + terminal + `"}`
 		deadline := time.Now().Add(10 * time.Second)
+		// The shell's first prompt is drawn before the line is typed, so
+		// the typed command follows it on both runtimes (an early line
+		// echoes before the prompt).
+		for {
+			if _, answer := w.api("terminal.read", read); strings.Contains(answer, `"text":"$ `) || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		for {
 			status, answer := w.api("terminal.run", run)
 			if !strings.Contains(answer, `"TERMINAL_BUSY"`) || time.Now().After(deadline) {
@@ -656,11 +666,11 @@ func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		read := `{"terminalId":"` + terminal + `"}`
 		for {
 			status, answer := w.api("terminal.read", read)
-			// The marker's output line, not the typed command, settles the screen.
-			if strings.Contains(answer, `tmt-read-marker\n`) || time.Now().After(deadline) {
+			// The marker's output line and the next prompt, not the typed
+			// command, settle the screen.
+			if strings.Contains(answer, `tmt-read-marker\n$`) || time.Now().After(deadline) {
 				record("terminal.read", read, status, answer)
 				break
 			}
