@@ -207,6 +207,17 @@ jobs:
         run: |
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker build --tag "$image" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+      - name: Give the Go arm the native Ops companion
+        working-directory: .
+        run: |
+          # Ops is a Rust extension that calls Core through the CLI and API. The E2E
+          # Ops suites look for tmt-ops beside the selected CLI, so the Go arm gets
+          # the same companion binary the native arm uses.
+          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          container="$(docker create "$image")"
+          docker cp "$container:/workspace/rust/target/debug/tmt-ops" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
+          docker rm "$container" >/dev/null
+          test -x "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
       - name: Verify mixed Go and native SQLite
         working-directory: .
         shell: bash
