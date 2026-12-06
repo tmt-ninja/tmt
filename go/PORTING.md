@@ -5541,6 +5541,11 @@ both runtimes after receiving sync was added.
     maps `capture_records_only_committed_typed_evidence` and pins rollback,
     reentrant reads and suppression for nested opens.
     `TestLifecycleCaptureTrialBackupGatesCommit` pins trial admission order.
+  - `TestExtensionHookDeliveryFollowsFramedRoomResponse` exercises
+    `api --session` with one `rooms.write`. The observer must see the complete
+    response, read the committed room, and receive one typed `room.created`
+    event. Its output must not leak into the API streams. The native-pair
+    check is hosted.
   **Handoff — lifecycle hooks:** `adapters/exthooks/consent.go` reads bounded native consent without creating state and checks owned executable fingerprints. `adapters/exthooks/probe.go` negotiates the bounded native `extension_hooks::probe` protocol and pins observed executable bytes. `TestCapabilitiesAreAVersionedTokenSet` mirrors Rust `capabilities_are_a_versioned_token_set` 1:1. Enable/disable use native `Document::update` directory-identity lock under `document-locks`, reserved staging and 0600 consent. CLI `extension hooks enable/disable/ls` matches main Rust with private fake hooks (`TestExtensionHooksConsentMatchesNativeWithPrivateExecutable` compares replies and consent bytes, excluding the real-time timestamp). Observer transport in `adapters/exthooks/observers.go` re-verifies the executable and skips inherited markers. Native `process::communicate` applies independent 1024-byte probe caps per stream; `deliver_pending` caps each stream by the remaining 4096-byte batch budget, then charges completed bytes from both streams. CLI `main::run` and API `api_command::serve_session` order now deliver committed batches after output. `TestExtensionHookDeliverySeesCommittedWriteAndSuppressesNestedWrite` pairs Go and main Rust on a private hook, verifying committed visibility, nested write suppression, and unchanged stdout, stderr, and status. Bounded context contributions now reach verified `whoami --context` through the same consent and executable owners. Provider startup and prompt context remain tracked under CLI-13.
 - [x] Port `orch talks resume` and the `talks.resume` orchestration write.
   Native `orchestration/write.rs::resume_preview` and `request/service/lifecycle.rs::resume_pair` map to
