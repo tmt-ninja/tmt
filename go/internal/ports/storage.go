@@ -94,6 +94,10 @@ type BindingRepo interface {
 	// CommitIndependentSession is native commit_session for an ownerless
 	// independent start: the proposed state, then launched and remember.
 	CommitIndependentSession(IndependentSessionCommit) (bool, error)
+	// FenceUnconfirmedRuntime is native can_admit's Unknown fence: on the
+	// exact row with the same recorded process and launch owner, a running
+	// state becomes unknown. It returns the current row, or nil if changed.
+	FenceUnconfirmedRuntime(expected core.Binding) (*core.Binding, error)
 	ReadCaptureSelectionFingerprint(core.BindingID) (string, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)

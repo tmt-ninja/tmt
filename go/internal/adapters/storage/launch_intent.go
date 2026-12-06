@@ -89,7 +89,9 @@ func (r bindingRows) CreateLaunchIntent(intent ports.LaunchIntent) (bool, error)
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
-	if err != nil || !matchBinding(binding, &intent.Expected, false) || binding.Session.RuntimeState == "running" ||
+	// Native begin_launch_observation fences only the exact row; liveness
+	// is the CLI's can_admit gate (cli/launch_admission.go).
+	if err != nil || !matchBinding(binding, &intent.Expected, false) ||
 		(intent.Driver == piDriver && !emptyPiLaunchBinding(*binding)) {
 		return false, err
 	}
@@ -133,7 +135,9 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		return nil, nil
 	}
 	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
-	if err != nil || !matchBinding(binding, &intent.Expected, false) || binding.Session.RuntimeState == "running" {
+	// Native admit_foreground fences the exact row; a stale running key is
+	// the CLI's can_admit gate before launch (cli/launch_admission.go).
+	if err != nil || !matchBinding(binding, &intent.Expected, false) {
 		return nil, err
 	}
 	// Replayed process evidence cannot resurrect an already settled runtime.

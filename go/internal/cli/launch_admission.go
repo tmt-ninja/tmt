@@ -2,31 +2,45 @@ package cli
 
 import (
 	"context"
+	"io"
 	"math"
+	"os"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// resumeLaunchAdmission is native run_command/run.rs can_admit (:548-566)
-// for a resume launch: the bound row's recorded process is observed once,
-// within 3 s. A live or stopped recorded agent refuses; for a resume,
-// check_process (run_command/resume.rs:66-89) then refuses anything but a
-// proved-gone process. A gone process proceeds with its row as stored:
-// storage BeginResumeLaunch keeps only the exact-row fence.
-func resumeLaunchAdmission(ctx context.Context, identity core.Identity, binding core.Binding) *output.Failure {
-	return resumeLaunchAdmissionWith(ctx, (runtime.Observer{Process: process.Runner{}}).Observe, identity, binding)
+// foregroundLaunchAdmission is native run_command/run.rs can_admit
+// (:548-605) for every foreground launch, observed once within 3 s on the
+// bound row's recorded process:
+//   - a live or stopped recorded agent refuses (5);
+//   - a resume then refuses anything not proved gone (check_process,
+//     run_command/resume.rs:66-89);
+//   - an unconfirmed process fences the exact row (running becomes unknown),
+//     warns that automatic delivery is off and launches without foreground
+//     admission (canAdmit false);
+//   - a gone process launches with its row as stored.
+//
+// Storage launch writers keep only their exact-row fences.
+func foregroundLaunchAdmission(ctx context.Context, store ports.Store, entry *bindingEntry, resume bool,
+	stderr io.Writer,
+) (canAdmit bool, failure *output.Failure) {
+	return foregroundLaunchAdmissionWith(ctx, (runtime.Observer{Process: process.Runner{}}).Observe, store, entry, resume, stderr)
 }
 
-func resumeLaunchAdmissionWith(ctx context.Context, observe func(context.Context, int) (runtime.Observation, error),
-	identity core.Identity, binding core.Binding,
-) *output.Failure {
+func foregroundLaunchAdmissionWith(ctx context.Context, observe func(context.Context, int) (runtime.Observation, error),
+	store ports.Store, entry *bindingEntry, resume bool, stderr io.Writer,
+) (bool, *output.Failure) {
+	binding := *entry.binding
 	recorded := binding.Session.Runtime
 	if recorded == nil {
-		return nil
+		return true, nil
 	}
 	expected := runtime.Incarnation{PID: int(recorded.PID), Start: recorded.StartIdentity}
 	var observed runtime.Observation
@@ -36,13 +50,31 @@ func resumeLaunchAdmissionWith(ctx context.Context, observe func(context.Context
 		cancel()
 	}
 	if (observed.State == runtime.Alive || observed.State == runtime.Suspended) && observed.Incarnation == expected {
-		return bindingFailure("RUNTIME_CONFLICT",
+		return false, bindingFailure("RUNTIME_CONFLICT",
 			"An agent is still attached to this pane (possibly suspended). Resume it with fg or exit it first.", 5)
 	}
-	if observed.Match(expected) == runtime.Gone {
-		return nil
+	gone := observed.Match(expected) == runtime.Gone
+	if resume && !gone {
+		snapshot := core.ResumeSnapshot{Identity: *entry.identity, PriorBinding: &binding}
+		// preflightResume renders check_process's message for this observation.
+		return false, preflightResume(ctx, func(context.Context, int) (runtime.Observation, error) { return observed, nil }, snapshot)
 	}
-	snapshot := core.ResumeSnapshot{Identity: identity, PriorBinding: &binding}
-	// preflightResume is check_process's message for the unconfirmed case.
-	return preflightResume(ctx, func(context.Context, int) (runtime.Observation, error) { return observed, nil }, snapshot)
+	if gone {
+		return true, nil
+	}
+	var fenced *core.Binding
+	err := store.Write(ctx, func(tx ports.StoreTx) error {
+		var err error
+		fenced, err = tx.Bindings().FenceUnconfirmedRuntime(binding)
+		return err
+	})
+	if err != nil || fenced == nil {
+		return false, bindingFailure("RUNTIME_CONFLICT", "The runtime attachment changed before launch; no command was launched.", 5)
+	}
+	entry.binding = fenced
+	file, _ := stderr.(*os.File)
+	_ = clistyle.WriteWarning(stderr, clistyle.DiagnosticTerminal(file, nil), flavor.Binary+
+		": automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits",
+		flavor.Binary+" run "+core.CommandWord(string(entry.identity.Name)))
+	return false, nil
 }

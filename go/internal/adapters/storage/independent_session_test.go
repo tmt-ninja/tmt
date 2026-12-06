@@ -99,4 +99,34 @@ func TestCommitIndependentSessionFencesStartTurnoverAndRefusal(t *testing.T) {
 		t.Fatalf("turnover = %+v", turned)
 	}
 	commit(turnover, false) // the replaced state no longer matches
+
+	// Native can_admit's Unknown fence: only the exact row with the same
+	// recorded process and launch owner; running becomes unknown.
+	fence := func(expected core.Binding) *core.Binding {
+		t.Helper()
+		var got *core.Binding
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			var err error
+			got, err = tx.Bindings().FenceUnconfirmedRuntime(expected)
+			return err
+		})
+		return got
+	}
+	other := *turned.PriorBinding
+	other.Session.Runtime = &core.ProcessIncarnation{PID: 9, StartIdentity: "other"}
+	if got := fence(other); got != nil {
+		t.Fatalf("another recorded process fenced %+v", got)
+	}
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after.PriorBinding, turned.PriorBinding) {
+		t.Fatal("a refused fence wrote")
+	}
+	fenced := fence(*turned.PriorBinding)
+	want := *turned.PriorBinding
+	want.Session.RuntimeState = "unknown"
+	if fenced == nil || !reflect.DeepEqual(*fenced, want) {
+		t.Fatalf("fenced = %+v", fenced)
+	}
+	if again := fence(*fenced); again == nil || !reflect.DeepEqual(*again, want) {
+		t.Fatalf("an unknown row is kept as it is: %+v", again)
+	}
 }

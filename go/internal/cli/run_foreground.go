@@ -76,13 +76,13 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return refuse(bindingUnverified())
 	}
 
-	// Native can_admit (run_command/run.rs:548-566) is the liveness gate
-	// before the resume intent; storage keeps only the exact-row fence.
-	if plan.resume != nil {
-		if failure := resumeLaunchAdmission(ctx, *entry.identity, *entry.binding); failure != nil {
-			return refuse(failure)
-		}
+	// Native can_admit (run_command/run.rs:548-605) is the liveness gate
+	// before every launch intent; storage keeps only the exact-row fence.
+	canAdmit, failure := foregroundLaunchAdmission(ctx, store, &entry, plan.resume != nil, stderr)
+	if failure != nil {
+		return refuse(failure)
 	}
+	plan.admissionOff = !canAdmit
 	if plan.plain {
 		return app.launchPlainForeground(ctx, root, store, entry, plan, refuse, stdout, stderr)
 	}
@@ -297,6 +297,10 @@ observeLaunch:
 					break
 				}
 			}
+			if plan.admissionOff {
+				// Native admit_foreground with can_admit false admits nothing.
+				break
+			}
 			admitted, err = app.admitHookLaunchWithChannel(admitCtx, root, intent, main, thread, plan.channelChoice)
 			if plan.resume != nil && admitted == nil {
 				admissionFailure = resumeAdmissionFailure(err)
@@ -378,7 +382,9 @@ observeLaunch:
 		}
 	}
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
-	if plainDirect && admitted == nil && verified {
+	// Native admit_foreground returns before any child admission or exit
+	// record when can_admit is false (admission.rs:108-129).
+	if plainDirect && admitted == nil && verified && !plan.admissionOff {
 		if err := settleFreshReapedLaunch(ctx, store, *intent, ownedForeground, child.Process.Pid); err != nil {
 			_ = warn(stderr, "could not record the reaped launch; inspect identity status before retrying")
 		}
@@ -730,7 +736,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	outcome := map[runtime.State]ports.PlainOutcome{runtime.Alive: ports.PlainRunning,
 		runtime.Suspended: ports.PlainStopped, runtime.UnreapedZombie: ports.PlainExited}[owned.State]
 	runtimeChild := core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
-	if outcome != 0 && owned.Incarnation.PID == child.Process.Pid && owned.Incarnation.Valid() {
+	if outcome != 0 && owned.Incarnation.PID == child.Process.Pid && owned.Incarnation.Valid() && !plan.admissionOff {
 		admit, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		err := store.Write(admit, func(tx ports.StoreTx) error {
 			var err error

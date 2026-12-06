@@ -50,30 +50,43 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	}
 	// Native resume answers the recorded process first in preflight_attached
 	// (run_command/resume.rs:26-64, check_process :66-89), then rechecks it
-	// at launch in can_admit (run.rs:548-566): gone resumes, live refuses as
-	// still attached, unknown refuses as unconfirmed.
+	// at launch in can_admit (run.rs:548-566): gone resumes, live and stopped
+	// refuse as still attached, unknown refuses as unconfirmed. A fresh run
+	// has only can_admit (run.rs:548-605): live and stopped refuse, unknown
+	// fences the row, warns that delivery is off and launches, gone launches.
+	const attached = "status=5 argv= stderr=error: An agent is still attached to this pane (possibly suspended). Resume it with fg or exit it first."
 	want := map[string]string{
-		"gone":    "status=0 ",
-		"live":    "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
-		"stopped": "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
-		"unknown": "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
+		"resume gone":    "status=0 ",
+		"resume live":    "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
+		"resume stopped": "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
+		"resume unknown": "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
+		"run gone":       "status=0 ",
+		"run live":       attached,
+		"run stopped":    attached,
+		"run unknown":    "status=0 ",
 	}
-	for _, mode := range []string{"gone", "live", "stopped", "unknown"} {
-		results := map[string]string{}
-		for _, rt := range runtimes {
-			results[rt.name] = independentResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, mode)
-			t.Logf("%s %s: %s", rt.name, mode, results[rt.name])
-		}
-		if got := strings.ReplaceAll(results["go"], "warning: "+flavor.Binary+": no launch preset is associated with this session; using its registered driver command\\n", ""); !strings.HasPrefix(got, want[mode]) {
-			t.Errorf("Go %s = %s, want prefix %s", mode, results["go"], want[mode])
-		}
-		if native, ok := results["native"]; ok && native != results["go"] {
-			t.Errorf("%s\nGo:     %s\nnative: %s", mode, results["go"], native)
+	for _, command := range []string{"resume", "run"} {
+		for _, mode := range []string{"gone", "live", "stopped", "unknown"} {
+			row := command + " " + mode
+			results := map[string]string{}
+			for _, rt := range runtimes {
+				results[rt.name] = independentResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, command, mode)
+				t.Logf("%s %s: %s", rt.name, row, results[rt.name])
+			}
+			got := strings.ReplaceAll(results["go"], "warning: "+flavor.Binary+": no launch preset is associated with this session; using its registered driver command\\n", "")
+			if !strings.HasPrefix(got, want[row]) || row == "run unknown" &&
+				(!strings.Contains(got, "automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits") ||
+					!strings.HasSuffix(got, " runtime=unknown,"+strconv.FormatUint(1<<31, 10))) {
+				t.Errorf("Go %s = %s, want prefix %s", row, results["go"], want[row])
+			}
+			if native, ok := results["native"]; ok && native != results["go"] {
+				t.Errorf("%s\nGo:     %s\nnative: %s", row, results["go"], native)
+			}
 		}
 	}
 }
 
-func independentResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, mode string) string {
+func independentResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, command, mode string) string {
 	t.Helper()
 	const session = "01234567-89ab-7cde-8fab-0123456789ab"
 	server := tmuxtest.Start(t)
@@ -105,9 +118,9 @@ func independentResumeOutcome(t *testing.T, ctx context.Context, executable, roo
 PATH="$3"; export PATH
 "$1" add "$TMUX_PANE" Direct -s --json > "$2.add" 2>&1; printf '%s\n' "$?" > "$2.added.tmp" && /bin/mv "$2.added.tmp" "$2.added"
 until [ -e "$2.go" ]; do /bin/sleep 0.02; done
-"$1" resume Direct > "$2.out" 2> "$2.err"; printf '%s\n' "$?" > "$2.final.tmp" && /bin/mv "$2.final.tmp" "$2.final"
+"$1" "$4" Direct > "$2.out" 2> "$2.err"; printf '%s\n' "$?" > "$2.final.tmp" && /bin/mv "$2.final.tmp" "$2.final"
 IFS= read -r keep
-`, "fixture", executable, steps, panePath},
+`, "fixture", executable, steps, panePath, command},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +165,14 @@ IFS= read -r keep
 	status, _ := os.ReadFile(steps + ".final")
 	stderr, _ := os.ReadFile(steps + ".err")
 	argv, _ := os.ReadFile(args)
-	return "status=" + strings.TrimSpace(string(status)) + " argv=" + strings.TrimSpace(string(argv)) +
+	outcome := "status=" + strings.TrimSpace(string(status)) + " argv=" + strings.TrimSpace(string(argv)) +
 		" stderr=" + strings.ReplaceAll(strings.TrimSpace(string(stderr)), "\n", "\\n")
+	if command == "run" && mode == "unknown" {
+		// Native admit_foreground records nothing for the launched child when
+		// can_admit is false (admission.rs:108-129): the old key stays.
+		outcome += " runtime=" + recordedRuntime(t, ctx, root)
+	}
+	return outcome
 }
 
 // recordIndependentSession commits what an independently started Claude
@@ -234,4 +253,33 @@ func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root,
 		t.Fatal(err)
 	}
 	return pid
+}
+
+// recordedRuntime reads the Direct binding's recorded process and state.
+func recordedRuntime(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var recorded string
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName("direct")
+		if err != nil || identity == nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		if err != nil || binding == nil {
+			return err
+		}
+		recorded = binding.Session.RuntimeState
+		if runtime := binding.Session.Runtime; runtime != nil {
+			recorded += "," + strconv.FormatUint(runtime.PID, 10)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return recorded
 }

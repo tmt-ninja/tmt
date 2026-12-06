@@ -65,3 +65,25 @@ func independentSessionMode(driver core.DriverName, mode core.ResumeRuntimeMode)
 	}
 	return mode == core.ResumeRuntimeDefault
 }
+
+// FenceUnconfirmedRuntime is native run_command/run.rs can_admit's Unknown
+// branch (:567-590): the exact binding row with the same recorded process
+// and launch owner; a running state becomes unknown, any other state is kept.
+func (r bindingRows) FenceUnconfirmedRuntime(expected core.Binding) (*core.Binding, error) {
+	current, err := r.FindByIdentity(expected.IdentityID)
+	if err != nil || current == nil || current.ID != expected.ID || expected.Session.Runtime == nil ||
+		current.Session.Runtime == nil || *current.Session.Runtime != *expected.Session.Runtime ||
+		!sameOptionalIncarnation(current.Session.LaunchOwner, expected.Session.LaunchOwner) {
+		return nil, err
+	}
+	if current.Session.RuntimeState != "running" {
+		return current, nil
+	}
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='unknown'
+		WHERE id=? AND runtime_state='running' AND runtime_pid=? AND runtime_start_identity=?`,
+		current.ID, current.Session.Runtime.PID, current.Session.Runtime.StartIdentity))
+	if err != nil || !changed {
+		return nil, err
+	}
+	return r.FindByIdentity(expected.IdentityID)
+}
