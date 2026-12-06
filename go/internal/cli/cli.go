@@ -34,7 +34,8 @@ var Version = "0.0.0-go-dev"
 
 // ProcessMain is the executable's one invocation: it also registers the
 // approved host grammars for the process (core.RegisterExternalHosts, written
-// once per process). Only cmd/tmt-go calls it.
+// once per process) and may start this executable as the built-in host.
+// Only cmd/tmt-go calls it.
 func ProcessMain(args []string, stdout, stderr io.Writer) int {
 	return runMain(args, stdout, stderr, true)
 }
@@ -45,9 +46,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	return runMain(args, stdout, stderr, false)
 }
 
-func runMain(args []string, stdout, stderr io.Writer, registerHosts bool) int {
+func runMain(args []string, stdout, stderr io.Writer, processEntry bool) int {
 	app := systemApplication()
-	app.registerHosts = registerHosts
+	app.processEntry = processEntry
 	if executable, err := os.Executable(); err == nil {
 		app.hookFlusherExecutable = executable
 		app.launch = app.launchForeground
@@ -90,9 +91,11 @@ type application struct {
 	upgradeSource         coreUpgradeSource
 	upgradeRunner         ports.Process
 	upgradeTerminal       *upgradeTerminal
-	// registerHosts is set only by ProcessMain, the one invocation of a process:
-	// core's host registry is written once per process.
-	registerHosts bool
+	// processEntry is set only by ProcessMain, the executable's one
+	// invocation: core's host registry is written once per process, and only
+	// this executable may start itself as the built-in host for a run outside
+	// any host (an in-process caller's os.Executable is not tmt).
+	processEntry bool
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -256,7 +259,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
 	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
-	if app.registerHosts && registersExternalHosts(invocation) {
+	if app.processEntry && registersExternalHosts(invocation) {
 		// Native main.rs:173 register_approved: approved hosts' pane IDs and
 		// targets are known to every name check and identity lookup.
 		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())

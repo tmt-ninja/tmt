@@ -35,6 +35,8 @@ import (
 type foregroundLaunch func(context.Context, home.Root, ports.Store, bindingEntry, runPlan, io.Writer, io.Writer) int
 
 type runPlan struct {
+	// builtin: the caller is in no host, so the built-in host runs it.
+	builtin       bool
 	binding       bindingSelection
 	provider      string
 	command       ports.ProcessSpec
@@ -66,10 +68,18 @@ type runPlan struct {
 	fileSettings bool
 }
 
-func prepareRun(ctx context.Context, root home.Root, inv invocation, herdrCaller func() bool,
+// runCallerHosts are run's lazy caller-host checks: herdr reports a
+// verified herdr caller pane, outside a caller in no host at all. Either may
+// be nil (no such caller).
+type runCallerHosts struct {
+	herdr   func() bool
+	outside func() bool
+}
+
+func prepareRun(ctx context.Context, root home.Root, inv invocation, hosts runCallerHosts,
 	providers providerconfig.Config) (runPlan, *output.Failure) {
-	plan, failure := prepareAgentRun(ctx, root, inv, herdrCaller, providers)
-	if failure == nil {
+	plan, failure := prepareAgentRun(ctx, root, inv, hosts, providers)
+	if failure == nil && !plan.builtin {
 		plan.launcher = inv.operands[1]
 	}
 	return plan, failure
@@ -184,6 +194,25 @@ func (app application) herdrCaller(ctx context.Context, root home.Root) *host.Ex
 	return selection.Caller
 }
 
+// callerOutsideAnyHost is native run_observed's built-in fallback test:
+// no TMUX, no TMUX_PANE, and no non-empty caller variable of an approved
+// external driver or the built-in host (host.rs CallerEnvironment
+// declared).
+func (app application) callerOutsideAnyHost(root home.Root) bool {
+	if _, set := app.caller.lookup("TMUX"); set {
+		return false
+	}
+	if _, set := app.caller.lookup("TMUX_PANE"); set {
+		return false
+	}
+	for _, name := range append(host.ExternalCallerVariables(root), "TMT_PTY_PANE", "TMT_PTY_SOCKET") {
+		if value, _ := app.caller.lookup(name); value != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // launchCallerUnverified is native run_command.rs execute when a run or
 // resume names no built-in member and the caller pane cannot be resolved.
 func launchCallerUnverified() *output.Failure {
@@ -243,7 +272,7 @@ func preparePlainRun(root home.Root, name core.ValidatedName, executable string,
 
 // prepareAgentRun prepares a run. herdrCaller reports whether the caller is in
 // a herdr pane (native Host::for_caller); nil means it is not.
-func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrCaller func() bool,
+func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts runCallerHosts,
 	providers providerconfig.Config) (prepared runPlan, refused *output.Failure) {
 	if inv.has("channel") {
 		settings, err := loadSettings(root)
@@ -271,6 +300,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	}
 	// Native run_observed: with no --host, Host::for_caller may elect the
 	// caller's herdr pane, which then launches as an explicit herdr run.
+	herdrCaller := hosts.herdr
 	if inv.options["host"] == "" && herdrCaller != nil && herdrCaller() {
 		inv.options["host"] = "herdr"
 	}
@@ -281,6 +311,12 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	// elects the caller's herdr pane is not the caller's host either.
 	if inv.options["host"] == "tmux" && herdrCaller != nil && herdrCaller() {
 		return runPlan{}, externalHostRefused("tmux")
+	}
+	// Native run_observed (run_command.rs:270-279): a caller in no host at
+	// all, with no --host, starts the built-in host before the command is
+	// resolved.
+	if inv.options["host"] == "" && hosts.outside != nil && hosts.outside() {
+		return runPlan{builtin: true}, nil
 	}
 	// Native run.rs: a new launch of a known provider takes its command and
 	// child environment from providers.toml; the driver stays the one the
@@ -417,9 +453,16 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		herdr = app.herdrCaller(ctx, root)
 		return herdr != nil
 	}
-	plan, failure := prepareRun(ctx, root, inv, herdrCaller, app.providers)
+	hosts := runCallerHosts{herdr: herdrCaller}
+	if app.processEntry {
+		hosts.outside = func() bool { return app.callerOutsideAnyHost(root) }
+	}
+	plan, failure := prepareRun(ctx, root, inv, hosts, app.providers)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
+	}
+	if plan.builtin {
+		return app.startPTYLaunch(ctx, root, inv, false, inv.operands[0], stdout, stderr)
 	}
 	plan.binding.autoNamed = autoNamed
 	if plan.channelNote != "" {

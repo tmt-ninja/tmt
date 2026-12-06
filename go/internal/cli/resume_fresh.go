@@ -147,7 +147,7 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 	if value, ok := inv.options["channel"]; ok {
 		fresh.options["channel"] = value
 	}
-	plan, failure := prepareAgentRun(ctx, root, fresh, nil, app.providers)
+	plan, failure := prepareAgentRun(ctx, root, fresh, runCallerHosts{}, app.providers)
 	if failure != nil {
 		return runPlan{}, "", failure
 	}

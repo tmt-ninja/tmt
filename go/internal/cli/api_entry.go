@@ -47,7 +47,7 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 	if failure != nil {
 		return publish(stdout, stderr, failure, true)
 	}
-	if app.registerHosts {
+	if app.processEntry {
 		// Native Invocation::Api reaches main.rs:173 register_approved too:
 		// a session registers once, before it serves any request.
 		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())
