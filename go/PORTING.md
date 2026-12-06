@@ -3852,20 +3852,21 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Colab tracker): delegate as native in every build, including isolated and
   trial; the Go dispatcher does not refuse these subcommands. No companion
   behavior changes here.
-- [ ] `CLI-43 interactive install offer`. Native
+- [x] `CLI-43 interactive install offer`. Native
   `extension_command/missing.rs::execute` offers an official PATH miss only
-  to a verified human terminal caller. Only merged Go offers it; isolated
-  and trial refuse before preview or prefix resolution. The merged path
-  uses a bounded Alpha pointer/record preview, default-yes consent and
-  ordinary unpinned install with active-receipt skill settlement. Decline exits before effects; the
-  original command is quoted for display after installation and never replayed.
-  `TestAdapterCommandEntry` pairs the piped, help and JSON refusals with the
-  native binary when configured. `TestMissingExtensionOffer*` and
-  `TestPreviewExtensionReadsOnlyAlphaMetadata` use Go fakes and native source
-  mapping for admission, preview, consent, publication and final rendering.
-  The accepted native offer requires live release metadata and is not paired.
-  Handoff: go-1/cli41b-wip, guarded refusal pairs and fake publication
-  fixture await hosted verification.
+  to a verified human terminal caller. Only merged Go offers it. Isolated and
+  trial refuse before preview or prefix resolution.
+  [Run 47668288026](https://github.com/tmt-ninja/tmt/actions/runs/47668288026)
+  passed the unchanged `extension-install.test.ts` no, interrupt, Enter and
+  agent rows on both arms. No and interrupt stop before acquisition, the agent
+  receives no offer or release request, and Enter reaches acquisition against
+  the non-forwarding fixture proxy.
+  Native `consent.rs:238` covers EOF declining the default-yes prompt.
+  `TestMissingExtensionOfferPrivateRoute` covers EOF and decline with no
+  acquisition or writes, accepted synthetic installation with an active
+  unpinned receipt and owned skills, and the quoted rerun hint without replay.
+  `TestAdapterCommandEntry` pairs piped, help and JSON refusals.
+  A successful end-to-end accepted offer needs live release metadata.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires
@@ -5573,7 +5574,16 @@ both runtimes after receiving sync was added.
   Core applies the ordered grant candidate, and the adapter recomputes the native
   preview digest and expiry under that writer. `TestRouteAllowPreviewApplyMatchesNative`
   covers the hidden base-setting fence, changed and no-op publication, and native rows.
-- [ ] Qualify scheduled execution through the tick with the unchanged Ops companion scenarios.
+- [x] Qualify scheduled execution through the tick with the unchanged Ops companion scenarios.
+  [Run 47695338445](https://github.com/tmt-ninja/tmt/actions/runs/47695338445)
+  passed the scheduled-slot replay and cron ownership/retirement cases on both
+  arms. The Ops slot case submits `orchestration.job.run` directly and checks one
+  durable request and one peer wake across replays.
+  `TestPrivateTickForegroundReceiptAndCancellationMatchNative` covers the real
+  clock in the nativecompat suite with the Rust oracle enabled
+  ([run 47700204309](https://github.com/tmt-ninja/tmt/actions/runs/47700204309)).
+  It checks the non-manual slot and canonical receipt, competing-clock refusal,
+  and clean cancellation with lease release on both runtimes.
   **Handoff — talk and orchestration:** Reads, talk resume, route grants, and canonical manual job acceptance are wired.
   Apply remaining configuration mutations through the same writer as their CLI and API surfaces are ported.
   The manual CLI and job-run API share canonical admission and an advisory
@@ -5594,7 +5604,7 @@ both runtimes after receiving sync was added.
   `job_help_preview_exact_message_and_cli_api_reads_are_causal` and
   `cli_pause_reassign_resume_remove_preserves_sticky_pause_and_non_reused_ids`
   in `rust/crates/tmt-cli/tests/orchestration/jobs.rs`. The unchanged Ops
-  scenarios that schedule or manually send jobs still need execution.
+  manual-send scenarios still need execution.
   The talks and routes reads share the policy snapshot and sending rules between
   API and CLI. The present-count and timed-rule assertions map to
   `the_limit_holds_both_directions_and_resume_restarts_the_window` and
