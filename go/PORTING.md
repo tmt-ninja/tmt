@@ -2818,15 +2818,25 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   (ephemeralMessage with the incoming count). This is not a read-only mode
   in native. Go returns `{}`. `TestIndependentAgyExternalPromptAndToolsMatchNative`
   (nested tmux, `pane_incarnation` drift) records both outcomes.
-- [ ] `CLI-29g`. Agy plain-exec prompts and unscoped owned activity.
+- [x] `CLI-29g`. Agy plain-exec prompts and unscoped owned activity (go-3, closed 12-07).
   First PreInvocation from the exact running sessionless plain tmux pane
   records `admission_refused` and emits the native lifecycle warning when
   the remembered Agy thread matches. It leaves the runtime, preferences,
   turns and captures unchanged. `TestPrivateAgyInitialPromptAdoptionMatchesNative`
   pairs that refusal with absent, wrong-thread and later-invocation controls
   (native evidence from hosted run 47322860514).
-  Handoff. Later independent callbacks that match a retained owner after
-  SessionStart still need exact binding and runtime proof without inferred scope.
+  Unscoped callbacks on a retained launch owner: native
+  `observe_bound_main_event_with` (`provider_hook_command.rs:2553-2760`)
+  never compares `launch_owner`, so a prompt, tool or Stop from the exact
+  running runtime and session is admitted while the binding retains its
+  owner. Go admits them on tmux and external hosts (`hook_agy.go`, storage
+  `readAgyActivity` and `readCapturePreparation`); the exact row, runtime,
+  session and fingerprint fences are unchanged, an owner-scoped callback
+  still needs its exact owner, and the built-in host keeps its exact-owner
+  scope (unpaired). The retained-owner blocks in
+  `TestIndependentAgyExternalPromptAndToolsMatchNative` (tmux and external
+  routes) and `TestIndependentAgyExternalStopMatchesNative` pass on both
+  arms (run 47673362563 at b06fac1488).
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations (go-3 from 12-03).
   All 60 operations of native `api.rs` are registered in Go. Batch A (12-03):
   the ten `typescript/test/native/api.test.ts` cases that the TS-parity
