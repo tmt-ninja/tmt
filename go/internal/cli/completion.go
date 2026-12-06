@@ -279,7 +279,11 @@ _tmt_go_static() {
     COMPREPLY=()
     while IFS= read -r candidate; do
         COMPREPLY+=("$candidate")
-    done < <(` + flavor.Binary + ` __complete --literal -- "${query_words[@]:1:index}" 2>/dev/null)
+    done < <(
+        if ((index == 0)) || ! _tmt_go_options "${query_words[index]}" "${query_words[@]:1:index-1}"; then
+            ` + flavor.Binary + ` __complete --literal -- "${query_words[@]:1:index}" 2>/dev/null
+        fi
+    )
 }
 `
 
@@ -309,7 +313,10 @@ const zshCompletion = `_tmt_go_complete() {
 
 _tmt_go_static() {
     local -a candidates
-    candidates=("${(@f)$(` + flavor.Binary + ` __complete --literal --zsh-order -- "${(@Q)words[2,CURRENT]}" 2>/dev/null)}")
+    candidates=("${(@f)$(
+        _tmt_go_options "${(Q)words[CURRENT]}" "${(@Q)words[2,CURRENT-1]}" ||
+            ` + flavor.Binary + ` __complete --literal --zsh-order -- "${(@Q)words[2,CURRENT]}" 2>/dev/null
+    )}")
     if (( ${#candidates} )); then
         compadd -a candidates
     else
@@ -353,8 +360,51 @@ complete -c ` + flavor.Binary + ` -f -k -a '(__tmt_go_complete)'
 
 func writeCompletionScript(w io.Writer, shell string) error {
 	scripts := map[string]string{"bash": bashCompletion, "zsh": zshCompletion, "fish": fishCompletion}
-	_, err := io.WriteString(w, scripts[shell])
+	script := scripts[shell]
+	if shell == "bash" || shell == "zsh" {
+		var generated strings.Builder
+		writeStaticCompletionOptions(&generated, shell == "zsh")
+		script = generated.String() + script
+		if flavor.NativeCompatible {
+			script = strings.ReplaceAll(script, "_tmt_go_complete", "_tmt")
+		}
+	}
+	_, err := io.WriteString(w, script)
 	return err
+}
+
+// Bake options for bare public command paths into the script. The runtime
+// query still handles words after operands, prior options and delegated input.
+func writeStaticCompletionOptions(w *strings.Builder, zshOrder bool) {
+	w.WriteString(`_tmt_go_options() {
+    local prefix=$1 option
+    shift
+    [[ $prefix == -* ]] || return 1
+    local -a options
+    case "$#:$*" in
+`)
+	var writeCommand func(*commandSpec, string, int)
+	writeCommand = func(command *commandSpec, path string, depth int) {
+		fmt.Fprintf(w, "        '%d:%s') options=(%s) ;;\n", depth, path,
+			strings.Join(staticOptionCandidates(command, zshOrder), " "))
+		for i := range command.children {
+			child := &command.children[i]
+			if !child.hidden {
+				writeCommand(child, strings.TrimSpace(path+" "+child.name), depth+1)
+			}
+		}
+	}
+	writeCommand(&grammar, "", 0)
+	w.WriteString(`        *) return 1 ;;
+    esac
+    for option in "${options[@]}"; do
+        if [[ $option == "$prefix"* ]]; then
+            printf '%s\n' "$option"
+        fi
+    done
+    return 0
+}
+`)
 }
 
 func writeCompletion(ctx context.Context, w io.Writer, inv invocation) error {
