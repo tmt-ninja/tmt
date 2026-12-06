@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -368,6 +369,129 @@ func TestAPIWakeStepLiveMatchesNativeBytes(t *testing.T) {
 	})
 	if native, ok := answers["native"]; ok && !slices.Equal(answers["go"], native) {
 		t.Fatalf("live wake step differs\n    go: %q\nnative: %q", answers["go"], native)
+	}
+}
+
+// The checklist and queued dispatch renderers share a reply frame but place
+// their closing guidance at different boundaries. Compare the actual text.
+func TestDigestClosingAndQueuedWakeBoundaryMatchesNative(t *testing.T) {
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	receipt := regexp.MustCompile(`--receipt (v2_[A-Za-z0-9_-]+)`)
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		invoke := func(operation string, input map[string]any, sender string, out any) {
+			t.Helper()
+			envelope := map[string]any{"version": 1, "operation": operation, "input": input}
+			if sender != "" {
+				envelope["identity"] = sender
+			}
+			body, err := json.Marshal(envelope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := w.run(w.outside, body, "api")
+			if err := json.Unmarshal(res.Stdout, out); res.ExitCode != 0 || err != nil {
+				t.Fatalf("%s: %d %s %s (%v)", operation, res.ExitCode, res.Stdout, res.Stderr, err)
+			}
+		}
+		ids := map[string]string{}
+		for _, name := range []string{"Held", "Sender", "Lead"} {
+			res := w.run(w.outside, nil, "identity", "create", name, "--json")
+			if ids[name] = uuid.FindString(string(res.Stdout)); res.ExitCode != 0 || ids[name] == "" {
+				t.Fatalf("create %s: %d %s %s", name, res.ExitCode, res.Stdout, res.Stderr)
+			}
+		}
+		held, sender, lead := ids["Held"], ids["Sender"], ids["Lead"]
+		var ignored map[string]any
+		invoke("digest.policy.set", map[string]any{"identityId": held, "ownerIdentityId": lead, "setterIdentityId": lead,
+			"expectedRevision": 0, "untilMs": time.Now().UnixMilli() + 3_600_000}, "", &ignored)
+		dispatch := func(number int, recipient, message string) string {
+			t.Helper()
+			var result struct{ Items []struct{ RequestID string } }
+			invoke("dispatch.create", map[string]any{"operationId": fmt.Sprintf("77777777-7777-4777-8777-%012d", number),
+				"recipientIds": []string{recipient}, "message": message}, "Sender", &result)
+			if len(result.Items) != 1 || !strings.HasPrefix(result.Items[0].RequestID, "req_") {
+				t.Fatalf("dispatch %d: %+v", number, result)
+			}
+			return result.Items[0].RequestID
+		}
+		claim := func(recipient string, count int) string {
+			t.Helper()
+			var due struct{ HeldCount int }
+			invoke("digest.checklist.dueNow", map[string]any{"identityId": recipient}, "", &due)
+			if due.HeldCount != count {
+				t.Fatalf("due checklist has %d held items, want %d", due.HeldCount, count)
+			}
+			var result struct {
+				Claimed bool
+				Text    string
+			}
+			invoke("digest.checklist.claim", map[string]any{"identityId": recipient, "opportunity": "turn_boundary"}, "", &result)
+			if !result.Claimed {
+				t.Fatal("expected a turn-boundary checklist")
+			}
+			return result.Text
+		}
+		firstID := dispatch(1, held, "First held item")
+		secondID := dispatch(2, held, "Second held item")
+		multiple := claim(held, 2)
+		if !strings.Contains(multiple, " reply "+firstID+" ") || !strings.Contains(multiple, " reply "+secondID+" ") ||
+			strings.Count(multiple, output.SharedClosingGuidance) != 1 || strings.Contains(multiple, output.ClosingGuidance) ||
+			strings.Count(multiple, "--receipt ") != 2 || !strings.HasSuffix(multiple, "</tmt-reply>\n\n"+output.SharedClosingGuidance) {
+			t.Fatalf("expected one closing line after both reply frames: %q", multiple)
+		}
+
+		delivered := catMemberPane(t, w)
+		readThrough := func(marker string) string {
+			t.Helper()
+			w.server.Run("send-keys", "-t", w.pane, "-l", marker)
+			w.server.Run("send-keys", "-t", w.pane, "Enter")
+			for deadline := time.Now().Add(10 * time.Second); ; {
+				body, err := os.ReadFile(delivered)
+				if err == nil && strings.HasSuffix(string(body), marker+"\n") {
+					return string(body)
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("missing %s in pane input: %q (%v)", marker, body, err)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+		short := strings.Repeat("界", 682) + "ok" // 2048 UTF-8 bytes.
+		shortID := dispatch(3, w.memberID, short)
+		inline := readThrough("inline-fence")
+		match := receipt.FindStringSubmatch(inline)
+		if len(match) != 2 || !strings.Contains(inline, short) || !strings.Contains(inline, " reply "+shortID+" ") ||
+			strings.Count(inline, output.ClosingGuidance) != 1 || strings.Contains(inline, " x show ") {
+			t.Fatalf("2048-byte request did not arrive as one replyable frame: %q", inline)
+		}
+		if res := w.run(w.inPane, nil, "reply", shortID, "--receipt", match[1], "--quiet", "--message", "Quiet result only"); res.ExitCode != 0 {
+			t.Fatalf("quiet reply: %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
+		}
+		resultOnly := claim(sender, 1)
+		if !strings.Contains(resultOnly, "Quiet result only") || strings.Contains(resultOnly, "--receipt ") ||
+			strings.Contains(resultOnly, output.SharedClosingGuidance) || strings.Contains(resultOnly, output.ClosingGuidance) {
+			t.Fatalf("result-only checklist has reply guidance or lost its result: %q", resultOnly)
+		}
+		longID := dispatch(4, w.memberID, short+"x")
+		all := readThrough("pointer-fence")
+		pointer, ok := strings.CutPrefix(all, inline)
+		if !ok || !strings.Contains(pointer, " x show "+longID+" --incoming --identity "+w.memberID+" --json") ||
+			strings.Contains(pointer, "--receipt ") || strings.Contains(pointer, short) {
+			t.Fatalf("2049-byte request did not use an inspection pointer: %q", pointer)
+		}
+		for _, text := range []string{multiple, resultOnly, strings.TrimSuffix(inline, "inline-fence\n"), strings.TrimSuffix(pointer, "pointer-fence\n")} {
+			text = strings.ReplaceAll(text, filepath.Base(w.rt.executable)+" ", "tmt ")
+			text = uuid.ReplaceAllString(text, "<id>")
+			answers[w.rt.name] = append(answers[w.rt.name], receipt.ReplaceAllString(text, "--receipt <receipt>"))
+		}
+	})
+	if got, native := answers["go"], answers["native"]; len(got) == 4 && len(native) == 4 {
+		for i, label := range []string{"multiple replyable items", "result only", "2048-byte wake", "2049-byte pointer"} {
+			if got[i] != native[i] {
+				t.Errorf("%s differs\nGo: %q\nNative: %q", label, got[i], native[i])
+			}
+		}
 	}
 }
 
