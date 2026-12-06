@@ -3,6 +3,24 @@ import { expect, type Locator, type Page } from '@playwright/test';
 /** The home list, once the app has loaded the space. */
 export const homeList = (page: Page) => page.locator('section.home');
 
+/** Home (#7113), which a bare address opens. */
+export const homeOverview = (page: Page) => page.locator('[data-home]');
+
+/** The page list's own address in the preview (#7113): a bare address opens Home. */
+export const listUrl = (base: string) => `${base}#/work/list`;
+/** The list's public address on a mount (#7113), which a mounted owner's address becomes. */
+export const LIST_ADDRESS = /\/colab\/\?work=list$/;
+/**
+ * A mounted owner's bare address opens Home (#7113) and pins its space; the list then opens by its
+ * public address, as a reload of it does.
+ */
+export async function openMountedList(page: Page, mount: string) {
+  await page.goto(mount);
+  await expect(homeOverview(page)).toBeVisible();
+  await page.goto(new URL('/colab/?work=list', page.url()).href);
+  await expect(homeList(page)).toBeVisible();
+}
+
 /**
  * The list opens on All, but a remembered or linked tab may be another, so a spec that looks for a
  * page's row asks for All first.

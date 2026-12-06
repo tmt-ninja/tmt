@@ -160,7 +160,7 @@ function StageEmpty({
   );
 }
 
-export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
+export function Home({ routeId }: { routeId: '/work/list' }) {
   const homeRoute = getRouteApi(routeId);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const phone = useMedia('(max-width: 760px)');

@@ -390,8 +390,13 @@ export async function mountPageList(
      * Sixty pages with real-looking titles of about 45 characters, every other one numbered; one
      * page is in eight projects (#6665).
      */
-    | 'titles' = 'few',
-  hash = '/',
+    | 'titles'
+    /**
+     * Home's longest rows (#7113): two pages that need you, with long Latin and wide titles, long
+     * project names and a long author, and a long title among the recent pages.
+     */
+    | 'home-long' = 'few',
+  hash = '/work/list',
   /**
    * The owner's pinned projects. Left out, the source reports none (every project is in the menu);
    * `'automatic'` is the owner's default until it writes a list; names are a list the owner wrote.
@@ -636,6 +641,24 @@ export async function mountPageList(
                           page(5, 'Archived spec', ['design'], { archived: true }),
                         ],
   };
+  if (size === 'home-long')
+    state.pages = [
+      page(
+        1,
+        'Review the unresolved comments on the pairing plan before the beta release train leaves on Friday',
+        ['W'.repeat(32)],
+        { summary: { comments: 2, waiting: true, needsYou: 1, author: 'W'.repeat(60) } },
+      ),
+      page(2, '漢'.repeat(48), ['漢'.repeat(32), 'design'], {
+        summary: { comments: 1, waiting: false, needsYou: 1, author: 'Ada', status: 'blocked' },
+      }),
+      page(
+        3,
+        'Draft the release notes for every door, extension and provider that changed this week',
+        ['docs'],
+        { summary: { comments: 0, waiting: false, needsYou: 0, author: 'W'.repeat(60) } },
+      ),
+    ];
   window.__reportTasks = () => {
     state.pages = state.pages.map((p, index) =>
       p.summary

@@ -387,7 +387,9 @@ test('New page names the chosen agent as creator and offers it next time (#5076)
   await expect(dialog).toHaveCount(0);
   expect((await page.evaluate(() => window.__newPages))[1]!.creator).toBeUndefined(); // From a view of one project the page starts in it, and Blank page, the first card, makes a page
   // of blocks: no template (#6707).
-  await page.evaluate(() => (location.hash = `/?project=${encodeURIComponent('["blog"]')}`));
+  await page.evaluate(
+    () => (location.hash = `/work/list?project=${encodeURIComponent('["blog"]')}`),
+  );
   await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
   await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   await opener.click();

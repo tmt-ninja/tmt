@@ -105,7 +105,7 @@ for (const width of [1440, 390, 320])
     await page.evaluate(async () => {
       const path = '/test/page-list-browser.tsx';
       // 130 pages that have not reported: the list is long and reads again every 2 s.
-      await (await import(path)).mountPageList('bulk', '/?stage=all');
+      await (await import(path)).mountPageList('bulk', '/work/list?stage=all');
     });
     const list = page.locator('#list-fixture');
     const rows = list.locator('.page-list-table [data-page-id]');

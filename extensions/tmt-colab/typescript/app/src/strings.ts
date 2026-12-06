@@ -1387,6 +1387,23 @@ export const text = {
       open: 'Open',
     },
   },
+  /** Home (n3, #7113): a greeting, what needs the reader and what changed lately. */
+  homeOverview: {
+    title: 'Home',
+    greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
+    summary: (needs: number, waiting: number) =>
+      needs === 0
+        ? 'Nothing needs you right now.'
+        : `${needs} ${needs === 1 ? 'page needs' : 'pages need'} you` +
+          (waiting ? `, ${waiting} waiting on your answer.` : '.'),
+    needsYou: 'Needs you',
+    waiting: 'Waiting',
+    open: 'Open',
+    openPage: (title: string) => `Open ${title}`,
+    nothingNeedsYou: 'Nothing is waiting on you.',
+    recent: 'Recent updates',
+    noRecent: 'No pages yet.',
+  },
   workHome: {
     homeTab: 'Home',
     listTab: 'List',

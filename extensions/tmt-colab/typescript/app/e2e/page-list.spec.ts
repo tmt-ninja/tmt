@@ -14,7 +14,7 @@ async function mount(
     | 'shells'
     | 'owner-activity'
     | 'work-order' = 'few',
-  hash = '/',
+  hash = '/work/list',
   remembered?: string,
 ) {
   await page.goto('/');
@@ -243,7 +243,7 @@ for (const query of [
   test(`a hand-written list link (${query}) drops what it cannot read and shows the list`, async ({
     page,
   }) => {
-    await mount(page, 'few', `/?${query}`);
+    await mount(page, 'few', `/work/list?${query}`);
     await expect(titles(page)).toHaveCount(query.startsWith('project=%5B') ? 2 : 4);
     await expect(app(page).getByText('Something went wrong')).toHaveCount(0);
   });
@@ -589,9 +589,9 @@ test('the Needs you tab keeps the pages waiting on the viewer, combines with a p
 test('a copied needs-you link filters at once, and a value it cannot read shows every page', async ({
   page,
 }) => {
-  await mount(page, 'few', '/?needs=true');
+  await mount(page, 'few', '/work/list?needs=true');
   await expect(titles(page)).toHaveText(['Alpha plan']);
-  await mount(page, 'few', '/?needs=nope');
+  await mount(page, 'few', '/work/list?needs=nope');
   await expect(titles(page)).toHaveCount(4);
   // With nothing waiting there is nothing to filter, so the chip stays out of the way.
   await mount(page, 'none');
@@ -839,7 +839,7 @@ test('a refused statement changes nothing and says why; an unverified one is not
 test('a project with only active pages says its archived view is empty, not that it has no pages', async ({
   page,
 }) => {
-  await mount(page, 'few', '/?scope=ops');
+  await mount(page, 'few', '/work/list?scope=ops');
   await expect(titles(page)).toHaveText(['Delta ops']);
   await app(page)
     .getByRole('tab', { name: /^Archived/ })
@@ -1392,17 +1392,17 @@ test('a picked project is not remembered; an older scope link or preference open
   await expect(scopeTrigger(page)).toBeVisible();
   await expect(titles(page)).toHaveCount(4);
   // A preference an older version stored is not applied.
-  await mount(page, 'few', '/', 'ops');
+  await mount(page, 'few', '/work/list', 'ops');
   await expect(titles(page)).toHaveCount(4);
   expect(new URL(page.url()).hash).not.toContain('scope');
   // An older link or shortcut with scope= opens as the project token.
-  await mount(page, 'few', '/?scope=ops');
+  await mount(page, 'few', '/work/list?scope=ops');
   await expect(scopeTrigger(page, 'ops')).toBeVisible();
   await expect(titles(page)).toHaveText(['Delta ops']);
 });
 
 test('a link to a deleted project opens the default list', async ({ page }) => {
-  await mount(page, 'few', '/?scope=gone');
+  await mount(page, 'few', '/work/list?scope=gone');
   await expect(scopeTrigger(page, 'gone')).toHaveCount(0);
   await expect(titles(page)).toHaveCount(4);
 });

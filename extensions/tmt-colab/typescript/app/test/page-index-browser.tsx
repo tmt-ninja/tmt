@@ -107,7 +107,7 @@ export async function mountPageIndex(
     spaceHome: async () => ({ title: 'Studio pages', pages }),
   });
   // The list opens on In progress; these pages have not reported tasks and the index is the subject.
-  location.hash = '/?stage=all';
+  location.hash = '/work/list?stage=all';
   const content = (
     <Profiler
       id="page-index"

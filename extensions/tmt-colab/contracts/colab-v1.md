@@ -6406,7 +6406,10 @@ Work has Home (`/colab/work`) and List (`/colab/work/list`). The sidebar All pag
 opens List. The page-header Work link returns to the last Work tab opened on this device,
 including direct visits, and defaults to Home without a usable preference. The project link
 keeps its project when returning. Only an active Work route updates the preference.
-The bare `/colab/` route also renders List at that address. The explicit
+The bare `/colab/` route renders Home (n3, #7113): a greeting with how many pages need the
+reader, the pages that need the reader (waiting ones first) with an Open action, and the three most
+recently updated active pages. It reads only the page list, and draws no crumb or band of its own
+above the content. On the public mount `?work=home` opens Work Home and `?work=list` opens List. The explicit
 `/colab/all` alias redirects to List with its validated search intact. The Colab submenu
 is available on List, including saved shortcuts and Manage shortcuts. The shell Work
 home records its view in the query string. `project`
@@ -6433,7 +6436,7 @@ an open Ask awaiting the owner, with those awaiting the owner first. Each links 
 in the parent page. The browser remembers the Home view on that origin. The project order editor
 opens separately and includes all open numbered to-dos in its project, so unassigned to-dos can
 still be ranked and assigned there (#6688). When Remote's describe request names the `home` feature,
-Colab's description claims Home with `homePage: "/work"`.
+Colab's description claims Home with `homePage: "/"`, its Home page; Work keeps `/work`.
 
 The owner browser may POST `{pageId}` to `/api/work-facts` only while its owner sync connection
 for that page is open. The reply is `{pageId,known,pulls,state,ownState?,activity,asOfMs,sections}`: `pulls` holds

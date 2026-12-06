@@ -16,8 +16,9 @@ function recorder() {
 
 describe('isListPath', () => {
   it('is the bare list and the list with a search, nothing else', () => {
-    expect(isListPath('/')).toBe(true);
-    expect(isListPath('/?stage=all')).toBe(true);
+    // `/` is Home (#7113), not the list.
+    expect(isListPath('/')).toBe(false);
+    expect(isListPath('/?stage=all')).toBe(false);
     expect(isListPath('/work/list')).toBe(true);
     expect(isListPath('/work/list?stage=all')).toBe(true);
     expect(isListPath('/work')).toBe(false);
@@ -31,18 +32,18 @@ describe('keepListSearch', () => {
   it('stores the list search in the entry state, on push and on replace', () => {
     const { calls, history } = recorder();
     const options = { ignoreBlocker: true };
-    history.push('/?stage=all&q=notes', { key: 'a' }, options);
-    history.replace('/?archived=true', undefined);
+    history.push('/work/list?stage=all&q=notes', { key: 'a' }, options);
+    history.replace('/work/list?archived=true', undefined);
     expect(calls).toEqual([
       {
         kind: 'push',
-        path: '/?stage=all&q=notes',
+        path: '/work/list?stage=all&q=notes',
         state: { key: 'a', tmtColabList: '?stage=all&q=notes' },
         options,
       },
       {
         kind: 'replace',
-        path: '/?archived=true',
+        path: '/work/list?archived=true',
         state: { tmtColabList: '?archived=true' },
         options: undefined,
       },
@@ -52,10 +53,11 @@ describe('keepListSearch', () => {
   it('leaves the bare list and every other route as it is', () => {
     const { calls, history } = recorder();
     const state = { key: 'a' };
-    history.push('/', state);
-    history.push('/?', state);
+    history.push('/work/list', state);
+    history.push('/work/list?', state);
+    history.push('/?stage=all', state);
     history.replace('/pages/10000000-0000-4000-8000-000000000001', state);
-    expect(calls.map((call) => call.state)).toEqual([state, state, state]);
+    expect(calls.map((call) => call.state)).toEqual([state, state, state, state]);
   });
 });
 
