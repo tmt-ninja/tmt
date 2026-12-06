@@ -31,20 +31,24 @@ env -u TMUX -u TMUX_PANE ./.bin/tmt-go --version
 
 ## Step 0 (lead): bring native up to date on poc/go
 
-`poc/go`'s `rust/` and `typescript/` last merged `main` on 2026-11-29 (`59dbaf38b3`). `main` is
-140 commits ahead (about 9,400 changed lines in `rust/` and `typescript/test`). Before the areas
-start, the lead merges `main` into `poc/go`, so that the parity pairs and the TypeScript allowlist run
-against current native. The resulting red pairs become area items. Native changes already
-known to need a Go follow-up:
+`poc/go`'s `rust/` and `typescript/` last merged `main` on 2026-11-29 (`59dbaf38b3`). On
+2026-12-06 `main` is 197 commits ahead (52 of them after the pause; about 11,400 added lines in
+`rust/crates` outside `tmt-tui`). Before the areas start, the lead merges `main` into `poc/go`, so
+that the parity pairs and the TypeScript allowlist run against current native. The resulting red
+pairs become area items. Native changes known to need a Go follow-up:
 
-| Change | State | Area |
+| Change | Go follow-up | Area |
 | --- | --- | --- |
-| #7248 record a session start that follows its end inside `tmt run` | merged | Core |
-| #7255 verify graceful stop and bounded escalation | merged | Core |
-| #7259 run a confirmed multi-line script as one unit | merged | Core |
-| #7268 graceful quit for `tmt stop` on the built-in host | open | Core |
-| #7273 drop Intel Mac (`x86_64-apple-darwin`) | open | lead (`go.yml` dist matrix, installer handoff) |
-| #7263 remove Firestore and Cloudflare provider paths | open | none: not ported (PORTING, Lead) |
+| Schema 102 (#7128 Agy capture-only replies) and 103 (#7302 `terminal_sends`) | Go stops at 101; the trial refuses a newer native root, so port both first | Core (storage) |
+| #7185 `tmt terminal` and reading an extra terminal's screen | new command and API | Core |
+| #7302 an agent asks to type a line into another member's terminal (Allow card) | request kind, storage, API | Core |
+| #7316 global provider launch overrides (`providers.toml`, `tmt providers show`) | new command and launch input | Core |
+| #7248, #7255, #7259, #7268, #7358 run/stop: late session start, graceful stop and quit, multi-line script, stop deadline | align run and stop | Core |
+| #7363 caller ancestry from native reads (no `ps`); #7359 Codex npm interpreter handoff | align caller and Codex launch | Core |
+| #7071 `keptReplies.add`; #7010 Digest one-line wake; #7097 orch legacy jobs import removed; #7179 ASCII state marks | align | Core |
+| #7263, #7285 Firestore, Cloudflare and hosted providers removed from native | remove any Go remnants (never ported) | lead |
+| #7275, #7277 Intel Mac dropped from installer and release | drop `x86_64-apple-darwin` from `go.yml` dist and installer handoff | lead |
+| Ops board changes (#7012, #7175, #7222, #7272, #7278, #7271, #7315, #7329, #7356) | Ops is a Rust extension; Go serves the APIs it calls | TUI |
 
 ## State at the pause (2026-12-05 15:xx JST)
 
