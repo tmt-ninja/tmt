@@ -79,10 +79,12 @@ const herdrPaneRunner = `tag=$1 exe=$2 n=1
 while :; do
   while [ ! -f "cmd-$tag-$n" ]; do [ -f done ] && exit 0; sleep 0.05; done
   eval "set -- $(cat "cmd-$tag-$n")"
+  run=$exe
+  if [ "$1" = '!' ]; then shift; run=$1; shift; fi
   if [ "$tag" = herdr ]; then
-    env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$exe" "$@"
+    env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$run" "$@"
   else
-    "$exe" "$@"
+    "$run" "$@"
   fi
   printf '%s' "$?" > "status-$tag-$n"
   n=$((n+1))
@@ -128,6 +130,50 @@ func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
 	}
 	if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
 		t.Fatalf("Claude callbacks in herdr\nGo:     %q\nnative: %q", results["go"], native)
+	}
+}
+
+// TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative pins native
+// bind_remembered through Host::for_verified_caller on an approved external
+// host (CLI-29b2): Member runs Claude in the herdr pane and remembers its
+// session, the pane is unbound (no marker, no binding), and a Claude
+// started by hand in it with that session rebinds Member there instead of
+// printing the unbound hint.
+func TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g2-hr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	plan := []herdrStep{
+		{tag: "herdr", argv: "run --host herdr --save -- Member claude", steps: []string{"startup"}},
+		{tag: "herdr", argv: "unbind"},
+		// '!' runs the word after it instead of tmt: Claude started by hand.
+		{tag: "herdr", argv: "! claude", steps: []string{"startup"}},
+	}
+	results := map[string][]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = herdrResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, plan)
+		for _, line := range results[rt.name] {
+			t.Logf("%s: %s", rt.name, line)
+		}
+	}
+	got := strings.Join(results["go"], "\n")
+	if strings.Count(got, "this pane has no identity") != 0 || !strings.Contains(got, "! claude -> 0 resumed=false bound=herdr/Member/") {
+		t.Fatalf("Go remembered Claude start in herdr = %q; want a Member rebind without the hint", results["go"])
+	}
+	if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
+		t.Fatalf("remembered Claude start in herdr\nGo:     %q\nnative: %q", results["go"], native)
 	}
 }
 
@@ -249,6 +295,13 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 		counts[tag]++
 		n := counts[tag]
 		writeFile(fmt.Sprintf("cmd-%s-%d", tag, n), argv)
+		if !strings.Contains(argv, "claude") {
+			// A command that starts no agent (unbind) only ends.
+			statusFile = filepath.Join(world, fmt.Sprintf("status-%s-%d", tag, n))
+			waitFor(argv+" exit", func() bool { return exists(statusFile) })
+			data, _ := os.ReadFile(statusFile)
+			return string(data), "false", statusFile
+		}
 		waitFor(argv+" start", func() bool { return exists(filepath.Join(claudeDir, "ready")) })
 		for _, step := range steps {
 			_ = os.Remove(filepath.Join(claudeDir, step))

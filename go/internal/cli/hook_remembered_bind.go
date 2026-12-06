@@ -8,6 +8,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -126,16 +127,47 @@ func (b bindingCLI) bindRememberedPane(ctx context.Context, root home.Root, clai
 	return &fresh
 }
 
+// startingHookOffTmux reports a starting callback whose caller names a
+// built-in member (TMT_PTY_*) or an approved external host's pane.
+func (app application) startingHookOffTmux(root home.Root) bool {
+	if app.caller.lookup == nil {
+		return false
+	}
+	_, pane := app.caller.lookup("TMT_PTY_PANE")
+	_, socket := app.caller.lookup("TMT_PTY_SOCKET")
+	name, unambiguous := host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup)
+	return pane || socket || !unambiguous || name != ""
+}
+
+// observeStartingHookCaller is the built-in or external caller of a
+// starting provider hook, with the member or host evidence the remembered
+// binder publishes through (the Agy caller owner, unmarked allowed).
+func (app application) observeStartingHookCaller(ctx context.Context, root home.Root) (hookCallerObservation, *output.Failure) {
+	caller, probe, failure := app.observeAgyCaller(ctx, root, true, false, false)
+	if failure != nil {
+		return hookCallerObservation{}, failure
+	}
+	return hookCallerObservation{claim: caller.callerClaim, probe: probe, member: caller.member, external: caller.external}, nil
+}
+
 // rebindRememberedHookCaller is the unbound branch of native
 // verified_caller for a start event: an unmarked tmux pane with no binding
-// tries bind_remembered for the starting session, and true continues the
-// callback as Bound with the returned fresh probe. Built-in and external
-// starts keep the unbound hint here (CLI-29b2 follow-up).
+// tries bind_remembered for the starting session, and a fresh probe
+// continues the callback as Bound. A built-in or external caller publishes
+// through its member or host evidence like the Agy start.
 func (app application) rebindRememberedHookCaller(ctx context.Context, root home.Root, current hookCallerObservation,
 	harness core.DriverName, session string,
 ) *core.EndpointProbe {
-	if session == "" || current.probe.Server.Host != "tmux" || len(current.probe.Panes) != 1 {
+	if session == "" || len(current.probe.Panes) != 1 {
 		return nil
+	}
+	if current.probe.Server.Host != "tmux" && current.member == nil && current.external == nil {
+		// An earlier observation without evidence (Pi's verified caller).
+		evidence, failure := app.observeStartingHookCaller(ctx, root)
+		if failure != nil || evidence.claim.pane.PaneID != current.claim.pane.PaneID || evidence.probe.Server != current.probe.Server {
+			return nil
+		}
+		current.member, current.external = evidence.member, evidence.external
 	}
 	store := app.store
 	if store == nil {
@@ -146,6 +178,6 @@ func (app application) rebindRememberedHookCaller(ctx context.Context, root home
 		defer opened.Close()
 		store = opened
 	}
-	return app.bindRememberedStart(ctx, root, store, rememberedHookCaller{callerClaim: current.claim},
+	return app.bindRememberedStart(ctx, root, store, rememberedHookCaller{current.claim, current.member, current.external},
 		current.probe, current.probe.Panes[0], harness, session)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -576,7 +577,7 @@ func unboundHookContext() string {
 // pane's single main process, the pane carries no marker and storage has no
 // binding for it. Only the fixed naming hint is printed, never identity data.
 // Native first rebinds a saved identity that remembers this exact session
-// (bind_remembered); Go has not ported that rebind (GO2-22).
+// (bind_remembered, see session below).
 //
 // The second result is native's Err: once a caller pane is claimed, a failed
 // probe, process proof or storage read, or a marked pane with no binding
@@ -599,6 +600,15 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 	var current hookCallerObservation
 	if observed != nil {
 		current = *observed
+	} else if app.startingHookOffTmux(root) {
+		// Native observed_hook_pane resolves a built-in member or an
+		// approved external pane through Host::for_verified_caller.
+		var failure *output.Failure
+		current, failure = app.observeStartingHookCaller(ctx, root)
+		if failure != nil {
+			// Unobserved, as the tmux-only observation left it before.
+			return "", false, nil
+		}
 	} else {
 		var failure *output.Failure
 		var claimed bool
@@ -639,4 +649,8 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 type hookCallerObservation struct {
 	claim callerClaim
 	probe core.EndpointProbe
+	// member or external is the built-in or external caller's evidence,
+	// when the observation came from observeStartingHookCaller.
+	member   *pty.MemberCallerEvidence
+	external *host.ExternalHookCaller
 }
