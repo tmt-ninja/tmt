@@ -159,7 +159,7 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 			return "", err
 		}
 	}
-	var committed bool
+	var committed, refused bool
 	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		committed, err = tx.Bindings().ObservePiHook(ports.PiHookObservation{
@@ -168,10 +168,21 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 			StartupInput: launch != nil && launch.StartupInput, StartupReady: event.StartupReady, IncumbentEvidence: incumbent,
 			ObservedAtMs: uint64(time.Now().UnixMilli()),
 		})
+		if err != nil || !committed || kind == core.PiHookEnded || owner != nil ||
+			binding.Session.RuntimeState != "unknown" || binding.Session.Runtime != nil || binding.Session.PlainProgram != nil {
+			return err
+		}
+		// A remembered bound start can commit a diagnostic with no session
+		// admission. Read its outcome in the same writer before rendering.
+		current, err := tx.Bindings().FindByIdentity(binding.IdentityID)
+		refused = current != nil && current.ID == binding.ID && current.Session.Runtime == nil && current.Session.StartRefusal != nil
 		return err
 	})
 	if err != nil || !committed {
 		return "", err
+	}
+	if refused {
+		return "", errPiContextUnavailable
 	}
 	noteHookWorkspace(ctx, binding.Server)
 	var context string
