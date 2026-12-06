@@ -191,6 +191,7 @@ import { useThreadFilter } from './use-thread-filter.js';
 import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
 import { WorkHome } from './work-home.js';
+import { HomeOverviewRoute } from './home-overview.js';
 import { validateWorkSearch } from './work-home-model.js';
 import { HomeReadFailure, isOrdinaryListReadFailure } from './home-load-error.js';
 import { ColdPageList } from './home-cold.js';
@@ -1049,16 +1050,13 @@ const workList = createRoute({
   pendingMs: 150,
   pendingMinMs: 300,
 });
+// Home (n3, #7113): what needs the reader and what changed lately. Colab claims it as the shell's Home.
 const home = createRoute({
   getParentRoute: () => root,
   path: '/',
-  validateSearch: validateHomeSearch,
-  loader: loadSpaceHome,
-  component: () => (
-    <WorkTabLayout selected="list">
-      <Home routeId="/" />
-    </WorkTabLayout>
-  ),
+  // Times are measured from when this list was read, so a render stays pure.
+  loader: async (options) => ({ ...(await loadSpaceHome(options)), readAt: Date.now() }),
+  component: HomeOverviewRoute,
   pendingComponent: HomePending,
   pendingMs: 150,
   pendingMinMs: 300,
@@ -1194,7 +1192,7 @@ function ShortPageChoice() {
       testId="short-page-choice"
       actions={
         deleted ? (
-          <Link className={ui.action} data-variant="text" to="/">
+          <Link className={ui.action} data-variant="text" to={WORK_LIST_PATH}>
             Back to pages
           </Link>
         ) : undefined
@@ -1289,7 +1287,8 @@ function Shell() {
       opening ? state.location.pathname : (state.resolvedLocation ?? state.location).pathname,
   });
   const isPage = pathname.startsWith('/pages/');
-  const isWork = pathname === '/work' || isListPath(pathname);
+  // Home, Work home and the list draw their own headers.
+  const isWork = pathname === '/' || pathname === '/work' || isListPath(pathname);
   // Colab's own shell has the shared bar's Search on every route, and the bar owns the one shortcut.
   const hostSlot = useContext(ShellHostSlot);
   const ownShell = hostSlot === null;
@@ -5199,15 +5198,24 @@ export function createAppRouter(
               try {
                 const target = entryOpenTarget();
                 const matches = knownPages.filter((row) => row.pageId.startsWith(prefix));
+                const work = new URLSearchParams(location.search).get('work');
                 path = !prefix
-                  ? new URLSearchParams(location.search).get('work') === 'home'
+                  ? work === 'home'
                     ? '/work'
-                    : WORK_LIST_PATH
+                    : work === 'list'
+                      ? WORK_LIST_PATH
+                      : '/'
                   : matches.length === 1 && !matches[0].deleted
                     ? `/pages/${matches[0].pageId}`
                     : `/short/${prefix}`;
                 // A thread names a place inside the page; a reading or shell anchor is a page hint.
-                if (target && !('thread' in target) && !isListPath(path) && path !== '/work')
+                if (
+                  target &&
+                  !('thread' in target) &&
+                  !isListPath(path) &&
+                  path !== '/work' &&
+                  path !== '/'
+                )
                   hint = target;
               } catch {
                 path = '/blocked';
@@ -5239,6 +5247,7 @@ export function createAppRouter(
             const path = isListPath(routerPath) ? WORK_LIST_PATH : routerPath;
             if (!publicEntry()) return ownerReadingHref(path, location.pathname, space);
             if (path === '/work' || path.startsWith('/work?')) return '/colab/?work=home';
+            if (path === WORK_LIST_PATH) return '/colab/?work=list';
             const { route, hint } = splitPageHint(path);
             const id = route.replace(/^\/(?:pages|short)\//, '');
             if (route === '/' || !validPagePrefix(id)) return '/colab/';

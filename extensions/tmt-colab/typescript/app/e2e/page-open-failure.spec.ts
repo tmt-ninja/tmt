@@ -190,7 +190,7 @@ test('a missing old draft key shows the recovery notice and preserves the sealed
       },
       { once: true },
     );
-    location.hash = '/';
+    location.hash = '/work/list';
   });
   await app(page).getByRole('link', { name: 'Alpha plan' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-fixture-rechecked-drafts', 'true');

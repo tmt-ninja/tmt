@@ -6,7 +6,7 @@ import { capturePath } from './captures.js';
  * count; a row's progress and who works on it; and `stage:` as one state with the tab.
  */
 type Size = 'stages' | 'quiet' | 'cold';
-async function mount(page: Page, size: Size = 'stages', hash = '/') {
+async function mount(page: Page, size: Size = 'stages', hash = '/work/list') {
   await page.goto('/');
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
   await page.evaluate(
@@ -70,28 +70,28 @@ test('the tabs are All, Needs you, Discussion, In progress, Done and Archived, c
 test('a copied link lands on its stage, and one it cannot read lands on the default', async ({
   page,
 }) => {
-  await mount(page, 'stages', '/?stage=done');
+  await mount(page, 'stages', '/work/list?stage=done');
   await expect(tab(page, 'Done, 1')).toHaveAttribute('aria-selected', 'true');
   await expect(titles(page)).toHaveText(['Delta ops']);
   // A link to In progress keeps working, and so does an older one that names the default, All.
-  await mount(page, 'stages', '/?stage=in-progress');
+  await mount(page, 'stages', '/work/list?stage=in-progress');
   await expect(tab(page, 'In progress, 2')).toHaveAttribute('aria-selected', 'true');
   await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
-  await mount(page, 'stages', '/?stage=all');
+  await mount(page, 'stages', '/work/list?stage=all');
   await expect(tab(page, 'All, 5')).toHaveAttribute('aria-selected', 'true');
   await expect(titles(page)).toHaveCount(5);
-  await mount(page, 'stages', '/?stage=blocked');
+  await mount(page, 'stages', '/work/list?stage=blocked');
   await expect(tab(page, 'All, 5')).toHaveAttribute('aria-selected', 'true');
   await expect(titles(page)).toHaveCount(5);
   // Archived wins over a stage in the same link.
-  await mount(page, 'stages', '/?stage=done&archived=true');
+  await mount(page, 'stages', '/work/list?stage=done&archived=true');
   await expect(tab(page, 'Archived, 1')).toHaveAttribute('aria-selected', 'true');
 });
 
 test('a row shows its sub-page progress as a bar and a count in Progress, and no workers', async ({
   page,
 }) => {
-  await mount(page, 'stages', '/?stage=all');
+  await mount(page, 'stages', '/work/list?stage=all');
   const alpha = rows(page).filter({ hasText: 'Alpha plan' });
   // The Progress column (#7113): one bar named in words, and the count; not under the title.
   const progress = (row: typeof alpha) => row.locator('.tmt-data-table-cell[data-role=text]');
@@ -186,7 +186,7 @@ test('the project suggestions count what the stage tab holds', async ({ page }) 
 test('an empty In progress says where pages without tasks are and links the way out', async ({
   page,
 }) => {
-  await mount(page, 'quiet', '/?stage=in-progress');
+  await mount(page, 'quiet', '/work/list?stage=in-progress');
   await expect(tab(page, 'In progress, 0')).toHaveAttribute('aria-selected', 'true');
   const empty = app(page).locator('.page-list-empty');
   await expect(empty).toHaveText(
@@ -207,14 +207,14 @@ test('an empty In progress says where pages without tasks are and links the way 
 });
 
 test('a stage tab in a project with nothing at that stage names the project', async ({ page }) => {
-  await mount(page, 'stages', '/?stage=done&scope=design');
+  await mount(page, 'stages', '/work/list?stage=done&scope=design');
   await expect(app(page).locator('.page-list-empty')).toHaveText('Nothing done in design.');
 });
 
 test('before any page has reported its tasks a stage tab says it is reading, not that it is empty', async ({
   page,
 }) => {
-  await mount(page, 'cold', '/?stage=in-progress');
+  await mount(page, 'cold', '/work/list?stage=in-progress');
   await expect(app(page).locator('.page-list-empty')).toHaveText('Reading page details…');
   await expect(tab(page, 'In progress, 0')).toBeVisible();
   // All still lists the pages, so the list is never blank.
@@ -225,7 +225,7 @@ test('before any page has reported its tasks a stage tab says it is reading, not
 test('a cold start reads again and fills In progress as the pages report, with no click', async ({
   page,
 }) => {
-  await mount(page, 'cold', '/?stage=in-progress');
+  await mount(page, 'cold', '/work/list?stage=in-progress');
   await expect(app(page).locator('.page-list-empty')).toHaveText('Reading page details…');
   await page.evaluate(() => window.__reportTasks!());
   // The list reads again every 2 s: the page that reports work appears, the other is a discussion.
@@ -280,10 +280,10 @@ for (const width of [1440, 390, 320])
 // A linked stage is brought into view in the horizontal strip on load.
 for (const width of [390, 320])
   for (const link of [
-    '/?stage=discussion',
-    '/?stage=in-progress',
-    '/?stage=done',
-    '/?archived=true',
+    '/work/list?stage=discussion',
+    '/work/list?stage=in-progress',
+    '/work/list?stage=done',
+    '/work/list?archived=true',
   ])
     test(`a link to ${link} opens with its tab inside the strip: ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -328,7 +328,7 @@ for (const width of [1440, 390])
       await expect(page.getByRole('option')).toHaveCount(4);
       await page.screenshot({ path: await capturePath(`4052-stage-token-${width}-${theme}.png`) });
       await page.keyboard.press('Escape');
-      await mount(page, 'quiet', '/?stage=in-progress');
+      await mount(page, 'quiet', '/work/list?stage=in-progress');
       await page.evaluate((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);

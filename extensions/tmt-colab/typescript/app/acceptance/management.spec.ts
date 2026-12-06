@@ -1,4 +1,4 @@
-import { homeList } from '../test/home-list.js';
+import { homeList, openMountedList } from '../test/home-list.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { openShellMenu } from '../test/shell-menu.js';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
@@ -193,7 +193,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await expect(managementStatus(dialog)).toContainText('Done.');
     // Navigate explicitly: the archived page has no editing route.
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await page.goto(`${door.address}/x/colab/`);
+    await openMountedList(page, `${door.address}/x/colab/`);
     await expect(homeList(page)).toBeVisible();
     await page.getByRole('tab', { name: /^Archived/ }).click();
     const row = page.locator(`.page-list-table [role="row"][data-page-id="${first.pageId}"]`);
@@ -480,7 +480,7 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
     const created = createPage(world, 'Shortcut source', '<p>Shortcut source.</p>');
     const page = await openPage(door, device, created);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${door.address}/x/colab/`);
+    await openMountedList(page, `${door.address}/x/colab/`);
     await expect(homeList(page)).toBeVisible();
     // The owner's real list carries no sample-preview notice (#6636).
     await expect(
@@ -538,7 +538,7 @@ test('a page-list Pin is confirmed by the real owner and survives a reload', asy
     const created = createPage(world, 'Pin target', '<p>Pin target.</p>');
     const page = await openPage(door, device, created);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${door.address}/x/colab/`);
+    await openMountedList(page, `${door.address}/x/colab/`);
     await expect(homeList(page)).toBeVisible();
     const row = page.getByRole('row').filter({ hasText: 'Pin target' });
     await row.hover();

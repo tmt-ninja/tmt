@@ -83,7 +83,7 @@ async function mount(
   width: number,
   theme: 'light' | 'dark',
   size: 'work' | 'work-pinned' | 'none' | 'unmanaged' | 'titles' = 'work-pinned',
-  hash = '/',
+  hash = '/work/list',
 ) {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await page.emulateMedia({ colorScheme: theme });
@@ -296,7 +296,7 @@ for (const width of [390, 1440])
         (await create.getByText('New page', { exact: true }).boundingBox())!.width,
       ).toBeGreaterThan(20);
       await page.screenshot({ path: await capturePath(`5972-empty-${width}-${theme}.png`) });
-      await mount(page, width, theme, 'work', '/?q=no-such-page');
+      await mount(page, width, theme, 'work', '/work/list?q=no-such-page');
       await expect(root.getByText('No pages match', { exact: true })).toBeVisible();
       await page.screenshot({
         path: await capturePath(`5972-filtered-empty-${width}-${theme}.png`),
@@ -329,7 +329,7 @@ for (const width of [390, 1440])
         const path = '/test/page-list-browser.tsx';
         const fixture = await import(path);
         fixture.holdHome();
-        await fixture.mountPageList('few', '/', undefined, true, 'network');
+        await fixture.mountPageList('few', '/work/list', undefined, true, 'network');
       }, theme);
       const app = page.locator('#list-fixture');
       const tabs = app.getByRole('tablist', { name: 'Page views' });
@@ -422,7 +422,7 @@ for (const failure of ['admission', 'session'] as const) {
     await page.goto('/');
     await page.evaluate(async (kind) => {
       const path = '/test/page-list-browser.tsx';
-      await (await import(path)).mountPageList('few', '/', undefined, true, kind);
+      await (await import(path)).mountPageList('few', '/work/list', undefined, true, kind);
     }, failure);
     const app = page.locator('#list-fixture');
     await expect(app.getByText('Could not load pages')).toHaveCount(0);
