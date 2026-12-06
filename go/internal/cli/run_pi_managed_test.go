@@ -266,6 +266,8 @@ type independentPi struct {
 	env     []string
 	exe     string
 	pid     uint64
+	server  *tmuxtest.Server
+	pane    string
 	sent    int
 	started string // the independent startup hook output
 }
@@ -274,6 +276,17 @@ type independentPi struct {
 // independent fake in the same pane, and admits its startup. setup runs
 // against the private root and environment before the launch.
 func startIndependentPi(t *testing.T, ctx context.Context, world, label, executable, rootKey, scope, fakePi string,
+	setup func(root home.Root, env []string),
+) *independentPi {
+	t.Helper()
+	pi := launchIndependentPi(t, ctx, world, label, executable, rootKey, scope, fakePi, setup)
+	pi.started = pi.send(fmt.Sprintf(`{"event":"session_start","session_id":%q,"reason":"startup"}`, independentPiSession))
+	return pi
+}
+
+// launchIndependentPi is startIndependentPi before the independent fake's own
+// startup callback: the pane runs the live replacement, still unadmitted.
+func launchIndependentPi(t *testing.T, ctx context.Context, world, label, executable, rootKey, scope, fakePi string,
 	setup func(root home.Root, env []string),
 ) *independentPi {
 	t.Helper()
@@ -302,7 +315,7 @@ func startIndependentPi(t *testing.T, ctx context.Context, world, label, executa
 		"; TMT_PI_FIXTURE_INDEPENDENT=1 " + core.CommandWord(fakePi) + "; IFS= read -r ignored"
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
 	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
-	pi := &independentPi{t: t, ctx: ctx, root: root, fixture: fixture, env: env, exe: executable}
+	pi := &independentPi{t: t, ctx: ctx, root: root, fixture: fixture, env: env, exe: executable, server: server, pane: pane}
 	t.Cleanup(func() {
 		if t.Failed() {
 			output, _ := os.ReadFile(diagnostics)
@@ -341,7 +354,6 @@ func startIndependentPi(t *testing.T, ctx context.Context, world, label, executa
 	if _, err := fmt.Sscan(string(pidText), &pi.pid); err != nil {
 		t.Fatal(err)
 	}
-	pi.started = pi.send(fmt.Sprintf(`{"event":"session_start","session_id":%q,"reason":"startup"}`, independentPiSession))
 	return pi
 }
 

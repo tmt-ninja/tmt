@@ -45,15 +45,22 @@ func (f liveRequestFake) SettleReleasedWake(_ context.Context, settlement core.R
 
 type talkRecoveryRepo struct {
 	callerBindingRepo
-	commit func(core.Identity, core.Binding, core.ProcessIncarnation) *core.Binding
+	preferred core.DriverName
+	commit    func(core.Identity, core.Binding, core.ProcessIncarnation) *core.Binding
 }
 
 func (r *talkRecoveryRepo) ReadPreferredDriver(core.IdentityID) (*core.DriverName, error) {
-	driver := core.DriverClaude
+	driver := r.preferred
+	if driver == "" {
+		driver = core.DriverClaude
+	}
 	return &driver, nil
 }
 
-func (r *talkRecoveryRepo) RecoverClaudeRuntime(identity core.Identity, expected core.Binding, replacement core.ProcessIncarnation, _ uint64) (*core.Binding, error) {
+func (r *talkRecoveryRepo) RecoverRuntime(identity core.Identity, expected core.Binding, driver core.DriverName, replacement core.ProcessIncarnation, _ uint64) (*core.Binding, error) {
+	if preferred, _ := r.ReadPreferredDriver(identity.ID); driver != *preferred {
+		return nil, nil
+	}
 	return r.commit(identity, expected, replacement), nil
 }
 
@@ -120,9 +127,15 @@ func TestNamedTalkRecoversClaudeBeforeEnqueueAndDelivery(t *testing.T) {
 					}, nil
 				}},
 				live: liveTalkHost{
-					claudeReplacement: func(_ context.Context, pid uint64, incumbent core.ProcessIncarnation) (core.ProcessIncarnation, error) {
-						if pid != binding.PanePID || incumbent != old {
-							t.Fatalf("observed wrong pane or incumbent: %d %+v", pid, incumbent)
+					runtimeGone: func(_ context.Context, incumbent core.ProcessIncarnation) (bool, error) {
+						if incumbent != old {
+							t.Fatalf("checked wrong incumbent: %+v", incumbent)
+						}
+						return true, nil
+					},
+					replacement: func(_ context.Context, pid uint64, driver core.DriverName) (core.ProcessIncarnation, error) {
+						if pid != binding.PanePID || driver != core.DriverClaude {
+							t.Fatalf("observed wrong pane or driver: %d %s", pid, driver)
 						}
 						return replacement, nil
 					},
@@ -579,6 +592,105 @@ func TestTalkPreambleCadenceRefundsOnlyProvenUnsentWake(t *testing.T) {
 		}
 		if err := service.SettleReleasedWake(ctx, core.ReleasedWakeSettlement{Proof: proof, Outcome: tc.wake}); err != nil {
 			t.Fatalf("request %d settle %s: %v", i+1, tc.wake, err)
+		}
+	}
+}
+
+// Native delivery.rs recover: the recorded runtime must be conclusively gone
+// before any replacement is observed, and the replacement comes from the
+// preferred harness, whichever driver it is.
+func TestTalkRecoveryUsesThePreferredDriverOnlyAfterTheIncumbentIsGone(t *testing.T) {
+	records, recipient, _ := requestIdentitiesFixture()
+	old := core.ProcessIncarnation{PID: 30, StartIdentity: "incumbent-start"}
+	replacement := core.ProcessIncarnation{PID: 40, StartIdentity: "replacement-start"}
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "running", Runtime: &old},
+	}
+	marker := binding.Marker(*recipient)
+	for _, tc := range []struct {
+		name      string
+		preferred core.DriverName
+		gone      bool
+		observed  core.ProcessIncarnation
+		want      bool
+		session   *core.BindingSessionState
+	}{
+		{"no recorded runtime", core.DriverCodex, false, replacement, true,
+			&core.BindingSessionState{RuntimeState: "unknown"}},
+		{"plain program", "pi", false, replacement, true,
+			&core.BindingSessionState{RuntimeState: "running", PlainProgram: new("vim")}},
+		{"claude", core.DriverClaude, true, replacement, true, nil},
+		{"codex", core.DriverCodex, true, replacement, true, nil},
+		{"pi", "pi", true, replacement, true, nil},
+		{"agy", core.DriverAgy, true, replacement, true, nil},
+		{"gemini has no native runtime", core.DriverGemini, true, replacement, false, nil},
+		{"incumbent still alive", core.DriverCodex, false, replacement, false, nil},
+		{"no replacement", "pi", true, core.ProcessIncarnation{}, false, nil},
+		{"the incumbent itself", core.DriverClaude, true, old, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := binding
+			if tc.session != nil {
+				current.Session = *tc.session
+			}
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: current}, preferred: tc.preferred}
+			var observedDriver core.DriverName
+			var committed bool
+			repo.commit = func(_ core.Identity, _ core.Binding, candidate core.ProcessIncarnation) *core.Binding {
+				committed = true
+				repo.row.Session = core.BindingSessionState{RuntimeState: "running", LastTransition: new("started"), Runtime: &candidate}
+				return &repo.row
+			}
+			app := application{
+				store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
+				caller: callerSelector{probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					return core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+						Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}, nil
+				}},
+				live: liveTalkHost{
+					runtimeGone: func(context.Context, core.ProcessIncarnation) (bool, error) {
+						if current.Session.Runtime == nil {
+							t.Fatal("checked liveness of no recorded runtime")
+						}
+						return tc.gone, nil
+					},
+					replacement: func(_ context.Context, _ uint64, driver core.DriverName) (core.ProcessIncarnation, error) {
+						if !tc.gone && current.Session.Runtime != nil {
+							t.Fatal("observed a replacement while the incumbent lives")
+						}
+						observedDriver = driver
+						return tc.observed, nil
+					},
+				},
+			}
+			got, err := app.recoverTalkRuntime(t.Context(), home.Root{}, *recipient, &current)
+			if err != nil || committed != tc.want || tc.want && (observedDriver != tc.preferred || got.Session.Runtime == nil || *got.Session.Runtime != replacement) {
+				t.Fatalf("recovery = %+v, %v; committed %v via %q", got, err, committed, observedDriver)
+			}
+		})
+	}
+}
+
+// Native talk delivers to every registered harness: a proved Pi or Agy main
+// gets native host input (no screen gate), a classified driver keeps its
+// rules, and a provider outside the registry gets none.
+func TestLiveInputDriverResolvesNativeRegistry(t *testing.T) {
+	classified := []ports.Driver{claude.Driver{}}
+	if got := liveInputDriver(classified, "claude"); got != (claude.Driver{}) {
+		t.Fatalf("claude = %#v", got)
+	}
+	for _, name := range []string{"pi", "agy"} {
+		got := liveInputDriver(classified, name)
+		if got == nil || got.Name() != name || got.Classify(ports.Screen{}) != ports.DriverIdle ||
+			!reflect.DeepEqual(got.SubmitPlan("x"), []ports.KeyStep{{Key: "Enter"}}) {
+			t.Fatalf("%s = %#v", name, got)
+		}
+	}
+	for _, name := range []string{"", "vim", "gemini"} {
+		if got := liveInputDriver(classified, name); got != nil {
+			t.Fatalf("%q = %#v", name, got)
 		}
 	}
 }

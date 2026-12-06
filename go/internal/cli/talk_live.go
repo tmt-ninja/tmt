@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
@@ -27,20 +28,59 @@ import (
 var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
 
 type liveTalkHost struct {
-	claudeReplacement func(context.Context, uint64, core.ProcessIncarnation) (core.ProcessIncarnation, error)
-	launchChild       func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
-	driver            func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
-	capture           func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
-	checkPaste        func(context.Context, home.Root, delivery.PasteTarget) error
-	deliver           func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
-	codexSend         func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
-	claudeSend        func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	runtimeGone func(context.Context, core.ProcessIncarnation) (bool, error)
+	replacement func(context.Context, uint64, core.DriverName) (core.ProcessIncarnation, error)
+	launchChild func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
+	driver      func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
+	capture     func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	checkPaste  func(context.Context, home.Root, delivery.PasteTarget) error
+	deliver     func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	codexSend   func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
+
+// liveInputDriver resolves a proved main provider against native's runtime
+// registry (RuntimeRegistry::first_party), not a fixed list. A provider Go has
+// a screen classifier for keeps it; any other registered runtime (Pi, Agy)
+// gets native host::driver::send's input, which types once the runtime is
+// verified and reads no screen state.
+func liveInputDriver(classified []ports.Driver, provider string) ports.Driver {
+	for _, driver := range classified {
+		if driver.Name() == provider {
+			return driver
+		}
+	}
+	if core.DriverName(provider).HasNativeResumeRuntime() {
+		return nativeInputDriver{name: provider}
+	}
+	return nil
+}
+
+// nativeInputDriver is native host::driver::send for a runtime with no screen
+// rules: delivery waits only on the verified runtime, then pastes and
+// submits with Enter, as host input does.
+type nativeInputDriver struct{ name string }
+
+func (d nativeInputDriver) Name() string { return d.name }
+
+func (d nativeInputDriver) LaunchCommand(ports.AgentLaunch) (ports.ProcessSpec, error) {
+	return ports.ProcessSpec{}, fmt.Errorf("%s input driver does not launch", d.name)
+}
+
+// Classify reports Idle because native input reads no screen state; the
+// runtime verification before it is the only gate.
+func (nativeInputDriver) Classify(ports.Screen) ports.DriverState { return ports.DriverIdle }
+
+func (nativeInputDriver) SubmitPlan(string) []ports.KeyStep { return drivers.Enter() }
 
 func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 	drivers := []ports.Driver{claude.Driver{}, codex.Driver{}, gemini.Driver{}}
 	return liveTalkHost{
-		claudeReplacement: (runtime.Observer{Process: process.Runner{}}).ObserveClaudeReplacement,
+		runtimeGone: func(ctx context.Context, incumbent core.ProcessIncarnation) (bool, error) {
+			observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, int(incumbent.PID))
+			return err == nil && observed.Match(runtime.Incarnation{PID: int(incumbent.PID), Start: incumbent.StartIdentity}) == runtime.Gone, err
+		},
+		replacement: (runtime.Observer{Process: process.Runner{}}).ObserveReplacement,
 		launchChild: func(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (bool, error) {
 			client, err := acquire()
 			if err != nil {
@@ -58,12 +98,7 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			if err != nil {
 				return nil, err
 			}
-			for _, driver := range drivers {
-				if driver.Name() == provider.Name {
-					return driver, nil
-				}
-			}
-			return nil, nil
+			return liveInputDriver(drivers, provider.Name), nil
 		},
 		capture: func(ctx context.Context, pane ports.PaneRef, opt ports.CaptureOpts) (ports.Screen, error) {
 			client, err := acquire()

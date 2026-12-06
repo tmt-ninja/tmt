@@ -7,17 +7,23 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func TestRecoverClaudeRuntimeFencesAndClosesOldCapture(t *testing.T) {
+func TestRecoverRuntimeFencesAndClosesOldCapture(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex, "pi", core.DriverAgy} {
+		t.Run(string(driver), func(t *testing.T) { recoverRuntimeFixture(t, driver) })
+	}
+}
+
+func recoverRuntimeFixture(t *testing.T, driver core.DriverName) {
 	store := bindingFixture(t)
 	published := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
 	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
-		VALUES (?,'claude','claude','default','old-session')`, published.IdentityID)
+		VALUES (?,?,?,'default','old-session')`, published.IdentityID, driver, driver)
 	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=42,
 		runtime_start_identity='old-start',observed_provider_session_id='old-session',launch_owner_pid=7,
 		launch_owner_start_identity='owner-start'`)
 	editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
-		SELECT 'open',identity_id,id,'claude','old-session',42,'old-start',100 FROM bindings`)
+		SELECT 'open',identity_id,id,?,'old-session',42,'old-start',100 FROM bindings`, driver)
 	before := readClaudeLifecycleBinding(t, store, published.IdentityID)
 	var identity *core.Identity
 	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
@@ -34,7 +40,7 @@ func TestRecoverClaudeRuntimeFencesAndClosesOldCapture(t *testing.T) {
 		var committed *core.Binding
 		writeBindingTest(t, store, func(tx ports.StoreTx) error {
 			var err error
-			committed, err = tx.Bindings().RecoverClaudeRuntime(identity, expected, proposed, 800)
+			committed, err = tx.Bindings().RecoverRuntime(identity, expected, driver, proposed, 800)
 			requireBindingChange(t, committed != nil, err, want)
 			return err
 		})
@@ -48,7 +54,11 @@ func TestRecoverClaudeRuntimeFencesAndClosesOldCapture(t *testing.T) {
 	staleIdentity.Name = "Old name"
 	recover(staleIdentity, before, replacement, false)
 	recover(*identity, before, *before.Session.Runtime, false)
-	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness='codex' WHERE identity_id=?", identity.ID)
+	other := core.DriverCodex
+	if driver == other {
+		other = core.DriverClaude
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness=? WHERE identity_id=?", other, identity.ID)
 	recover(*identity, before, replacement, false)
 	if current := readClaudeLifecycleBinding(t, store, identity.ID); !matchBinding(&current, &before, false) {
 		t.Fatalf("refusals changed binding: %+v", current)
@@ -58,7 +68,7 @@ func TestRecoverClaudeRuntimeFencesAndClosesOldCapture(t *testing.T) {
 		t.Fatalf("refusals closed capture: %v (%v)", closed, err)
 	}
 
-	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness='claude' WHERE identity_id=?", identity.ID)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness=? WHERE identity_id=?", driver, identity.ID)
 	committed := recover(*identity, before, replacement, true)
 	want := before
 	want.Session = core.BindingSessionState{RuntimeState: "running", LastTransition: new("started"), Runtime: &replacement}
@@ -70,9 +80,48 @@ func TestRecoverClaudeRuntimeFencesAndClosesOldCapture(t *testing.T) {
 		t.Fatalf("capture close = %v (%v)", closed, err)
 	}
 	snapshot := resumeFixtureSnapshot(t, store, identity.ID)
-	if snapshot.Selected == nil || snapshot.Selected.ProviderSession != "old-session" || snapshot.Selected.Driver != core.DriverClaude ||
-		snapshot.PreferredDriver == nil || *snapshot.PreferredDriver != core.DriverClaude {
+	if snapshot.Selected == nil || snapshot.Selected.ProviderSession != "old-session" || snapshot.Selected.Driver != driver ||
+		snapshot.PreferredDriver == nil || *snapshot.PreferredDriver != driver {
 		t.Fatalf("recovery changed remembered preferences: %+v", snapshot)
 	}
 	recover(*identity, before, replacement, false)
+}
+
+// Native session.admit(Started, Alive) also admits a replacement over a binding
+// with no recorded runtime or a plain program, clearing the program.
+func TestRecoverRuntimeAdmitsOverNoRuntimeOrAPlainProgram(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no runtime", true: "plain program"}[plain], func(t *testing.T) {
+			store := bindingFixture(t)
+			published := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+				(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+				VALUES (?,'pi',NULL,NULL,NULL)`, published.IdentityID)
+			if plain {
+				editResumeFixture(t, store, `UPDATE bindings SET plain_program='vim'`)
+			}
+			before := readClaudeLifecycleBinding(t, store, published.IdentityID)
+			var identity *core.Identity
+			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				identity, err = tx.Identities().FindByID(before.IdentityID)
+				return err
+			}); err != nil || identity == nil {
+				t.Fatalf("read identity: %v", err)
+			}
+			replacement := core.ProcessIncarnation{PID: 43, StartIdentity: "new-start"}
+			var committed *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				var err error
+				committed, err = tx.Bindings().RecoverRuntime(*identity, before, "pi", replacement, 800)
+				requireBindingChange(t, committed != nil, err, true)
+				return err
+			})
+			current := readClaudeLifecycleBinding(t, store, identity.ID)
+			if current.Session.PlainProgram != nil || current.Session.Runtime == nil || *current.Session.Runtime != replacement ||
+				current.Session.RuntimeState != "running" {
+				t.Fatalf("stored session = %+v", current.Session)
+			}
+		})
+	}
 }

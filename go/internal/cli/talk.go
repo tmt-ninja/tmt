@@ -356,7 +356,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		return &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before preparing the request. No message was sent.", Status: 1}
 	}
 	if !directPane && !plan.passthrough && binding != nil {
-		binding, err = app.recoverTalkClaude(ctx, plan.root, *recipient, binding)
+		binding, err = app.recoverTalkRuntime(ctx, plan.root, *recipient, binding)
 		if err != nil {
 			return bindingFailure("DELIVERY_PREPARATION_FAILED", "Could not read recipient state.", 1)
 		}
