@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -175,7 +176,7 @@ func renderPromptBoundary(ctx context.Context, root home.Root, store ports.Store
 // commitManagedPrompt holds no transaction while an extension runs. The
 // second snapshot and writer check both fence the exact binding and stored
 // preference rows, including retained sessions.
-func commitManagedPrompt(ctx context.Context, store ports.Store, target managedPromptTarget,
+func commitManagedPrompt(ctx context.Context, store ports.Store, target managedPromptTarget, prompt *string,
 	render func() (string, error), apply func(ports.BindingRepo) (bool, error),
 ) (string, bool, error) {
 	read := func(repo ports.BindingRepo) (*core.ResumeSnapshot, error) {
@@ -206,6 +207,10 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	if err != nil {
 		return "", false, err
 	}
+	var handoff core.DigestChecklistID
+	if prompt != nil {
+		text, handoff = digest.PromptContext(ctx, store, target.binding.IdentityID, target.driver, *prompt, text, hookNowMs())
+	}
 	recheck := func(repo ports.BindingRepo) error {
 		current, err := read(repo)
 		if err != nil {
@@ -235,7 +240,15 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	if err != nil || !committed {
 		return "", false, err
 	}
-	return encodeHookEventContext("UserPromptSubmit", text), true, nil
+	encoded := encodeHookEventContext("UserPromptSubmit", text)
+	if handoff != "" && encoded != "" {
+		if writer, ok := store.(interface {
+			ConfirmDigestPromptHandoff(context.Context, core.IdentityID, core.DigestChecklistID, uint64) error
+		}); ok {
+			_ = writer.ConfirmDigestPromptHandoff(ctx, target.binding.IdentityID, handoff, hookNowMs())
+		}
+	}
+	return encoded, true, nil
 }
 
 type independentHookUse func(ports.Store, *core.ResumeSnapshot, core.EndpointProbe, core.ProcessIncarnation,
@@ -337,7 +350,7 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	target := managedPromptTarget{binding: binding, probe: probe, driver: core.DriverClaude, session: session}
 	event := ports.DigestPromptObservation{Expected: binding, Runtime: incarnation, ProviderSession: session, ObservedAtMs: hookNowMs()}
 	event.Prompt = claude.PromptText(body)
-	text, committed, err := commitManagedPrompt(ctx, store, target,
+	text, committed, err := commitManagedPrompt(ctx, store, target, event.Prompt,
 		func() (string, error) {
 			return renderPromptBoundary(ctx, root, store, target, event.Prompt, &event.KeepOwner)
 		},

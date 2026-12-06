@@ -571,3 +571,47 @@ func TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull(t *testing.T) {
 		})
 	}
 }
+
+func TestDigestWakeHandoffIsExactAndSurvivesPasteSettlement(t *testing.T) {
+	ctx := t.Context()
+	store := bindingFixture(t)
+	request, _ := seedDigestRequest(t, store, 1, false)
+	batch, err := store.Claim(ctx, core.DigestClaim{
+		IdentityID: bindingOwnerID, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+		Kind: core.DigestProjectionFull, Opportunity: core.DigestOpportunityIdle, NowMs: 11000,
+	})
+	if err != nil || batch == nil {
+		t.Fatalf("wake claim = %+v, %v", batch, err)
+	}
+	query := core.DigestChecklistQuery{IdentityID: bindingOwnerID, ChecklistID: &batch.ID, NowMs: 11100, Limit: 10}
+	assertOpen := func(identity core.IdentityID, want bool) {
+		t.Helper()
+		query.IdentityID = identity
+		page, err := store.ReadDigestPromptHandoff(ctx, query)
+		open := len(page.Items) == 1 && page.Items[0].RequestID == request
+		if err != nil || open != want || (!want && len(page.Items) != 0) {
+			t.Fatalf("checklist for %q = %+v, %v, want open=%t", identity, page, err, want)
+		}
+	}
+	assertOpen(bindingOtherID, false)
+	if err := store.ConfirmDigestPromptHandoff(ctx, bindingOtherID, batch.ID, 11100); err != nil {
+		t.Fatal(err)
+	}
+	assertOpen(bindingOwnerID, true)
+	if err := store.ConfirmDigestPromptHandoff(ctx, bindingOwnerID, batch.ID, 11100); err != nil {
+		t.Fatal(err)
+	}
+	assertOpen(bindingOwnerID, false)
+	if changed, err := store.SettleDigestWakeLine(ctx, core.DigestSettlement{
+		IdentityID: bindingOwnerID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
+		Outcome: core.DigestStateDelivered, NowMs: 11200,
+	}); err != nil || !changed {
+		t.Fatalf("settle wake = %t, %v", changed, err)
+	}
+	var confirmed uint64
+	if err := store.db.QueryRowContext(ctx, "SELECT confirmed_at_ms FROM focus_checklists WHERE id=?", batch.ID).
+		Scan(&confirmed); err != nil || confirmed != 11100 {
+		t.Fatalf("settlement changed prompt confirmation to %d, %v", confirmed, err)
+	}
+	assertOpen(bindingOwnerID, false)
+}

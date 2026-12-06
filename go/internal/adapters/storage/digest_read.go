@@ -109,48 +109,92 @@ func (s *Storage) ReadChecklist(ctx context.Context, q core.DigestChecklistQuery
 	}
 	var page core.DigestChecklistPage
 	err := s.transact(ctx, true, func(r records) error {
-		if _, err := digestIdentity(r, q.IdentityID); err != nil {
-			return err
-		}
-		if q.ChecklistID != nil {
-			selected, err := exactDigest(r, q.IdentityID, *q.ChecklistID)
-			if err != nil {
-				return err
-			}
-			page.SelectedChecklist = &selected.DigestChecklist
-			if selected.Projection == core.DigestProjectionIncomingSummary {
-				page.Total = selected.Summary.IncomingCount
-				page.Items = []core.DigestItem{}
-				return nil
-			}
-		}
-		active, err := activeDigest(r, q.IdentityID)
-		if err != nil {
-			return err
-		}
-		if active != nil {
-			page.ActiveChecklist = &active.DigestChecklist
-		}
-		user, err := digestIsUser(r, q.IdentityID)
-		if err != nil || user {
-			return err
-		}
-		count, err := digestInventory(r, q.IdentityID, q.ChecklistID, q.After, q.NowMs)
-		if err != nil {
-			return err
-		}
-		page.Total = count.HeldCount
-		items, err := digestItems(r, digestScope+" ORDER BY i.sequence LIMIT ?5", q.IdentityID, q.ChecklistID, q.NowMs, q.After, q.Limit)
-		if err != nil {
-			return err
-		}
-		page.Items, err = hydrateDigestItems(r, items, q.NowMs)
-		return err
+		return readChecklistPage(r, q, &page)
 	})
 	if err != nil {
 		return core.DigestChecklistPage{}, err
 	}
 	return page, nil
+}
+
+func readChecklistPage(r records, q core.DigestChecklistQuery, page *core.DigestChecklistPage) error {
+	if _, err := digestIdentity(r, q.IdentityID); err != nil {
+		return err
+	}
+	if q.ChecklistID != nil {
+		selected, err := exactDigest(r, q.IdentityID, *q.ChecklistID)
+		if err != nil {
+			return err
+		}
+		page.SelectedChecklist = &selected.DigestChecklist
+		if selected.Projection == core.DigestProjectionIncomingSummary {
+			page.Total = selected.Summary.IncomingCount
+			page.Items = []core.DigestItem{}
+			return nil
+		}
+	}
+	active, err := activeDigest(r, q.IdentityID)
+	if err != nil {
+		return err
+	}
+	if active != nil {
+		page.ActiveChecklist = &active.DigestChecklist
+	}
+	user, err := digestIsUser(r, q.IdentityID)
+	if err != nil || user {
+		return err
+	}
+	count, err := digestInventory(r, q.IdentityID, q.ChecklistID, q.After, q.NowMs)
+	if err != nil {
+		return err
+	}
+	page.Total = count.HeldCount
+	items, err := digestItems(r, digestScope+" ORDER BY i.sequence LIMIT ?5", q.IdentityID, q.ChecklistID, q.NowMs, q.After, q.Limit)
+	if err != nil {
+		return err
+	}
+	page.Items, err = hydrateDigestItems(r, items, q.NowMs)
+	return err
+}
+
+// A pasted wake line may run its prompt callback before paste settlement.
+const digestPromptHandoffOpen = `c.identity_id=?1 AND c.id=?2 AND c.projection='full' AND
+	c.state IN ('claimed','delivered') AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL`
+
+func (s *Storage) ReadDigestPromptHandoff(ctx context.Context, q core.DigestChecklistQuery) (core.DigestChecklistPage, error) {
+	var page core.DigestChecklistPage
+	if q.ChecklistID == nil || !validDigestPage(q.NowMs, q.After, q.Limit) {
+		return page, digestInvalid()
+	}
+	err := s.transact(ctx, true, func(r records) error {
+		var open bool
+		if err := r.one("SELECT EXISTS(SELECT 1 FROM focus_checklists c WHERE "+digestPromptHandoffOpen+
+			" AND EXISTS (SELECT 1 FROM focus_items i WHERE i.checklist_id=c.id))",
+			q.IdentityID, *q.ChecklistID).Scan(&open); err != nil || !open {
+			return err
+		}
+		return readChecklistPage(r, q, &page)
+	})
+	return page, err
+}
+
+// ConfirmDigestPromptHandoff records the context only after the exact prompt
+// commits and has an encodable response. The current batch owns its inputs.
+func (s *Storage) ConfirmDigestPromptHandoff(ctx context.Context, identity core.IdentityID, id core.DigestChecklistID, now uint64) error {
+	if !safeTime(now) {
+		return digestInvalid()
+	}
+	return s.transact(ctx, false, func(r records) error {
+		changed, err := affectedOne(r.exec("UPDATE focus_checklists AS c SET confirmed_at_ms=?3 WHERE "+digestPromptHandoffOpen,
+			identity, id, now))
+		if err != nil || !changed {
+			return err
+		}
+		_, err = r.exec(`UPDATE capture_entries SET batch_id=(SELECT id FROM capture_batches WHERE identity_id=?1 AND closed_ms IS NULL)
+			WHERE identity_id=?1 AND checklist_id=?2 AND kind='input'
+			AND EXISTS(SELECT 1 FROM capture_batches WHERE identity_id=?1 AND closed_ms IS NULL)`, identity, id)
+		return err
+	})
 }
 
 func (s *Storage) ReadHistory(ctx context.Context, q core.DigestChecklistQuery) (core.DigestHistoryPage, error) {

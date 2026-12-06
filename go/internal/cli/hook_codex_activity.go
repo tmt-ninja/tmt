@@ -47,7 +47,7 @@ func (app application) runIndependentCodexPrompt(ctx context.Context, root home.
 		event := ports.CodexHookObservation{Expected: binding, Runtime: incarnation, Session: prompt.Session,
 			Turn: prompt.Turn, Model: prompt.Model, Prompt: prompt.Prompt, Kind: core.CodexHookTurnStarted,
 			Mode: core.ResumeRuntimeEmbedded, ObservedAtMs: hookNowMs()}
-		text, published, err := commitManagedPrompt(ctx, store, target,
+		text, published, err := commitManagedPrompt(ctx, store, target, event.Prompt,
 			func() (string, error) {
 				return renderPromptBoundary(ctx, root, store, target, event.Prompt, &event.KeepOwner)
 			},
@@ -165,7 +165,7 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 					Session: event.Session, Turn: event.Turn, Model: event.Model, Kind: core.CodexHookTurnStarted,
 					Mode: evidence.mode, ObservedAtMs: evidence.observedAt, Prompt: event.Prompt,
 				}
-				context, committed, err := commitManagedPrompt(ctx, store, target,
+				context, committed, err := commitManagedPrompt(ctx, store, target, observation.Prompt,
 					func() (string, error) {
 						return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
 					},
