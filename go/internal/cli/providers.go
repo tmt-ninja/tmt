@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -79,4 +80,34 @@ func providerEnvChangesChild(entries []string, lookup func(string) (string, bool
 func providerEnvChannelRefused() *output.Failure {
 	return bindingFailure("CHANNEL_UNSUPPORTED",
 		"Provider env from providers.toml changes the child environment and is unsupported by message channels.", 1)
+}
+
+// providerProbeLookup is native ProviderEnvironment::with_child_overrides:
+// the provider trees a probe reads, as the child would see them. A file's
+// HOME applies when nonempty, PATH always, and a provider directory variable
+// is set, or unset when empty; other variables do not move a provider tree.
+func providerProbeLookup(lookup func(string) (string, bool), entries []string) func(string) (string, bool) {
+	if len(entries) == 0 {
+		return lookup
+	}
+	type override struct {
+		value string
+		set   bool
+	}
+	overrides := map[string]override{}
+	for _, entry := range entries {
+		key, value, _ := strings.Cut(entry, "=")
+		switch {
+		case key == "HOME" && value != "", key == "PATH":
+			overrides[key] = override{value, true}
+		case invoke.IsProviderHomeKey(key):
+			overrides[key] = override{value, value != ""}
+		}
+	}
+	return func(key string) (string, bool) {
+		if found, ok := overrides[key]; ok {
+			return found.value, found.set
+		}
+		return lookup(key)
+	}
 }

@@ -4914,10 +4914,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     (CHANNEL_DISABLED) before providers.toml; Go checks the channel setting
     later, so with both refusals Go reports the provider file first. Go
     refuses a required channel before its channel preflight; native refuses
-    inside it. Not ported: resume.rs probe environment
-    (`with_child_overrides` for the remembered provider's HOME/PATH), the
-    session-only Digest hook environment and its masked spawn reason (Go has
-    no session-only hook preparation). P3 pty pair (native `pty_host.rs`
+    inside it. The resume session probe reads the provider trees the child
+    would see (native `with_child_overrides`: HOME when nonempty, PATH, the
+    provider directory variables; `providerProbeLookup`,
+    `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
+    hooks already read the child environment (`AddDigestLaunchHooks` uses
+    `command.Env`), so they see the file's variables; native's masked
+    "provider launch preparation failed" diagnostic has no Go counterpart
+    because Go refuses a failed hook preparation instead of continuing (a
+    difference that predates #7316). P3 pty pair (native `pty_host.rs`
     provider_config_show_and_builtin_preflight) follows.
 
 ### Native test mappings from merged main

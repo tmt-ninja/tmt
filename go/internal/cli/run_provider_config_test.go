@@ -120,3 +120,24 @@ func TestExactResumeTakesOnlyTheProviderFileEnvironment(t *testing.T) {
 		t.Fatalf("resume plan = %+v, %v", plan.command, failure)
 	}
 }
+
+// TestResumeProbeSeesTheProviderFileTrees follows native
+// ProviderEnvironment::with_child_overrides: the session probe reads the
+// provider trees under the file's HOME, PATH and provider directories.
+func TestResumeProbeSeesTheProviderFileTrees(t *testing.T) {
+	base := map[string]string{"HOME": "/home/caller", "PATH": "/bin", "CLAUDE_CONFIG_DIR": "/caller/claude", "LANG": "C"}
+	lookup := providerProbeLookup(func(key string) (string, bool) { value, ok := base[key]; return value, ok },
+		[]string{"CLAUDE_CONFIG_DIR=", "CODEX_HOME=/file/codex", "HOME=/file/home", "LANG=fr", "PATH=/file/bin"})
+	for key, want := range map[string]string{"HOME": "/file/home", "PATH": "/file/bin", "CODEX_HOME": "/file/codex", "LANG": "C"} {
+		if got, ok := lookup(key); !ok || got != want {
+			t.Fatalf("%s = %q, %v; want %q", key, got, ok, want)
+		}
+	}
+	if value, ok := lookup("CLAUDE_CONFIG_DIR"); ok {
+		t.Fatalf("an empty provider directory stays set: %q", value)
+	}
+	empty := providerProbeLookup(func(key string) (string, bool) { value, ok := base[key]; return value, ok }, []string{"HOME="})
+	if got, _ := empty("HOME"); got != "/home/caller" {
+		t.Fatalf("an empty HOME replaced the caller's: %q", got)
+	}
+}

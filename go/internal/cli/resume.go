@@ -132,7 +132,12 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if failure != nil {
 		return fail(failure)
 	}
-	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), app.caller.lookup); failure != nil {
+	probe := app.caller.lookup
+	if snapshot.Selected != nil {
+		// Native resume.rs probes the provider tree the exact launch would use.
+		probe = providerProbeLookup(probe, app.providers.ChildEnvironment(string(snapshot.Selected.Driver)))
+	}
+	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), probe); failure != nil {
 		return fail(failure)
 	}
 	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
