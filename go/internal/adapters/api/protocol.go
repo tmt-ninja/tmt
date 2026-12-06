@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -78,6 +79,11 @@ func Decode(body []byte) (Request, *Fault) {
 		return Request{}, &Fault{
 			Code: "API_VERSION_UNSUPPORTED", Message: "Unsupported API major version.", Supported: &version,
 		}
+	}
+	// v1 input is a JSON object for every operation (native api.rs, #7163): an array never
+	// binds by position, and any other value is refused here, once.
+	if !bytes.HasPrefix(bytes.TrimLeft(wire.Input, " \t\r\n"), []byte("{")) {
+		return Request{}, invalid()
 	}
 	anonymous := wire.Originator != nil && *wire.Originator == "anonymous"
 	if wire.Originator != nil && !anonymous {
