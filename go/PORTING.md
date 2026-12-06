@@ -603,9 +603,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     - [ ] A run with no --host in a herdr pane follows native
       Host::for_caller: prepareAgentRun asks the herdr caller once and
       launches as the explicit herdr run (TestRunInHerdrPaneMatchesNative
-      'elected' outcome, CI-only). Open without a refusal: native
-      agent_name's name-agent attempts after admission, and the caller
-      workspace event.
+      'elected' outcome, CI-only). Native run_command/agent_name.rs naming
+      after admission is ported (run_agent_name.go: five attempts at 1, 3,
+      7, 15 and 31 s on a host whose driver declares name-agent, retried
+      only on no_agent/not_ready, ended by a stop, a named agent, a lost
+      binding or a dead owner or child; finish within 3 s reports only a
+      cleanup failure). The TestAgentNaming* rows port native
+      agent_name/tests.rs. Open: the caller workspace event (CLI-34), and a
+      live pair on a herdr fixture that declares name-agent.
     - [x] `tmt run --host tmux NAME AGENT` inside a herdr pane: native
       run_command run_observed refuses an explicit host other than the
       caller's elected host ("The caller is not in the requested tmux host;

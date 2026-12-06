@@ -334,6 +334,14 @@ observeLaunch:
 	if admitted != nil {
 		app.refreshRuntimePaneBadge(ctx, root, *admitted, true)
 	}
+	// Native run.rs: only after this exact child was admitted Running, with
+	// launch storage closed, the agent naming starts beside the wait.
+	var naming *agentNaming
+	if !waitDone && launchStoreClosed && closeErr == nil && admitted != nil &&
+		admitted.Session.RuntimeState == "running" && admitted.Session.Runtime != nil && *admitted.Session.Runtime == foreground {
+		naming = startAgentNaming(ctx, root, agentNameLaunch{identity: admitted.IdentityID, binding: *admitted,
+			owner: intent.Owner, child: foreground})
+	}
 	if !waitDone {
 		if admitted == nil && admissionFailure == nil {
 			_ = warn(stderr, "command started, but runtime ownership could not be recorded; automatic delivery is not established")
@@ -347,6 +355,13 @@ observeLaunch:
 				OwnerPID: intent.Owner.PID, OwnerStart: intent.Owner.StartIdentity}
 		}
 		waited = waitForegroundUsage(ctx, exited, root, app.hookFlusherExecutable, request, stderr)
+	}
+	// The child has ended and given the terminal back, so a cleanup failure
+	// can be said; any other naming outcome is silent.
+	if naming != nil {
+		if cleanupFailed, _ := naming.finish(agentNameFinishWithin); cleanupFailed {
+			_ = warn(stderr, flavor.Binary+": could not clean up the process that named this agent; it may still be running.")
+		}
 	}
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
 	if plainDirect && admitted == nil && verified {
