@@ -126,13 +126,12 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 			}
 			// Native name_bound_agent asks every non-tmux host to name the
 			// agent; the built-in host has no agent names (not_linked).
+			// The completion then inserts session after agentName, and its
+			// warning after session (eb41d40f64, binding_command.rs:953-971).
 			report := bindingSuccess(entry)
 			report.badge = nil
-			report.document = struct {
-				boundIdentityDocument
-				AgentName map[string]string    `json:"agentName"`
-				Session   bindingCallerSession `json:"session"`
-			}{boundIdentityJSON(entry.identity, entry.binding.PaneID), map[string]string{"status": "not_linked"}, bindingCallerSession{}}
+			report.complete = builtInNameDocument(entry)
+			report.document = report.complete(bindCompletion{})
 			return report
 		}
 		if selection.renameAuto && b.externalCaller != nil {
@@ -176,12 +175,22 @@ func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry,
 	}
 	report := bindingSuccess(entry)
 	report.badge = nil
-	report.document = struct {
-		boundIdentityDocument
-		AgentName map[string]string    `json:"agentName,omitempty"`
-		Warnings  []map[string]string  `json:"warnings,omitempty"`
-		Session   bindingCallerSession `json:"session"`
-	}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
+	report.complete = func(completion bindCompletion) any {
+		var warnings []any
+		for _, warning := range names.warnings {
+			warnings = append(warnings, warning)
+		}
+		if warning := completion.jsonWarning(); warning != nil {
+			warnings = append(warnings, warning)
+		}
+		return struct {
+			boundIdentityDocument
+			AgentName map[string]string    `json:"agentName,omitempty"`
+			Warnings  []any                `json:"warnings,omitempty"`
+			Session   bindingCallerSession `json:"session"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, warnings, completion.document()}
+	}
+	report.document = report.complete(bindCompletion{})
 	return guardedAddSuccess{report, names.diagnostic, names.hint}
 }
 
@@ -224,14 +233,42 @@ func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.Exter
 	return entry, endpoint, failure
 }
 
-func bindingSuccess(entry bindingEntry) bindingReport {
-	return bindingReport{
-		server: workspaceBindingServer(entry.binding),
-		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
-		document: struct {
+// builtInNameDocument is native's Bound name in a built-in member pane:
+// name_bound_agent asks every non-tmux host, and the built-in host has no
+// agent names, so agentName is not_linked.
+func builtInNameDocument(entry bindingEntry) func(bindCompletion) any {
+	return func(completion bindCompletion) any {
+		var warnings []any
+		if warning := completion.jsonWarning(); warning != nil {
+			warnings = append(warnings, warning)
+		}
+		return struct {
 			boundIdentityDocument
-			Session bindingCallerSession `json:"session"`
-		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), bindingCallerSession{}},
+			AgentName map[string]string    `json:"agentName"`
+			Session   bindingCallerSession `json:"session"`
+			Warnings  []any                `json:"warnings,omitempty"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), map[string]string{"status": "not_linked"},
+			completion.document(), warnings}
+	}
+}
+
+func bindingSuccess(entry bindingEntry) bindingReport {
+	document := func(completion bindCompletion) any {
+		var warnings []any
+		if warning := completion.jsonWarning(); warning != nil {
+			warnings = append(warnings, warning)
+		}
+		return struct {
+			boundIdentityDocument
+			Session  bindingCallerSession `json:"session"`
+			Warnings []any                `json:"warnings,omitempty"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), completion.document(), warnings}
+	}
+	return bindingReport{
+		bound: entry.binding, completion: &bindCompletion{}, complete: document,
+		server:   workspaceBindingServer(entry.binding),
+		badge:    &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
+		document: document(bindCompletion{}),
 		render: func(w io.Writer) error {
 			return success(w, fmt.Sprintf("Bound %s identity '%s' on pane %s", entry.identity.Lifetime, entry.identity.Name, entry.binding.PaneID))
 		},

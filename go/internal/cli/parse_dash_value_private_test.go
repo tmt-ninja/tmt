@@ -5,7 +5,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -372,21 +371,13 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"hook worker undecodable": {"__hook", "claude", "--worker"},
 		"hook worker over budget": {"__hook", "claude", "--worker", "--work-budget-ms", "2001"},
 		"hook worker budget text": {"__hook", "claude", "--worker", "--work-budget-ms", "+5"},
-	}
-	// Go-only rows run only in Go: a valid caller-session line that reaches
-	// Go's unported marker would run native's real discovery worker.
-	goOnlyCases := map[string][]string{
-		"unported hook caller session": {"__hook", "claude", "--caller-session", "--worker"},
-	}
-	goOnly := map[string]string{
-		"unported hook caller session": "status=2 error: Command '__hook --caller-session' is not yet ported",
+		// Native caller_session_command::worker: with no provider marker in
+		// the private environment it refuses as "environment" before any probe.
+		"hook caller session worker": {"__hook", "claude", "--caller-session", "--worker"},
 	}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
-		rows := maps.Clone(cases)
-		if rt.name == "go" {
-			maps.Copy(rows, goOnlyCases)
-		}
+		rows := cases
 		world := t.TempDir()
 		root := storagetest.Seed(t, filepath.Join(world, "state"))
 		env := clitest.RequireEnvironment(t, []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
@@ -411,15 +402,10 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 			t.Logf("%s %s: %s", rt.name, name, results[rt.name][name])
 		}
 	}
-	for name, want := range goOnly {
-		if got := results["go"][name]; got != want {
-			t.Fatalf("Go %s = %s, want %s", name, got, want)
-		}
+	if got := results["go"]["hook caller session worker"]; got != "status=1 warning: caller session not recorded: environment" {
+		t.Fatalf("Go caller-session worker = %s", got)
 	}
 	for name, got := range results["go"] {
-		if _, ok := goOnly[name]; ok {
-			continue
-		}
 		if strings.HasPrefix(got, "status=0") {
 			t.Fatalf("Go %s was accepted: %s", name, got)
 		}

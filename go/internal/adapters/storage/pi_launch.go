@@ -95,7 +95,8 @@ func (r bindingRows) admitPlainPi(admission ports.LaunchAdmission, binding core.
 	resume := admission.Intent.Resume
 	resuming := resume != nil && resume.PendingAtMs != nil
 	if resuming {
-		if resume.Driver != piDriver || binding.Session.RuntimeState == "running" {
+		// A stale running key passed the CLI's can_admit gate before launch.
+		if resume.Driver != piDriver {
 			return nil, nil
 		}
 		if stored.session != nil && *stored.session != resume.ProviderSession {

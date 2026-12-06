@@ -147,6 +147,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `hook_queue_bootstrap.go:openHookSQLite` | `NoFollow` | `storage/hook_queue.rs::HookQueue::connect`: `READ_WRITE, NO_MUTEX, NOFOLLOW`. |
   | `hook_queue.go:HookQueueHasPending` | `NoFollow` | `storage/hook_queue.rs::HookQueue::has_pending`: `READ_ONLY, NO_MUTEX, NOFOLLOW`, at zero busy timeout. |
   | `hook_capture_prepare.go:OpenExistingCapture` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go uses it for bounded provider callbacks and queued diagnostic writes. |
+  | `codex_thread_index.go:ReadCodexThreadRollout` | `NoFollow` | `drivers/codex/caller_session.rs::indexed_path`: `READ_ONLY, NOFOLLOW, URI` with `mode=ro&readonly_shm=1`, at zero busy timeout, after refusing a linked database or WAL without shared memory. |
   | `hook_capture_prepare.go:openHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
   | `hook_capture_prepare.go:readCaptureSnapshot` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare` and `CaptureEvent::follow_up_context`: `READ_ONLY`, with stock VFS and close policy. |
   | `compaction.go:compactionDSN` | `NoCheckpointOnClose` | `storage/compaction.rs::compact_with`: `READ_WRITE` with no create, zero busy timeout, then `NO_CKPT_ON_CLOSE`. |
@@ -3010,17 +3011,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   (#3536), driver-switch 2 and run-harness 3 (move, auto-name, exact
   remembered resume) and direct-session 4 (refusals). Parked, owners named, until their port lands (they
   run on go-3/agy-hooks, which merges go-2/remembered-bind):
-  - hand-resume 32 (tmux and external, Claude and Codex): unselected
-    after run 47657078428. go-3 owns native complete_binding and
-    caller-session discovery needed by this/name/add before the first
-    hook; independent hook startup admission is already ported.
-  - direct-session 14 (Codex fresh/remembered/hook-switch resume
-    addresses, the output-first flush, and the 10 'preserves successful
-    commands and admits only exact main sessions' rows): all need native's
-    direct provider conversation discovery (caller_session_command, the
-    `--caller-session` worker and caller-session-refusals.json), not ported
-    and not yet owned (run 47653800693). The 4 'refuses an unbound provider
-    or unrelated bound shell' rows pass and run on Go.
+  - hand-resume 32 (tmux and external, Claude and Codex): hook-time
+    adoption of an ended or remembered session, CLI-29b2 (go-2) and R4
+    (go-1). All 32 failed on Go.
+  - direct-session: the 4 'refuses an unbound provider or unrelated
+    bound shell' rows run on Go; the 10 'preserves successful commands and
+    admits only exact main sessions' rows and the 3 Codex resume-address
+    rows and the output-first flush row run with go-3's caller-session
+    port (complete-binding).
   - run-harness 'resumes a verified bound seat through its recorded
     wrapper, observed model and bounded preset': failed on Go.
   - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over
@@ -3265,9 +3263,16 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Open: Codex hook paths do not name their server yet (rebase onto go-2's
   codex-cb first); Agy tool activity names none (its storage reports only
-  waitingSince); `--caller-session` (caller_session_command: post-output
-  discovery, its worker and caller-session-refusals.json) is open, owner
-  go-3 (lead 12-06; 14 direct-session rows wait on it). In both runtimes the parent captures after the session commit
+  waitingSince). `__hook --caller-session` is native
+  caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
+  on the tmux, approved external and built-in hosts, and `add`/`name` run
+  native complete_binding plus the Bound session completion
+  (`caller_session_completion.go`). Each driver's starting propose
+  (Codex same-runtime turnover as Resumed) commits through one generic
+  writer, storage `CommitIndependentSession` (native commit_session, go-3).
+  Native refused_start runs on the stored state before admission and
+  records through the same writer (record_start_refusal, diagnostic only).
+  In both runtimes the parent captures after the session commit
   and Pi runs its hook synchronously, so the Pi channel listens only after
   that capture: channel readiness trails session admission, and the
   pi-channel reentry case waits for the channel socket first.

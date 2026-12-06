@@ -76,9 +76,19 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return refuse(bindingUnverified())
 	}
 
+	// Native can_admit (run_command/run.rs:548-605) is the liveness gate
+	// before every launch intent; storage keeps only the exact-row fence.
+	canAdmit, failure := foregroundLaunchAdmission(ctx, store, &entry, plan.resume != nil, stderr)
+	if failure != nil {
+		return refuse(failure)
+	}
+	plan.admissionOff = !canAdmit
 	if plan.plain {
 		return app.launchPlainForeground(ctx, root, store, entry, plan, refuse, stdout, stderr)
 	}
+	// Native run.rs updates the pane cosmetics (badge, border hint) right
+	// after can_admit, before the channel lease and the launch intent.
+	app.refreshForegroundPane(ctx, root, entry, stderr)
 	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
 	if err != nil || intent == nil {
 		var typed *core.RequestFailure
@@ -87,6 +97,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}
 		if plan.resume != nil && (err == nil || errors.Is(err, errHookLaunchChanged)) {
 			return refuse(resumeConflict())
+		}
+		if errors.Is(err, errHookLaunchChanged) {
+			// Native begin_launch_observation refusal (run.rs:752-760).
+			return refuse(bindingFailure("RUNTIME_CONFLICT",
+				"The binding changed before launch. No new agent was launched; inspect the member and rerun this command.", 1))
 		}
 		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the provider launch intent. No agent was launched.", 1)
 		return refuse(failure)
@@ -161,7 +176,6 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer signal.Stop(interrupts)
 	// Native run_command/run.rs refreshes the committed server before
 	// spawning the foreground. Built-in capture follows member confirmation.
-	app.refreshForegroundPane(ctx, root, entry, stderr)
 	if plan.autoNameNotice != "" {
 		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
 	}
@@ -290,6 +304,10 @@ observeLaunch:
 					break
 				}
 			}
+			if plan.admissionOff {
+				// Native admit_foreground with can_admit false admits nothing.
+				break
+			}
 			admitted, err = app.admitHookLaunchWithChannel(admitCtx, root, intent, main, thread, plan.channelChoice)
 			if plan.resume != nil && admitted == nil {
 				admissionFailure = resumeAdmissionFailure(err)
@@ -371,7 +389,9 @@ observeLaunch:
 		}
 	}
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
-	if plainDirect && admitted == nil && verified {
+	// Native admit_foreground returns before any child admission or exit
+	// record when can_admit is false (admission.rs:108-129).
+	if plainDirect && admitted == nil && verified && !plan.admissionOff {
 		if err := settleFreshReapedLaunch(ctx, store, *intent, ownedForeground, child.Process.Pid); err != nil {
 			_ = warn(stderr, "could not record the reaped launch; inspect identity status before retrying")
 		}
@@ -723,7 +743,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	outcome := map[runtime.State]ports.PlainOutcome{runtime.Alive: ports.PlainRunning,
 		runtime.Suspended: ports.PlainStopped, runtime.UnreapedZombie: ports.PlainExited}[owned.State]
 	runtimeChild := core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
-	if outcome != 0 && owned.Incarnation.PID == child.Process.Pid && owned.Incarnation.Valid() {
+	if outcome != 0 && owned.Incarnation.PID == child.Process.Pid && owned.Incarnation.Valid() && !plan.admissionOff {
 		admit, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		err := store.Write(admit, func(tx ports.StoreTx) error {
 			var err error

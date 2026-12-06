@@ -35,6 +35,9 @@ import (
 type foregroundLaunch func(context.Context, home.Root, ports.Store, bindingEntry, runPlan, io.Writer, io.Writer) int
 
 type runPlan struct {
+	// admissionOff is native can_admit false: the launch runs, but its
+	// foreground is never admitted (automatic delivery is off).
+	admissionOff bool
 	// builtin: the caller is in no host, so the built-in host runs it.
 	builtin       bool
 	binding       bindingSelection
