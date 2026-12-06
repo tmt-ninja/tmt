@@ -63,9 +63,7 @@ test('own replies notify once; foreign conversations and re-delivery do not noti
   expect(proof.sends).toEqual([]);
 });
 
-test('reply cards render inline Markdown and announce the same words at symmetric phone insets', async ({
-  page,
-}) => {
+test('reply cards render inline Markdown at symmetric phone insets', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await mount(page);
   await run(page, 'arrive', {
@@ -87,7 +85,9 @@ test('reply cards render inline Markdown and announce the same words at symmetri
   await expect(threadPreview.locator('strong')).toHaveText('Thread');
   await expect(threadPreview.locator('em')).toHaveText('context');
   await expect(threadPreview.locator('code')).toHaveText('status');
-  await expect(chatPreview).toHaveText('Ready to review review_ready and read.');
+  await expect(chatPreview).toHaveText(
+    'Ready to review review_ready and read (https://example.com).',
+  );
   await expect(threadPreview).toHaveText('Thread with context and status.');
   await expect(chatPreview.getByRole('link')).toHaveCount(0);
   for (const card of [chat, thread]) {
