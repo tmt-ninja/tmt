@@ -73,6 +73,18 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
         await page.evaluate((value) => localStorage.setItem('tmt-ui-theme', value), theme);
         await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
         await mine.scrollIntoViewIfNeeded();
+        const memberStart = await mine.locator('.team-work-row').evaluate((row, width) => {
+          const leading = row.querySelector(width === 390 ? '.team-work-name' : '.team-work-mark')!;
+          const rect = row.getBoundingClientRect();
+          const style = getComputedStyle(row);
+          return {
+            actual: leading.getBoundingClientRect().left,
+            expected: rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+          };
+        }, width);
+        expect(memberStart.actual, 'flat My team starts at the row padding').toBe(
+          memberStart.expected,
+        );
         // My team keeps the blocks' column: the same start and end as the page's to-do.
         const team = (await mine.boundingBox())!;
         // A block's content box: its edges less its padding, as the page layout spec reads it.

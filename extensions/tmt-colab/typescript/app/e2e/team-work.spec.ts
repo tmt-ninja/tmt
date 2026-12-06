@@ -40,6 +40,15 @@ for (const width of [1440, 390])
       const cards = tree.getByRole('list', { name: 'Team' });
       await expect(cards).toContainText('2 questions');
       await expect(cards).toContainText('56%');
+      const kpis = cards.getByRole('listitem');
+      await expect(kpis).toHaveCount(3);
+      if (width === 1440) {
+        const row = (await tree.locator('.team-work-tree').boundingBox())!;
+        const first = (await kpis.nth(0).boundingBox())!;
+        const last = (await kpis.nth(2).boundingBox())!;
+        expect(first.x, 'first KPI shares the tree left edge').toBe(row.x);
+        expect(last.x + last.width, 'last KPI reaches the tree right edge').toBe(row.x + row.width);
+      }
       // The leads who report to you; a page under no team is not a row.
       const rows = tree.locator('.team-work-row');
       await expect(rows.locator('.team-work-name > a')).toHaveText(['tmt-gui', 'tmt-core']);

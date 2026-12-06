@@ -13,7 +13,8 @@
 }
 .team-work-row {
   display: grid;
-  grid-template-columns: 24px 28px minmax(0, 1fr) 132px 96px 56px;
+  --team-work-member-columns: 28px minmax(0, 1fr) 132px 96px 56px;
+  grid-template-columns: 24px var(--team-work-member-columns);
   align-items: center;
   gap: var(--tmt-ui-space-s);
   min-height: 52px;
@@ -106,8 +107,8 @@
   height: 20px;
   padding: 0 8px;
   border-radius: var(--tmt-ui-radius-pill);
-  background: var(--tmt-ui-color-text);
-  color: var(--tmt-ui-surface-paper);
+  background: var(--tmt-ui-surface-mention-agent);
+  color: var(--tmt-ui-color-text);
   font-size: var(--tmt-ui-ref-size-1);
   font-weight: 700;
   white-space: nowrap;
@@ -120,6 +121,20 @@
   display: grid;
   gap: var(--tmt-ui-space-s);
   margin-block: var(--tmt-ui-space-m);
+}
+/* The flat card has no expandable rows. Only the Work home tree reserves a toggle column. */
+.team-work-mine .team-work-row {
+  grid-template-columns: var(--team-work-member-columns);
+}
+.team-work-mine .team-work-toggle {
+  display: none;
+}
+.team-work-mine .team-work-name {
+  flex-wrap: nowrap;
+}
+.team-work-mine .team-work-leads {
+  flex: none;
+  white-space: nowrap;
 }
 /* On a Work page, My team keeps the blocks' column: their inset and their comment lane. */
 .structured-page-stage > .team-work-mine {
@@ -142,7 +157,7 @@
 @media (max-width: 640px) {
   .team-work-row {
     /* Fixed progress and needs-you tracks, so every row's columns line up. */
-    grid-template-columns: 24px minmax(0, 1fr) 48px 92px;
+    --team-work-member-columns: minmax(0, 1fr) 48px 92px;
     padding-inline-start: calc(var(--tmt-ui-space-s) + var(--team-work-depth, 0) * 16px);
   }
   .team-work-name a {
