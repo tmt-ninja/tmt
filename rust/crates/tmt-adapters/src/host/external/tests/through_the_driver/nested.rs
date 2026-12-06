@@ -537,11 +537,17 @@ fn a_nested_caller_reads_one_pinned_chain_and_one_tmux_pane() {
     );
 }
 
-/// Counts the pinned reads a runner is asked for, and runs everything.
+/// Counts pinned-chain reads. A native link read no longer marks one: the plain caller
+/// chain reads links natively too (#6705), so the count comes from the pinned reader itself.
 #[derive(Clone)]
 struct Counting<R> {
     inner: R,
-    pinned: Rc<RefCell<usize>>,
+}
+
+impl<R> Counting<R> {
+    fn pinned() -> usize {
+        crate::process::ancestry::PINNED_READS.with(std::cell::Cell::get)
+    }
 }
 
 impl<R: CommandRunner> CommandRunner for Counting<R> {
@@ -550,19 +556,10 @@ impl<R: CommandRunner> CommandRunner for Counting<R> {
         pid: u64,
         deadline: Instant,
     ) -> Option<crate::process::ancestry::ProcessLink> {
-        *self.pinned.borrow_mut() += 1;
         self.inner.process_link(pid, deadline)
     }
 
     fn execute(&self, request: CommandRequest<'_>) -> Result<CommandOutput, CommandError> {
-        let args: Vec<_> = request
-            .args
-            .iter()
-            .map(|arg| arg.to_string_lossy())
-            .collect();
-        if args.iter().any(|arg| arg == "ppid=") && args.iter().any(|arg| arg == "lstart=") {
-            *self.pinned.borrow_mut() += 1;
-        }
         self.inner.execute(request)
     }
 }
@@ -633,8 +630,8 @@ fn a_caller_named_by_one_host_or_none_reads_no_pinned_chain() {
     let chain = ancestors();
     let counting = |pane| Counting {
         inner: Nested { pane },
-        pinned: Rc::default(),
     };
+    let before = Counting::<Nested>::pinned();
     let external = counting(None);
     let (pid, _) = live();
     let host = choose(
@@ -645,7 +642,7 @@ fn a_caller_named_by_one_host_or_none_reads_no_pinned_chain() {
         false,
     );
     assert_eq!(host.unwrap(), HostKind::External(fake()));
-    assert_eq!(*external.pinned.borrow(), 0);
+    assert_eq!(Counting::<Nested>::pinned(), before);
     let builtin = counting(Some(chain[0]));
     let caller = CallerEnvironment {
         tmux: Some("/tmp/nest.sock,1,0".into()),
@@ -665,7 +662,7 @@ fn a_caller_named_by_one_host_or_none_reads_no_pinned_chain() {
         (host.primary, host.pinned_caller_pane()),
         (HostKind::Tmux, None)
     );
-    assert_eq!(*builtin.pinned.borrow(), 0);
+    assert_eq!(Counting::<Nested>::pinned(), before);
 }
 
 #[test]
