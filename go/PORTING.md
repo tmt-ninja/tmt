@@ -2869,14 +2869,18 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Resume and terminal consumer rows (go-3/day, run 47649536188 against
   baseline 47649165336). The Go allowlist runs the Ops live-screen case
   (#3536), driver-switch 2 and run-harness 3 (move, auto-name, exact
-  remembered resume). Parked, owners named, until their port lands (they
+  remembered resume) and direct-session 4 (refusals). Parked, owners named, until their port lands (they
   run on go-3/agy-hooks, which merges go-2/remembered-bind):
   - hand-resume 32 (tmux and external, Claude and Codex): hook-time
     adoption of an ended or remembered session, CLI-29b2 (go-2) and R4
     (go-1). All 32 failed on Go.
-  - direct-session 4 failed (Codex fresh/remembered/hook-switch resume
-    addresses; the output-first flush) and 14 whose titles never matched
-    the parameterized test names (corrected, not yet run).
+  - direct-session 14 (Codex fresh/remembered/hook-switch resume
+    addresses, the output-first flush, and the 10 'preserves successful
+    commands and admits only exact main sessions' rows): all need native's
+    direct provider conversation discovery (caller_session_command, the
+    `--caller-session` worker and caller-session-refusals.json), not ported
+    and not yet owned (run 47653800693). The 4 'refuses an unbound provider
+    or unrelated bound shell' rows pass and run on Go.
   - run-harness 'resumes a verified bound seat through its recorded
     wrapper, observed model and bounded preset': failed on Go.
   - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over
