@@ -112,6 +112,8 @@ const linked = (): StoredWork => ({
 let root: Root | undefined;
 /** This page's title; the `filled` scenario gives it one that cannot fit. */
 let pageTitle = 'Release plan';
+/** This page's icon (#6997), as the owner's picker last set it. */
+let pageIcon: string | undefined;
 
 /**
  * `scenario`: `tree` has four direct sub-pages and a three-level branch; `empty` has none;
@@ -124,7 +126,9 @@ export function mountWorkPage(
   owner = false,
   scenario: 'tree' | 'empty' | 'many' | 'filled' | 'work-fields' = 'tree',
   tall = false,
-  activityState?: 'working' | 'possibly-stalled' | 'unknown' | 'waiting-ci',
+  /** `needs-you`: the serve's state counts the page's waiting question, and its `ownState` (what the
+   * page's own status shows, #6997) does not. */
+  activityState?: 'working' | 'possibly-stalled' | 'unknown' | 'waiting-ci' | 'needs-you',
   /** The bar's status details filled (#6652): a long blocked reason, three PRs and eight projects;
    * or minimal, with no owner, fields or PR. */
   fill?: 'long' | 'minimal',
@@ -213,7 +217,7 @@ export function mountWorkPage(
           ['B2', 'todo', { checked: true }, 'List the risks'],
           ['B3', 'todo', { checked: false }, 'Sign off the plan'],
           ['D1', 'todo', { checked: false }, 'Pick the date'],
-          ['D2', 'question', { kind: 'short', state: 'waiting' }, 'Ship this week?'],
+          ['D2', 'question', { kind: 'short' }, 'Ship this week?'],
         ] as const
       ).map(([pos, type, props, s], index) => [
         id(210 + index),
@@ -227,17 +231,50 @@ export function mountWorkPage(
       props: {},
       text: { s: 'Ship after the checks pass.', marks: [] },
     },
+    // A tall page of blocks scrolls its heading under the bar (#6997).
+    ...(tall
+      ? Object.fromEntries(
+          Array.from({ length: 60 }, (_, index) => [
+            id(600 + index),
+            {
+              type: 'paragraph',
+              parent: 'root',
+              pos: `E${String(index).padStart(2, '0')}`,
+              props: {},
+              text: { s: 'Plan paragraph.', marks: [] },
+            },
+          ]),
+        )
+      : {}),
   };
   const view = (): PageView => ({
     title: pageTitle,
+    ...(pageIcon ? { icon: pageIcon } : {}),
+    ...(scenario === 'work-fields' ? { originalAuthor: 'Ben Hsieh' } : {}),
     source,
-    ...(scenario === 'work-fields' ? { pageType: 'blocks' as const, blocks: starter } : {}),
+    ...(scenario === 'work-fields'
+      ? {
+          pageType: 'blocks' as const,
+          blocks: starter,
+          // The question block waits because its registered question has no answer (#6997).
+          questions: [
+            {
+              id: id(214),
+              title: 'Ship this week?',
+              state: 'open' as const,
+              attribution: { writerId: id(4), timeMs: 1 },
+            },
+          ],
+          threads: [],
+        }
+      : {}),
     state: manualState,
     pageState: manualState,
     workFacts: {
       state:
         activityState ??
         (fill === 'minimal' ? 'discussing' : scenario === 'work-fields' ? 'blocked' : 'working'),
+      ...(activityState === 'needs-you' ? { ownState: 'working' as const } : {}),
       known: true,
       pulls:
         fill === 'long'
@@ -292,6 +329,7 @@ export function mountWorkPage(
                 done: 0,
                 total: 1,
                 state: 'needs-you' as const,
+                questions: 1,
               },
             ],
           }
@@ -394,7 +432,8 @@ export function mountWorkPage(
           throw new SaveRefused('COLAB_STALE_BASE', 'Page metadata changed.');
         }
         pageTitle = String(body.title);
-      } else manualState = body.state as PageState;
+      } else if (action === 'page.icon') pageIcon = (body.icon as string | null) ?? undefined;
+      else manualState = body.state as PageState;
       publish?.(view());
     },
     async work(action, body) {

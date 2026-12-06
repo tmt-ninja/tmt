@@ -1,14 +1,20 @@
 //! One presentation of acquired recipient counts and optional context usage.
 use super::*;
-use crate::board::{inventory::ContextUsage, unread::Count};
+use crate::board::{app::NewlineKey, inventory::ContextUsage, unread::Count};
 use ratatui::text::Span;
-use tmt_cli_style::theme::screen::{self, ChipKind, ChipState};
+use tmt_cli_style::{
+    Glyphs,
+    mark::Mark,
+    theme::screen::{self, ChipKind, ChipState},
+};
 
 pub(in crate::board) struct Info<'a> {
+    pub glyphs: Glyphs,
     pub name: &'a str,
     pub focused: bool,
     pub cut: bool,
-    pub shell: bool,
+    pub shell: Option<crate::board::composer::RunVisibility>,
+    pub newline: NewlineKey,
     pub checklist: bool,
     pub keep_reply: bool,
     pub keep_reply_key: Option<String>,
@@ -34,11 +40,17 @@ impl Info<'_> {
         if let Some(unread) = self.unread {
             spans.push(Span::raw("  "));
             spans.push(if self.focused {
-                crate::board::state_cell::unread_mark(unread, look)
-                    .unwrap_or_else(|| Span::styled("●", look.role(Role::Muted)))
+                crate::board::state_cell::unread_mark(unread, look, self.glyphs).unwrap_or_else(
+                    || Span::styled(Mark::Running.glyph(self.glyphs), look.role(Role::Muted)),
+                )
             } else {
                 Span::styled(
-                    if unread.total > 0 { "●" } else { "○" },
+                    if unread.total > 0 {
+                        Mark::Running
+                    } else {
+                        Mark::Offline
+                    }
+                    .glyph(self.glyphs),
                     look.role(Role::Dim),
                 )
             });
@@ -52,9 +64,16 @@ impl Info<'_> {
                 look.role(text_role),
             ));
         }
-        if self.shell {
+        if let Some(visibility) = self.shell {
+            use crate::board::composer::RunVisibility;
+            let name = crate::board::notes::single_line(self.name);
+            let label = match (visibility, words) {
+                (RunVisibility::Public, true) => format!(" · ! run · {name} sees the result"),
+                (RunVisibility::Public, false) => format!(" · ! run for {name}"),
+                (RunVisibility::Private, _) => " · !! run · only you".into(),
+            };
             spans.push(Span::styled(
-                " · Run command",
+                label,
                 look.role(if self.focused {
                     Role::Waiting
                 } else {
@@ -87,22 +106,19 @@ impl Info<'_> {
     fn hints(&self, words: bool, gap: &str, look: Look) -> Line<'static> {
         let mut items: Vec<(String, String, Role)> = Vec::new();
         if let Some(key) = self.keep_reply_key.as_deref() {
-            let (label, role) = if self.keep_reply {
-                (" ⚑ keeping reply", Role::Waiting)
-            } else {
-                (" keep reply", Role::Muted)
+            let mark = Mark::KeepReply.glyph(self.glyphs);
+            let label = match (words, self.keep_reply) {
+                (true, true) => format!(" {mark} keep reply"),
+                (true, false) => " keep reply".into(),
+                (false, true) => format!(" {mark}"),
+                (false, false) => String::new(),
             };
-            items.push((
-                key.to_owned(),
-                if words {
-                    label.to_owned()
-                } else if self.keep_reply {
-                    " ⚑".to_owned()
-                } else {
-                    String::new()
-                },
-                role,
-            ));
+            let role = if self.keep_reply {
+                Role::Waiting
+            } else {
+                Role::Muted
+            };
+            items.push((key.to_owned(), label, role));
         }
         if self.cut {
             items.push((
@@ -115,15 +131,32 @@ impl Info<'_> {
                 Role::Muted,
             ));
         }
-        items.push((
-            crate::board::mentions::PRIMARY_TRIGGER.to_owned(),
-            if words {
-                " mention".to_owned()
-            } else {
-                String::new()
-            },
-            Role::Muted,
-        ));
+        if self.shell.is_some() {
+            items.push((
+                "⏎".into(),
+                if words { " run".into() } else { String::new() },
+                Role::Muted,
+            ));
+            items.push((
+                self.newline.inline_label().into(),
+                if words {
+                    " new line".into()
+                } else {
+                    String::new()
+                },
+                Role::Muted,
+            ));
+        } else {
+            items.push((
+                crate::board::mentions::PRIMARY_TRIGGER.to_owned(),
+                if words {
+                    " mention".to_owned()
+                } else {
+                    String::new()
+                },
+                Role::Muted,
+            ));
+        }
         if self.checklist {
             items.push((
                 "^L".to_owned(),
@@ -235,13 +268,15 @@ mod tests {
     fn composer_footer_keeps_three_hints_with_accent_keys_and_dims_unfocused() {
         let look = Look::default();
         let focused = Info {
+            glyphs: Glyphs::Unicode,
             name: "worker",
             focused: true,
             cut: false,
-            shell: false,
+            shell: None,
+            newline: NewlineKey::Alt,
             checklist: true,
             keep_reply: false,
-            keep_reply_key: Some("^T".into()),
+            keep_reply_key: Some("^K".into()),
             unread: Some(Count::default()),
             context: None,
         };
@@ -254,7 +289,7 @@ mod tests {
             .collect();
         assert!(
             row.trim_end()
-                .ends_with("^T keep reply    @ mention    ^L checklist"),
+                .ends_with("^K keep reply    @ mention    ^L checklist"),
             "{row:?}"
         );
         assert!(!row.contains("open request"), "{row:?}");
@@ -266,15 +301,15 @@ mod tests {
             let byte = text.find(needle).unwrap();
             text[..byte].chars().count()
         };
-        let t_col = cell_at(&row, "^T");
+        let t_col = cell_at(&row, "^K");
         assert_eq!(
             buffer.content[100 + t_col].fg,
             look.role(Role::Accent).fg.unwrap()
         );
         assert_eq!(buffer.content[100 + t_col].bg, ratatui::style::Color::Reset);
 
-        // Active keep_reply renders `^T` (Accent) + ` ⚑ keeping reply` (Waiting).
-        let active = Info {
+        // Active keep_reply renders `^K` (Accent) + ` ⚑ keep reply` (Waiting).
+        let mut active = Info {
             keep_reply: true,
             ..focused
         };
@@ -287,14 +322,32 @@ mod tests {
         assert!(
             active_row
                 .trim_end()
-                .ends_with("^T ⚑ keeping reply    @ mention    ^L checklist"),
+                .ends_with("^K ⚑ keep reply    @ mention    ^L checklist"),
             "{active_row:?}"
         );
-        let flag_col = cell_at(&active_row, "⚑ keeping reply");
+        let flag_col = cell_at(&active_row, "⚑ keep reply");
         assert_eq!(
             active_buf.content[100 + flag_col].fg,
             look.role(Role::Waiting).fg.unwrap()
         );
+        active.glyphs = Glyphs::Ascii;
+        let mut ascii_buf = Buffer::empty(area);
+        active.paint(&mut ascii_buf, area, look, false);
+        let ascii_row: String = ascii_buf.content[100..]
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            ascii_row
+                .trim_end()
+                .ends_with("^K & keep reply    @ mention    ^L checklist"),
+            "{ascii_row:?}"
+        );
+        assert_eq!(
+            ascii_buf.content[100 + flag_col].fg,
+            look.role(Role::Waiting).fg.unwrap()
+        );
+        active.glyphs = Glyphs::Unicode;
 
         // Unfocused dims the entire row.
         let unfocused = Info {
@@ -307,7 +360,7 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        let dim_t = cell_at(&dim_row, "^T");
+        let dim_t = cell_at(&dim_row, "^K");
         assert_eq!(
             dim_buf.content[100 + dim_t].fg,
             look.role(Role::Dim).fg.unwrap()
@@ -336,11 +389,11 @@ mod tests {
         };
         let row80 = render_row(80);
         assert!(
-            row80.contains("^T keep reply    @ mention    ^L checklist"),
+            row80.contains("^K keep reply    @ mention    ^L checklist"),
             "{row80:?}"
         );
         let row60 = render_row(60);
-        assert!(row60.ends_with("^T  @  ^L"), "{row60:?}");
+        assert!(row60.ends_with("^K  @  ^L"), "{row60:?}");
 
         // Selection in Talk composer adds `^X cut`.
         let with_cut = Info {
@@ -354,19 +407,55 @@ mod tests {
         assert!(
             cut_row
                 .trim_end()
-                .ends_with("^T keep reply    ^X cut    @ mention    ^L checklist"),
+                .ends_with("^K keep reply    ^X cut    @ mention    ^L checklist"),
             "{cut_row:?}"
         );
+    }
+
+    #[test]
+    fn run_composer_shows_a_newline_key_the_terminal_supports() {
+        use crate::board::composer::RunVisibility;
+        for width in [160, 100, 80, 60] {
+            for (newline, expected, absent) in [
+                (NewlineKey::Alt, "Alt+Enter", "⇧⏎"),
+                (NewlineKey::Shift, "⇧⏎", "Alt+Enter"),
+            ] {
+                let info = Info {
+                    glyphs: Glyphs::Unicode,
+                    name: "worker",
+                    focused: true,
+                    cut: false,
+                    shell: Some(RunVisibility::Public),
+                    newline,
+                    checklist: true,
+                    keep_reply: false,
+                    keep_reply_key: None,
+                    unread: None,
+                    context: None,
+                };
+                let area = Rect::new(0, 0, width, 2);
+                let mut buffer = Buffer::empty(area);
+                info.paint(&mut buffer, area, Look::default(), false);
+                let row: String = buffer.content[usize::from(width)..]
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect();
+                assert!(row.contains(expected), "{width}: {row}");
+                assert!(!row.contains(absent), "{width}: {row}");
+            }
+        }
     }
 
     #[test]
     fn context_keeps_known_zero_and_omits_an_unknown_window_and_observation() {
         let look = Look::default();
         let mut info = Info {
+            glyphs: Glyphs::Unicode,
             name: "worker",
             focused: true,
             cut: false,
-            shell: false,
+            shell: None,
+            newline: NewlineKey::Alt,
             checklist: false,
             keep_reply: false,
             keep_reply_key: None,

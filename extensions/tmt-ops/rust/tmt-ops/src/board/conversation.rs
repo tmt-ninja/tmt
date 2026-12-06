@@ -15,7 +15,7 @@ use ratatui::{
     layout::Rect,
     text::{Line, Span},
 };
-use tmt_cli_style::Role;
+use tmt_cli_style::{Role, mark::Mark};
 use tmt_tui::components::strip;
 use unicode_width::UnicodeWidthStr;
 
@@ -58,6 +58,46 @@ pub struct SendNowDone {
 
 pub(super) type ConversationKey = (Option<String>, String);
 
+/// One of the agent's replies in the transcript that `keptReplies.add` can keep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Keepable {
+    /// `req_` for a reply to a request, `rsp_` for a terminal final.
+    pub key: String,
+    /// Transcript lines of its header and body; the header is the first.
+    pub rows: std::ops::Range<usize>,
+    /// The header cell where the time begins; the keep button ends one cell before it.
+    pub button_end: usize,
+    /// Blank header cells between the names and the time.
+    pub free: usize,
+    pub at_ms: Option<u64>,
+    pub excerpt: String,
+    pub kept: bool,
+}
+
+impl State {
+    /// The active conversation's keepable replies as last painted, newest first.
+    pub(super) fn recent_keepable(&self) -> Vec<Keepable> {
+        self.active
+            .as_ref()
+            .and_then(|identity| self.sessions.get(identity))
+            .and_then(|session| session.rendered.as_ref())
+            .map_or_else(Vec::new, |rendered| {
+                rendered.keepable.iter().rev().cloned().collect()
+            })
+    }
+}
+
+impl Keepable {
+    pub(super) fn excerpt(text: &str) -> String {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(160)
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Refresh {
     Current,
@@ -96,8 +136,11 @@ impl App {
         if !sources && !pane_pending {
             return Refresh::Current;
         }
-        if session.is_some_and(|session| session.rendered.is_some() || !session.outgoing.is_empty())
-        {
+        if session.is_some_and(|session| {
+            session.rendered.is_some()
+                || !session.outgoing.is_empty()
+                || !session.talk_runs.is_empty()
+        }) {
             // The per-refresh pane read is silent: only a source read marks held content.
             if sources {
                 Refresh::Retained
@@ -153,6 +196,7 @@ pub(super) struct State {
     pub(in crate::board) active: Option<ConversationKey>,
     sequence: u64,
     pending_send: Option<outgoing::Ticket>,
+    active_talk_run: Option<(ConversationKey, u64)>,
     pub header_hits: Vec<HeaderHit>,
     pub send_now_hit: Option<SendNowHit>,
     /// The Jump to latest button painted this frame (#5920); a click does what End does.
@@ -172,6 +216,109 @@ pub(super) struct State {
 }
 
 impl App {
+    pub(super) fn talk_run_reader(&self) -> bool {
+        if self.focused() != Pane::Replies || self.right_tab != super::shell::RightTab::Talk {
+            return false;
+        }
+        let Some(member) = self.conversation_target().and_then(|target| {
+            self.target_row(&target)?
+                .get("id")?
+                .as_str()
+                .map(str::to_owned)
+        }) else {
+            return false;
+        };
+        let sender = self.view.as_ref().and_then(|view| view.me_id.clone());
+        self.conversation
+            .borrow()
+            .sessions
+            .get(&(sender, member))
+            .is_some_and(|session| !session.talk_runs.is_empty())
+    }
+
+    pub(super) fn retire_talk_run_actions(&mut self) {
+        use super::standalone::TalkRunAction::{Copy, Output};
+        let mut state = self.conversation.borrow_mut();
+        if let Some((key, id)) = state.active_talk_run.take()
+            && let Some(session) = state.sessions.get_mut(&key)
+            && let Some(card) = session.talk_runs.iter_mut().find(|card| card.id == id)
+        {
+            card.actions
+                .retain(|action| matches!(action, Copy | Output));
+            session.stale = true;
+        }
+    }
+
+    pub(super) fn retain_talk_run(
+        &mut self,
+        (sender, member): (String, String),
+        mut card: super::standalone::TalkRunCard,
+    ) {
+        let key = (Some(sender), member);
+        let active = (key.clone(), card.id);
+        if self.conversation.borrow().active_talk_run.as_ref() != Some(&active) {
+            self.retire_talk_run_actions();
+        }
+        let mut state = self.conversation.borrow_mut();
+        state.active_talk_run = Some(active);
+        let session = state.sessions.entry(key).or_default();
+        if let Some(held) = session.talk_runs.iter_mut().find(|held| held.id == card.id) {
+            card.expanded = held.expanded;
+            if *held == card {
+                return;
+            }
+            *held = card;
+        } else {
+            const RETAINED_RUNS: usize = 16;
+            if session.talk_runs.len() == RETAINED_RUNS {
+                session.talk_runs.pop_front();
+            }
+            session.talk_runs.push_back(card);
+        }
+        session.stale = true;
+    }
+
+    pub(super) fn follow_talk_run_review(&mut self) {
+        let state = self.conversation.get_mut();
+        if let Some((key, _)) = &state.active_talk_run
+            && let Some(session) = state.sessions.get_mut(key)
+        {
+            session.set_follow(true);
+        }
+    }
+
+    pub(super) fn remove_talk_run_review(&mut self, id: u64) {
+        let mut state = self.conversation.borrow_mut();
+        if let Some((key, _)) = state
+            .active_talk_run
+            .take()
+            .filter(|(_, active)| *active == id)
+            && let Some(session) = state.sessions.get_mut(&key)
+        {
+            session.talk_runs.retain(|card| card.id != id);
+            session.stale = true;
+        }
+    }
+
+    pub(super) fn talk_run_for_action(
+        &mut self,
+        id: u64,
+        action: super::standalone::TalkRunAction,
+    ) -> Option<super::standalone::TalkRunCard> {
+        let mut state = self.conversation.borrow_mut();
+        let key = state.active.clone()?;
+        let session = state.sessions.get_mut(&key)?;
+        let card = session.talk_runs.iter_mut().find(|card| card.id == id)?;
+        if !card.actions.contains(&action) {
+            return None;
+        }
+        if action == super::standalone::TalkRunAction::Output {
+            card.expanded = !card.expanded;
+            session.stale = true;
+        }
+        Some(card.clone())
+    }
+
     pub(in crate::board) fn has_outgoing_keep_request(&self, request: &str) -> bool {
         self.conversation.borrow().sessions.values().any(|session| {
             session
@@ -197,6 +344,7 @@ struct Rendered {
     pane_start: Option<usize>,
     width: usize,
     look: Look,
+    glyphs: tmt_cli_style::Glyphs,
     identities: Option<Arc<()>>,
     work: Option<Arc<super::work_references::References>>,
     mapped: Mapped,
@@ -208,7 +356,10 @@ struct Rendered {
     /// Ids of the committed timeline entries painted, whatever their kind. Inputs keep both
     /// lists: a legacy local send is an input body with a request but no entry.
     timeline_entries: Vec<String>,
+    originals: std::collections::HashMap<String, std::ops::Range<usize>>,
     feedback: Vec<(std::ops::Range<usize>, u64)>,
+    /// The agent's replies the viewer can keep, in transcript order.
+    keepable: Vec<Keepable>,
     /// What each displayed line was written as, for copying a selection as source.
     copy: copy::Map,
     note_sources: note_source::Map,
@@ -241,6 +392,7 @@ struct Session {
     seen: Option<std::collections::BTreeSet<String>>,
     change: Change,
     outgoing: std::collections::VecDeque<outgoing::Entry>,
+    talk_runs: std::collections::VecDeque<super::standalone::TalkRunCard>,
     before_send: Option<Reply>,
     /// A question that arrived after the sends above it; it is shown below them
     /// and becomes the next send's lead-in.
@@ -250,6 +402,10 @@ struct Session {
     pane_output: super::recent_responses::Observation,
     pane_output_fresh: bool,
     older_demand: bool,
+    kept_anchor: Option<(String, u64)>,
+    /// Keys of this agent's kept replies when the transcript was built; a reply among
+    /// them is painted with `⚑` and offers no keep.
+    kept_keys: Vec<String>,
     pane_rebuild: bool,
     pane_failure: Option<AnswerFailure>,
     transcript_context: transcript::Context,
@@ -268,6 +424,8 @@ struct Session {
     /// Why the last read failed, while the screen from an earlier read is still shown.
     screen_failed: Option<String>,
     screen_failures: u32,
+    /// The lines this agent asked the person to allow, as last shown (#7184).
+    terminal: super::terminal_send::Shown,
 }
 
 impl Default for Session {
@@ -282,12 +440,15 @@ impl Default for Session {
             seen: None,
             change: Change::Current,
             outgoing: Default::default(),
+            talk_runs: Default::default(),
             before_send: None,
             tail: None,
             pending_replies: Default::default(),
             pane_output: Default::default(),
             pane_output_fresh: false,
             older_demand: false,
+            kept_anchor: None,
+            kept_keys: Vec::new(),
             pane_rebuild: false,
             pane_failure: None,
             transcript_context: Default::default(),
@@ -300,17 +461,58 @@ impl Default for Session {
             screen_pin: true,
             screen_failed: None,
             screen_failures: 0,
+            terminal: Default::default(),
         }
     }
 }
 
 impl Session {
+    fn kept_highlight(&self, app: &App) -> Option<std::ops::Range<usize>> {
+        let (key, until_ms) = self.kept_anchor.as_ref()?;
+        let range = self.rendered.as_ref()?.originals.get(key)?;
+        app.scrolls.align_top(Pane::Replies, range.start);
+        let now = crate::status::now_ms();
+        if now >= *until_ms {
+            return None;
+        }
+        super::view::ClockSurface::admit_delay_gate(app, *until_ms);
+        Some(range.clone())
+    }
+
+    fn kept_line<'a>(
+        &self,
+        index: usize,
+        line: &Line<'a>,
+        highlight: Option<&std::ops::Range<usize>>,
+        width: u16,
+        look: Look,
+    ) -> Line<'a> {
+        let mut line = self.feedback_line(index, line, crate::status::now_ms());
+        if highlight.is_some_and(|range| range.contains(&index)) {
+            use ratatui::style::{Modifier, Style};
+
+            let style = look.role(Role::Selection).bg.map_or_else(
+                || Style::new().add_modifier(Modifier::REVERSED),
+                |background| Style::new().bg(background),
+            );
+            let padding = usize::from(width).saturating_sub(line.width());
+            if padding > 0 {
+                line.spans.push(Span::raw(" ".repeat(padding)));
+            }
+            for span in &mut line.spans {
+                span.style = span.style.patch(style);
+            }
+        }
+        line
+    }
+
     /// Every follow change goes through here, so Jump to latest's count (#5920) starts from
     /// what was painted when the reader last left the bottom, and is dropped on return.
     pub(in crate::board) fn set_follow(&mut self, follow: bool) {
         self.follow = follow;
         if follow {
             self.seen = None;
+            self.kept_anchor = None;
         } else if self.seen.is_none() {
             self.seen = self
                 .rendered
@@ -421,6 +623,14 @@ impl Session {
             self.stale = true;
         }
         self.update(detail.reply);
+        let terminal = row["id"]
+            .as_str()
+            .map(|agent| app.terminal_sends_shown(agent))
+            .unwrap_or_default();
+        if self.terminal != terminal {
+            self.terminal = terminal;
+            self.stale = true;
+        }
         let projected = match target {
             RowTarget::Workspace(target) => app
                 .workspace_snapshot()
@@ -473,17 +683,29 @@ impl Session {
         look: Look,
         inventory: &super::inventory::Inventory,
     ) -> bool {
-        self.prepare_with_work(width, look, inventory, None)
+        self.prepare_with_work(width, look, tmt_cli_style::Glyphs::Unicode, inventory, None)
     }
 
     fn prepare_app(&mut self, width: usize, look: Look, app: &App) -> bool {
-        self.prepare_with_work(width, look, &app.references, app.work.references())
+        let kept = app.kept_reply_keys(&self.transcript_context.member);
+        if kept != self.kept_keys {
+            self.kept_keys = kept;
+            self.stale = true;
+        }
+        self.prepare_with_work(
+            width,
+            look,
+            app.glyphs,
+            &app.references,
+            app.work.references(),
+        )
     }
 
     fn prepare_with_work(
         &mut self,
         width: usize,
         look: Look,
+        glyphs: tmt_cli_style::Glyphs,
         inventory: &super::inventory::Inventory,
         work: Option<&Arc<super::work_references::References>>,
     ) -> bool {
@@ -492,6 +714,7 @@ impl Session {
             || self.rendered.as_ref().is_none_or(|rendered| {
                 rendered.width != width
                     || rendered.look != look
+                    || rendered.glyphs != glyphs
                     || match (rendered.work.as_ref(), work) {
                         (None, None) => false,
                         (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
@@ -505,7 +728,7 @@ impl Session {
             });
         if changed {
             let transcript =
-                self.timeline_transcript(width, look, inventory, work.map(Arc::as_ref));
+                self.timeline_transcript(width, look, glyphs, inventory, work.map(Arc::as_ref));
             let anchor_text = super::notes::IndexedText::new(transcript.anchor_text);
             // Visual rows keep the transcript's source rows for anchors and, through
             // the transcript's own map, for the retained response lines.
@@ -515,6 +738,7 @@ impl Session {
                 pane_start: transcript.pane_start,
                 width,
                 look,
+                glyphs,
                 identities,
                 work: work.cloned(),
                 mapped: Mapped {
@@ -526,7 +750,9 @@ impl Session {
                 timeline_spans: transcript.timeline_spans,
                 timeline_inputs: transcript.timeline_inputs,
                 timeline_entries: transcript.timeline_entries,
+                originals: transcript.originals,
                 feedback: transcript.feedback,
+                keepable: transcript.keepable,
                 copy: transcript.copy,
                 note_sources: transcript.note_sources,
             });
@@ -546,6 +772,82 @@ fn same_source(old: &Reply, new: &Reply) -> bool {
 }
 
 impl App {
+    pub(super) fn advance_kept_jump(&mut self) -> Option<super::app::Effect> {
+        use super::app::{Effect, Request};
+        use super::recent_responses::Observation;
+        const MAX_OLDER_PAGES: u8 = 8;
+        const HIGHLIGHT_MS: u64 = 1_500;
+        let pane_output_enabled = self.pane_output_enabled();
+        let pending = self.kept_replies.jump.as_mut()?;
+        let mut state = self.conversation.borrow_mut();
+        let identity = state.active.clone()?;
+        if identity != pending.identity || identity.1 != pending.item.member_id || state.screen_mode
+        {
+            self.kept_replies.jump = None;
+            return None;
+        }
+        let session = state.sessions.get_mut(&identity)?;
+        if session.stale {
+            return None;
+        }
+        let prefix = match pending.item.source {
+            super::kept_replies::Source::Request | super::kept_replies::Source::Passthrough => {
+                "req_"
+            }
+            super::kept_replies::Source::Terminal => "rsp_",
+        };
+        if pending.item.key.starts_with(prefix)
+            && session
+                .rendered
+                .as_ref()
+                .is_some_and(|rendered| rendered.originals.contains_key(&pending.item.key))
+        {
+            session.kept_anchor = Some((
+                pending.item.key.clone(),
+                crate::status::now_ms().saturating_add(HIGHLIGHT_MS),
+            ));
+            session.set_follow(false);
+            self.kept_replies.jump = None;
+            self.kept_replies.collapsed = true;
+            self.kept_replies.expanded_key = None;
+            self.kept_replies.reader = None;
+            self.kept_replies.unfocus();
+            self.kept_replies.invalidate_hits();
+            return Some(Effect::None);
+        }
+        let can_read =
+            pane_output_enabled && super::recent_responses::canonical_identity(&identity.1);
+        if session.older_demand || (!session.pane_output_fresh && can_read) {
+            return None;
+        }
+        if can_read
+            && session.pane_failure.is_none()
+            && let Observation::Observed(page) = &session.pane_output
+            && let Some(cursor) = page.cursor()
+            && pending.cursor.as_ref() != Some(&cursor)
+            && pending.pages < MAX_OLDER_PAGES
+        {
+            pending.cursor = Some(cursor);
+            pending.pages += 1;
+            session.older_demand = true;
+            return None;
+        }
+        drop(state);
+        let pending = self.kept_replies.jump.take().unwrap();
+        let member_id = pending.item.member_id;
+        let key = pending.item.key;
+        self.kept_replies.selected_key = Some(key.clone());
+        self.set_notice(
+            Some("Original message not found in loaded history. Showing kept reply.".into()),
+            false,
+        );
+        if self.kept_replies.expanded_key.as_deref() == Some(key.as_str()) {
+            Some(Effect::None)
+        } else {
+            Some(Effect::Act(Request::KeptShow { member_id, key }))
+        }
+    }
+
     pub(super) fn conversation_reply(&self) -> Option<Reply> {
         if !self.scrolls.visible(Pane::Replies) {
             return None;
@@ -602,6 +904,7 @@ impl App {
         if matches!(step, Step::Lines(0) | Step::Pages(0)) {
             return;
         }
+        session.kept_anchor = None;
         let forward = matches!(step, Step::Lines(lines) | Step::Pages(lines) if lines > 0);
         let upward = matches!(step, Step::Top)
             || matches!(step, Step::Lines(lines) | Step::Pages(lines) if lines < 0);
@@ -694,6 +997,32 @@ pub(super) fn render_retained(
     );
 }
 
+fn paint_kept_rule(frame: &mut Frame, area: Rect, title: &str, note: &str, look: Look) {
+    use ratatui::style::Modifier;
+
+    let title_width = title.width();
+    let width = usize::from(area.width);
+    let mut spans = vec![Span::styled(
+        title,
+        look.role(Role::Waiting).add_modifier(Modifier::BOLD),
+    )];
+    if title_width + note.width() + 4 <= width {
+        let fill = width - title_width - note.width() - 2;
+        spans.push(Span::styled(
+            format!(" {} ", "─".repeat(fill)),
+            look.role(Role::Dim),
+        ));
+        spans.push(Span::styled(note, look.role(Role::Muted)));
+    } else if title_width + 2 <= width {
+        let fill = width - title_width - 1;
+        spans.push(Span::styled(
+            format!(" {}", "─".repeat(fill)),
+            look.role(Role::Dim),
+        ));
+    }
+    strip::paint_left(frame.buffer_mut(), area, Line::from(spans));
+}
+
 pub(in crate::board) fn paint_kept_replies(
     frame: &mut Frame,
     app: &App,
@@ -709,6 +1038,19 @@ pub(in crate::board) fn paint_kept_replies(
         || body.height <= 4
     {
         return body;
+    }
+    if app.kept_replies.collapsed {
+        let area = Rect { height: 1, ..body };
+        let title = format!("▸ Kept replies · {}", app.kept_replies.items.len());
+        paint_kept_rule(frame, area, &title, "⏎ show", look);
+        if interactive {
+            app.kept_replies.collapsed_hit.set(Some(area));
+        }
+        return Rect {
+            y: body.y + 1,
+            height: body.height - 1,
+            ..body
+        };
     }
     let max_kept = body.height.saturating_sub(3);
     let visible_items = app
@@ -761,40 +1103,27 @@ pub(in crate::board) fn paint_kept_replies(
         return body;
     }
     let rule_area = Rect::new(kept_area.x, kept_area.y, kept_area.width, 1);
-    let expanded_selected = app
-        .kept_replies
-        .selected_key
-        .as_deref()
-        .is_some_and(|key| app.kept_replies.expanded_key.as_deref() == Some(key));
     let note = if !app.kept_replies.focused {
         "↑ select"
     } else if app.kept_replies.unpin_focused {
-        "⏎ unpin · ← back"
-    } else if expanded_selected {
-        "⏎ collapse · → unpin"
+        "x unpin · ⏎ unpin · ← back"
+    } else if app.kept_replies.expanded_key.is_some()
+        && app.kept_replies.expanded_key == app.kept_replies.selected_key
+    {
+        "⏎ jump · Space collapse · x unpin"
     } else {
-        "⏎ expand · → unpin"
+        "⏎ jump · Space expand · x unpin"
     };
-    let title = "⚑ Kept replies";
-    let mut rule_spans = vec![Span::styled(
-        title,
-        look.role(Role::Waiting).add_modifier(Modifier::BOLD),
-    )];
-    if title.width() + note.width() + 4 <= usize::from(rule_area.width) {
-        let fill = usize::from(rule_area.width) - title.width() - note.width() - 2;
-        rule_spans.push(Span::styled(
-            format!(" {} ", "─".repeat(fill)),
-            look.role(Role::Dim),
-        ));
-        rule_spans.push(Span::styled(note, look.role(Role::Muted)));
-    } else if title.width() + 2 <= usize::from(rule_area.width) {
-        let fill = usize::from(rule_area.width) - title.width() - 1;
-        rule_spans.push(Span::styled(
-            format!(" {}", "─".repeat(fill)),
-            look.role(Role::Dim),
-        ));
-    }
-    strip::paint_left(frame.buffer_mut(), rule_area, Line::from(rule_spans));
+    let keep_mark = Mark::KeepReply.glyph(app.glyphs);
+    paint_kept_rule(
+        frame,
+        rule_area,
+        &format!("{keep_mark} Kept replies"),
+        note,
+        look,
+    );
+    let unpin_label = format!(" {keep_mark} unpin ");
+    let unpin_width = unpin_label.width();
 
     let mut y = kept_area.y + 1;
     let mut painted_lines = Vec::new();
@@ -807,18 +1136,11 @@ pub(in crate::board) fn paint_kept_replies(
             .as_deref()
             .is_some_and(|key| key == item.key);
         let expanded = app.kept_replies.expanded_key.as_deref() == Some(item.key.as_str());
-        let marker = if expanded {
-            "▾ "
-        } else if selected {
-            "▸ "
-        } else {
-            "  "
-        };
+        let marker = if expanded { "▾ " } else { "▸ " };
         let age = crate::requests::age(now, item.at_ms);
-        let unpin_label = " ⚑ unpin ";
-        let show_unpin = usize::from(row_rect.width) >= unpin_label.width() + 12;
+        let show_unpin = usize::from(row_rect.width) >= unpin_width + 12;
         let text_budget = if show_unpin {
-            usize::from(row_rect.width).saturating_sub(unpin_label.width() + 2)
+            usize::from(row_rect.width).saturating_sub(unpin_width + 2)
         } else {
             usize::from(row_rect.width)
         };
@@ -849,16 +1171,16 @@ pub(in crate::board) fn paint_kept_replies(
                 .role(Role::Code)
                 .patch(look.role(Role::Track))
                 .patch(look.role(keycap_role));
-            row_spans.push(Span::styled(unpin_label, button_style));
+            row_spans.push(Span::styled(unpin_label.as_str(), button_style));
             let trailing =
-                usize::from(row_rect.width).saturating_sub(text_budget + 1 + unpin_label.width());
+                usize::from(row_rect.width).saturating_sub(text_budget + 1 + unpin_width);
             if trailing > 0 {
                 row_spans.push(Span::styled(" ".repeat(trailing), style));
             }
             unpin_rect = Some(Rect::new(
                 row_rect.x + (text_budget + 1) as u16,
                 row_rect.y,
-                unpin_label.width() as u16,
+                unpin_width as u16,
                 1,
             ));
         }
@@ -871,6 +1193,10 @@ pub(in crate::board) fn paint_kept_replies(
                 .borrow_mut()
                 .push(super::kept_replies::RowHit {
                     area: row_rect.intersection(kept_area),
+                    toggle: Rect {
+                        width: row_rect.width.min(2),
+                        ..row_rect
+                    },
                     unpin: unpin_rect.map(|rect| rect.intersection(kept_area)),
                     member_id: member_id.to_owned(),
                     key: item.key.clone(),
@@ -1069,12 +1395,12 @@ fn render_target(
         }
         _ => None,
     };
-    let timers = app.cron_glyphs.label(app.cron.counts.count(
-        super::overview::cron_counts::CronCountScope::Owner {
-            id: row["id"].as_str().unwrap(),
-            room,
-        },
-    ));
+    use super::overview::cron_counts::{self, CronCountScope};
+    let count = app.cron.counts.count(CronCountScope::Owner {
+        id: row["id"].as_str().unwrap(),
+        room,
+    });
+    let timers = cron_counts::label(count, app.glyphs);
     let timer_text = format!(" · {timers}");
     let runtime_width =
         usize::from(area.width).saturating_sub(if full { 0 } else { timer_text.width() });
@@ -1088,7 +1414,13 @@ fn render_target(
         .zip(tree_row)
         .map_or_else(
             || "unknown".into(),
-            |(values, row)| values.text(super::overview::columns::Column::TokensPerHour, row),
+            |(values, row)| {
+                values.text(
+                    super::overview::columns::Column::TokensPerHour,
+                    row,
+                    app.glyphs,
+                )
+            },
         );
     let prefix = if full {
         format!("{usage} tok/h · ")
@@ -1117,7 +1449,8 @@ fn render_target(
         0
     };
     let base_text = format!("{state_words} · {} · {role}", sanitize(&squad));
-    let kept_suffix = (kept_count > 0).then(|| format!("⚑ {kept_count} kept"));
+    let kept_suffix = (kept_count > 0)
+        .then(|| format!("{} {kept_count} kept", Mark::KeepReply.glyph(app.glyphs)));
     let full_text = match kept_suffix.as_deref() {
         Some(kept) => format!("{base_text} · {kept}"),
         None => base_text.clone(),
@@ -1203,14 +1536,14 @@ fn render_target(
         header.push(Line::default());
     }
     let host_action = bindings
-        .get("z")
+        .get(crate::config::HOST_ACTION_KEY)
         .filter(|action| {
             matches!(
                 action.verb,
                 crate::action::Verb::Jump | crate::action::Verb::Run
             )
         })
-        .map(|action| ("z", action))
+        .map(|action| (crate::config::HOST_ACTION_KEY, action))
         .or_else(|| {
             bindings
                 .iter()
@@ -1222,10 +1555,10 @@ fn render_target(
             let host_name = row["pane"]["location"]["host"]
                 .as_str()
                 .unwrap_or("unknown");
-            let action = if !app.invoker_tmux {
+            let action = if app.driver == crate::config::KeyDriver::Hosted {
                 format!("{key} conversation")
             } else {
-                super::overview::actions::host(row, true).map_or_else(
+                super::overview::actions::host(row, app.driver).map_or_else(
                     |reason| format!("{key} unavailable: {reason}"),
                     |_| format!("{key} host"),
                 )
@@ -1436,7 +1769,9 @@ fn render_target(
     let body = paint_kept_replies(frame, app, body, &identity.1, look, interactive);
     // Acquisition stays held, but a local send/outcome must update that held session.
     // `prepare` clears stale, so repeat Retained paints reuse the same mapped text.
-    let rebuilt = (refresh == Refresh::Current || session.needs_outgoing_prepare())
+    let rebuilt = (refresh == Refresh::Current
+        || session.needs_outgoing_prepare()
+        || session.stale && !session.talk_runs.is_empty())
         && session.prepare_app(usize::from(body.width), look, app);
     let mapped = &session.rendered.as_ref().unwrap().mapped;
     let previous = app.scrolls.offset(Pane::Replies);
@@ -1451,15 +1786,39 @@ fn render_target(
                 .unwrap_or_default(),
         )]);
     }
+    let keepable = &session.rendered.as_ref().unwrap().keepable;
+    // A kept-reply jump owns the highlight; otherwise the hovered reply lights up.
+    let hovered = hovered_keepable(app, keepable);
+    let highlight = session
+        .kept_highlight(app)
+        .or_else(|| hovered.map(|reply| reply.rows.clone()));
     let (offset, shown) = app.scrolls.show_with(
         frame,
         Pane::Replies,
         body,
         &mapped.lines,
         look,
-        |index, line| session.feedback_line(mapped.sources[index], line, crate::status::now_ms()),
+        |index, line| {
+            session.kept_line(
+                mapped.sources[index],
+                line,
+                highlight.as_ref(),
+                body.width,
+                look,
+            )
+        },
     );
     if interactive {
+        let hits = keep_hits(
+            frame,
+            app,
+            keepable,
+            hovered.map(|reply| reply.key.as_str()),
+            body,
+            offset..offset.saturating_add(shown).min(mapped.lines.len()),
+            look,
+        );
+        *app.kept_replies.keep_hits.borrow_mut() = hits;
         super::member_links::paint_hits(
             frame,
             app,
@@ -1509,7 +1868,7 @@ fn render_target(
         );
     }
     for index in offset..offset.saturating_add(shown).min(mapped.lines.len()) {
-        session.admit_feedback_clock(app, mapped.sources[index], &mapped.lines[index]);
+        session.admit_feedback_clock(app, mapped.sources[index]);
     }
     let painted_answers = session.painted_answers(
         app,
@@ -1523,10 +1882,85 @@ fn render_target(
             offset,
         );
     }
+    if let Some(picker) = app.kept_replies.picker.as_ref()
+        && Some(picker.member_id.as_str()) == row["id"].as_str()
+    {
+        super::kept_replies::keep_picker::paint(frame, picker, body, look, app.glyphs);
+    }
     state.painted_answers = painted_answers;
     state.response_area = Some(body);
     state.header_hits = painted_controls;
     state.send_now_hit = send_now_hit;
+}
+
+/// The reply under the pointer, while it can still be kept.
+fn hovered_keepable<'a>(app: &App, keepable: &'a [Keepable]) -> Option<&'a Keepable> {
+    let key = app.kept_replies.hover.as_deref()?;
+    keepable
+        .iter()
+        .find(|reply| reply.key == key && !reply.kept)
+}
+
+/// Where the pointer can keep a painted reply, and the hovered reply's `⚑ keep` button on its
+/// header, just left of the time. A narrow header shows `⚑`; one with no room shows none.
+fn keep_hits(
+    frame: &mut Frame,
+    app: &App,
+    keepable: &[Keepable],
+    hovered: Option<&str>,
+    body: Rect,
+    visible: std::ops::Range<usize>,
+    look: Look,
+) -> Vec<super::kept_replies::KeepHit> {
+    if !app.keep_message_capable() {
+        return Vec::new();
+    }
+    let mark = Mark::KeepReply.glyph(app.glyphs);
+    let keep_label = format!("{mark} keep");
+    let mut hits = Vec::new();
+    for reply in keepable.iter().filter(|reply| !reply.kept) {
+        let start = reply.rows.start.max(visible.start);
+        let end = reply.rows.end.min(visible.end);
+        if start >= end {
+            continue;
+        }
+        let y = body.y + u16::try_from(start - visible.start).unwrap_or(u16::MAX);
+        let rows = Rect::new(
+            body.x,
+            y,
+            body.width,
+            u16::try_from(end - start).unwrap_or(u16::MAX),
+        );
+        // The label, a cell before the time, and a cell after the names.
+        let label = if reply.free >= 6 + 2 {
+            Some(keep_label.as_str())
+        } else if reply.free >= 3 {
+            Some(mark)
+        } else {
+            None
+        };
+        let button = label
+            .filter(|_| visible.contains(&reply.rows.start))
+            .and_then(|label| {
+                let width = u16::try_from(unicode_width::UnicodeWidthStr::width(label)).ok()?;
+                let end = u16::try_from(reply.button_end).ok()?.checked_sub(1)?;
+                let x = body.x + end.checked_sub(width)?;
+                let area = Rect::new(x, y, width, 1).intersection(body);
+                (area.width == width).then_some((area, label))
+            });
+        if hovered == Some(reply.key.as_str())
+            && let Some((area, label)) = button
+        {
+            let style = look.role(Role::Selection).patch(look.role(Role::Keycap));
+            frame.buffer_mut().set_string(area.x, area.y, label, style);
+        }
+        hits.push(super::kept_replies::KeepHit {
+            rows,
+            button: button.map(|(area, _)| area),
+            key: reply.key.clone(),
+        });
+    }
+    hits
 }
 
 /// The Send now chip, right-aligned on a conversation's footer row. It names the agent it acts

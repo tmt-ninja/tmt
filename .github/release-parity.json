@@ -10,7 +10,7 @@
           "id:plan",
           "name:Park the draft missing from the catalogue"
         ],
-        "sha256": "eefd4d0888c8514cd3c7500b1719f3cc97ac0b93562c9e8020c445e9800cfc6a",
+        "sha256": "0977d4c77b09335441be9782a90ed83208d9d16978de55a1c14c4f25e72dcfac",
         "releaseOnly": "Preparation and draft/recovery admission are main-only: this job resolves live draft and release state that cannot exist before publication. Tagless preparation itself runs after merge through the main-push and nightly release rehearsals, which skip this planning."
       },
       "bundle": {
@@ -28,7 +28,7 @@
           "id:index-app",
           "name:Advance the verified release index"
         ],
-        "sha256": "1bcecfd296ebbaf2a688bb9f852c083eb7b5c38ec6256c29fa4a4651b0f6b6b8"
+        "sha256": "782569d62ffcd9ccc73dff4ee533543f9ecc3afc0ecac38f293236d2203a896d"
       }
     },
     "native-release-bundle.yml": {
@@ -39,7 +39,7 @@
           "id:check",
           "id:declaration"
         ],
-        "sha256": "0dad3fdcb71c00252427944906ff3bfb5c89a28fd967cec046d38b7b7dbc3f1f",
+        "sha256": "6d16f6484a6d6b9d37f5448342f85f107f3b85e549fb711c1508139a755fc640",
         "releaseOnly": "Admission re-reads a live draft and its failure/bundle markers immediately before building; those mutation races exist only in the allocated release pipeline."
       },
       "prepare": {
@@ -66,7 +66,7 @@
           "uses:./.github/actions/download-artifact-retry",
           "name:Attach the bundle to the draft release"
         ],
-        "sha256": "d93054797c6e34572a9bd06aa0b883bba6bd2297ae59b00377b0372ef10860b8",
+        "sha256": "4483c4a916aba3a9062385de510ec6c9eba0412ef895f44da5739768996dc0b1",
         "releaseOnly": "Uploading to a real draft, re-reading asset digests and attaching the completeness marker require an allocated draft and publication privileges."
       },
       "record-failure": {
@@ -75,7 +75,7 @@
           "uses:actions/setup-node@v4",
           "name:Record the failure on the draft release"
         ],
-        "sha256": "f0f5cf4d24f933596399a0803f99d98241954271985c30e82bc1b5faae52f79c",
+        "sha256": "20f0a13c4c7303360757471571c59b377b6cc8b894602215096b0e32e6c4ed5a",
         "releaseOnly": "The durable failure marker is a write to a real allocated draft; pre-merge tests cover the marker policy without performing this write."
       },
       "gates": {
@@ -111,12 +111,12 @@
           "uses:actions/setup-node@v4",
           "name:Publish the draft under the product's policy"
         ],
-        "sha256": "61ea7c2fd6ef536cd29f406871d0edfd51045e9ba879b01ebaae3f620bffc503",
+        "sha256": "f10fe80b11b8d3baf592201e12aeae8c68cbb500773b48349268642964fd1441",
         "releaseOnly": "Publishing the allocated immutable release is an authorized side effect that cannot happen in pre-merge verification."
       },
       "published": {
         "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:verify"],
-        "sha256": "efad7062bde88d88c514efb2dd60bbaaf04b392e79ad078785c4cf199c4ed2ff",
+        "sha256": "de7f517c59a0f7bb1dda10dea5dd5f76d9f7065ef7cdc85752833f8b69b464bb",
         "releaseOnly": "Public immutable flags, exact tag ancestry and GitHub release/asset attestations can only be read back after publication. This reusable verifier returns verified-publication evidence without environment App secrets; smoke and Project dispatch remain its dependents."
       },
       "smoke": {
@@ -148,7 +148,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "adaf4ab04ff762290c7b413c35959856242ff50afdeadfbec20dd38f32107c7a",
+        "sha256": "60b19f4fa792aa000c002c4b5f13cd51a794526a15fcf29a87be1e851b1b8a49",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -200,7 +200,6 @@
         "steps": [
           "uses:actions/checkout@v4",
           "uses:actions/checkout@v4#2",
-          "name:Require candidate Rosetta tooling",
           "name:Set up Node.js and pnpm",
           "name:Install verification dependencies",
           "name:Install trusted CLI verification dependencies",
@@ -214,7 +213,7 @@
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "4c2e2687a611f05d5b70b38e6fa90ac219cb4b5faf54b64ebc4d3bdb2f6d5d0b",
+        "sha256": "bb4fb7703f035e0a6a2ddae5560da83b5e022c5fc275c1589c3b7ca10556d886",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -238,7 +237,7 @@
           "id:assess",
           "name:Hand the assets to the proof"
         ],
-        "sha256": "0226aec4177b1de1dde7d8acfeaa0c412448473d82593a031e96261957cc2137",
+        "sha256": "eee35ff3d870dc54a0faaf1418c6dfe956e606cee5ee97fb257155e506aa77bc",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -309,7 +308,7 @@
           }
         ],
         "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:capture"],
-        "sha256": "8468d33195570b07d0c422b7cdea46c6433e3effdd6b5bdc76657d04c1c3ca3a"
+        "sha256": "6a3d60edc159aebfdd2378d9dada5e3a8ccd36d4ee28d50f5e9f8e3a0dc29d3f"
       }
     },
     "native-release-upgrade.yml": {
@@ -322,7 +321,7 @@
           "id:assess",
           "name:Hand the assets to the proof"
         ],
-        "sha256": "aa64184a610257eddb94338877e6f3314650ec9fa976866e35d6ef1471cbe742",
+        "sha256": "83da3604aebb4bc4274075043dc1928a2add79f484fcf0694db7381f102e041b",
         "releaseOnly": "The write-token fetch reads live draft and published release state and the asset digests GitHub recorded, which cannot exist before publication. The rehearsal stages its candidate from the verified local bundle through the same release-upgrade.mjs staging path (the prepare workflow's upgrade-fetch job)."
       },
       "prove": {
@@ -348,7 +347,6 @@
         "steps": [
           "uses:actions/checkout@v4",
           "uses:actions/checkout@v4#2",
-          "name:Require candidate Rosetta tooling",
           "name:Set up Node.js and pnpm",
           "name:Install verification dependencies",
           "name:Install release-cut proof dependencies",
@@ -362,7 +360,7 @@
           "name:Recheck version-only source after runtime proof and adapter acceptance",
           "name:Keep the log of a failed proof"
         ],
-        "sha256": "8bda1fc2586eba9bbd56c5c4b6e7721c704e72660a64e6218f5afa01b48ee675",
+        "sha256": "2f0ecc89d1824e9a76a613fb7913c0205a1db8809cb5967fafe2e37b26d64582",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -385,7 +383,7 @@
           "id:failure",
           "name:Fail a release the proof cannot run for"
         ],
-        "sha256": "d49f208791179e561ec23a2ac974f650a1e1c821e8feedfc99915ccabff5d5fc",
+        "sha256": "e50bec96c0a202700955961ccaea1205adf9f03b1793d7829cf66c2b714be0cb",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -408,7 +406,7 @@
           "name:Install from the public release",
           "name:Keep the host conclusion"
         ],
-        "sha256": "62c8a12fcb0e2a53f2e28b38bdc3ddb58960b700f7ee19369de861db112d9d4c",
+        "sha256": "0d443a95c8d3c885c2b26e3b2221b852f1b76be85566c3e6d979314a59cbc67d",
         "releaseOnly": "Public bootstrap and native acquisition validate the just-published immutable release through real public URLs; that candidate cannot be fetched publicly before publication."
       },
       "report": {
@@ -418,16 +416,22 @@
           "uses:actions/download-artifact@v4",
           "name:Open or update the issue"
         ],
-        "sha256": "afa2bb6ca61d80ce438ad61c93976e1582050b2bcf86bbd645c7db426437623e",
+        "sha256": "5e6fd510fae190d75d33ababd359238c7426a9a36107845fa60ed0c4b587f326",
         "releaseOnly": "Opening/updating a failure issue is a post-publication reporting side effect; it does not establish candidate verification."
       }
     },
     "release.yml": {
+      "deferred-wait": {
+        "steps": ["name:Record that the deferred wait completed"],
+        "sha256": "7e80dfa338ac67ade9ab1b9045cd00a29c3bb2efd49007ad6c209ee98a6c3caa",
+        "releaseOnly": "GitHub's protected main-only environment enforces the live wait without holding a runner. Pre-merge tooling tests pin the workflow handoff and exercise the independent cadence floor, coalescing and origin evidence with fake REST responses."
+      },
       "cut": {
         "steps": [
           "uses:actions/checkout@v4",
           "id:mode",
           "name:Admit live release cut",
+          "name:Request deferred release cut",
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed release parsing and rendering dependencies",
           "name:Install the pinned metadata toolchain",
@@ -435,7 +439,7 @@
           "name:Draft immutable source cuts and dispatch their native gates",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "ed2aac455e3b7792907ebc73697180d3a29ae1c20a34313b519f8962c4545cba",
+        "sha256": "845e2fc4fded2bbc60af515601edea4975e8e6c63711884e97d0d3f6c57923fc",
         "releaseOnly": "Cadence, draft visibility and concurrent allocation/recovery admission depend on live main and release state, and the planner needs a token that sees drafts, which no pull request holds. The pure cut planner is tested pre-merge; the commit-title input that once broke it is checked on every pull request (#1643)."
       }
     },
@@ -451,7 +455,7 @@
           "id:index-app",
           "name:Backfill the verified historical release"
         ],
-        "sha256": "e05d0c22399a76396bf798a8f8b0a43d71c302c93af4c6ea678b0a6eedbe9965",
+        "sha256": "02e7e2762722aa0a99f9f0f3a9146259e35de3eb4ccc4b893d55552cd7d037ab",
         "preMerge": [
           {
             "workflow": "ci.yml",
@@ -1160,6 +1164,79 @@
           },
           "coverage": "policy",
           "tests": ["typescript/test/tooling/plan-release-builds.test.ts"]
+        }
+      ]
+    },
+    "7082": {
+      "release": {
+        "workflow": "native-release-smoke.yml",
+        "job": "smoke",
+        "step": "name:Install from the public release"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/verify-public-install.test.ts"]
+        }
+      ]
+    },
+    "7241": {
+      "release": {
+        "workflow": "native-release-bundle.yml",
+        "job": "check",
+        "step": "id:declaration"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/release-upgrade.test.ts"]
+        }
+      ]
+    },
+    "7273": {
+      "release": {
+        "workflow": "native-release-prepare.yml",
+        "job": "verify",
+        "step": "name:Execute final archive and bootstrap with the matching target process"
+      },
+      "mainPush": [
+        {
+          "workflow": "release-rehearsal.yml",
+          "job": "prepare",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "release_rehearsal",
+            "value": "true",
+            "source": "typescript/scripts/release-rehearsal.mjs"
+          },
+          "coverage": "runtime"
+        }
+      ],
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/release-workflow.test.ts"]
         }
       ]
     }

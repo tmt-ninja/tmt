@@ -9,7 +9,7 @@ import {
   BrowserMenu,
   BrowserOverview,
   BrowserPager,
-  BrowserSegments,
+  BrowserProgressBar,
   BrowserStatusTile,
   BrowserStatusTiles,
   type BrowserMenuItem,
@@ -405,46 +405,39 @@ export function StatusTileSection() {
                 ))}
               </div>
             </Cell>
-            <Cell label="segments (one per section, #6619)">
-              <div style={{ display: 'grid', gap: '0.6rem', justifyItems: 'start' }}>
-                <BrowserSegments
-                  label="4 of 9 sections done"
-                  states={[
-                    'done',
-                    'done',
-                    'done',
-                    'done',
-                    'working',
-                    'waiting',
-                    'todo',
-                    'todo',
-                    'todo',
-                  ]}
-                />
-                <BrowserSegments
-                  label="2 of 3 sections done"
-                  states={['done', 'done', 'blocked']}
-                />
-                <BrowserSegments
-                  label="0 of 4 sections done"
-                  states={['todo', 'todo', 'todo', 'todo']}
-                />
-              </div>
-            </Cell>
-            <Cell label="segments, small (a list row beside its count, #6953)">
+            <Cell label="progress bar (continuous, its count beside it, #6997)">
               <div style={{ display: 'grid', gap: '0.6rem', justifyItems: 'start' }}>
                 {(
                   [
-                    ['3/5', ['done', 'done', 'done', 'todo', 'todo']],
-                    ['Needs you', ['waiting', 'waiting']],
-                    ['1/3 · Blocked', ['done', 'blocked', 'blocked']],
+                    ['4/9', 4 / 9, undefined],
+                    ['137/412', 137 / 412, undefined],
+                    ['1/3 · Blocked', 1, 'blocked'],
                   ] as const
-                ).map(([count, states]) => (
+                ).map(([count, share, tone]) => (
                   <span
                     key={count}
                     style={{ display: 'inline-flex', gap: '0.5rem', alignItems: 'center' }}
                   >
-                    <BrowserSegments size="s" states={states} />
+                    <BrowserProgressBar share={share} tone={tone} />
+                    {count}
+                  </span>
+                ))}
+              </div>
+            </Cell>
+            <Cell label="progress bar, small (a list row beside its count)">
+              <div style={{ display: 'grid', gap: '0.6rem', justifyItems: 'start' }}>
+                {(
+                  [
+                    ['3/5', 3 / 5],
+                    ['0/2', 0],
+                    ['2/2', 1],
+                  ] as const
+                ).map(([count, share]) => (
+                  <span
+                    key={count}
+                    style={{ display: 'inline-flex', gap: '0.5rem', alignItems: 'center' }}
+                  >
+                    <BrowserProgressBar size="s" share={share} />
                     {count}
                   </span>
                 ))}

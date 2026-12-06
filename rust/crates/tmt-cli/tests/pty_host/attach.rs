@@ -62,7 +62,7 @@ impl World {
     fn member(&mut self) {
         let stty = stty();
         let script = format!(
-            "printf '%s' \"$$\" > {}; {stty} -echo -isig; while IFS= read -r line; do case \"$line\" in size) printf 'SIZE:'; {stty} size;; exit) exit 7;; *) printf '\\033[31mRAW:%s\\033[0m\\n' \"$line\";; esac; done",
+            "printf '%s' \"$$\" > {}; {stty} -echo -isig; while IFS= read -r line; do case \"$line\" in size) printf 'SIZE:'; {stty} size;; region) printf '\\033[3;6r\\033[6;1Hregion-set';; redraw) printf '\\033[6;1H\\nAFTER-RESIZE';; exit) exit 7;; *) printf '\\033[31mRAW:%s\\033[0m\\n' \"$line\";; esac; done",
             quote(self.root.join("alpha.pid").to_str().unwrap()),
         );
         let result = self.run(&[
@@ -349,6 +349,8 @@ fn local_resize_is_clamped_and_peer_resize_never_resizes_the_outer_terminal() {
     outer.input(b"size\r").unwrap();
     let output = output_until(&mut outer, b"SIZE:24 1000");
     assert!(!output.windows(4).any(|part| part == b"\x1b[8;"));
+    outer.input(b"region\r").unwrap();
+    output_until(&mut outer, b"region-set");
     outer
         .send(&ClientMessage::Resize(Size::new(92, 31).unwrap()))
         .unwrap();
@@ -370,6 +372,42 @@ fn local_resize_is_clamped_and_peer_resize_never_resizes_the_outer_terminal() {
     });
     outer.input(b"size\r").unwrap();
     output_until(&mut outer, b"SIZE:31 92");
+    outer.input(b"redraw\r").unwrap();
+    output_until(&mut outer, b"AFTER-RESIZE");
+    // A line feed at the former bottom margin must advance into row 7.
+    // With the stale 3–6 region, it would scroll and leave the text in row 6.
+    outer.send(&ClientMessage::Snapshot).unwrap();
+    let mut data = Vec::new();
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match outer
+            .receive(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+        {
+            Some(ServerMessage::SnapshotStart) => data.clear(),
+            Some(ServerMessage::SnapshotData(bytes)) => data.extend(bytes),
+            Some(ServerMessage::SnapshotEnd(size)) => {
+                assert_eq!(size, Size::new(92, 31).unwrap());
+                break;
+            }
+            Some(message) => panic!("unexpected frame during snapshot: {message:?}"),
+            None => panic!("no snapshot after resize"),
+        }
+    }
+    let mut screen = vt100::Parser::new(
+        std::num::NonZeroU16::new(31).unwrap(),
+        std::num::NonZeroU16::new(92).unwrap(),
+        0,
+    );
+    screen.process(&data);
+    assert!(
+        screen
+            .screen()
+            .rows(0, 92)
+            .nth(6)
+            .unwrap()
+            .starts_with("AFTER-RESIZE")
+    );
     outer.input(b"\x1c").unwrap();
     output_until(&mut outer, b"OUTER-DONE");
     world.restored("pty_size", 0);

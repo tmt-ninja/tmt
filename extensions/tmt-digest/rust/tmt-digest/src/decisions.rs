@@ -49,20 +49,28 @@ pub fn execute(since: Since, mode: Mode) -> Result<Value, Error> {
         };
         return Ok(document(since, now, &decisions, &names));
     };
-    let recompute = alternative
-        .map(|alternative| -> Result<Recompute, Error> {
-            Ok(Recompute {
-                interval_ms: alternative.interval_ms,
-                flush_count: match alternative.flush_count {
-                    Some(count) => count,
-                    None => u64::try_from(DigestConfig::load(&core.settings_path()?)?.flush_count)
-                        .map_err(|_| {
-                            Error::new("DIGEST_SETTINGS_INVALID", "flushCount must be positive")
-                        })?,
-                },
-            })
-        })
-        .transpose()?;
+    // The stored settings name each member's restore command; unreadable settings leave the
+    // setting and commands null, except that a recompute without a flush count needs them.
+    let (settings, mut unreadable) = match core
+        .settings_path()
+        .and_then(|path| DigestConfig::load(&path))
+    {
+        Ok(settings) => (Some(settings), None),
+        Err(error) => (None, Some(error)),
+    };
+    let recompute = match alternative {
+        None => None,
+        Some(alternative) => Some(Recompute {
+            interval_ms: alternative.interval_ms,
+            flush_count: match (alternative.flush_count, &settings) {
+                (Some(count), _) => count,
+                (None, Some(settings)) => u64::try_from(settings.flush_count).map_err(|_| {
+                    Error::new("DIGEST_SETTINGS_INVALID", "flushCount must be positive")
+                })?,
+                (None, None) => return Err(unreadable.take().expect("unreadable settings")),
+            },
+        }),
+    };
     // A report is a read: a valid cached table, else the built-in one. It never fetches or
     // writes the cache; Status is the only refresher (#6752).
     let prices = crate::pricing::Resolved::read_only(&root);
@@ -86,6 +94,7 @@ pub fn execute(since: Since, mode: Mode) -> Result<Value, Error> {
         recompute,
         wake_turns: wake_turns.as_deref(),
         prices: &prices,
+        settings: settings.as_ref(),
     }))
 }
 

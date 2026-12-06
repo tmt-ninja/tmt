@@ -121,9 +121,15 @@ fn upgrade_with_observations(
     }
     let input = serde_json::to_vec(&apply.document()).expect("JSON plan");
     let result = if live {
+        let order: Vec<_> = apply
+            .pending
+            .iter()
+            .map(|(product, _, _)| *product)
+            .collect();
         observed_child(
             executable,
             runner,
+            &order,
             &input,
             budget,
             mode.unwrap_or_default(),
@@ -276,6 +282,7 @@ fn child(
 fn observed_child(
     executable: &Path,
     runner: &impl CommandRunner,
+    order: &[native_install::Product],
     input: &[u8],
     budget: Duration,
     mode: OutputMode,
@@ -287,9 +294,10 @@ fn observed_child(
     let mut observe =
         |product: native_install::Product,
          event: crate::native_progress::child::UpgradeProgress| {
-            let presentation = presentations
-                .entry(product.as_str())
-                .or_insert_with(|| screen.product("Upgrading", product));
+            let presentation = presentations.entry(product.as_str()).or_insert_with(|| {
+                let rank = order.iter().position(|planned| *planned == product);
+                screen.ranked("Upgrading", product, rank.unwrap_or(usize::MAX))
+            });
             event.present(presentation);
         };
     let result = invoke(

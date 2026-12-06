@@ -223,6 +223,40 @@ describe('public Colab acceptance evidence', () => {
     }
   );
 
+  describe('block file failure diagnostic', () => {
+    const upload = { phase: 'upload', code: 'no-object-channel', elapsedMs: 1250 };
+    const publication = { phase: 'publication', code: 'COLAB_STALE_BASE', elapsedMs: 15 };
+    const diagnosticAttachment = (value: unknown) => ({
+      ...attachment(value),
+      name: 'colab-block-file-failure',
+    });
+
+    it.each([upload, publication])(
+      'retains the failure phase, code and elapsed time: %j',
+      (row) => {
+        const { report } = runReport((result) => {
+          result.attachments.push(diagnosticAttachment(row));
+        });
+        expect(report.tests[0].results[0].blockFileFailure).toEqual(row);
+      }
+    );
+
+    it.each([
+      { phase: secret },
+      { code: secret },
+      { elapsedMs: secret },
+      { elapsedMs: -1 },
+      { elapsedMs: 240_001 },
+      { elapsedMs: 1.5 },
+      { filename: secret },
+    ])('rejects a diagnostic outside the closed schema: %j', (change) => {
+      const { report } = runReport((result) => {
+        result.attachments.push(diagnosticAttachment({ ...upload, ...change }));
+      });
+      expect(report.tests[0].results[0]).not.toHaveProperty('blockFileFailure');
+    });
+  });
+
   describe('Live-status diagnostic', () => {
     const live = { state: 'opening', frame: true, visibility: 'hidden', ended: 'session' };
     const liveAttachment = (value: unknown) => ({ ...attachment(value), name: 'colab-live-state' });

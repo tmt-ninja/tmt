@@ -14,7 +14,10 @@ const read = (name: string) =>
   );
 const bundle = read('bundle.json') as { hash: string };
 const pin = `tmt-gui@0.1.0#${bundle.hash}`;
-const sections = read('pages.json') as { title: string; pages: { slug: string; html: string }[] }[];
+const sections = read('pages.json') as {
+  title: string;
+  pages: { slug: string; path: string; html: string }[];
+}[];
 /** Each component page's docs path, as its page names it. */
 const paths = sections
   .filter((section) => ['Components', 'Browser components'].includes(section.title))
@@ -81,8 +84,12 @@ async function reference(page: Page, path: string) {
 }
 
 async function design(page: Page, path: string, width: number): Promise<Scene[]> {
+  const html = sections
+    .flatMap((section) => section.pages)
+    .find((item) => item.path === path)?.html;
+  if (!html) throw new Error(`No built-in Design page for ${path}`);
   await page.evaluate(
-    async ({ path, pin, served, width }) => {
+    async ({ html, pin, served, width }) => {
       const renderer = '/src/renderer.ts';
       const { mountRenderer } = await import(renderer);
       document.getElementById('design-scene')?.remove();
@@ -90,23 +97,19 @@ async function design(page: Page, path: string, width: number): Promise<Scene[]>
       host.id = 'design-scene';
       host.style.width = `${width}px`;
       document.body.prepend(host);
-      await mountRenderer(
-        host,
-        `<meta name="tmt-ds" content="${pin}"><div class="tmt-design-docs"><tmt-ui-component-docs page="${path}"></tmt-ui-component-docs></div>`,
-        {
-          signal: new AbortController().signal,
-          onState: (state: string) => {
-            host.dataset.state = state;
-          },
-          designSystem: {
-            release: async () => served,
-            draft: async () => served,
-            watch: () => () => {},
-          },
+      await mountRenderer(host, `<meta name="tmt-ds" content="${pin}">${html}`, {
+        signal: new AbortController().signal,
+        onState: (state: string) => {
+          host.dataset.state = state;
         },
-      );
+        designSystem: {
+          release: async () => served,
+          draft: async () => served,
+          watch: () => () => {},
+        },
+      });
     },
-    { path, pin, served: bundle, width },
+    { html, pin, served: bundle, width },
   );
   await expect(page.locator('#design-scene')).toHaveAttribute('data-state', 'ready');
   const frame = page.frameLocator('#design-scene iframe');
@@ -224,6 +227,42 @@ test('the Browser overlays page draws every scene and opens its drawer', async (
   await expect(drawer).toHaveCount(0);
 });
 
+test('Shell and rail draws all 20 previews in the Design frame', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.addStyleTag({ content: '#design-scene iframe{display:block;width:100%;border:0}' });
+  await design(page, 'browser/shell', 760);
+  const frame = page.frameLocator('#design-scene iframe');
+  const stages = frame.locator('[data-preview-frame]');
+  await expect(stages).toHaveCount(20);
+  await expect(
+    stages.filter({ has: frame.locator('.tmt-ui-shell, .tmt-ui-topbar, .tmt-ui-rail') }),
+  ).toHaveCount(20);
+  const flat = frame.locator('.tmt-ui-shell-bar[data-flat-topbar]');
+  await expect(flat).toHaveCount(2);
+  for (const bar of await flat.all()) {
+    await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(bar.locator('.tmt-ui-topbar')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
+  }
+  await expect(frame.getByText(/^Unknown preview/)).toHaveCount(0);
+});
+
+test('the Shell pattern draws its stages without a Design page-check warning', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.addStyleTag({ content: '#design-scene iframe{display:block;width:100%;border:0}' });
+  await design(page, 'patterns/shell', 760);
+  const frame = page.frameLocator('#design-scene iframe');
+  const title = frame.locator('.docs-article > h1');
+  await expect(title).toBeVisible();
+  await expect(title).toHaveText('Shell');
+  await expect(frame.locator('.tmt-ui-shell').first()).toBeVisible();
+  await expect(frame.locator('[data-tmt-ds-findings]')).toHaveCount(0);
+});
+
 // A narrow Design frame takes the compact (<=760px) tokens, as the docs do at 390: the frame's
 // tokens once stopped before that block and kept the wide header padding and type.
 test('a Design frame at 390 resolves the compact tokens as the docs do', async ({ page }) => {
@@ -265,4 +304,32 @@ test('a Design frame at 390 resolves the compact tokens as the docs do', async (
     .evaluate(compact);
   expect(docs.padding).toBe('18px');
   expect(drawn).toEqual(docs);
+});
+
+test('the built-in Chat Design page draws its styled composer in the page frame', async ({
+  page,
+}) => {
+  expect(paths).toContain('components/chat');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.addStyleTag({ content: '#design-scene iframe{display:block;width:100%;border:0}' });
+  const docs = await reference(page, 'components/chat');
+  await design(page, 'components/chat', docs.width);
+
+  const frame = page.frameLocator('#design-scene iframe');
+  const conversation = frame.getByRole('region', { name: 'Chat example' }).first();
+  const own = conversation.locator('.tmt-chat-bubble[data-side="own"]');
+  await expect(own).toHaveCSS('user-select', 'text');
+  expect(
+    await own.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.color !== style.backgroundColor;
+    }),
+  ).toBe(true);
+  const editor = conversation.getByRole('textbox', { name: 'Message' });
+  await editor.fill('Confirm the outline');
+  await conversation.getByRole('button', { name: 'Send message' }).click();
+  await expect(conversation.getByText('Confirm the outline', { exact: true })).toHaveCount(1);
+  await expect(conversation.getByRole('button', { name: 'Send message' })).toBeDisabled();
 });

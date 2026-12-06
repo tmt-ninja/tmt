@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { backToPageList } from '../test/home-list.js';
+import { chooseTheme } from '../test/shell-menu.js';
 import { rgb, tokens } from './tokens.js';
 
 // Use the shipped author starter rather than maintaining another palette fixture.
@@ -53,18 +54,13 @@ async function palette(page: Page, theme: 'light' | 'dark') {
 
 async function choose(page: Page, theme: 'light' | 'dark') {
   if ((await page.evaluate(() => document.documentElement.dataset.theme)) === theme) return;
-  await page
-    .locator('.tmt-ui-topbar-common:visible')
-    .getByRole('button', { name: /^Theme:/ })
-    .click();
-  await page
-    .getByRole('menuitemradio', { name: theme === 'dark' ? 'Dark' : 'Light', exact: true })
-    .click();
+  await chooseTheme(page, theme === 'dark' ? 'Dark' : 'Light');
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 }
 
-// The page's column is the shell's main area, beside the rail and module menu (the whole window
-// on a phone), so the 1280 px cap shows from a 1730 px window up.
+// The page's column is the shell's whole main area at every width: the menu floats over it, and
+// from 761px the page tools' 56px rail holds the window's end (#7026), so the 1280 px cap shows
+// from a 1364 px window up.
 for (const width of [1280, 1440, 1800, 390]) {
   test(`starter container ${width}: centred cap and shared content width`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -89,9 +85,7 @@ for (const width of [1280, 1440, 1800, 390]) {
         content,
       };
     });
-    expect(column).toBe(
-      width < 900 ? width : width - Number.parseFloat(tokens.browser.metric['rail-width']!),
-    );
+    expect(column).toBe(width > 760 ? width - 56 : width);
     expect(geometry.viewport).toBe(column);
     // The frame keeps a 28 px marker lane at the right edge; the starter's container is centred in
     // the rest.

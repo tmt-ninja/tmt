@@ -1,6 +1,7 @@
 import { openPrStatus } from './open-pr-status.js';
 import { WorkRow as WorkRowPart, WorkDoneCellContent } from '@tmt/browser-ui/work-display';
 import '@tmt/browser-ui/work.css';
+import './page-list.css';
 import './work-home.css';
 import { BrowserAvatar } from '@tmt/browser-ui/react';
 import { WorkOrderView } from './work-order-view.js';
@@ -9,6 +10,7 @@ import { getTheme, subscribeTheme } from './theme.js';
 import { getRouteApi, Link, useLocation, useRouter } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useOwnerActivity } from './use-owner-activity.js';
+import { HomePinnedPages } from './home-titles.js';
 import { AppHeader } from './app-header.js';
 import { useHomeSpace, useSpaceTitle } from './home-space.js';
 import { NewPageDialog } from './new-page-dialog.js';
@@ -148,7 +150,7 @@ function RowStatus({ item, transport }: { item: WorkItem; transport: PageTranspo
             />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="work-status-details">
+        <PopoverContent align="start" className="work-status-details work-home-status-details">
           {facts === 'reading' ? (
             <p>{t.statusReading}</p>
           ) : (
@@ -257,21 +259,19 @@ function WorkRow({
       statusControl={<RowStatus item={item} transport={transport} />}
       priority={item.high ? 'high' : 'normal'}
       title={
-        <>
-          <Link
-            className="work-home-row-link"
-            to="/pages/$pageId"
-            params={{ pageId: item.pageId }}
-            {...(item.blockId ? { search: { anchor: item.blockId } } : {})}
-          >
-            {item.title}
-          </Link>
-          {pageRow && item.number && (
-            <span aria-hidden="true" className="work-home-inline-number">
-              {item.number}
+        <Link
+          className="work-home-row-link"
+          to="/pages/$pageId"
+          params={{ pageId: item.pageId }}
+          {...(item.blockId ? { search: { anchor: item.blockId } } : {})}
+        >
+          {item.icon && (
+            <span className="page-list-icon" aria-hidden="true">
+              {item.icon}
             </span>
           )}
-        </>
+          {item.title}
+        </Link>
       }
       next={rowSummary(item)}
       sections={pageRow || item.sections ? <PageProgress item={item} /> : undefined}
@@ -325,7 +325,7 @@ export function WorkHome() {
   const space = workRoute.useLoaderData();
   const { transport } = rootRoute.useRouteContext();
   const router = useRouter();
-  const { pages } = useHomeSpace(space);
+  const { pages, hints: titleHints } = useHomeSpace(space);
   const now = space.readAt;
   // The view is the URL (#6612): each change is a history entry, so Back and Forward restore it.
   const search = workRoute.useSearch();
@@ -431,9 +431,9 @@ export function WorkHome() {
   return (
     <section className="work-home tmt-ui-page" data-work-home>
       <AppHeader workView="home" remote={{ deviceName: transport.backendName }} />
-      <div className="work-home-body" data-shell-content-column>
-        <div className="work-home-head">
-          <h1 className="work-home-title">{t.title}</h1>
+      <div className="work-home-body colab-catalog-column" data-shell-content-column="padded">
+        <div className="work-home-head" data-shell-head-row>
+          <h1 className="colab-catalog-title work-home-title">{t.title}</h1>
           <div className="work-home-projects" role="group" aria-label={t.projectFilter}>
             {[
               undefined,
@@ -484,6 +484,13 @@ export function WorkHome() {
           />
         ) : (
           <>
+            {transport.management && (
+              <HomePinnedPages
+                pages={pages}
+                projects={scope === undefined ? [] : [scope]}
+                hints={titleHints}
+              />
+            )}
             {view === 'pages' && all.length > 0 && (
               <ul className="work-home-overview" aria-label={t.now}>
                 {(['working', 'needs-you', 'blocked'] as const).map((status) => (
@@ -563,74 +570,76 @@ export function WorkHome() {
                   </button>
                 )}
                 {!sections.length && <p className="work-home-none">{t.noPages}</p>}
-                {sections.map(({ section, rows }) => {
-                  const key = section.name ?? '';
-                  const open = expanded.has(key);
-                  const shown = open ? rows : rows.slice(0, SHOWN);
-                  return (
-                    <section
-                      key={key}
-                      className="work-home-page-group"
-                      aria-label={section.name ?? t.noProject}
-                    >
-                      <div className="work-home-section-head">
-                        <h3>
-                          {section.name ?? t.noProject}
-                          {section.prefix ? <span>{section.prefix}</span> : null}
-                        </h3>
-                        <span className="work-home-section-counts">
-                          {t.projectCount(section.open.length, section.counts['needs-you'] ?? 0)}
-                        </span>
-                      </div>
-                      <div className="work-home-rows">
-                        {shown.map((item) => (
-                          <WorkRow
-                            key={item.key}
-                            item={item}
-                            now={now}
-                            transport={transport}
-                            pageRow
-                          />
-                        ))}
-                      </div>
-                      {rows.length > SHOWN ? (
-                        <button
-                          type="button"
-                          className="work-home-more"
-                          aria-expanded={open}
-                          onClick={() => {
-                            const next = new Set(expanded);
-                            if (open) next.delete(key);
-                            else next.add(key);
-                            go({ more: next.size ? [...next] : undefined });
-                          }}
-                        >
-                          {open ? t.showFewer : t.showMore(rows.length - SHOWN)}
-                        </button>
-                      ) : null}
-                      {section.name &&
-                        (space.projectOrders?.[section.name] ||
-                          space.projectOrdersOmitted?.includes(section.name)) &&
-                        !scope && (
+                <div className="work-home-project-grid">
+                  {sections.map(({ section, rows }) => {
+                    const key = section.name ?? '';
+                    const open = expanded.has(key);
+                    const shown = open ? rows : rows.slice(0, SHOWN);
+                    return (
+                      <section
+                        key={key}
+                        className="work-home-page-group"
+                        aria-label={section.name ?? t.noProject}
+                      >
+                        <div className="work-home-section-head">
+                          <h3>
+                            {section.name ?? t.noProject}
+                            {section.prefix ? <span>{section.prefix}</span> : null}
+                          </h3>
+                          <span className="work-home-section-counts">
+                            {t.projectCount(section.open.length, section.counts['needs-you'] ?? 0)}
+                          </span>
+                        </div>
+                        <div className="work-home-rows">
+                          {shown.map((item) => (
+                            <WorkRow
+                              key={item.key}
+                              item={item}
+                              now={now}
+                              transport={transport}
+                              pageRow
+                            />
+                          ))}
+                        </div>
+                        {rows.length > SHOWN ? (
                           <button
                             type="button"
                             className="work-home-more"
+                            aria-expanded={open}
                             onClick={() => {
-                              storeProject(section.name);
-                              go({
-                                project: section.name,
-                                order: true,
-                                day: undefined,
-                                more: undefined,
-                              });
+                              const next = new Set(expanded);
+                              if (open) next.delete(key);
+                              else next.add(key);
+                              go({ more: next.size ? [...next] : undefined });
                             }}
                           >
-                            {t.projectOrder}
+                            {open ? t.showFewer : t.showMore(rows.length - SHOWN)}
                           </button>
-                        )}
-                    </section>
-                  );
-                })}
+                        ) : null}
+                        {section.name &&
+                          (space.projectOrders?.[section.name] ||
+                            space.projectOrdersOmitted?.includes(section.name)) &&
+                          !scope && (
+                            <button
+                              type="button"
+                              className="work-home-more"
+                              onClick={() => {
+                                storeProject(section.name);
+                                go({
+                                  project: section.name,
+                                  order: true,
+                                  day: undefined,
+                                  more: undefined,
+                                });
+                              }}
+                            >
+                              {t.projectOrder}
+                            </button>
+                          )}
+                      </section>
+                    );
+                  })}
+                </div>
 
                 <div className="work-home-completion">
                   <section className="work-home-card" aria-labelledby="work-home-done">

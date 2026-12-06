@@ -16,6 +16,12 @@
     },
     "meta": {
       "type": "string"
+    },
+    "collapsible": {
+      "type": "boolean"
+    },
+    "collapsed": {
+      "type": "boolean"
     }
   },
   "slots": [
@@ -34,6 +40,14 @@
     {
       "title": "Section: a label, no frame",
       "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Section\" kind=\"card\"><tmt-ui-card-block variant=\"section\" heading=\"Section\"><tmt-ui-text-block>Only a label heading and no frame.</tmt-ui-text-block></tmt-ui-card-block></tmt-ui-block></tmt-ui-block-document>",
+      "widths": [
+        1440,
+        390
+      ]
+    },
+    {
+      "title": "Toggle with nested content",
+      "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Toggle\" kind=\"card\"><tmt-ui-card-block heading=\"Additional context\" collapsible collapsed><tmt-ui-text-block>The details are available on request.</tmt-ui-text-block></tmt-ui-card-block></tmt-ui-block></tmt-ui-block-document>",
       "widths": [
         1440,
         390

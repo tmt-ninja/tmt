@@ -50,11 +50,6 @@
     text-decoration-thickness: var(--tmt-ui-rule-width);
     text-underline-offset: 0.15em;
   }
-  & blockquote {
-    padding-left: var(--tmt-ui-space-l);
-    border-left: var(--tmt-ui-indicator-width) solid var(--tmt-ui-color-edge);
-    color: var(--tmt-ui-color-secondary);
-  }
   & hr {
     margin: var(--tmt-ui-space-xl) 0;
     border: 0;
@@ -75,10 +70,14 @@
     font-size: var(--tmt-ui-type-caption-size);
     line-height: var(--tmt-ui-type-caption-line-height);
   }
+  & blockquote {
+    padding-left: var(--tmt-ui-space-l);
+    border-left: var(--tmt-ui-indicator-width) solid var(--tmt-ui-color-edge);
+  }
   /* Code wraps rather than scrolling sideways, so a phone never pans a block. */
   & code {
     padding: 0.1em 0.35em;
-    border-radius: var(--tmt-ui-radius-s);
+    border-radius: var(--tmt-ui-radius-field);
     background: var(--tmt-ui-surface-code);
     font: 0.9em var(--tmt-ui-font-mono);
     /* A wrapped run keeps its padding on every line, so no text touches the fill's edge. */
@@ -86,7 +85,7 @@
   }
   & pre {
     padding: var(--tmt-ui-space-m) var(--tmt-ui-space-l);
-    border-radius: var(--tmt-ui-radius);
+    border-radius: var(--tmt-ui-radius-card);
     background: var(--tmt-ui-surface-code);
     font: var(--tmt-ui-type-code-size) / var(--tmt-ui-type-code-line-height) var(--tmt-ui-font-mono);
     white-space: pre-wrap;
@@ -95,6 +94,65 @@
     padding: 0;
     background: none;
     font-size: inherit;
+  }
+  /* A text colour and highlight as a page of blocks exports them (#7218): a palette name drawn from
+     its token in each theme, never a value of the page's own. */
+  & mark {
+    color: inherit;
+  }
+  & [data-color='grey'] {
+    color: var(--tmt-ui-color-mark-grey);
+  }
+  & [data-color='brown'] {
+    color: var(--tmt-ui-color-mark-brown);
+  }
+  & [data-color='orange'] {
+    color: var(--tmt-ui-color-mark-orange);
+  }
+  & [data-color='yellow'] {
+    color: var(--tmt-ui-color-mark-yellow);
+  }
+  & [data-color='green'] {
+    color: var(--tmt-ui-color-mark-green);
+  }
+  & [data-color='blue'] {
+    color: var(--tmt-ui-color-mark-blue);
+  }
+  & [data-color='purple'] {
+    color: var(--tmt-ui-color-mark-purple);
+  }
+  & [data-color='pink'] {
+    color: var(--tmt-ui-color-mark-pink);
+  }
+  & [data-color='red'] {
+    color: var(--tmt-ui-color-mark-red);
+  }
+  & mark[data-highlight='grey'] {
+    background: var(--tmt-ui-surface-highlight-grey);
+  }
+  & mark[data-highlight='brown'] {
+    background: var(--tmt-ui-surface-highlight-brown);
+  }
+  & mark[data-highlight='orange'] {
+    background: var(--tmt-ui-surface-highlight-orange);
+  }
+  & mark[data-highlight='yellow'] {
+    background: var(--tmt-ui-surface-highlight-yellow);
+  }
+  & mark[data-highlight='green'] {
+    background: var(--tmt-ui-surface-highlight-green);
+  }
+  & mark[data-highlight='blue'] {
+    background: var(--tmt-ui-surface-highlight-blue);
+  }
+  & mark[data-highlight='purple'] {
+    background: var(--tmt-ui-surface-highlight-purple);
+  }
+  & mark[data-highlight='pink'] {
+    background: var(--tmt-ui-surface-highlight-pink);
+  }
+  & mark[data-highlight='red'] {
+    background: var(--tmt-ui-surface-highlight-red);
   }
   /* Under the compact width a table scrolls inside its own box with readable columns (#5821), so a
      phone pans the table, never the page. */

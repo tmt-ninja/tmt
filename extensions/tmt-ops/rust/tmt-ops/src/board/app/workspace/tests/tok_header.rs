@@ -295,8 +295,10 @@ fn row_flash_tints_activity_background_and_preserves_its_glyphs() {
 }
 
 #[test]
-fn working_turn_timer_and_spinner_respect_motion_preference() {
+fn working_turn_timer_ages_while_the_working_mark_stays_still() {
     use crate::board::{activity::Phase, view::ClockSurface};
+    // #7256: a working row keeps its ●, with motion on or off; ⠋ marks only an action in
+    // progress. The turn clock still ages the "working" label.
     let now_ms = 1_800_000_000_000;
     crate::status::with_now_ms(now_ms, || {
         let mut app = open(SavingsUnit::Tokens);
@@ -304,37 +306,41 @@ fn working_turn_timer_and_spinner_respect_motion_preference() {
         let member = workspace.roster.members.get_mut(MEMBER).unwrap();
         member.activity.phase = Phase::Working;
         member.activity.since_ms = Some(now_ms - 192_000);
-        let buffer = frame(&app, 160);
-        let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-        assert!(text.contains("working 3m12s"), "{text}");
-        assert!(
-            app.frame_clocks
-                .borrow()
-                .iter()
-                .any(|clock| matches!(clock, ClockSurface::WorkingTurn { motion: true, .. }))
-        );
-        app.view
-            .as_mut()
-            .unwrap()
-            .home
-            .as_mut()
-            .unwrap()
-            .workspace
-            .preferences
-            .motion_off = true;
-        frame(&app, 160);
-        assert!(
-            app.frame_clocks
-                .borrow()
-                .iter()
-                .any(|clock| matches!(clock, ClockSurface::WorkingTurn { motion: false, .. }))
-        );
-        assert!(
-            !app.frame_clocks
-                .borrow()
-                .iter()
-                .any(|clock| matches!(clock, ClockSurface::SquadBreath))
-        );
+        for motion_off in [false, true] {
+            app.view
+                .as_mut()
+                .unwrap()
+                .home
+                .as_mut()
+                .unwrap()
+                .workspace
+                .preferences
+                .motion_off = motion_off;
+            let buffer = frame(&app, 160);
+            let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+            assert!(text.contains("working 3m12s"), "{text}");
+            assert!(text.contains("● "), "{text}");
+            assert!(!text.contains('⠋'), "{text}");
+            let clocks = app.frame_clocks.borrow();
+            assert!(
+                clocks
+                    .iter()
+                    .any(|clock| matches!(clock, ClockSurface::WorkingTurn { motion: false, .. }))
+            );
+            assert!(
+                !clocks
+                    .iter()
+                    .any(|clock| matches!(clock, ClockSurface::WorkingTurn { motion: true, .. }))
+            );
+            // Motion off also stills the squad breath.
+            if motion_off {
+                assert!(
+                    !clocks
+                        .iter()
+                        .any(|clock| matches!(clock, ClockSurface::SquadBreath))
+                );
+            }
+        }
     });
 }
 

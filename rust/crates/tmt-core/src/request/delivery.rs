@@ -55,6 +55,8 @@ pub enum DeliveryReason {
     TurnEndedWithoutReply,
     NoTurnStarted,
     TurnEndedWithoutAnswer,
+    /// A capture-only reply's turn ended with a final that could not be kept as the reply (#7126).
+    ReplyNotRecorded,
 }
 
 impl DeliveryReason {
@@ -78,6 +80,7 @@ impl DeliveryReason {
             Self::TurnEndedWithoutReply => "turn_ended_without_reply",
             Self::NoTurnStarted => "no_turn_started",
             Self::TurnEndedWithoutAnswer => "turn_ended_without_answer",
+            Self::ReplyNotRecorded => "reply_not_recorded",
         }
     }
 
@@ -110,6 +113,9 @@ impl DeliveryReason {
             }
             Self::TurnEndedWithoutAnswer => {
                 "no answer captured: the agent's turn ended without a final message"
+            }
+            Self::ReplyNotRecorded => {
+                "no reply recorded: the agent's turn ended, but its final could not be kept as the reply"
             }
         }
     }
@@ -168,6 +174,8 @@ pub enum ReturnedAnswer {
     Turn { folded: bool },
     /// A passthrough's capture ended with no answer; `bound` says a turn did start with its text.
     NoCapture { bound: bool },
+    /// A capture-only reply's turn ended, but its final could not be kept as the reply (#7126).
+    ReplyNotRecorded,
 }
 
 /// Stored facts only; a message's state never comes from pane text.
@@ -391,6 +399,9 @@ pub fn delivery_view(facts: &DeliveryFacts, now_ms: u64) -> DeliveryView {
                 Why::NoTurnStarted
             };
             return DeliveryView::of(State::Unconfirmed, why);
+        }
+        ReturnedAnswer::ReplyNotRecorded => {
+            return DeliveryView::of(State::Unconfirmed, Why::ReplyNotRecorded);
         }
     }
     if facts.recipient_is_user

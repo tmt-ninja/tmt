@@ -1,5 +1,11 @@
 import { pageAction } from '../test/page-actions.js';
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import {
+  backToComments,
+  commentsClose,
+  commentsRegion,
+  discussionThread,
+  openCard,
+} from '../test/comments-region.js';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { destination } from '../test/ask-fixtures.js';
@@ -34,7 +40,7 @@ async function mount(page: Page, surface: string, mode = 'accepted') {
   return input;
 }
 const echo = (page: Page) => page.getByTestId('comment-echo');
-const send = (page: Page) => page.getByRole('button', { name: /^Send(?: · to .+)?$/ });
+const send = (page: Page) => page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ });
 
 for (const surface of ['reply', 'chat'])
   for (const width of [390, 1440])
@@ -48,7 +54,15 @@ for (const surface of ['reply', 'chat'])
         await input.pressSequentially('@alpha A stable message.');
         await run(page, 'holdAskPublication');
         await page.evaluate(() => {
-          const frames: { y: number; height: number; composerY: number; problem: boolean }[] = [];
+          const frames: {
+            y: number;
+            height: number;
+            composerY: number;
+            problem: boolean;
+            placeholders: number;
+            echo: boolean;
+            verified: number;
+          }[] = [];
           let frame = 0;
           const sample = () => {
             const turn = document.querySelector(
@@ -62,6 +76,10 @@ for (const surface of ['reply', 'chat'])
                 height: box.height,
                 composerY: composer.getBoundingClientRect().y,
                 problem: !!document.querySelector('[data-tone="problem"]'),
+                placeholders: document.querySelectorAll('[data-testid="chat-agent-placeholder"]')
+                  .length,
+                echo: turn.getAttribute('data-testid') === 'comment-echo',
+                verified: document.querySelectorAll('[data-testid="comment-entry"]').length,
               });
             }
             frame = requestAnimationFrame(sample);
@@ -88,7 +106,15 @@ for (const surface of ['reply', 'chat'])
         await run(page, 'releaseAskPublication');
         await expect(page.getByTestId('comment-entry')).toHaveCount(1);
         await expect(echo(page)).toHaveCount(0);
-        await expect(page.getByTestId('ask-state')).toHaveAttribute('data-state', 'accepted');
+        await expect(page.getByTestId('ask-entry')).toHaveAttribute(
+          'data-ledger-state',
+          'accepted',
+        );
+        if (surface === 'chat')
+          await expect(page.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText(
+            'alpha is working on a reply',
+          );
+        else await expect(page.getByTestId('ask-state')).toHaveAttribute('data-state', 'accepted');
         const after = (await page.getByTestId('comment-entry').boundingBox())!;
         const composeAfter = (await page.locator('.annotation-compose').boundingBox())!;
         await page.screenshot({
@@ -104,6 +130,9 @@ for (const surface of ['reply', 'chat'])
               height: number;
               composerY: number;
               problem: boolean;
+              placeholders: number;
+              echo: boolean;
+              verified: number;
             }[];
           };
           const frames = state.stopSendFrames!();
@@ -115,7 +144,8 @@ for (const surface of ['reply', 'chat'])
           expect(frame.problem).toBe(false);
           expect(frame.y).toBeCloseTo(before.y, 0);
           expect(frame.height).toBeCloseTo(before.height, 0);
-          expect(frame.composerY).toBeCloseTo(composeBefore.y, 0);
+          expect(frame.composerY, JSON.stringify(frame)).toBeCloseTo(composeBefore.y, 0);
+          if (surface === 'chat') expect(frame.placeholders).toBe(1);
         }
       });
 
@@ -151,9 +181,14 @@ for (const surface of ['reply', 'chat']) {
     await expect(input).not.toHaveAttribute('aria-disabled', 'true');
     await expect(input).toHaveAttribute('contenteditable', 'true');
     const mark = echo(page).locator('.comment-echo-mark');
-    await expect(mark).toHaveCSS('visibility', 'hidden');
-    await expect(mark).toHaveCSS('visibility', 'visible');
-    await expect(mark).toHaveText('');
+    if (surface === 'chat') {
+      await expect(mark).toHaveCount(0);
+      await expect(page.getByTestId('chat-agent-placeholder')).toHaveCount(0);
+    } else {
+      await expect(mark).toHaveCSS('visibility', 'hidden');
+      await expect(mark).toHaveCSS('visibility', 'visible');
+      await expect(mark).toHaveText('');
+    }
     await run(page, 'releaseWrite');
   });
 
@@ -196,10 +231,10 @@ for (const surface of ['reply', 'chat']) {
     expect(draft.mentions).toHaveLength(1);
     await input.press('Enter');
     await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
-    // The row is the one place: one alert, '✗ Not sent.' with its reference.
+    // The row is the one place: one alert, '✕ Not sent.' with its reference.
     await expect(page.getByRole('alert')).toHaveCount(1);
     await expect(echo(page).getByRole('alert')).toHaveText(
-      `✗ ${text.messageUnsent} ${text.messageSendReference('S12')}`,
+      `✕ ${text.messageUnsent} ${text.messageSendReference('S12')}`,
     );
     await expect(echo(page).locator('.comment-echo-mark')).toHaveCount(0);
     // The composer stays empty and inert, not grey, and says why.
@@ -269,7 +304,7 @@ for (const surface of ['reply', 'chat']) {
       expect(await run(page, 'proof')).toMatchObject({ writes: 0, sends: [] });
     });
 
-  test(`${surface}: a record landing just after the mark shows keeps the mark for its hold`, async ({
+  test(`${surface}: a record landing at 450 ms replaces the echo only after its visible mark hold, if shown`, async ({
     page,
   }) => {
     const input = await mount(page, surface);
@@ -278,7 +313,8 @@ for (const surface of ['reply', 'chat']) {
     const sentAt = await page.evaluate(() => performance.now());
     await input.press('Enter');
     const mark = echo(page).locator('.comment-echo-mark');
-    await expect(mark).toHaveAttribute('data-shown');
+    if (surface === 'chat') await expect(mark).toHaveCount(0);
+    else await expect(mark).toHaveAttribute('data-shown');
     await page.waitForFunction((at) => performance.now() - at >= 450, sentAt);
     await run(page, 'releaseWrite');
     await expect.poll(async () => (await run(page, 'editingProof')).captured).toHaveLength(1);
@@ -298,8 +334,11 @@ for (const surface of ['reply', 'chat']) {
     await expect(echo(page)).toHaveCount(0);
     await expect(page.getByTestId('comment-entry')).toContainText('Landing at 450 ms.');
     const gone = Number(await page.evaluate(() => document.body.dataset.echoGone));
-    // Shown at 400 ms, the mark holds 400 ms: the echo stays until at least 800 ms.
-    expect(gone - sentAt).toBeGreaterThanOrEqual(800);
+    // A shown thread mark holds 400 ms. A plain Chat echo shows no mark and gives way to the record.
+    if (surface === 'chat') {
+      expect(gone - sentAt).toBeGreaterThanOrEqual(450);
+      await expect(page.getByTestId('chat-agent-placeholder')).toHaveCount(0);
+    } else expect(gone - sentAt).toBeGreaterThanOrEqual(800);
     expect(await page.evaluate(() => document.body.dataset.echoBoth)).toBeUndefined();
   });
 
@@ -414,17 +453,23 @@ async function openAnnotation(page: Page) {
   return { dialog, input, page_ };
 }
 
-/** The anchored annotation dialog passes its own composer to the thread window. */
+/** An annotation hands off to the same reply composer that a Comments card opens. */
 async function openAnchoredThread(page: Page) {
   const { dialog, input, page_ } = await openAnnotation(page);
   await input.pressSequentially('The first comment.');
   await input.press('Enter');
-  await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
-  return { dialog, input, page_ };
+  await expect(dialog).toHaveCount(0);
+  const discussion = discussionThread(page);
+  await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+  return {
+    discussion,
+    input: discussion.getByRole('combobox', { name: 'Message', exact: true }),
+    page_,
+  };
 }
 
 for (const width of [1440, 390])
-  test(`chat: a failed row's words start flush with the message text and Retry and Edit follow them: ${width}px`, async ({
+  test(`chat: a failed row's words end under the message's bubble and Retry and Edit follow them: ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -432,7 +477,7 @@ for (const width of [1440, 390])
     await input.pressSequentially('Kept draft.');
     await input.press('Enter');
     await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
-    const body = (await echo(page).locator('.comment-body').boundingBox())!;
+    const bubble = (await echo(page).locator('.tmt-chat-bubble').boundingBox())!;
     // The label is what the eye aligns: the button's own box also holds its padding.
     const label = (name: string) =>
       echo(page).getByRole('button', { name }).locator('.tmt-ui-action-label').boundingBox();
@@ -442,10 +487,15 @@ for (const width of [1440, 390])
       await page.mouse.move(2, 2);
       await page.screenshot({ path: capturePath(`failed-row-actions-${width}.png`) });
     }
-    // The failure sits on the message's one status line (#5911): its words start where the text
-    // above starts, and Retry follows them on that line rather than adding one.
+    // The failure sits on the message's one status line (#5911), under the viewer's own bubble: the
+    // line ends where the bubble ends, with the slot the record's message actions will take, and
+    // Retry follows the words on that line rather than adding one (#7026).
     const alert = (await echo(page).getByRole('alert').boundingBox())!;
-    expect(Math.abs(alert.x - body.x)).toBeLessThanOrEqual(1);
+    const last = (await echo(page).getByRole('button', { name: text.commentEdit }).boundingBox())!;
+    const slot = (await echo(page).locator('.tmt-chat-message-actions').boundingBox())!;
+    expect(alert.y).toBeGreaterThanOrEqual(bubble.y + bubble.height);
+    expect(Math.abs(slot.x + slot.width - (bubble.x + bubble.width))).toBeLessThanOrEqual(1);
+    expect(last.x + last.width).toBeLessThanOrEqual(slot.x + 0.5);
     expect(retry.y).toBeLessThan(alert.y + alert.height);
     expect(retry.y + retry.height).toBeGreaterThan(alert.y);
     expect(retry.x).toBeGreaterThan(alert.x + alert.width);
@@ -453,64 +503,30 @@ for (const width of [1440, 390])
     expect(edit.x - (retry.x + retry.width)).toBeGreaterThanOrEqual(12);
   });
 
-test('anchored dialog: the first comment shows at once as the thread, and its record takes its place', async ({
+test('a first annotation echoes immediately and hands off its confirmed record to Comments', async ({
   page,
 }) => {
   const { dialog, input, page_ } = await openAnnotation(page);
   await input.pressSequentially('A first comment.');
-  const popover = page.locator('.annotation-popover');
-  // Every change of the dialog's height from here on, with the step it came in.
-  await page.evaluate(() => {
-    const watch = window as unknown as { steps: { step: string; height: number }[]; step: string };
-    watch.steps = [];
-    watch.step = 'send';
-    const node = () => document.querySelector('.annotation-popover');
-    let last = Math.round(node()!.getBoundingClientRect().height);
-    const tick = () => {
-      const height = Math.round(node()?.getBoundingClientRect().height ?? last);
-      if (Math.abs(height - last) > 1)
-        watch.steps.push({ step: watch.step, height: height - last });
-      last = height;
-      requestAnimationFrame(tick);
-    };
-    tick();
-  });
   await page_('holdReply');
   await input.press('Enter');
-  // The thread's layout stands in the frame the composer clears: the comment as an echo.
-  await expect(echo(page)).toHaveAttribute('data-echo', 'pending');
+  await expect(dialog.getByTestId('comment-echo')).toHaveAttribute('data-echo', 'pending');
   await expect(echo(page)).toContainText('A first comment.');
   await expect(input).toHaveText('', { useInnerText: true });
   await expect(page.getByText('Sending…')).toHaveCount(0);
-  const held = { echo: (await echo(page).boundingBox())!, dialog: (await popover.boundingBox())! };
-  await page.evaluate(() => {
-    (window as unknown as { step: string }).step = 'record';
-  });
+  await expect(discussionThread(page)).toHaveCount(0);
   await page_('releaseReply');
-  const entry = dialog.getByTestId('comment-entry');
-  await expect(entry).toHaveCount(1);
+  const thread = discussionThread(page);
+  await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+  await expect(thread.getByTestId('comment-entry')).toContainText('A first comment.');
+  await expect(dialog).toHaveCount(0);
   await expect(echo(page)).toHaveCount(0);
-  await page.waitForTimeout(400);
-  // The record stands where the echo did, and the dialog moved once: at Send, none after.
-  const after = (await entry.boundingBox())!;
-  expect(Math.abs(after.y - held.echo.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(after.height - held.echo.height)).toBeLessThanOrEqual(1);
-  const grown = (await popover.boundingBox())!;
-  expect(Math.abs(grown.height - held.dialog.height)).toBeLessThanOrEqual(1);
-  const steps = await page.evaluate(
-    () => (window as unknown as { steps: { step: string; height: number }[] }).steps,
-  );
-  expect(
-    steps.map(({ step }) => step),
-    JSON.stringify(steps),
-  ).toEqual(['send']);
-  expect(steps[0].height).toBeGreaterThan(0);
 });
 
 test('anchored dialog: a first comment that fails holds its draft with Retry and Edit', async ({
   page,
 }) => {
-  const { dialog, input, page_ } = await openAnnotation(page);
+  const { input, page_ } = await openAnnotation(page);
   await input.pressSequentially('Keep this first comment.');
   await page_('holdReply');
   await page_('failNextReply');
@@ -528,18 +544,18 @@ test('anchored dialog: a first comment that fails holds its draft with Retry and
   await expect(echo(page)).toHaveCount(0);
   await expect(input).toHaveText('Keep this first comment.', { useInnerText: true });
   await input.press('Enter');
-  await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
+  await expect(discussionThread(page).getByTestId('comment-entry')).toHaveCount(1);
   expect(await page_('discussionProof')).toHaveLength(1);
 });
 
 test('anchored dialog: Retry on a failed first comment records it once', async ({ page }) => {
-  const { dialog, input, page_ } = await openAnnotation(page);
+  const { input, page_ } = await openAnnotation(page);
   await input.pressSequentially('Retry this first comment.');
   await page_('failNextReply');
   await input.press('Enter');
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await echo(page).getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
+  await expect(discussionThread(page).getByTestId('comment-entry')).toHaveCount(1);
   await expect(echo(page)).toHaveCount(0);
   const threads = (await page_('discussionProof')) as { comments: unknown[] }[];
   expect(threads).toHaveLength(1);
@@ -549,7 +565,7 @@ test('anchored dialog: Retry on a failed first comment records it once', async (
 test('anchored dialog: a reply shows at once and its verified record takes its place', async ({
   page,
 }) => {
-  const { dialog, input, page_ } = await openAnchoredThread(page);
+  const { discussion: dialog, input, page_ } = await openAnchoredThread(page);
   await input.pressSequentially('A held reply.');
   await page_('holdReply');
   await input.press('Enter');
@@ -570,7 +586,7 @@ test('anchored dialog: a reply shows at once and its verified record takes its p
 test('anchored dialog: a refused reply becomes the failed row and Retry records it once', async ({
   page,
 }) => {
-  const { dialog, input, page_ } = await openAnchoredThread(page);
+  const { discussion: dialog, input, page_ } = await openAnchoredThread(page);
   await input.pressSequentially('A refused reply.');
   await page_('failNextReply');
   await input.press('Enter');
@@ -602,7 +618,10 @@ test('chat: a failed message survives closing and reopening Chat', async ({ page
   await input.press('Enter');
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await expect(input).toHaveText('', { useInnerText: true });
-  await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+  await page
+    .locator('.tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .click();
   await (await pageAction(fixtureRoot, 'Chat')).click();
   // Chat stays mounted while closed, so the row still holds the draft; Edit brings it back.
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
@@ -612,47 +631,35 @@ test('chat: a failed message survives closing and reopening Chat', async ({ page
   await expect(echo(page)).toHaveCount(0);
 });
 
-test('anchored dialog: a failed reply keeps its row while Comments restores its text draft', async ({
+test('an annotation’s discussion retains one failed reply and its Edit recovery across the Comments list', async ({
   page,
 }) => {
-  const { dialog, input, page_ } = await openAnchoredThread(page);
+  const { discussion, input, page_ } = await openAnchoredThread(page);
   await input.pressSequentially('Keep this unsent reply.');
   await page_('failNextReply');
   await input.press('Enter');
-  await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
+  const failure = discussion.getByTestId('comment-echo');
+  await expect(failure).toHaveAttribute('data-echo', 'failed');
   await expect(input).toHaveText('', { useInnerText: true });
-  await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
-
-  // #5850: Comments restores the text draft, while the original keyed composer retains the
-  // failed row (and any files). The row is hidden here, not destroyed or copied into Comments.
-  const reopened = commentsRegion(page);
-  const composer = reopened.getByRole('combobox', { name: 'Message', exact: true });
-  await expect(composer).toHaveText('Keep this unsent reply.', { useInnerText: true });
-  await expect(reopened.getByTestId('comment-echo')).toHaveCount(0);
-  await expect(reopened.getByTestId('comment-entry')).toHaveCount(1);
+  await backToComments(page).click();
+  await expect(discussion).toHaveCount(0);
   await expect(echo(page)).toHaveCount(1);
-  await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await expect(echo(page)).toBeHidden();
-  const notice = page.locator('.page-unsent').getByRole('listitem');
-  await expect(notice).toHaveCount(1);
-  await notice.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(dialog).toBeVisible();
-  await expect(echo(page)).toBeVisible();
-  await expect(echo(page)).toContainText('Keep this unsent reply.');
-  await expect(input).toHaveText('', { useInnerText: true });
-  await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
+  await openCard(page, 'The first comment.');
+  await expect(failure).toHaveCount(1);
+  await expect(failure).toContainText('Keep this unsent reply.');
+  await expect(failure.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+  await failure.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(input).toHaveText('Keep this unsent reply.', { useInnerText: true });
+  await expect(failure).toHaveCount(0);
 });
 
 test('comments: a reply that fails after Comments closed mid-send still holds its draft', async ({
   page,
 }) => {
   const { page_ } = await openAnchoredThread(page);
-  await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
   const fixtureRoot = page.locator('#ask-page-fixture');
-  await (await pageAction(fixtureRoot, 'Comments')).click();
-
   const panel = commentsRegion(page);
   const input = panel.getByRole('combobox', { name: 'Message', exact: true });
   await input.pressSequentially('Closed while sending.');
@@ -664,8 +671,13 @@ test('comments: a reply that fails after Comments closed mid-send still holds it
   await commentsClose(page, 'discussion').click();
   await expect(panel).toHaveCount(0);
   await page_('releaseReply');
+  // Comments reopens to its cards (#7089), over the thread's view, which stayed mounted: its card
+  // brings back the failed row with its draft and Retry.
   await (await pageAction(fixtureRoot, 'Comments')).click();
+  await expect(commentsRegion(page).getByTestId('comments-list')).toBeVisible();
+  await openCard(page, 'The first comment.');
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
+  await expect(echo(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
   await expect(echo(page)).toContainText('Closed while sending.');
   await echo(page).getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(input).toHaveText('Closed while sending.', { useInnerText: true });
@@ -804,7 +816,9 @@ for (const surface of ['chat', 'anchored'] as const) {
             });
           await attachmentPage(page, 'releaseReply');
           await expect(echo(page)).toHaveCount(0);
-          const recorded = panel.getByTestId('comment-entry');
+          const recordedPanel = surface === 'anchored' ? discussionThread(page) : panel;
+          if (surface === 'anchored') await expect(panel).toHaveCount(0);
+          const recorded = recordedPanel.getByTestId('comment-entry');
           await expect(recorded).toHaveCount(1);
           await expect(recorded.getByTestId('message-attachment')).toHaveCount(2);
           await expect(recorded.locator('.attachment-thumbnail img')).toBeVisible();
@@ -830,15 +844,20 @@ for (const surface of ['chat', 'anchored'] as const) {
             contentType: 'application/json',
           });
           expect(frames.some((frame) => frame.kind === 'comment-entry')).toBe(true);
+          const firstRecord = frames.find((frame) => frame.kind === 'comment-entry')!;
           for (const frame of frames) {
             expect(frame.rows).toBe(1);
             expect(frame.tiles).toBe(2);
-            expect(Math.abs(frame.y - first.y)).toBeLessThanOrEqual(1);
-            expect(Math.abs(frame.height - first.height)).toBeLessThanOrEqual(1);
+            // The first annotation crosses into the canonical Comments layout once confirmed.
+            // Pin geometry within each surface, including while the thumbnail finishes loading.
+            const reference =
+              surface === 'anchored' && frame.kind === 'comment-entry' ? firstRecord : first;
+            expect(Math.abs(frame.y - reference.y)).toBeLessThanOrEqual(1);
+            expect(Math.abs(frame.height - reference.height)).toBeLessThanOrEqual(1);
             frame.boxes.forEach((box, index) => {
               for (const dimension of ['x', 'y', 'width', 'height'] as const)
                 expect(
-                  Math.abs(box[dimension] - first.boxes[index][dimension]),
+                  Math.abs(box[dimension] - reference.boxes[index][dimension]),
                 ).toBeLessThanOrEqual(1);
             });
           }
@@ -846,7 +865,7 @@ for (const surface of ['chat', 'anchored'] as const) {
             (await attachmentActions(page)).filter((action) => action.startsWith('message:')),
           ).toEqual(['message:Here are the attachments.:2']);
           if (process.env.COLAB_CAPTURE_DIR)
-            await panel.screenshot({
+            await recordedPanel.screenshot({
               path: `${process.env.COLAB_CAPTURE_DIR}/record-${surface}-${width}-${colorScheme}.png`,
             });
         } finally {

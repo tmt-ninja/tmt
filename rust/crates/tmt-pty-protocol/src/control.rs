@@ -20,6 +20,10 @@ const CLOSE: u8 = 0x2d;
 const TERMINAL: u8 = 0x2e;
 const TERMINAL_DETAIL: u8 = 0x2f;
 const TERMINAL_RUN: u8 = 0x30;
+const TERMINAL_RENAME: u8 = 0x31;
+const TERMINAL_NAMED_DETAIL: u8 = 0x32;
+const STOP_KEY: u8 = 0x33;
+const FEATURES: u8 = 0x34;
 const STATE: u8 = 0xa0;
 const APPLIED: u8 = 0xa1;
 const SCREEN: u8 = 0xa2;
@@ -29,6 +33,13 @@ const CAPABILITY_FLAGS: u8 = 0xa5;
 const TERMINAL_OWNER: u8 = 0xa6;
 const TERMINAL_DETAILS: u8 = 0xa7;
 const TERMINAL_RAN: u8 = 0xa8;
+const TERMINAL_NAMED_DETAILS: u8 = 0xa9;
+const STOP_KEYED: u8 = 0xaa;
+const FEATURE_BITS: u8 = 0xab;
+/// Bit 0 of `ControlReply::Features`: a member supervisor answers `Control::StopKey` (#7252).
+pub const FEATURE_STOP_KEYS: u32 = 0x1;
+/// The longest driver quit command `Control::StopKey` types.
+pub const STOP_COMMAND_LIMIT: usize = 16;
 /// Bit 0 of the capability flags: the supervisor answers `Control::Resume`.
 const RESUME_FLAG: u8 = 0x01;
 /// Bit 1: the supervisor keeps its terminal after the program ends and answers
@@ -42,6 +53,10 @@ const TERMINAL_FLAG: u8 = 0x08;
 /// Bit 4: the extra terminal also answers `Control::TerminalDetail` (#6112).
 const TERMINAL_DETAIL_FLAG: u8 = 0x10;
 const TERMINAL_RUN_FLAG: u8 = 0x20;
+const TERMINAL_RENAME_FLAG: u8 = 0x40;
+/// Bit 7: the terminal's shell runs a multi-line script as one unit (#7254). The byte is now
+/// full: a further capability needs a new reply, which older readers refuse.
+const TERMINAL_SCRIPT_FLAG: u8 = 0x80;
 /// Maximum bytes in a human-confirmed, single-line terminal command.
 pub const COMMAND_LIMIT: usize = 4096;
 
@@ -49,9 +64,30 @@ pub const COMMAND_LIMIT: usize = 4096;
 pub fn valid_command(command: &str) -> bool {
     !command.trim().is_empty()
         && command.len() <= COMMAND_LIMIT
-        && !command.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
-        })
+        && !command.chars().any(|c| c.is_control() || hidden(c))
+}
+
+/// A human-confirmed shell script: like [`valid_command`], but LF and TAB are allowed and
+/// CRLF becomes LF. Returns the normalized script that alone may run (#7254).
+pub fn script(command: &str) -> Option<String> {
+    let script = command.replace("\r\n", "\n");
+    (!script.trim().is_empty()
+        && script.len() <= COMMAND_LIMIT
+        && !script
+            .chars()
+            .any(|c| (c.is_control() && !matches!(c, '\n' | '\t')) || hidden(c)))
+    .then_some(script)
+}
+
+/// Whether a terminal must run this admitted script from a file rather than type it: a
+/// typed LF would submit early and a typed TAB would ask the shell to complete (#7254).
+pub fn staged(script: &str) -> bool {
+    script.contains(['\n', '\t'])
+}
+
+/// Format characters that hide or reorder what a confirmation shows.
+fn hidden(c: char) -> bool {
+    matches!(c, '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
 }
 /// A shell or program name is display text; this bounds it in bytes.
 pub const NAME_LIMIT: usize = 64;
@@ -117,6 +153,10 @@ pub enum Control {
     /// capability answers it; the reply to `Terminal` keeps its released bytes,
     /// because a released decoder refuses trailing bytes.
     TerminalDetail,
+    /// Details including the name, on a supervisor that grants the rename capability.
+    TerminalNamedDetail,
+    /// Set or clear the display name of this live extra terminal.
+    TerminalRename(Option<String>),
     /// Submit once to an extra terminal's idle shell, only for this member launch.
     TerminalRun {
         owner: String,
@@ -124,6 +164,47 @@ pub enum Control {
         member_start: String,
         command: String,
     },
+    /// Ask which features beyond the one-byte `Capabilities` the supervisor has, as
+    /// `ControlReply::Features`. An older supervisor refuses the unknown kind and acts on
+    /// nothing, so its answer is no features.
+    Features,
+    /// Type one key of the agent's own quit for `tmt stop`, only while the exact process
+    /// `pid`/`start` leads the terminal's foreground group (#7252). Never a typing channel:
+    /// the key is Escape, Enter or a short slash command.
+    StopKey {
+        pid: u64,
+        start: String,
+        key: StopKey,
+    },
+}
+
+/// One key of a driver's quit sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopKey {
+    Escape,
+    Enter,
+    /// A slash command such as `/exit`: `/` and 1-15 lowercase ASCII letters.
+    Command(String),
+}
+
+/// Whether `text` is a quit command `Control::StopKey` may type.
+pub fn stop_command(text: &str) -> bool {
+    text.len() <= STOP_COMMAND_LIMIT
+        && text
+            .strip_prefix('/')
+            .is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// Closed result of `Control::StopKey`: typed, or refused with nothing typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopKeyResult {
+    Typed,
+    /// Another process group holds the terminal's foreground.
+    NotForeground,
+    /// The process is gone or is not the recorded incarnation.
+    Replaced,
+    /// Input is pending, the member is paused or the terminal is closing.
+    Busy,
 }
 
 /// Closed result of an atomic ownership/foreground check and submission.
@@ -182,9 +263,13 @@ pub enum ControlReply {
     Error(String),
     /// The committed binding marker accompanying a managed-launch receipt.
     Launched(String),
+    /// The answer to `Control::StopKey`.
+    StopKeyed(StopKeyResult),
+    /// The answer to `Control::Features`: `FEATURE_*` bits; unknown bits are ignored.
+    Features(u32),
     /// The answer to `Control::Capabilities` from a supervisor that has optional
-    /// controls beyond conditional publication. One flag byte; unknown bits are
-    /// ignored on read so later controls can add bits.
+    /// controls beyond conditional publication. One flag byte, every bit assigned since
+    /// #7254 (an older reader ignores the bits it does not know).
     Capabilities {
         resume: bool,
         relaunch: bool,
@@ -192,6 +277,8 @@ pub enum ControlReply {
         terminal: bool,
         terminal_detail: bool,
         terminal_run: bool,
+        terminal_rename: bool,
+        terminal_script: bool,
     },
     /// The answer to `Control::Terminal`: the identity UUID the terminal was
     /// opened for, when it started (Unix milliseconds), and whether the
@@ -211,6 +298,8 @@ pub enum ControlReply {
         busy: bool,
         shell: Option<String>,
         program: Option<String>,
+        /// Only a reply to TerminalNamedDetail can include a custom name.
+        name: Option<String>,
     },
 }
 
@@ -228,7 +317,7 @@ pub fn display_name(raw: &str) -> Option<String> {
         }
         name.push(c);
     }
-    let name = name.trim_end();
+    let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
@@ -291,7 +380,11 @@ impl Frame for Control {
             Self::Close => CLOSE,
             Self::Terminal => TERMINAL,
             Self::TerminalDetail => TERMINAL_DETAIL,
+            Self::TerminalNamedDetail => TERMINAL_NAMED_DETAIL,
+            Self::TerminalRename(_) => TERMINAL_RENAME,
             Self::TerminalRun { .. } => TERMINAL_RUN,
+            Self::Features => FEATURES,
+            Self::StopKey { .. } => STOP_KEY,
         }
     }
     fn write_payload(&self, out: &mut Vec<u8>) {
@@ -327,6 +420,19 @@ impl Frame for Control {
                 put(out, member_start);
                 put(out, command);
             }
+            Self::StopKey { pid, start, key } => {
+                out.extend_from_slice(&pid.to_be_bytes());
+                put(out, start);
+                match key {
+                    StopKey::Escape => out.push(0),
+                    StopKey::Enter => out.push(1),
+                    StopKey::Command(text) => {
+                        out.push(2);
+                        put(out, text);
+                    }
+                }
+            }
+            Self::TerminalRename(name) => put(out, name.as_deref().unwrap_or("")),
             Self::Clear { key } => put(out, key),
             Self::Paste(bytes) => out.extend_from_slice(bytes),
             Self::LaunchReady { pane_pid } => out.extend_from_slice(&pane_pid.to_be_bytes()),
@@ -350,7 +456,9 @@ impl Frame for Control {
             | Self::Resume
             | Self::Close
             | Self::Terminal
-            | Self::TerminalDetail => {}
+            | Self::TerminalDetail
+            | Self::TerminalNamedDetail
+            | Self::Features => {}
         }
     }
     fn read(kind: u8, mut bytes: &[u8]) -> Result<Self, ProtocolError> {
@@ -365,12 +473,43 @@ impl Frame for Control {
             CLOSE => Self::Close,
             TERMINAL => Self::Terminal,
             TERMINAL_DETAIL => Self::TerminalDetail,
+            TERMINAL_NAMED_DETAIL => Self::TerminalNamedDetail,
+            FEATURES => Self::Features,
+            STOP_KEY => {
+                let pid = u64::from_be_bytes(take(&mut bytes, 8)?.try_into().unwrap());
+                let start = nonempty(string(&mut bytes, OWNER_LIMIT)?)?;
+                let key = match take(&mut bytes, 1)? {
+                    [0] => StopKey::Escape,
+                    [1] => StopKey::Enter,
+                    [2] => {
+                        let text = string(&mut bytes, STOP_COMMAND_LIMIT)?;
+                        if !stop_command(&text) {
+                            return Err(malformed());
+                        }
+                        StopKey::Command(text)
+                    }
+                    _ => return Err(malformed()),
+                };
+                if pid == 0 {
+                    return Err(malformed());
+                }
+                Self::StopKey { pid, start, key }
+            }
+            TERMINAL_RENAME => {
+                let name = string(&mut bytes, NAME_LIMIT)?;
+                Self::TerminalRename(if name.is_empty() {
+                    None
+                } else {
+                    Some(display_name(&name).ok_or_else(malformed)?)
+                })
+            }
             TERMINAL_RUN => {
                 let owner = nonempty(string(&mut bytes, OWNER_LIMIT)?)?;
                 let member_pid = u64::from_be_bytes(take(&mut bytes, 8)?.try_into().unwrap());
                 let member_start = nonempty(string(&mut bytes, OWNER_LIMIT)?)?;
                 let command = string(&mut bytes, COMMAND_LIMIT)?;
-                if member_pid == 0 || !valid_command(&command) {
+                // The wire carries only an already-normalized script.
+                if member_pid == 0 || script(&command).as_deref() != Some(command.as_str()) {
                     return Err(malformed());
                 }
                 Self::TerminalRun {
@@ -456,9 +595,12 @@ impl Frame for ControlReply {
             Self::Screen(_) => SCREEN,
             Self::Error(_) => ERROR,
             Self::Launched(_) => LAUNCHED,
+            Self::StopKeyed(_) => STOP_KEYED,
+            Self::Features(_) => FEATURE_BITS,
             Self::Capabilities { .. } => CAPABILITY_FLAGS,
             Self::Terminal { .. } => TERMINAL_OWNER,
-            Self::TerminalDetail { .. } => TERMINAL_DETAILS,
+            Self::TerminalDetail { name: Some(_), .. } => TERMINAL_NAMED_DETAILS,
+            Self::TerminalDetail { name: None, .. } => TERMINAL_DETAILS,
         }
     }
     fn write_payload(&self, out: &mut Vec<u8>) {
@@ -495,6 +637,13 @@ impl Frame for ControlReply {
                 TerminalRunResult::Ended => 3,
             }),
             Self::Applied(value) => out.push(u8::from(*value)),
+            Self::StopKeyed(result) => out.push(match result {
+                StopKeyResult::Typed => 0,
+                StopKeyResult::NotForeground => 1,
+                StopKeyResult::Replaced => 2,
+                StopKeyResult::Busy => 3,
+            }),
+            Self::Features(bits) => out.extend_from_slice(&bits.to_be_bytes()),
             Self::Capabilities {
                 resume,
                 relaunch,
@@ -502,6 +651,8 @@ impl Frame for ControlReply {
                 terminal,
                 terminal_detail,
                 terminal_run,
+                terminal_rename,
+                terminal_script,
             } => out.push(
                 [
                     (resume, RESUME_FLAG),
@@ -510,6 +661,8 @@ impl Frame for ControlReply {
                     (terminal, TERMINAL_FLAG),
                     (terminal_detail, TERMINAL_DETAIL_FLAG),
                     (terminal_run, TERMINAL_RUN_FLAG),
+                    (terminal_rename, TERMINAL_RENAME_FLAG),
+                    (terminal_script, TERMINAL_SCRIPT_FLAG),
                 ]
                 .into_iter()
                 .filter(|(granted, _)| **granted)
@@ -530,6 +683,7 @@ impl Frame for ControlReply {
                 busy,
                 shell,
                 program,
+                name: custom_name,
             } => {
                 put(out, owner);
                 out.extend_from_slice(&created_ms.to_be_bytes());
@@ -540,6 +694,9 @@ impl Frame for ControlReply {
                     out,
                     name(program).filter(|_| *busy).as_deref().unwrap_or(""),
                 );
+                if custom_name.is_some() {
+                    put(out, name(custom_name).as_deref().unwrap_or(""));
+                }
             }
             Self::Screen(text) | Self::Error(text) | Self::Launched(text) => {
                 out.extend_from_slice(text.as_bytes())
@@ -596,6 +753,16 @@ impl Frame for ControlReply {
                 [3] => TerminalRunResult::Ended,
                 _ => return Err(malformed()),
             }),
+            STOP_KEYED => Self::StopKeyed(match take(&mut bytes, 1)? {
+                [0] => StopKeyResult::Typed,
+                [1] => StopKeyResult::NotForeground,
+                [2] => StopKeyResult::Replaced,
+                [3] => StopKeyResult::Busy,
+                _ => return Err(malformed()),
+            }),
+            FEATURE_BITS => {
+                Self::Features(u32::from_be_bytes(take(&mut bytes, 4)?.try_into().unwrap()))
+            }
             APPLIED => {
                 let answer = match take(&mut bytes, 1)? {
                     [0] => false,
@@ -615,9 +782,11 @@ impl Frame for ControlReply {
                     terminal: flags & TERMINAL_FLAG != 0,
                     terminal_detail: flags & TERMINAL_DETAIL_FLAG != 0,
                     terminal_run: flags & TERMINAL_RUN_FLAG != 0,
+                    terminal_rename: flags & TERMINAL_RENAME_FLAG != 0,
+                    terminal_script: flags & TERMINAL_SCRIPT_FLAG != 0,
                 }
             }
-            TERMINAL_OWNER | TERMINAL_DETAILS => {
+            TERMINAL_OWNER | TERMINAL_DETAILS | TERMINAL_NAMED_DETAILS => {
                 let owner = nonempty(string(&mut bytes, OWNER_LIMIT)?)?;
                 let created_ms = u64::from_be_bytes(take(&mut bytes, 8)?.try_into().unwrap());
                 let busy = match take(&mut bytes, 1)? {
@@ -640,6 +809,11 @@ impl Frame for ControlReply {
                         busy,
                         shell,
                         program,
+                        name: if kind == TERMINAL_NAMED_DETAILS {
+                            display_name(&string(&mut bytes, NAME_LIMIT)?)
+                        } else {
+                            None
+                        },
                     }
                 }
             }

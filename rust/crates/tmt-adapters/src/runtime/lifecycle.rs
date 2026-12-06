@@ -40,6 +40,8 @@ pub struct ForegroundLaunch<'a> {
     pub command: &'a super::RuntimeCommand,
     pub owner: &'a ProcessIncarnation,
     pub pane_pid: u64,
+    /// Opt-in, refusal-only diagnostics. Never contains raw process arguments.
+    pub report_refusal: Option<fn(&str)>,
 }
 
 /// A runtime-owned explanation and recovery action. This is presentation, never
@@ -184,7 +186,18 @@ impl CallerSessionRefusal {
     }
 }
 
+/// Fixed provider input, sent only to a freshly verified foreground pane.
+pub struct GracefulQuit {
+    pub command: &'static str,
+    pub escape: bool,
+}
+
 pub trait RuntimeLifecycle {
+    /// The provider's bounded interactive quit, when it has one.
+    fn graceful_quit(&self) -> Option<GracefulQuit> {
+        None
+    }
+
     /// Conservative launch grammar: unknown arguments never prove an empty prompt.
     fn startup_input(&self, _command: &super::RuntimeCommand) -> bool {
         false
@@ -297,6 +310,13 @@ pub trait RuntimeLifecycle {
 
     /// Only a provider's main-agent continuation boundary may claim Digest.
     fn decode_digest_turn(&self, _payload: &[u8]) -> Option<ProviderSessionId> {
+        None
+    }
+
+    /// How much checklist this provider's prompt hook hands the model whole with that prompt,
+    /// if it does: an idle wake then types one line and the hook hands the checklist over
+    /// (#6985). `None` keeps the paste.
+    fn prompt_budget(&self) -> Option<crate::digest::PromptBudget> {
         None
     }
 
@@ -606,7 +626,8 @@ pub trait RuntimeLifecycle {
         super::hook_protocol::encode_context(text)
     }
 
-    fn host_evidence(&self) -> Result<HostEvidence, LifecycleUnavailable> {
+    /// The hook's host evidence, read within the hook's own `deadline`.
+    fn host_evidence(&self, _deadline: Instant) -> Result<HostEvidence, LifecycleUnavailable> {
         Ok(HostEvidence::Unsupported)
     }
 

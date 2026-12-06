@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import {
   describedMenu,
   entryCounts,
+  mountShell,
   moduleMount,
   shellAddress,
   shellCount,
@@ -330,4 +332,64 @@ it('draws a remembered menu geometry only when every part of it is well formed (
     { other: shape },
   ])
     expect(rememberedMenu(stored, 'colab')).toBeUndefined();
+});
+
+it('passes machineName from the shell answer onto the rail model for the pill menu header', () => {
+  expect(
+    shellRail({ ...answer, machineName: 'ben-macbook' }, { origin, href: `${origin}/` })
+      .machineName,
+  ).toBe('ben-macbook');
+  expect(shellRail(answer, { origin, href: `${origin}/` }).machineName).toBeUndefined();
+  expect(shellRail(undefined, { origin, href: `${origin}/` }).machineName).toBeUndefined();
+});
+
+it('publishes physical shell and pill geometry while it resizes and clears it on disposal', () => {
+  const observers = new Map<Element, { resize: () => void; disconnect: () => void }>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      readonly disconnect = vi.fn();
+      constructor(readonly resize: () => void) {}
+      observe(target: Element) {
+        observers.set(target, this);
+      }
+    },
+  );
+  const root = document.createElement('div');
+  const content = document.createElement('div');
+  content.className = 'tmt-ui-shell-content';
+  const bar = document.createElement('div');
+  bar.className = 'tmt-ui-shell-bar';
+  content.append(bar);
+  root.append(content);
+  let height = 0;
+  Object.defineProperty(bar, 'offsetHeight', { get: () => height });
+  const barHeight = '--tmt-ui-shell-bar-height';
+  const pillTop = '--tmt-ui-shell-pill-top';
+  const pillEnd = '--tmt-ui-shell-pill-inline-end';
+  const shell = mountShell(root, { rail: { main: [], bottom: [] } });
+  const open = root.querySelector<HTMLElement>('.tmt-ui-shell-open')!;
+  bar.getBoundingClientRect = () => new DOMRect(28, 40, 390, height);
+  open.getBoundingClientRect = () => new DOMRect(44, 52, 112, 32);
+  const observer = observers.get(bar)!;
+  try {
+    expect(root.style.getPropertyValue(barHeight)).toBe('');
+    height = 56;
+    observer.resize();
+    expect(root.style.getPropertyValue(barHeight)).toBe('56px');
+    expect(root.style.getPropertyValue(pillTop)).toBe('12px');
+    expect(root.style.getPropertyValue(pillEnd)).toBe('128px');
+    height = 80;
+    open.getBoundingClientRect = () => new DOMRect(44, 64, 144, 32);
+    observers.get(open)!.resize();
+    expect(root.style.getPropertyValue(barHeight)).toBe('80px');
+    expect(root.style.getPropertyValue(pillTop)).toBe('24px');
+    expect(root.style.getPropertyValue(pillEnd)).toBe('160px');
+  } finally {
+    shell.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(observer.disconnect).toHaveBeenCalledOnce();
+  for (const property of [barHeight, pillTop, pillEnd])
+    expect(root.style.getPropertyValue(property)).toBe('');
 });

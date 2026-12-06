@@ -74,7 +74,7 @@ fn journal_path(core: &Core, id: &str) -> Result<(PathBuf, Flock<File>), SquadEr
     if !crate::config::uuid_like(id) {
         return Err(invalid("Rename requires a canonical room UUID."));
     }
-    let directory = crate::migration::state_root(core)?.join("renames");
+    let directory = crate::paths::state_root(core)?.join("renames");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -160,7 +160,6 @@ fn prepare(
     }
     let scope = config.squad_config_text(&request.old);
     config.check_squad_rename(&request.old, &request.new, scope.as_deref())?;
-    crate::cron_service::prepare_rename(core)?;
     let old_prefix = format!("squad.{}.", request.old);
     let new_prefix = format!("squad.{}.", request.new);
     let mut metadata = serde_json::Map::new();
@@ -314,14 +313,6 @@ pub fn rename_squad(
         return Err(invalid(
             "Repair arguments do not match the retained rename.",
         ));
-    }
-    if request.repair && snapshot["name"] == squad::room_name(&request.new) {
-        crate::cron_service::prepare_rename_repair(
-            core,
-            &request.old,
-            &request.new,
-            &request.room_id,
-        )?;
     }
     if snapshot["name"] == squad::room_name(&request.old) {
         let writer = match crate::me::caller(core)? {

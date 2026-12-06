@@ -1,8 +1,8 @@
 name: Native release prepare
 
 # Build, assemble and final verification of one product's native bundle for an exact source
-# commit: the four target archives, the cargo-dist manifest, notices, bootstrap and the
-# matching-host verifiers (including x64 Node under Rosetta). Called by `native-release-bundle.yml`
+# commit: the three target archives, the cargo-dist manifest, notices, bootstrap and the
+# matching-host verifiers. Called by `native-release-bundle.yml`
 # for a draft release and by `release-rehearsal.yml` and `ci.yml` before merge, so a release never
 # runs a packaging check for the first time. It has no secrets, Environment or write permission on
 # the repository and publishes nothing. Cache behavior: the Rust dependency cache is saved by main
@@ -55,7 +55,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Resolve once from captured source and published CLI ancestry
         id: capture
         env:
@@ -71,11 +71,9 @@ jobs:
     name: Build ${{ inputs.product }} (${{ matrix.target }})
     strategy:
       fail-fast: false
-      matrix: &native-targets
+      matrix:
         include:
           - target: aarch64-apple-darwin
-            runner: macos-15
-          - target: x86_64-apple-darwin
             runner: macos-15
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
@@ -102,8 +100,6 @@ jobs:
           path: release-source
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-        with:
-          architecture: ${{ inputs.product == 'cli' && matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}
       - name: Install native build dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/apt-install
@@ -358,7 +354,14 @@ jobs:
     if: ${{ !cancelled() && needs.assemble.result == 'success' }}
     strategy:
       fail-fast: false
-      matrix: *native-targets
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     env:
@@ -378,38 +381,15 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha || github.sha }}
           path: release-source
-      - name: Require candidate Rosetta tooling
-        if: matrix.target == 'x86_64-apple-darwin'
-        run: |
-          if [ ! -x scripts/run-native-verification.sh ]; then
-            echo '::error::candidate predates #547 Rosetta tooling; the owner reruns with native-release rerun=<tag>'
-            exit 1
-          fi
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-        with:
-          architecture: ${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}
       - name: Install verification dependencies
         working-directory: release-source/typescript
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          if [ "$TARGET" = x86_64-apple-darwin ]; then
-            "$GITHUB_WORKSPACE/scripts/install-native-verification-dependencies.sh"
-          else
-            pnpm install --frozen-lockfile --ignore-scripts
-          fi
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install trusted CLI verification dependencies
         if: inputs.product == 'cli'
         working-directory: typescript
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          if [ "$TARGET" = x86_64-apple-darwin ]; then
-            "$GITHUB_WORKSPACE/scripts/install-native-verification-dependencies.sh" --trusted-cli
-          else
-            pnpm --filter tmt --fail-if-no-match install --frozen-lockfile --ignore-scripts
-          fi
+        run: pnpm --filter tmt --fail-if-no-match install --frozen-lockfile --ignore-scripts
       - name: Install pinned Rust for version-only resolution
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Inject the reviewed draft version and verify its source/lock contract
@@ -532,7 +512,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       # #5743: one bounded retry; a second download failure remains visible.
       - uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10

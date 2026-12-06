@@ -10,6 +10,13 @@ release readiness are separate consumer work.
 
 ## Entries and generation
 
+The emoji chooser is available from `@tmt/browser-ui/emoji-picker`. The host owns
+its overlay and save flow and passes `loadEmojiCatalogue` from
+`@tmt/browser-ui/emoji-picker/catalogue` to load the data on mount. The picker
+stores recents and tone on the current browser. The [generator](scripts/generate-emoji-data.py) pins the source URLs
+and checksums. The [Unicode licence](src/emoji-picker/LICENSE.unicode) ships
+with its data.
+
 There is no root entry. `@tmt/browser-ui/static.css` exports checked
 `generated/static.css`; `@tmt/browser-ui/editorial.css` exports the [editorial layer](#editorial-layer)
 (`generated/editorial.css`), which needs `static.css` for its tokens; `@tmt/browser-ui/static` exports the frozen
@@ -17,7 +24,7 @@ There is no root entry. `@tmt/browser-ui/static.css` exports checked
 [Shell](../gui-style.md#shell) model (`shellRail`, `describedMenu`, `shellCount`), its reader
 `loadShellAnswer` and the framework-free `mountShell` renderer, with Lucide icon data
 (`src/shell-icons.ts`, ISC, `src/LICENSE.lucide`); `@tmt/browser-ui/chart` exports the framework-free chart painters and their pure models ([Charts](../gui-style.md#charts)), including opt-in monotone areas and the six-colour `tmt-ui-chart-seats` palette; `@tmt/browser-ui/react`
-exports `BrandMark`, `BrandLockup`, `BrowserShell` (with `useShellBar`, the header slot, and `useShellTools`, the bar's search and chip slots), `BrowserHeader` (`inShell` draws no brand and keeps the product in its accessible name; `titleVisible={false}` draws no heading, for a page whose hero is its heading, and keeps `<product> · <title>` as the landmark's name), `BrowserNotice`, `BrowserField`, `BrowserAction`, `BrowserIconAction`,
+exports `BrandMark`, `BrandLockup`, `BrowserShell` (with `useShellBar`, the header slot; search and pairing live in the pill's menu), `BrowserHeader` (`inShell` draws no brand and keeps the product in its accessible name; `titleVisible={false}` draws no heading, for a page whose hero is its heading, and keeps `<product> · <title>` as the landmark's name), `BrowserNotice`, `BrowserField`, `BrowserAction`, `BrowserIconAction`,
 `BrowserToggle`, `BrowserCheckbox`, `BrowserList`, `BrowserListRow`, `BrowserCommand`, `BrowserDrawer`, `BrowserDialog`, `BrowserPanel`, `BrowserMenu`, `BrowserTabs`, `BrowserNotifications`, `BrowserChips`, `BrowserChip` and their prop types. The static entry also exports `BrowserTab` and `BrowserTabSelectReason` types. The optional peers are React 19.2.8 and
 lucide-react 1.52.0. React components use built-in icons for controls such as Drawer
 and Notifications dismissal; IconAction also accepts a caller-supplied icon.
@@ -71,7 +78,7 @@ that changes these stylesheets reports their raw sizes. Consumers embed checked 
 Cargo and installed products never run the generator. Select light/system-dark
 on the document or scope `data-theme="light"`/`data-theme="dark"` on an island.
 A dark island on a light page needs dark foregrounds as well as dark surfaces.
-Every shared component is opaque and takes the radius scale (`radius-s`, `radius`, `radius-l`, `radius-pill`); only a floating layer (dialog, drawer, menu, popover, tooltip, autocomplete list, notification) takes the one overlay shadow, and resting surfaces stay shadow-free; the product-owned annotation badge/pill exceptions are defined in [browser style](../gui-style.md#popover-composer). Semantic marks retain words.
+Every shared component is opaque and takes the radius scale (`radius-field`, `radius-card`, `radius-menu`, `radius-pill`); only a floating layer (dialog, drawer, menu, popover, tooltip, autocomplete list, notification) takes the one overlay shadow, and resting surfaces stay shadow-free; the product-owned annotation badge/pill exceptions are defined in [browser style](../gui-style.md#popover-composer). Semantic marks retain words.
 Links, essential edges, selection indicators and keyboard focus are separate.
 Action, chip/add/popup, outer toggle, command/copy and icon tooltip frames use
 `--tmt-ui-surface-rule`. Fields and select triggers, and controls drawn by their
@@ -82,12 +89,11 @@ retain their stronger roles.
 
 ### Palette and the ref tier
 
-Palette B is the default throughout the GUI. `tokens.json` holds the selected semantic colour,
+The warm surface and ink accent palette is the browser default. `tokens.json` holds the selected semantic colour,
 surface and shadow roles; `browser.ref` holds the primitive values projected as `--tmt-ui-ref-*`.
 Chart series and seat colours remain data colours. UI islands inherit semantic roles, with standalone
-theme fallbacks. The radius roles use the selected 2/4 scale; local previews can override them without
-changing the host. `radius-pill` remains for avatars, radios and status dots. The gallery's Theme B
-section (`?frame=theme-b`) shows the theme and radius choices. The TUI maintains its own palette.
+theme fallbacks. The field, card and menu radii are 10, 14 and 18 px; local previews can override them without
+changing the host. `radius-pill` remains for avatars, radios and status dots. The gallery theme section (`?frame=theme-b`) compares the theme and radius choices. The TUI maintains its own palette.
 
 Shadows form one elevation scale, `browser.shadow.elevation-0` to `elevation-3`; `overlay` is level 2.
 The `ui` set reads them as `shadow-elevation-1` (Card), `shadow-overlay` (Popover, menus, Select,
@@ -153,15 +159,28 @@ Thin notice/action borders use the accepted 1px browser metric; field/header
 borders remain 1px. This supersedes earlier shadow and opacity proposals only.
 Input autocomplete remains a host-owned listbox. No native select or new font loading enters this leaf.
 
-The wide shell remembers whether the rail is expanded. The full rail is 232px wide and owns
-one scroll column. Its brand stays sticky, and Settings follows navigation in normal flow.
-On wide app shells the collapsed rail reuses the same controls as an icon pill below the sticky
-bar. The host marks its leading content edge with `data-shell-content-column`; the value
-`padded` uses the marked element's inner edge. If the natural gutter cannot fit the pill and
-16px on each side, the shell reserves an 80px lane. Centered columns keep their width when they
-fit in the remaining main area. Below the wide breakpoint the top bar opens the drawer.
-Toggling the rail shifts the content with the shared motion token and respects reduced motion.
-The phone menu and drawer keep their own behavior and scroll owner.
+The bar's first item is the pill (`.tmt-ui-shell-open`, named by its text `tmt · <module>`, with
+`aria-expanded`, `aria-controls` and a working-tone dot plus `aria-description` "Paired" while the
+view's `rail.paired` is true) at every width (#7026). It opens the menu (`nav.tmt-ui-rail`,
+`data-nav-open` on the shell) over a page that never moves: from 901px a 288px float at the top
+left under a light scrim, through 900px the window less an 8px inset. Nothing is drawn beside the
+page at rest and nothing stores a menu state. The menu owns one scroll column: its head (mark,
+wordmark, Close menu) stays sticky, then any leading route group, Search, the rail, and the foot (TMT settings, the
+Light / Auto / Dark group and the pairing line, which links to Remote and adds Remote's live
+sessions once the root installs its controls). Opening focuses the current row; Escape, a pick, a
+press outside and focus moving on to a control outside close it, and focus returns to the pill.
+A host header without the shared bar leaves the pill its measured `--tmt-ui-shell-open-width`.
+The shell root publishes `--tmt-ui-shell-bar-height` from its bar's border-box layout height.
+Sticky descendants can read it in CSS as the bar or its route content changes. The shell clears
+the property on disposal. In a hosted shell the main area reserves no band of its own: it starts
+under the floating bar. Content starts at `--tmt-ui-shell-head-top`: one `--tmt-ui-space-xl`
+below the measured pill bottom on desktop and at the bar's bottom through 900px.
+A route marks its first row `data-shell-head-row`: it starts at the same column gutter as the
+body. A view with no head row of its own, such as a centred notice or a loading state, marks its
+root `data-shell-head-none` and keeps the bar's height as its offset. Sticky tools clear the pill
+using the column start the route names in `--tmt-ui-scroll-under-gutter`.
+Routes with a viewport-sized scroller use `--tmt-ui-shell-content-height` for the space available
+below the head top. Hosted route margins stay inside the shared main box.
 The shell and heading metrics follow the concept website: 232px rail, 45px module
 rows, 33px sub-items and a 45px brand mark. Body and display text use
 `Inter, -apple-system, system-ui, "Segoe UI", sans-serif`, without bundled fonts or
@@ -187,7 +206,7 @@ input, and the dialog keeps dismissal and focus inside its shared UI layer.
 same `ShellMenu` model. Exactly one deepest current row is selected: a soft accent fill,
 rounded corners and no edge line. Its current module ancestor has bold text and an accent
 icon without a fill. Child rows, labelled group headings and group rows share a 36px
-indent. The phone drawer shows this same tree, without a separate module tab strip.
+indent. Every width shows this same tree, without a separate module tab strip.
 Rows truncate to one line and retain their full labels on hover.
 An update with the same rows keeps them and patches only the selection, counts and labels; only a
 change of rows or controls rebuilds the rail (`e2e/rail-update.spec.ts`). A row's tip follows
@@ -202,6 +221,8 @@ An optional `leading` node replaces the glyph in its column; its `label` is incl
 accessible name. The shell clones the decorative node and leaves its meaning to the host.
 Module rows show nonzero attention as a dot with its count in the accessible name and tooltip.
 Optional `ShellMenuItem.icon` adds a decorative leading icon; rows without one retain their indent.
+A `locked` section has a muted label and trailing lock. Its link still opens the section’s
+read-only explanation, and `note` supplies the accessible description.
 A group may supply `fallbackIcon` for iconless rows; an explicit row icon wins. Colab uses
 `layout-dashboard` for its dashboard group, independently of the group label.
 Group headings use sentence case, label typography and `rail-group-height`.
@@ -245,6 +266,11 @@ shared `rail-sub-indent` (8px). A current child is the selected row while its pa
 expanded; a collapsed parent of the current child shows as the selected row instead
 (`visibleCurrent`). `emphasis: 'unread'` makes the label bold primary ink and adds
 "unread" to its accessible name. It is never a colour, and the `count` slot is unchanged.
+A route can place a `ShellMenuGroup` before shared navigation with `leading: true` on both widths,
+including when the module provides Home. Labels wrap in that group. Its current row uses
+`aria-current` and Home/End focus its first or last link. The mounted app's bar stays transparent
+as the route changes.
+
 In the module menu, ArrowUp/Down move between visible rows. ArrowRight opens a parent, or
 enters it when it is open; ArrowLeft closes an open parent or returns from a child to its
 parent. Enter follows a link or activates the focused disclosure. Menus without
@@ -300,6 +326,22 @@ column, section spacing and its two classes. A consumer such as the blog imports
 and tone, for example a blog-only accent set on the shared tokens.
 
 ## Controlled input contracts
+
+### Chat
+
+Import `BrowserChatBubble`, `BrowserChatTyping`, and `BrowserChatComposer` from
+`@tmt/browser-ui/chat`. Bubbles accept message children and an optional references slot
+for host-owned block links and buttons, which use Chat's reference pill. Optional status
+and action slots sit below the message. Pass a status for pending or failed delivery
+and omit it after delivery. Agent bubbles show a name and time. Own bubbles require
+`ownLabel` (such as “You”) and can include a time in their visually hidden byline. The typing indicator
+announces its status politely and suppresses dot animation when reduced motion is requested.
+
+The composer takes a recipient hint, editor, optional attachments and tools, and a
+labeled Send action. A BrowserChip in attachments gets Chat's pill shape and supports a
+file glyph in its content. The composer shares one focus frame with RichInput. The host owns
+the draft, attachments, keyboard submission, recipients, transport, and panel visibility. The
+Design tab includes live conversation, typing, and filled-composer examples.
 
 ### Compact page-list controls
 
@@ -366,10 +408,29 @@ and `./react` entries. The root installs `ShellControls.setCommonControls({ open
 `ShellHost` delegates that setter, and `BrowserShell` accepts `commonControls`. These bindings
 belong to the root, never a route module. A route calls `ShellSlot.setTopBar()` and receives
 `readonly title`, `readonly status` and `readonly actions` elements; React's
-`BrowserTopBar({ title, status, actions })` portals into those slots. The status precedes the common controls; page actions follow them at the far right.
-Global Search is the first sidebar item, above Home and a divider; at the 900px shell breakpoint
-an icon beside the navigation button opens the same search. The left group is navigation,
-phone Search, then the route-owned title. The route supplies its one page `h1` here, without
+`BrowserTopBar({ title, status, actions, surface, pillTitle, pillAgent })` portals into those slots. The status precedes the page actions at the far right.
+Use `surface="flat"` in React or `setTopBar().setSurface?.('flat')` through a native slot to let
+the page show through the bar without its bottom rule. The standard surface is
+the default. Both options keep the same sticky geometry and controls.
+A route can supply a `pillTitle` identity with a title, optional icon and ticket,
+and an optional status and task count.
+Native hosts use `setTopBar().setPillTitle?.(identity)`. The shell moves the
+identity into the existing menu button, caps its width, ellipsizes long titles
+and hides the route title slot. Clearing the identity brings the title slot
+back. The shell transfers focus to the pill if its title slot had focus.
+The title yields width before the status and progress. On phones, the summary
+shows only the state dot and count.
+A route can also supply a `pillAgent` (`{ name, state }`, natively
+`setTopBar().setPillAgent?.(agent)`, with Remote's agent activity state `working`, `idle`,
+`unknown` or `ended`): the owner agent's state at the pill's end, at rest and after a joined
+identity. Working shows a small spinner in the working colour (its still frame under reduced
+motion); every other state is a mark only: idle a secondary dot, unknown a dot in the waiting
+colour and ended (offline) a secondary ring. The pill's green pairing dot stays its own: it sits
+inside the menu button, before the agent mark's rule. No word shows; the mark's title and the pill's name say
+`<name> is working`, `is idle`, `is in an unknown state` or `is offline`. Omit it while no agent
+row is read.
+Global Search is the menu's field, above Home (#7026); the dialog it opens returns focus to the
+pill. The left group is the pill, then the route-owned title. The route supplies its one page `h1` here, without
 a duplicated large content title. Ancestor segments and their `/` separators use
 `tmt-ui-topbar-title-prefix` (regular weight and secondary colour); the final segment uses
 `tmt-ui-topbar-title-current` and retains the heading’s semibold weight. Optional
@@ -386,12 +447,12 @@ in the content sub-header; the trailing action slot is for the page menu.
 shortcut admits a trusted, fresh Command/Ctrl+K outside an editor; untrusted, composing,
 repeated or modified requests do nothing. The root supplies search providers and owns their data.
 
-The right group is Theme, Remote, then page actions. Remote is `{ kind: 'confirmed', liveSessions,
-href }` or `{ kind: 'unconfirmed', href }`. It counts live sessions, never devices or pages;
-positive counts draw a badge, while zero and unconfirmed remain distinct. The button opens a modal
-with the admitted status and settings link. The root owns acquisition and freshness, and invalid
-counts are rejected before replacing the projection. Theme uses the browser preference and the
-System/Light/Dark menu; System follows the device and blocked storage still applies the choice.
+The right group is the status, then page actions; the theme and Remote's status are in the menu's
+foot (#7026). Remote is `{ kind: 'confirmed', liveSessions, href }` or `{ kind: 'unconfirmed',
+href }`. It counts live sessions, never devices or pages; the pairing line adds a positive count
+and links to `href`. The root owns acquisition and freshness, and invalid counts are rejected
+before replacing the projection. The Light / Auto / Dark group uses the browser preference; Auto
+follows the device and blocked storage still applies the choice.
 
 The root must install common bindings before adopting the new bar. `ShellControls.topBarReady()`
 reads whether common controls are installed and the shell is live. `ShellSlot.topBarReady()`
@@ -991,11 +1052,12 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   and no description, so a page in another language mixes in no English; `<id>:<text>:<description>`
   adds the row's own description; the tag's `hint-labels` names its three footer hints the same
   way. `group:<id>:<heading>` renames a group heading
-  (`basic`, `structure`). Any other entry, including a malformed one, is a plain row.
+  (`basic`, `structure`, `media`). Any other entry, including a malformed one, is a plain row.
 - Content: `HeadingBlock` (levels 2 and 3 only; the page title is the GUI header's),
-  `TextBlock`, `ListItemBlock`, `TodoBlock` (`BrowserCheckbox`), `TableBlock` (columns marked
+  `TextBlock`, `QuoteBlock` (semantic quote with a logical start rule), `DividerBlock` (semantic
+  horizontal rule), `ListItemBlock`, `TodoBlock` (`BrowserCheckbox`), `TableBlock` (columns marked
   `hideNarrow` leave the view below 480px of the block's own width), `CardBlock` (the only
-  framed and nesting block, one level, no resting shadow), `Callout` (the tinted notice as a note
+  framed and nesting block, one level, no resting shadow; collapsible cards use a native disclosure), `Callout` (the tinted notice as a note
   in four tones, each with its mark and word, `calloutLabels`), `CodeBlock` (header with filename,
   language and Copy; the `command` variant is `BrowserCommand`), `CodeTextBlock` (a page's code
   block: the same box and body around the page's own text or editor, with no head),
@@ -1022,7 +1084,8 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   change image and a downward swipe closes it, as Escape does.
 
 The tmt GUI system ports them as `tmt-ui-block-document`, `tmt-ui-block`, `tmt-ui-block-menu`,
-`tmt-ui-heading-block`, `tmt-ui-text-block`, `tmt-ui-list-item`, `tmt-ui-todo`,
+`tmt-ui-heading-block`, `tmt-ui-text-block`, `tmt-ui-quote-block`, `tmt-ui-divider-block`,
+`tmt-ui-list-item`, `tmt-ui-todo`,
 `tmt-ui-table-block`, `tmt-ui-card-block`, `tmt-ui-callout`, `tmt-ui-code-block`,
 `tmt-ui-block-mention` and `tmt-ui-block-toast`; `block-document` carries `blocks.css` for all
 of them. The additional tags are `tmt-ui-question-block`, `tmt-ui-image-block`,
@@ -1243,12 +1306,18 @@ layer takes `shadow-overlay`. Later
 components must use these roles for actual styles, not merely expose unused
 variables. Token/CSS changes require UX and affected shared-head acceptance.
 
-`useUiPortalContainer()` returns the originating island's dedicated descendant
-container. Pass it to the real Radix `Portal.container` and render only after it
-is non-null; never omit the container or fall back to `document.body`. Portals
-then inherit that island's namespace, live theme and nesting without copying
-variables or registering a global popup owner. Missing `UiTheme` throws; server
-rendering has no body portal. Radix owns modal containment and its dismissable-layer stack. Host close admission
+`useUiPortalContainer()` returns the originating island's own container. Inside a
+design stage that is in the stage's portal. Inside a native `dialog` or `[popover]`, which
+the browser draws in its top layer while the rest of the page is inert, it stays in the
+island. Elsewhere it is in the document's one layer host, `body > [data-tmt-ui-layers]`,
+which comes after the product chrome, so a layer paints above chrome that shares its
+z-index, such as the side panel (#7193). The
+container carries the island's `data-tmt-ui` and `data-tmt-theme`, so a portal takes
+that island's namespace and theme without copying variables or registering a global
+popup owner. An island without `theme` takes the document's host tokens there. Pass the
+container to the real Radix `Portal.container` and render only after it is non-null;
+never omit it or render into `document.body` itself. Missing `UiTheme` throws; server
+rendering has no portal container. Radix owns modal containment and its dismissable-layer stack. Host close admission
 is carried by the layer adapters described below. A layer unable to use this container returns to the
 plan rather than introducing a global theme synchronizer.
 

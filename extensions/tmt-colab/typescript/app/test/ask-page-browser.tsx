@@ -4,9 +4,9 @@ import { pendingVectorData, type PendingVector } from './pending-vector.js';
 import '@tmt/browser-ui/static.css';
 import '../src/style.css';
 import { createRoot, type Root } from 'react-dom/client';
-import { StrictMode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { RouterProvider } from '@tanstack/react-router';
-import { ReadRefusedError } from '../src/ask-remote.js';
+import { ReadRefusedError, type TerminalSend } from '../src/ask-remote.js';
 import type { AskBinding, PageAsk } from '../src/ask-panel.js';
 import type { MessageAttachments, ThreadBinding } from '../src/thread-store.js';
 import { statusBatch } from './status-batch.js';
@@ -23,6 +23,7 @@ import { ExportBundle } from '../src/export.js';
 import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
 import type { JsonValue, Projection } from '../src/fold-protocol.js';
 import type { PageView, PageBinding, PageTransport } from '../src/transport.js';
+import { PageEnvironmentProvider, usePageEnvironment } from '../src/page-environment.js';
 import { createAppRouter } from '../src/router.js';
 import { rememberPages } from '../src/quick-switcher-source.js';
 import { RemotePresence } from '../src/remote-presence.js';
@@ -135,6 +136,14 @@ export function finishSendNow() {
   sendNowGate = undefined;
 }
 let prepareRelease: (() => void) | undefined;
+let releaseChatIntent: (() => void) | undefined;
+export function chatIntentWaiting() {
+  return !!releaseChatIntent;
+}
+export function finishChatIntent() {
+  releaseChatIntent?.();
+  releaseChatIntent = undefined;
+}
 let preparing: Promise<void> | undefined;
 let finishDirectory: (() => void) | undefined;
 let failNextStatus = false;
@@ -201,6 +210,8 @@ export function finishQuestionDirectory() {
 }
 let presentationAgents: AgentDestination[] = [];
 let presentationReads = 0;
+/** Agent directory reads: one per composer that mounts. */
+let directoryReads = 0;
 let presentationGate: Promise<void> | undefined;
 let releasePresentation: (() => void) | undefined;
 let rejectPresentation = false;
@@ -267,9 +278,10 @@ const OUTLINE_WORK: Record<number, Record<string, unknown>[]> = {
   ],
   2: [
     { type: 'todo', props: { checked: false }, text: { s: 'Decide the release', marks: [] } },
+    // Registered and unanswered (`questions` below): the answer, not the block, says it waits.
     {
       type: 'question',
-      props: { kind: 'short', state: 'waiting' },
+      props: { kind: 'short' },
       text: { s: 'Ship this week?', marks: [] },
     },
   ],
@@ -281,12 +293,26 @@ function outlinePos(index: number, part: 0 | 1) {
   const n = (index - 3) * 2 + part;
   return `Z${String.fromCharCode(65 + Math.floor(n / 26))}${String.fromCharCode(65 + (n % 26))}`;
 }
+// This fixture routes by hash, so it supplies the thread fragment through the page environment.
+function FixtureThreadFragment({ threadId, children }: { threadId: string; children: ReactNode }) {
+  const environment = usePageEnvironment();
+  return (
+    <PageEnvironmentProvider
+      value={{ ...environment, threadFragment: () => ({ read: () => threadId, write: () => {} }) }}
+    >
+      {children}
+    </PageEnvironmentProvider>
+  );
+}
+
 export async function mount(
   options: {
     creator?: boolean;
     dismissQuestions?: boolean;
     /** Expose each real Ask own-publication for pending-send lifecycle scenarios. */
     observeSend?: boolean;
+    holdChatForApproval?: boolean;
+    holdChatIntent?: boolean;
     /** Viewer-owned records survive this private fixture's reload. */
     persistAttention?: boolean;
     /** Comment-capable binding without the independent Ask facade. */
@@ -305,9 +331,14 @@ export async function mount(
     holdQuestionDirectory?: boolean;
     /** The status coordinator resolves mentions against the directory and records each notice. */
     statusAgents?: boolean;
+    /** Seed an unseen agent resolution before restoring the selected thread. */
+    restoreResolvedThread?: boolean;
     /** Hold only notification completion, after the ordinary record and status are admitted. */
     holdStatusNotice?: boolean;
     drafts?: 'session' | 'failing' | 'split';
+    /** A Remote that offers terminal sends (#7184): the owner's own browser, or `false` for any
+     * other device, whose capabilities do not list them. */
+    terminalSends?: boolean;
     /** Hold the existing draft-store read to test shortcut lifetime fences. */
     holdDraftRead?: boolean;
     /** In-memory storage; a file name steers the outcome: `refuse`, `unknown`, `stale`. */
@@ -318,6 +349,8 @@ export async function mount(
     exportAttachmentName?: string;
     /** An admitted reply already present in the initial loader snapshot. */
     pastReplies?: boolean;
+    /** The earlier reply's text, such as one citing this page's blocks (#7056). */
+    pastReply?: string;
     /** Restore saved question history before the first loader/binding view. */
     restoreQuestionPage?: boolean;
     /** Retain the committed answer until the test releases the verified projection. */
@@ -358,6 +391,12 @@ export async function mount(
     ticketReferences?: 'owner' | 'reader';
     /** A long structured page with headings for the outline. */
     structuredOutline?: boolean;
+    /** Its first heading, Overview, is a topic holding Details (#7243). */
+    outlineTopic?: boolean;
+    /** Enable the owner’s keyboard block selection without allowing a fixture write. */
+    selectOutlineBlocks?: boolean;
+    /** Include a list row and a unique late quote for the shared comment-lane measurements. */
+    commentMeasureQuote?: string;
     /** The page's sections: fewer than three, or more than the window holds after the first three. */
     outlineSections?: number;
     /** The same sections' blocks without their headings: a page with no outline (#6951). */
@@ -366,7 +405,7 @@ export async function mount(
     outlineTodos?: boolean;
     /** The page's title, when it is not the fixture's short one. */
     pageTitle?: string;
-    structuredKind?: 'duplicate' | 'image' | 'mockup' | 'table';
+    structuredKind?: 'diagram' | 'duplicate' | 'image' | 'mockup' | 'table';
   } = {},
 ) {
   resumeAttachmentUploads();
@@ -383,6 +422,7 @@ export async function mount(
   sends = new RemoteDouble();
   dispatched = [];
   actions = [];
+  directoryReads = 0;
   projectRequests = [];
   pinRequests = [];
   spaceHomeReads = 0;
@@ -405,7 +445,7 @@ export async function mount(
           message: 'An earlier question',
           state: 'accepted',
           canTrack: true,
-          reply: 'A reply from before this page opened.',
+          reply: options.pastReply ?? 'A reply from before this page opened.',
         },
       ]
     : [];
@@ -440,7 +480,12 @@ export async function mount(
                           type: 'heading',
                           parent: 'root',
                           pos: outlinePos(index, 0),
-                          props: index === 0 ? {} : { level: index === 1 ? 3 : 2 },
+                          props:
+                            index === 0
+                              ? options.outlineTopic
+                                ? { topic: true }
+                                : {}
+                              : { level: index === 1 ? 3 : 2 },
                           text: { s: title, marks: [] },
                         },
                       ] as const,
@@ -452,9 +497,29 @@ export async function mount(
                     parent: 'root',
                     pos: outlinePos(index, 1),
                     props: {},
-                    text: { s: `${title} section. `.repeat(100), marks: [] },
+                    text: {
+                      s:
+                        options.commentMeasureQuote && index === 0
+                          ? `${`${title} section. `.repeat(60)}${options.commentMeasureQuote}`
+                          : `${title} section. `.repeat(100),
+                      marks: [],
+                    },
                   },
                 ],
+                ...(options.commentMeasureQuote && index === 0
+                  ? [
+                      [
+                        id(108),
+                        {
+                          type: 'list',
+                          parent: 'root',
+                          pos: `${outlinePos(index, 1)}Z`,
+                          props: { style: 'bullet' },
+                          text: { s: 'Measure this list item.', marks: [] },
+                        },
+                      ] as const,
+                    ]
+                  : []),
                 // The page counts its sections from these (#6687), as `workFacts.sections` says.
                 ...(
                   OUTLINE_WORK[index] ??
@@ -506,6 +571,14 @@ export async function mount(
     // Sections are progress (#6619): Overview done, Details (under it) in progress, Decisions
     // waiting on a person.
     ...(options.structuredOutline && {
+      questions: [
+        {
+          id: id(921),
+          title: 'Ship this week?',
+          state: 'open' as const,
+          attribution: { writerId: id(4), timeMs: 1 },
+        },
+      ],
       workFacts: {
         state: 'working' as const,
         known: true,
@@ -529,6 +602,7 @@ export async function mount(
             done: 0,
             total: 1,
             state: 'needs-you' as const,
+            questions: 1,
           },
         ],
       },
@@ -576,6 +650,21 @@ export async function mount(
         ),
       },
     };
+  } else if (options.structuredKind === 'diagram') {
+    // A diagram the page cannot draw, so its block offers Tell (#7040).
+    current = {
+      ...current,
+      blocks: {
+        ...current.blocks,
+        [id(99)]: {
+          type: 'diagram',
+          parent: 'root',
+          pos: 'W',
+          props: {},
+          text: { s: 'flowchart LR\n  A[', marks: [] },
+        },
+      },
+    };
   } else if (options.structuredKind) {
     const kind = options.structuredKind;
     current = {
@@ -610,7 +699,8 @@ export async function mount(
                   type: 'mockup',
                   parent: 'root',
                   pos: 'W',
-                  props: { system: 'tmt-gui', markup: '<p>Preview</p>', preset: '390' },
+                  // A desktop stage, scaled down in the column, so it offers its full-size view.
+                  props: { system: 'tmt-gui', markup: '<p>Preview</p>', preset: '1440' },
                 },
       },
     };
@@ -648,6 +738,7 @@ export async function mount(
       return { kind: 'ready', checkedAt: Date.now(), destinations: agents };
     },
     async destinations() {
+      directoryReads++;
       await questionDirectory;
       if (options.agentsUnavailable) throw new Error('Fixture directory unavailable');
       if (options.checking)
@@ -687,7 +778,7 @@ export async function mount(
       };
       const fixture = fixtureAttempt(captured, input.destination, {
         retryOf: input.retryOf,
-        mode: askRefusals-- > 0 ? 'refused' : 'accepted',
+        mode: askRefusals-- > 0 ? 'refused' : options.holdChatForApproval ? 'held' : 'accepted',
         ...(options.observeSend
           ? {
               published: async (
@@ -705,10 +796,15 @@ export async function mount(
                   issuedAt: view.intent.issuedAt,
                   machine: view.intent.machine,
                   state: view.state,
+                  ...(view.intentOnly ? { intentOnly: view.intentOnly } : {}),
                   canTrack: true,
                 }));
                 current = { ...current, asks: records };
                 emit();
+                if (options.holdChatIntent && views.some((view) => view.intentOnly))
+                  await new Promise<void>((resolve) => {
+                    releaseChatIntent = resolve;
+                  });
               },
             }
           : {}),
@@ -1148,6 +1244,11 @@ export async function mount(
       })
     : undefined;
   const binding: PageBinding = {
+    ...(options.selectOutlineBlocks && {
+      async blocks() {
+        throw new Error('Unexpected block write in the outline selection fixture');
+      },
+    }),
     get ask() {
       return presentationClient;
     },
@@ -1331,7 +1432,12 @@ export async function mount(
       ...(projectState!.pinned ? { pinned: true } : {}),
     },
   ];
+  terminalSendState.offered = options.terminalSends ?? false;
+  terminalSendState.reads = 0;
+  terminalSendState.answers = [];
+  terminalSendState.sends = [];
   const transport: PageTransport = {
+    ...(options.terminalSends !== undefined ? { orderAgents: terminalSendRemote } : {}),
     management: options.management ?? projectPort,
     drafts: options.drafts ? sessionDrafts(options.drafts, draftRead) : undefined,
     async spaceHome(signal) {
@@ -1443,8 +1549,97 @@ export async function mount(
   if (projectState && !options.projects?.deepLink)
     rememberPages(transport, undefined, projectPages());
   appRouter = createAppRouter(transport, ticketSpace);
-  const app = <RouterProvider router={appRouter} />;
+  let app = <RouterProvider router={appRouter} />;
+  if (options.restoreResolvedThread) {
+    await hooks.seed();
+    hooks.agentResolves();
+    const thread = current.threads!.find((entry) => entry.anchor)!;
+    app = <FixtureThreadFragment threadId={thread.threadId}>{app}</FixtureThreadFragment>;
+  }
   root.render(options.strict ? <StrictMode>{app}</StrictMode> : app);
+}
+/** Remote's terminal sends as this fixture's owner (#7184): what it lists, what was asked. */
+const terminalSendState: {
+  offered: boolean;
+  reads: number;
+  answers: [string, boolean][];
+  sends: TerminalSend[];
+  gate?: Promise<void>;
+  release?: () => void;
+  refuse?: string;
+} = { offered: false, reads: 0, answers: [], sends: [] };
+const terminalSendRemote: NonNullable<PageTransport['orderAgents']> = {
+  listAgents: async () => [],
+  send: async () => {
+    throw new Error('not in this fixture');
+  },
+  terminalSendsOffered: async () => terminalSendState.offered,
+  terminalSends: async () => {
+    if (!terminalSendState.offered) throw new Error('a non-owner session asked for terminal sends');
+    terminalSendState.reads++;
+    return structuredClone(terminalSendState.sends);
+  },
+  answerTerminalSend: async (sendId, allow) => {
+    if (!terminalSendState.offered) throw new Error('a non-owner session answered');
+    terminalSendState.answers.push([sendId, allow]);
+    await terminalSendState.gate;
+    if (terminalSendState.refuse) {
+      const refusal = terminalSendState.refuse;
+      terminalSendState.refuse = undefined;
+      throw new Error(refusal);
+    }
+    const index = terminalSendState.sends.findIndex((send) => send.sendId === sendId);
+    const settled: TerminalSend = {
+      ...terminalSendState.sends[index]!,
+      state: allow ? 'typed' : 'denied',
+      answeredVia: 'Owner browser',
+      settledAtMs: Date.now(),
+    };
+    terminalSendState.sends[index] = settled;
+    return structuredClone(settled);
+  },
+};
+/** A line `Atlas` (the conversation's agent) asks to type, expiring in `minutes`. */
+export function seedTerminalSend(
+  options: { line?: string; minutes?: number; sender?: string } = {},
+) {
+  const now = Date.now();
+  const send: TerminalSend = {
+    sendId: `req_${id(70 + terminalSendState.sends.length)}`,
+    terminalId: `term_${'a'.repeat(32)}`,
+    memberId: id(71),
+    member: 'gui-4',
+    terminal: 'Terminal 1',
+    senderId: options.sender ?? id(6),
+    sender: options.sender ? 'Other agent' : 'Atlas',
+    line: options.line ?? 'cargo test -p tmt-ops header::spinner',
+    createdAtMs: now,
+    expiresAtMs: now + (options.minutes ?? 9) * 60_000,
+    state: 'pending',
+  };
+  terminalSendState.sends.push(send);
+  return send.sendId;
+}
+/** Another device answered: the next read shows the settled line. */
+export function settleTerminalSendElsewhere(options: { sendId: string; allow: boolean }) {
+  const index = terminalSendState.sends.findIndex((send) => send.sendId === options.sendId);
+  terminalSendState.sends[index] = {
+    ...terminalSendState.sends[index]!,
+    state: options.allow ? 'typed' : 'denied',
+    answeredVia: 'Phone',
+    settledAtMs: Date.now(),
+  };
+}
+export function holdTerminalAnswer() {
+  terminalSendState.gate = new Promise((resolve) => (terminalSendState.release = resolve));
+}
+export function finishTerminalAnswer(options: { refuse?: string } = {}) {
+  terminalSendState.refuse = options.refuse;
+  terminalSendState.release?.();
+  terminalSendState.gate = undefined;
+}
+export function terminalSendProof() {
+  return { reads: terminalSendState.reads, answers: terminalSendState.answers };
 }
 /** The local device loses owner-member provenance (a non-owner member). */
 export function nonOwnerDevice() {
@@ -1526,8 +1721,24 @@ export function agentResolves() {
 export function seenProof() {
   return seenOpens;
 }
+export function blockCitationHref(blockId: string): string {
+  if (!appRouter) throw new Error('Fixture page not mounted');
+  const route = appRouter.buildLocation({
+    to: '/pages/$pageId',
+    params: { pageId: id(1) },
+    search: { anchor: `block-${blockId}` },
+  });
+  return new URL(
+    appRouter.history.createHref(route.publicHref),
+    new URL(location.pathname, location.origin),
+  ).href;
+}
 export function proof() {
   return { sends: dispatched.flatMap((remote) => remote.sends), actions };
+}
+/** How often composers read the agent directory since mount. */
+export function directoryProof() {
+  return { reads: directoryReads };
 }
 /** Leave the mounted page through its real router. */
 export async function navigateHome() {
@@ -1796,6 +2007,55 @@ export function conversation(options: {
   emit();
 }
 
+/** Advance the first observed Chat operation as if the owner approved it or a reply arrived. */
+export function advanceChatOperation(state: 'accepted' | 'replied') {
+  const first = current.asks![0];
+  records = current.asks!.map((record) =>
+    record === first
+      ? {
+          ...record,
+          state: 'accepted',
+          ...(state === 'replied' ? { reply: 'Reply to the first message.' } : {}),
+        }
+      : record,
+  );
+  current = { ...current, asks: records };
+  emit();
+}
+
+export function queuedChat(options: {
+  replied: number;
+  twoAgents?: boolean;
+  trackMiddle?: boolean;
+}) {
+  conversation({ surface: 'chat', state: 'waiting' });
+  const thread = current.threads![0];
+  const first = current.asks![0];
+  const comments = [1, 2, 3].map((turn) => {
+    const message = thread.comments[0];
+    const messageId = id(60 + turn);
+    return {
+      ...message,
+      messageId,
+      ref: { ...message.ref, id: messageId },
+      at: String(Number(message.at) + turn),
+      body: `Queued message ${turn}.`,
+    };
+  });
+  records = comments.map((message, index) => ({
+    ...first,
+    operationId: id(70 + index),
+    messageIds: [message.messageId],
+    issuedAt: Number(message.at),
+    agent: options.twoAgents && index === 2 ? id(9) : first.agent,
+    message: message.body,
+    canTrack: options.trackMiddle === true && index === 1,
+    ...(index < options.replied ? { reply: `Reply to message ${index + 1}.` } : {}),
+  }));
+  current = { ...current, threads: [{ ...thread, comments }], asks: records };
+  emit();
+}
+
 /** Page-owned cosmetic observation, published through the real router projection. */
 export function conversationActivity(options: {
   kind: 'sent' | 'working' | 'queued' | 'finished' | 'unknown';
@@ -1901,12 +2161,19 @@ function largeThread(index: number, comments = 1): ThreadView {
   }
   return thread;
 }
-export function seedStructuredDiscussion() {
+export function seedStructuredDiscussion(options?: { quote?: string; resolved?: boolean }) {
   current = {
     ...current,
     threads: [102, 106].map((block, index) => ({
       ...largeThread(index),
-      anchor: { block: id(block) },
+      anchor: {
+        block: id(block),
+        ...(index === 0 &&
+          options?.quote && {
+            quote: { exact: options.quote, prefix: '', suffix: '' },
+          }),
+      },
+      resolved: options?.resolved ?? false,
     })),
   };
   emit();
@@ -2089,6 +2356,18 @@ export function resizeHistory() {
     ],
   };
   emit();
+}
+
+/** The page creator's agent row in the directory reads (#7157): its agent-wide activity, or none. */
+export function setCreatorActivity(state: 'working' | 'idle' | 'unknown' | 'ended' | null) {
+  presentationAgents = [
+    {
+      ...destination(),
+      agentName: 'Board agent',
+      presence: 'active',
+      ...(state ? { activity: { state, sinceMs: 0 } } : {}),
+    },
+  ];
 }
 
 /** Trusted admitted-observation seam. Publishing a new operation uses the production trigger;

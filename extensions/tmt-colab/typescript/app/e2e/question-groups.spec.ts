@@ -3,9 +3,9 @@ import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import type { ThreadView } from '../src/thread-records.js';
-import { pageAction } from '../test/page-actions.js';
 import { rgb, tokens } from './tokens.js';
 import { expectAnswered } from './question-line.js';
+import { chooseTheme } from '../test/shell-menu.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -118,12 +118,7 @@ for (const [width, theme] of [
     await run(page, 'mount', { restoreQuestionPage: true, holdQuestionDirectory: true });
     group = page.locator('[data-question-group]').first();
     await expect(group).not.toHaveAttribute('data-detached');
-    await (
-      await pageAction(
-        page.locator('#ask-page-fixture'),
-        theme === 'dark' ? 'Theme: Dark' : 'Theme: Light',
-      )
-    ).click();
+    await chooseTheme(page.locator('#ask-page-fixture'), theme === 'dark' ? 'Dark' : 'Light');
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await group.locator('.question-line').first().click();
     await page
@@ -430,8 +425,7 @@ for (const width of [1440, 390])
       test(`group look ${width} ${theme} page-${darkPage ? 'dark' : 'light'}`, async ({ page }) => {
         await page.setViewportSize({ width, height: 1100 });
         const group = await mount(page, { darkPage });
-        if (theme === 'dark')
-          await (await pageAction(page.locator('#ask-page-fixture'), 'Theme: Dark')).click();
+        if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
         const block = group.locator('.question-compact-block');
         const rows = group.locator('.question-line');
         // Each waiting row uses the page's sheet and text colours.
@@ -527,8 +521,7 @@ for (const width of [1440, 1024, 390])
       await page.setViewportSize({ width, height: 800 });
       for (const layout of ['centered', 'nested'] as const) {
         const group = await mount(page, { layout, darkPage: theme === 'dark' });
-        if (theme === 'dark')
-          await (await pageAction(page.locator('#ask-page-fixture'), 'Theme: Dark')).click();
+        if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
         const container = page
           .frameLocator('#ask-page-fixture iframe')
           .locator('#author-container');
@@ -562,15 +555,17 @@ for (const width of [1440, 1024, 390])
     test(`footer clears floating controls ${width} ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       const group = await mount(page, { layout: 'centered', darkPage: theme === 'dark' });
-      if (theme === 'dark')
-        await (await pageAction(page.locator('#ask-page-fixture'), 'Theme: Dark')).click();
+      if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
       await group.getByLabel('Keep it', { exact: true }).check();
       const send = group.getByRole('button', { name: /^Send 1 answer/ });
       await expect(send).toBeEnabled();
-      await send.evaluate((node) =>
-        window.scrollBy(0, node.getBoundingClientRect().bottom - innerHeight + 30),
-      );
-      const floating = page.locator('#ask-page-fixture .selection-mode');
+      // 30px above the window's usable bottom edge, which a phone's page tools bar holds (#7026).
+      await send.evaluate((node) => {
+        const bar = node.ownerDocument.querySelector('#ask-page-fixture .tmt-side-rail')!;
+        const bottom = innerWidth <= 760 ? bar.getBoundingClientRect().top : innerHeight;
+        window.scrollBy(0, node.getBoundingClientRect().bottom - bottom + 30);
+      });
+      const floating = page.locator('#ask-page-fixture .tmt-side-rail');
       await expect(floating).toBeVisible();
       await expect
         .poll(
@@ -630,7 +625,7 @@ for (const width of [1440, 390])
     });
     const groups = page.locator('#ask-page-fixture [data-question-group]');
     await expect(groups).toHaveCount(3);
-    const floating = page.locator('#ask-page-fixture .selection-mode');
+    const floating = page.locator('#ask-page-fixture .tmt-side-rail');
     const frame = page.frameLocator('#ask-page-fixture iframe');
     const check = async () => {
       await expect
@@ -656,9 +651,12 @@ for (const width of [1440, 390])
     };
     const place = async (index: number) => {
       const footer = groups.nth(index).locator('.question-group-footer');
-      await footer.evaluate((node) =>
-        window.scrollBy(0, node.getBoundingClientRect().bottom - innerHeight + 30),
-      );
+      // 30px above the window's usable bottom edge, which a phone's page tools bar holds (#7026).
+      await footer.evaluate((node) => {
+        const bar = node.ownerDocument.querySelector('#ask-page-fixture .tmt-side-rail')!;
+        const bottom = innerWidth <= 760 ? bar.getBoundingClientRect().top : innerHeight;
+        window.scrollBy(0, node.getBoundingClientRect().bottom - bottom + 30);
+      });
       await check();
     };
     await expect(
@@ -669,7 +667,10 @@ for (const width of [1440, 390])
     await expect(groups.nth(1).getByRole('button', { name: /^Send answers/ })).toBeDisabled();
     await place(1);
     await groups.nth(1).getByRole('button', { name: 'Remove @Agent 2', exact: true }).click();
-    await check();
+    // The rail's column never moves; a phone's bar holds the bottom, so there the reader brings the
+    // resized footer back above it (#7026).
+    if (width === 390) await place(1);
+    else await check();
     await page.setViewportSize({ width: width === 390 ? 1024 : 390, height: 800 });
     await place(0);
     const container = await frame.locator('#author-container').boundingBox();
@@ -709,7 +710,7 @@ test('question collision placement preserves the fixed header controls', async (
   const group = await mount(page, { layout: 'centered' });
   await activeCard(page).getByLabel('Keep it', { exact: true }).check();
   const surface = page.locator('#ask-page-fixture');
-  const floating = surface.locator('.selection-mode');
+  const floating = surface.locator('.tmt-side-rail');
   const header = await surface.locator('.tmt-ui-topbar').boundingBox();
   const fab = await floating.boundingBox();
   expect(header).not.toBeNull();

@@ -75,6 +75,9 @@ impl View {
             self.cursor_hidden = true;
         }
         let terminal = output.terminal();
+        // Read each frame: the terminal may be resized while progress shows.
+        self.live
+            .height(crossterm::terminal::size().ok().map(|(_, rows)| rows));
         self.output_failed = match note {
             Some(note) => self.live.note(&mut output, terminal, note),
             None => self.live.write(&mut output, terminal),
@@ -113,8 +116,8 @@ impl View {
     }
 }
 
-fn lock(view: &Mutex<View>) -> std::sync::MutexGuard<'_, View> {
-    view.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Redraws the spinner every tick between events. It lives only while a step may run and
@@ -197,9 +200,20 @@ impl Screen {
 
     /// Adds `product`'s block below every block already on this screen.
     pub(crate) fn product(&self, action: &'static str, product: Product) -> InstallProgress {
+        self.ranked(action, product, usize::MAX)
+    }
+
+    /// Adds `product`'s block at its place in the plan (`rank`), whatever order the
+    /// products start in.
+    pub(crate) fn ranked(
+        &self,
+        action: &'static str,
+        product: Product,
+        rank: usize,
+    ) -> InstallProgress {
         let block = lock(&self.0.view)
             .live
-            .add(&format!("{action} {}", product_label(product)));
+            .add_ranked(&format!("{action} {}", product_label(product)), rank);
         InstallProgress {
             shared: Rc::clone(&self.0),
             block,
@@ -500,6 +514,8 @@ pub(crate) mod child {
 
     #[derive(Default)]
     pub(crate) struct Sender {
+        /// A final line (settled or failed) was sent.
+        finished: bool,
         written: usize,
         disabled: bool,
         last_download: Option<Instant>,
@@ -518,7 +534,7 @@ pub(crate) mod child {
             &mut self,
             product: Product,
             event: ProgressEvent<'_>,
-            output: &mut impl Write,
+            output: &mut dyn Write,
             now: Instant,
         ) {
             if matches!(event, ProgressEvent::Selected { .. }) {
@@ -545,7 +561,7 @@ pub(crate) mod child {
             }
             self.send_to(product, UpgradeProgress::from_observation(event), output);
         }
-        fn flush_download(&mut self, product: Product, output: &mut impl Write) {
+        fn flush_download(&mut self, product: Product, output: &mut dyn Write) {
             if let Some((received_bytes, total_bytes)) = self.pending_download.take() {
                 self.send_to(
                     product,
@@ -562,7 +578,11 @@ pub(crate) mod child {
             self.flush_download(product, &mut output);
             self.send_to(product, event, &mut output);
         }
-        fn send_to(&mut self, product: Product, event: UpgradeProgress, output: &mut impl Write) {
+        fn send_to(&mut self, product: Product, event: UpgradeProgress, output: &mut dyn Write) {
+            self.finished |= matches!(
+                event,
+                UpgradeProgress::Settled { .. } | UpgradeProgress::Failed
+            );
             if self.disabled {
                 return;
             }
@@ -585,6 +605,59 @@ pub(crate) mod child {
             {
                 self.disabled = true;
             }
+        }
+    }
+
+    /// One apply's progress lines for every product, written from the main thread or from
+    /// any download worker. Each product keeps its own throttle; lines never interleave.
+    pub(crate) struct Reporter {
+        enabled: bool,
+        senders: Mutex<std::collections::BTreeMap<&'static str, Sender>>,
+        /// Tests read the lines here instead of standard error.
+        #[cfg(test)]
+        pub(crate) captured: Option<Mutex<Vec<u8>>>,
+    }
+    impl Reporter {
+        pub(crate) fn new(enabled: bool) -> Self {
+            Self {
+                enabled,
+                senders: Mutex::default(),
+                #[cfg(test)]
+                captured: None,
+            }
+        }
+        pub(crate) fn observe(&self, product: Product, event: ProgressEvent<'_>) {
+            self.write(product, |sender, output| {
+                sender.observe_to(product, event, output, Instant::now())
+            });
+        }
+        pub(crate) fn send(&self, product: Product, event: UpgradeProgress) {
+            self.write(product, |sender, output| {
+                sender.flush_download(product, output);
+                sender.send_to(product, event, output);
+            });
+        }
+        fn write(&self, product: Product, line: impl FnOnce(&mut Sender, &mut dyn Write)) {
+            if !self.enabled {
+                return;
+            }
+            let mut senders = lock(&self.senders);
+            let sender = senders.entry(product.as_str()).or_default();
+            #[cfg(test)]
+            if let Some(captured) = &self.captured {
+                return line(sender, &mut *lock(captured));
+            }
+            line(sender, &mut tmt_cli_style::stream::stderr());
+        }
+        /// Whether `product`'s block got its final line.
+        pub(crate) fn finished(&self, product: Product) -> bool {
+            lock(&self.senders)
+                .get(product.as_str())
+                .is_some_and(|sender| sender.finished)
+        }
+        /// Whether `product` has a block on the parent's screen.
+        pub(crate) fn started(&self, product: Product) -> bool {
+            lock(&self.senders).contains_key(product.as_str())
         }
     }
 
@@ -734,6 +807,9 @@ pub(crate) mod child {
         }
     }
 }
+
+#[cfg(test)]
+mod screen_tests;
 
 #[cfg(test)]
 mod presentation_tests {
@@ -913,7 +989,7 @@ mod presentation_tests {
     const PTY_ROWS: u16 = 30;
     const PTY_COLS: u16 = 80;
 
-    fn pty_child_output(mode: &str, env: &[(&str, &str)], use_pty: bool) -> Vec<u8> {
+    fn pty_child_output(mode: &str, env: &[(&str, &str)], pty_rows: Option<u16>) -> Vec<u8> {
         use std::io::Read;
         use std::process::{Command, Stdio};
         let exe = std::env::current_exe().unwrap();
@@ -938,13 +1014,13 @@ mod presentation_tests {
         for (k, v) in env {
             command.env(k, v);
         }
-        if !use_pty {
+        let Some(rows) = pty_rows else {
             let output = command.stdout(Stdio::piped()).output().unwrap();
             assert!(output.status.success());
             return output.stdout;
-        }
+        };
         let size = nix::pty::Winsize {
-            ws_row: PTY_ROWS,
+            ws_row: rows,
             ws_col: PTY_COLS,
             ws_xpixel: 0,
             ws_ypixel: 0,
@@ -962,6 +1038,63 @@ mod presentation_tests {
         bytes
     }
 
+    fn resize_fixture_pty(rows: u16) {
+        use std::{
+            io::{IsTerminal, stdout},
+            os::fd::AsFd,
+            process::{Command, Stdio},
+        };
+        let terminal = stdout();
+        assert!(terminal.is_terminal());
+        let slave = terminal.as_fd().try_clone_to_owned().unwrap();
+        let status = Command::new("stty")
+            .args(["rows", &rows.to_string()])
+            .stdin(Stdio::from(slave))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(crossterm::terminal::size().unwrap(), (PTY_COLS, rows));
+    }
+
+    fn short_progress_fixture(shrink: bool) {
+        // Size probing must fall back to the private stdout PTY even when the
+        // parent test runner has a different controlling terminal.
+        nix::unistd::setsid().unwrap();
+        let screen = Screen::new(Interaction::detect(false));
+        let mut view = lock(&screen.0.view);
+        assert!(
+            !view.animate,
+            "fixture draws only in response to its own steps"
+        );
+        let ops = view.live.add("Upgrading ops");
+        let digest = view.live.add("Upgrading digest");
+        for block in [ops, digest] {
+            view.live.block(block).update(StepProgress {
+                step: Step::Download,
+                state: State::Running,
+                transfer: None,
+                detail: "downloading",
+            });
+        }
+        view.draw();
+        if shrink {
+            resize_fixture_pty(6);
+            view.draw();
+        }
+        view.live.block(ops).update(StepProgress {
+            step: Step::Verify,
+            state: State::Running,
+            transfer: None,
+            detail: "checking archive",
+        });
+        view.draw();
+        view.draw();
+        if shrink {
+            resize_fixture_pty(12);
+            view.draw();
+        }
+    }
+
     #[test]
     fn cursor_pty_child_fixture() {
         let Ok(mode) = std::env::var("TMT_TEST_CURSOR_MODE") else {
@@ -971,6 +1104,7 @@ mod presentation_tests {
         let mut progress =
             InstallProgress::new("Upgrading", Product::Ops, Interaction::detect(json));
         match mode.as_str() {
+            "short" | "shrink" => short_progress_fixture(mode == "shrink"),
             "success" | "no_color" | "json" | "pipe" => {
                 progress.observe(ProgressEvent::Verifying);
                 progress.settled(false);
@@ -1032,7 +1166,7 @@ mod presentation_tests {
         let contains =
             |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).any(|w| w == needle);
         for mode in ["success", "failure", "panic", "interrupt", "note", "close"] {
-            let bytes = pty_child_output(mode, &[], true);
+            let bytes = pty_child_output(mode, &[], Some(PTY_ROWS));
             assert!(
                 contains(&bytes, &hide),
                 "mode={mode} should hide cursor on PTY"
@@ -1063,12 +1197,12 @@ mod presentation_tests {
                 "mode={mode} pairs every autowrap change"
             );
         }
-        for (mode, env, use_pty) in [
-            ("no_color", &[("NO_COLOR", "1")][..], true),
-            ("json", &[][..], true),
-            ("pipe", &[][..], false),
+        for (mode, env, rows) in [
+            ("no_color", &[("NO_COLOR", "1")][..], Some(PTY_ROWS)),
+            ("json", &[][..], Some(PTY_ROWS)),
+            ("pipe", &[][..], None),
         ] {
-            let bytes = pty_child_output(mode, env, use_pty);
+            let bytes = pty_child_output(mode, env, rows);
             assert!(
                 !contains(&bytes, &hide) && !contains(&bytes, &show),
                 "mode={mode} must not emit cursor sequences"
@@ -1083,8 +1217,13 @@ mod presentation_tests {
         }
     }
 
-    fn screen_rows(bytes: &[u8]) -> Vec<String> {
-        let mut parser = vt100::Parser::new(PTY_ROWS, PTY_COLS, 0);
+    fn screen_rows(bytes: &[u8], rows: u16) -> Vec<String> {
+        use std::num::NonZeroU16;
+        let mut parser = vt100::Parser::new(
+            NonZeroU16::new(rows).unwrap(),
+            NonZeroU16::new(PTY_COLS).unwrap(),
+            0,
+        );
         parser.process(bytes);
         assert!(!parser.screen().hide_cursor(), "the caret is shown again");
         parser
@@ -1107,8 +1246,59 @@ mod presentation_tests {
     }
 
     #[test]
+    fn short_pty_compacts_progress_and_shrink_appends_only_new_steps() {
+        const FRAME_END: &[u8] = b"\x1b[?2026l";
+        let no_color = [("NO_COLOR", "1")];
+        let short = pty_child_output("short", &no_color, Some(6));
+        let end = short
+            .windows(FRAME_END.len())
+            .rposition(|bytes| bytes == FRAME_END)
+            .unwrap()
+            + FRAME_END.len();
+        let rows = screen_rows(&short[..end], 6);
+        let progress: Vec<_> = rows
+            .iter()
+            .filter(|row| row.contains("Upgrading"))
+            .collect();
+        assert_eq!(progress.len(), 2, "{rows:?}");
+        assert!(progress[0].contains("Upgrading ops  Verify checking archive"));
+        assert!(progress[1].contains("Upgrading digest  Download downloading"));
+
+        let shrunk = pty_child_output("shrink", &no_color, Some(12));
+        let end = shrunk
+            .windows(FRAME_END.len())
+            .position(|bytes| bytes == FRAME_END)
+            .unwrap()
+            + FRAME_END.len();
+        let first = &shrunk[..end];
+        assert_eq!(
+            first
+                .windows(4)
+                .filter(|bytes| *bytes == b"\x1b[2K")
+                .count(),
+            8,
+            "the resize follows two full blocks"
+        );
+        let fallback = std::str::from_utf8(&shrunk[end..]).unwrap();
+        assert!(
+            !fallback.contains("\x1b["),
+            "fallback moved the cursor: {fallback:?}"
+        );
+        let progress: Vec<_> = fallback
+            .lines()
+            .filter(|line| line.contains("Upgrading"))
+            .collect();
+        assert_eq!(
+            progress,
+            ["  ⠹ Upgrading ops  Verify checking archive"],
+            "only the new step prints, even after growing: {fallback:?}"
+        );
+    }
+
+    #[test]
     fn output_during_progress_prints_above_every_running_block_through_the_screen() {
-        let rows = screen_rows(&pty_child_output("note", &[], true));
+        let bytes = pty_child_output("note", &[], Some(PTY_ROWS));
+        let rows = screen_rows(&bytes, PTY_ROWS);
         let note = row_of(&rows, "warning: printed while both blocks run");
         let ops = row_of(&rows, "Upgrading ops");
         let digest = row_of(&rows, "Upgrading digest");
@@ -1119,8 +1309,8 @@ mod presentation_tests {
 
     #[test]
     fn a_closed_screen_never_redraws_over_later_output() {
-        let bytes = pty_child_output("close", &[], true);
-        let rows = screen_rows(&bytes);
+        let bytes = pty_child_output("close", &[], Some(PTY_ROWS));
+        let rows = screen_rows(&bytes, PTY_ROWS);
         let ops = row_of(&rows, "Upgrading ops");
         assert_eq!(
             row_of(&rows, "printed after the screen closed"),

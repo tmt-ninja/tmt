@@ -1,6 +1,6 @@
 name: Native release smoke
 
-# Installs a published alpha release the way a user does, on the four hosts of the upgrade proof, in
+# Installs a published alpha release the way a user does, on the three hosts of the upgrade proof, in
 # an isolated home, state directory and prefix: the public installer and `tmt upgrade` for a CLI
 # release, the newest published CLI's extension install for an extension release, or its driver
 # path approval against the verified standalone public driver archive.
@@ -50,8 +50,6 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-15
-          - target: x86_64-apple-darwin
-            runner: macos-15
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-musl
@@ -99,7 +97,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:

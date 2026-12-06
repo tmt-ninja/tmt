@@ -2,6 +2,7 @@
 //! `apply` checks a batch of ops against the current `blocks` value, in order, and returns the
 //! next value, the receipt and the normalized steps the decoder replays on the Yjs document as
 //! granular edits. One bad op refuses the whole batch. No Yjs, storage or authority here.
+use super::markdown::BlockMarker;
 use super::{
     merge, pos,
     schema::{self, ROOT, ROW, TYPES},
@@ -29,6 +30,10 @@ pub enum Refusal {
     TextNotFound,
     TextAmbiguous,
     Capacity,
+    QuestionCapacity {
+        current: usize,
+        requested: usize,
+    },
     /// A mockup's markup has page-check findings.
     Markup,
     /// An attachment reference no descriptor of the page names, or a descriptor a live block still
@@ -148,6 +153,23 @@ fn after_of(op: &Value) -> Result<After<'_>> {
 fn string(value: &Value) -> Result<&str> {
     Ok(text(value)?)
 }
+/// An op's `autolink`: true asks for the bare URLs its written text touches to be linked (#7202).
+fn autolinking(op: &Value) -> Result<bool> {
+    match op.get("autolink") {
+        None => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(Refusal::Invalid),
+    }
+}
+/// An op's `markdown`: true asks for the inline Markdown its written text touches to become marks
+/// (#7218, [`super::markdown`]).
+fn markdowning(op: &Value) -> Result<bool> {
+    match op.get("markdown") {
+        None => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(Refusal::Invalid),
+    }
+}
 fn plain_text(value: &Value, bytes: usize) -> Result<&str> {
     let value = string(value)?;
     require(super::text::valid_text(value, bytes))?;
@@ -163,6 +185,88 @@ impl Editing {
     }
     fn note(&mut self, op: &str, key: &str) {
         self.ops.push(json!({"op": op, "id": key}));
+    }
+
+    /// Link each bare URL in `current` that touches a span the op wrote, `[from, to)` (#7202), as
+    /// the format steps a writer would send.
+    fn link_written(
+        &mut self,
+        key: &str,
+        column: Option<&str>,
+        current: &mut RichText,
+        written: &[(usize, usize)],
+    ) -> Result<()> {
+        for (from, to, url) in current.autolinks() {
+            if !written.iter().any(|&(a, b)| a < b && from < b && to > a) {
+                continue;
+            }
+            current.format(from, to, "link", Some(&url))?;
+            self.steps.push(Step::Format {
+                id: key.into(),
+                column: column.map(str::to_owned),
+                from,
+                to,
+                mark: "link".into(),
+                value: Some(url),
+            });
+        }
+        Ok(())
+    }
+
+    /// Convert the inline Markdown that touches a span the op wrote (#7218), as the steps a writer
+    /// would send: the delimiters out, last first, then the marks. Returns the written spans where
+    /// they moved to.
+    fn convert_written(
+        &mut self,
+        key: &str,
+        column: Option<&str>,
+        current: &mut RichText,
+        written: &[(usize, usize)],
+    ) -> Result<Vec<(usize, usize)>> {
+        let converted = current.markdown(written)?;
+        for &(from, to) in converted.removed.iter().rev() {
+            self.steps.push(Step::Splice {
+                id: key.into(),
+                column: column.map(str::to_owned),
+                from,
+                to,
+                text: String::new(),
+            });
+        }
+        for (from, to, mark, value) in converted.marks.iter().cloned() {
+            self.steps.push(Step::Format {
+                id: key.into(),
+                column: column.map(str::to_owned),
+                from,
+                to,
+                mark: mark.into(),
+                value: Some(value.unwrap_or_else(|| "true".into())),
+            });
+        }
+        Ok(written
+            .iter()
+            .map(|&(from, to)| (converted.moved(from), converted.moved(to)))
+            .collect())
+    }
+
+    /// Convert the Markdown, then link the bare URLs, in what an op wrote, as it asked.
+    fn inline_written(
+        &mut self,
+        op: &Value,
+        key: &str,
+        column: Option<&str>,
+        current: &mut RichText,
+        written: Vec<(usize, usize)>,
+    ) -> Result<()> {
+        let (markdown, autolink) = (markdowning(op)?, autolinking(op)?);
+        let mut written = written;
+        if markdown {
+            written = self.convert_written(key, column, current, &written)?;
+        }
+        if autolink {
+            self.link_written(key, column, current, &written)?;
+        }
+        Ok(())
     }
 
     /// The sort key for a block placed under `parent` after `after`, among the siblings the block
@@ -201,7 +305,7 @@ impl Editing {
         keys(
             op,
             &["op", "id", "type"],
-            &["parent", "after", "props", "text"],
+            &["parent", "after", "props", "text", "autolink", "markdown"],
         )?;
         let key = id(&op["id"])?;
         let block_type = string(&op["type"])?;
@@ -211,7 +315,11 @@ impl Editing {
         self.require_parent(parent, block_type)?;
         let position = self.place(parent, &after_of(op)?, None)?;
         let props = op.get("props").cloned().unwrap_or_else(|| json!({}));
-        object(&props)?;
+        require(
+            !object(&props)?
+                .iter()
+                .any(|(name, value)| schema::retired_prop(block_type, name, value)),
+        )?;
         if block_type == "todo"
             && props
                 .get("due")
@@ -222,12 +330,32 @@ impl Editing {
         if block_type == "question" && props.get("group").is_some() {
             return Err(Refusal::QuestionGroup);
         }
+        let (markdown, autolink) = (markdowning(op)?, autolinking(op)?);
         let mut block =
             json!({"type": block_type, "parent": parent, "pos": position, "props": props});
+        let mut landed_type = block_type;
         match (schema::has_text(block_type), op.get("text")) {
             (true, given) => {
                 let body = given.map_or(Ok(""), |v| plain_text(v, limits::BLOCK_TEXT_BYTES))?;
-                block["text"] = plain_value(body);
+                let mut body = body;
+                if markdown && block_type == "paragraph" {
+                    let text = RichText::plain(body);
+                    if let Some(marker) = text.block_marker(&[(0, text.len())]) {
+                        schema::validate_props(block_type, &block["props"])?;
+                        landed_type = match marker {
+                            BlockMarker::Quote => {
+                                body = &body[2..];
+                                "quote"
+                            }
+                            BlockMarker::Divider => "divider",
+                        };
+                        block["type"] = json!(landed_type);
+                        block["props"] = json!({});
+                    }
+                }
+                if schema::has_text(landed_type) {
+                    block["text"] = plain_value(body);
+                }
             }
             (false, None) => {}
             (false, Some(_)) => return Err(Refusal::Invalid),
@@ -237,6 +365,12 @@ impl Editing {
             block: block.clone(),
         });
         self.doc.insert(key.into(), block);
+        if (markdown || autolink) && schema::rich(landed_type) {
+            let mut text = self.text_of(key, None)?;
+            let written = vec![(0, text.len())];
+            self.inline_written(op, key, None, &mut text, written)?;
+            self.store_text(key, None, &text)?;
+        }
         self.note("insert", key);
         Ok(())
     }
@@ -297,6 +431,10 @@ impl Editing {
         };
         require(!(set.is_empty() && unset.is_empty()))?;
         require(unset.iter().all(|k| !set.contains_key(*k)))?;
+        require(
+            !set.iter()
+                .any(|(name, value)| schema::retired_prop(&block_type, name, value)),
+        )?;
         let mut props = self.block(key)?["props"]
             .as_object()
             .cloned()
@@ -424,6 +562,7 @@ impl Editing {
             });
         }
         let owner = || (key.to_owned(), column.map(str::to_owned));
+        let mut written = Vec::new();
         let forms = ["replace", "set", "format"]
             .iter()
             .filter(|f| op.get(**f).is_some())
@@ -443,6 +582,7 @@ impl Editing {
             let from = whole[..at].chars().count();
             let to = from + find.chars().count();
             current.splice(from, to, with);
+            written.push((from, from + with.chars().count()));
             let (id, column) = owner();
             self.steps.push(Step::Splice {
                 id,
@@ -463,8 +603,16 @@ impl Editing {
             let merged = merge::merge_with(base, &whole, set, overlap);
             let (before, after): (Vec<char>, Vec<char>) =
                 (whole.chars().collect(), merged.text.chars().collect());
+            let hunks = merge::hunks(&before, &after);
+            // Where each hunk's text ends up: its start moved by the hunks before it.
+            let mut moved = 0isize;
+            for hunk in &hunks {
+                let from = (hunk.from as isize + moved) as usize;
+                written.push((from, from + hunk.text.len()));
+                moved += hunk.text.len() as isize - (hunk.to - hunk.from) as isize;
+            }
             // Last hunk first, so each offset still counts the text before it as the page holds it.
-            for hunk in merge::hunks(&before, &after).into_iter().rev() {
+            for hunk in hunks.into_iter().rev() {
                 let replacement: String = hunk.text.iter().collect();
                 current.splice(hunk.from, hunk.to, &replacement);
                 let (id, column) = owner();
@@ -488,11 +636,13 @@ impl Editing {
                 integer(&format["to"])? as usize,
             );
             let mark = string(&format["mark"])?;
-            let value = match (&format["value"], mark) {
-                (Value::Bool(true), "bold" | "italic" | "code") => Some("true".to_owned()),
-                (Value::Bool(false), "bold" | "italic" | "code") => None,
-                (Value::String(given), "link" | "agent" | "block") => Some(given.clone()),
-                (Value::Null, "link" | "agent" | "block") => None,
+            require(super::text::MARKS.contains(&mark))?;
+            let flag = super::text::is_flag(mark);
+            let value = match &format["value"] {
+                Value::Bool(true) if flag => Some("true".to_owned()),
+                Value::Bool(false) if flag => None,
+                Value::String(given) if !flag => Some(given.clone()),
+                Value::Null if !flag => None,
                 _ => return Err(Refusal::Invalid),
             };
             current.format(from, to, mark, value.as_deref())?;
@@ -506,6 +656,55 @@ impl Editing {
                 value,
             });
         }
+        let (markdown, autolink) = (markdowning(op)?, autolinking(op)?);
+        if markdown
+            && column.is_none()
+            && self.block_type(key)? == "paragraph"
+            && self.block(key)?.get("deleted").is_none()
+            && let Some(marker) = current.block_marker(&written)
+        {
+            match marker {
+                BlockMarker::Quote => {
+                    current.splice(0, 2, "");
+                    self.steps.push(Step::Splice {
+                        id: key.into(),
+                        column: None,
+                        from: 0,
+                        to: 2,
+                        text: String::new(),
+                    });
+                    for (from, to) in &mut written {
+                        *from = from.saturating_sub(2);
+                        *to = to.saturating_sub(2);
+                    }
+                    let block = self.doc.get_mut(key).ok_or(Refusal::NotFound)?;
+                    block["type"] = json!("quote");
+                    block["props"] = json!({});
+                    self.steps.push(Step::Retype {
+                        id: key.into(),
+                        block_type: "quote".into(),
+                        props: Map::new(),
+                        text: None,
+                    });
+                }
+                BlockMarker::Divider => {
+                    // Replace the whole record at the same ID. A concurrent retype or text
+                    // write still targets the old map, so it cannot leave a divider with text.
+                    let block = self.doc.get_mut(key).ok_or(Refusal::NotFound)?;
+                    *block = json!({
+                        "type": "divider", "parent": block["parent"], "pos": block["pos"], "props": {},
+                    });
+                    self.steps.push(Step::Put {
+                        id: key.into(),
+                        block: block.clone(),
+                    });
+                    return Ok(());
+                }
+            }
+        }
+        if (markdown || autolink) && (column.is_some() || schema::rich(self.block_type(key)?)) {
+            self.inline_written(op, key, column, &mut current, written)?;
+        }
         self.store_text(key, column, &current)?;
         Ok(())
     }
@@ -514,7 +713,9 @@ impl Editing {
         keys(
             op,
             &["op", "id"],
-            &["cell", "replace", "set", "base", "overlap", "format"],
+            &[
+                "cell", "replace", "set", "base", "overlap", "format", "autolink", "markdown",
+            ],
         )?;
         let column = op
             .get("cell")
@@ -564,7 +765,11 @@ impl Editing {
         };
         match action {
             "add-row" => {
-                keys(op, &["op", "id", "action", "row"], &["after", "cells"])?;
+                keys(
+                    op,
+                    &["op", "id", "action", "row"],
+                    &["after", "cells", "autolink", "markdown"],
+                )?;
                 let row = id(&op["row"])?;
                 require(!self.doc.contains_key(row))?;
                 require(self.doc.len() < limits::BLOCKS).map_err(|_| Refusal::Capacity)?;
@@ -589,6 +794,15 @@ impl Editing {
                     block: block.clone(),
                 });
                 self.doc.insert(row.into(), block);
+                if markdowning(op)? || autolinking(op)? {
+                    let written: Vec<String> = cells.keys().cloned().collect();
+                    for column in written {
+                        let mut text = self.text_of(row, Some(&column))?;
+                        let span = vec![(0, text.len())];
+                        self.inline_written(op, row, Some(&column), &mut text, span)?;
+                        self.store_text(row, Some(&column), &text)?;
+                    }
+                }
                 self.note("table.add-row", row);
             }
             "remove-row" => {
@@ -603,7 +817,7 @@ impl Editing {
                 keys(
                     op,
                     &["op", "id", "action", "row", "column", "text"],
-                    &["base", "overlap"],
+                    &["base", "overlap", "autolink", "markdown"],
                 )?;
                 let row = id(&op["row"])?;
                 require(self.block_type(row)? == ROW && self.block(row)?["parent"] == key)?;
@@ -613,6 +827,11 @@ impl Editing {
                 let mut edit = json!({"id": row, "set": body, "base": op.get("base").cloned().unwrap_or_else(|| json!(current))});
                 if let Some(overlap) = op.get("overlap") {
                     edit["overlap"] = overlap.clone();
+                }
+                for flag in ["autolink", "markdown"] {
+                    if let Some(on) = op.get(flag) {
+                        edit[flag] = on.clone();
+                    }
                 }
                 self.text_edit(&edit, Some(column))?;
                 self.note("table.set-cell", row);

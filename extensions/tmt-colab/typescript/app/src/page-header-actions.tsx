@@ -1,4 +1,5 @@
 import { RemoteMoreMenu, useRemoteHeaderSource } from './remote-header.js';
+import { Ellipsis } from 'lucide-react';
 import { useContext, useSyncExternalStore } from 'react';
 import { PageMenu as BrowserMenu } from './page-menu.js';
 import type { BrowserMenuItem } from '@tmt/browser-ui/react';
@@ -30,6 +31,8 @@ import { SharedTopBar } from './shared-top-bar.js';
 export type PageHeaderAction =
   | 'chat'
   | 'comments'
+  | 'tidy'
+  | 'resources'
   | 'agents'
   | 'files'
   | 'source'
@@ -49,19 +52,8 @@ export type PageHeaderAction =
   | 'template-settings'
   | 'template-remove';
 
-/** The More trigger's decorative icon; hosts retain each action's authority. */
-function MoreIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-      <circle cx="5" cy="12" r="1" />
-      <circle cx="12" cy="12" r="1" />
-      <circle cx="19" cy="12" r="1" />
-    </svg>
-  );
-}
-
-/** Where the More trigger is (the last visible button of the page header's actions, outside any open
- * menu), for a menu opened from one of its items that belongs under it. */
+/** Where the More trigger is (the last visible button of the page's More menu on the side rail,
+ * outside any open menu), for a menu opened from one of its items that belongs beside it. */
 export function moreButtonRect(): DOMRect | undefined {
   const rects = [...document.querySelectorAll('.page-header-actions button')]
     .filter((button) => !button.closest('dialog, [role="menu"]'))
@@ -70,7 +62,7 @@ export function moreButtonRect(): DOMRect | undefined {
   return rects[rects.length - 1];
 }
 
-/** The header holds the More menu; Comments and Chat are in the page's dock. */
+/** The page's More menu: the side rail's last control, after Chat, Comments, Select and Tidy. */
 export function PageHeaderActions({
   files,
   canExport,
@@ -344,7 +336,15 @@ export function PageHeaderActions({
       ) : (
         <BrowserMenu
           label={text.more}
-          icon={<MoreIcon />}
+          icon={
+            <>
+              <Ellipsis aria-hidden="true" />
+              {/* The phone's rail bar names each tool under its icon; the button's name says it. */}
+              <span className="tmt-side-rail-label" aria-hidden="true">
+                {text.more}
+              </span>
+            </>
+          }
           popupLayout={sharedBar ? 'grouped' : undefined}
           {...more}
         />

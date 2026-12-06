@@ -107,6 +107,7 @@ for (const failure of ['consumed', 'transport', 'storage-colab'] as const) {
       vi.stubGlobal('indexedDB', {
         open: () =>
           request({
+            close: () => {},
             transaction: () => ({ objectStore: () => ({ get: () => request(undefined) }) }),
           }),
       });
@@ -230,7 +231,10 @@ async function fixture(mode = 'success') {
   vi.stubGlobal('location', { origin: new URL(door.descriptor.address).origin, pathname: '/' });
   vi.stubGlobal('indexedDB', {
     open: () =>
-      request({ transaction: () => ({ objectStore: () => ({ get: () => request(record) }) }) }),
+      request({
+        close: () => {},
+        transaction: () => ({ objectStore: () => ({ get: () => request(record) }) }),
+      }),
   });
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/sdk/mount') {
@@ -740,6 +744,7 @@ for (const outcome of ['valid', 'refused', 'malformed', 'transport']) {
     vi.stubGlobal('indexedDB', {
       open: () =>
         request({
+          close: () => {},
           transaction: () => ({ objectStore: () => ({ get: () => request(undefined) }) }),
         }),
     });
@@ -838,6 +843,7 @@ for (const ownsFocus of [true, false]) {
     vi.stubGlobal('indexedDB', {
       open: () =>
         request({
+          close: () => {},
           transaction: () => ({ objectStore: () => ({ get: () => request(undefined) }) }),
         }),
     });

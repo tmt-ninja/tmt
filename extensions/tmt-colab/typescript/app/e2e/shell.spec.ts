@@ -55,10 +55,11 @@ for (const width of [1440, 390])
       await page.emulateMedia({ colorScheme: theme });
       await openShell(page);
       await expect(page.locator('iframe')).toHaveCount(0);
-      // The bar's title slot names the page; the content repeats no headline.
+      // The page names itself in its head row, the pill's row (#7305); the bar names nothing.
       await expect(page.locator('.tmt-ui-topbar')).toHaveCount(1);
-      await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveText('Release shell');
+      await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
       await expect(page.locator('h1')).toHaveCount(1);
+      await expect(page.locator('[data-shell-head-row] h1')).toHaveText('Release shell');
       // The greeting names the local time of day and the number waiting (1 + 2), spelled out.
       await expect(page.locator('.tmt-ui-page-subtitle')).toHaveText(
         /^Good (morning|afternoon|evening)\. Three things need you\.$/,

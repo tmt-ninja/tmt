@@ -1,0 +1,58 @@
+.terminal-send-chip {
+  display: inline-flex;
+  gap: var(--tmt-ui-space-xs);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+
+.terminal-send-chip > [aria-hidden] {
+  color: var(--tmt-ui-color-waiting);
+}
+
+.terminal-send-title {
+  margin: var(--tmt-ui-space-xs) 0 var(--tmt-ui-space-s);
+  font-weight: 600;
+}
+
+.terminal-send-note,
+.terminal-send-expiry,
+.terminal-send-when,
+.terminal-send-summary {
+  color: var(--tmt-ui-color-secondary);
+}
+
+.terminal-send-note,
+.terminal-send-failure {
+  margin: var(--tmt-ui-space-s) 0 0;
+}
+
+.terminal-send-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  margin-top: var(--tmt-ui-space-m);
+}
+
+.terminal-send-expiry {
+  margin-inline-start: auto;
+}
+
+.terminal-send:not([data-state='pending']) {
+  display: flex;
+  align-items: baseline;
+  gap: var(--tmt-ui-space-s);
+  min-width: 0;
+}
+
+.terminal-send-outcome,
+.terminal-send-when,
+.terminal-send-target {
+  white-space: nowrap;
+}
+
+.terminal-send-summary {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

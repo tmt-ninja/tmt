@@ -619,6 +619,20 @@ fn a_whole_attach_uploads_once_publishes_the_proof_then_the_list_and_a_retry_cha
     let (mut slot, expected) = flow.staged();
     let attached = flow.run(&mut slot, Some(expected)).unwrap();
     assert_eq!(attached.descriptor.filename, "a.txt");
+    {
+        let payload = flow.objects.ciphertext.lock().unwrap();
+        assert!(payload.starts_with(b"TCOB\x02"));
+        let envelope = tmt_colab_model::object::Envelope::from_bytes(&payload).unwrap();
+        assert_eq!(attached.descriptor.payload_bytes, payload.len().to_string());
+        assert_eq!(
+            attached.descriptor.payload_sha256,
+            hex(&crypto::digest(&payload))
+        );
+        assert_eq!(
+            attached.descriptor.envelope_hash,
+            hex(&envelope.hash().unwrap())
+        );
+    }
     assert_eq!(
         (flow.begins(), flow.published()),
         (1, 2),

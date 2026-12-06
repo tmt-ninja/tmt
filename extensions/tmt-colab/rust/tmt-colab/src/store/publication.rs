@@ -148,9 +148,8 @@ impl Store {
     }
     /// The pages, at their current epoch, where one of this machine's own streams (its writer
     /// and its registered devices) holds an update or a checkpoint after the position the cloud
-    /// confirmed; a stream never tracked has nothing confirmed. The cloud-sync worker seeds its
-    /// queue from this when a session starts, so updates left unpublished across a serve restart
-    /// still go out (#6158). One query, bounded by the page catalog.
+    /// confirmed; a stream never tracked has nothing confirmed. This legacy query is bounded by
+    /// the page catalog.
     pub fn unpublished_pages(&self, writer: &str) -> StoreResult<Vec<(String, u64)>> {
         let mut query = self.connection.prepare(
             "SELECT DISTINCT s.page, s.epoch FROM streams s
@@ -353,49 +352,23 @@ fn set_confirmed(c: &Connection, s: StreamScope<'_>, seq: u64) -> StoreResult<()
 }
 // Both the read-only estimate and committed prune use these exact candidates.
 const RECEIPT_CANDIDATES: &str =
-    "page=?1 AND epoch=?2 AND stream=?3 AND seq<=?4 AND (seq<>?5 OR NOT ?6)";
+    "page=?1 AND epoch=?2 AND stream=?3 AND seq<=?4 AND (seq<>?4 OR NOT ?5)";
 const CHECKPOINT_CANDIDATES: &str = "page=?1 AND epoch=?2 AND stream=?3 AND seq<?4 AND pinned=0";
 
 struct PruneBounds {
-    cut: String,
     latest: String,
     anchored: bool,
 }
-fn prune_bounds(
-    c: &Connection,
-    s: StreamScope<'_>,
-    paired_seq: &str,
-) -> StoreResult<Option<PruneBounds>> {
-    let confirmed: Option<String> = c
-        .query_row(
-            "SELECT confirmed_seq FROM cloud_publications WHERE page=? AND epoch=? AND stream=?",
-            params![s.page, s.epoch.to_string(), s.stream],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let latest = if confirmed.is_some() {
-        paired(c, s)?.map(sequence)
-    } else {
-        Some(paired_seq.to_owned())
-    };
-    let Some(latest) = latest else {
-        return Ok(None);
-    };
-    let cut = confirmed
-        .as_deref()
-        .map_or(latest.as_str(), |seq| seq.min(latest.as_str()))
-        .to_owned();
+fn prune_bounds(c: &Connection, s: StreamScope<'_>, paired_seq: &str) -> StoreResult<PruneBounds> {
+    // Retired publication cursors remain stored but never hold back a local paired checkpoint.
+    let latest = paired_seq.to_owned();
     // An owner fold binds the retained update at its sequence; keep that anchor.
     let anchored = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE page=?1 AND epoch=?2 AND stream=?3 AND seq=?4
          AND signer IS NOT NULL AND payload IS NOT NULL)",
         params![s.page, s.epoch.to_string(), s.stream, latest], |r| r.get(0),
     )?;
-    Ok(Some(PruneBounds {
-        cut,
-        latest,
-        anchored,
-    }))
+    Ok(PruneBounds { latest, anchored })
 }
 fn candidate_history_bytes(
     c: &Connection,
@@ -414,7 +387,6 @@ fn candidate_history_bytes(
             s.page,
             s.epoch.to_string(),
             s.stream,
-            bounds.cut,
             bounds.latest,
             bounds.anchored
         ],
@@ -464,8 +436,8 @@ pub(super) fn eligible_history_bytes(
         };
         if has_active_tail(c, scope)?
             && let Some(seq) = paired(c, scope)?
-            && let Some(bounds) = prune_bounds(c, scope, &sequence(seq))?
         {
+            let bounds = prune_bounds(c, scope, &sequence(seq))?;
             total = total
                 .checked_add(candidate_history_bytes(c, scope, &bounds)?)
                 .ok_or(Fault::Capacity)?;
@@ -495,9 +467,7 @@ impl Store {
     }
 }
 pub(super) fn prune(c: &Connection, s: StreamScope<'_>, paired_seq: &str) -> StoreResult<()> {
-    let Some(bounds) = prune_bounds(c, s, paired_seq)? else {
-        return Ok(());
-    };
+    let bounds = prune_bounds(c, s, paired_seq)?;
     let receipt_sql = format!("UPDATE receipts SET payload=NULL WHERE {RECEIPT_CANDIDATES}");
     c.execute(
         &receipt_sql,
@@ -505,7 +475,6 @@ pub(super) fn prune(c: &Connection, s: StreamScope<'_>, paired_seq: &str) -> Sto
             s.page,
             s.epoch.to_string(),
             s.stream,
-            bounds.cut,
             bounds.latest,
             bounds.anchored
         ],

@@ -15,25 +15,6 @@ export interface RemoteMember {
   createdAtMs: number;
   revokedAtMs: number | null;
 }
-export type MemberInvitationView =
-  | { state: 'unavailable' | 'no-current-offer' }
-  | {
-      state: 'current';
-      expiresAtMs: number | null;
-      phase:
-        | 'open'
-        | 'awaiting-owner'
-        | 'confirmed'
-        | 'refused'
-        | 'cancelled'
-        | 'expired'
-        | 'unconfirmed';
-      localConfirmationKnown: boolean;
-      cleanup: 'not-requested' | 'acknowledged' | 'unconfirmed';
-    };
-export type MemberRouteView =
-  | { state: 'unavailable' | 'not-recorded' }
-  | { state: 'recorded'; publicationPending: boolean; removalPending: boolean };
 /** Recorded row facts, never presence or online status. Null means unavailable or unauthorized. */
 export interface MemberSummary {
   remoteId: string;
@@ -50,8 +31,6 @@ export interface MemberRoster {
   displayName: string | null;
   members: RemoteMemberObservation[];
   nextCursor: string | null;
-  invitation: MemberInvitationView | null;
-  routes: MemberRouteView;
 }
 export interface MemberMachine {
   clientId: string;
@@ -145,42 +124,6 @@ function person(value: unknown): RemoteMember {
       time(row.revokedAtMs),
   );
   return row as unknown as RemoteMember;
-}
-function invitation(value: unknown): MemberInvitationView {
-  const row = object(value);
-  if (row.state === 'unavailable' || row.state === 'no-current-offer') exact(row, ['state']);
-  else {
-    exact(row, ['state', 'expiresAtMs', 'phase', 'localConfirmationKnown', 'cleanup']);
-    valid(
-      row.state === 'current' &&
-        time(row.expiresAtMs) &&
-        [
-          'open',
-          'awaiting-owner',
-          'confirmed',
-          'refused',
-          'cancelled',
-          'expired',
-          'unconfirmed',
-        ].includes(row.phase as string) &&
-        typeof row.localConfirmationKnown === 'boolean' &&
-        ['not-requested', 'acknowledged', 'unconfirmed'].includes(row.cleanup as string),
-    );
-  }
-  return row as unknown as MemberInvitationView;
-}
-function routes(value: unknown): MemberRouteView {
-  const row = object(value);
-  if (row.state === 'unavailable' || row.state === 'not-recorded') exact(row, ['state']);
-  else {
-    exact(row, ['state', 'publicationPending', 'removalPending']);
-    valid(
-      row.state === 'recorded' &&
-        typeof row.publicationPending === 'boolean' &&
-        typeof row.removalPending === 'boolean',
-    );
-  }
-  return row as unknown as MemberRouteView;
 }
 function machine(value: unknown, caller: string): MemberMachine {
   const row = object(value);
@@ -316,15 +259,7 @@ export function members(session: Session, options: { timeoutMs?: number } = {}):
       const frozen = { ...value };
       return call('remote.members.list', crypto.randomUUID(), frozen, (value) => {
         const row = object(value);
-        exact(row, [
-          'remoteId',
-          'administrator',
-          'displayName',
-          'members',
-          'nextCursor',
-          'invitation',
-          'routes',
-        ]);
+        exact(row, ['remoteId', 'administrator', 'displayName', 'members', 'nextCursor']);
         valid(
           row.remoteId === remoteId &&
             typeof row.administrator === 'boolean' &&
@@ -342,9 +277,7 @@ export function members(session: Session, options: { timeoutMs?: number } = {}):
           valid(member.remoteId === row.remoteId && !seen.has(member.memberId));
           seen.add(member.memberId);
         }
-        if (row.administrator) invitation(row.invitation);
-        else valid(row.members.length <= 1 && row.invitation === null);
-        routes(row.routes);
+        if (!row.administrator) valid(row.members.length <= 1);
         return row as unknown as MemberRoster;
       });
     },

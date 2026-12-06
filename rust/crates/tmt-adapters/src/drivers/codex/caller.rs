@@ -53,6 +53,14 @@ impl<'a, R: CommandRunner> CodexCaller<'a, R> {
         self.observe_host_inner(Instant::now() + Duration::from_secs(3), false)
     }
 
+    /// [`Self::observe_host`] within a hook's own deadline: its 3 s cap only tightens it.
+    pub fn observe_host_until(
+        &self,
+        deadline: Instant,
+    ) -> Result<Option<(HostAttribution, u32)>, AncestryError> {
+        self.observe_host_inner(deadline.min(Instant::now() + Duration::from_secs(3)), false)
+    }
+
     /// Optional environment discovery cannot resolve runtime config overrides.
     pub(super) fn observe_direct_host(
         &self,

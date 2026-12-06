@@ -1,5 +1,4 @@
 import pin from '../runtime-pin.json';
-import { isHostedOrigin } from './hosted-location.js';
 
 /** The marker a page uses to ask for React (#1693, #6077): the first
  * `<meta name="tmt-colab-runtime" content="react">` in document order. Every page gets Tailwind, so
@@ -63,10 +62,9 @@ export interface PageRuntime {
   readonly wasm?: { readonly mime: 'application/wasm'; readonly bytes: ArrayBuffer };
 }
 
-/** Hosted routes share the root build-owned asset; mounted routes stay mount-relative. */
+/** The pinned runtime asset resolves against the mounted app. */
 export function runtimeUrl(baseUri: string, path: string): string {
-  const base = new URL(baseUri);
-  return new URL(isHostedOrigin(base.origin) ? `/${path}` : `./${path}`, base).href;
+  return new URL(`./${path}`, baseUri).href;
 }
 
 /** A pinned file: its path, SHA-256 and length, as `runtime-pin.json` records them. */

@@ -203,8 +203,8 @@ describe('explicit private delivery status', () => {
     deriveEvidence(
       [item],
       closing,
-      [],
-      { validateTags: () => {}, paths: () => paths, containingTags: () => new Set() },
+      () => [],
+      { paths: () => paths, containingTags: () => new Set() },
       componentMap,
       workspace
     ).get('issue');
@@ -248,16 +248,8 @@ describe('explicit private delivery status', () => {
     const row = deriveEvidence(
       [item],
       closing,
-      [
-        {
-          tag_name: 'v5.0.0-alpha.1',
-          draft: false,
-          published_at: '2026-10-03T00:00:00Z',
-          body: '',
-        },
-      ],
+      () => [Date.parse('2026-10-03T00:00:00Z')],
       {
-        validateTags: () => {},
         paths: () => [cli, colab],
         containingTags: () => new Set(['v5.0.0-alpha.1']),
       },

@@ -1221,3 +1221,182 @@ fn enrolled_pi_delivers_original_request_and_fences_a_replaced_session() {
     });
     tmux.assert_clean_attempts_and_no_dot_pi();
 }
+
+#[test]
+fn verified_stop_types_claude_quit_only_in_the_agent_foreground() {
+    use tmt_adapters::{
+        process::{
+            UnixCommandRunner,
+            runtime::{ProcessObservation, observe_runtime_process},
+        },
+        storage::{Storage, StorageError},
+    };
+    use tmt_core::binding::{
+        BindingRepository,
+        session::{
+            HarnessId, ObservedSessionKey, ProviderSessionId, RuntimeLiveness, RuntimeMode,
+            RuntimeState,
+        },
+    };
+
+    for (label, foreground, ignore_quit) in [
+        ("quit", true, false),
+        ("term", true, true),
+        ("bg-quit", false, false),
+    ] {
+        let tmux = PrivateTmux::new(label);
+        let root = &tmux.root;
+        let state = support::state_dir(root);
+        let quote_path = |path: &Path| quote(path.to_str().unwrap());
+        let executable = root.join("bin/claude");
+        std::os::unix::fs::symlink("/bin/sh", &executable).unwrap();
+        let script = root.join("provider.sh");
+        let ready = root.join("ready");
+        let keys = root.join("keys");
+        let term = root.join("term");
+        let release = root.join("release");
+        let mut behavior = if foreground {
+            format!(
+                "stty -echo -icanon min 1 time 0; touch {}; dd bs=1 count=7 of={} 2>/dev/null",
+                quote_path(&ready),
+                quote_path(&keys)
+            )
+        } else {
+            format!(
+                "touch {}; i=0; while [ $i -lt 400 ] && [ ! -e {} ]; do sleep 0.05; i=$((i+1)); done",
+                quote_path(&ready),
+                quote_path(&release)
+            )
+        };
+        if foreground && ignore_quit {
+            behavior.push_str("; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
+        }
+        fs::write(
+            &script,
+            format!(
+                "set -e\ntrap 'touch {}; exit 0' TERM\ntrap 'exit 0' HUP\nprintf '%s\\n' \"$$\" > {}\n{behavior}\n",
+                quote_path(&term),
+                quote_path(&root.join("agent.pid")),
+            ),
+        )
+        .unwrap();
+        tmux.tmt_json(&["add", &tmux.pane_id, "stop-claude", "--json"]);
+        let sentinel = root.join("wrong-keys");
+        let suffix = if foreground {
+            String::new()
+        } else {
+            format!(
+                " & fixture_pid=$!; stty -echo -icanon min 1 time 0; dd bs=1 count=1 of={} 2>/dev/null; wait \"$fixture_pid\"",
+                quote_path(&sentinel)
+            )
+        };
+        let reaped = root.join("reaped");
+        let launch_file = root.join("fixture-launch.sh");
+        fs::write(
+            &launch_file,
+            format!(
+                "set -m\nHOME={} TMT_HOME={} {} {}{suffix}\ntouch {}\n",
+                quote_path(&root.join("home")),
+                quote_path(&state),
+                quote_path(&executable),
+                quote_path(&script),
+                quote_path(&reaped),
+            ),
+        )
+        .unwrap();
+        let launch = format!(". {}", quote_path(&launch_file));
+        assert!(
+            tmux.tmux(&["send-keys", "-t", &tmux.pane_id, "-l", "--", &launch])
+                .status
+                .success()
+        );
+        assert!(
+            tmux.tmux(&["send-keys", "-t", &tmux.pane_id, "Enter"])
+                .status
+                .success()
+        );
+        wait_until(&format!("Claude quit stand-in is ready ({label})"), || {
+            ready.is_file() && (foreground || sentinel.is_file())
+        });
+
+        let pid = fs::read_to_string(root.join("agent.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let ProcessObservation::Live(incarnation) =
+            observe_runtime_process(&UnixCommandRunner, pid, Instant::now() + DEADLINE).unwrap()
+        else {
+            panic!("the provider stand-in must be live");
+        };
+        let session = ProviderSessionId::new("fixture-session").unwrap();
+        let mut storage = Storage::open(state.join("tmt.db")).unwrap();
+        let identity = storage.resolve_identity("stop-claude").unwrap().unwrap();
+        storage
+            .with_binding_transaction::<_, StorageError>(|records| {
+                let binding = records.entry_by_id(&identity.id)?.unwrap().binding.unwrap();
+                assert_ne!(binding.pane_pid, pid);
+                let mut preferences = records.session_preferences(&identity.id)?;
+                preferences.remember(
+                    HarnessId::new("claude").unwrap(),
+                    RuntimeMode::new("default").unwrap(),
+                    session.clone(),
+                );
+                assert!(records.set_session_preferences(&identity.id, &preferences)?);
+                let mut observed = binding.session.clone();
+                observed.state = RuntimeState::Running;
+                observed.key = Some(ObservedSessionKey {
+                    incarnation: incarnation.clone(),
+                    provider_session: Some(session),
+                });
+                assert!(records.set_session_state(&binding.id, &binding.session, &observed)?);
+                Ok(())
+            })
+            .unwrap();
+        storage.close().unwrap();
+        let result = tmux.tmt(&["stop", "stop-claude", "--json"]);
+        if !foreground {
+            // Let the pane shell reap its background child while the shell is still alive.
+            // The sentinel's only input must be this fixture's delimiter after Stop.
+            fs::write(&release, []).unwrap();
+            assert!(
+                tmux.tmux(&["send-keys", "-t", &tmux.pane_id, "-l", "--", "x"])
+                    .status
+                    .success()
+            );
+        }
+        wait_until("pane shell reaped the owned Claude fixture", || {
+            reaped.is_file()
+                && observe_runtime_process(&UnixCommandRunner, pid, Instant::now() + POLL)
+                    .is_ok_and(|observed| observed.matches(&incarnation) == RuntimeLiveness::Gone)
+        });
+        let document: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(
+            term.exists(),
+            ignore_quit,
+            "TERM only follows an ignored quit"
+        );
+        if foreground {
+            assert!(result.status.success(), "{document}");
+            assert_eq!(document["outcome"], "stopped");
+            assert_eq!(fs::read(&keys).unwrap(), b"\x1b/exit\n");
+        } else {
+            assert_eq!(result.status.code(), Some(5), "{document}");
+            assert_eq!(document["error"]["code"], "RUNTIME_CONFLICT");
+            assert!(
+                document["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("pane foreground"),
+                "{document}"
+            );
+            assert_eq!(fs::read(&sentinel).unwrap(), b"x");
+        }
+        assert!(
+            tmux.tmux(&["has-session", "-t", "=pi-test"])
+                .status
+                .success()
+        );
+    }
+}

@@ -198,7 +198,11 @@ pub(super) fn write(
             Cell::from(component.name),
             Cell::from(component.versions()),
             Cell::styled(
-                format!("{} {}", mark.symbol(), component.standing.word()),
+                format!(
+                    "{} {}",
+                    mark.glyph(tmt_cli_style::Glyphs::current()),
+                    component.standing.word()
+                ),
                 mark.token(),
             ),
         ]);
@@ -420,7 +424,7 @@ fn summary(
     writeln!(
         output,
         "{} {}",
-        terminal.paint(mark.token(), mark.symbol()),
+        terminal.paint(mark.token(), mark.glyph(tmt_cli_style::Glyphs::current())),
         parts.join(" · ")
     )
 }

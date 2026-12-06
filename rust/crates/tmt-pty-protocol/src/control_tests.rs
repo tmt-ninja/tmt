@@ -14,6 +14,9 @@ fn core_controls_round_trip_separately_from_attach_frames() {
         Control::Capabilities,
         Control::Terminal,
         Control::TerminalDetail,
+        Control::TerminalNamedDetail,
+        Control::TerminalRename(None),
+        Control::TerminalRename(Some("Build shell".into())),
         Control::TerminalRun {
             owner: "11111111-1111-4111-8111-111111111111".into(),
             member_pid: 123,
@@ -52,7 +55,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
         Control::Close,
     ] {
         let frame = ClientMessage::Control(request);
-        assert!((0x20..=0x30).contains(&frame.kind()));
+        assert!((0x20..=0x32).contains(&frame.kind()));
         round_trip(frame);
     }
     for answer in [
@@ -100,6 +103,8 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
+            terminal_script: false,
         },
         ControlReply::Capabilities {
             resume: false,
@@ -108,6 +113,8 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
+            terminal_script: false,
         },
         ControlReply::Capabilities {
             resume: true,
@@ -116,6 +123,8 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
+            terminal_script: false,
         },
         ControlReply::Capabilities {
             resume: false,
@@ -124,6 +133,8 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             terminal: true,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
+            terminal_script: false,
         },
         ControlReply::Terminal {
             owner: "11111111-1111-4111-8111-111111111111".into(),
@@ -141,6 +152,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             busy: true,
             shell: Some("zsh".into()),
             program: Some("cargo".into()),
+            name: Some("Build shell".into()),
         },
         ControlReply::TerminalDetail {
             owner: "11111111-1111-4111-8111-111111111111".into(),
@@ -148,6 +160,7 @@ fn core_controls_round_trip_separately_from_attach_frames() {
             busy: false,
             shell: None,
             program: None,
+            name: None,
         },
         ControlReply::Screen(String::new()),
         ControlReply::Screen("visible".into()),
@@ -266,7 +279,7 @@ fn a_state_without_the_paused_byte_decodes_as_not_paused() {
 }
 
 #[test]
-fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
+fn capability_flags_read_every_bit_and_need_exactly_one_byte() {
     assert_eq!(
         ServerMessage::read(0xa5, &[0xff]).unwrap(),
         ServerMessage::Control(ControlReply::Capabilities {
@@ -276,10 +289,12 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal: true,
             terminal_detail: true,
             terminal_run: true,
+            terminal_rename: true,
+            terminal_script: true,
         })
     );
     assert_eq!(
-        ServerMessage::read(0xa5, &[0xc0]).unwrap(),
+        ServerMessage::read(0xa5, &[0x80]).unwrap(),
         ServerMessage::Control(ControlReply::Capabilities {
             resume: false,
             relaunch: false,
@@ -287,6 +302,8 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
+            terminal_script: true,
         })
     );
     // A supervisor from #5926 grants resume only: Core sends it no Relaunch or Close.
@@ -299,6 +316,8 @@ fn capability_flags_ignore_unknown_bits_and_need_exactly_one_byte() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
+            terminal_script: false,
         })
     );
     assert!(ServerMessage::read(0xa5, &[]).is_err());
@@ -487,6 +506,7 @@ fn terminal_names_are_display_text_cleaned_on_write_and_on_read() {
         busy: false,
         shell: Some(format!("\u{1b}{long}")),
         program: Some("sleep".into()),
+        name: None,
     };
     let mut payload = Vec::new();
     reply.write_payload(&mut payload);
@@ -522,13 +542,16 @@ fn a_terminal_detail_reply_is_strict_and_bounded() {
 }
 
 #[test]
-fn terminal_run_refuses_hidden_multiline_empty_and_oversized_commands() {
+fn terminal_run_refuses_hidden_empty_unnormalized_and_oversized_scripts() {
     for command in [
         "",
         "   ",
-        "echo a\necho b",
+        " \n\t\n",
         "echo a\r",
+        "echo a\recho b",
+        "echo a\r\necho b",
         "echo \u{1b}[0m",
+        "echo \0",
         "echo \u{202e}hidden",
     ] {
         assert!(!valid_command(command), "{command:?}");
@@ -542,6 +565,125 @@ fn terminal_run_refuses_hidden_multiline_empty_and_oversized_commands() {
     }
     assert!(!valid_command(&"x".repeat(COMMAND_LIMIT + 1)));
     assert!(valid_command(&"x".repeat(COMMAND_LIMIT)));
+    let frame = Control::TerminalRun {
+        owner: "owner".into(),
+        member_pid: 1,
+        member_start: "start".into(),
+        command: "cd /tmp\n\tpwd".into(),
+    };
+    assert_eq!(
+        ClientMessage::read(frame.kind(), &frame.encode()[5..]).unwrap(),
+        ClientMessage::Control(frame)
+    );
     assert!(ControlReply::read(0xa8, &[4]).is_err());
     assert!(ControlReply::read(0xa8, &[0, 0]).is_err());
+}
+
+#[test]
+fn a_script_keeps_lines_and_tabs_normalizes_crlf_and_refuses_the_rest() {
+    assert_eq!(
+        script("cd /tmp\r\n\tpwd\n").as_deref(),
+        Some("cd /tmp\n\tpwd\n")
+    );
+    assert!(
+        !valid_command("cd /tmp\npwd"),
+        "one-line uses stay one line"
+    );
+    assert!(staged("cd /tmp\npwd") && staged("printf\tx") && !staged("printf x"));
+    for refused in [
+        "",
+        " \n\t",
+        "a\rb",
+        "a\u{1b}b",
+        "a\u{0}b",
+        "a\u{7f}b",
+        "a\u{200b}b",
+        "a\u{2028}b",
+    ] {
+        assert_eq!(script(refused), None, "{refused:?}");
+    }
+    let at_cap = format!("{}\r\n", "x".repeat(COMMAND_LIMIT - 1));
+    assert_eq!(
+        script(&at_cap).map(|s| s.len()),
+        Some(COMMAND_LIMIT),
+        "cap after normalization"
+    );
+    assert_eq!(script(&"x".repeat(COMMAND_LIMIT + 1)), None);
+}
+
+#[test]
+fn stop_keys_type_only_escape_enter_or_a_short_slash_command() {
+    for key in [
+        StopKey::Escape,
+        StopKey::Enter,
+        StopKey::Command("/exit".into()),
+        StopKey::Command("/quit".into()),
+    ] {
+        let frame = Control::StopKey {
+            pid: 7,
+            start: "start".into(),
+            key,
+        };
+        assert_eq!(
+            ClientMessage::read(frame.kind(), &frame.encode()[5..]).unwrap(),
+            ClientMessage::Control(frame)
+        );
+    }
+    assert!(stop_command(&format!(
+        "/{}",
+        "a".repeat(STOP_COMMAND_LIMIT - 1)
+    )));
+    for text in [
+        "",
+        "/",
+        "exit",
+        "/Exit",
+        "/exit now",
+        "/exit\n",
+        "/e-x",
+        "rm -rf /",
+        &format!("/{}", "a".repeat(STOP_COMMAND_LIMIT)),
+    ] {
+        assert!(!stop_command(text), "{text:?}");
+        let frame = Control::StopKey {
+            pid: 7,
+            start: "start".into(),
+            key: StopKey::Command(text.into()),
+        };
+        assert!(
+            ClientMessage::read(frame.kind(), &frame.encode()[5..]).is_err(),
+            "{text:?} must be refused at decode"
+        );
+    }
+    let no_pid = Control::StopKey {
+        pid: 0,
+        start: "start".into(),
+        key: StopKey::Enter,
+    };
+    assert!(ClientMessage::read(no_pid.kind(), &no_pid.encode()[5..]).is_err());
+    let mut bad_tag = Control::StopKey {
+        pid: 7,
+        start: "start".into(),
+        key: StopKey::Enter,
+    }
+    .encode();
+    *bad_tag.last_mut().unwrap() = 3;
+    assert!(ClientMessage::read(0x33, &bad_tag[5..]).is_err());
+}
+
+#[test]
+fn features_and_stop_key_replies_round_trip() {
+    round_trip(ClientMessage::Control(Control::Features));
+    for reply in [
+        ControlReply::Features(FEATURE_STOP_KEYS),
+        ControlReply::Features(u32::MAX),
+        ControlReply::StopKeyed(StopKeyResult::Typed),
+        ControlReply::StopKeyed(StopKeyResult::NotForeground),
+        ControlReply::StopKeyed(StopKeyResult::Replaced),
+        ControlReply::StopKeyed(StopKeyResult::Busy),
+    ] {
+        round_trip(ServerMessage::Control(reply));
+    }
+    assert!(ControlReply::read(0xaa, &[4]).is_err());
+    assert!(ControlReply::read(0xab, &[0, 0, 1]).is_err());
 }

@@ -158,6 +158,7 @@ fn plan() -> Plan {
         .collect(),
         held_timeline: None,
         kept_supported: None,
+        terminal_sends: None,
         pane: Some(recent_responses::AnswerRead {
             key: (Some(OWNER.into()), AGENT.into()),
             before: None,
@@ -514,7 +515,7 @@ fn assert_off_home_reply_metadata(pool: bool) {
             request: "reply-off-home".into(),
             disposition: crate::send::Disposition::Sent,
             passthrough: false,
-            message_state_label: None,
+            message_state: None,
             can_send_now: false,
             working: false,
             fallback: None,

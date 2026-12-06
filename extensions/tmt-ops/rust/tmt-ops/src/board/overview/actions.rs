@@ -1,27 +1,31 @@
 //! Read-only action previews share the same admitted values as their effects.
 use crate::{
     action::{Action, Verb},
+    config::KeyDriver,
     effects,
 };
 use serde_json::Value;
 
-pub(in crate::board) fn host(row: &Value, invoker_tmux: bool) -> Result<&str, &'static str> {
-    if !invoker_tmux {
+pub(in crate::board) fn host(row: &Value, driver: KeyDriver) -> Result<&str, &'static str> {
+    if driver == KeyDriver::Hosted {
         return Err("standalone · opens the conversation");
     }
     match row["pane"]["location"]["host"].as_str() {
-        Some("herdr") => Err("Herdr focus is unavailable"),
-        Some("tmux") if row["presence"] == "active" => {
-            row["id"].as_str().ok_or("target UUID unavailable")
+        Some(host) if host == driver.table() => {
+            if row["presence"] == "active" {
+                row["id"].as_str().ok_or("target UUID unavailable")
+            } else {
+                Err("target is offline or stale")
+            }
         }
-        Some("tmux") => Err("target is offline or stale"),
+        Some("herdr") => Err("Herdr focus is unavailable"),
         _ => Err("binding host unavailable"),
     }
 }
 
 pub(in crate::board) fn host_preview(
     row: &Value,
-    invoker_tmux: bool,
+    driver: KeyDriver,
     action: Option<(&str, &Action)>,
     ops: Option<&Value>,
 ) -> String {
@@ -33,8 +37,8 @@ pub(in crate::board) fn host_preview(
         return format!("Host: {host_name} · target {id} · no host action bound");
     };
     let command = match action.verb {
-        Verb::Jump if !invoker_tmux => "opens conversation · Esc returns".into(),
-        Verb::Jump => host(row, true)
+        Verb::Jump if driver == KeyDriver::Hosted => "opens conversation · Esc returns".into(),
+        Verb::Jump => host(row, driver)
             .map(|id| format!("tmt focus {id}"))
             .unwrap_or_else(|reason| format!("Unavailable: {reason}")),
         Verb::Swap => row["id"]
@@ -84,14 +88,15 @@ mod tests {
     #[test]
     fn host_never_inferrs_capability_from_a_name_or_pane() {
         let mut row = json!({"id":"uuid","name":"tmux","pane":{"id":"%9"},"presence":"active"});
-        assert!(host(&row, true).is_err());
+        assert!(host(&row, KeyDriver::Tmux).is_err());
         row["pane"]["location"] = json!({"host":"herdr"});
-        assert!(host(&row, true).is_err());
+        assert!(host(&row, KeyDriver::Tmux).is_err());
+        assert_eq!(host(&row, KeyDriver::Herdr), Ok("uuid"));
         row["pane"]["location"] = json!({"host":"tmux"});
-        assert_eq!(host(&row, true), Ok("uuid"));
-        assert!(host(&row, false).is_err());
+        assert_eq!(host(&row, KeyDriver::Tmux), Ok("uuid"));
+        assert!(host(&row, KeyDriver::Hosted).is_err());
         row["presence"] = json!("offline");
-        assert!(host(&row, true).is_err());
+        assert!(host(&row, KeyDriver::Tmux).is_err());
     }
     #[test]
     fn link_preview_preserves_the_actual_argument_without_shell_authority() {
@@ -112,16 +117,16 @@ mod tests {
     fn host_preview_uses_the_effective_custom_argv_without_inventing_a_focus_command() {
         let row = json!({"id":"uuid", "pane":{"location":{"host":"tmux"}}, "presence":"active", "fields":{"task":"literal $(id)"}});
         let action = Action::parse("run recorder {task}").unwrap();
-        let preview = host_preview(&row, true, Some(("j", &action)), None);
+        let preview = host_preview(&row, KeyDriver::Tmux, Some(("j", &action)), None);
         assert!(preview.contains(&format!("argv {:?}", action.argv(&row).unwrap())));
         assert!(!preview.contains("tmt focus"));
         let jump = Action::parse("jump").unwrap();
         assert!(
-            host_preview(&row, true, Some(("f6", &jump)), None)
+            host_preview(&row, KeyDriver::Tmux, Some(("f6", &jump)), None)
                 .contains("press f6: tmt focus uuid")
         );
         assert!(
-            host_preview(&row, false, Some(("f6", &jump)), None)
+            host_preview(&row, KeyDriver::Hosted, Some(("f6", &jump)), None)
                 .contains("opens conversation · Esc returns")
         );
     }
@@ -129,17 +134,17 @@ mod tests {
     fn host_preview_leaves_dispatch_context_unresolved_and_swap_capability_unclaimed() {
         let row = json!({"id":"uuid", "pane":{"location":{"host":"herdr"}}, "fields":{"board_pane":"%99"}});
         let run = Action::parse("run recorder {board_pane} {pane}").unwrap();
-        let preview = host_preview(&row, false, Some(("j", &run)), None);
+        let preview = host_preview(&row, KeyDriver::Hosted, Some(("j", &run)), None);
         assert!(preview.contains("run recorder {board_pane} {pane}"));
         assert!(preview.contains("board_pane resolves when pressed"));
         assert!(!preview.contains("argv") && !preview.contains("%99"));
         assert!(!preview.contains("Unavailable"));
         let swap = Action::parse("swap left").unwrap();
-        let preview = host_preview(&row, false, Some(("j", &swap)), None);
+        let preview = host_preview(&row, KeyDriver::Hosted, Some(("j", &swap)), None);
         assert!(preview.contains("press j: tmt focus uuid --into left --json"));
         assert!(!preview.contains("Swapped") && !preview.contains("Started"));
         assert!(
-            host_preview(&json!({}), false, Some(("j", &swap)), None)
+            host_preview(&json!({}), KeyDriver::Hosted, Some(("j", &swap)), None)
                 .contains("target UUID unavailable")
         );
     }
@@ -153,7 +158,7 @@ mod tests {
         crate::board::app::workspace::tests::observe_waiting_member(&mut app);
         app.shell.tab = OpsTab::Agents;
 
-        app.invoker_tmux = false;
+        app.driver = KeyDriver::Hosted;
         app.set_body_width(80);
         let selected = app.workspace.selected.clone();
         assert_eq!(app.perform(&Action::parse("jump").unwrap()), Effect::None);

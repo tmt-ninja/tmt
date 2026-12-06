@@ -1,7 +1,10 @@
 //! Pane input outcomes, the same for every host: whether any text may have
 //! reached the pane, and the stage that failed.
 
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, time::Duration};
+
+/// Separate emulated keypresses so the provider reads each as its own input.
+pub(crate) const KEY_INPUT_GAP: Duration = Duration::from_millis(50);
 
 /// What a host's own input error says about itself.
 pub(crate) trait DeliveryCause: Error + Send + Sync + 'static {

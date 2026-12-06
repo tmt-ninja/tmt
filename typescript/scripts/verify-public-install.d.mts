@@ -25,13 +25,15 @@ export function smokeRelease(input: {
     target: string,
     options: { cwd: string; env: Record<string, string> }
   ) => void;
-  /** The one network read: the text at a URL. */
+  /** Unauthenticated fetch transport used for the installer and public release assets. */
+  request?: typeof globalThis.fetch;
+  /** Override the installer text reader. */
   fetch?: (url: string) => Promise<string>;
   /** Unauthenticated bounded public asset download. */
   download?: (url: string, maximum: number) => Promise<Uint8Array>;
   target?: string;
   wait?: (milliseconds: number) => Promise<void>;
-  /** The clock, in milliseconds, that bounds the latest-installer lag wait. */
+  /** Monotonic clock in milliseconds for fetch retries and latest-installer lag. */
   now?: () => number;
   /** Read-only API credential, passed only in acquisition process environments. */
   githubToken?: string;

@@ -21,13 +21,10 @@ runs:
         path: release-source
     - uses: actions/setup-node@v4
       with:
-        node-version: 26.12.1
-        architecture: ${{ inputs.target == 'x86_64-apple-darwin' && 'x64' || '' }}
+        node-version: 26.14.0
     - name: Set up driver archive verification tooling
       if: inputs.product == 'driver-herdr'
       uses: ./.github/actions/setup-tooling
-      with:
-        architecture: ${{ inputs.target == 'x86_64-apple-darwin' && 'x64' || '' }}
     - name: Install driver archive verification dependencies
       if: inputs.product == 'driver-herdr'
       shell: bash

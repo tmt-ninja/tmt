@@ -175,14 +175,6 @@ pub enum Invocation {
         originator: Option<String>,
         options: TalkOptions,
     },
-    /// One request to a named Remote peer. A UUID target is pinned and carries its expected name.
-    TalkRemote {
-        remote: String,
-        target: String,
-        expect_name: Option<String>,
-        message: String,
-        originator: Option<String>,
-    },
     Check {
         target: String,
         lines: Option<u64>,
@@ -201,12 +193,14 @@ pub enum Invocation {
         detach_others: bool,
     },
     Config(ConfigRequest),
+    ProvidersShow,
     ExtensionHooks(ExtensionHooksRequest),
     Driver(DriverRequest),
     Host(HostRequest),
     ExtensionInstall(ExtensionInstallRequest),
     Identity(IdentityRequest),
     Room(RoomOperation),
+    Terminal(TerminalOperation),
     Orch(OrchOperation),
     NotesPath {
         identity: Option<String>,
@@ -347,9 +341,11 @@ impl Invocation {
         match self {
             Self::Init
             | Self::Config(..)
+            | Self::ProvidersShow
             | Self::NotesPath { .. }
             | Self::Identity(..)
             | Self::Room(..)
+            | Self::Terminal(..)
             | Self::Role { .. }
             | Self::Preamble(..)
             | Self::WhoamiContext
@@ -414,7 +410,6 @@ impl Invocation {
             }
             Self::Extension { .. } => OutputBoundary::External,
             Self::Talk { .. }
-            | Self::TalkRemote { .. }
             | Self::Orch(..)
             | Self::Driver(..)
             | Self::WorkspaceRestore { .. }
@@ -431,6 +426,18 @@ impl Invocation {
             | Self::Tick(..) => OutputBoundary::Streaming,
         }
     }
+}
+
+/// A member's extra terminals, read through the extension API's `terminal.*` operations.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TerminalOperation {
+    /// Read-only: the member's extra terminals, oldest first (`terminal.list`).
+    List { member: String },
+    /// Read-only: one extra terminal's screen as text (`terminal.read`), by its
+    /// `tmt/terminal/<id>` reference or bare id.
+    Read { terminal: String },
+    /// Types one line into an extra terminal as the verified caller (`tmt terminal send`).
+    Send { terminal: String, line: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -682,15 +689,6 @@ pub struct DetectedScope {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrchOperation {
-    ImportJobs {
-        file: std::path::PathBuf,
-        source_id: String,
-        digest: String,
-        yes: bool,
-    },
-    ImportReceipt {
-        source_id: String,
-    },
     SendJob {
         job: String,
         identity: Option<String>,

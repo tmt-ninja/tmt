@@ -8,9 +8,8 @@ use std::{fs::File, ops::Deref, path::Path};
 use tmt_extension_state::Error as StateError;
 
 /// Private file names; anything else is refused.
-const FILES: [&str; 13] = [
+const FILES: [&str; 8] = [
     "machine.key",
-    "cloud-keys.json",
     "key.lock",
     "serve.lock",
     "remote.db",
@@ -18,10 +17,6 @@ const FILES: [&str; 13] = [
     "settings.json",
     "settings.lock",
     "serve-error.json",
-    "deploy.json",
-    "deploy.lock",
-    "remotes.json",
-    "remotes.lock",
 ];
 
 fn unsafe_directory() -> RemoteError {
@@ -71,24 +66,6 @@ pub(crate) fn state_error(error: StateError) -> RemoteError {
 pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
-/// Shared entries keep their typed uncertainty/timeout cause and caller's retry guidance.
-pub(crate) fn document_error(error: tmt_extension_state::StateError) -> RemoteError {
-    let code = match &error {
-        tmt_extension_state::StateError::Unsafe { .. }
-        | tmt_extension_state::StateError::Invalid { .. } => "REMOTE_STATE_UNSAFE",
-        _ => "REMOTE_STATE_UNAVAILABLE",
-    };
-    RemoteError::new(code, &error.to_string())
-}
-pub(crate) fn document_result(
-    outcome: Result<(), tmt_extension_state::UpdateError<RemoteError>>,
-) -> Result<(), RemoteError> {
-    match outcome {
-        Ok(()) => Ok(()),
-        Err(tmt_extension_state::UpdateError::Change(error)) => Err(error),
-        Err(tmt_extension_state::UpdateError::State(error)) => Err(document_error(error)),
-    }
-}
 fn lock_error(error: StateError, code: &str, message: &str) -> RemoteError {
     match error {
         StateError::Busy => RemoteError::new(code, message),
@@ -126,37 +103,6 @@ impl Layout {
                 Ok(None)
             }
             Err(error) => Err(state_error(error)),
-        }
-    }
-    /// Project names are admitted before they become a private subtree component.
-    pub(crate) fn project(&self, project: &str, create: bool) -> Result<Option<Self>, RemoteError> {
-        if !crate::deploy_run::project_ok(project) {
-            return Err(RemoteError::new(
-                "REMOTE_SELECTOR_INVALID",
-                "Invalid Firebase project id.",
-            ));
-        }
-        const PROJECT_FILES: &[&str] = &["deploy.json"];
-        let parent = if create {
-            Some(
-                tmt_extension_state::Layout::open(&self.directory, "deployments", &[])
-                    .map_err(state_error)?,
-            )
-        } else {
-            tmt_extension_state::Layout::existing(&self.directory, "deployments", &[])
-                .map_err(state_error)?
-        };
-        let Some(parent) = parent else {
-            return Ok(None);
-        };
-        if create {
-            tmt_extension_state::Layout::open(&parent.directory, project, PROJECT_FILES)
-                .map(|shared| Some(Self { shared }))
-                .map_err(state_error)
-        } else {
-            tmt_extension_state::Layout::existing(&parent.directory, project, PROJECT_FILES)
-                .map(|shared| shared.map(|shared| Self { shared }))
-                .map_err(state_error)
         }
     }
     /// Take an existing lease without creating a lock file. A missing lease

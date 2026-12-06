@@ -218,8 +218,11 @@ impl Descriptor {
                 && payload.len() as u64 == values::decimal(&self.payload_bytes, false)?,
         )?;
         require(hex(&crypto::digest(payload)) == self.payload_sha256)?;
-        // Attachments are Remote objects and keep the v1 form until #5876 PR 2.
-        let envelope = object::Envelope::from_json_v1(payload)?;
+        let envelope = if payload.starts_with(object::ENVELOPE_MAGIC) {
+            object::Envelope::from_bytes(payload)?
+        } else {
+            object::Envelope::from_json_v1(payload)?
+        };
         require(
             envelope.ciphertext().len() as u64
                 == values::decimal(&self.plaintext_bytes, true)? + 16,

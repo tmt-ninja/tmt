@@ -1,3 +1,4 @@
+import { discussionThread } from '../test/comments-region.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
 import { commentsAction, pageAction } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
@@ -15,6 +16,7 @@ import * as c from '@tmt/colab-client';
 import type { PageView } from '../src/transport.js';
 import { text as copy } from '../src/strings.js';
 import * as Y from 'yjs'; // Test-only producer. Foreign update decoding stays in the app Worker.
+import { chooseTheme } from '../test/shell-menu.js';
 const v = JSON.parse(
   readFileSync(new URL('../../../contracts/vectors/authority-v1.json', import.meta.url), 'utf8'),
 );
@@ -1319,7 +1321,9 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await expect(page.getByTestId('ask-entry')).toHaveAttribute('data-operation-id', operationId!);
   await expect(page.getByTestId('ask-state')).toHaveCount(0);
   await expect(page.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
-  await expect(page.getByTestId('ask-reply-attribution')).toContainText('Wire agent');
+  await expect(
+    page.getByTestId('ask-entry').locator('[data-turn-role="agent"] .tmt-chat-bubble-meta'),
+  ).toContainText('Wire agent');
   await expect(page.getByTestId('ask-panel').locator('script')).toHaveCount(0);
   await expect(heading).toHaveText('Live fixture');
   await f.settled();
@@ -1358,7 +1362,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   draft += ' Still editable.';
   await input.fill(draft);
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeDisabled();
   await expect(
     page
@@ -1403,13 +1407,16 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await expect(input).toHaveText(draft);
   await input.fill('A new draft after verified recovery.');
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeEnabled();
   expect(sends).toBe(1);
   await f.settled();
   expect(f.entries).toHaveLength(6);
   // The anchored composer shares draft editing but cannot publish Ask or Post.
-  await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+  await page
+    .locator('.tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .click();
   async function annotate() {
     await heading.evaluate((node) => {
       const range = node.ownerDocument.createRange();
@@ -1424,8 +1431,14 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
   const annotationInput = annotation.getByRole('combobox', { name: 'Message', exact: true });
   await annotationInput.fill('Keep this anchored draft. @Wire agent');
-  const post = annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
-  const askAction = annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
+  const post = annotation.getByRole('button', {
+    name: /^(?:Send(?: · to .+)?|Comment)$/,
+    exact: true,
+  });
+  const askAction = annotation.getByRole('button', {
+    name: /^(?:Send(?: · to .+)?|Comment)$/,
+    exact: true,
+  });
   await expect(post).toBeEnabled();
   await expect(askAction).toBeEnabled();
   // Successful mounted-session replacement rebinds this same draft to the new
@@ -1651,7 +1664,13 @@ for (const width of [1440, 390])
         const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
         await expect(heading).toBeVisible();
         async function openChat() {
-          if (await page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])').isVisible())
+          if (
+            await page
+              .locator(
+                '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+              )
+              .isVisible()
+          )
             return;
           const toggle = await pageAction(page, 'Chat');
           await toggle.click();
@@ -1673,16 +1692,20 @@ for (const width of [1440, 390])
             : page.getByRole('dialog', { name: 'Annotate selection' });
         const input = container.getByRole('combobox', { name: 'Message', exact: true });
         const action = container.getByRole('button', {
-          name: /^Send(?: · to .+)?$/,
+          name: /^(?:Send(?: · to .+)?|Comment)$/,
           exact: true,
           includeHidden: true,
         });
         // Page rendering does not settle the mounted composer's separate directory read.
         // Exercise that ordering explicitly, then edit only after its ready presentation.
-        const hint = container.locator('.annotation-hint');
-        await expect(hint).toHaveText(copy.messageAgentsChecking);
+        const hint = container.locator('.annotation-hint[role="status"]');
+        await expect(hint).toHaveText(
+          `${copy.recipientCommentOnly} · ${copy.messageAgentsChecking}`,
+        );
         f.releaseDirectory();
-        await expect(hint).toHaveText(copy.messageCommentSend);
+        await expect(hint).toHaveText(
+          `${copy.recipientCommentOnly}${copy.messageNoAgentEnterSend}`,
+        );
         await input.pressSequentially('@');
         await page.getByRole('option').filter({ hasText: '@Draft agent ·' }).click();
         const draft = 'Keep this exact recovery draft. @Draft agent';
@@ -1730,7 +1753,7 @@ for (const width of [1440, 390])
         await expect(action).toBeDisabled();
         if (surface === 'annotation')
           await expect(
-            container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+            container.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
           ).toBeDisabled();
         // The next automatic attempt is admitted by a fresh replacement, held while we look.
         f.resume();
@@ -1765,23 +1788,40 @@ for (const width of [1440, 390])
         await input.press('X');
         const edited = draft.slice(0, 5) + 'X' + draft.slice(selected ? 9 : 5);
         await expect(input).toHaveText(edited);
+        let sendInput = input;
+        let sendAction = action;
         if (surface === 'annotation') {
-          const post = container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
+          const post = container.getByRole('button', {
+            name: /^(?:Send(?: · to .+)?|Comment)$/,
+            exact: true,
+          });
           await expect(post).toBeEnabled();
           const plain = edited.replace(' @Draft agent', '');
           await input.fill(plain);
           await post.click();
-          await expect(input).toHaveText('');
-          await expect(container.getByText(plain, { exact: true })).toBeVisible();
+          const thread = discussionThread(page);
+          await expect(container).toHaveCount(0);
+          await expect(thread.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
+            plain,
+          );
           expect(f.sends).toBe(0);
-          await input.fill('@Draft agent Explicit Ask after verified recovery.');
+          sendInput = thread.getByRole('combobox', { name: 'Message', exact: true });
+          await expect(sendInput).toHaveText('');
+          await sendInput.fill('@Draft agent Explicit Ask after verified recovery.');
+          sendAction = thread.getByRole('button', {
+            name: /^(?:Send(?: · to .+)?|Comment)$/,
+            exact: true,
+          });
         }
-        await action.click();
+        await sendAction.click();
         await expect.poll(() => f.sends).toBe(1);
-        await expect(input).toHaveText('');
+        await expect(sendInput).toHaveText('');
         await expect(page.getByTestId('ask-reply')).toHaveText('Draft recovery reply');
         if (surface === 'Chat')
-          await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+          await page
+            .locator('.tmt-side-panel')
+            .getByRole('button', { name: 'Close (Esc)', exact: true })
+            .click();
         await backToList(page);
         await expect.poll(() => f.connections).toBe(0);
       });
@@ -1841,7 +1881,7 @@ for (const surface of ['Chat', 'annotation'] as const) {
     await expect(status).not.toContainText(copy.messageAgentsUnavailable);
     await expect(status).not.toContainText(copy.sendOnHold);
     await expect(
-      container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      container.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await expect(input).toHaveText(draft);
     expect(f.sends).toBe(0);
@@ -1864,7 +1904,8 @@ for (const surface of ['Chat', 'annotation'] as const) {
         await scroll.evaluate((node) => {
           node.scrollTop = 0;
         });
-        await container.getByRole('button', { name: copy.threadCollapse, exact: true }).focus();
+        await // A new thread's card ends its field's row with Cancel (m3, #7089).
+        container.getByRole('button', { name: copy.commentCancel, exact: true }).focus();
         await page.keyboard.press('Tab');
         await expect(status).toBeFocused();
         // Focus alignment varies by browser; keyboard scrolling must expose the action.
@@ -1968,7 +2009,7 @@ for (const surface of ['Chat', 'annotation'] as const)
     await expect(status.getByRole('link', { name: copy.remoteSettings })).toBeVisible();
     await expect(status).not.toContainText(copy.failureGeneric);
     await expect(
-      container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      container.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await expect(input).toHaveText(draft);
     expect(f.sends).toBe(0);
@@ -1977,7 +2018,8 @@ for (const surface of ['Chat', 'annotation'] as const)
     const shot = (name: string) =>
       page.screenshot({ path: capturePath(`2625-limit-${surface}-${name}.png`) });
     const focusStatus = async () => {
-      await container.getByRole('button', { name: copy.threadCollapse, exact: true }).focus();
+      await // A new thread's card ends its field's row with Cancel (m3, #7089).
+      container.getByRole('button', { name: copy.commentCancel, exact: true }).focus();
       await page.keyboard.press('Tab');
       await expect(status).toBeFocused({ timeout: 1000 });
     };
@@ -2073,6 +2115,15 @@ test('an upgraded server shows the update row in the shell bar without covering 
   await expect(heading).toBeVisible();
   const row = page.locator('[data-update-notice]');
   await expect(row).toHaveText(`${copy.updated}${copy.reload}`);
+  // From 1280px the side panel runs the window's height beside the bar, which ends where the panel
+  // starts, so the row covers nothing in it; on a phone the sheet lies over bar and row alike (#7026).
+  const besideRow = async () => {
+    const [shown, line] = await Promise.all([
+      page.locator('.tmt-side-panel:not([hidden])').boundingBox(),
+      row.boundingBox(),
+    ]);
+    expect(line!.x + line!.width).toBeLessThanOrEqual(shown!.x + 0.5);
+  };
   await expect(row).toHaveAttribute('role', 'status');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -2090,21 +2141,30 @@ test('an upgraded server shows the update row in the shell bar without covering 
     expect(mainBox.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
     // Chat open: the composer's actions stay reachable, not under the row.
     const toggle = await pageAction(page, 'Chat');
-    if (!(await page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])').isVisible())) {
+    if (
+      !(await page
+        .locator(
+          '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+        )
+        .isVisible())
+    ) {
       await toggle.click();
     }
     const panel = page.getByTestId('chat-panel');
     await expect(panel).toBeVisible();
-    // At 390 the drawer is a full-screen modal above header and row alike.
-    if (width === 1440)
-      expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
-    await expectUncovered(panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }));
+    if (width === 1440) await besideRow();
+    await expectUncovered(
+      panel.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
+    );
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       await page.screenshot({ path: testInfo.outputPath(`update-chat-${theme}-${width}.png`) });
     }
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
-    // The annotate window opens below the row as well.
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
+    // The annotate window opens in Comments, beside the row as well.
     await heading.evaluate((node) => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -2115,9 +2175,10 @@ test('an upgraded server shows the update row in the shell bar without covering 
     await page.getByTestId('selection-ask').click();
     const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
     await expect(dialog).toBeVisible();
-    if (width === 1440)
-      expect((await dialog.boundingBox())!.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
-    await expectUncovered(dialog.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }));
+    if (width === 1440) await besideRow();
+    await expectUncovered(
+      dialog.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
+    );
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       await page.screenshot({ path: testInfo.outputPath(`update-annotate-${theme}-${width}.png`) });
@@ -2378,14 +2439,15 @@ test('paired checkpoints precede an authenticated interleaved tail, preserve edi
   await expect(
     page.locator('.page-mobile-title').getByRole('heading', { name: 'Checkpoint', exact: true }),
   ).toBeVisible();
-  await expect(page.getByTestId('comments-panel')).toContainText('No comments yet.');
+  // Comments opens to its cards (#7089); with none, the list says so.
+  await expect(page.getByTestId('comments-list')).toContainText('No comments yet.');
   // No thread yet: the comments mark, not the caught-up check, and a hint the page can follow;
   // the dock draws no 0 while its name still says it (#6731).
   await expect(page.getByTestId('comments-empty')).toContainText(
     'Select text on the page, or turn on Selection mode, to start a thread.',
   );
   await expect(page.getByTestId('comments-empty').locator('svg[data-none]')).toHaveCount(1);
-  await expect(page.locator('.dock-count')).toHaveCount(0);
+  await expect(page.locator('.tmt-side-rail-count')).toHaveCount(0);
   await expect(commentsAction(page)).toHaveAccessibleName('Comments (0)');
   await expect(page.getByTestId('comment-entry')).toHaveCount(0);
   await (await pageAction(page, 'Source')).click();
@@ -2645,7 +2707,7 @@ test('parent export downloads exact frozen baseline files, ignores drafts and re
     .evaluate((button: HTMLButtonElement) => button.click());
   expect(requested).toBe(0);
   await page.screenshot({ path: capturePath('export-light.png'), fullPage: true });
-  await (await pageAction(page, 'Theme: Dark')).click();
+  await chooseTheme(page, 'Dark');
   await (await pageAction(page, 'Export page')).click();
   await page.screenshot({ path: capturePath('export-dark.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });

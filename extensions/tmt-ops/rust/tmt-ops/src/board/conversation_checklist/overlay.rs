@@ -216,9 +216,10 @@ impl Controller {
                     self.closed = true;
                     return Effect::None;
                 }
-                KeyCode::Char('a') if plain(key) => return self.begin(app, Draft::add()),
+                // #7256: n adds, x removes (with its confirm), # inserts a reference as in Talk.
+                KeyCode::Char('n') if plain(key) => return self.begin(app, Draft::add()),
                 KeyCode::Char('e') if plain(key) => return self.edit(app, &items),
-                KeyCode::Char('r') if plain(key) && self.can_reference(app) => {
+                KeyCode::Char('#') if self.can_reference(app) => {
                     let Some((current, item)) = self.reference_selection(&app.notes) else {
                         return Effect::None;
                     };
@@ -237,7 +238,7 @@ impl Controller {
                     }
                     return effect;
                 }
-                KeyCode::Char('d') if plain(key) => {
+                KeyCode::Char('x') if plain(key) => {
                     if let Some(row) = self.selected(&items) {
                         self.notice = None;
                         self.mode = Mode::Delete(row.id);
@@ -605,6 +606,13 @@ impl App {
 
     pub(in crate::board) fn open_notes(&mut self) -> Effect {
         self.open_notes_with_input(false)
+    }
+
+    /// ^L opens the checklist, even from the composer, while the keymap binds it there.
+    pub(in crate::board) fn ctrl_l_is_checklist(&self) -> bool {
+        self.bindings().get("ctrl-l").is_some_and(|action| {
+            action.verb == crate::action::Verb::Ui(crate::action::OpsUiAction::MemberNotes)
+        })
     }
 
     pub(in crate::board) fn open_notes_from_input(&mut self) -> Effect {

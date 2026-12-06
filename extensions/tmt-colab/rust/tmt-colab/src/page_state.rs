@@ -23,6 +23,94 @@ pub(crate) fn validate_title<'a>(
     Ok(title)
 }
 
+/// The page's icon (#6997): `page.icon {icon}` sets one emoji, and `null` removes it.
+pub(crate) fn validate_icon<'a>(
+    action: &str,
+    body: &'a serde_json::Value,
+) -> crate::closed::Result<Option<&'a str>> {
+    crate::closed::require(action == "page.icon")?;
+    // Exactly the one key, which may be null (a clear): `closed::keys` refuses null values.
+    let map = body.as_object().ok_or(crate::closed::Invalid)?;
+    crate::closed::require(map.len() == 1 && map.contains_key("icon"))?;
+    match &body["icon"] {
+        serde_json::Value::Null => Ok(None),
+        value => {
+            crate::closed::require(valid_icon(value))?;
+            Ok(value.as_str())
+        }
+    }
+}
+
+/// The most UTF-8 bytes a page icon holds: the longest family and subdivision flags fit.
+pub(crate) const ICON_BYTES: usize = 32;
+
+fn regional(c: char) -> bool {
+    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
+}
+
+fn skin_tone(c: char) -> bool {
+    ('\u{1F3FB}'..='\u{1F3FF}').contains(&c)
+}
+
+fn pictographic(c: char) -> bool {
+    matches!(c as u32,
+        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2300..=0x23FF | 0x2B00..=0x2BFF
+        | 0x2194..=0x21AA | 0x25AA..=0x25FE | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0xA9 | 0xAE
+        | 0x203C | 0x2049 | 0x2122 | 0x2139 | 0x24C2 | 0x2934 | 0x2935)
+        && !regional(c)
+        && !skin_tone(c)
+}
+
+/// One emoji: a pictographic character (optionally with VS16 and a skin tone), a ZWJ sequence of
+/// them, a regional-indicator flag pair, a keycap, or a black flag with its subdivision tags. Text,
+/// spaces and several emoji side by side are refused.
+pub(crate) fn valid_icon(value: &serde_json::Value) -> bool {
+    let Some(text) = value.as_str() else {
+        return false;
+    };
+    if text.is_empty() || text.len() > ICON_BYTES {
+        return false;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    match chars.as_slice() {
+        [a, b] if regional(*a) && regional(*b) => return true,
+        [key, '\u{FE0F}', '\u{20E3}'] | [key, '\u{20E3}']
+            if key.is_ascii_digit() || matches!(key, '#' | '*') =>
+        {
+            return true;
+        }
+        ['\u{1F3F4}', tags @ .., '\u{E007F}']
+            if !tags.is_empty() && tags.iter().all(|c| ('\u{E0020}'..='\u{E007E}').contains(c)) =>
+        {
+            return true;
+        }
+        _ => {}
+    }
+    let mut rest = chars.as_slice();
+    loop {
+        let [first, tail @ ..] = rest else {
+            return false;
+        };
+        if !pictographic(*first) {
+            return false;
+        }
+        rest = tail;
+        if let ['\u{FE0F}', tail @ ..] = rest {
+            rest = tail;
+        }
+        if let [tone, tail @ ..] = rest
+            && skin_tone(*tone)
+        {
+            rest = tail;
+        }
+        match rest {
+            [] => return true,
+            ['\u{200D}', tail @ ..] => rest = tail,
+            _ => return false,
+        }
+    }
+}
+
 /// The four optional work fields are signed content, not an authorization grant.
 pub(crate) const WORK_FIELDS: [&str; 4] = ["owner", "priority", "next", "blocked"];
 
@@ -105,6 +193,33 @@ pub fn progress(children: &[String], child_state: &dyn Fn(&str) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shared vectors (`contracts/vectors/page-icon-v1.json`) the browser's fold also reads.
+    #[test]
+    fn a_page_icon_is_one_emoji_as_the_shared_vectors_say() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../../contracts/vectors/page-icon-v1.json"))
+                .unwrap();
+        for case in vectors["cases"].as_array().unwrap() {
+            assert_eq!(
+                valid_icon(&case["icon"]),
+                case["valid"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+        // The action takes one icon, or null to clear it, and nothing else.
+        let set = serde_json::json!({"icon": "🚀"});
+        assert_eq!(validate_icon("page.icon", &set).unwrap(), Some("🚀"));
+        assert_eq!(
+            validate_icon("page.icon", &serde_json::json!({"icon": null})).unwrap(),
+            None
+        );
+        assert!(validate_icon("page.title", &set).is_err());
+        assert!(validate_icon("page.icon", &serde_json::json!({"icon": "ab"})).is_err());
+        assert!(validate_icon("page.icon", &serde_json::json!({})).is_err());
+        assert!(validate_icon("page.icon", &serde_json::json!({"icon": "🚀", "x": 1})).is_err());
+    }
 
     #[test]
     fn progress_counts_each_sub_page_once_and_reports_unknown() {

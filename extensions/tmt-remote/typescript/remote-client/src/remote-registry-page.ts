@@ -67,10 +67,6 @@ function field(label: string, value: string): { label: HTMLElement; input: HTMLI
   return { label: wrapper, input };
 }
 
-function kindLabel(entry: RemoteReference): string {
-  return entry.kind === 'local' ? 'Local' : 'Firebase';
-}
-
 /** The page's registry controller: observations in, and the reason a switch is held (settings). */
 export type RemoteRegistryPage = ((
   state: string,
@@ -129,11 +125,6 @@ export function remoteRegistryPage(
   table.root.after(footer);
   const head = document.getElementById('remote-head')!;
   const actions = head.querySelector<HTMLElement>('.remote-head-actions')!;
-  const primary = actions.querySelector('a[data-variant=primary]');
-  if (primary) {
-    primary.prepend(createIcon('plus'));
-    actions.prepend(primary);
-  }
   const subheader = createPageSubheader({
     title: 'My Remotes',
     subtitle: 'Names and addresses stay in this browser.',
@@ -141,27 +132,18 @@ export function remoteRegistryPage(
   });
   head.replaceChildren(...subheader.childNodes);
   head.className = subheader.className;
+  // The list's title is its head row, the shell's pill row (#7305).
+  head.setAttribute('data-shell-head-row', '');
   const subtitle = head.querySelector<HTMLElement>('.tmt-ui-subheader-text p');
   const status = document.getElementById('remote-status')!;
-  const joinHost = document.getElementById('remote-join')!;
-  const joinMenu = mountBrowserMenu(joinHost, {
-    label: 'Join a Remote',
-    triggerText: 'Join',
-    items: [
-      { key: 'invite', label: 'Join with an invitation' },
-      { key: 'address', label: 'Remember a Remote', separated: true },
-    ],
-    onSelect: (key) => {
-      if (key === 'address') openAdd();
-      else (shell ?? remoteShell())?.navigate(new URL(remotePath('join'), location.href).href);
-    },
-  });
-  const join = joinHost.querySelector<HTMLButtonElement>('button')!;
+  const join = action('Remember a Remote', () => openAdd());
+  join.dataset.variant = 'primary';
+  join.prepend(createIcon('plus'));
+  actions.append(join);
   let rowMenus: Pick<BrowserMenuHost, 'dispose'>[] = [];
   (shell ?? remoteShell())?.signal.addEventListener(
     'abort',
     () => {
-      joinMenu.dispose();
       rowMenus.forEach((item) => item.dispose());
     },
     { once: true },
@@ -295,7 +277,7 @@ export function remoteRegistryPage(
       const name = node('h3', row.entry.name);
       name.className = browserUiClasses.sectionHeading;
       name.dataset.variant = 'title';
-      item.append(name, node('p', `${kindLabel(row.entry)} · ${row.entry.url}`));
+      item.append(name, node('p', row.entry.url));
       if (row.status === 'duplicate') {
         item.append(node('p', `Already added as ${row.existingName}`));
         choices.push(() => null);
@@ -333,13 +315,8 @@ export function remoteRegistryPage(
     view.box.showModal();
   };
   const confirmAdd = (entry: RemoteReference, opener: HTMLElement): void => {
-    const view = dialog(
-      entry.kind === 'firestore'
-        ? `Add Firebase remote ${entry.project}?`
-        : `Add remote ${entry.name}?`,
-      opener,
-    );
-    view.body.append(node('p', entry.kind === 'firestore' ? new URL(entry.url).host : entry.url));
+    const view = dialog(`Add remote ${entry.name}?`, opener);
+    view.body.append(node('p', entry.url));
     view.buttons.append(
       action('Add', () => {
         void save(() => remoteRegistry.add(entry.name, entry.url), view);
@@ -452,7 +429,7 @@ export function remoteRegistryPage(
             : entry.url;
         open.title = !entry.thisMachine ? blocked() : '';
       }
-      menu(projection);
+      menu(projection, visibleSummary?.memberCount ?? undefined);
       return;
     }
     rowMenus.forEach((item) => item.dispose());
@@ -461,7 +438,7 @@ export function remoteRegistryPage(
       ...projection.rows.map((entry) => {
         const leading = node('div');
         leading.className = browserUiClasses.listLeading;
-        leading.append(createIcon(entry.backend === 'Local' ? 'terminal' : 'box'));
+        leading.append(createIcon('terminal'));
         const title = node('div');
         title.className = browserUiClasses.listTitle;
         title.dataset.phone = 'name';
@@ -511,10 +488,7 @@ export function remoteRegistryPage(
         role.dataset.role = '';
         role.dataset.roleTone =
           entry.role === 'owner' ? 'selected' : entry.role === undefined ? 'muted' : 'neutral';
-        const description = node(
-          'span',
-          `${entry.backend}${entry.project ? ` · ${entry.project}` : ''} · ${entry.url}`,
-        );
+        const description = node('span', entry.url);
         description.className = browserUiClasses.listDescription;
         title.append(label, description);
         const state = node('div');
@@ -563,7 +537,7 @@ export function remoteRegistryPage(
         return row;
       }),
     );
-    menu(projection);
+    menu(projection, visibleSummary?.memberCount ?? undefined);
   };
   const render = async (): Promise<void> => {
     try {
@@ -615,7 +589,6 @@ export function remoteRegistryPage(
     'hashchange',
     () => {
       const value = location.hash;
-      if (location.pathname === remotePath('join')) return;
       if (!value || ['#remotes', '#add-remote'].includes(value)) return;
       history.replaceState(null, '', location.pathname + location.search);
       receive(value);

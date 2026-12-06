@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 const MAX_NUMBER: u64 = 9_007_199_254_740_991;
 
-pub fn execute(window: crate::history::Window) -> Result<Value, Error> {
+pub fn execute(window: crate::history::Window, buckets: Option<u64>) -> Result<Value, Error> {
     let core = Core::discover()?.until(Instant::now() + Duration::from_secs(15));
     let settings = DigestConfig::load(&core.settings_path()?)?;
     let identities = inventory(&core.json(&["identity", "ls"])?)?;
@@ -57,7 +57,7 @@ pub fn execute(window: crate::history::Window) -> Result<Value, Error> {
             row["savings"] = history
                 .status(
                     &id,
-                    window,
+                    (window, buckets),
                     now,
                     observation.and_then(|stats| stats.delivered),
                     prices.table(),

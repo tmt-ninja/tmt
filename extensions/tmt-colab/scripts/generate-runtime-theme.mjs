@@ -48,7 +48,7 @@ export function buildTheme(tokens) {
   if (!roles.some((role) => role.key === 'focus'))
     throw new Error('browser.color.focus is missing');
   const variable = ({ group, key }) => `--tmt-${group}-${key}`;
-  const radius = String(browser.metric.radius);
+  const radius = String(browser.metric['radius-card']);
   const focusWidth = browser.metric['focus-width'];
 
   const theme = [

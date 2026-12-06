@@ -1,25 +1,90 @@
+/* Work, All pages and Templates share the same content column. */
+.home[data-page-list],
+.colab-catalog-column {
+  /* The column's measure, which a scroll-under gutter also reads (#7113). */
+  --colab-catalog-max: 960px;
+  --colab-catalog-gutter: var(--tmt-ui-ref-space-5);
+  /* The column's start in the window, from which a head row clears the pill (#7113, #7305). */
+  --tmt-ui-scroll-under-gutter: max(
+    var(--colab-catalog-gutter),
+    calc((100vi - var(--colab-catalog-max)) / 2)
+  );
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: calc(var(--colab-catalog-max) + 2 * var(--colab-catalog-gutter));
+  margin-inline: auto;
+  padding-inline: var(--colab-catalog-gutter);
+}
+@media (max-width: 760px) {
+  .home[data-page-list],
+  .colab-catalog-column {
+    --colab-catalog-gutter: var(--tmt-ui-ref-space-4);
+  }
+}
+
+.colab-catalog-head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  color: var(--tmt-ui-color-text);
+  overflow-wrap: anywhere;
+}
+
+.colab-catalog-column .colab-catalog-title,
+.colab-catalog-head .colab-catalog-title {
+  margin: 0;
+  font: var(--tmt-ui-page-title-weight) var(--tmt-ui-page-title-size) /
+    var(--tmt-ui-page-title-line-height) var(--tmt-ui-font-display);
+  letter-spacing: var(--tmt-ui-page-title-tracking);
+}
+.colab-catalog-subtitle {
+  margin: var(--tmt-ui-page-subtitle-gap) 0 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-page-subtitle-size);
+}
+@media (max-width: 760px) {
+  .colab-catalog-column .colab-catalog-title,
+  .colab-catalog-head .colab-catalog-title {
+    font-size: var(--tmt-ui-page-title-compact-size);
+    letter-spacing: var(--tmt-ui-page-title-compact-tracking);
+  }
+  .colab-catalog-subtitle {
+    font-size: var(--tmt-ui-page-subtitle-compact-size);
+  }
+}
+
 /* Home owns layout; shared page insets and control presentation remain in the leaf. */
 .home[data-page-list] {
+  --colab-list-top: var(--tmt-ui-space-l);
   --page-columns: 48px minmax(0, 280.7fr) minmax(150px, 140.3fr) minmax(0, 193.1fr)
     minmax(0, 139.2fr) minmax(0, 150fr) minmax(0, 172.7fr) 36px;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  max-width: none;
+  --colab-list-height: var(
+    --tmt-ui-shell-content-height,
+    calc(100dvh - var(--colab-header-height) - var(--tmt-ui-shell-lead, 0px))
+  );
   height: calc(
-    100dvh - var(--colab-header-height) - var(--tmt-ui-shell-lead, 0px) -
-      var(--colab-footer-height, 0px)
+    var(--tmt-ui-scroll-under-height, var(--colab-list-height)) - var(--colab-footer-height, 0px)
   );
   overflow-y: auto;
   overscroll-behavior: contain;
   /* Control height changes must not move the scroll offset across the observed boundary. */
   overflow-anchor: none;
-  padding: var(--tmt-ui-ref-space-5) var(--tmt-ui-ref-space-5) 120px;
+  padding-block: 0 120px;
 }
-@media (max-width: 760px) {
-  .home[data-page-list] {
-    padding-inline: var(--tmt-ui-ref-space-4);
-  }
+/* Scroll the full shell width so the gutter also passes under the floating pill.
+   The existing reading column keeps the same inline measure. */
+.tmt-ui-shell .home[data-page-list][data-shell-scroll-under] {
+  max-inline-size: none;
+  padding-inline: var(--tmt-ui-scroll-under-gutter);
+}
+.home[data-page-list] > .colab-catalog-head {
+  margin-block: var(--colab-list-top) var(--tmt-ui-space-m);
 }
 
 .page-stage-tabs {
@@ -39,6 +104,78 @@
 .home .page-stage-tabs .tmt-ui-tab-panel:not([hidden]) {
   flex: none;
   padding-top: 0;
+}
+
+/* Keep stage tabs and Filter/search controls on one row on wide screens, wrapping below on narrow
+   screens (#7113). */
+@media (min-width: 761px) {
+  .home .page-stage-tabs [data-slot='tabs'] {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--tmt-ui-space-m);
+    column-gap: var(--tmt-ui-space-s);
+    align-items: center;
+  }
+  .home .page-stage-tabs [data-slot='tabs'] > [data-slot='tabs-content']:not([hidden]) {
+    display: contents;
+  }
+  .home .page-stage-tabs .tmt-page-list-tabs-row {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .home .page-stage-tabs .page-list-controls-boundary {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-self: start;
+  }
+  .home .page-stage-tabs .page-list-controls {
+    grid-column: 2;
+    grid-row: 1;
+    margin-block: 0;
+  }
+  .home:not([data-compact]) .page-stage-tabs .page-list-controls {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+  .home .page-stage-tabs .page-list-controls .page-list-search {
+    flex: 0 1 180px;
+    min-width: 136px;
+  }
+  .home[data-compact] .page-stage-tabs .page-list-controls {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .home[data-compact] .page-stage-tabs .page-list-controls .page-list-search {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .home
+    .page-stage-tabs
+    [data-slot='tabs']
+    > [data-slot='tabs-content']
+    > :not(.page-list-controls):not(.page-list-controls-boundary) {
+    grid-column: 1 / -1;
+  }
+}
+.home .tmt-data-table-sub {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.page-list-subpages {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-field-details + .page-list-subpages::before,
+.page-list-todos + .page-list-subpages::before {
+  content: '\00a0·\00a0';
+}
+.page-list-todos:has(+ .page-list-subpages) {
+  margin-inline-end: 0;
 }
 
 .page-list-controls {
@@ -166,9 +303,9 @@
   overflow: visible;
 }
 
-/* The column labels sit on the page; only the rows take the sheet. */
-
-.page-list-table > [role='rowgroup'] {
+.page-list-table {
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
 }
 
@@ -182,9 +319,7 @@
   grid-template-columns: var(--page-columns);
   column-gap: 0;
   padding-inline: 0;
-}
-
-.page-list-table .tmt-ui-list-columns {
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule-soft);
   align-items: center;
   min-height: 29px;
   color: var(--tmt-ui-color-secondary);
@@ -323,7 +458,7 @@
   font-size: 11px;
   line-height: 16px;
   background: var(--tmt-ui-surface-field);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 
 .home .page-list-search-field.rich-input-field::before {
@@ -500,7 +635,7 @@
 }
 .page-list-controls {
   position: sticky;
-  top: calc(-1 * var(--tmt-ui-ref-space-5));
+  top: 0;
   z-index: 3;
 }
 .page-list-compact-create {
@@ -514,12 +649,38 @@
   box-sizing: border-box;
   flex-wrap: nowrap;
   padding-block: var(--tmt-ui-space-s);
-  margin-inline: calc(-1 * var(--tmt-ui-ref-space-5));
+  margin-inline: var(--tmt-ui-sticky-tools-leading, calc(-1 * var(--tmt-ui-ref-space-5)))
+    calc(-1 * var(--tmt-ui-ref-space-5));
   padding-inline: var(--tmt-ui-ref-space-5);
   gap: var(--tmt-ui-space-s);
   background: var(--tmt-ui-surface-paper);
-  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-bottom: var(--tmt-ui-rule-width) solid
+    var(--colab-list-controls-rule, var(--tmt-ui-surface-rule));
   animation: page-list-compact-in var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+}
+/* The compact toolbar owns the List bar. Its paper covers the passing rows behind the
+   pill without widening the scrollport, and the rule follows the reading column. */
+.home[data-compact] .tmt-ui-shell-sticky-tools {
+  --colab-list-controls-rule: transparent;
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::before,
+.home[data-compact] .tmt-ui-shell-sticky-tools::after {
+  position: absolute;
+  content: '';
+  pointer-events: none;
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::before {
+  inset: calc(-1 * var(--tmt-ui-shell-pill-top, 0px)) 0 calc(-1 * var(--tmt-ui-rule-width));
+  z-index: -1;
+  background: var(--tmt-ui-surface-paper);
+  box-shadow: 0 0 0 100vmax var(--tmt-ui-surface-paper);
+  clip-path: inset(0 -100vmax);
+}
+.home[data-compact] .tmt-ui-shell-sticky-tools::after {
+  inset-block-end: calc(-1 * var(--tmt-ui-rule-width));
+  inset-inline: calc(-1 * var(--tmt-ui-sticky-tools-leading, 0px)) var(--colab-catalog-gutter);
+  block-size: var(--tmt-ui-rule-width);
+  background: var(--tmt-ui-surface-rule);
 }
 .home[data-compact] .page-list-search {
   flex: 1 1 0;
@@ -547,13 +708,25 @@
   }
   to {
     background-color: var(--tmt-ui-surface-paper);
-    border-bottom-color: var(--tmt-ui-surface-rule);
+    border-bottom-color: var(--colab-list-controls-rule, var(--tmt-ui-surface-rule));
   }
 }
 @media (max-width: 760px) {
   .home[data-compact] .page-list-controls {
-    margin-inline: calc(-1 * var(--tmt-ui-ref-space-4));
+    margin-inline: var(--tmt-ui-sticky-tools-leading, calc(-1 * var(--tmt-ui-ref-space-4)))
+      calc(-1 * var(--tmt-ui-ref-space-4));
     padding-inline: var(--tmt-ui-ref-space-4);
+  }
+  /* Pill clearance already supplies the leading gap. Give the active filter chip the space
+     used by that inset and the decorative search glyph. */
+  .home[data-compact] .tmt-ui-shell-sticky-tools:has(.tmt-rich-input-chip[data-kind='project']) {
+    padding-inline-start: 0;
+  }
+  .home[data-compact]
+    .tmt-ui-shell-sticky-tools
+    .tmt-rich-input:has(.tmt-rich-input-chip[data-kind='project'])
+    .tmt-rich-input-leading {
+    display: none;
   }
 }
 @media (max-width: 760px) {
@@ -600,7 +773,7 @@
   min-height: var(--tmt-ui-control-size-l);
   padding-inline: var(--tmt-ui-space-xs);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
 }
 .page-list-search-box > .tmt-listbox {
@@ -661,7 +834,7 @@
   :is(.page-list-filter-menu, .page-list-sort) .tmt-ui-icon-action-control[data-variant='text'] {
     border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
     background: var(--tmt-ui-surface-sheet);
-    border-radius: var(--tmt-ui-radius);
+    border-radius: var(--tmt-ui-radius-card);
     width: var(--tmt-ui-control-size-l);
     min-height: var(--tmt-ui-control-size-l);
     padding: 0;
@@ -685,22 +858,31 @@
   height: var(--tmt-ui-control-size-l);
   min-height: var(--tmt-ui-control-size-l);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 
-/* The stage strip and its actions share one row; only tabs yield space on narrow screens. */
+:is(.page-list-filter-menu, .page-list-sort)
+  > .tmt-ui-menu
+  :is(.tmt-ui-menu-trigger, .tmt-ui-icon-action-control[data-variant='text']) {
+  background: var(--tmt-ui-surface-command);
+  border-radius: var(--tmt-ui-radius-field);
+}
+:is(.page-list-filter-menu, .page-list-sort)
+  > .tmt-ui-menu
+  :is(.tmt-ui-menu-trigger, .tmt-ui-icon-action-control[data-variant='text']):is(
+    :hover,
+    :focus-visible
+  ) {
+  border-color: var(--tmt-ui-color-edge);
+}
+
+/* Keep page views on one scrolling row at narrow widths. */
 .page-stage-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header {
   flex-wrap: nowrap;
   align-items: flex-start;
 }
 .page-stage-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header > .tmt-ui-tab-list {
   flex: 1 1 0;
-}
-.page-stage-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header > .tmt-ui-tabs-status {
-  flex: 0 0 auto;
-  align-self: flex-start;
-  margin-inline-start: auto;
-  padding: 0;
 }
 .page-list-actions {
   display: flex;
@@ -721,6 +903,15 @@
 .page-list-search-box > .tmt-rich-input {
   flex: 1;
   min-width: 0;
+  background: var(--tmt-ui-surface-command);
+  border-color: var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+}
+.page-list-search-box > .tmt-rich-input:hover {
+  border-color: var(--tmt-ui-color-edge);
+}
+.page-list-search-box > .tmt-rich-input:focus-within {
+  border-color: var(--tmt-ui-color-focus);
 }
 /* The sentinel stays measurable so the list can load its next visible rows. */
 .page-list-end {
@@ -750,4 +941,21 @@
 }
 :is(.page-list-filter-menu, .page-list-sort) .tmt-ui-menu-trigger > .tmt-ui-icon {
   display: none;
+}
+
+/* A page's icon (#6997) before its title in the page list and on Work home. */
+.page-list-icon {
+  display: inline-block;
+  margin-inline-end: 6px;
+  font-size: 15px;
+  line-height: 1;
+}
+/* Its to-dos (#6997): one continuous bar and the count. */
+.page-list-todos {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: var(--tmt-ui-space-s);
+  font-variant-numeric: tabular-nums;
 }

@@ -27,7 +27,6 @@ use tmt_remote::{
     object_service::ObjectReadiness,
     pages::Pages,
     pairing::{Pairing, Timing},
-    readiness::{FirestoreEvidenceSource, NotConfigured},
     routes::Routes,
     session::{self, DoorSessions},
     site::Site,
@@ -55,7 +54,7 @@ pub struct Harness {
     pub stop: Arc<AtomicBool>,
     pub door: Option<JoinHandle<()>>,
     pub _serving: Serving,
-    readiness_core: Option<core_fixture::Core>,
+    operations_core: Option<core_fixture::Core>,
 }
 impl Harness {
     pub fn new(timing: Timing) -> Self {
@@ -63,18 +62,21 @@ impl Harness {
     }
     /// A serving door with a shared monotonic session clock.
     pub fn with_clock(timing: Timing, idle: Duration, clock: IdleClock) -> Self {
-        Self::build(timing, idle, clock, Arc::new(NotConfigured), false)
+        Self::build(timing, idle, clock, None)
     }
-    /// A serving door whose control socket answers `status --layers` from `layers`.
-    pub fn with_evidence(timing: Timing, layers: Arc<dyn FirestoreEvidenceSource>) -> Self {
-        Self::build(timing, session::IDLE, Arc::new(Instant::now), layers, true)
+    pub fn with_operations(timing: Timing) -> Self {
+        Self::build(
+            timing,
+            session::IDLE,
+            Arc::new(Instant::now),
+            Some(core_fixture::Core::new()),
+        )
     }
     fn build(
         timing: Timing,
         idle: Duration,
         clock: IdleClock,
-        layers: Arc<dyn FirestoreEvidenceSource>,
-        management: bool,
+        operations_core: Option<core_fixture::Core>,
     ) -> Self {
         // Short absolute root: Unix socket paths are limited to about 100 bytes.
         let root = PathBuf::from(format!(
@@ -117,15 +119,13 @@ impl Harness {
             Arc::clone(&store),
             Some(Arc::clone(&sessions)),
         ));
-        let readiness_core = management.then(core_fixture::Core::new);
         let mut messages = MessageService::new(Arc::clone(&sessions), 1024);
-        if let Some(core) = &readiness_core {
+        if let Some(core) = &operations_core {
             let operations = Arc::new(
                 Arc::try_unwrap(core.operations())
                     .ok()
                     .unwrap()
-                    .with_management(Arc::clone(&devices))
-                    .with_firestore(Arc::clone(&layers)),
+                    .with_management(Arc::clone(&devices)),
             );
             messages = messages.with_operations(operations);
         }
@@ -148,10 +148,7 @@ impl Harness {
             StatusViews {
                 objects: ObjectReadiness::default(),
                 diagnostics: Arc::default(),
-                layers,
                 restart: None,
-                native: None,
-                cloud: None,
             },
         )
         .unwrap();
@@ -191,14 +188,14 @@ impl Harness {
             stop,
             door: Some(door),
             _serving: serving,
-            readiness_core,
+            operations_core,
         }
     }
     pub fn post(&self, body: &str, origin: Option<&str>) -> (u16, Value) {
         post_to(self.addr, &self.prefix, body, origin)
     }
     pub fn core_calls(&self) -> Vec<Value> {
-        self.readiness_core
+        self.operations_core
             .as_ref()
             .map(|core| core.calls())
             .unwrap_or_default()

@@ -17,7 +17,6 @@ pub(super) enum Field {
     State,
     Activity,
     Tokens,
-    Percent,
     /// The supplier's saved token estimate for the selected window.
     Saved,
     Held,
@@ -25,20 +24,22 @@ pub(super) enum Field {
 }
 
 /// Columns a pane may leave out for width, in the order the hint names them.
-const OPTIONAL: [(Field, &str); 3] = [
+const OPTIONAL: [(Field, &str); 2] = [
     (Field::Activity, "activity"),
-    (Field::Percent, "saved percent"),
-    (Field::Mode, "mode"),
+    (Field::Mode, "delivery overrides"),
 ];
 
 pub(super) fn tracks(width: u16, unit: SavingsUnit) -> Vec<(Field, u16)> {
     use Field::*;
     let _ = unit; // The unit affects window totals, never the list's fixed columns.
-    let mut fields = vec![(Agent, 14u16), (State, 12u16)];
-    if width >= 76 {
-        fields.push((Activity, if width >= 86 { 21 } else { 12 }));
+    let mut fields = vec![(Agent, 19u16), (State, 11u16), (Tokens, 7)];
+    if width >= 64 {
+        fields.push((Activity, if width >= 84 { 16 } else { 8 }));
     }
-    fields.extend([(Tokens, 7), (Saved, 7), (Percent, 8), (Held, 6), (Mode, 8)]);
+    fields.extend([(Saved, 7), (Held, 5)]);
+    if width >= 54 {
+        fields.push((Mode, 8));
+    }
 
     // Agent names yield first. Metrics are either whole or omitted.
     fields[0].1 = fields[0]
@@ -98,8 +99,7 @@ pub(super) fn narrow_hint(width: u16, unit: SavingsUnit, room: usize) -> Option<
 /// The width the table's tracks fit in this frame; `None` while the list is not painted.
 #[cfg(test)]
 pub(super) fn painted_width(app: &App) -> Option<u16> {
-    app.digest_placement(app.conversation.borrow().area)
-        .list
+    crate::board::activity_tab::usage_area(app, app.conversation.borrow().area)
         .map(super::render::content_area)
         .filter(|inside| !inside.is_empty())
         .map(|inside| inside.width)
@@ -121,7 +121,8 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
         "Agents by TOK",
         Some("/ Search"),
     );
-    if inside.is_empty() {
+    // A closed Activity area is its heading alone.
+    if inside.is_empty() || area.height < 2 {
         return;
     }
     let unit = app.savings_unit();
@@ -132,15 +133,11 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             let caption = match field {
                 Field::Agent => "AGENT".to_owned(),
                 Field::State => "STATE".to_owned(),
-                Field::Activity if *width >= 21 => {
-                    format!("ACTIVITY · last {} →", app.digest_window().label())
-                }
-                Field::Activity => "ACTIVITY".to_owned(),
+                Field::Activity => String::new(),
                 Field::Tokens => "TOK".to_owned(),
-                Field::Percent => "SAVED %".to_owned(),
                 Field::Saved => "SAVED".to_owned(),
                 Field::Held => "HELD".to_owned(),
-                Field::Mode => "MODE".to_owned(),
+                Field::Mode => String::new(),
             };
             tmt_tui::components::design_system::TotalsColumn {
                 header: fit(&caption, usize::from(*width)),
@@ -177,61 +174,20 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
     inside.y += 1;
     inside.height -= 1;
     let rows = app.workspace_rows();
-    if app.follow
-        && let Some(index) = rows
-            .iter()
-            .position(|row| Some(&row.target) == app.workspace.selected.as_ref())
-    {
-        let viewport = Rect {
-            height: inside.height.saturating_sub(u16::from(inside.height > 1)),
-            ..inside
-        };
-        app.scrolls
-            .reveal_range(Pane::Rows, index..index + 1, viewport, rows.len());
-    }
-    // A percent is never marked as a bound, so a partial one names its coverage here.
-    let coverage = Some(super::savings(app))
-        .filter(|sum| sum.percent.value.is_some() && sum.percent.included < sum.total)
-        .map(|sum| {
-            format!(
-                "SAVED % covers {} of {} agents",
-                sum.percent.included, sum.total
-            )
-        });
-    let notes = coverage.unwrap_or_default();
-    // A narrow pane drops whole columns and names what is omitted.
-    let room = usize::from(inside.width)
-        .saturating_sub(unicode_width::UnicodeWidthStr::width(notes.as_str()))
-        .saturating_sub(if notes.is_empty() { 0 } else { 3 });
-    let offset = app.scrolls.offset(Pane::Rows).min(rows.len());
-    let count = crate::board::scroll::Scrolls::viewport(
-        Rect {
-            height: inside.height.saturating_sub(u16::from(inside.height > 1)),
-            ..inside
-        },
-        rows.len(),
-    );
-    let end = (offset + count).min(rows.len());
-    let footer = [
-        narrow_hint(inside.width, unit, room),
-        Some(format!(
-            "{}–{} / {} rows · {} more ↓ · = no usage observed in that hour{}",
-            if rows.is_empty() { 0 } else { offset + 1 },
-            end,
-            rows.len(),
-            rows.len().saturating_sub(end),
-            if notes.is_empty() {
-                String::new()
-            } else {
-                format!(" · {notes}")
-            }
-        )),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" · ");
+    let report = metrics::report(app);
+    let peak = rows.iter().filter_map(|row| row.usage).max().unwrap_or(0);
+    let active = active_rows(app, &rows);
+    let (shown, collapsed) = (active.len(), rows.len().saturating_sub(active.len()));
+    let display = if collapsed > 0 {
+        format!("{collapsed} without recent usage or a usage source · {shown} shown")
+    } else {
+        format!("{shown} rows")
+    };
+    // In Activity's left column a wider terminal does not bring the hidden columns back.
+    let footer = (!crate::board::activity_tab::two_columns(app, frame.area()))
+        .then(|| narrow_hint(inside.width, unit, usize::from(inside.width)))
+        .flatten()
+        .map_or(display.clone(), |hint| format!("{display} · {hint}"));
     if inside.height > 1 && !footer.is_empty() {
         use ds::Component;
         use tmt_tui::components::design_system as ds;
@@ -260,28 +216,37 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
         );
         inside.height -= 1;
     }
-    let report = metrics::report(app);
+    if app.follow
+        && let Some(index) = active
+            .iter()
+            .position(|&index| Some(&rows[index].target) == app.workspace.selected.as_ref())
+    {
+        app.scrolls
+            .reveal_range(Pane::Rows, index..index + 1, inside, shown);
+    }
     {
         let mut starts = app.row_starts.borrow_mut();
         starts.clear();
-        starts.extend(0..rows.len());
+        starts.extend(0..shown);
     }
+    let marked = crate::board::orchestration::context::rule_members(app);
     app.scrolls.show_paint(
         frame,
         Pane::Rows,
         inside,
-        rows.len().max(1),
+        shown.max(1),
         app.look(),
         |frame, viewport, offset| {
-            for (index, row) in rows
+            for (slot_index, &index) in active
                 .iter()
                 .enumerate()
                 .skip(offset)
                 .take(usize::from(viewport.height))
             {
+                let row = &rows[index];
                 let cell = Rect::new(
                     viewport.x,
-                    viewport.y + (index - offset) as u16,
+                    viewport.y + (slot_index - offset) as u16,
                     viewport.width,
                     1,
                 );
@@ -295,7 +260,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                     // Tokens and percent read one supplied summary per row.
                     let row_saved = fields
                         .iter()
-                        .any(|(field, _)| matches!(field, Field::Saved | Field::Percent))
+                        .any(|(field, _)| matches!(field, Field::Saved))
                         .then(|| row_savings(app, row, &row_ids));
                     let mut x = cell.x;
                     for (field, width) in &fields {
@@ -353,18 +318,17 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                             state = Some((slot, primary, task));
                             continue;
                         }
-                        if matches!(
-                            field,
-                            Field::Activity | Field::Tokens | Field::Saved | Field::Percent
-                        ) && report.is_some_and(|report| {
-                            row_ids.iter().all(|id| {
-                                report.seat(id).is_none()
-                                    && report
-                                        .unavailable
-                                        .iter()
-                                        .any(|missing| missing.who.id.as_deref() == Some(*id))
+                        if matches!(field, Field::Activity | Field::Tokens | Field::Saved)
+                            && report.is_some_and(|report| {
+                                row_ids.iter().all(|id| {
+                                    report.seat(id).is_none()
+                                        && report
+                                            .unavailable
+                                            .iter()
+                                            .any(|missing| missing.who.id.as_deref() == Some(*id))
+                                })
                             })
-                        }) {
+                        {
                             if matches!(field, Field::Activity) {
                                 ds::ActivityCells::render(
                                     &ds::ActivityCellsProps {
@@ -389,13 +353,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                                         Some((f, start + w))
                                     })
                                     .filter(|(f, _)| {
-                                        matches!(
-                                            f,
-                                            Field::Activity
-                                                | Field::Tokens
-                                                | Field::Saved
-                                                | Field::Percent
-                                        )
+                                        matches!(f, Field::Activity | Field::Tokens | Field::Saved)
                                     })
                                     .map(|(_, end)| end)
                                     .max()
@@ -420,15 +378,12 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                             continue;
                         }
                         if matches!(field, Field::Activity) {
-                            let values = metrics::activity(report, &row_ids);
-                            let each = values.len().div_ceil(usize::from(slot.width).max(1)).max(1);
-                            let values = values
-                                .chunks(each)
-                                .map(|values| {
-                                    let mut observed = values.iter().flatten().copied().peekable();
-                                    observed.peek()?;
-                                    observed.try_fold(0u64, u64::checked_add)
-                                })
+                            let ratio = row.usage.filter(|_| peak > 0).map(|value| {
+                                (u128::from(value) * u128::from(slot.width) / u128::from(peak))
+                                    as usize
+                            });
+                            let values = (0..usize::from(slot.width))
+                                .map(|column| ratio.map(|filled| u64::from(column < filled)))
                                 .collect::<Vec<_>>();
                             ds::ActivityCells::render(
                                 &ds::ActivityCellsProps { values, selected },
@@ -445,29 +400,29 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                                 (Field::Saved, Some(summary)) => {
                                     saved(summary, SavingsUnit::Tokens)
                                 }
-                                (Field::Percent, Some(summary)) => {
-                                    saved(summary, SavingsUnit::Percent)
-                                }
                                 _ => value(app, row, *field, reading, &row_ids),
                             };
                             // Numeric tracks never show a clipped amount.
-                            let text =
-                                if matches!(field, Field::Tokens | Field::Percent | Field::Saved)
-                                    && unicode_width::UnicodeWidthStr::width(text.as_str())
-                                        > usize::from(*width)
-                                {
-                                    "—".into()
-                                } else {
-                                    fit(
-                                        &crate::board::notes::single_line(&text),
-                                        usize::from(*width),
-                                    )
-                                };
+                            let text = if matches!(field, Field::Tokens | Field::Saved)
+                                && unicode_width::UnicodeWidthStr::width(text.as_str())
+                                    > usize::from(*width)
+                            {
+                                "—".into()
+                            } else {
+                                fit(
+                                    &crate::board::notes::single_line(&text),
+                                    usize::from(*width),
+                                )
+                            };
                             ds::Text::render(
                                 &ds::TextProps {
                                     spans: vec![ds::TextSpan {
                                         text,
-                                        role: ds::Token(Role::Text),
+                                        role: ds::Token(match field {
+                                            Field::Saved => Role::Working,
+                                            Field::Held => Role::Waiting,
+                                            _ => Role::Text,
+                                        }),
                                         bold: false,
                                     }],
                                 },
@@ -490,6 +445,16 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                         app, row, slot, primary, task,
                     );
                 }
+                // ▌ marks the agents the selected rule applies to.
+                if let crate::board::workspace::OpsTarget::Member { identity_id, .. } = &row.target
+                    && marked.contains(identity_id)
+                    && !cell.is_empty()
+                {
+                    // In the row's left padding, so the name stays whole.
+                    frame.buffer_mut()[(cell.x.saturating_sub(2).max(area.x), cell.y)]
+                        .set_symbol("▌")
+                        .set_style(app.look().role(Role::Accent));
+                }
                 app.hits.borrow_mut().push(Hit {
                     x: cell.x,
                     y: cell.y,
@@ -500,6 +465,43 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
         },
     );
 }
+pub(super) fn active_rows(app: &App, rows: &[OpsTreeRow]) -> Vec<usize> {
+    use crate::config::DigestWindow;
+    let report = metrics::report(app);
+    rows.iter()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            if Some(&row.target) == app.workspace.selected.as_ref() {
+                return Some(index);
+            }
+            let Some((id, report)) = metrics::id(row).zip(report) else {
+                return Some(index);
+            };
+            let collapse = match report.seat(id) {
+                None => report
+                    .unavailable
+                    .iter()
+                    .any(|missing| missing.who.id.as_deref() == Some(id)),
+                Some(seat) => seat.window_series.as_ref().is_some_and(|series| {
+                    let count = if app.digest_window() == DigestWindow::Day {
+                        24
+                    } else {
+                        1
+                    };
+                    series.points.len() >= count
+                        && series
+                            .points
+                            .iter()
+                            .rev()
+                            .take(count)
+                            .all(|point| point.complete && point.tokens == 0)
+                }),
+            };
+            (!collapse).then_some(index)
+        })
+        .collect()
+}
+
 fn value(
     app: &App,
     row: &OpsTreeRow,
@@ -512,13 +514,13 @@ fn value(
         Field::State => "—".into(),
         Field::Activity => unreachable!(),
         Field::Tokens => metrics::token_text(reading),
-        Field::Percent => unreachable!("percent reads the supplied savings summary"),
         Field::Saved => unreachable!(),
-        Field::Held if metrics::id(row).is_none() => {
-            metrics::held(app, ids).map_or("—".into(), |count| count.to_string())
-        }
-        Field::Mode => metrics::mode(app, metrics::id(row)),
-        Field::Held => metrics::held(app, ids).map_or("—".into(), |count| count.to_string()),
+        Field::Mode => metrics::id(row)
+            .and_then(|id| app.orchestration.delivery_tag(id))
+            .unwrap_or_default(),
+        Field::Held => metrics::held(app, ids)
+            .filter(|count| *count > 0)
+            .map_or_else(String::new, |count| count.to_string()),
     }
 }
 

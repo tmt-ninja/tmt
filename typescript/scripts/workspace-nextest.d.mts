@@ -20,6 +20,26 @@ export function compareInventories(
     >;
   }
 ): TestCase[];
+export function admitRemoteInventory(
+  cargo: (Parameters<typeof compareInventories>[0][number] & {
+    manifestPath: string;
+    packageId: string;
+    targetName: string;
+    targetKind: string[];
+  })[],
+  nextest: {
+    'rust-suites': Record<
+      string,
+      Parameters<typeof compareInventories>[1]['rust-suites'][string] & {
+        'package-name': string;
+        'package-id': string;
+        'binary-name': string;
+        kind: string;
+      }
+    >;
+  },
+  manifestPath: string
+): void;
 export function verifyExecution(
   cases: TestCase[],
   log: string,
@@ -135,7 +155,8 @@ export function planPartitionRecovery(
   collector: Record<string, string>,
   states: { producer: string; consumers: string },
   read: (resource: string) => unknown,
-  workflowHead?: string
+  workflowHead?: string,
+  expectedPartitions?: number
 ): PartitionSelection;
 
 /** Owns one bounded command and its durable phase evidence. */

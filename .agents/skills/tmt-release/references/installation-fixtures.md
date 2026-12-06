@@ -66,7 +66,7 @@ cargo build --locked --manifest-path rust/Cargo.toml -p tmt-test-support --examp
 ```
 
 The example is selected from `rust/target/debug/examples/recording-cli-fixture`,
-matching the host architecture (including an x64 Node/Rust pair under Rosetta).
+matching the host architecture.
 Both native-process CI scopes build it. The synthetic driver archive's
 `NATIVE-INSTALL.md` contains JSON with absolute `executable` and `log` fixture
 paths; the driver records the first two arguments and replaces itself with the

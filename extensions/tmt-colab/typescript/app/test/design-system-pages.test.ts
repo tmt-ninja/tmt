@@ -12,7 +12,6 @@ import type { Bundle } from '../../../../../design/systems/compiler.mjs';
 import { SaveNotApplied, SaveOutcomeUnknown, SaveRefused } from '../src/save.js';
 import {
   builtInDesign,
-  builtInLink,
   ensureBuiltInDiscussion,
   findBuiltInDiscussion,
 } from '../src/design-built-in.js';
@@ -793,6 +792,7 @@ describe('template, publish and the renderer source', () => {
       'acme-dialog',
       'acme-dialog-drawer-panel',
       'acme-disclosure',
+      'acme-divider-block',
       'acme-dropdown-menu',
       'acme-ds-scope',
       'acme-editorial',
@@ -820,6 +820,7 @@ describe('template, publish and the renderer source', () => {
       'acme-pattern',
       'acme-popover',
       'acme-question-block',
+      'acme-quote-block',
       'acme-rich-input',
       'acme-section',
       'acme-select',
@@ -1452,7 +1453,7 @@ describe('the built-in tmt GUI in Design (#6060)', () => {
       ['section', 'Patterns'],
     ]);
     expect(entry.tree.children[0]!.children.map((node) => [node.key, node.title])).toEqual([
-      ['', 'Introduction'],
+      ['', 'Overview'],
       ['principles', 'Principles'],
     ]);
     expect(page('principles')!.source).toContain('Red is rare');
@@ -1470,7 +1471,8 @@ describe('the built-in tmt GUI in Design (#6060)', () => {
     const source = page('components/button')!.source;
     expect(source).toContain('<meta name="tmt-ds" content="tmt-gui">');
     expect(source).toContain('<tmt-ui-component-docs page="components/button">');
-    expect(page('')!.source).toContain(`href="${builtInLink('components/button')}"`);
+    // The root is the overview, which Design draws itself (#7113).
+    expect(page('')).toBeUndefined();
     expect(pages.size).toBe(before);
     expect(open.edits).toBe(0);
     expect((await listDesignSystems(transport)).systems).toEqual([]);
@@ -1621,10 +1623,19 @@ describe('the design-system page check on a Colab page (#6062)', () => {
       .default as unknown as Bundle;
     const vectors = (await import('../../../contracts/vectors/design-component-check-v1.json'))
       .default;
-    for (const { tag, attrs, codes } of vectors) {
+    for (const { tag, attrs, codes, ...rest } of vectors) {
+      const { text, style } = rest as { text?: string; style?: string };
       expect(
         checkPageElements(
-          [{ tag, attrs: attrs as Record<string, string> }],
+          [
+            // The page's own `<style>`, when the case has one (#7287).
+            ...(style === undefined ? [] : [{ tag: 'style', attrs: {}, text: style }]),
+            {
+              tag,
+              attrs: attrs as Record<string, string>,
+              ...(text === undefined ? {} : { text }),
+            },
+          ],
           { system: 'tmt-gui' },
           bundle,
         ).map((f) => f.code),

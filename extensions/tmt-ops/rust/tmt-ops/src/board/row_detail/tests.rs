@@ -979,7 +979,7 @@ fn a_restored_send_whose_record_is_gone_says_it_is_truncated_and_how_to_open_it(
     let screen = text(&draw(&app, 148, 51));
     assert!(screen.contains("A long message cut to its"), "{screen}");
     assert!(
-        screen.contains("◌ input truncated · source not fully retained"),
+        screen.contains("! input truncated · source not fully retained"),
         "{screen}"
     );
 }
@@ -1179,7 +1179,7 @@ fn answered_capture_survives_restart_as_reply_block_with_truncation() {
         .find("The scheduler is ready.")
         .unwrap_or_else(|| panic!("{screen}"));
     assert!(prompt < label && label < answer);
-    assert!(screen.contains("◌ answer truncated · full text in the agent's pane"));
+    assert!(screen.contains("! answer truncated · full text in the agent's pane"));
     assert!(!screen.contains("turn output"));
 }
 #[test]

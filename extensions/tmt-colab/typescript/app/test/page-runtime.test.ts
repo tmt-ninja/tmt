@@ -48,13 +48,10 @@ function serve(overrides: Record<string, Response | string> = {}) {
   return fetched;
 }
 
-test('a chunk sits next to the renderer: mount-relative, or the root on the hosted origin', () => {
+test('a chunk sits next to the mounted renderer', () => {
   const path = 'assets/colab-runtime-base-0000000000000000.js';
   expect(runtimeUrl('http://127.0.0.1:4179/r/abcdefghijklmnop/x/colab/', path)).toBe(
     `http://127.0.0.1:4179/r/abcdefghijklmnop/x/colab/${path}`,
-  );
-  expect(runtimeUrl('https://tmt-colab.web.app/s/anything', path)).toBe(
-    `https://tmt-colab.web.app/${path}`,
   );
 });
 

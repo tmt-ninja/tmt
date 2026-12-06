@@ -161,17 +161,38 @@ for (const width of [390, 1440])
               getComputedStyle(node).textOverflow === 'ellipsis',
           ),
       ).toBe(true);
-      await expect(root.locator('.tmt-page-list-tabs-row')).not.toHaveCSS('box-shadow', 'none');
-      expect(
-        await root
-          .locator('.tmt-page-list-tabs-row')
-          .evaluate((node) =>
-            Math.abs(
-              node.getBoundingClientRect().width -
-                node.parentElement!.getBoundingClientRect().width,
+      await expect(root.locator('.tmt-page-list-tabs-row')).toHaveCSS('box-shadow', 'none');
+      await expect(root.getByRole('tablist', { name: 'Page views' })).toHaveCSS(
+        'border-top-left-radius',
+        '14px',
+      );
+      if (width === 1440) {
+        // Stage tabs and Filter/search share the row at 1440 (#7113): tabs on left, controls flush right.
+        const layout = await root.locator('.page-stage-tabs').evaluate((node) => {
+          const parent = node.querySelector('[data-slot="tabs"]')!.getBoundingClientRect();
+          const tabs = node.querySelector('.tmt-page-list-tabs-row')!.getBoundingClientRect();
+          const controls = node.querySelector('.page-list-controls')!.getBoundingClientRect();
+          return {
+            leftGap: Math.abs(tabs.left - parent.left),
+            rightGap: Math.abs(controls.right - parent.right),
+            clear: controls.left >= tabs.right - 1,
+          };
+        });
+        expect(layout.leftGap).toBeLessThanOrEqual(1);
+        expect(layout.rightGap).toBeLessThanOrEqual(1);
+        expect(layout.clear).toBe(true);
+      } else {
+        expect(
+          await root
+            .locator('.tmt-page-list-tabs-row')
+            .evaluate((node) =>
+              Math.abs(
+                node.getBoundingClientRect().width -
+                  node.parentElement!.getBoundingClientRect().width,
+              ),
             ),
-          ),
-      ).toBeLessThanOrEqual(1);
+        ).toBeLessThanOrEqual(1);
+      }
       await expect(
         root.locator('.page-list-filter-menu svg.lucide-list-filter:visible'),
       ).toHaveCount(1);
@@ -193,7 +214,7 @@ for (const width of [390, 1440])
         .locator('.tmt-page-list-pin .tmt-page-list-project')
         .first()
         .evaluate((node) => getComputedStyle(node).fontFamily);
-      expect(rowFont).not.toBe(pinFont);
+      expect(pinFont).toBe(rowFont);
       await page.screenshot({ path: await capturePath(`5972-filled-${width}-${theme}.png`) });
       await root.getByRole('checkbox', { name: 'Select Review 2', exact: true }).check();
       await expect(root.getByRole('region', { name: 'Bulk actions' })).toBeVisible();
@@ -224,9 +245,8 @@ for (const width of [390, 1440])
           for (const column of layout.fitted)
             expect(column.width, `${column.name} at ${at}`).toBeLessThanOrEqual(column.needs + 2);
           expect(Math.abs(layout.title - layout.rest)).toBeLessThanOrEqual(2);
-          // On main the title track here is 320px at 1440, its #6646 ideal, while the other
-          // columns grow to their caps; with this change it is about 530px on macOS Chromium.
-          if (at === 1440) expect(layout.title).toBeGreaterThanOrEqual(450);
+          // At the desktop catalogue cap the title still has its #6646 ideal width.
+          if (at === 1440) expect(layout.title).toBeGreaterThanOrEqual(320);
         }
         await page.setViewportSize({ width, height: 900 });
       }

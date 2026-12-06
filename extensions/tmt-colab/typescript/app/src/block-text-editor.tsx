@@ -1,5 +1,5 @@
 import { ticketLinks, type TicketLinks } from './ticket-links.js';
-import { useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { LexicalExtensionComposer } from '@lexical/react/LexicalExtensionComposer';
 import { ReactExtension } from '@lexical/react/ReactExtension';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
@@ -23,6 +23,7 @@ import {
 } from 'lexical';
 import { textMerge } from '@tmt/colab-client';
 import { linkHref } from '@tmt/browser-ui/blocks';
+import { BlockLinkPopover, type LinkTarget } from './block-link-popover.js';
 import { caretThrough } from './block-text-sync.js';
 import { BLOCK_TEXT_BYTES, type Mark } from './blocks.js';
 import { byteLength } from './closed.js';
@@ -35,8 +36,16 @@ const blockTextExtension = defineExtension({
   namespace: 'TmtBlockText',
   // No editor history: ⌘Z goes to the page's one history for this tab, in time order (#6742).
   dependencies: [PlainTextExtension, ReactExtension],
-  // Inline code draws as the design system's, as it does at rest (`MarkedText`).
-  theme: { text: { code: 'tmt-block-inline-code' } },
+  // Inline code draws as the design system's, as it does at rest (`MarkedText`); strike and
+  // underline draw as their text decorations (#7218).
+  theme: {
+    text: {
+      code: 'tmt-block-inline-code',
+      strikethrough: 'tmt-block-edit-strike',
+      underline: 'tmt-block-edit-underline',
+      underlineStrikethrough: 'tmt-block-edit-underline-strike',
+    },
+  },
   $initialEditorState: () => {
     $getRoot().append($createParagraphNode());
   },
@@ -86,6 +95,28 @@ function domRange(root: HTMLElement, text: string): { at: number; from: number; 
     : at;
   return { at, from: Math.min(at, focus), to: Math.max(at, focus) };
 }
+/** Scalar `from..to` of `text` as a DOM range over `root`'s text nodes. */
+function textRange(root: HTMLElement, text: string, from: number, to: number): Range | undefined {
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+  const [start, end] = [utf16Offset(text, from), utf16Offset(text, to)];
+  let seen = 0;
+  let started = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const size = node.textContent?.length ?? 0;
+    if (!started && start <= seen + size) {
+      range.setStart(node, start - seen);
+      started = true;
+    }
+    if (started && end <= seen + size) {
+      range.setEnd(node, end - seen);
+      return range;
+    }
+    seen += size;
+  }
+  return undefined;
+}
 /** A Lexical point as a scalar offset in the block's text. */
 const $scalar = (key: string, offset: number, type: 'text' | 'element'): number => {
   const text = $text();
@@ -113,10 +144,30 @@ const $selected = (): { anchor: number; focus: number } => {
 const $caret = (): number => $selected().anchor;
 
 /** Lexical's text formats for the flag marks. A link draws with the design system's link look
- * (`.tmt-block-link`) as a node style; an @agent or @block mark draws as its text while typed in. */
-const FORMATS = { bold: 'bold', italic: 'italic', code: 'code' } as const;
+ * (`.tmt-block-link`) and a colour or highlight with its palette token (#7218), as one node style;
+ * an @agent or @block mark draws as its text while typed in. */
+const FORMATS = {
+  bold: 'bold',
+  italic: 'italic',
+  code: 'code',
+  strike: 'strikethrough',
+  underline: 'underline',
+} as const;
 const LINK_STYLE =
   'color: var(--tmt-ui-color-text-action); text-decoration: underline; text-underline-offset: 2px';
+/** The node style for a part's link, colour and highlight; the values passed the page's check. */
+const styleOf = (on: readonly Mark[]): string =>
+  on
+    .flatMap((mark) =>
+      mark.mark === 'link'
+        ? [LINK_STYLE]
+        : mark.mark === 'color'
+          ? [`color: var(--tmt-ui-color-mark-${mark.value})`]
+          : mark.mark === 'highlight'
+            ? [`background-color: var(--tmt-ui-surface-highlight-${mark.value})`]
+            : [],
+    )
+    .join('; ');
 
 /** The text split where its marks change, each part with the marks on it. */
 function segments(text: string, marks: readonly Mark[] = []) {
@@ -127,7 +178,7 @@ function segments(text: string, marks: readonly Mark[] = []) {
   const at = [...cuts].sort((a, b) => a - b);
   return at.slice(0, -1).map((from, i) => ({
     text: chars.slice(from, at[i + 1]).join(''),
-    on: marks.filter((mark) => mark.from <= from && mark.to > from).map((mark) => mark.mark),
+    on: marks.filter((mark) => mark.from <= from && mark.to > from),
   }));
 }
 
@@ -142,9 +193,10 @@ const $replace = (
   const nodes: TextNode[] = [];
   for (const part of segments(text, marks)) {
     const node = $createTextNode(part.text);
-    for (const mark of part.on)
+    for (const { mark } of part.on)
       if (mark in FORMATS) node.toggleFormat(FORMATS[mark as keyof typeof FORMATS]);
-      else if (mark === 'link') node.setStyle(LINK_STYLE);
+    const style = styleOf(part.on);
+    if (style) node.setStyle(style);
     nodes.push(node);
   }
   paragraph.append(...nodes);
@@ -166,8 +218,8 @@ const $replace = (
 };
 /** How text and marks look in the editor, as runs of one look: for telling whether the editor
  * already draws `marks`, so equal looks never redraw under the person's typing. */
-function looks(parts: { text: string; format: number; styled: boolean }[]): string {
-  const runs: { text: string; format: number; styled: boolean }[] = [];
+function looks(parts: { text: string; format: number; styled: string }[]): string {
+  const runs: { text: string; format: number; styled: string }[] = [];
   for (const part of parts) {
     const last = runs.at(-1);
     if (last && last.format === part.format && last.styled === part.styled) last.text += part.text;
@@ -175,16 +227,16 @@ function looks(parts: { text: string; format: number; styled: boolean }[]): stri
   }
   return JSON.stringify(runs);
 }
-const FORMAT_BITS = { bold: 1, italic: 2, code: 16 } as const;
+const FORMAT_BITS = { bold: 1, italic: 2, strike: 4, underline: 8, code: 16 } as const;
 const looksOf = (text: string, marks: readonly Mark[] | undefined) =>
   looks(
     segments(text, marks).map((part) => ({
       text: part.text,
       format: part.on.reduce(
-        (bits, mark) => bits | (FORMAT_BITS[mark as keyof typeof FORMAT_BITS] ?? 0),
+        (bits, { mark }) => bits | (FORMAT_BITS[mark as keyof typeof FORMAT_BITS] ?? 0),
         0,
       ),
-      styled: part.on.includes('link'),
+      styled: styleOf(part.on),
     })),
   );
 const $looks = () =>
@@ -193,8 +245,8 @@ const $looks = () =>
       .getAllTextNodes()
       .map((node) => ({
         text: node.getTextContent(),
-        format: node.getFormat() & (1 | 2 | 16),
-        styled: node.getStyle() !== '',
+        format: node.getFormat() & (1 | 2 | 4 | 8 | 16),
+        styled: node.getStyle(),
       })),
   );
 
@@ -209,7 +261,7 @@ export interface BlockTextEditorProps {
   label: string;
   /** The text to show. A change from the page replaces the editor's text and places the caret. */
   text: string;
-  /** The text's marks: bold, italic and code as Lexical formats, a valued mark underlined. A
+  /** The text's marks: the flag marks as Lexical formats, a link, colour or highlight as a style. A
    * change to them alone redraws the text and keeps the selection. */
   marks?: readonly Mark[];
   /** Where the caret goes when `text` comes from the page, as a scalar offset. */
@@ -232,6 +284,9 @@ export interface BlockTextEditorProps {
   references?: TicketLinks;
   /** A URL pasted over a selected range: the block may link the range instead of pasting. */
   onPasteUrl?(url: string, text: string, range: TextRange): boolean;
+  /** The link popover set (a URL) or removed (`null`) the link on `range` of `text`; false when the
+   * block took nothing. Without it ⌘K opens no popover (#7218). */
+  onSetLink?(url: string | null, text: string, range: TextRange): boolean;
   /** Text or HTML pasted at `range`: true when the block made blocks of it instead (#6742). */
   onPasteStructure?(html: string, plain: string, text: string, range: TextRange): boolean;
   placeholder?: string;
@@ -264,6 +319,7 @@ function Editor({
   onFull,
   onKey,
   onPasteUrl,
+  onSetLink,
   onPasteStructure,
   onLink,
   references,
@@ -410,7 +466,53 @@ function Editor({
     return () => root.removeEventListener('beforeinput', beforeInput, true);
   }, [editor, maxBytes, onFull, textFits]);
   useEffect(() => editor.focus(), [editor]);
-  return (
+  /** The range ⌘K opened the link popover on, with the text it was opened in (#7218). */
+  const [link, setLink] = useState<LinkTarget & { text: string }>();
+  /** Close the popover; with `refocus`, the text takes the focus back with the range selected
+   * (focus in the field took the editor's selection away). */
+  const closeLink = (refocus: boolean) => {
+    setLink(undefined);
+    if (!refocus || !link) return;
+    const now = editor.getEditorState().read($text);
+    if (now === link.text) {
+      pageText.current = now;
+      editor.update(() => $replace(now, displayMarks, link.from, link.to), {
+        tag: [PAGE_TAG, HISTORY_MERGE_TAG],
+      });
+    }
+    editor.focus();
+  };
+  // The field takes the focus, which drops the selection; a decoration keeps the target marked
+  // while the popover is open, as the comment composer does.
+  useEffect(() => {
+    const root = editor.getRootElement();
+    if (!link || !root || typeof Highlight === 'undefined') return;
+    const range = textRange(root, link.text, link.from, link.to);
+    if (!range) return;
+    CSS.highlights.set('tmt-block-link-target', new Highlight(range));
+    return () => {
+      CSS.highlights.delete('tmt-block-link-target');
+    };
+  }, [editor, link]);
+  /** ⌘/Ctrl+K: a selection opens the popover on it, a caret in a link selects that link and opens
+   * it; a caret anywhere else does nothing. */
+  const openLink = (now: string, from: number, to: number) => {
+    const links = (marks ?? []).filter((mark) => mark.mark === 'link');
+    const run =
+      from === to
+        ? links.find((mark) => mark.from <= from && from <= mark.to)
+        : links.find((mark) => mark.from <= from && to <= mark.to);
+    if (from === to && !run) return;
+    const range = from === to ? { from: run!.from, to: run!.to } : { from, to };
+    if (from === to) {
+      pageText.current = now;
+      editor.update(() => $replace(now, displayMarks, range.from, range.to), {
+        tag: [PAGE_TAG, HISTORY_MERGE_TAG],
+      });
+    }
+    setLink({ ...range, value: typeof run?.value === 'string' ? run.value : '', text: now });
+  };
+  const content = (
     <ContentEditable
       className="tmt-block-editor-text"
       aria-label={label}
@@ -470,18 +572,52 @@ function Editor({
         }
       }}
       onKeyDownCapture={(event) => {
-        if (!onKey) return;
         // An IME composition owns its keys until it ends.
         if (event.nativeEvent.isComposing) return;
         const now = editor.getEditorState().read($text);
         // The caret from the DOM: Lexical takes a selection change on the next `selectionchange`,
         // so at a keydown its own selection can still be an earlier one.
         const { at, from, to } = domRange(event.currentTarget, now);
-        if (onKey(event, now, at, { from, to })) {
+        if (
+          onSetLink &&
+          (event.metaKey || event.ctrlKey) &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === 'k'
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          openLink(now, from, to);
+          return;
+        }
+        if (onKey?.(event, now, at, { from, to })) {
           event.preventDefault();
           event.stopPropagation();
         }
       }}
     />
+  );
+  if (!link) return content;
+  const range = { from: link.from, to: link.to };
+  return (
+    <>
+      {content}
+      <BlockLinkPopover
+        target={link}
+        onApply={(url) => {
+          closeLink(true);
+          onSetLink?.(url, link.text, range);
+        }}
+        onRemove={() => {
+          closeLink(true);
+          onSetLink?.(null, link.text, range);
+        }}
+        onOpen={(href) => {
+          closeLink(false);
+          onLink?.(href);
+        }}
+        onClose={closeLink}
+      />
+    </>
   );
 }

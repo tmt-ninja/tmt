@@ -24,7 +24,7 @@ const mode = new URL(location.href).searchParams.get('state') ?? 'injected';
 tmtSettingsPage(
   {
     signal: controller.signal,
-    setTitle: (title, ancestors) =>
+    setTitle: (title, ancestors, documentTitle, chips, hiddenTitle) =>
       setRouteTitle(
         {
           ...shell,
@@ -34,6 +34,9 @@ tmtSettingsPage(
         },
         title,
         ancestors,
+        documentTitle,
+        chips,
+        hiddenTitle,
       ),
     setMenu(menu) {
       shell.update({ rail, menu });

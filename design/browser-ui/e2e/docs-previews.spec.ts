@@ -251,11 +251,12 @@ test('a phone shell preview uses its own width and opens its drawer locally', as
     .locator('.gallery-pair')
     .filter({ has: page.getByRole('heading', { name: 'Phone (390 px, ≤900 px layout)' }) });
   const stage = pair.locator('[data-preview-frame]').first();
-  const opener = stage.getByRole('button', { name: 'Open navigation' });
+  const opener = stage.locator('.tmt-ui-shell-open');
   await expect(opener).toBeVisible();
+  // The stage's bar is the shared top bar (#7026), at its phone height.
   expect(
     await stage
-      .locator('.tmt-ui-header')
+      .locator('.tmt-ui-topbar')
       .first()
       .evaluate((node) => getComputedStyle(node).height),
   ).toBe('56px');
@@ -276,33 +277,166 @@ test('the phone drawer preview opens its own drawer and no other', async ({ page
   }
   const drawer = page
     .locator('.gallery-pair')
-    .filter({ has: page.getByRole('heading', { name: 'Phone navigation drawer' }) });
-  const openers = page.getByRole('button', { name: 'Open navigation' });
-  await expect(drawer.getByRole('button', { name: 'Open navigation' })).toHaveCount(2);
+    .filter({ has: page.getByRole('heading', { name: 'Phone menu, open' }) });
+  const openers = page.locator('.tmt-ui-shell-open');
+  await expect(drawer.locator('.tmt-ui-shell-open')).toHaveCount(2);
   for (const stage of await drawer.locator('[data-preview-frame]').all()) {
-    await expect(stage.getByRole('button', { name: 'Open navigation' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+    await expect(stage.locator('.tmt-ui-shell-open')).toHaveAttribute('aria-expanded', 'true');
     await expect(stage.getByRole('navigation', { name: 'TMT' })).toBeVisible();
   }
   // Every other phone scene keeps its drawer shut.
   await expect(openers.and(page.locator('[aria-expanded="true"]'))).toHaveCount(2);
 });
 
+test('the Shell example can opt into a flat top bar in both themes', async ({ page }) => {
+  await page.goto(`${docs}/ds/gui/browser/shell`);
+  const pair = (name: string) =>
+    page.locator('.gallery-pair').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  const flat = pair('Shared common top bar · flat surface').locator('.tmt-ui-shell-bar');
+  const standard = pair('Shared common top bar · React adapter').locator('.tmt-ui-shell-bar');
+  await expect(flat).toHaveCount(2);
+  await expect(standard).toHaveCount(2);
+  for (let i = 0; i < 2; i++) {
+    const bar = flat.nth(i);
+    const defaultBar = standard.nth(i);
+    await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(bar.locator('.tmt-ui-topbar')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
+    expect(await defaultBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+      'none',
+    );
+    expect((await bar.boundingBox())?.height).toBe((await defaultBar.boundingBox())?.height);
+    await expect(bar.getByRole('button', { name: 'Module action' })).toBeVisible();
+  }
+});
+
 test('a wide shell preview stays wide inside a phone viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto(`${docs}/ds/gui/browser/shell`);
   const pair = page.locator('.gallery-pair').filter({
-    has: page.getByRole('heading', { name: 'BrowserShell · rail expanded with module menu' }),
+    has: page.getByRole('heading', { name: 'BrowserShell · the pill and the bar' }),
   });
   const stage = pair.locator('[data-preview-frame]').first();
-  await expect(stage.getByRole('navigation', { name: 'TMT' })).toBeVisible();
+  // The wide stage's pill names `tmt · <module>`; the menu stays closed until it is opened.
+  await expect(stage.locator('.tmt-ui-shell-open-word')).toHaveCSS('position', 'static');
+  await expect(stage.getByRole('navigation', { name: 'TMT' })).toBeHidden();
   expect(
     await stage
-      .locator('.tmt-ui-header')
+      .locator('.tmt-ui-topbar')
       .first()
       .evaluate((node) => getComputedStyle(node).height),
   ).toBe('62px');
-  await expect(stage.locator('.tmt-ui-shell-open')).toBeHidden();
 });
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const) {
+  test(`Chat examples preserve content, contrast and sending at ${width} in ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+    await page.goto(`${docs}/ds/gui/components/chat`);
+
+    const examples = page.getByRole('region', { name: 'Chat example' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(examples).toHaveCount(3);
+    const conversation = examples.first();
+    const own = conversation.locator('.tmt-chat-bubble[data-side="own"]');
+    const agent = conversation.locator('.tmt-chat-bubble[data-side="agent"]');
+    await expect(agent.locator('time')).toHaveAttribute('datetime', '15:30');
+    const ownByline = own.locator('.tmt-ui-visually-hidden');
+    await expect(ownByline).toHaveCSS('position', 'absolute');
+    await expect(ownByline).toContainText('You');
+    await expect(ownByline.locator('time')).toHaveAttribute('datetime', '15:29');
+    const accessible = await own.ariaSnapshot();
+    expect(accessible).toMatch(/You[\s\S]*15:29[\s\S]*Keep the/);
+    await expect(conversation.locator('.tmt-chat-message-footer')).toHaveCount(0);
+    const [ownBox, agentBox] = await Promise.all([own.boundingBox(), agent.boundingBox()]);
+    expect(ownBox!.x).toBeGreaterThan(agentBox!.x);
+    const link = own.getByRole('link', { name: 'outline markers' });
+    await page.keyboard.press('Tab');
+    await link.focus();
+    expect(
+      await link.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const bubble = getComputedStyle(element.closest('.tmt-chat-bubble')!);
+        return (
+          style.color === bubble.color &&
+          style.color !== bubble.backgroundColor &&
+          style.outlineStyle === 'solid' &&
+          style.outlineColor === style.color &&
+          style.textDecorationLine.includes('underline')
+        );
+      }),
+    ).toBe(true);
+    await expect(own).toHaveCSS('user-select', 'text');
+    expect(
+      await link.evaluate(
+        (element) => document.getElementById(element.getAttribute('href')!.slice(1))?.textContent,
+      ),
+    ).toContain('Updated the outline');
+
+    const status = examples.nth(1).getByRole('status');
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+    await expect(status).toContainText('Received. Updating the mockup.');
+    const dots = status.locator('[aria-hidden="true"] > span');
+    await expect(dots).toHaveCount(3);
+    await expect(dots.first()).toHaveCSS('animation-name', 'none');
+    const filled = examples.last();
+    await expect(filled.getByRole('button', { name: 'Remove outline.png' })).toBeVisible();
+
+    const reference = filled.getByRole('link', { name: '↳ Outline' });
+    const attachment = filled.locator('.tmt-chat-composer-attachments .tmt-ui-chip');
+    await expect(reference).toHaveCSS('text-decoration-line', 'none');
+    await expect(reference).toHaveCSS('font-weight', '500');
+    await expect(attachment.locator('.tmt-ui-chip-label svg')).toBeVisible();
+    expect((await reference.boundingBox())!.height).toBe((await attachment.boundingBox())!.height);
+    const [referenceRadius, attachmentRadius] = await Promise.all(
+      [reference, attachment].map((chip) =>
+        chip.evaluate((node) => getComputedStyle(node).borderRadius),
+      ),
+    );
+    expect(referenceRadius).toBe(attachmentRadius);
+
+    const filledBubble = filled.locator('.tmt-chat-bubble[data-side="agent"]');
+    await expect(filledBubble.locator('pre')).toBeVisible();
+    expect(await filledBubble.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
+      true,
+    );
+
+    if (process.env.BROWSER_UI_CHAT_CAPTURE_DIR) {
+      await page.screenshot({
+        path: `${process.env.BROWSER_UI_CHAT_CAPTURE_DIR}/chat-${width}-${theme}.png`,
+        fullPage: true,
+      });
+    }
+
+    await reference.hover();
+    await expect(reference).toHaveCSS('text-decoration-line', 'underline');
+
+    const send = conversation.getByRole('button', { name: 'Send message' });
+    await expect(send).toBeDisabled();
+    const editor = conversation.getByRole('textbox', { name: 'Message' });
+    const longUrl = `https://example.com/${'outline-marker'.repeat(35)}`;
+    await editor.fill(longUrl);
+    await expect(send).toBeEnabled();
+    await editor.press('Enter');
+    const sent = conversation.getByText(longUrl, { exact: true });
+    await expect(sent).toHaveCount(1);
+    const sentByline = sent.locator('..').locator('.tmt-ui-visually-hidden');
+    await expect(sentByline).toHaveText('You');
+    await expect(sentByline.locator('time')).toHaveCount(0);
+    expect(
+      await sent.evaluate((element) => {
+        const bubble = element.closest('.tmt-chat-bubble')!;
+        return bubble.scrollWidth <= bubble.clientWidth + 1;
+      }),
+    ).toBe(true);
+    await expect(send).toBeDisabled();
+  });
+}

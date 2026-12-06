@@ -83,7 +83,7 @@ A `Theme` is a built-in base plus per-role overrides:
 | `terminal`  | the tokens' terminal column: the terminal's own 16 colors                      |
 | `mono`      | bold (`accent`, `waiting`, `review`, `blocked`) and dim (`muted`, `dim`)       |
 
-`auto` is valid in Squad's `squad.toml` `[board.theme]` and
+`auto` is valid in Ops' `ops.toml` `[board.theme]` and
 `[squad.<name>.theme]` layers, including both picker scopes. The global
 `config.json` theme rejects `auto` with a board-only hint; CLI colors and defaults
 are unchanged. `Base::Auto` is selectable by board callers; `Theme::default()`
@@ -133,15 +133,15 @@ The Squad board uses `muted` for inactive tabs, summaries, column headers,
 pane titles and footer hints; `dim` remains for borders, empty values, times,
 staleness and scroll marks. Focus uses `accent` and bold. Each squad tab and
 quick-switcher entry reserves a two-cell leading mark slot: `◆ ` for waiting,
-else `✗ ` for blocked, else two spaces. The dominant count follows the name;
-both states append blocked `✗n` (`◆ product 2 ✗1`). Only the leading mark
-and appended `✗n` use bold configured attention colors. Tab names and primary
+else `✕ ` for blocked, else two spaces. The dominant count follows the name;
+both states append blocked `✕n` (`◆ product 2 ✕1`). Only the leading mark
+and appended `✕n` use bold configured attention colors. Tab names and primary
 counts are bold when selected (in `text` on the selection background) or inactive muted; the switcher keeps its own
 selected-row style. Selection spans the whole tab, including the slot and all
 counts. Overflow counters retain their aggregate attention colors. The selected
 row uses the `selection` background. On it, `muted`, `dim`, `accent`, `link` and
 state-colored (`waiting`, `working`, `review`, `blocked`) words paint in `text`,
-keeping bold and underline; marks (`◆ ✗ ◐ ● ✓ ◌ !`) keep their color. Without a background color
+keeping bold and underline; marks (`◆ ✕ ◐ ● ✓ ◌ !`) keep their color. Without a background color
 (`terminal`, `mono`, 16 colors or `NO_COLOR`), selection uses reverse video
 with one common foreground across the grid row, including empty and wrapped
 cells and its age label. Per-cell colors and dim are dropped in that fallback;
@@ -151,7 +151,7 @@ pane tabs keep their foreground and width, adding the same selection background
 or reverse fallback.
 
 The Squad home tab uses an accent reverse block labelled `▚ tmt`, with separate
-◆/✗ counts inside; underline indicates the selected home. It reuses `accent`,
+◆/✕ counts inside; underline indicates the selected home. It reuses `accent`,
 `waiting` and `blocked` at the resolved depth, including `NO_COLOR`. Other tabs
 retain the mark-slot and selection rules above. A shared squad prefix is bold
 accent; its following dot and the separators after home, before groups and between
@@ -177,25 +177,30 @@ Each mark has one meaning everywhere (`mark::Mark` for command-line marks; the
 fold and meter marks below are board-only). `Mark::description` owns the canonical meaning;
 a test checks every shared mark's symbol and description against the design
 tokens. Additional marks stay labelled board only. Presence marks are `●`, `○`
-or `◌`; `◆` leads a decision row when the reader must act:
+or `◌`; `◆` leads a decision row when the reader must act. `Mark::glyph` draws a
+shared mark as its symbol or, when `Glyphs::from_env` finds a set locale that is
+not UTF-8 (including `C` and `POSIX`), as its ASCII form below; an unset locale
+stays Unicode and `NO_COLOR` never changes glyphs. Each ASCII form is distinct:
 
-| Mark       | Meaning                                                                                   |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `●`        | running or active                                                                         |
-| `○`        | offline or ended                                                                          |
-| `◌`        | bound to a pane, no agent running                                                         |
-| `↻`        | leads a resume action (`↻ tmt resume <name>`), never a row's state                        |
-| `✓`        | done                                                                                      |
-| `◐`        | in review, waiting on someone else (board only)                                           |
-| `✗`        | failed or blocked                                                                         |
-| `!`        | warning                                                                                   |
-| `?`        | a detected pane with no identity, dim (`tmt ls --detected` only)                          |
-| `◆`        | waits on your decision                                                                    |
-| `▾`        | an open foldable pane in a toggle hint (board only)                                       |
-| `▸`        | folded Squad board pane (board only)                                                      |
-| `≠`        | differs from all boards (this squad overrides it; board only)                             |
-| `~`        | approximate observed token total from incomplete coverage (board only)                    |
-| `▁▂▃▄▅▆▇█` | completed-request trend: ▁ measured zero, ▂–█ relative totals, blank no data (board only) |
+| Mark       | ASCII | Meaning                                                                                   |
+| ---------- | ----- | ----------------------------------------------------------------------------------------- |
+| `●`        | `*`   | running or active                                                                         |
+| `○`        | `o`   | offline or ended                                                                          |
+| `◌`        | `.`   | bound to a pane, no agent running                                                         |
+| `↻`        | `@`   | leads a resume action (`↻ tmt resume <name>`), never a row's state                        |
+| `✓`        | `+`   | done                                                                                      |
+| `◐`        | `%`   | in review, waiting on someone else                                                        |
+| `▪`        | `$`   | a plain program, not an agent                                                             |
+| `⚑`        | `&`   | keep the reply to this message                                                            |
+| `✕`        | `x`   | failed or blocked                                                                         |
+| `!`        | `!`   | warning                                                                                   |
+| `?`        |       | a detected pane with no identity, dim (`tmt ls --detected` only)                          |
+| `◆`        | `#`   | waits on your decision                                                                    |
+| `▾`        |       | an open foldable pane in a toggle hint (board only)                                       |
+| `▸`        |       | folded Squad board pane (board only)                                                      |
+| `≠`        |       | differs from all boards (this squad overrides it; board only)                             |
+| `~`        |       | approximate observed token total from incomplete coverage (board only)                    |
+| `▁▂▃▄▅▆▇█` |       | completed-request trend: ▁ measured zero, ▂–█ relative totals, blank no data (board only) |
 
 The board also uses the glyphs below outside the shared `Mark` set. They label
 controls and measurements or give contextual indications. In particular, `◷`
@@ -208,7 +213,6 @@ a reason; other ambiguous-width or emoji glyphs in checked labels fail.
 
 | Glyph        | Use                                                                               |
 | ------------ | --------------------------------------------------------------------------------- |
-| `▪`          | saved agent or squad pin in the name-cell slot                                    |
 | `↩`          | reply direction in Recent exchanges                                               |
 | `↔` `↕`      | pane divider resize axes                                                          |
 | `▒` `░` `■`  | usage provider segments and legend keys                                           |
@@ -519,7 +523,7 @@ overlays above keep their own keys until they move onto it.
 | empty   | a short phrase in parentheses: `(no notes yet)`               | `muted`            |
 | loading | `⠋ loading` on the summary line, only after a moment          | `dim`              |
 | partial | the data plus one line saying what is missing and why         | `waiting` with `!` |
-| error   | `✗` and one sentence: what failed and what to do              | `blocked`          |
+| error   | `✕` and one sentence: what failed and what to do              | `blocked`          |
 | success | `✓` and a short confirmation, cleared on the next key         | `working`          |
 | caution | `!` and one sentence, such as a setting that now stays pinned | `waiting`          |
 
@@ -540,7 +544,11 @@ drew, is synchronized (`?2026`), and turns autowrap off while rows draw, so a ro
 a terminal draws wider than measured (ambiguous-width glyphs) is clipped instead
 of wrapping onto another block. An unchanged frame is not written. A finished
 block leaves the region and is never redrawn. Output during progress prints
-above the region through it.
+above the region through it. Blocks keep the plan's order, whatever order the
+products start in. The region never moves above the top of the screen: when the
+blocks do not fit the terminal's height, each draws as one row (mark, title and
+the step it has reached); when even those rows do not fit, or the height is
+unknown, the run appends one line per step reached instead of redrawing.
 
 ### Narrow widths
 
@@ -568,7 +576,7 @@ The full layout is designed for 80 columns and wider.
 | input value      | `text`, cursor `▏` | —                                  | `muted`           |
 | scroll position  | `muted`            | —                                  | —                 |
 
-Attention marks (`◆`, `✗`) keep their own roles in every state, including selection with a background. Without a background color, selection follows Themes: one common foreground in reverse video, with attention marks in bold.
+Attention marks (`◆`, `✕`) keep their own roles in every state, including selection with a background. Without a background color, selection follows Themes: one common foreground in reverse video, with attention marks in bold.
 
 ## Degradation
 

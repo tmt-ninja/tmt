@@ -42,9 +42,10 @@ describe('Docker E2E shards', () => {
       expect(sorted(shards.flatMap((shard) => shard.files)), `count ${count}`).toEqual(files);
     }
     // The split CI actually runs.
-    const [first, second] = e2eShardFiles('full', [], files);
-    expect(sorted([...first, ...second])).toEqual(files);
-    expect(FULL_E2E_SHARDS).toBe(2);
+    const shards = e2eShardFiles('full', [], files);
+    expect(shards).toHaveLength(3);
+    expect(sorted(shards.flat())).toEqual(files);
+    expect(FULL_E2E_SHARDS).toBe(3);
   });
 
   it('finds every scenario file the E2E suite would run, with none hidden in a subdirectory', () => {
@@ -66,15 +67,15 @@ describe('Docker E2E shards', () => {
   });
 
   it('balances the current inventory, counting the adapter tests against shard 1', () => {
-    const [first, second] = splitE2eFiles(files, 2, weights);
+    const [first, second, third] = splitE2eFiles(files, FULL_E2E_SHARDS, weights);
     const fileSeconds = (shard: { files: string[] }) =>
       shard.files.reduce((sum, file) => sum + (weights.files[file] ?? weights.defaultSeconds), 0);
     expect(first.seconds).toBe(fileSeconds(first) + weights.adapterTestsSeconds);
     expect(second.seconds).toBe(fileSeconds(second));
-    expect(Math.abs(first.seconds - second.seconds)).toBeLessThanOrEqual(10);
-    expect(
-      Math.max(first.seconds, second.seconds) / Math.min(first.seconds, second.seconds)
-    ).toBeLessThan(1.1);
+    expect(third.seconds).toBe(fileSeconds(third));
+    const loads = [first.seconds, second.seconds, third.seconds];
+    expect(Math.max(...loads) - Math.min(...loads)).toBeLessThanOrEqual(10);
+    expect(Math.max(...loads) / Math.min(...loads)).toBeLessThan(1.1);
   });
 
   it('gives a file with no weight the default weight and still places it', () => {
@@ -115,8 +116,8 @@ describe('Docker E2E shards', () => {
   });
 
   it('runs one shard for a scoped component, none when nothing native is selected', () => {
-    expect(e2eShardFiles('ops', ['ops.e2e.test.ts'], files)).toEqual([['ops.e2e.test.ts'], []]);
-    expect(e2eShardFiles('none', [], files)).toEqual([[], []]);
-    expect(e2eShardFiles('', [], files)).toEqual([[], []]);
+    expect(e2eShardFiles('ops', ['ops.e2e.test.ts'], files)).toEqual([['ops.e2e.test.ts'], [], []]);
+    expect(e2eShardFiles('none', [], files)).toEqual([[], [], []]);
+    expect(e2eShardFiles('', [], files)).toEqual([[], [], []]);
   });
 });

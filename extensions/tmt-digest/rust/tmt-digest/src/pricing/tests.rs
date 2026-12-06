@@ -955,7 +955,47 @@ fn tokens(input: u64, cached: u64, cache_write: Option<u64>, output: u64) -> Tok
         input,
         cached,
         cache_write,
+        cache_write_1h: 0,
         output,
+    }
+}
+
+/// Anthropic's one-hour writes cost twice the input rate (#7008). Only an Anthropic model
+/// takes that rule, writes reported without a split stay at `cacheWrite`, and a one-hour
+/// count that is not part of the known writes is unsafe.
+#[test]
+fn an_anthropic_models_one_hour_writes_take_twice_its_input_rate() {
+    let split = |write: Option<u64>, hour: u64| Tokens {
+        cache_write_1h: hour,
+        ..tokens(1_000_000, 0, write, 0)
+    };
+    // Opus 5.5: 900K uncached at $4, 20K five-minute writes at $5, 80K one-hour at $8.
+    let quote = built_in()
+        .quote("claude-opus-5-5", 1000, split(Some(100_000), 80_000))
+        .unwrap();
+    assert_eq!(quote.usd_micros, 3_600_000 + 100_000 + 640_000);
+    assert_eq!(quote.json()["tokens"]["cacheWrite1h"], 80_000);
+    assert!(!quote.lower_bound);
+    let unsplit = built_in()
+        .quote("claude-opus-5-5", 1000, split(Some(100_000), 0))
+        .unwrap();
+    assert_eq!(unsplit.usd_micros, 3_600_000 + 500_000);
+    assert!(!unsplit.lower_bound);
+    // Another vendor has no one-hour rule: its writes keep the table's write rate.
+    let other = built_in()
+        .quote("gpt-6-sol", 1000, split(Some(100_000), 80_000))
+        .unwrap();
+    assert_eq!(other.usd_micros, 1_800_000 + 250_000);
+    assert_eq!(other.json()["tokens"]["cacheWrite1h"], 0);
+    assert_eq!(
+        other.json()["usdMicrosPerMillion"]["cacheWrite1h"],
+        Value::Null
+    );
+    for impossible in [split(None, 1), split(Some(10), 11)] {
+        assert_eq!(
+            built_in().quote("claude-opus-5-5", 1000, impossible),
+            Err(super::Unpriced::Unsafe)
+        );
     }
 }
 
@@ -975,12 +1015,12 @@ fn each_class_is_priced_at_its_own_rate_and_the_sum_is_rounded_once() {
     assert_eq!(
         json["tokens"],
         json!({"uncachedInput": 300_000, "cachedInput": 600_000, "cacheWrite": 100_000,
-            "output": 50_000})
+            "cacheWrite1h": 0, "output": 50_000})
     );
     assert_eq!(
         json["usdMicrosPerMillion"],
         json!({"input": 4_000_000, "cachedInput": 200_000, "cacheWrite": 5_000_000,
-            "output": 20_000_000})
+            "cacheWrite1h": 8_000_000, "output": 20_000_000})
     );
     assert_eq!(json["lowerBound"], false);
     assert_eq!(json["lowerBoundReason"], Value::Null);
@@ -1150,5 +1190,20 @@ fn a_dated_row_prices_from_its_utc_day_and_a_model_not_yet_started_has_no_price(
         (1_798_761_600_000, "2027-01-01"),
     ] {
         assert_eq!(super::utc_day(ms), day);
+    }
+}
+
+#[test]
+fn a_core_rows_one_hour_writes_are_part_of_its_known_writes() {
+    let row = |hour: Value| json!({"modelId": "claude-opus-5-5", "cacheWrite1hTokens": hour});
+    assert_eq!(super::long_writes(&json!({}), None), Some(0));
+    assert_eq!(super::long_writes(&row(json!(80)), Some(100)), Some(80));
+    assert_eq!(super::long_writes(&row(json!(0)), None), Some(0));
+    for (hour, write) in [
+        (json!(101), Some(100)),
+        (json!(1), None),
+        (json!(-1), Some(100)),
+    ] {
+        assert_eq!(super::long_writes(&row(hour), write), None);
     }
 }

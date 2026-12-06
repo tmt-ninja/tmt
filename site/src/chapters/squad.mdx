@@ -2,8 +2,8 @@ import { Cmd, Code } from "../components/Cmd";
 import { Caption, Lede } from "../components/marks";
 
 <Lede>
-  A squad gives a lead and its members one place to coordinate. Ops shows their conversations, work
-  and checklists; the lead decides who does what.
+  A squad gives a lead and its members one place to coordinate. Ops shows their conversations,
+  checklists and usage; the lead decides who does what.
 </Lede>
 
 ### Start a squad
@@ -22,16 +22,18 @@ Choosing a lead also offers to publish the current Ops leads to Core's orchestra
 
 Ops uses your configured user identity for the board. `tmt ops squad me` shows it; `tmt ops squad me ben` sets the same global name as `tmt config set user.name ben --global`. This is independent of which agent leads a squad.
 
+In Agents, `m` picks up a member for a move. Use the arrows to choose the position or squad, then review a cross-squad move before applying it. On a squad row, press `x` to review deletion. **Delete** moves its agents to Common pool without stopping them and closes the squad room. When the preview offers a Core leads update, **Delete and publish** includes it in the same confirmation.
+
 ### The workspace
 
-**Agents** shows a full-width Usage band above a squad/member tree and the selected conversation. Select a squad to inspect its members, or a member for **Talk**, **Measure** and **Checklist**. The Common pool contains identities with no Ops squad membership; a pool member has no squad conversation checklist. **Work** shows Colab's work list. **Digest** opens a separate view of batching and usage. **Orchestration** shows Core's plans and effective policies; see [Orchestration](/working/orchestration).
+**Agents** puts the Usage band above the squad/member tree in the left column. The selected conversation fills the right column from the top. In a stacked layout, the Usage band spans the top. Select a squad to inspect its members, or a member for **Talk**, **Measure** and **Checklist**. The Common pool contains identities with no Ops squad membership; a pool member has no squad conversation checklist. **Activity**, the second tab, holds usage, Digest, Core's routing rules and squad jobs; see [Orchestration](/working/orchestration) for the policy model.
 
 <Code>{`
 OPS / UI · Agents
-Usage: observed totals and provider limits
-Squads / members       │ Talk · Measure · Checklist
-▾ product              │ builder
-  reviewer             │ Request and reply history
+Usage / allowance      │ Talk · Measure · Checklist
+Squads / members       │ builder
+▾ product              │ Request and reply history
+  reviewer             │
   builder              │
 Common pool            │ Message to builder
 `}</Code>
@@ -40,26 +42,32 @@ Common pool            │ Message to builder
   Illustrative Agents view. Wide terminals use columns; narrower terminals stack or focus one pane.
 </Caption>
 
-The board refreshes information in the background. Missing readings mean unknown, not idle or zero. The attention summary stays visible across views.
+The board refreshes information in the background. Missing readings mean unknown, not idle or zero. The header shows how many agents are online; partial evidence is marked as a lower bound or unknown.
 
-| Default key           | In the workspace                                                                 |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `1` / `2` / `3` / `4` | Agents / Work / Digest / Orchestration, while an editor is not consuming the key |
-| `T` / `M` / `C`       | Talk / Measure / the selected member's Checklist                                 |
-| Enter                 | Focus the selected conversation's composer                                       |
-| Tab / Shift+Tab       | Move pane focus; an active editor or dialog handles its own keys first           |
-| `r`                   | Rename the selected member or squad                                              |
-| `l`                   | Choose a private board label for a member                                        |
-| `,` / `?`             | Settings / effective help                                                        |
-| Ctrl+R                | Refresh                                                                          |
+| Default key     | In the workspace                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------ |
+| `1` / `2`       | Agents / Activity, while an editor is not consuming the key                                            |
+| `T` / `M` / `C` | In Agents: Talk / Measure / the selected member's Checklist                                            |
+| Enter           | In Agents, focus the selected conversation's composer; in Activity, act on the focused section         |
+| Tab / Shift+Tab | Move pane focus, or between Activity's sections; an active editor or dialog handles its own keys first |
+| `r`             | Rename the selected member or squad                                                                    |
+| `l`             | Choose a private board label for a member                                                              |
+| `,` / `?`       | Settings / effective help                                                                              |
+| Ctrl+R          | Refresh                                                                                                |
 
 Read the footer and `?` for the keys available on the selected target. Your configured bindings take precedence. Click a pane to focus it; the focused control is marked with `▸`.
 
-### Colab work on the board
+### Activity: usage, rules and jobs
 
-In **Work**, press `p` to select a project, `d` to choose the Done period and `c` to show recent completions. Enter opens the selected page when its link is available. In a selected project, `m` lets you move eligible numbered work after confirmation. If the order changed elsewhere, the board shows the current order without retrying your move. Work requires Colab 0.1.0-alpha.478 or later; ordering requires alpha.481 or later.
+At 180 columns or wider, Activity puts the usage chart and allowance above **Agents by TOK** in the left column. The right column shows **Who can talk to whom**, the **Rules**, **Jobs** or **Owner** deck, then a behavior card for the selection. At 120–179 columns, the chart and allowance span the top above the two columns. Below 120, the areas stack under that band and only the focused area opens. Tab and Shift+Tab move among the chart, agent list, matrix and deck when those areas are visible.
 
-Press `t` on a work item whose owner resolves to a squad member to open Talk over Work. Esc returns to Work; Tab opens the full conversation.
+The matrix shows who can send, who has to wait and who is blocked. The count shows messages this hour. Press `s` in the matrix to switch squads or view Leads. The behavior card explains the selected agent, route or rule.
+
+Press `[` and `]` to switch the deck between **Rules**, **Jobs** and **Owner**. Review Core’s preview before confirming rule changes. **Jobs** shows scheduled work and lets you pause, run or edit Ops jobs where allowed.
+
+The Digest line shows the global switch as `● on` or `○ off`, with a warning when no tick has run recently. Its `all` row is read-only: change the global switch with `tmt digest global`, or select an agent to set its Digest mode.
+
+In Agents, click the held-message indicator to inspect the selected member’s Digest batch.
 
 ### Talk without losing your place
 
@@ -67,7 +75,13 @@ Enter sends from the composer. Alt+Enter or Ctrl+J inserts a newline; Shift+Ente
 
 Reading older output pauses follow. **Jump to latest** or End returns to the newest messages. Replies and pane output are labeled separately. If delivery is uncertain, inspect the request before sending again.
 
-Submit `!command` in Talk to run a shell command in that member's verified directory. `!!` is an alias. Output appears live in **Run command** and is never attached to the next message. A command's **Run…** action in the transcript opens the same window with the command filled in; review the target before running it.
+Talk shows the delivery status it gets from Core, including whether a message is waiting for a batch or delivery is unconfirmed.
+
+Submit `!command` in Talk to run a shell command in that member’s verified directory. Live output appears in a card in the conversation. A confirmed multi-line script runs as one unit. With `!`, a completed run sends the result to that member once. With `!!`, the result stays private until you choose **Send** on the card. Outside Talk, `!` still opens the standalone **Run command** form. A command’s **Run…** menu action prefills that form.
+
+In one-to-one Talk, press Ctrl+K while composing to toggle **Keep reply** for the draft. Use `K` to select an existing reply. Find kept replies in the member’s Talk view. Select a kept reply and press `x` to unpin it.
+
+Type `@` in Talk to mention an extra terminal. The picker shows it as `member > name`. Choosing it inserts the `tmt/terminal/<id>` reference without changing the recipient. In a sent message, click a live terminal mention or select it and press Enter to open that terminal’s row in **Agents** while keeping your draft.
 
 When a member has a waiting provider form, **◆ form** marks it. Press `f` or choose **Answer form** to answer a complete form that Core supports. Only people answer these forms. Truncated, stale or terminal-only forms stay read-only; use the member's terminal for terminal-only answers. Check an unconfirmed send there before doing anything else; Ops never resends it.
 
@@ -116,24 +130,26 @@ For more checklist actions, run `tmt ops squad checklist --help`.
 
 The Agents tree has one **TOK** column. Its **Range** cycles through 5m, 10m, 1h, 3h, 6h, 1d and 7d; **TOK range** in Settings selects the same interval. A recent observed increase makes the figure bold. Input plus output counts cached input once. Missing readings are not zero, and token totals are not prices. Click the **TOK** heading or a figure to switch between tokens and an uncached-input list-price estimate, not a bill.
 
-Digest's **Est. ctx avoided** is an estimate of context input avoided by batching, not measured billed tokens, turns or money saved. Its range is separate from the Agents token window. Read coverage alongside any total.
+Activity’s **Est. ctx avoided** estimates how much context input batching avoided. The chart shows used and estimated saved tokens. **Range** offers 1d, 7d or 30d separately from the Agents token window. Check the coverage alongside the total. In **Agents by TOK**, press `i` to see the list prices behind the estimate.
 
-The Digest **Saved** detail also shows settled message and batch counts for its selected range. Partial or stale coverage is marked alongside those counts.
+The browser Digest page adds allowance runway, **Usage share** by model and seat, and usage trends. Runway projects recent readings toward the reset; it is not a guarantee. API-equivalent costs use dated list prices for uncached input, cache reads, cache writes and output. Missing prices stay unavailable and incomplete estimates are labeled as lower bounds. These figures are separate from subscription allowance and your bill. `tmt digest usage report --since 7d --json` reads the report from the command line.
 
-Digest's browser page adds allowance runway, **Usage share** by model and seat, and usage trends. Runway projects recent readings toward the reset; it is not a guarantee. API-equivalent costs use dated list prices for uncached input, cache reads, cache writes and output. Missing prices stay unavailable and incomplete estimates are labeled as lower bounds. These figures are separate from subscription allowance and your bill. `tmt digest usage report --since 7d --json` reads the report from the command line.
+Use `tmt digest usage report --from <RFC3339> --json` for list-price spend by billing provider from a start within the last 32 days. The report marks incomplete coverage and leaves totals unavailable when it cannot price the evidence.
 
 ### Make it yours
 
-Press `,` for Settings. **New member** and **Edit** let you review the proposed commands or changes before applying them.
+Press `,` for Settings. **New member** and the member and squad edit forms let you review the proposed commands or changes before applying them.
 
 <Cmd>{`
 $ tmt ops ui --squad product --squad infra
 $ tmt ops ui --view popup --popup
-$ tmt ops ui --tab digest
+$ tmt ops ui --tab activity
 $ tmt ops squad config show --squad product
 `}</Cmd>
 
 Repeat `--squad` to limit this board session without rewriting saved hidden squads. A named `--view` keeps an independent destination, selection, search and pane layout. **Reset view** clears that layer; it does not remove squad members or their work. In-place reload keeps the current view and position.
+
+The terminal chip by the online count shows the terminal and its return key. Click it to inspect or change Terminal keys. If no keys are configured, the first launch offers setup.
 
 ### Layout: rows, lines and panes
 
@@ -145,6 +161,8 @@ Custom rows, columns, sections and `[tabs.<name>]` configurations still describe
 
 The board theme is separate from command-line colors. Choose **Theme** in Settings; scope it to all boards or the selected squad. Words, symbols and focus cues carry the meaning even with `NO_COLOR`; color alone never establishes working, blocked or waiting state. Basic drivers cannot report the same activity/model detail as full drivers, and the board labels that limitation.
 
+The CLI and board use ASCII state marks when the effective character locale is non-UTF-8, including `C` and `POSIX`. They check the first nonempty value of `LC_ALL`, `LC_CTYPE` and `LANG`, in that order. UTF-8 and unset locales use Unicode marks.
+
 ### Jumping between members
 
 Talking in the board and jumping to the agent's terminal are different actions. Use the selected member's available jump action, or the commands below in your tmux client. Jumping changes your view, not the recipient's work; return goes back to where that squad jump started.
@@ -155,6 +173,8 @@ $ tmt ops squad back
 `}</Cmd>
 
 Open a member's Session information to review its target and proposed resume or move command.
+
+To rename a live extra terminal, select its row under the member in **Agents** and press `e` for **Rename**.
 
 ### Skills for your lead
 

@@ -1,7 +1,7 @@
 //! The public launch and hook path through a private Node/native provider pair.
 use super::attach::{quote, wait_for};
 use super::*;
-use std::os::unix::fs::symlink;
+use std::{io::Read, os::unix::fs::symlink, path::Path};
 
 #[test]
 fn an_npm_codex_launch_keeps_its_current_session_and_final() {
@@ -50,7 +50,7 @@ child.on('exit', (code, signal) => {{ if (signal) process.kill(process.pid, sign
         r#"#!/bin/sh
 printf '%s' "$PPID" > '{root}/alpha.pid'
 printf '%s' "$$" > '{root}/alpha-peer.pid'
-printf '%s' '{{"hook_event_name":"SessionStart","session_id":"{session}","source":"startup","model":"fixture-model"}}' | {cli} __hook codex > '{root}/start.out' 2> '{root}/start.err'
+printf '%s' '{{"hook_event_name":"SessionStart","session_id":"{session}","source":"startup","model":"fixture-model"}}' | TMT_HOOK_DEBUG=1 {cli} __hook codex > '{root}/start.out' 2> '{root}/start.err'
 printf '%s' "$?" > '{root}/start.status'
 IFS= read -r turn
 printf '%s' '{{"hook_event_name":"UserPromptSubmit","session_id":"{session}","turn_id":"native-turn","prompt":"private question"}}' | {cli} __hook codex > '{root}/prompt.out' 2> '{root}/prompt.err'
@@ -67,15 +67,11 @@ exit 7
     let settings = world.root.join("home/.codex/hooks.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(settings, serde_json::json!({"hooks":{"Stop":[tmt_adapters::runtime::hook_protocol::command_entry("codex", env!("CARGO_BIN_EXE_tmt"))]}}).to_string()).unwrap();
-    let output = world.run(&["run", "--no-channel", "--save", "alpha", "codex"]);
+    let mut command = world.command(&["run", "--no-channel", "--save", "alpha", "codex"]);
+    command.env("TMT_NPM_LAUNCH_DEBUG", "1");
+    let launch = world.start_command(command);
+    let output = world.finish(launch);
     assert!(output.status.success(), "{output:?}");
-    wait_for("the startup hook", || {
-        world.root.join("start.status").exists()
-    });
-    assert_eq!(
-        fs::read_to_string(world.root.join("start.status")).unwrap(),
-        "0"
-    );
     let database = support::state_dir(&world.root).join("tmt.db");
     let state = || {
         let db = rusqlite::Connection::open_with_flags(
@@ -85,9 +81,23 @@ exit 7
         .unwrap();
         db.query_row("SELECT b.observed_provider_session_id,b.runtime_pid,b.launch_owner_pid FROM bindings b JOIN identities i ON i.id=b.identity_id WHERE i.name='alpha'", [], |r| Ok((r.get::<_,Option<String>>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<i64>>(2)?))).unwrap()
     };
-    wait_for("the exact native session", || {
-        state().0.as_deref() == Some(session)
-    });
+    support::with_launch_failure_context(
+        &database,
+        &[],
+        || {
+            wait_for("the startup hook", || {
+                world.root.join("start.status").exists()
+            });
+            assert_eq!(
+                fs::read_to_string(world.root.join("start.status")).unwrap(),
+                "0"
+            );
+            wait_for("the exact native session", || {
+                state().0.as_deref() == Some(session)
+            });
+        },
+        || startup_failure_details(&world.root, &output.stderr),
+    );
     let admitted = state();
     assert_eq!(
         admitted.1,
@@ -176,4 +186,43 @@ exit 7
     world.remember();
     world.remember_programs();
     assert!(world.clean());
+}
+
+/// The fixture owns these files. Read only a prefix, on failure, and keep the
+/// stage evidence out of successful runs.
+fn startup_failure_details(root: &Path, launch_stderr: &[u8]) {
+    let bounded = |name: &str, limit: u64| {
+        let mut bytes = Vec::new();
+        match fs::File::open(root.join(name))
+            .and_then(|file| file.take(limit).read_to_end(&mut bytes))
+        {
+            Ok(_) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(error) => format!("unavailable: {error}"),
+        }
+    };
+    let hook_stderr = bounded("start.err", 2048);
+    let hook_failure = if hook_stderr
+        .lines()
+        .any(|line| line == "tmt: hook budget spent.")
+    {
+        "hook budget spent"
+    } else if hook_stderr
+        .lines()
+        .any(|line| line == "tmt: lifecycle context unavailable; continuing without context.")
+    {
+        "lifecycle context unavailable (budget not reported)"
+    } else {
+        "no hook failure marker"
+    };
+    let launch_stderr = String::from_utf8_lossy(&launch_stderr[..launch_stderr.len().min(4096)]);
+    let foreground_refusal = launch_stderr
+        .lines()
+        .find(|line| line.contains("Codex npm foreground refused:"));
+    eprintln!(
+        "npm Codex startup: hook class={hook_failure}, hook status={:?}, hook stderr={hook_stderr:?}, foreground refusal={foreground_refusal:?}, Node PID={:?}, native PID={:?}, interpreter PID={:?}",
+        bounded("start.status", 32),
+        bounded("beta.pid", 32),
+        bounded("alpha.pid", 32),
+        bounded("alpha-peer.pid", 32),
+    );
 }

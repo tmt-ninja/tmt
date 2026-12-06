@@ -1,0 +1,108 @@
+{
+  "format": "tmt-colab-resource-keys",
+  "version": 1,
+  "space": "the-space",
+  "page": "10000000-0000-4000-8000-000000000001",
+  "base": "https://colab.example/colab/pages/10000000-0000-4000-8000-000000000001",
+  "cases": [
+    {
+      "name": "ASCII host and default port",
+      "authored": "https://EXAMPLE.org:443/a/../guide",
+      "identity": "https://example.org/guide",
+      "key": "url:e7d700f44c38e1028e9ab7b2499beadc16c2b587b4b8603f819ce5b49d6f6ccd"
+    },
+    {
+      "name": "ASCII escaped path segment",
+      "authored": "https://example.org/a/%2e%2e/guide",
+      "identity": "https://example.org/guide",
+      "key": "url:e7d700f44c38e1028e9ab7b2499beadc16c2b587b4b8603f819ce5b49d6f6ccd"
+    },
+    {
+      "name": "IDN spelling stays verbatim",
+      "authored": "https://BÜCHER.example:443/a/../guide",
+      "identity": "https://BÜCHER.example:443/a/../guide",
+      "key": "url:6cf5b9b39005d2de928e698058d16156622ee0106e44fbcd1e0b40db3141a923"
+    },
+    {
+      "name": "IDN ASCII spelling stays verbatim",
+      "authored": "https://XN--BCHER-KVA.example:443/a/../guide",
+      "identity": "https://XN--BCHER-KVA.example:443/a/../guide",
+      "key": "url:66e9d1f9c9f510f3b9db5ed0764da06c52da94e5c48da8477b9d71bdb28ffe94"
+    },
+    {
+      "name": "legacy numeric host stays verbatim",
+      "authored": "https://127.1:443/a/../guide",
+      "identity": "https://127.1:443/a/../guide",
+      "key": "url:a0271353e223b07a5f7875f311f205a7d7c904f72a64d1eae4039c46c2886696"
+    },
+    {
+      "name": "canonical numeric host stays verbatim",
+      "authored": "https://127.0.0.1:443/a/../guide",
+      "identity": "https://127.0.0.1:443/a/../guide",
+      "key": "url:26c1e7e7b4cbdd75383d3f0c4ca011b28a9503a256d7353c21cda0214682c62a"
+    },
+    {
+      "name": "local short page and anchor",
+      "authored": "/p/10000000#item",
+      "identity": "[\"the-space\",\"10000000-0000-4000-8000-000000000001\",\"item\"]",
+      "key": "colab:acbe03a9d1f4abfe6ac253d56829160a33b0f4fedf404e7f3380bf174fdf03ac"
+    },
+    {
+      "name": "copied local block URL",
+      "authored": "https://colab.example/colab/pages/10000000-0000-4000-8000-000000000001#block-20000000-0000-4000-8000-000000000001",
+      "identity": "[\"the-space\",\"10000000-0000-4000-8000-000000000001\",\"block-20000000-0000-4000-8000-000000000001\"]",
+      "key": "colab:f9e70efc7b5a9fbe16fd3058287e7708b0b342bc9c0137871c87a8552fa09c3f"
+    },
+    {
+      "name": "empty path becomes a slash",
+      "authored": "https://EXAMPLE.org:0443",
+      "identity": "https://example.org/",
+      "key": "url:8198d1bac40a1033653a78e48800cefc9e6b974ff075c66e5548b5c1e145a2b0"
+    },
+    {
+      "name": "query bytes stay verbatim",
+      "authored": "https://example.org/a/../guide?name=ä&encoded=%2f&empty=",
+      "identity": "https://example.org/guide?name=ä&encoded=%2f&empty=",
+      "key": "url:dd2e1a5d715bd539d525fa56fe9de1867e0abe4ff62550b2e48e1c31d9bd000d"
+    },
+    {
+      "name": "fragment bytes stay verbatim",
+      "authored": "https://example.org/a/../guide#naïve%2f",
+      "identity": "https://example.org/guide#naïve%2f",
+      "key": "url:9b96c214d7f596f09543debdf34f252d4903bdbe8a45848034709ce50520b44f"
+    },
+    {
+      "name": "non-ASCII path bytes stay verbatim",
+      "authored": "https://example.org/a/%2E%2e/ä%2f",
+      "identity": "https://example.org/ä%2f",
+      "key": "url:f7418565d9f39dac47549b2890e1242f2417b85b51a7625974197ca480c59e26"
+    },
+    {
+      "name": "empty query and fragment delimiters stay",
+      "authored": "https://example.org?#",
+      "identity": "https://example.org/?#",
+      "key": "url:5242b216063f6353dfab00e24f2bc900d9b65d3fab8ccdad1cc953b66fc3ca62"
+    },
+    {
+      "name": "final dot creates a trailing slash",
+      "authored": "https://example.org/a//b/..",
+      "identity": "https://example.org/a//",
+      "key": "url:1788baf41d85d7a74455692fa4f7a4ce32a8d8aa9c5b66ec8cd9ed036a96aada"
+    },
+    {
+      "name": "relative short link percent-decodes its anchor",
+      "authored": "/p/10000000#it%65m",
+      "identity": "[\"the-space\",\"10000000-0000-4000-8000-000000000001\",\"item\"]",
+      "key": "colab:acbe03a9d1f4abfe6ac253d56829160a33b0f4fedf404e7f3380bf174fdf03ac"
+    }
+  ],
+  "refused": [
+    "/p/ABCDEF00#item",
+    "https://colab.example/colab/pages/10000000",
+    "https://colab.example/r/abcdefghijklmnop/x/colab/#space=the-space&path=%2Fshort%2F10000000",
+    "https:example.org/guide",
+    "https://example.org/a b",
+    "https://example.org/a﻿b",
+    "https://example.org/ab"
+  ]
+}

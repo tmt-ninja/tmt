@@ -6,9 +6,6 @@ on:
       scope:
         required: true
         type: string
-      native-sync:
-        required: true
-        type: boolean
       save-cache:
         required: true
         type: boolean
@@ -42,18 +39,18 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Record the pinned Node version
         run: |
           node --version
-          test "$(node --version)" = v26.12.1
+          test "$(node --version)" = v26.14.0
       - name: Admit scope and partition count
         id: plan
         env:
           SCOPE: ${{ inputs.scope }}
           K: ${{ inputs.partitions }}
         run: |
-          node -e 'if (!["full","ops"].includes(process.env.SCOPE)) throw Error("unknown native scope"); const k=Number(process.env.K); if (![2,3].includes(k)) throw Error("partition count"); console.log("matrix="+JSON.stringify(Array.from({length:k},(_,i)=>i+1)));' >> "$GITHUB_OUTPUT"
+          node -e 'if (!["full","ops"].includes(process.env.SCOPE)) throw Error("unknown native scope"); const k=Number(process.env.K); if (!(process.env.SCOPE === "full" ? [2,3,4] : [2,3]).includes(k)) throw Error("partition count"); console.log("matrix="+JSON.stringify(Array.from({length:k},(_,i)=>i+1)));' >> "$GITHUB_OUTPUT"
       - name: Install pinned Rust toolchains
         id: toolchain
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
@@ -73,8 +70,7 @@ jobs:
           K: ${{ inputs.partitions }}
         run: |
           mkdir -p "$RUNNER_TEMP/workspace-proof"
-          node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" remote-list cargo test --locked -p tmt-remote -- --list
-          grep -q ': test$' "$RUNNER_TEMP/workspace-proof/remote-list.log"
+          node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" remote-check cargo check --locked -p tmt-remote --tests
           node ../typescript/scripts/private-world.mjs -- node ../typescript/scripts/workspace-nextest.mjs inventory "$RUNNER_TEMP/workspace-proof" "$K"
       - name: Archive the verified compilation inventory
         id: archive
@@ -92,32 +88,6 @@ jobs:
         if: inputs.scope == 'full'
         working-directory: rust
         run: node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" dev-build cargo build --locked --workspace
-      - name: Select hosted Temurin 21 for native sync acceptance
-        if: inputs.scope == 'full' && inputs.native-sync
-        run: |
-          test -n "$JAVA_HOME_21_X64"
-          printf 'JAVA_HOME=%s\n' "$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          printf '%s\n' "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-          "$JAVA_HOME_21_X64/bin/java" -version
-      - name: Install pinned native sync emulator tools
-        if: inputs.scope == 'full' && inputs.native-sync
-        uses: ./.github/actions/setup-firebase-tools
-      - name: Prove native Auth and sealed sync against Colab Rules
-        if: inputs.scope == 'full' && inputs.native-sync
-        timeout-minutes: 8
-        run: node extensions/tmt-remote/typescript/remote-client/test/emulator/native-qualify.mjs
-      - name: Prove Colab cloud sync between real serves and Colab Rules
-        id: cloud-sync
-        if: inputs.scope == 'full' && inputs.native-sync
-        timeout-minutes: 8
-        # #5987: retain output even when the runner truncates the job log.
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/workspace-proof"
-          node extensions/tmt-colab/scripts/cloud-sync-emulator.mjs 2>&1 | tee "$RUNNER_TEMP/workspace-proof/colab-cloud-sync.log"
-      - name: Print the failed Colab cloud sync evidence
-        if: failure() && steps.cloud-sync.outcome == 'failure'
-        run: tail -n 120 "$RUNNER_TEMP/workspace-proof/colab-cloud-sync.log"
       - name: Test Ops and architecture
         if: inputs.scope == 'ops'
         working-directory: rust
@@ -162,7 +132,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Install pinned Rust toolchains for native metadata tests
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal --component rustfmt,clippy
       - uses: ./.github/actions/setup-nextest
@@ -219,11 +189,12 @@ jobs:
       - uses: actions/setup-node@v4
         if: inputs.scope == 'full' && needs.producer.result == 'success' && needs.consumers.result == 'success'
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Reject a failed or unexpectedly skipped worker
         id: selection
         env:
           SCOPE: ${{ inputs.scope }}
+          EXPECTED_PARTITIONS: ${{ inputs.partitions }}
           PRODUCER_RESULT: ${{ needs.producer.result }}
           CONSUMERS_RESULT: ${{ needs.consumers.result }}
           PRODUCER_RECEIPT: ${{ needs.producer.outputs.receipt }}

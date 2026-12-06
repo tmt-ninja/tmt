@@ -1,49 +1,5 @@
-export { invitationPage } from './invitation-page.js';
 import { pairingGuidance } from './remote-state.js';
-export { invitePage } from './invite-page.js';
-export {
-  bindSyncContext,
-  syncDocumentPath,
-  verifySealedObject,
-  validateSyncDocument,
-  validateSyncFields,
-  validateSyncQuery,
-  validateSyncInterest,
-  validateSyncDiscovery,
-  validateSyncMutation,
-} from './sealed-sync.js';
-export type {
-  SyncIdentity,
-  SyncToken,
-  SyncAuthState,
-  SyncAuthFailure,
-  SyncAuthPort,
-  SyncCall,
-  SyncResource,
-  SyncContext,
-  SyncTarget,
-  SealedDocument,
-  SyncCursor,
-  SyncQuery,
-  SyncInterest,
-  SyncDiscovery,
-  SyncQueryRequest,
-  SyncQueryPage,
-  SyncDiscoveryPage,
-  SyncMutation,
-  SyncDiscoveryMapping,
-  SyncValue,
-  SyncMapping,
-  SyncQueryMapping,
-  SyncPage,
-  SyncChange,
-  SyncSubscription,
-  SyncPublish,
-  SyncFailure,
-  SealedSyncPort,
-  SealedObjectManifest,
-} from './sealed-sync.js';
-import { deviceObjects as store, request } from './browser-store.js';
+import { readDevice, writeDevice } from './browser-store.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
 export { remoteRegistry, RemoteRegistryError } from './remote-registry.js';
 export { shellApp } from './shell-app.js';
@@ -54,30 +10,6 @@ export type {
   RegistryHandoff,
   ImportPlan,
 } from './remote-registry.js';
-import type { HostedDeclaration } from './firebase-declaration.js';
-export type { HostedDeclaration } from './firebase-declaration.js';
-import { connectHosted, type HostedAuth } from './firebase-auth.js';
-import { originLink, verifyHostedLink, type HostedReference } from './firebase-bootstrap.js';
-export type { HostedReference } from './firebase-bootstrap.js';
-export type { HostedAuth, SyncAdmissionGuard, SyncAdmissionCost } from './firebase-auth.js';
-
-/** Explicit hosted bootstrap; ordinary local SDK imports never load Firebase. */
-export const firebaseRemote = {
-  verifyLink(link: string): Promise<HostedReference> {
-    return verifyHostedLink(link, location.origin);
-  },
-  originLink(): Promise<string> {
-    return originLink(location.origin, globalThis.fetch.bind(globalThis));
-  },
-  connect(link: string, declaration: HostedDeclaration): Promise<HostedAuth> {
-    return connectHosted(link, declaration, {
-      origin: location.origin,
-      fetch: globalThis.fetch.bind(globalThis),
-      load: () => import(/* @vite-ignore */ '/sdk/remote-firebase-v1.js'),
-    });
-  },
-};
-
 import {
   active,
   boundedAdmission,
@@ -96,19 +28,6 @@ export { operations, ClientError, RefusalError } from './operations.js';
 
 export { management } from './management.js';
 export { members } from './members.js';
-export { invitations } from './invitations.js';
-export type {
-  RemoteInvitations,
-  PendingInvitation,
-  InvitationCandidate,
-  InvitationDecision,
-  InvitationOutcome,
-  InvitationIssueOutcome,
-  InvitationCreationOutcome,
-  InvitationOriginalOutcome,
-  IssuedInvitation,
-  IssuedInvitationPage,
-} from './invitations.js';
 export type {
   RemoteMembers,
   RemoteMember,
@@ -121,13 +40,9 @@ export type {
   MemberChange,
   MemberOutcome,
   MemberOriginalOutcome,
-  MemberInvitationView,
-  MemberRouteView,
 } from './members.js';
-export * as budget from './budget.js';
 export type {
   RemoteManagement,
-  FirestoreSettingsView,
   ManagementOutcome,
   RemoteSettings,
   DevicePage,
@@ -179,12 +94,10 @@ interface Stored {
 }
 
 async function load(): Promise<Stored | undefined> {
-  const objects = await store('readonly');
-  return (await request(() => objects.get(RECORD))) as Stored | undefined;
+  return (await readDevice(RECORD)) as Stored | undefined;
 }
 async function save(record: Stored): Promise<void> {
-  const objects = await store('readwrite');
-  await request(() => objects.put(record, RECORD));
+  await writeDevice(RECORD, record);
 }
 
 /** A stored identity is retained unless the pinned machine proves it is dead. */

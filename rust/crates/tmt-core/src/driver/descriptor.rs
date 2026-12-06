@@ -99,6 +99,11 @@ pub struct DriverDescriptor {
     /// measured: a driver that runs queued text as the next turn would have it marked answered by
     /// the wrong turn. Undeclared drivers keep prompt matching.
     pub folds_queued_text: bool,
+    /// A request typed to this driver carries no reply command: the final message of the turn
+    /// its exact text starts is recorded as the request's reply (#7126). Declared for a driver
+    /// whose agents cannot run `tmt reply` reliably (agy's sandbox, #6990) and whose turn-end
+    /// hook reports the final. A missing hook refuses delivery instead of typing a frame.
+    pub captures_replies: bool,
 }
 
 pub static CLAUDE: DriverDescriptor = DriverDescriptor {
@@ -107,6 +112,7 @@ pub static CLAUDE: DriverDescriptor = DriverDescriptor {
     hooks: Some(HookFormat::SessionHooksJson),
     hue: Hue::Amber,
     support: Support::Full,
+    captures_replies: false,
     folds_queued_text: true,
 };
 
@@ -116,6 +122,7 @@ pub static CODEX: DriverDescriptor = DriverDescriptor {
     hooks: Some(HookFormat::SessionHooksJson),
     hue: Hue::Green,
     support: Support::Full,
+    captures_replies: false,
     folds_queued_text: false,
 };
 
@@ -125,6 +132,7 @@ pub static GEMINI: DriverDescriptor = DriverDescriptor {
     hooks: None,
     hue: Hue::Neutral,
     support: Support::Basic,
+    captures_replies: false,
     folds_queued_text: false,
 };
 
@@ -134,6 +142,7 @@ pub static AGY: DriverDescriptor = DriverDescriptor {
     hooks: Some(HookFormat::NamedHooksJson),
     hue: Hue::Neutral,
     support: Support::Full,
+    captures_replies: true,
     folds_queued_text: false,
 };
 
@@ -143,6 +152,7 @@ pub static PI: DriverDescriptor = DriverDescriptor {
     hooks: Some(HookFormat::PerLaunch),
     hue: Hue::Neutral,
     support: Support::Full,
+    captures_replies: false,
     folds_queued_text: false,
 };
 
@@ -152,6 +162,7 @@ pub static OPENCODE: DriverDescriptor = DriverDescriptor {
     hooks: None,
     hue: Hue::Neutral,
     support: Support::Basic,
+    captures_replies: false,
     folds_queued_text: false,
 };
 
@@ -161,6 +172,7 @@ pub static MUSE: DriverDescriptor = DriverDescriptor {
     hooks: None,
     hue: Hue::Neutral,
     support: Support::Basic,
+    captures_replies: false,
     folds_queued_text: false,
 };
 
@@ -170,6 +182,7 @@ pub static CURSOR: DriverDescriptor = DriverDescriptor {
     hooks: None,
     hue: Hue::Neutral,
     support: Support::Basic,
+    captures_replies: false,
     folds_queued_text: false,
 };
 

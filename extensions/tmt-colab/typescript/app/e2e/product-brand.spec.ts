@@ -43,9 +43,15 @@ for (const width of [1440, 390])
         if (path.startsWith('/design')) await expect(current).toHaveText('Design');
         else await expect(current).toHaveAttribute('data-id', 'all');
         const frame = page.locator('.design-workspace iframe').first().contentFrame();
-        if (path.startsWith('/design'))
+        if (path === '/design/ds/gui')
+          // The system's root is its overview (#7113): the cards draw in its frame.
+          await expect(frame.locator('.docs-overview-card').first()).toBeVisible();
+        else if (path.startsWith('/design'))
           await expect(frame.locator('.docs-article h1').first()).toBeVisible();
-        else await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveText('List');
+        else {
+          await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+          await expect(page.locator('.colab-catalog-title')).toHaveText('All pages');
+        }
         if (path.endsWith('/brand')) {
           await expect(frame.locator('.docs-article h1').first()).toHaveText('Brand');
           await expect(frame.locator('.docs-canvas svg.tmt-brand-mark')).toHaveCount(4);
@@ -81,11 +87,9 @@ for (const width of [1440, 390])
               : 'colab';
           const name = `${routeName}-${width}-${theme}`;
           await page.screenshot({ path: join(captures, `${name}.png`), fullPage: true });
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-          // The existing phone drawer hides its brand head; retain that layout contract.
-          if (width === 390) await expect(mark).toBeHidden();
-          else await expect(mark).toBeVisible();
+          // The pill opens the menu, whose head carries the mark at every width (#7026).
+          await page.locator('.tmt-ui-shell-open').click();
+          await expect(mark).toBeVisible();
           await page
             .locator('.tmt-ui-rail')
             .screenshot({ path: join(captures, `${name}-rail.png`) });

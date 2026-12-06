@@ -1,16 +1,5 @@
 # Browser pages
 
-The standalone `/join` instructions entry belongs to Remote, including its fixed Hosting
-resources; it never mounts Colab or a Session. `invite_page` shares the compiled document,
-stylesheet, renderer and CSP between the composer and native `Pages`. `join.js` erases the
-private fragment synchronously before creating the stylesheet link or importing `invite-v1.js`;
-failed erasure loads neither. `invite-page.ts` owns bounded v2 parsing and the current copy
-interaction, with no Auth/provider/storage access. Expiry, fragment replacement and page departure
-clear its retained token and fence late import/copy feedback. Only explicit Copy produces the
-native join command. The [invitation contract](../../../../contracts/remote-channel-v1.md#native-invite-and-join)
-owns authority, publication capability, privacy and uncertainty; browser tests cover the actual
-CSP, requests, clipboard action, history, disposal and responsive presentation.
-
 The Remote-owned pairing HTML inlines `assets/pair.js` as its first synchronous script under
 an exact CSP hash. It captures/erases the fragment before any script import or subresource;
 `no-referrer` and `no-store` remain. `Pages` exposes only the public current descriptor through
@@ -30,7 +19,7 @@ returning-browser cancellation, another profile's replay refusal and code-free B
 Manual initialization keeps Pair disabled until the descriptor and submit listener are ready.
 Its keyboard flow keeps the named comparison region, explicit word confirmation, retained key,
 non-stolen focus and Return to Remote behavior. Failed setup never enables enrollment. Existing
-manual/foreign-origin/expiry/proof controls remain, with no extra authentication gate for Firebase.
+manual/foreign-origin/expiry/proof controls remain.
 
 `Pages` embeds checked `design/browser-ui/generated/static.css` followed by
 Remote's `assets/pages.css` with compile-time `concat!(include_str!(...))`.
@@ -107,38 +96,15 @@ and the viewer role from the existing confirmed readable management observation:
 settings browser is Admin; a readable non-designated pairing is Member (M1 browser grants are
 users). Unreadable or unconfirmed access is Role unknown. This display grants no authority.
 Foreign entries show `◌ Not checked` and are never probed. Current access reuses the page's
-existing observation and grants no additional authority. Create a Remote opens the global
-`/remote/create` guide; Join a Remote opens the global `/remote/join` guide.
-
-The in-app Join guide uses the same invitation carrier and native command as the standalone
-`/join` instructions. It shows local expiry only and gives terminal steps for comparison and
-confirmation; it does not enroll, check reuse or certify completion. The code remains in the
-current interaction and is cleared on expiry, route departure and pagehide.
-
-The Create guide keeps type/step/project/region inputs in the retained Remote model. It uses the
-same optional saved layers/budget observation and refresh, without another client or admission.
-This machine needs no cloud account; Firebase steps name the terminal or provider console;
-Cloudflare stays disabled as coming soon. Missing prerequisites, plan/permission checks and
-deployment completion remain Not checked. Browser-local naming uses the existing registry dialog
-and CAS, never a deploy flag. One product command catalog supplies every copy-only reference;
-the selected project/region are validated before substitution. Preview is JSON without authorization;
-the separate terminal deployment reference leaves plan review and y/N with the person. Copy never
-executes either. Guide steps mark visited steps as done without checking prerequisites or completion;
-command tokens stay whole and scroll inside their block, and denied-copy feedback clears on success.
-Result facts and access-gated Recheck share one card; disabled Recheck explains the missing access.
-Service shares one preview for both changes and permissions. A saved enabled layer
-or copied command never certifies a completed deployment. Unknown/partial outcomes keep the original
-terminal record and its recovery instructions. Guide listeners and late reads follow route disposal.
-
-Create is the primary page-head action; Join contains invitation guidance and remembering an
-address. Row titles open their Remote; the shared overflow menu owns Rename and destructive
+existing observation and grants no additional authority. Remember a Remote opens the address
+dialog. Row titles open their Remote; the shared overflow menu owns Rename and destructive
 Forget, while passive chips show role and this-machine context. Add, rename, browser-local
 Forget and confirmed collision-aware import follow the
 [browser registry contract](../../../../contracts/remote-channel-v1.md#browser-remote-registry).
 Forget states that access is unchanged and offers Undo, which re-adds only the public reference
 through the same collision/CAS checks. Handoff fragments are erased before admission. Registry
 changes touch only `remotes-v1`; the device record and non-extractable handle remain unchanged.
-Firebase Open preserves its validated public link and does not send catalog data. Foreign Open
+Foreign Open
 never retargets an existing client. Settings blocks it during a request, unknown original outcome
 or unsent device name; the original reason and recovery remain on that page. The list and rail
 reuse shipped browser-ui roles/icons; Remote owns only their page composition. No optional
@@ -152,35 +118,21 @@ from `assets/*.html` and loading Colab's module from the composed shell's `entry
 page stays its own document and mounts the rail only.
 Remote’s `remote-routes.ts` is the one browser route/menu declaration. My Remotes is the global
 origin-local list; its Open enters the selected door’s Overview. One current-door frame owns the
-Overview, People, Invites, My devices, Service & upgrade and Settings tabs, with no Remote ID in
+Overview, People, My devices and Settings tabs, with no Remote ID in
 the path. The native page allowlist mirrors that explicit set, and old machine/devices/connect
 paths have no shims. The [public route contract](../../../../contracts/remote-channel-v1.md#public-browser-routes)
-owns the exact paths. `remote-menu.ts` maps Create/Join to My Remotes and Service to Remote settings;
-Overview selects the Remote module itself. Rail children stay fixed across connection and route changes.
+owns the exact paths. Rail children stay fixed across connection and route changes.
 `remote-app.ts` keeps both markup models and persistent tab panels mounted, moving the same form
 nodes instead of cloning or remounting their draft/original-outcome owners. Tabs use the shipped
 static roles, roving focus, keyboard selection and disposable resize visibility. A registry
 observation subscription supplies role and clears it on access loss; no second source or authority
 is created. The verified landing Session initializes management once; unavailable management
 initializes read-only without another discovery. Manual connection rechecks do not trigger an
-extra management admission; later management reads retain their bounded identity-checked recovery. Member admin-only tabs stay visible with lock word/mark, reason and a copy-only request.
+extra management admission; later management reads retain their bounded identity-checked recovery.
 Unknown access has its own text. The existing composed-shell observation supplies Needs-you counts.
-`invitation-page.ts` retains the invitation decision model on People under that verified Session; an Invites row awaiting the owner opens it there.
-Entry/explicit refresh reads the shared current candidate; it creates no offer or poller.
-Comparison and sending start unchecked and are separate choices. An explicit decision
-uses the SDK's existing signing lane and one original operation ID. Uncertainty keeps
-that ID for read-only lookup across tab/Session changes, disables another decision and
-never retries the effect. A proven refusal clears that pending decision and offers
-Check invitation; a terminal-winner refresh shows the actual current outcome.
-Route departure clears candidate/comparison state and fences
-late painting; native designation and Session checks remain the authority owner.
 A document-level registry modal remains visible from every tab and is removed on route abort;
 late validation cannot write or reopen it.
-Invites (`invites-page.ts` over `issued-invitations-page.ts`) reads `remote.invites.list` only
-for the connected owner, on entry and after its own effects; members see the locked tab. Invite sends one
-`remote.invites.create`; the first response's code and link exist only in its dialog and model memory
-and are cleared on close, never stored or re-read. Uncertain creation keeps its operation ID for a
-metadata-only lookup. Cancel is offered only for active rows; refusals map to the contract reasons. `/p/<id>` still answers 308 to `/colab/p/<id>`.
+`/p/<id>` still answers 308 to `/colab/p/<id>`.
 Remote forwards only `/read/<id>` in place to Colab's public mount socket, with the
 Remote-computed `tmt-mount` header.
 For that entry it owns no Colab catalog, capability or CSP; no cookie/session lookup occurs.
@@ -250,27 +202,9 @@ states at 1440/390 light/dark and 320 fit. Refresh restores its initiating keybo
 only when the person has not moved elsewhere. Device forms and action names use the admitted
 device name, never an unsent draft. The capture index records the served state and provenance.
 
-Service & upgrade is read-only: it explicitly requests the signed settings projection,
-sharing status's saved evidence and dated published limits. Backend and add-on availability
-come from that observation; unsupported add-ons remain unavailable, including paid file
-storage until it ships. Cloudflare is coming soon. Missing deployed/required version, plan
-and permission observations stay **Not checked**. Copy-only references use `status --layers`
-and a `deploy firestore --defaults --json` preview without `--authorize`, from the single
-`assets/service-commands.json` catalog shared with the native parser proof; they run only when
-the person copies them into this machine's terminal. Provider-console links explain where
-to review project setup, permissions and billing. Refresh values rereads this machine's
-saved facts after the person acts; it is not a live provider check. No browser execute or
-confirmation action, provider call, native field or second readiness owner is added. The page
-never displays reason codes, measured usage or an invented quota warning; ready sharing includes the
-[contract's fixed limits note](../../../../contracts/remote-channel-v1.md#local-cli-discovery). Native Details
-contains the wrapping budget table and its date, Pacific reset and local guard thresholds.
-An optional observation failure clears stale evidence without overwriting management access,
-original outcome or drafts. Fixtures cover every prerequisite; capture labels distinguish
-injected tier/quota from private recorded evidence and never claim provider acceptance.
-
-Unchanged access and Firestore projections do not repaint on unrelated draft input. Short polite
-slots announce only changed settled states; the layer lists, budget and Details stay outside
-those live regions. Presentation equality never suppresses signed reads or authority checks.
+Unchanged access projections do not repaint on unrelated draft input. Short polite slots
+announce only changed settled states. Presentation equality never suppresses signed reads
+or authority checks.
 
 ## TMT Settings General
 

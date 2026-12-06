@@ -4,8 +4,8 @@ The [developer SKILL](../SKILL.md#board-surface-ownership) owns the surface map 
 extension invariants. [Full-screen interaction](../../../../design/cli-style.md#full-screen-interaction)
 owns interaction and appearance rules; the [TUI reference](../../tmt-tui/references/pipeline-and-components.md)
 owns admission, geometry, painting and shared components. The shipped Squad skill owns
-[board controls](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#board-appearance)
-and [row configuration](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#columns-and-row-lines).
+[board controls](../../../../extensions/tmt-ops/skills/tmt-ops/references/appearance.md#board-appearance)
+and [row configuration](../../../../extensions/tmt-ops/skills/tmt-ops/references/layout.md#columns-and-row-lines).
 
 Surface references: [HOME](board-home.md), [notebooks/detail/replies](board-notebooks.md)
 and [cron](board-cron.md). Acquisition belongs to [refresh-and-meter.md](refresh-and-meter.md);
@@ -36,25 +36,26 @@ binding once on its own thread (`effects::tmux_root_binding`, `list-keys` only o
 the invoker socket; a slow or failed read stays silent) and, while no other notice
 holds the line, names the tmt-ops skill's "tmux wheel" fix. `terminal::Backend` is ratatui's crossterm backend plus one rule: a frame that
 writes cells hides a visible caret first and shows it again once placed, so
-the input caret never hops over the changed rows. The session loop applies a
-queued burst of wheel steps and pointer moves in order (at most 64, stopping at the
-first other event, which is handled next) and paints one frame for it. The reader's anchor
-cursor works on `notes::IndexedText` built with the rendered text, so a scroll
+the input caret never hops over the changed rows. The reader's anchor cursor
+works on `notes::IndexedText` built with the rendered text, so a scroll
 step costs one source line, not the history. Worker shutdown follows terminal restoration. Cold launch
 scope names resolve active rooms through the existing `rooms.roster` snapshot port
 before terminal admission; a valid ephemeral reload handoff
 uses its carried UUID scope and does not resolve the original argv names again.
 Configuration and worker setup follow the admitted placeholder.
-The admitted board selects structured migration notices before entry: the shared
-migration decision feeds the App footer rather than writing untracked stderr
-cells. CLI invocations retain their once-per-invocation warning stream.
+The admitted board shows its notices in the App footer rather than writing untracked
+stderr cells. CLI invocations retain their once-per-invocation warning stream.
 
 `board::view::render_frame` resets frame-local hits, input placement and scroll
 regions once. Current painted strip hits activate on either tab, behind the
 loading, search and overlay fences; there is no separate per-choice tab list.
 `view::panes` dispatches workspace snapshots to `workspace::render`
-before independent row/pane painters. `board/mod.rs` receives input, snapshots
-and deferred events on one channel; snapshots wake painting directly. Redraws
+before independent row/pane painters. `board/mod.rs` consumes input and worker
+publications on one FIFO channel. In the focused board editor or search field,
+it drains ready plain text key presses and Paste events before drawing, with a
+1,024-event cap per turn so a full queue still yields to paint. A wheel step
+can share its frame with up to 64 queued wheel steps and pointer moves in order.
+Other events wait behind a dirty frame and retain their place in the queue. Redraws
 follow state/input/resize changes and changed clock text/spinner frames. Each
 paint registers only visible dynamic label budgets and Usage-band quota rows;
 clock checks reuse those projections without roster traversal or source reads.
@@ -70,7 +71,7 @@ Workspace tree/detail and conversation chrome use shared Strip/Scrolls.
 `pane_chrome` projects App focus into a frame on all four sides: the focused pane has heavy lines
 (`┏━┓ ┃ ┗━┛`; ASCII `+=+ # +=+`) in the bright `text` role and a bold `▸ ` title (`> ` with the
 board's ASCII glyph switch); other panes have light dim lines (`┌─┐ │ └─┘`) and a `muted` title.
-Content keeps full contrast. Panes under six rows keep only the top rule, and the Digest tab
+Content keeps full contrast. Panes under six rows keep only the top rule, and the Activity tab
 leaves the divider column between two framed panes blank (the drag handle stays). The Agents tab
 has no boxes: `pane_chrome::mark_focused_rule` makes the focused column's control rule heavy and
 bright with a leading bold `▸`, and its `▸` counts as part of the rule for the resize hit.
@@ -230,7 +231,7 @@ state only, no squad data or durable preference policy.
   derive from the acquired UUID roster instead of this document projection.
 - `workspace::render::tree` projects viewport UUID targets through `tree_row`.
   `workspace::columns` owns fixed tracks and whole optional-column removal;
-  The saved TOK range is visible with STATE, owned-timer count and a local lead marker when
+  The saved TOK range is visible with STATE, the HELD count and a local lead marker when
   they fit; `Marks::tokens` paints the TOK heading as three controls with their own strip hits in
   the tree and flat headers: the window word (`Choice::TokRange`), the unit word
   (`Choice::TokUnit`, the same switch as the row figures' `Choice::TokMoney`) and, in the flat
@@ -241,8 +242,11 @@ state only, no squad data or durable preference policy.
   `App::header_hover` follows the pointer over any of them. Connectors follow filtered siblings. Selection fills the whole row
   at normal weight, including when the conversation has focus; attention belongs
   to state glyphs. `agents_focus` owns selected member/squad projection through
-  shared identity/stat/usage/timer/exchange/input components. Digest choices and
-  timer counts publish only complete clipped current-frame hits. Unknown readings,
+  shared identity/stat/usage/timer/exchange/input components. HELD uses the same Digest
+  status observation as Activity. The selected recipient's unclaimed checklist and live
+  receiving provenance are read on the action lane. Single send reuses Core's send-now
+  path. Send all marks the batch due and offers one ordinary Digest flush. Digest choices,
+  HELD cells and Talk timer counts publish only complete clipped current-frame hits. Unknown readings,
   membership and timer totals remain distinct from observed zero. The
   [workspace surface](board-home.md#shell-geometry-and-input) owns its layout.
 
@@ -394,7 +398,7 @@ no raw key interception or default binding is added.
 
 ## Workspace and retained identity
 
-`board::shell` selects Agents/Digest without loading a second roster.
+`board::shell` selects Agents/Activity without loading a second roster.
 `board::keycap` projects effective configured keys through the shared style
 keycap painter; tab, filter, search and Snapshots hosts retain their activation
 and geometry owners. Snapshots uses the existing recovery controller on every tab,
@@ -551,7 +555,10 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   names `backtab`. `App::newline_key` is the one source of the new-line key: the footer
   caption and the info line under the input say `Shift+Enter`/`Shift+⏎` only with confirmed
   keyboard enhancement or that request, otherwise `Alt+Enter`/`Alt+⏎`. Terminals own IME preedit; committed Unicode enters the same
-  editor. `composer::paste` owns the shared message-field classification and label
+  editor. In Talk, a ready run of unbracketed text keys with an interior newline or
+  enough content to fold goes through the paste handler with its trailing newlines.
+  Enter alone or after a short typed line still submits. `composer::paste` owns the
+  shared message-field classification and label
   body: a paste folds when it exceeds 500 Unicode characters or 10 content lines.
   CRLF is one break; one terminal LF, CRLF or CR does not add a content line,
   while further blank lines count. Counting never normalizes source bytes.
@@ -656,7 +663,7 @@ TUI admission and eager `squad-projected-v1` binding. Field/source validity reus
 `rows::field_name`, `OWN_FIELDS`, `ColumnSource` and `Format`; provider names are
 checked syntactically, without configuration/data. It materializes nothing and the
 board never loads the file. The shipped skill owns the
-[schema and examples](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#offline-markup-authoring).
+[schema and examples](../../../../extensions/tmt-ops/skills/tmt-ops/references/markup.md#offline-markup-authoring).
 
 ## Verification
 
@@ -677,9 +684,13 @@ its place; a `TERMINAL_STREAM_UNAVAILABLE` refusal means no frame, any other fai
 `new` or `shell`) and the Colab link. `stream` runs one thread per open frame that owns the Unix
 socket: `Hello`, `Welcome`, one `Snapshot`, then live output applied on top of the snapshot
 (frames before `SnapshotStart` are superseded, a second `SnapshotStart` discards an unfinished
-one). The board hands it a sink and sends commands; it receives `StreamEvent`s (a connection
-notice, a `Screen` at most every 33 ms, `Exited`, `Evicted`, `Refused`, `Lost`), so painting and
-key handling do no I/O and a late event for an old frame is dropped by its epoch. `Exited` does
+one). The board queues commands and signals the worker through a nonblocking local wake socket.
+The worker waits for that signal, supervisor output or the next deadline. Its first live output
+publishes immediately, and later live output is combined until 33 ms after the last live
+publication. When no output is waiting, a live input batch can bring forward one publication
+for the next output within that interval. Further output resumes the ordinary pace. Snapshots
+and resizes publish immediately. The board receives these updates and
+connection notices as `StreamEvent`s. A late event for an old frame is dropped by its epoch. `Exited` does
 not end the stream: a supervisor that keeps its terminal stays connected and the relaunched
 program's output follows; an older supervisor's close ends it. A lost connection or a `TooSlow`
 eviction reconnects with a fresh `Hello` and `Snapshot` after a bounded backoff; `TakenOver` and a
@@ -710,7 +721,7 @@ The header shows the member's name and state (`◌ connecting…` before the fir
 `▾ Members`, `▾ Session` and `▾ Checklist N` menus, Colab, and the back key on the right. The
 header and its menus answer the mouse; an open menu also takes ↑↓, ⏎, Esc and its rows' letters.
 Members lists the other roster members with the Agents tree's STATE dot (`state_cell::glyph`
-with `columns::activity_style`, ✗ in the Blocked role), then Back to board and `n` Next member
+with `columns::activity_style`, ✕ in the Blocked role), then Back to board and `n` Next member
 needing you (the first waiting or blocked member after the framed one); a member on another host
 closes the frame and selects its row. Checklist reads the framed member's list from the checklist
 service (the board reads that list while framed): open items with `☐`, a collapsed `Done N`, and
@@ -739,22 +750,25 @@ mouse.
 ### Member terminals
 
 `board/member_terminals/` shows the extra terminals of a member on any host (#5991, #6301; Core's
-`terminal.open`, `terminal.list`, `terminal.close`). `Terminals` (on `App`) holds, per member,
-the rows Core last listed, numbered "Terminal N" in the order the board first saw them, and
-keeps a row Core no longer lists as ended (`○ ended`) for this board session only: nothing is
-saved, and a member Core reports unavailable (closed, removed, another host) loses its rows.
+`terminal.open`, `terminal.list`, `terminal.rename`, `terminal.close`). `Terminals` (on `App`)
+holds, per member, the rows Core last listed, numbered "Terminal N" in the order the board first
+saw them. A live terminal's Core name replaces that label. A row Core no longer lists stays ended
+(`○ ended`) for this board session using its default label. A member Core reports unavailable
+(closed or removed) loses its rows.
 Every Core call is a `lane::Job::Terminals` task: `Terminals::offer` gives, one at a time, an
-open or close the person asked for, then one list of every built-in member after start, then
+open, rename or close the person asked for, then one list of every built-in member after start, then
 the selected member's list when it is 2 s old (a member with no terminals is asked again after
 60 s). `with_terminal_rows` puts the rows under their member in `workspace_rows` at depth + 1
 as `OpsTarget::Terminal`, which is never a recipient, room or Talk target; the member gets
 `▾`/`▸`, and ←/→ fold them. A terminal row has its own key scope (`OpsKeyScope::Terminal`):
 `t` `terminal-new` (also on member rows), `⏎` `terminal-type`, `z` `terminal-full-screen`,
-`x` `terminal-close`. `x` closes an idle terminal at once, asks first for a busy one (the
+`e` `terminal-rename`, and `x` `terminal-close`. Rename uses the same form on the row and in
+the full-screen extra terminal. Saving a blank field clears the name. The full-screen header
+owns `e` only while its rename hint is drawn, and the PTY keeps its viewport size. `x` closes an idle terminal at once, asks first for a busy one (the
 board's confirm, Cancel first), and removes an ended row without asking Core. The right panel
 (`panel`) is the selected live terminal through `terminal_tab`'s one stream (keyed by the
 terminal id, with the address from the list; `terminal.stream` is never asked for it), under
-the rule `member · Terminal N · directory`, a status line and a footer line. A click or `⏎`
+the rule `member · terminal name · directory`, a status line and a footer line. A click or `⏎`
 focuses the panel for typing until `member-back`; its focused pane rule carries `typing` and
 the footer names the back key and drag-to-copy. The shared rendered-cell selection handles
 drag and copy on release, plus word and line selection on double and triple click; program
@@ -770,7 +784,7 @@ member-row admission; no selected member exposes only context actions. Workspace
 
 `checklist::{controller,forms,surface,load}` owns one centered square modal and its
 room chooser, independent filters, item selection, authored fields and exact
-confirmation. A visible selected squad or its member in Agents/Digest freezes
+confirmation. A visible selected squad or its member in Agents/Activity freezes
 the acquired room UUID; Common pool and hidden/missing targets require an explicit
 room choice. Closing retains workspace UUID selection and focus without legacy
 row-index restoration. Lists and their assignment-filtered choices contain only open,

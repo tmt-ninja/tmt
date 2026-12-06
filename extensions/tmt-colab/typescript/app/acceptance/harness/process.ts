@@ -2,6 +2,18 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import { createInterface } from 'node:readline';
 
+/**
+ * A pane leader as tmux reports it, before teardown signals it and its process group. Init is
+ * refused with every value below it: a group signal to pid 1 is kill(-1), which reaches every
+ * process this user owns on the host.
+ */
+export function paneLeader(reported: string): number {
+  const pid = Number(reported);
+  if (!Number.isSafeInteger(pid) || pid <= 1)
+    throw new Error(`Invalid agent pane leader: ${reported}`);
+  return pid;
+}
+
 export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);

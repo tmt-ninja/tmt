@@ -64,14 +64,17 @@ describe('Colab acceptance shards', () => {
       const seconds = splitAcceptanceFiles(files, count, weights).map((shard) => shard.seconds);
       expect(Math.max(...seconds) / Math.min(...seconds), `count ${count}`).toBeLessThan(bound);
     }
+    expect(model.modelErrorSeconds).toBeGreaterThanOrEqual(0);
     const split = splitAcceptanceFiles(files, ACCEPTANCE_SHARDS, weights);
     for (const [index, shard] of split.entries()) {
       const cutoff = acceptanceDeadline(1, index + 1) / 1000 - 1;
-      const elapsed = model.setupSeconds + model.jobOverheadSeconds + shard.seconds;
+      const elapsed =
+        model.setupSeconds + model.jobOverheadSeconds + shard.seconds + model.modelErrorSeconds;
+      const slack = index === 0 ? 300 : 120;
       expect(
         cutoff - elapsed,
         `Shard ${index + 1}: refit the weights or add a shard`
-      ).toBeGreaterThanOrEqual(120);
+      ).toBeGreaterThanOrEqual(slack);
       expect(acceptanceShardFiles(index + 1, ACCEPTANCE_SHARDS)).toEqual(
         shard.files.map((file) => `acceptance/${file}`)
       );
@@ -111,8 +114,9 @@ describe('Colab acceptance shards', () => {
     expect(workflow).toContain(
       'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"'
     );
-    expect(workflow).toContain('read -r -a files <<< "$shard_files"');
-    expect(workflow).toContain('if [ "${#files[@]}" -eq 0 ]; then');
+    const acceptanceJob = workflow.split('\n  colab-acceptance:\n')[1];
+    expect(acceptanceJob).toContain('read -r -a files <<< "$shard_files"');
+    expect(acceptanceJob).toContain('if [ "${#files[@]}" -eq 0 ]; then');
     expect(files.every((file) => /^[a-z0-9-]+\.spec\.ts$/.test(file))).toBe(true);
   });
 });

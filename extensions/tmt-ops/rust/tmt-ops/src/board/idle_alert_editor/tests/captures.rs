@@ -69,7 +69,7 @@ pub(in crate::board) fn case(scene: &str, look: crate::look::Look) -> App {
             if scene == "idle-editor-unavailable" {
                 let c = app.idle_alert_editor.as_mut().unwrap();
                 c.pending = false;
-                c.notice = Some("✗ Refused · configuration unavailable".into());
+                c.notice = Some("✕ Refused · configuration unavailable".into());
             }
         }
         "idle-editor-pool" => {
@@ -106,10 +106,10 @@ pub(in crate::board) fn case(scene: &str, look: crate::look::Look) -> App {
                     c.notice = Some("✓ Saved · squad idle alert".into());
                 }
                 "idle-editor-refused" => {
-                    c.notice = Some("✗ Refused · configuration changed. Draft kept.".into());
+                    c.notice = Some("✕ Refused · configuration changed. Draft kept.".into());
                 }
                 "idle-editor-partial" => {
-                    c.notice = Some("✗ Refused · After saved, Alert not changed".into());
+                    c.notice = Some("✕ Refused · After saved, Alert not changed".into());
                 }
                 "idle-editor-unknown" => {
                     app.view

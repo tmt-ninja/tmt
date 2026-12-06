@@ -114,7 +114,7 @@ pub(in crate::board) mod tests {
             row.starts_with(" ▚ TMT 5.0.0-alpha.378   OPS / UI")
                 && row.contains("Snapshots")
                 && row.contains("Web")
-                && row.trim_end().ends_with("● 1 online"),
+                && row.trim_end().ends_with("✓ 1 online"),
             "{row:?}"
         );
         let help = crate::board::help::model(&app).value();

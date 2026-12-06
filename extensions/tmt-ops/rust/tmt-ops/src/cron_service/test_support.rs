@@ -67,6 +67,13 @@ if a[0]=='api':
   out={'id':m['room'],'name':m['roomName'],'revision':m['roomRevision'],'retired':False,'memberIds':i['room']['memberIds']}
   if m.get('loseRoomWriteResponse'): save(m); print('interrupted'); sys.exit(0)
   if m.get('malformedRoomWriteResponse'): out={}
+ elif op=='rooms.retire':
+  assert q.get('originator')=='anonymous'
+  if m.get('roomRmFailure'): save(m); fail(m['roomRmFailure'])
+  if i['roomId']!=m['room'] or i['expectedRevision']!=m.get('roomRevision',1) or m.get('joinDuringRetire'):
+   save(m); fail('ROOM_REVISION_CONFLICT')
+  m['roomRetired']=True; m['roomRevision']=i['expectedRevision']+1
+  out={'id':m['room'],'name':m.get('roomName','squad-product'),'revision':m['roomRevision'],'retired':True,'memberIds':[]}
  elif op=='orchestration.read' and i.get('view')=='overview': out=m.get('orchestrationOverview',{'members':[]})
  elif op=='rooms.roster':
   if i['room']==m['room']:
@@ -158,15 +165,15 @@ if a[0]=='api':
   out=previous['receipt']
  else: fail('API_INPUT_INVALID')
  save(m); print(json.dumps(out))
-elif a[:2]==['orch','job']:
- out=job_import(a);save(m);print(json.dumps(out))
 elif a[0]=='config': print(json.dumps({'paths':{'global':str(p/'config.toml')}}))
 elif a[0]=='room' and a[1]=='leave':
  m['calls'].append({'command':a})
  m['jobsAtLeave']={'source':'core.jobs','jobs':[dict(id='c'+str(job['legacy']['cronId']),roomId=job['legacy']['roomId'],ownerId=job['definition']['ownerIdentityId'],pause=job['manualPause'],state='no owner' if job['definition']['ownerIdentityId'] is None else ('paused' if job['manualPause'] else 'on')) for job in m.get('jobs',{}).values() if job['legacy'] is not None]}
  if m.get('leaveFailure'): save(m); fail(m['leaveFailure'])
  id=a[a.index('--identity')+1]
- if id not in m['rosterWithout']: m['rosterWithout'].append(id)
+ if m.get('leaveFailureFor')==id: save(m); fail('ROOM_BUSY')
+ if id not in m['rosterWithout']:
+  m['rosterWithout'].append(id); m['roomRevision']=m.get('roomRevision',1)+1
  save(m)
  if m.get('loseLeaveResponse'): print('interrupted'); sys.exit(0)
  print(json.dumps({}))
@@ -187,6 +194,10 @@ elif a[0]=='room' and a[1]=='show':
   room=next((room for room in m.get('otherRooms',{}).values() if a[2] in [room['id'],room['name']]),None)
   if room is None: fail('ROOM_NOT_FOUND')
  print(json.dumps({'room':room}))
+elif a[0]=='room' and a[1]=='rm':
+ m['calls'].append({'command':a})
+ if m.get('roomRmFailure'): save(m); fail(m['roomRmFailure'])
+ m['roomRetired']=True; save(m); print(json.dumps({'room':{'id':a[2],'retired':True}}))
 elif a[0]=='inbox':
  m['calls'].append({'command':a}); save(m)
  if m.get('inboxFailure'): fail('STORAGE_UNAVAILABLE')
@@ -296,30 +307,6 @@ else: fail('UNKNOWN_COMMAND')
         let temporary = self.directory.join("model.rust.tmp");
         fs::write(&temporary, m.to_string()).unwrap();
         fs::rename(temporary, self.directory.join("model.json")).unwrap();
-    }
-    /// Legacy input setup happens before adoption, never by thawing a redirect.
-    pub(crate) fn seed_legacy(&self, bytes: &[u8]) {
-        let store = Store::new(&self.directory.join("ops")).unwrap();
-        store
-            .update(|jobs| {
-                jobs.insert(Job::new(
-                    ROOM.into(),
-                    WORKER.into(),
-                    "seed".into(),
-                    Schedule::parse(
-                        ScheduleInput::Every {
-                            duration: "30m",
-                            from: None,
-                        },
-                        "UTC",
-                        0,
-                    )
-                    .unwrap(),
-                ))?;
-                Ok(())
-            })
-            .unwrap();
-        crate::test_support::replace_stored_jobs(&self.directory, bytes);
     }
     /// Current authority in this public-port model. The private Ops document is
     /// separately inspected when asserting freeze/redirect/retained-source bytes.

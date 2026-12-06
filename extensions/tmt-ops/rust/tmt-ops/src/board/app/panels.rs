@@ -42,36 +42,17 @@ impl App {
             OpsTab::Agents => !self
                 .overview_panels()
                 .shown(crate::config::OverviewPanel::Usage),
-            OpsTab::Orchestration => true,
-            OpsTab::Digest => !self
+            OpsTab::Activity => !self
                 .digest_panels()
                 .shown(crate::config::DigestPanel::Chart),
         }
     }
-    pub(in crate::board) fn digest_placement(
+    /// The Usage band at the top of `area`, the column it shares with panes that need `below`
+    /// rows under it.
+    pub(super) fn usage_band(
         &self,
         area: ratatui::layout::Rect,
-    ) -> crate::board::conversation::layout::Placement {
-        use crate::board::conversation::layout::{self, Placement};
-        let policy = self.digest_panels();
-        let placement = if !policy.shown(crate::config::DigestPanel::List) {
-            Placement {
-                list: None,
-                conversation: Some(area),
-            }
-        } else {
-            layout::digest(area, self.focused() == crate::config::Pane::Replies)
-        };
-        self.pane_resize.panes(
-            placement,
-            crate::action::ResizeBoundary::DigestColumns,
-            crate::action::ResizeBoundary::DigestRows,
-            94,
-        )
-    }
-    pub(in crate::board) fn overview_usage_band(
-        &self,
-        area: ratatui::layout::Rect,
+        below: u16,
     ) -> ratatui::layout::Rect {
         let height = if self.usage_panel_hidden() || self.workspace_snapshot().is_none() {
             0
@@ -101,11 +82,9 @@ impl App {
         } else {
             height
         };
-        // The band yields to the two panes: first to its one-line summary, then
-        // entirely, whenever the panes would no longer both fit below it.
-        let panes = crate::board::conversation::layout::LIST_MIN_ROWS
-            + crate::board::conversation::layout::CONVERSATION_MIN_ROWS;
-        let fits = |band: u16| area.height < panes || area.height - band >= panes;
+        // The band yields to the panes under it: first to its one-line summary, then
+        // entirely, whenever they would no longer fit below it.
+        let fits = |band: u16| area.height < below || area.height - band >= below;
         let height = if fits(height) {
             height
         } else if fits(1) {
@@ -130,12 +109,12 @@ impl App {
         let Some(snapshot) = self.workspace_snapshot() else {
             return self.say("The workspace has not loaded.");
         };
-        if !matches!(self.shell.tab, OpsTab::Agents | OpsTab::Digest) {
+        if !matches!(self.shell.tab, OpsTab::Agents | OpsTab::Activity) {
             return self.say("Panels are configurable in Agents and Digest.");
         }
         self.panels_picker = Some(Picker::open(
             snapshot.preferences.clone(),
-            self.shell.tab == OpsTab::Digest,
+            self.shell.tab == OpsTab::Activity,
         ));
         self.menu = None;
         self.invalidate_frame_geometry();

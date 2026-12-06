@@ -1,7 +1,7 @@
 {
   "$source": {
     "source": "site/src/lang/strings.ts",
-    "sourceRevision": "3067f85d5b027cb865c472eb8cc148e8abb6ce78"
+    "sourceRevision": "d65e28c00cc10ece3b8ab2f9a4f43f7a1936f156"
   },
   "ui": {
     "notTranslated": "まだ翻訳されていないため、このページは英語で表示しています。",
@@ -50,7 +50,6 @@
     "lede": "異なるツールの agent を組み合わせて使えます。コマンドを実行できる CLI agent なら、tmt を使えます。Claude Code から Codex に作業を渡し、答えを受け取れます。receipt が返信をリクエストに結び付けます。ターミナルも agent もアカウントもそのままです。Ops と Colab はこのコアの上に作られており、Meet はその拡張機能として計画されています。",
     "worksWith": "対応環境",
     "yourHarness": "お使いの harness",
-    "yourServer": "お使いのサーバー",
     "planned": "計画中",
     "install": "インストール",
     "start": "1 件のメッセージから始める ↓",
@@ -109,7 +108,7 @@
         "colab": {
           "eyebrow": "colab",
           "title": "*チーム全員*で共有する 1 つのページ。",
-          "text": "Colab（Alpha）：自分のマシンに共有ページと議論の場を用意し、Remote 経由でブラウザーから開き、自分の Firebase プロジェクトを通じてチームメンバーと共有できます。"
+          "text": "Colab（Alpha）：自分のマシンにページと議論の場を用意し、Remote 経由でブラウザーから開けます。"
         },
         "meet": {
           "eyebrow": "meet",
@@ -125,8 +124,7 @@
     "agents": "agent",
     "anyAgent": "その他の CLI agent",
     "hosts": "実行環境",
-    "next": "次に",
-    "alpha": "alpha"
+    "next": "次に"
   },
   "chapters": {
     "travel": {
@@ -152,7 +150,7 @@
       "exchange": "やり取り"
     },
     "colab": {
-      "label": "共有する colab ページの設計例です。リリース計画の項目に完了のチェックが付き、あなたの判断を待つ決定と、agent やチームメンバーのコメントが表示されます。",
+      "label": "colab ページの設計例です。リリース計画の項目に完了のチェックが付き、あなたの判断を待つ決定と、agent のコメントが表示されます。",
       "pageTitle": "colab · リリース計画",
       "sketch": "設計例",
       "planHeading": "Release 5.0",
@@ -167,25 +165,9 @@
       "decision": "決定",
       "comments": [
         "token を更新しました。PR #412 を作成しました。",
-        "ビルドサーバーで E2E が通りました。",
+        "E2E が通りました。",
         "ドキュメントの修正を待てますか？",
         "5.0 のドキュメントを書き、レビュー中です。"
-      ],
-      "machines": ["あなたのノート PC", "ビルドサーバー", "Mei のノート PC"],
-      "human": "人間",
-      "roadmap": [
-        {
-          "title": "現在 · ローカル",
-          "text": "自分のマシンのページを Remote で開く（Alpha）"
-        },
-        {
-          "title": "現在 · Firestore",
-          "text": "設定とアクセス許可の後、自分の Firebase プロジェクトでクラウド共有（Alpha）"
-        },
-        {
-          "title": "その後 · Cloudflare",
-          "text": "計画中のバックエンド。リリース済みのデプロイコマンドはありません"
-        }
       ],
       "working": "作業中"
     },
@@ -305,7 +287,7 @@
       {
         "hint": "1 つの共有ページ",
         "status": "alpha",
-        "caption": "Colab（Alpha）：自分のマシンに共有ページと議論の場を用意し、Remote 経由でブラウザーから開き、自分の Firebase プロジェクトを通じてチームメンバーと共有できます。ここに示す画面は説明用の例です。",
+        "caption": "Colab（Alpha）：自分のマシンにページと議論の場を用意し、Remote 経由でブラウザーから開けます。ここに示す画面は説明用の例です。",
         "title": "3 · colab"
       },
       {
@@ -326,10 +308,6 @@
       "boardArrow": "同じ agent に、ウィンドウをもう 1 つ",
       "boardNew": "新規",
       "yourLaptop": "あなたのノート PC",
-      "buildServer": "ビルドサーバー",
-      "teammate": "チームメンバー",
-      "human": "（人間）",
-      "herLead": "相手の lead",
       "sharedPage": "1 つの共有ページ",
       "inProgress": "説明用の例",
       "pageTitle": "colab · リリース計画",
@@ -339,7 +317,7 @@
       "planThree": "今夜 #412 をリリース",
       "decide": "決定する",
       "reviewerSays": "diff は小さく、リリースできます",
-      "meiSays": "ドキュメントの修正を待てますか？",
+      "testerSays": "ドキュメントの修正を待てますか？",
       "meetArrow": "挙手した人（↑）が順番を待ち、あなたが発言者を指定します",
       "planned": "計画中"
     }
@@ -370,7 +348,7 @@
     "compatibility": "いつもの agent。いつものツール。いつものマシン。",
     "andMore": "ほかにも",
     "workflowEyebrow": "01 / 作業の流れ",
-    "workflowReach": "agent アプリやターミナルをまたいでつながります。Remote を追加すると、別のマシンからも接続できます。",
+    "workflowReach": "agent アプリやターミナルをまたいでつながります。Remote を追加すると、ブラウザーから開けます。",
     "workflowSteps": [
       "01 / agent に名前を付ける · reviewer のターミナルで",
       "02 / リクエストを送る · 別の agent のターミナルから",
@@ -406,7 +384,7 @@
     "intro": {
       "before": "",
       "highlight": "場所を選ぶ。",
-      "after": "自分でホストするページで、TMT につながった agent をメンションし、アクセス権のあるチームメンバーと作業を話し合えます。返信は作業のそばに残ります。"
+      "after": "自分のマシン上のページで、TMT につながった agent をメンションし、agent と作業を話し合えます。返信は作業のそばに残ります。"
     },
     "explore": "Colab を見る",
     "installAndUse": "インストールと使い方",
@@ -430,17 +408,17 @@
         "copy": {
           "before": "",
           "highlight": "注釈で TMT につながった agent をメンションする。",
-          "after": "ページへのアクセス権があるチームメンバーも議論に参加できます。Remote を使えば、接続したマシン上の agent にも届きます。"
+          "after": "各 agent はスレッドで返信するので、やり取りはページに残ります。"
         },
-        "next": "次へ：一緒に書く"
+        "next": "次へ：agent と書く"
       },
       {
-        "label": "一緒に書く",
-        "title": "リアルタイムで一緒に書く。",
+        "label": "agent と書く",
+        "title": "agent とリアルタイムで書く。",
         "harness": "",
         "copy": {
           "before": "",
-          "highlight": "作業に合わせてドキュメントが更新されます。",
+          "highlight": "あなたと agent の作業に合わせてドキュメントが更新されます。",
           "after": "メモ、返信、最新版がページにまとまります。"
         },
         "next": "次へ：作業を整理する"
@@ -466,58 +444,6 @@
         "after": "します。案内に従って、新しいブラウザーをそれぞれペアリングしてください。"
       },
       "steps": ["TMT をインストール", "Colab を追加", "Colab を開く", "ページを作成"]
-    },
-    "deploy": {
-      "eyebrow": "自分に合う方法でホスト",
-      "title": "ローカルから始め、チームでの利用を考える。",
-      "copy": {
-        "before": "",
-        "highlight": "ページを自分でホストする。",
-        "after": "ローカルから始めて、下の Remote の選択肢を検討できます。"
-      },
-      "backendTabs": "Colab のバックエンド",
-      "noCommand": "まだ使えるコマンドはありません。",
-      "capability": "機能",
-      "colabStatus": "Colab の対応状況",
-      "capabilities": ["リアルタイム編集", "ページ検索", "全文検索", "ベクトル検索"],
-      "note": "ここでは Colab の対応状況を示しています。基盤となる provider の全機能を示すものではありません。リアルタイム編集は共有ドキュメントの更新を指します。Colab は全文検索とベクトル検索にはまだ対応していません。",
-      "ownReferences": {
-        "before": "アダプターと適合性チェックについては ",
-        "backend": "Remote バックエンドのリファレンス",
-        "middle": "、ページの作業手順については ",
-        "skill": "Colab agent skill",
-        "after": "を参照してください。"
-      },
-      "backends": {
-        "local": {
-          "label": "ローカル",
-          "status": "利用可能",
-          "commandLabel": "自分のマシンで実行",
-          "note": "ローカルのページを開き、案内に従って新しいブラウザーをペアリングします。",
-          "capabilities": ["利用可能", "タイトル、プロジェクト、作成者", "未対応", "未対応"]
-        },
-        "firestore": {
-          "label": "Firestore",
-          "status": "Alpha",
-          "commandLabel": "読み取り専用のデプロイ計画",
-          "note": "まず具体的な計画を読みます。この段階では変更されません。自分の Firebase プロジェクトにデプロイするには、計画を確認し、--authorize とその計画の digest を指定して自分で再実行してください。配信するページはそこを通じて同期され、共有リンクを誰に渡すかは自分で決めます。",
-          "capabilities": ["開いているページで利用可能（Alpha）", "未対応", "未対応", "未対応"]
-        },
-        "cloudflare": {
-          "label": "Cloudflare",
-          "status": "計画中",
-          "commandLabel": "デプロイ",
-          "note": "Cloudflare バックエンドとそのデプロイコマンドは計画中で、まだ使えません。",
-          "capabilities": ["計画中", "計画中", "未対応", "未対応"]
-        },
-        "own": {
-          "label": "独自の provider",
-          "status": "開発者向け",
-          "commandLabel": "自分でホストして始める",
-          "note": "1 つのコマンドでページをローカルで動かせます。独自の Remote バックエンドにはアダプターと適合性チェックが必要です。ホスト環境の構築は、引き続き開発者向けの手順です。",
-          "capabilities": ["未接続", "未接続", "未対応", "未対応"]
-        }
-      }
     }
   }
 }

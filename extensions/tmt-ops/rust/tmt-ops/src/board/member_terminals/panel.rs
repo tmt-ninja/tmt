@@ -72,7 +72,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
     let footer = Rect::new(area.x, area.bottom() - 1, area.width, 1);
     // The shell's name comes from Core's listing, never from this process's `$SHELL`;
     // without one the line names what it is.
-    let state = waiting.unwrap_or(if row.ended { "ended" } else { "running" });
+    let state = waiting.unwrap_or(row.state());
     let shell = row.shell.as_deref().unwrap_or("shell");
     muted(
         frame,

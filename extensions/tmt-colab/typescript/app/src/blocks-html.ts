@@ -7,7 +7,33 @@
 type Json = Record<string, unknown>;
 type Entry = [id: string, block: Json];
 
-const MARKS = ['link', 'bold', 'italic', 'code', 'agent', 'block'] as const;
+/** The order marks nest in, outermost first. A colour sits inside a link so the link does not
+ * repaint it; a highlight is outermost so its background is one piece. */
+const MARKS = [
+  'highlight',
+  'link',
+  'color',
+  'bold',
+  'italic',
+  'strike',
+  'underline',
+  'code',
+  'agent',
+  'block',
+] as const;
+/** Each mark's tags; `value` is escaped. A colour is a palette name, never a colour (#7218). */
+const TAGS: Readonly<Record<(typeof MARKS)[number], (value: string) => [string, string]>> = {
+  highlight: (value) => [`<mark data-highlight="${value}">`, '</mark>'],
+  link: (value) => [`<a href="${value}">`, '</a>'],
+  color: (value) => [`<span data-color="${value}">`, '</span>'],
+  bold: () => ['<strong>', '</strong>'],
+  italic: () => ['<em>', '</em>'],
+  strike: () => ['<s>', '</s>'],
+  underline: () => ['<u>', '</u>'],
+  code: () => ['<code>', '</code>'],
+  agent: (value) => [`<span data-agent="${value}">`, '</span>'],
+  block: (value) => blockSpan(value),
+};
 
 /** A block mark's span: a block on this page by its ID, or on another page with its page (#6208).
  * `value` is already escaped, and the validator admitted it. */
@@ -73,19 +99,7 @@ function rich(value: unknown): string {
     for (const name of MARKS) {
       const mark = covering(name);
       if (!mark) continue;
-      const value = escape(str(mark.value) ?? '');
-      const [start, end] =
-        name === 'link'
-          ? [`<a href="${value}">`, '</a>']
-          : name === 'bold'
-            ? ['<strong>', '</strong>']
-            : name === 'italic'
-              ? ['<em>', '</em>']
-              : name === 'code'
-                ? ['<code>', '</code>']
-                : name === 'agent'
-                  ? [`<span data-agent="${value}">`, '</span>']
-                  : blockSpan(value);
+      const [start, end] = TAGS[name](escape(str(mark.value) ?? ''));
       open += start;
       close = end + close;
     }
@@ -121,27 +135,37 @@ function item(block: Json): string {
   return `${rich(block.text)}${note.length === 0 ? '' : ` (${note.join(', ')})`}`;
 }
 
-/** Adjacent items as nested `ul`/`ol`: each level takes its first item's kind. */
+function startList(tag: 'ol' | 'ul', depth: number): string {
+  const type = tag === 'ol' ? ['', 'a', 'i'][depth] : ['', 'circle', 'square'][depth];
+  return type ? `<${tag} type="${type}">` : `<${tag}>`;
+}
+
+/** Adjacent items as nested `ul`/`ol`. A jump in depth gets markerless intermediate parents. */
 function listRun(run: Entry[]): string {
   let out = '';
   const open: string[] = [];
   for (const [, block] of run) {
     const props = obj(block.props);
     const indent = typeof props.indent === 'number' ? props.indent : 0;
-    const depth = Math.min(indent, 2);
+    const depth = Math.max(0, Math.min(Math.floor(indent), 2));
     const tag = block.type === 'list' && props.style === 'number' ? 'ol' : 'ul';
     while (open.length > depth + 1) out += `</li></${open.pop()}>`;
     if (open.length === depth + 1) {
       if (open[depth] === tag) {
         out += '</li>';
       } else {
-        out += `</li></${open[depth]}><${tag}>`;
+        out += `</li></${open[depth]}>${startList(tag, depth)}`;
         open[depth] = tag;
       }
     }
+    const carried = open.length;
     while (open.length < depth + 1) {
-      out += `<${tag}>`;
-      open.push(tag);
+      if (open.length > 0 && open.length > carried)
+        out += '<li class="list-indent-gap" role="presentation">';
+      const level = open.length;
+      const kind = level === depth ? tag : 'ul';
+      out += startList(kind, level);
+      open.push(kind);
     }
     const kind =
       block.type === 'todo'
@@ -230,9 +254,15 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
   switch (block.type) {
     case 'paragraph':
       return `<p>${rich(block.text)}</p>\n`;
+    case 'quote':
+      return `<blockquote>${rich(block.text)}</blockquote>\n`;
+    case 'divider':
+      return '<hr>\n';
     case 'heading': {
       const level = props.level === 3 ? 3 : 2;
-      return `<h${level}>${rich(block.text)}</h${level}>\n`;
+      // A topic, the page's big ticket, is an H2 (#7243).
+      const topic = level === 2 && props.topic === true ? ' data-topic' : '';
+      return `<h${level}${topic}>${rich(block.text)}</h${level}>\n`;
     }
     case 'table':
       return table(all, id, block);
@@ -367,11 +397,25 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
   }
 }
 
+/** A level 2 heading, and whether it is a topic (#7243). */
+function h2(block: Json): boolean | undefined {
+  const props = (block.props ?? {}) as Json;
+  return block.type === 'heading' && props.level !== 3 ? props.topic === true : undefined;
+}
+
 function children(all: Json, parent: string, surface: Surface): string {
   const items = liveChildren(all, parent);
   let out = '';
+  // On the page's own level, a topic and everything up to the next H2 is one section (#7243).
+  let topic = false;
   let at = 0;
   while (at < items.length) {
+    const marked = parent === 'root' ? h2(items[at]![1]) : undefined;
+    if (marked !== undefined) {
+      if (topic) out += '</section>\n';
+      if (marked) out += '<section data-topic>\n';
+      topic = marked;
+    }
     if (isItem(items[at]![1])) {
       let end = at;
       while (end < items.length && isItem(items[end]![1])) end++;
@@ -382,13 +426,14 @@ function children(all: Json, parent: string, surface: Surface): string {
       at++;
     }
   }
+  if (topic) out += '</section>\n';
   return out;
 }
 
 /** The first line of a rendering: the starter layer's section rhythm, which also marks the page as
  * one that uses the design system, so Colab paints its plain elements with the editorial layer. */
 const STARTER =
-  '<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.todo{list-style-type:"\\2610  "}li.done{list-style-type:"\\2611  "}}</style>\n';
+  '<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}section[data-topic]{padding:12px 16px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:12px;background:var(--tmt-ui-surface-topic,#f6f4ef)}h2[data-topic]::before{content:"Topic";display:inline-block;margin-inline-end:8px;padding:0 6px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:6px;font-size:13px;font-weight:500;line-height:1.4;vertical-align:middle}li.list-indent-gap{list-style:none}li.todo{list-style-type:"\\2610  "}li.done{list-style-type:"\\2611  "}}</style>\n';
 
 /** The page's live blocks as HTML, each block-level fragment on its own line; nothing for a page
  * without live blocks. */

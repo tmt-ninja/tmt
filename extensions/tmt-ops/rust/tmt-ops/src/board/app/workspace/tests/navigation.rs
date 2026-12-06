@@ -787,7 +787,7 @@ fn destination_bindings_leave_conversation_and_dismiss_read_only_owners() {
         }
         paint(&app, 160, 36);
         assert_eq!(key(&mut app, KeyCode::Char('2')), Effect::None, "{owner}");
-        assert_eq!(app.shell.tab, OpsTab::Digest, "{owner}");
+        assert_eq!(app.shell.tab, OpsTab::Activity, "{owner}");
         assert!(!app.modal_open(), "{owner}");
         assert_eq!(app.focused_pane(), Some(Pane::Rows), "{owner}");
         assert_eq!(
@@ -859,7 +859,7 @@ fn covered_editor_is_not_typing_owner_and_destination_keeps_its_uuid_draft() {
 #[test]
 fn configured_destination_and_reader_entry_share_the_effective_table() {
     let mut app = configured_member(
-        "[bind]\nf2='digest-dashboard'\nv='copy {name}'\n",
+        "[bind]\nf2='activity'\nv='copy {name}'\n",
         json!({"id":MEMBER,"name":"worker","presence":"active"}),
     );
     paint(&app, 160, 36);
@@ -873,14 +873,14 @@ fn configured_destination_and_reader_entry_share_the_effective_table() {
         })
     );
     assert_eq!(key(&mut app, KeyCode::F(2)), Effect::None);
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert_eq!(app.focused_pane(), Some(Pane::Rows));
     key(&mut app, KeyCode::Char('1'));
     app.perform(&crate::action::Action::parse("inspect").unwrap());
     key(&mut app, KeyCode::Char('?'));
     assert_eq!(key(&mut app, KeyCode::F(2)), Effect::None);
     assert!(!app.help);
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
 }
 
 #[test]
@@ -980,7 +980,7 @@ fn pending_operations_hide_reopen_and_keep_their_single_outcome_without_resubmis
         // Destination selection hides, but never submits or forgets, the owned operation.
         assert_eq!(observe(app.workspace_begin(kind)), Effect::None);
         assert_eq!(observe(key(&mut app, KeyCode::Char('2'))), Effect::None);
-        assert_eq!(app.shell.tab, OpsTab::Digest);
+        assert_eq!(app.shell.tab, OpsTab::Activity);
         assert!(!app.workspace_form.as_ref().unwrap().shown);
         assert!(app.reload_blocked());
         assert_eq!(
@@ -1094,7 +1094,7 @@ fn digest_restores_keep_explicit_uuid_and_the_other_destination_is_session_only(
     for exec in [false, true] {
         let mut app = board();
         let target = app.workspace.selected.clone();
-        app.shell.tab = OpsTab::Digest;
+        app.shell.tab = OpsTab::Activity;
         let mut replacement = board();
         if exec {
             replacement.carry(app.resume().unwrap());
@@ -1103,14 +1103,14 @@ fn digest_restores_keep_explicit_uuid_and_the_other_destination_is_session_only(
             let hint = crate::board::view_state::ViewState {
                 controls: None,
                 scrolls: vec![],
-                shell: OpsTab::Digest,
+                shell: OpsTab::Activity,
                 expanded: app.workspace.expanded.clone(),
                 pool_expanded: true,
                 selected: target.clone(),
             };
             replacement.carry_view_hint(&hint, false);
         }
-        assert_eq!(replacement.shell.tab, OpsTab::Digest);
+        assert_eq!(replacement.shell.tab, OpsTab::Activity);
         assert_eq!(replacement.workspace.selected, target);
         key(&mut replacement, KeyCode::Char('1'));
         key(&mut replacement, KeyCode::Char('2'));
@@ -1144,7 +1144,7 @@ fn digest_keyboard_pointer_and_authored_entry_share_the_selection_transition() {
                     Instant::now(),
                 )
             }
-            _ => app.perform(&crate::action::Action::parse("digest-dashboard").unwrap()),
+            _ => app.perform(&crate::action::Action::parse("activity").unwrap()),
         };
         assert_eq!(effect, Effect::None);
         assert_eq!(

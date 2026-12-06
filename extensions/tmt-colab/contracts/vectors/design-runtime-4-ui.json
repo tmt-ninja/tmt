@@ -126,6 +126,8 @@
     "BlockMenuFooter",
     "BlockKbd",
     "HeadingBlock",
+    "QuoteBlock",
+    "DividerBlock",
     "TextBlock",
     "ListItemBlock",
     "TodoBlock",

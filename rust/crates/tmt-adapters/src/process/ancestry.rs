@@ -3,7 +3,7 @@
 //! process in this chain; the nearest such pane is the caller's own.
 
 use super::{
-    CommandError, CommandFailure, CommandRequest, CommandRunner,
+    CommandError, CommandFailure, CommandRequest, CommandRunner, NativeText,
     ps::query_ps,
     runtime::{ProcessObservation, parse_process_observation},
 };
@@ -103,8 +103,23 @@ impl<'a> CallerSnapshot<'a> {
         })
     }
 
-    /// Only the driver recognizing this executable reads its argv.
+    /// Only the driver recognizing this executable reads its argv. A runner that reads
+    /// argv natively never spawns ps for it (#7366): the process's link is read before and
+    /// after, and must agree, so an exit or a reused pid mid-read refuses; a denied or
+    /// unreadable vector refuses too.
     pub(crate) fn arguments(&self, pid: u32) -> Result<String, AncestryError> {
+        let native = u64::from(pid);
+        let before = self.runner.process_link(native, self.deadline);
+        if let Some(read) = self.runner.process_argv(native, self.deadline) {
+            let NativeText::Read(argv) = read else {
+                return Err(AncestryError::Unavailable);
+            };
+            let after = self.runner.process_link(native, self.deadline);
+            if before.is_none() || before != after {
+                return Err(AncestryError::Unavailable);
+            }
+            return Ok(argv.join(" "));
+        }
         let output = query_ps(
             &self.runner,
             &[
@@ -154,6 +169,25 @@ pub fn command_chain<R: CommandRunner>(
     deadline: Instant,
 ) -> Result<Vec<(u32, String)>, AncestryError> {
     use std::collections::{HashMap, HashSet};
+    // A runner that reads links and `ps`-exact names natively walks with no subprocess
+    // (#7362); only one without both keeps the single ps read below.
+    if first > 1
+        && let Some(link) = runner.process_link(u64::from(first), deadline)
+        && let Some(name) = runner.process_name(u64::from(first), deadline)
+    {
+        let name = native_name(Some(name))?;
+        let (walked, _) =
+            verified_native_walk(runner, u64::from(first), (link, Some(name)), deadline)?;
+        return walked
+            .into_iter()
+            .map(|(pid, name)| {
+                Ok((
+                    u32::try_from(pid).map_err(|_| AncestryError::Unavailable)?,
+                    name.ok_or(AncestryError::Unavailable)?,
+                ))
+            })
+            .collect();
+    }
     /// What the snapshot holds for one PID, before any of its fields are read.
     enum Rows<'a> {
         One(&'a str),
@@ -213,6 +247,112 @@ pub fn command_chain<R: CommandRunner>(
         pid = parent;
     }
     Err(AncestryError::Unavailable)
+}
+
+/// The chain from native link reads alone (#6705): pids nearest first, ending with PID 1
+/// when init parents it. See [`verified_native_walk`].
+fn native_link_chain<R: CommandRunner>(
+    runner: &R,
+    first: u64,
+    first_link: ProcessLink,
+    deadline: Instant,
+) -> Result<Vec<u64>, AncestryError> {
+    let (walked, init) = verified_native_walk(runner, first, (first_link, None), deadline)?;
+    let mut chain: Vec<u64> = walked.into_iter().map(|(pid, _)| pid).collect();
+    if init {
+        chain.push(1);
+    }
+    Ok(chain)
+}
+
+/// A verified native walk: each link's pid and (when asked for) name, nearest first, and
+/// whether PID 1 ends it.
+type NativeWalk = (Vec<(u64, Option<String>)>, bool);
+
+/// The name a verified native walk keeps for one link. Another user's process (#7366) is
+/// named by nothing: an empty name no executable matcher accepts, so it never counts as a
+/// provider or a host, while its pid, parent and start are still verified. A runner that
+/// stops answering, or an unreadable name, fails the walk closed.
+fn native_name(read: Option<NativeText<String>>) -> Result<String, AncestryError> {
+    match read {
+        Some(NativeText::Read(name)) if !name.is_empty() => Ok(name),
+        Some(NativeText::Denied) => Ok(String::new()),
+        _ => Err(AncestryError::Unavailable),
+    }
+}
+
+/// One verified native walk: each link's pid, parent and start (and, when `first` came
+/// with a name, its command name) from one read; a parent never started after its child
+/// (a reused pid); and a second read of every link agreeing on all of them. A read that
+/// fails, disagrees or sees a process that is not live fails closed; it is never
+/// completed with ps. Returns the links nearest first, and whether PID 1 (unread) ends it.
+fn verified_native_walk<R: CommandRunner>(
+    runner: &R,
+    first: u64,
+    first_read: (ProcessLink, Option<String>),
+    deadline: Instant,
+) -> Result<NativeWalk, AncestryError> {
+    let named = first_read.1.is_some();
+    let read = |pid: u64| -> Result<(ProcessLink, Option<String>), AncestryError> {
+        let link = runner
+            .process_link(pid, deadline)
+            .ok_or(AncestryError::Unavailable)?;
+        let name = if named {
+            Some(native_name(runner.process_name(pid, deadline))?)
+        } else {
+            None
+        };
+        Ok((link, name))
+    };
+    let mut links: Vec<(u64, (ProcessLink, Option<String>))> = Vec::new();
+    let (mut pid, mut current) = (first, first_read);
+    let mut init = false;
+    for _ in 0..MAX_DEPTH {
+        if pid <= 1 || pid > MAX_JS_SAFE_INTEGER || links.iter().any(|(seen, _)| *seen == pid) {
+            return Err(AncestryError::Unavailable);
+        }
+        if Instant::now() >= deadline {
+            return Err(timeout());
+        }
+        if !matches!(
+            current.0.observation,
+            ProcessObservation::Live(_) | ProcessObservation::Stopped(_)
+        ) {
+            return Err(AncestryError::Unavailable);
+        }
+        if let Some((_, (child, _))) = links.last()
+            && current.0.start.later_than(child.start)
+        {
+            return Err(AncestryError::Unavailable);
+        }
+        let parent = current.0.parent;
+        links.push((pid, current));
+        match parent {
+            0 => break,
+            1 => {
+                init = true;
+                break;
+            }
+            _ => {}
+        }
+        pid = parent;
+        current = read(pid)?;
+    }
+    if !init && links.last().is_none_or(|(_, (link, _))| link.parent != 0) {
+        return Err(AncestryError::Unavailable);
+    }
+    for (pid, first_read) in &links {
+        if read(*pid)? != *first_read {
+            return Err(AncestryError::Unavailable);
+        }
+    }
+    Ok((
+        links
+            .into_iter()
+            .map(|(pid, (_, name))| (pid, name))
+            .collect(),
+        init,
+    ))
 }
 
 fn native_chain_pids<R: CommandRunner>(
@@ -302,6 +442,13 @@ pub fn chain<R: CommandRunner>(
     first: u64,
     deadline: Instant,
 ) -> Result<Vec<u64>, AncestryError> {
+    // A runner that reads links natively proves the chain with no subprocess (#6705); only a
+    // runner with no native link read uses ps.
+    if first > 1
+        && let Some(link) = runner.process_link(first, deadline)
+    {
+        return native_link_chain(runner, first, link, deadline);
+    }
     if let Some(pids) = native_chain_pids(runner, first, deadline) {
         return batched_chain(runner, &pids, first, deadline);
     }
@@ -443,12 +590,21 @@ pub(crate) fn pinned_chain_through<R: CommandRunner>(
     read_pinned_chain(runner, first, Some(endpoint), deadline)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Pinned-chain reads started on this thread: plain [`chain`] reads native links too, so
+    /// a test that a path reads no pinned chain counts these, not link reads.
+    pub(crate) static PINNED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn read_pinned_chain<R: CommandRunner>(
     runner: &R,
     first: u64,
     endpoint: Option<u64>,
     deadline: Instant,
 ) -> Result<PinnedChain, AncestryError> {
+    #[cfg(test)]
+    PINNED_READS.with(|reads| reads.set(reads.get() + 1));
     let mut links: Vec<PinnedLink> = Vec::new();
     let mut pid = first;
     for _ in 0..MAX_DEPTH {
@@ -1240,5 +1396,316 @@ mod tests {
             AncestryError::Command(command).to_string(),
             "The process ancestry probe could not be cleaned up."
         );
+    }
+
+    /// #6705: native links walk and verify the chain with no subprocess. Under load a `ps`
+    /// spawn in a hook's caller discovery spent most of the hook budget.
+    struct NativeOnly {
+        tree: Tree,
+        /// Reads of each pid; `second` answers a pid's second and later reads.
+        second: HashMap<u64, Option<(u64, u64, u32)>>,
+        reads: RefCell<HashMap<u64, usize>>,
+    }
+    impl NativeOnly {
+        fn new(tree: Tree) -> Self {
+            Self {
+                tree,
+                second: HashMap::new(),
+                reads: RefCell::default(),
+            }
+        }
+        fn then(mut self, pid: u64, link: Option<(u64, u64, u32)>) -> Self {
+            self.second.insert(pid, link);
+            self
+        }
+    }
+    impl CommandRunner for NativeOnly {
+        fn process_link(&self, pid: u64, deadline: Instant) -> Option<ProcessLink> {
+            let mut reads = self.reads.borrow_mut();
+            let count = reads.entry(pid).or_default();
+            *count += 1;
+            if *count > 1
+                && let Some(again) = self.second.get(&pid)
+            {
+                let (parent, seconds, micros) = (*again)?;
+                return Some(ProcessLink {
+                    observation: ProcessObservation::Live(
+                        ProcessIncarnation::new(pid, &format!("native {seconds}")).unwrap(),
+                    ),
+                    parent,
+                    start: StartOrder::precise(seconds, micros),
+                });
+            }
+            self.tree.process_link(pid, deadline)
+        }
+        fn execute(&self, _: CommandRequest<'_>) -> Result<CommandOutput, CommandError> {
+            panic!("available native evidence must not launch ps");
+        }
+    }
+
+    fn native_chain() -> Tree {
+        Tree::default()
+            .native(1000, 900, 4_000, 0)
+            .native(900, 700, 3_000, 0)
+            .native(700, 1, 2_000, 0)
+    }
+
+    #[test]
+    fn native_links_build_the_chain_without_a_subprocess() {
+        let runner = NativeOnly::new(native_chain());
+        assert_eq!(chain(&runner, 1000, soon()).unwrap(), [1000, 900, 700, 1]);
+        // Every link was read twice: the walk, then the agreement check.
+        assert!(runner.reads.borrow().values().all(|reads| *reads == 2));
+        // A parent that started in the same instant as its child is in order.
+        let same = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 5)
+                .native(900, 1, 4_000, 5),
+        );
+        assert_eq!(chain(&same, 1000, soon()).unwrap(), [1000, 900, 1]);
+    }
+
+    #[test]
+    fn a_native_chain_that_cannot_be_verified_fails_closed_without_ps() {
+        let unavailable = |runner: &NativeOnly| {
+            matches!(chain(runner, 1000, soon()), Err(AncestryError::Unavailable))
+        };
+        // A parent that started after its child is a reused pid, not the parent.
+        let reused = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 0)
+                .native(900, 700, 4_000, 1)
+                .native(700, 1, 2_000, 0),
+        );
+        assert!(unavailable(&reused));
+        // A mid-chain native read that fails is never completed by ps.
+        let missing = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 0)
+                .native(700, 1, 2_000, 0),
+        );
+        assert!(unavailable(&missing));
+        // A link reparented between the walk and the second read.
+        assert!(unavailable(
+            &NativeOnly::new(native_chain()).then(900, Some((500, 3_000, 0)))
+        ));
+        // A link whose start changed: another process now holds the pid.
+        assert!(unavailable(
+            &NativeOnly::new(native_chain()).then(700, Some((1, 2_500, 0)))
+        ));
+        // A link that is gone at the second read.
+        assert!(unavailable(
+            &NativeOnly::new(native_chain()).then(1000, None)
+        ));
+        // A zombie on the chain is not a live ancestor.
+        let zombie = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 0)
+                .zombie(900, 700, 3_000)
+                .native(700, 1, 2_000, 0),
+        );
+        assert!(unavailable(&zombie));
+    }
+
+    /// #7362: with native links and names, the named caller chain reads no `ps`. `names`
+    /// answers `process_name`; `renamed` answers a pid's second and later name reads.
+    struct NamedNative {
+        links: NativeOnly,
+        names: HashMap<u64, &'static str>,
+        renamed: HashMap<u64, &'static str>,
+        denied: Vec<u64>,
+        argv: HashMap<u64, NativeText<Vec<String>>>,
+        name_reads: RefCell<HashMap<u64, usize>>,
+    }
+    impl NamedNative {
+        fn new(links: NativeOnly) -> Self {
+            Self {
+                links,
+                names: HashMap::from([(1000, "codex"), (900, "zsh"), (700, "tmux: server")]),
+                renamed: HashMap::new(),
+                denied: Vec::new(),
+                argv: HashMap::new(),
+                name_reads: RefCell::default(),
+            }
+        }
+    }
+    impl CommandRunner for NamedNative {
+        fn process_link(&self, pid: u64, deadline: Instant) -> Option<ProcessLink> {
+            self.links.process_link(pid, deadline)
+        }
+        fn process_name(&self, pid: u64, _: Instant) -> Option<NativeText<String>> {
+            let mut reads = self.name_reads.borrow_mut();
+            let count = reads.entry(pid).or_default();
+            *count += 1;
+            if self.denied.contains(&pid) {
+                return Some(NativeText::Denied);
+            }
+            if *count > 1
+                && let Some(name) = self.renamed.get(&pid)
+            {
+                return Some(NativeText::Read((*name).to_owned()));
+            }
+            Some(self.names.get(&pid).map_or(NativeText::Unreadable, |name| {
+                NativeText::Read((*name).to_owned())
+            }))
+        }
+        fn process_argv(&self, pid: u64, _: Instant) -> Option<NativeText<Vec<String>>> {
+            Some(
+                self.argv
+                    .get(&pid)
+                    .cloned()
+                    .unwrap_or(NativeText::Unreadable),
+            )
+        }
+        fn execute(&self, request: CommandRequest<'_>) -> Result<CommandOutput, CommandError> {
+            self.links.execute(request)
+        }
+    }
+
+    #[test]
+    fn native_links_and_names_build_the_named_chain_without_a_subprocess() {
+        let runner = NamedNative::new(NativeOnly::new(native_chain()));
+        assert_eq!(
+            command_chain(&runner, 1000, soon()).unwrap(),
+            [
+                (1000, "codex".to_owned()),
+                (900, "zsh".to_owned()),
+                (700, "tmux: server".to_owned())
+            ]
+        );
+        assert!(runner.name_reads.borrow().values().all(|reads| *reads == 2));
+    }
+
+    #[test]
+    fn a_named_native_chain_that_cannot_be_verified_fails_closed_without_ps() {
+        let unavailable = |runner: &NamedNative| {
+            matches!(
+                command_chain(runner, 1000, soon()),
+                Err(AncestryError::Unavailable)
+            )
+        };
+        // A name that changed between the reads: another program now holds the pid.
+        let mut renamed = NamedNative::new(NativeOnly::new(native_chain()));
+        renamed.renamed.insert(900, "sh");
+        assert!(unavailable(&renamed));
+        // A name missing mid-chain is never read from ps instead.
+        let mut nameless = NamedNative::new(NativeOnly::new(native_chain()));
+        nameless.names.remove(&900);
+        assert!(unavailable(&nameless));
+        // The link rules hold too: a reparent between reads, and a reused parent pid.
+        assert!(unavailable(&NamedNative::new(
+            NativeOnly::new(native_chain()).then(900, Some((500, 3_000, 0)))
+        )));
+        let reused = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 0)
+                .native(900, 700, 4_000, 1)
+                .native(700, 1, 2_000, 0),
+        );
+        assert!(unavailable(&NamedNative::new(reused)));
+    }
+
+    /// #7366: another user's process (setuid `ps` could name it, a native read cannot) keeps
+    /// its verified link but no name, so it never matches an executable.
+    #[test]
+    fn a_denied_link_is_verified_but_named_by_nothing() {
+        let mut runner = NamedNative::new(NativeOnly::new(native_chain()));
+        runner.denied.push(700);
+        let chain = command_chain(&runner, 1000, soon()).unwrap();
+        assert_eq!(
+            chain,
+            [
+                (1000, "codex".to_owned()),
+                (900, "zsh".to_owned()),
+                (700, String::new())
+            ]
+        );
+        assert!(
+            chain
+                .iter()
+                .filter(|(_, name)| std::path::Path::new(name).file_name().is_some())
+                .all(|(pid, _)| *pid != 700)
+        );
+    }
+
+    /// #7366: a recognized executable's argv is read natively, with its link agreeing before
+    /// and after; a denied or unreadable vector refuses and never reads ps.
+    #[test]
+    fn caller_arguments_are_read_natively_and_fail_closed() {
+        let mut runner = NamedNative::new(NativeOnly::new(native_chain()));
+        runner.argv.insert(
+            1000,
+            NativeText::Read(vec!["codex".into(), "app-server".into()]),
+        );
+        runner.argv.insert(900, NativeText::Denied);
+        let snapshot = CallerSnapshot::capture(&runner, 1000, soon()).unwrap();
+        assert_eq!(snapshot.arguments(1000).unwrap(), "codex app-server");
+        for pid in [900, 700] {
+            assert!(matches!(
+                snapshot.arguments(pid),
+                Err(AncestryError::Unavailable)
+            ));
+        }
+        // The process exited or its pid was reused between the link reads.
+        let mut reused =
+            NamedNative::new(NativeOnly::new(native_chain()).then(1000, Some((900, 9_000, 0))));
+        reused
+            .argv
+            .insert(1000, NativeText::Read(vec!["codex".into()]));
+        let snapshot = CallerSnapshot {
+            runner: &reused,
+            chain: Vec::new(),
+            deadline: soon(),
+        };
+        assert!(matches!(
+            snapshot.arguments(1000),
+            Err(AncestryError::Unavailable)
+        ));
+    }
+
+    /// On Linux the native name is what `ps -o comm=` prints for the same process, the
+    /// 15-character kernel truncation included: both read `/proc/<pid>/comm`.
+    /// On macOS the native name is `argv[0]`, which is what `ps -o comm=` prints there; a
+    /// process of another user is named by nothing natively and checked to be one (#7366).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn native_names_match_ps_comm_on_a_live_chain() {
+        fn own_uid() -> String {
+            let output = std::process::Command::new("id").arg("-u").output().unwrap();
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        }
+        let runner = crate::process::UnixCommandRunner;
+        let first = std::process::id();
+        let native = command_chain(&runner, first, soon()).unwrap();
+        assert!(!native.is_empty());
+        let pids = native
+            .iter()
+            .map(|(pid, _)| pid.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let output = std::process::Command::new("ps")
+            .args(["-ww", "-o", "pid=,uid=,comm=", "-p", &pids])
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        for (pid, name) in &native {
+            let row = text
+                .lines()
+                .find(|line| line.split_whitespace().next() == Some(&pid.to_string()))
+                .unwrap_or_else(|| panic!("{pid} not in ps"));
+            let rest = row.trim_start();
+            let rest = rest[rest.find(char::is_whitespace).unwrap()..].trim_start();
+            let uid_end = rest.find(char::is_whitespace).unwrap();
+            let (uid, comm) = (&rest[..uid_end], rest[uid_end..].trim());
+            if name.is_empty() {
+                // Denied natively: only another user's process may be, and setuid ps names it.
+                assert_ne!(uid, own_uid(), "{pid} {comm}");
+                continue;
+            }
+            assert_eq!(comm, name, "{pid}");
+            #[cfg(target_os = "linux")]
+            assert!(name.chars().count() <= 15, "{name}");
+        }
     }
 }

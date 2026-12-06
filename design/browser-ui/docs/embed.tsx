@@ -47,8 +47,15 @@ export function DesignDocs({ base, path, navigate }: DesignDocsProps) {
     if (next) navigate(`${trimmed}${next}`);
   }, [next, trimmed, navigate]);
   const current = next ?? inner;
+  const mock = current.startsWith(colabMockBase) || current.startsWith(tuiMockBase);
   return (
-    <div ref={root} className="tmt-design-docs" data-chrome="hosted">
+    // A mock screen has no head row of its own: it keeps the bar's offset (#7305).
+    <div
+      ref={root}
+      className="tmt-design-docs"
+      data-chrome="hosted"
+      data-shell-head-none={mock ? '' : undefined}
+    >
       {ready &&
         (current.startsWith(colabMockBase) ? (
           <ColabMock path={current} />

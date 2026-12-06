@@ -1,5 +1,15 @@
+import { BrowserAction } from '@tmt/browser-ui/react';
 import { CodeTextBlock } from '@tmt/browser-ui/blocks';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
+import { mountDiagram } from './diagram-paint.js';
 import { admitDiagram } from './diagram-source.js';
 import type { DiagramTheme, Drawn } from './diagram-draw.js';
 import { text as strings } from './strings.js';
@@ -59,6 +69,10 @@ export interface DiagramBlockProps {
   /** The source is open in the editor (`children`): the drawing of what the page holds sits under it. */
   editing?: boolean;
   children?: ReactNode;
+  tellLabel?: string;
+  /** Why Tell waits (the page's agent is busy, #7157): Tell stays, disabled with this reason. */
+  tellBlocked?: string;
+  onTell?(message: string, trigger: HTMLElement): void;
 }
 
 type View = { key: string; drawn?: Drawn; failed?: true };
@@ -74,7 +88,11 @@ export function DiagramBlock({
   source,
   editing,
   children,
+  tellLabel,
+  tellBlocked,
+  onTell,
 }: DiagramBlockProps): ReactNode {
+  const tellReason = useId();
   const dark = useSyncExternalStore(subscribeTheme, getTheme) === 'dark';
   const admitted = admitDiagram(source);
   const key = `${dark}\n${source}`;
@@ -105,6 +123,10 @@ export function DiagramBlock({
   const shown = view.key === key ? view : undefined;
   const drawn = shown?.drawn && 'svg' in shown.drawn ? shown.drawn.svg : undefined;
   const error = shown?.drawn && 'error' in shown.drawn ? shown.drawn.error : undefined;
+  // Mermaid can locate an unexpected EOF on the line after the authored source.
+  const lastLine = error?.line === undefined ? undefined : source.split('\n').length;
+  const endsEarly = error?.line !== undefined && lastLine !== undefined && error.line > lastLine;
+  const line = endsEarly ? lastLine : error?.line;
   const why = !admitted.ok
     ? admitted.reason === 'lines'
       ? strings.diagram.lines(admitted.limit)
@@ -142,7 +164,7 @@ export function DiagramBlock({
       ) : error || why ? (
         <>
           <div className="structured-diagram-problem" role={error ? 'alert' : 'status'}>
-            <strong>{error ? strings.diagram.unreadable(error.line) : why}</strong>
+            <strong>{error ? strings.diagram.unreadable(line, endsEarly) : why}</strong>
             {error && <pre className="structured-diagram-message">{error.excerpt}</pre>}
             {error?.detail && (
               // Mermaid's own list of what it expected: there for whoever wants it.
@@ -154,6 +176,31 @@ export function DiagramBlock({
               </details>
             )}
             {error && <span>{strings.diagram.fix}</span>}
+            {tellLabel && onTell && !editing && (error || shown?.failed) && (
+              <BrowserAction
+                type="button"
+                variant="secondary"
+                presentation="compact"
+                label={tellLabel}
+                disabled={tellBlocked !== undefined}
+                disabledReason={tellBlocked}
+                disabledReasonId={tellReason}
+                onActivate={(event) => {
+                  event.stopPropagation();
+                  if (
+                    event.isTrusted &&
+                    tellBlocked === undefined &&
+                    event.currentTarget instanceof HTMLElement
+                  )
+                    onTell(
+                      error
+                        ? strings.diagram.report(line, error.detail ?? error.excerpt)
+                        : strings.diagram.unavailable,
+                      event.currentTarget,
+                    );
+                }}
+              />
+            )}
           </div>
           {source && !editing && <DiagramSourceLines source={source} />}
         </>
@@ -180,10 +227,12 @@ function DiagramDrawing({ svg, label, hint }: { svg: string; label: string; hint
   // On a phone every diagram but the smallest scrolls; on a wider screen a flowchart that still
   // scrolls is told, while its source is open, how it would fit.
   const phone = useMedia('(max-width: 760px)');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = box.current;
-    const drawing = node?.querySelector('svg');
-    if (!node || !drawing) return;
+    if (!node) return;
+    const mounted = mountDiagram(node, svg);
+    if (!mounted) return;
+    const { drawing } = mounted;
     const natural = drawing.viewBox.baseVal?.width || drawing.getBBox().width;
     const measure = () => {
       const fits = natural * FIT_SCALE <= node.clientWidth;
@@ -194,7 +243,10 @@ function DiagramDrawing({ svg, label, hint }: { svg: string; label: string; hint
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      mounted.clear();
+    };
   }, [svg]);
   return (
     <>
@@ -204,8 +256,6 @@ function DiagramDrawing({ svg, label, hint }: { svg: string; label: string; hint
         role="img"
         aria-label={wide ? strings.diagram.scrolls(label) : label}
         tabIndex={wide ? 0 : undefined}
-        // Mermaid's SVG, drawn in strict mode and cleaned again (diagram-draw.ts).
-        dangerouslySetInnerHTML={{ __html: svg }}
       />
       {hint && wide && !phone && <p className="structured-diagram-hint">{strings.diagram.wide}</p>}
     </>

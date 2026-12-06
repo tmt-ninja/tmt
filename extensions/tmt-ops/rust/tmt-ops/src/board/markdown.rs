@@ -74,7 +74,8 @@ impl Part {
             Some((
                 super::member_links::Target::File(_)
                     | super::member_links::Target::Command(_)
-                    | super::member_links::Target::Work(_),
+                    | super::member_links::Target::Work(_)
+                    | super::member_links::Target::Terminal(_),
                 _
             ))
         )
@@ -305,17 +306,31 @@ impl Renderer<'_> {
                         None,
                     ));
                 }
+                let target = match &mention.terminal {
+                    // An ended or not yet listed terminal says so and is not a link.
+                    Some(_) if mention.identity.is_empty() => None,
+                    Some(terminal) => Some(super::member_links::Target::Terminal(terminal.clone())),
+                    None => Some(super::member_links::Target::Member(mention.identity)),
+                };
+                let linked = style
+                    .patch(self.look.role(Role::Text))
+                    .remove_modifier(Modifier::BOLD)
+                    .add_modifier(Modifier::UNDERLINED);
+                let Some(target) = target else {
+                    block.spans.push(Part::new(
+                        mention.name,
+                        style.patch(self.look.role(Role::Muted)),
+                        self.source_line,
+                        None,
+                    ));
+                    at = mention.range.end;
+                    continue;
+                };
                 block.spans.push(Part::new(
                     mention.name,
-                    style
-                        .patch(self.look.role(Role::Text))
-                        .remove_modifier(Modifier::BOLD)
-                        .add_modifier(Modifier::UNDERLINED),
+                    linked,
                     self.source_line,
-                    Some((
-                        super::member_links::Target::Member(mention.identity),
-                        self.next_mention,
-                    )),
+                    Some((target, self.next_mention)),
                 ));
                 self.next_mention += 1;
                 at = mention.range.end;

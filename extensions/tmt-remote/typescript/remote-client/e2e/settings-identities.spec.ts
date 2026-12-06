@@ -115,7 +115,7 @@ for (const state of ['unavailable', 'empty', 'refused', 'failed', 'observed'])
       await expect(page.locator('#tmt-settings-note')).toHaveText('Settings could not be read.');
       await expect(page.locator('#tmt-settings-section')).toBeEmpty();
       await expect(
-        page.getByRole('heading', { level: 1, name: 'TMT settings / Identities', exact: true }),
+        page.getByRole('heading', { level: 1, name: 'Identities', exact: true }),
       ).toBeVisible();
       await expect(page.locator('.tmt-page-loading')).toHaveCount(0);
     } else if (state === 'observed') {

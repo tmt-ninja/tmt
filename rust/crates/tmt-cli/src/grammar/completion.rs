@@ -20,6 +20,7 @@ const IDENTITY_OPERANDS: &[(&[&str], &str)] = &[
     (&["ls"], "target"),
     (&["answer"], "from"),
     (&["identity", "show"], "name"),
+    (&["terminal", "ls"], "member"),
     (&["preamble", "show"], "agent"),
     (&["preamble", "set"], "agent"),
     (&["preamble", "rm"], "agent"),

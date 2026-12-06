@@ -1,4 +1,5 @@
 import { text } from '../src/strings.js';
+import { discussionThread } from '../test/comments-region.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { expect, test, type BrowserContext, type Page, type Response } from '@playwright/test';
@@ -183,12 +184,16 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       const reply = replyBody(draft.delivered());
       const entry = askEntry(s.askerPage, ask.operationId);
       await expect(entry.getByTestId('ask-reply')).toHaveText(reply);
-      await expect(entry.getByTestId('ask-reply-attribution')).toContainText(s.recipient.name);
+      await expect(entry.locator('[data-turn-role="agent"] .tmt-chat-bubble-meta')).toContainText(
+        s.recipient.name,
+      );
       const second: Page = await openPage(s.door, s.viewer, s.page);
       await openChat(second);
       const mirrored = askEntry(second, ask.operationId);
       await expect(mirrored.getByTestId('ask-reply')).toHaveText(reply);
-      await expect(mirrored.getByTestId('ask-reply-attribution')).toContainText(s.recipient.name);
+      await expect(
+        mirrored.locator('[data-turn-role="agent"] .tmt-chat-bubble-meta'),
+      ).toContainText(s.recipient.name);
       // agents.list has presence only in v1: no delivery state is shown.
       await expect(
         s.askerPage.locator('[data-testid=ask-agent-option][data-delivery=unavailable]'),
@@ -238,7 +243,10 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           await expect(entry.getByTestId('ask-reply')).toHaveText(replyBody(initial.delivered()));
           await s.askerPage.setViewportSize({ width, height: 900 });
           if (surface === 'annotation') {
-            await s.askerPage.getByRole('button', { name: 'Close Chat', exact: true }).click();
+            await s.askerPage
+              .locator('.tmt-side-panel')
+              .getByRole('button', { name: 'Close (Esc)', exact: true })
+              .click();
             await selectInRenderer(s.askerPage, '#quote');
             await s.askerPage.getByTestId('selection-ask').click();
             await annotationInput(
@@ -252,7 +260,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
               : s.askerPage.getByRole('dialog', { name: 'Annotate selection' });
           const input = container.getByRole('combobox', { name: 'Message', exact: true });
           const action = container.getByRole('button', {
-            name: /^Send(?: · to .+)?$/,
+            name: /^(?:Send(?: · to .+)?|Comment)$/,
             exact: true,
           });
           await s.door.remote.kill();
@@ -306,7 +314,10 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           }
           if (surface === 'annotation')
             await expect(
-              container.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+              container.getByRole('button', {
+                name: /^(?:Send(?: · to .+)?|Comment)$/,
+                exact: true,
+              }),
             ).toBeDisabled();
           // Door still down: the owner keeps retrying behind the draft, with no card in the way.
           await expect(
@@ -368,8 +379,10 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
               ),
             )
             .toBe(true);
+          // The line's control leads it; the state follows (#7089). The typed @name is not an
+          // agent until the directory answers, so the control reads Comment only.
           await expect(container.locator('.annotation-hint[role="status"]')).toHaveText(
-            'Checking for agents…',
+            'Comment only · Checking for agents…',
           );
           await expect(action).toBeDisabled();
           for (const theme of ['light', 'dark']) {
@@ -384,7 +397,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           await s.askerPage.evaluate(() => delete document.documentElement.dataset.theme);
           await input.press('Enter');
           await expect(container.getByRole('alert')).toHaveText(
-            `✗ ${text.messageNotSentAdmission} (ref S6)`,
+            `✕ ${text.messageNotSentAdmission} (ref S6)`,
           );
           // Capture the refusal in its real pane/thread context, including Send.
           for (const theme of ['light', 'dark']) {
@@ -424,7 +437,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           });
           await expect(action).toBeEnabled();
           await expect(container.locator('.annotation-hint[role="status"]')).toHaveText(
-            `Asks ${s.recipient.name} · Enter to send`,
+            `Send to ${s.recipient.name} · Enter to send`,
           );
           await expect(entry).toHaveAttribute('data-ledger-state', 'accepted');
           await expect(entry.getByTestId('ask-reply')).toHaveText(replyBody(initial.delivered()));
@@ -433,7 +446,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           expect(dispatches(world)).toHaveLength(1);
           // Directory recovery does not erase the refused Send; the deliberate edit does.
           await expect(container.getByRole('alert')).toHaveText(
-            `✗ ${text.messageNotSentAdmission} (ref S6)`,
+            `✕ ${text.messageNotSentAdmission} (ref S6)`,
           );
           await input.press('X');
           await expect(container.getByRole('alert')).toHaveCount(0);
@@ -443,23 +456,33 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
             path: testInfo.outputPath(`reconnected-${surface}-${width}.png`),
             fullPage: true,
           });
+          let finalInput = input;
+          let finalAction = action;
           if (surface === 'annotation') {
             const post = container.getByRole('button', {
-              name: /^Send(?: · to .+)?$/,
+              name: /^(?:Send(?: · to .+)?|Comment)$/,
               exact: true,
             });
             await expect(post).toBeEnabled();
-            await input.fill(edited.replace(` @${s.recipient.name}`, ''));
+            const plain = edited.replace(` @${s.recipient.name}`, '');
+            await input.fill(plain);
             await post.click();
-            await expect(input).toHaveText('');
-            await expect(
-              container.getByText(edited.replace(` @${s.recipient.name}`, ''), { exact: true }),
-            ).toBeVisible();
+            const discussion = discussionThread(s.askerPage);
+            await expect(discussion).toHaveAttribute('data-layout', 'discussion');
+            await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+            await expect(discussion.getByText(plain, { exact: true })).toBeVisible();
+            await expect(container).toHaveCount(0);
+            finalInput = discussion.getByRole('combobox', { name: 'Message', exact: true });
+            finalAction = discussion.getByRole('button', {
+              name: /^(?:Send(?: · to .+)?|Comment)$/,
+              exact: true,
+            });
+            await expect(finalInput).toHaveText('');
             expect(s.recipient.received()).toHaveLength(1);
             expect(dispatches(world)).toHaveLength(1);
-            await input.fill(`@${s.recipient.name} One new explicit Ask after recovery.`);
+            await finalInput.fill(`@${s.recipient.name} One new explicit Ask after recovery.`);
           }
-          await action.click();
+          await finalAction.click();
           await until(() => s.recipient.received().length === 2, 'one new explicit recipient wake');
           expect(s.recipient.received()).toHaveLength(2);
           expect(dispatches(world)).toHaveLength(2);
@@ -467,7 +490,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           expect(String(received.message)).toContain(
             surface === 'Chat' ? edited : 'One new explicit Ask after recovery.',
           );
-          await expect(input).toHaveText('');
+          await expect(finalInput).toHaveText('');
           s.askerPage.off('response', registered);
         });
       });
@@ -542,7 +565,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       );
       await expect(
         askEntry(s.askerPage, ask.operationId).getByRole('button', {
-          name: /^Send(?: · to .+)?$/,
+          name: /^(?:Send(?: · to .+)?|Comment)$/,
           exact: true,
         }),
       ).toHaveCount(0);
@@ -554,7 +577,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       await expect(
         s.askerPage
           .getByTestId('chat-panel')
-          .getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+          .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
       ).toBeDisabled();
       await s.askerPage.getByRole('button', { name: 'Abandon tracking' }).click();
       await expect(askState(s.askerPage, ask.operationId)).toHaveAttribute(
@@ -642,7 +665,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           );
           await input.fill(`@${s.recipient.name} Reply to this annotation`);
           await s.askerPage
-            .getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true })
+            .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
             .click();
         }
         await until(() => s.recipient.received().length === 1, 'one original delivery');

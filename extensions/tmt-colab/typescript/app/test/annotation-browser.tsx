@@ -364,6 +364,7 @@ export function mount(
                   issuedAt: view.intent.issuedAt,
                   machine: view.intent.machine,
                   state: view.state,
+                  ...(view.intentOnly ? { intentOnly: view.intentOnly } : {}),
                   reason: view.reason,
                   canTrack: true,
                 })),
@@ -552,6 +553,20 @@ let statusCalls = 0;
 let finishStatus: ((failed: boolean) => void) | undefined;
 let finishWrite: ((failed: boolean) => void) | undefined;
 /** Presentation-only writer binding double, with no status store or dispatch adapter. */
+/** Stands a fixture host in for the side panel's Comments window slot (#7026): the production
+ * container class and the panel's width, at a fixed place on the page. Only position and size are
+ * supplied; the components own every other style. */
+export function panelSlot(host: HTMLElement, className = 'discussion-annotation') {
+  host.className = className;
+  Object.assign(host.style, {
+    position: 'fixed',
+    top: '80px',
+    left: '12px',
+    width: 'min(var(--tmt-ui-side-panel-width), calc(100vw - 24px))',
+    maxHeight: 'calc(100dvh - 92px)',
+  });
+}
+
 export function mountWindow(mode = 'ready') {
   root?.unmount();
   document.getElementById('annotation-fixture')?.remove();
@@ -560,9 +575,8 @@ export function mountWindow(mode = 'ready') {
   const host = document.createElement(capture ? 'div' : 'main');
   host.id = 'annotation-fixture';
   if (capture) {
-    host.className = 'annotation-popover comments-panel';
+    panelSlot(host, 'discussion-annotation comments-panel');
     host.style.top = '96px';
-    host.style.left = '12px';
   }
   document.body.append(host);
   statusCalls = closes = 0;
@@ -638,45 +652,54 @@ export function mountWindow(mode = 'ready') {
   function WindowFixture() {
     const [current, setCurrent] = useState(thread);
     const [edit, setEdit] = useState({ value: 'Unsent draft' });
+    const [actions, setActions] = useState<HTMLDivElement | null>(null);
     return (
-      <ThreadWindow
-        thread={current}
-        attached
-        anchorsChecked
-        selection={null}
-        asks={[]}
-        title="Annotated page"
-        layout={capture ? 'anchored' : 'panel'}
-        blocked={mode === 'blocked' || mode === 'capture-disabled'}
-        close={() => {
-          closes++;
-        }}
-        initialEdit={capture ? edit : undefined}
-        composer={
-          capture ? undefined : (
-            <MessageComposer label="Window draft" edit={edit} onChange={setEdit} disabled={false} />
-          )
-        }
-        binding={binding}
-        status={{
-          ...projectThreadStatus(current, undefined, mode !== 'readonly'),
-          actor: mode === 'capture-agent' ? 'agent' : 'person',
-          actorName: mode === 'capture-agent' ? 'Release coordination assistant' : 'Browser',
-        }}
-        onStatusChange={async (resolved) => {
-          statusCalls++;
-          await new Promise<void>((resolve, reject) => {
-            finishStatus = (failed) => {
-              if (failed) reject(new Error('Unavailable'));
-              else {
-                setCurrent((previous) => ({ ...previous, resolved }));
-                resolve();
-              }
-            };
-          });
-          return { changed: true };
-        }}
-      />
+      <>
+        <div ref={setActions} className="discussion-header-slot" />
+        <ThreadWindow
+          headerSlot={actions}
+          thread={current}
+          attached
+          anchorsChecked
+          selection={null}
+          asks={[]}
+          title="Annotated page"
+          blocked={mode === 'blocked' || mode === 'capture-disabled'}
+          close={() => {
+            closes++;
+          }}
+          initialEdit={capture ? edit : undefined}
+          composer={
+            capture ? undefined : (
+              <MessageComposer
+                label="Window draft"
+                edit={edit}
+                onChange={setEdit}
+                disabled={false}
+              />
+            )
+          }
+          binding={binding}
+          status={{
+            ...projectThreadStatus(current, undefined, mode !== 'readonly'),
+            actor: mode === 'capture-agent' ? 'agent' : 'person',
+            actorName: mode === 'capture-agent' ? 'Release coordination assistant' : 'Browser',
+          }}
+          onStatusChange={async (resolved) => {
+            statusCalls++;
+            await new Promise<void>((resolve, reject) => {
+              finishStatus = (failed) => {
+                if (failed) reject(new Error('Unavailable'));
+                else {
+                  setCurrent((previous) => ({ ...previous, resolved }));
+                  resolve();
+                }
+              };
+            });
+            return { changed: true };
+          }}
+        />
+      </>
     );
   }
   root = createRoot(host);

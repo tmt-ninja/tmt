@@ -1,3 +1,7 @@
+import { BrowserEmojiPicker, type EmojiEntry } from '../src/emoji-picker/index.js';
+import { chatDoc } from './catalog-chat.js';
+import { sideRailDoc } from './catalog-side-rail.js';
+import { threadListDoc } from './catalog-thread-list.js';
 import { blockComponents } from './catalog-blocks.js';
 import { blockComponents as partBComponents } from './blocks-catalog.js';
 import { moreComponents, moreVariants } from './catalog-more.js';
@@ -100,6 +104,41 @@ function SwitchDemo() {
   );
 }
 
+const emojiSample: EmojiEntry[][] = [
+  [{ emoji: '😀', name: 'grinning face', terms: 'smile 笑臉' }],
+  [{ emoji: '🤝', name: 'handshake', terms: 'agreement 握手' }],
+  [{ emoji: '🌱', name: 'seedling', terms: 'plant 幼苗' }],
+  [{ emoji: '🍵', name: 'teacup', terms: 'tea 茶' }],
+  [{ emoji: '🎯', name: 'direct hit', terms: 'target 飛鏢' }],
+  [{ emoji: '🚀', name: 'rocket', localizedName: '火箭', terms: 'launch' }],
+  [{ emoji: '📌', name: 'pushpin', terms: 'pin 圖釘' }],
+  [{ emoji: '✅', name: 'check mark button', terms: 'done 勾選' }],
+  [{ emoji: '🏁', name: 'chequered flag', terms: 'finish 方格旗' }],
+];
+const loadEmojiSample = async () => emojiSample;
+
+function EmojiPickerDemo() {
+  const [value, setValue] = useState<string>();
+  return (
+    <BrowserEmojiPicker
+      loadCatalogue={loadEmojiSample}
+      value={value}
+      suggested={['🚀', '✅', '📌', '🎯', '🤝']}
+      onSelect={setValue}
+      onRemove={() => setValue(undefined)}
+    />
+  );
+}
+
+const emojiPickerDoc: ComponentDoc = {
+  slug: 'emoji-picker',
+  name: 'Emoji picker',
+  description: 'Choose an emoji by category or search by English or Traditional Chinese keywords.',
+  preview: () => <EmojiPickerDemo />,
+  usage: "import { BrowserEmojiPicker } from '@tmt/browser-ui/emoji-picker';",
+  variants: [],
+};
+
 const baseComponents: ComponentDoc[] = [
   {
     slug: 'button',
@@ -199,7 +238,7 @@ const baseComponents: ComponentDoc[] = [
     ],
     dos: [
       ['do', 'Pair a state with its mark: ✕ Blocked, ◆ Waiting.'],
-      ['dont', 'Fill a badge with the accent red; red fills belong to the primary action.'],
+      ['dont', 'Fill a badge like a primary action; status marks and words carry its meaning.'],
     ],
   },
   {
@@ -590,6 +629,10 @@ export const components: ComponentDoc[] = [
     variants: [...doc.variants, ...(moreVariants[doc.slug] ?? [])],
   })),
   ...moreComponents,
+  chatDoc,
+  sideRailDoc,
+  emojiPickerDoc,
+  threadListDoc,
   ...blockComponents,
   ...partBComponents,
 ];

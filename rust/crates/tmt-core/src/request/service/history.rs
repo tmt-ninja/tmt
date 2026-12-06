@@ -19,8 +19,9 @@ fn summary_item<E>(
     let policy = records.delivery_policy(request_id)?;
     let final_state = attention::final_state(&record, now, Some(()), policy.mode)?;
     let capture = capture(records, request_id, policy.mode, now)?;
+    let send = terminal_send(records, request_id, now)?;
     let view = delivery::delivery_view(&records.delivery_facts(&record.attempt, now)?, now);
-    Ok(item(record, final_state, policy, capture, view))
+    Ok(item(record, final_state, policy, (capture, send), view))
 }
 
 fn valid_cursor(timestamp: u64, request_id: &str) -> bool {
@@ -77,11 +78,35 @@ fn capture<E>(
     }))
 }
 
+/// A terminal send's line and state; a pending send past its expiry reads `expired`.
+fn terminal_send<E>(
+    records: &mut dyn RequestRecords<Error = E>,
+    request_id: &str,
+    now: u64,
+) -> Result<Option<super::super::terminal_send::TerminalSend>, RequestError<E>> {
+    use super::super::terminal_send::TerminalSendState;
+    Ok(records.terminal_send(request_id)?.map(|send| {
+        if send.state == TerminalSendState::Pending && now >= send.expires_at_ms {
+            super::super::terminal_send::TerminalSend {
+                state: TerminalSendState::Expired,
+                ..send
+            }
+        } else {
+            send
+        }
+    }))
+}
+
+type Attachments = (
+    Option<super::super::passthrough::PassthroughCapture>,
+    Option<super::super::terminal_send::TerminalSend>,
+);
+
 fn item<T>(
     record: AttentionRecord,
     final_state: FinalState<T>,
     delivery_policy: super::super::digest::DeliveryPolicy,
-    capture: Option<super::super::passthrough::PassthroughCapture>,
+    (capture, terminal_send): Attachments,
     delivery_view: super::super::delivery::DeliveryView,
 ) -> HistoryItem<T> {
     let acknowledged = matches!(record.attempt.route, RequestRoute::Inbox { .. }).then_some(
@@ -92,6 +117,7 @@ fn item<T>(
     HistoryItem {
         delivery_policy,
         capture,
+        terminal_send,
         request_id: record.attempt.request_id,
         thread_root_request_id: record.attempt.thread_root_request_id,
         room_id: record.attempt.room_id,
@@ -391,10 +417,17 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
                 delivery_policy.mode,
             )?;
             let capture = capture(records, request_id, delivery_policy.mode, now)?;
+            let send = terminal_send(records, request_id, now)?;
             let delivery_view =
                 delivery::delivery_view(&records.delivery_facts(&record.attempt, now)?, now);
             Ok(HistoryDetail {
-                item: item(record, final_state, delivery_policy, capture, delivery_view),
+                item: item(
+                    record,
+                    final_state,
+                    delivery_policy,
+                    (capture, send),
+                    delivery_view,
+                ),
                 prompt: context.prompt,
             })
         })

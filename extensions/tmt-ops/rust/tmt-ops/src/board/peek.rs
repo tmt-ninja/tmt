@@ -60,6 +60,7 @@ impl Overlay {
                 | Self::QuotaDetails
                 | Self::EstimateBasis
                 | Self::OrchestrationWhy
+                | Self::ActivityJob
                 | Self::MonitorDetails
         )
     }
@@ -100,6 +101,8 @@ impl App {
         match overlay {
             Overlay::Standalone => return self.standalone.close(),
             Overlay::ProviderAnswer => self.provider_answer.close(),
+            Overlay::TerminalKeys => self.hide_terminal_keys(),
+            Overlay::TerminalRename => self.terminal_rename = None,
             Overlay::PastePreview => {
                 self.composer.paste_preview.get_mut().take();
             }
@@ -130,11 +133,18 @@ impl App {
                 self.estimate_basis = None;
                 self.invalidate_frame_geometry();
             }
+            Overlay::ActivityJob => self.orchestration.job_text = None,
+            Overlay::ActivityPlan => {
+                if let Some(form) = &mut self.orchestration.form {
+                    form.shown = false;
+                }
+            }
             Overlay::OrchestrationWhy => {
                 self.orchestration.why = None;
                 self.invalidate_frame_geometry();
             }
             Overlay::Unread => self.close_unread(),
+            Overlay::Held => self.held.panel = None,
             Overlay::SwitchTool => return self.switch_tool_close(),
             Overlay::IdleAlert => return self.idle_alert_close(),
             Overlay::NewMember => return self.new_member_close(),

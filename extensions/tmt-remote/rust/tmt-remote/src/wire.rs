@@ -33,6 +33,8 @@ pub struct SignedMessage {
     pub payload: Vec<u8>,
     pub input: Value,
     pub signature: Vec<u8>,
+    /// The canonical envelope framing that decoding admitted; the bytes a signature covers.
+    signing: Vec<u8>,
 }
 impl SignedMessage {
     pub fn decode(bytes: &[u8], payload_limit: usize) -> Option<Self> {
@@ -58,14 +60,25 @@ impl SignedMessage {
         }
         let input = strict_json(&payload)?;
         let signature = canonical::base64url_bytes(&wire.signature, 64).ok()?;
-        let message = Self {
+        let mut message = Self {
             wire,
             payload,
             input,
             signature,
+            signing: Vec::new(),
         };
-        canonical::envelope(&message.envelope()).ok()?;
+        message.signing = canonical::envelope(&message.envelope()).ok()?;
         Some(message)
+    }
+    /// The exact bytes `canonical::envelope` frames for this message, built once at decode.
+    pub fn signing_bytes(&self) -> &[u8] {
+        &self.signing
+    }
+    /// Whether `decode(bytes, payload_limit)` of the same `body_len` bytes would also admit
+    /// this message, so one decode at a larger bound serves a narrower route.
+    pub fn within(&self, body_len: usize, payload_limit: usize) -> bool {
+        body_len <= 4 * payload_limit.div_ceil(3) + crate::limits::METADATA_BYTES
+            && self.payload.len() <= payload_limit
     }
     pub fn envelope(&self) -> Envelope<'_> {
         Envelope {

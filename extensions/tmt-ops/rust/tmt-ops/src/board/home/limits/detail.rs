@@ -285,7 +285,7 @@ impl App {
         self.workspace_snapshot().is_some()
             && matches!(
                 self.shell.tab,
-                crate::board::shell::OpsTab::Agents | crate::board::shell::OpsTab::Digest
+                crate::board::shell::OpsTab::Agents | crate::board::shell::OpsTab::Activity
             )
     }
     pub(in crate::board) fn open_quota_details(&mut self) -> Effect {

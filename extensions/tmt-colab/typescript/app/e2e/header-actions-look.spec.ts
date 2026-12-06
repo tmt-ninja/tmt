@@ -16,7 +16,7 @@ for (const width of [1440, 1024, 390])
         await (await import(path)).mount({ attachments: true });
       }, theme);
       const actions = page.getByRole('navigation', { name: 'Page actions' });
-      // The header holds More alone; Comments is the first action of the dock.
+      // The header holds More alone; Comments is on the side rail, after Chat.
       const discussion = commentsAction(page);
       const more = actions.getByRole('button', { name: 'More', exact: true });
       await expect(actions.getByRole('button')).toHaveCount(1);

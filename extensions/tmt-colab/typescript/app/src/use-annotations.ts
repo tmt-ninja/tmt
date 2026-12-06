@@ -9,25 +9,29 @@ import { anchorQuote, type DiscussionRef, type ThreadAnchor } from './thread-rec
 import type { PageBinding, PageSnapshot, PageTransport } from './transport.js';
 import { pageHidden, addVisibilityListener, removeVisibilityListener } from './page-visibility.js';
 
-/** One annotation window: a new one on a selection, or one on a thread. */
+/** The composer for a selection until its first comment is confirmed. */
 export interface Annotation {
   key: string;
   selector: ThreadAnchor | null;
+  htmlAtSelection?: number;
   rectangle: SelectionRect;
-  thread?: DiscussionRef;
-  /** Text kept from an earlier close of this selection or thread. */
+  /** Text kept from an earlier close of this selection. */
   restored?: ComposerEdit;
+  diagramReport?: string;
 }
 
-/** What the annotation window needs from the page's panels: it closes and selects threads. */
+/** What the annotation window needs from the page's panels: Comments, where every window opens. */
 interface AnnotationPanels {
-  clear(): void;
+  showNewThread(): void;
   showThread(id: string): void;
+  showList(): void;
+  commentsOpen: boolean;
+  activeDiscussion?: string;
 }
 
 /**
  * The page's selection and annotation: selection mode, the quote selected and where, the open
- * annotation window (a new one on a selection, or one on a thread), the unsent drafts kept per
+ * annotation composer on a selection, the unsent drafts kept per
  * quote or thread and their device-local session, and the actions that open, continue and close
  * them. Everything here clears when the page changes.
  *
@@ -45,6 +49,7 @@ export function useAnnotations({
   renderer,
   host,
   structuredStage,
+  htmlVersion,
   panels,
 }: {
   snapshot: PageSnapshot;
@@ -53,6 +58,7 @@ export function useAnnotations({
   renderer: RefObject<Awaited<ReturnType<typeof mountRenderer>> | null>;
   host: RefObject<HTMLDivElement | null>;
   structuredStage: RefObject<HTMLDivElement | null>;
+  htmlVersion: number;
   panels: AnnotationPanels;
 }) {
   const environment = usePageEnvironment();
@@ -78,6 +84,8 @@ export function useAnnotations({
   const [, setSendVersion] = useState(0);
   // The annotations whose last send recorded its message; recovery is on its thread from then on.
   const recorded = useRef(new Set<string>());
+  const annotationDiscussion = useRef<string>(undefined);
+  const [annotationHandoff, setAnnotationHandoff] = useState<string>();
   const annotationRef = useRef(annotation);
   annotationRef.current = annotation;
   const popover = useRef<HTMLElement>(null);
@@ -104,6 +112,8 @@ export function useAnnotations({
     sending.current.clear();
     unsent.current.clear();
     recorded.current.clear();
+    annotationDiscussion.current = undefined;
+    setAnnotationHandoff(undefined);
     drafts.current.clear();
     annotationDraft.current = { value: '' };
     statusBusy.current = false;
@@ -150,40 +160,44 @@ export function useAnnotations({
   }, [snapshot.id, transport.drafts]);
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
-  const annotate = useCallback(() => {
-    if (statusBusy.current || !currentSelector.current || !currentRectangle.current) return;
-    const quote = JSON.stringify(currentSelector.current);
-    closeRef.current(false);
-    // Selection mode stays on (#6725): Escape closes this window first and leaves the mode only on
-    // a second press, so annotating block after block needs no toggle each time.
-    // The same quote again shows the hidden annotation whose send failed before it was recorded.
-    const held = annotationsRef.current.find(
-      (value) => !value.thread && JSON.stringify(value.selector) === quote,
-    );
-    const rectangle = { ...currentRectangle.current };
-    if (held) {
-      setAnnotations((all) =>
-        all.map((value) => (value.key === held.key ? { ...value, rectangle } : value)),
-      );
-      setVisibleKey(held.key);
-    } else {
-      const key = crypto.randomUUID();
-      setAnnotations((all) => [
-        ...all,
-        {
-          key,
-          selector: structuredClone(currentSelector.current),
-          rectangle,
-          restored: drafts.current.get(quote),
-        },
-      ]);
-      setVisibleKey(key);
-    }
-    setRectangle(null);
-    panelsRef.current.clear();
-  }, []);
-  const annotationKey = (value: NonNullable<typeof annotation>) =>
-    value.thread ? `${value.thread.writer}:${value.thread.id}` : JSON.stringify(value.selector);
+  const annotate = useCallback(
+    (diagramReport?: string) => {
+      if (statusBusy.current || !currentSelector.current || !currentRectangle.current) return;
+      const quote = JSON.stringify(currentSelector.current);
+      closeRef.current(false);
+      // Selection mode stays on (#6725): Escape closes this window first and leaves the mode only on
+      // a second press, so annotating block after block needs no toggle each time.
+      // The same quote again shows the hidden annotation whose send failed before it was recorded.
+      const held = annotationsRef.current.find((value) => annotationKey(value) === quote);
+      const rectangle = { ...currentRectangle.current };
+      if (held) {
+        setAnnotations((all) =>
+          all.map((value) =>
+            value.key === held.key ? { ...value, rectangle, htmlAtSelection: htmlVersion } : value,
+          ),
+        );
+        setVisibleKey(held.key);
+      } else {
+        const key = crypto.randomUUID();
+        setAnnotations((all) => [
+          ...all,
+          {
+            key,
+            selector: structuredClone(currentSelector.current),
+            htmlAtSelection: htmlVersion,
+            rectangle,
+            restored: drafts.current.get(quote),
+            diagramReport,
+          },
+        ]);
+        setVisibleKey(key);
+      }
+      setRectangle(null);
+      panelsRef.current.showNewThread();
+    },
+    [htmlVersion],
+  );
+  const annotationKey = (value: Annotation) => JSON.stringify(value.selector);
   /** Every nonblank message is a draft; recipient selection never replaces its bytes. */
   const typed = () =>
     annotationDraft.current.edited !== false && annotationDraft.current.value.trim() !== '';
@@ -238,10 +252,10 @@ export function useAnnotations({
     }
     if (!sending.current.delete(key)) return;
     setSendVersion((n) => n + 1);
-    // Every pre-record failure stays with its composer, including a reply: its failed row and
+    // A pre-record failure stays with its composer: its failed row and
     // files cannot be reconstructed from the saved text draft alone.
     const value = annotationsRef.current.find((item) => item.key === key);
-    if (!recorded.current.has(key) && value) unsent.current.add(key);
+    if (!recorded.current.delete(key) && value) unsent.current.add(key);
     if (key !== annotationRef.current?.key && !unsent.current.has(key))
       setAnnotations((all) => all.filter((item) => item.key !== key));
   }
@@ -251,7 +265,6 @@ export function useAnnotations({
     keepDraft(key, null);
     const held = annotationsRef.current.find(
       (value) =>
-        !value.thread &&
         value.key !== annotationRef.current?.key &&
         unsent.current.has(value.key) &&
         annotationKey(value) === key,
@@ -268,7 +281,7 @@ export function useAnnotations({
     setSelectionMode(false);
     setVisibleKey(key);
     setRectangle(null);
-    panelsRef.current.clear();
+    panelsRef.current.showNewThread();
   }
   /** An annotation's send recorded its message; its delivery may still be running. */
   function annotationRecorded(key: string) {
@@ -281,50 +294,72 @@ export function useAnnotations({
   const clearingSent = useRef(false);
   const selectionCleared = useRef<() => void>(() => {});
   selectionCleared.current = () => {
-    // A new selection keeps typed text; a saved window collapses with its draft cached.
-    if (annotation && (annotation.thread || !typed())) closeAnnotation(false);
+    // A new selection keeps typed text.
+    if (annotation && !typed()) closeAnnotation(false);
   };
+  function dismissAnnotationDiscussion() {
+    const id = annotationDiscussion.current;
+    if (!id || panelsRef.current.activeDiscussion !== id || annotationRef.current) return;
+    annotationDiscussion.current = undefined;
+    panelsRef.current.showList();
+  }
   useEffect(() => {
-    if (!annotation) return;
+    if (!annotation && !panels.activeDiscussion) return;
     const outside = (event: PointerEvent) => {
       if (environment.modalOpen()) return;
       const target = event.target;
       if (
         target instanceof Element &&
         !popover.current?.contains(target) &&
-        !target.closest('[role="listbox"]')
-      )
-        closeRef.current(false);
+        // The window sits in the side panel (#7026): its tabs, Close and the rail keep it.
+        !target.closest('[role="listbox"], .tmt-side-panel, .tmt-side-rail')
+      ) {
+        if (annotationRef.current) closeRef.current(false);
+        else dismissAnnotationDiscussion();
+      }
     };
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
-  }, [annotation, environment]);
-  function openThread(ref: DiscussionRef, { revealInPage = true } = {}) {
-    if (statusBusy.current) return;
+  }, [annotation, environment, panels.activeDiscussion]);
+  function selectThread(ref: DiscussionRef, revealInPage: boolean, markStatusSeen: boolean) {
     const id = `${ref.writer}:${ref.id}`;
-    if (annotationRef.current) closeRef.current(false);
-    setVisibleKey(undefined);
-    binding.current?.markThreadStatusSeen?.(ref);
+    if (markStatusSeen) binding.current?.markThreadStatusSeen?.(ref);
     panelsRef.current.showThread(id);
     environmentRef.current.threadFragment()?.write(ref.id);
     if (revealInPage) renderer.current?.scrollAnchor(id);
   }
-  /** An annotation's send recorded its thread: that window now shows the thread, shown or not. */
+  function openThread(ref: DiscussionRef, { revealInPage = true, markStatusSeen = true } = {}) {
+    if (statusBusy.current) return;
+    if (annotationRef.current) closeRef.current(false);
+    annotationDiscussion.current = undefined;
+    selectThread(ref, revealInPage, markStatusSeen);
+  }
+  /** A confirmed first comment moves a visible annotation into Comments' discussion. */
   function continueAnnotation(key: string, ref: DiscussionRef, nextDraft?: ComposerEdit) {
     const value = annotationsRef.current.find((item) => item.key === key);
     if (!value) return;
     if (unsent.current.delete(key)) setSendVersion((n) => n + 1);
-    keepDraft(JSON.stringify(value.selector), null);
+    keepDraft(annotationKey(value), null);
     if (nextDraft?.value.trim() && nextDraft.edited !== false)
       keepDraft(`${ref.writer}:${ref.id}`, nextDraft);
-    // The passage is the thread's mark now: the text selection and its Annotate control go.
+    setAnnotations((all) => all.filter((item) => item.key !== key));
+    if (annotationRef.current?.key !== key) return;
+    setVisibleKey(undefined);
+    annotationDraft.current = { value: '' };
+    if (!panelsRef.current.commentsOpen) return;
+    // A background send must not clear a newer selection or reopen a drawer.
     if (currentSelector.current && renderer.current) {
       clearingSent.current = true;
       renderer.current.clearSelection();
     }
-    setAnnotations((all) =>
-      all.map((item) => (item.key === key ? { ...item, thread: ref, restored: undefined } : item)),
-    );
+    const id = `${ref.writer}:${ref.id}`;
+    annotationDiscussion.current = id;
+    setAnnotationHandoff(id);
+    selectThread(ref, false, false);
+  }
+  /** A plain content press closes a discussion opened by a new annotation, while a drag keeps it. */
+  function onContentClick() {
+    if (!environment.modalOpen()) dismissAnnotationDiscussion();
   }
   /** The renderer reports the selection (or that it cleared). */
   function onSelection(
@@ -381,8 +416,11 @@ export function useAnnotations({
     closeAnnotation,
     closeRef,
     onSelection,
+    onContentClick,
     openThread,
     continueAnnotation,
+    annotationHandoff,
+    setAnnotationHandoff,
   };
 }
 
@@ -395,7 +433,7 @@ export function projectUnsentHighlights(
 ): UnsentHighlight[] {
   const candidates = annotations.flatMap((value) => {
     const quote = anchorQuote(value.selector);
-    if (value.thread || !quote || recorded.has(value.key)) return [];
+    if (!quote || recorded.has(value.key)) return [];
     const state = failed.has(value.key)
       ? ('failed' as const)
       : sending.has(value.key)

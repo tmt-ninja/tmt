@@ -40,67 +40,16 @@ pub struct MessagePermit {
     pub authority: GrantAuthority,
     pub(crate) sessions: Arc<DoorSessions>,
     pub(crate) busy: Arc<AtomicBool>,
-    pub(crate) binding: PermitBinding,
-}
-/// An admitted browser message can re-enter the existing live -> Store fence
-/// after acquiring the coordinator. It cannot open a Session or admit another ID.
-pub(crate) struct BrowserMessageFence {
-    sessions: Arc<DoorSessions>,
-    grant: Grant,
-    message: SignedMessage,
-}
-impl BrowserMessageFence {
-    pub(crate) fn with_store<T>(
-        &self,
-        action: impl FnOnce(&mut crate::store::Store) -> Result<T, RemoteError>,
-    ) -> Result<T, RemoteError> {
-        let now = now_ms()?;
-        self.sessions
-            .with_store(&self.grant, &self.message, now, |store| {
-                let access = crate::members::service::scope(
-                    &store.connection,
-                    crate::members::service::Caller::Browser(&self.grant),
-                    now,
-                )?;
-                if !access.administrator() {
-                    return Err(crate::members::service::denied());
-                }
-                action(store)
-            })
-            .map(|(value, _)| value)
-    }
-}
-pub(crate) enum PermitBinding {
-    Local,
-    Cloud,
 }
 impl MessagePermit {
-    pub(crate) fn cloud(&self) -> bool {
-        matches!(self.binding, PermitBinding::Cloud)
-    }
     /// The owner's own paired browser on this door: pairing was confirmed at this machine's
     /// terminal. Management and the person's attribution (#4255) are for this grant alone; a `cli`
     /// device may be an agent on another machine, and an add-on is outside the door origin.
     pub(crate) fn owner_browser(&self) -> bool {
-        matches!(self.binding, PermitBinding::Local)
-            && self.grant.kind == "browser"
-            && self.grant.origin == self.sessions.door_origin()
-    }
-    pub(crate) fn browser_fence(&self) -> Result<BrowserMessageFence, RemoteError> {
-        if !self.owner_browser() {
-            return Err(invalid());
-        }
-        Ok(BrowserMessageFence {
-            sessions: self.sessions.clone(),
-            grant: self.grant.clone(),
-            message: self.message.clone(),
-        })
+        self.grant.kind == "browser" && self.grant.origin == self.sessions.door_origin()
     }
     pub fn response(&self, payload: &Value) -> Result<Vec<u8>, RemoteError> {
-        match self.binding {
-            PermitBinding::Local => self.sessions.response(&self.message, payload),
-            PermitBinding::Cloud => self.sessions.cloud_response(&self.message, payload),
-        }
+        self.sessions.response(&self.message, payload)
     }
     /// Admission is not an effect lease. Every effect rechecks the persisted
     /// authority under the store owner's lock at its own durable fence.
@@ -134,15 +83,8 @@ impl MessagePermit {
         &self,
         action: impl FnOnce(&mut crate::store::Store) -> Result<T, RemoteError>,
     ) -> Result<(T, u64), RemoteError> {
-        match self.binding {
-            PermitBinding::Local => {
-                self.sessions
-                    .with_store(&self.grant, &self.message, now_ms()?, action)
-            }
-            PermitBinding::Cloud => self
-                .sessions
-                .with_cloud_store(&self.grant, now_ms()?, action),
-        }
+        self.sessions
+            .with_store(&self.grant, &self.message, now_ms()?, action)
     }
     /// Commit sanitized metadata and frozen send ownership before the bounded core call.
     pub fn adopt(
@@ -247,11 +189,6 @@ pub(crate) enum RemoteOperation {
     MemberSending,
     MemberRevoke,
     RemoteNameSet,
-    InvitationCreate,
-    InvitationsList,
-    InvitationCancel,
-    InvitationPending,
-    InvitationConfirm,
 
     AgentsList,
     IdentitiesStatus,
@@ -262,8 +199,8 @@ pub(crate) enum RemoteOperation {
     RequestsShow,
     RequestsSendNow,
     Result,
-    Final,
-    SquadsSummary,
+    TerminalSendsList,
+    TerminalSendsAnswer,
 }
 impl RemoteOperation {
     const NAMES: &'static [(&'static str, Self)] = &[
@@ -289,11 +226,6 @@ impl RemoteOperation {
         ("remote.members.sending", Self::MemberSending),
         ("remote.members.revoke", Self::MemberRevoke),
         ("remote.name.set", Self::RemoteNameSet),
-        ("remote.invites.create", Self::InvitationCreate),
-        ("remote.invites.list", Self::InvitationsList),
-        ("remote.invites.cancel", Self::InvitationCancel),
-        ("remote.invites.pending", Self::InvitationPending),
-        ("remote.invites.confirm", Self::InvitationConfirm),
         ("agents.list", Self::AgentsList),
         ("identities.status", Self::IdentitiesStatus),
         ("check", Self::Check),
@@ -303,8 +235,8 @@ impl RemoteOperation {
         ("requests.show", Self::RequestsShow),
         ("requests.sendNow", Self::RequestsSendNow),
         ("result", Self::Result),
-        ("final", Self::Final),
-        ("squads.summary", Self::SquadsSummary),
+        ("terminalSends.list", Self::TerminalSendsList),
+        ("terminalSends.answer", Self::TerminalSendsAnswer),
     ];
     pub(crate) fn parse(name: &str) -> Option<Self> {
         Self::NAMES
@@ -333,10 +265,6 @@ impl RemoteOperation {
             Self::MemberSending => OperationClass::Effect,
             Self::MemberRevoke => OperationClass::Effect,
             Self::RemoteNameSet => OperationClass::Effect,
-            Self::InvitationCreate | Self::InvitationCancel => OperationClass::Effect,
-            Self::InvitationsList => OperationClass::Read,
-            Self::InvitationPending => OperationClass::Read,
-            Self::InvitationConfirm => OperationClass::Effect,
 
             Self::AgentsList => OperationClass::Read,
             Self::IdentitiesStatus => OperationClass::Read,
@@ -347,8 +275,8 @@ impl RemoteOperation {
             Self::RequestsShow => OperationClass::Read,
             Self::RequestsSendNow => OperationClass::Effect,
             Self::Result => OperationClass::Read,
-            Self::Final => OperationClass::Effect,
-            Self::SquadsSummary => OperationClass::Effect,
+            Self::TerminalSendsList => OperationClass::Read,
+            Self::TerminalSendsAnswer => OperationClass::Effect,
         }
     }
     fn scope(self) -> Option<&'static str> {
@@ -372,9 +300,6 @@ impl RemoteOperation {
             Self::MemberSending => None,
             Self::MemberRevoke => None,
             Self::RemoteNameSet => None,
-            Self::InvitationCreate | Self::InvitationsList | Self::InvitationCancel => None,
-            Self::InvitationPending => None,
-            Self::InvitationConfirm => None,
 
             Self::AgentsList => Some("agents.read"),
             Self::IdentitiesStatus => Some("status.read"),
@@ -385,8 +310,10 @@ impl RemoteOperation {
             Self::RequestsShow => Some("results.read"),
             Self::RequestsSendNow => Some("talk"),
             Self::Result => Some("results.read"),
-            Self::Final => Some("results.read"),
-            Self::SquadsSummary => Some("agents.read"),
+            // The person's own answer to a line an agent asked to type (#7184): the owner's
+            // browser alone, which `Operations` checks before Core is asked anything.
+            Self::TerminalSendsList => Some("talk"),
+            Self::TerminalSendsAnswer => Some("talk"),
         }
     }
 }

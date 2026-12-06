@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { pageAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
 import { expectAnswered } from './question-line.js';
+import { chooseTheme } from '../test/shell-menu.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -452,12 +452,7 @@ for (const [width, theme] of [
       await page.goto('/');
       await run(page, 'mount', { statusAgents: true });
       await run(page, 'review', { sections: 3, darkPage });
-      await (
-        await pageAction(
-          page.locator('#ask-page-fixture'),
-          theme === 'dark' ? 'Theme: Dark' : 'Theme: Light',
-        )
-      ).click();
+      await chooseTheme(page.locator('#ask-page-fixture'), theme === 'dark' ? 'Dark' : 'Light');
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       const bands = page.locator('.review-card');
       await expect(page.locator('[data-inline-review]').nth(2)).not.toHaveAttribute(

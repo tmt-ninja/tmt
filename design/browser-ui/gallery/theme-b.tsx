@@ -42,21 +42,21 @@ import './theme-b.css';
 /** The radius switch (#5821): the one knob at 2px or 4px, or today's values for comparison. */
 const radii = {
   '2': {
-    '--tmt-ui-radius-s': '2px',
-    '--tmt-ui-radius': '2px',
-    '--tmt-ui-radius-l': '4px',
+    '--tmt-ui-radius-field': '2px',
+    '--tmt-ui-radius-card': '2px',
+    '--tmt-ui-radius-menu': '4px',
     '--tmt-ui-radius-badge': '2px',
   },
   '4': {
-    '--tmt-ui-radius-s': '4px',
-    '--tmt-ui-radius': '4px',
-    '--tmt-ui-radius-l': '6px',
+    '--tmt-ui-radius-field': '4px',
+    '--tmt-ui-radius-card': '4px',
+    '--tmt-ui-radius-menu': '6px',
     '--tmt-ui-radius-badge': '4px',
   },
   current: {
-    '--tmt-ui-radius-s': '6px',
-    '--tmt-ui-radius': '8px',
-    '--tmt-ui-radius-l': '12px',
+    '--tmt-ui-radius-field': '6px',
+    '--tmt-ui-radius-card': '8px',
+    '--tmt-ui-radius-menu': '12px',
     '--tmt-ui-radius-badge': '999px',
   },
 } as const;

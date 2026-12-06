@@ -8,7 +8,7 @@
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-action-border-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-field);
   box-shadow: none;
   opacity: 1;
   cursor: pointer;

@@ -15,7 +15,6 @@ import {
   planUpdates,
   readClosingPrs,
   readProject,
-  readReleases,
   reconcile,
   releaseIdentity,
   renderSummary,
@@ -67,6 +66,7 @@ const project = (items = [item(1)]): Project => ({
     ['Todo', 'In Progress', 'In Review', 'Merged', 'Released', 'Done'].map((name) => [name, name])
   ),
   pages: 1,
+  totalItems: items.length,
   items: new Map(items.map((row) => [row.content.id, row])),
 });
 const release = (tag_name: string, minute = 0): Release => ({
@@ -75,16 +75,12 @@ const release = (tag_name: string, minute = 0): Release => ({
   published_at: `2026-10-01T00:${String(minute).padStart(2, '0')}:00Z`,
   body: 'No PR links in these notes.',
 });
-function fakeApi(rest: Api['rest'] = () => [], graphql: Api['graphql'] = () => ({})): Api {
-  const counts = { graphql: 0, rest: 0 };
+function fakeApi(graphql: Api['graphql'] = () => ({})): Api {
+  const counts = { graphql: 0 };
   const points = { cost: 0, remaining: null as number | null };
   return {
     counts,
     points,
-    rest: vi.fn((url) => {
-      counts.rest++;
-      return rest(url);
-    }),
     graphql: vi.fn((query) => {
       counts.graphql++;
       if (query.startsWith('query')) {
@@ -96,7 +92,7 @@ function fakeApi(rest: Api['rest'] = () => [], graphql: Api['graphql'] = () => (
     reserve: vi.fn(),
   };
 }
-function projectResponse(p: Project, cursor: string | null = null) {
+function projectResponse(p: Project, cursor: string | null = null, totalCount = p.items.size) {
   return {
     node: {
       fields: connection([
@@ -107,13 +103,13 @@ function projectResponse(p: Project, cursor: string | null = null) {
         },
         { id: p.releasedId, name: 'Released in', dataType: 'TEXT' },
       ]),
-      items: connection([...p.items.values()], cursor),
+      items: { ...connection([...p.items.values()], cursor), totalCount },
     },
   };
 }
 function pagedProjectApi(size: number): Api {
   const rows = Array.from({ length: size }, (_, index) => item(index + 1));
-  return fakeApi(undefined, (query) => {
+  return fakeApi((query) => {
     if (query.includes('closedByPullRequestsReferences'))
       return Object.fromEntries(
         [...query.matchAll(/(i\d+):node\(id:"([^"]+)"\)/g)].map(([, alias, id]) => [
@@ -124,7 +120,7 @@ function pagedProjectApi(size: number): Api {
     const match = /items\(first:100,after:(null|"[^"]+")\)/.exec(query)!;
     const start = Number(JSON.parse(match[1]) || 0);
     const end = Math.min(start + 100, size);
-    return projectResponse(project(rows.slice(start, end)), end < size ? String(end) : null);
+    return projectResponse(project(rows.slice(start, end)), end < size ? String(end) : null, size);
   });
 }
 function stateApi(
@@ -134,34 +130,44 @@ function stateApi(
   onProjectRead?: (project: Project, read: number) => void
 ): Api {
   let reads = 0;
-  return fakeApi(
-    () => releases,
-    (query) => {
-      if (query.startsWith('mutation')) {
-        const result: Record<string, unknown> = {};
-        for (const match of query.matchAll(
-          /(u\d+):(update|clear)ProjectV2ItemFieldValue\(input:\{projectId:"[^"]+",itemId:"([^"]+)",fieldId:"([^"]+)"(?:,value:\{(?:text|singleSelectOptionId):("(?:[^"\\]|\\.)*")\})?\}\)/g
-        )) {
-          const [, alias, method, id, field, value] = match;
-          const row = [...p.items.values()].find((entry) => entry.id === id)!;
-          if (field === 'status') row.status = { name: JSON.parse(value) };
-          else row.released = { text: method === 'clear' ? '' : JSON.parse(value) };
-          result[alias] = { projectV2Item: { id } };
-        }
-        return result;
-      }
-      if (query.includes('closedByPullRequestsReferences')) {
-        return Object.fromEntries(
-          [...query.matchAll(/(i\d+):node\(id:"([^"]+)"\)/g)].map(([, alias, id]) => [
-            alias,
-            { id, state: 'CLOSED', closedByPullRequestsReferences: connection(prs.get(id) || []) },
-          ])
-        );
-      }
-      onProjectRead?.(p, ++reads);
-      return structuredClone(projectResponse(p));
+  return fakeApi((query) => {
+    if (query.includes(':release(tagName:')) {
+      return {
+        repository: Object.fromEntries(
+          [...query.matchAll(/(r\d+):release\(tagName:"([^"]+)"\)/g)].map(([, alias, tag]) => {
+            const row = releases.find((candidate) => candidate.tag_name === tag);
+            return [
+              alias,
+              row ? { tagName: tag, isDraft: row.draft, publishedAt: row.published_at } : null,
+            ];
+          })
+        ),
+      };
     }
-  );
+    if (query.startsWith('mutation')) {
+      const result: Record<string, unknown> = {};
+      for (const match of query.matchAll(
+        /(u\d+):(update|clear)ProjectV2ItemFieldValue\(input:\{projectId:"[^"]+",itemId:"([^"]+)",fieldId:"([^"]+)"(?:,value:\{(?:text|singleSelectOptionId):("(?:[^"\\]|\\.)*")\})?\}\)/g
+      )) {
+        const [, alias, method, id, field, value] = match;
+        const row = [...p.items.values()].find((entry) => entry.id === id)!;
+        if (field === 'status') row.status = { name: JSON.parse(value) };
+        else row.released = { text: method === 'clear' ? '' : JSON.parse(value) };
+        result[alias] = { projectV2Item: { id } };
+      }
+      return result;
+    }
+    if (query.includes('closedByPullRequestsReferences')) {
+      return Object.fromEntries(
+        [...query.matchAll(/(i\d+):node\(id:"([^"]+)"\)/g)].map(([, alias, id]) => [
+          alias,
+          { id, state: 'CLOSED', closedByPullRequestsReferences: connection(prs.get(id) || []) },
+        ])
+      );
+    }
+    onProjectRead?.(p, ++reads);
+    return structuredClone(projectResponse(p));
+  });
 }
 function history(
   run: (input: {
@@ -323,10 +329,10 @@ describe('full repository-state release sweep', () => {
         ['3', 'Merged', 'tmt-cli 5.0.0-alpha.2'],
         ['4', 'Done', ''],
       ]);
-      expect(preview.requests).toEqual({ rest: 1, graphql: 2 });
+      expect(preview.requests).toEqual({ graphql: 3 });
       expect(renderSummary(preview)).toContain('Released → Merged');
       expect(renderSummary(preview)).toContain('incorrect release → tmt-cli 5.0.0-alpha.2');
-      expect(renderSummary(preview)).toContain('REST 1/20; GraphQL 2/200');
+      expect(renderSummary(preview)).toContain('GraphQL 3/200');
       const first = reconcile({ ...input, dryRun: false });
       expect(first.changed).toEqual(preview.changed);
       expect(p.items.get('issue-6')!.status!.name).toBe('In Progress');
@@ -435,44 +441,6 @@ describe('full repository-state release sweep', () => {
         waiting: [],
       });
       expect(writes(api)).toHaveLength(0);
-    }));
-
-  it('uses publication time rather than version precedence, and rejects missing git evidence', () =>
-    history(({ directory, git, commit }) => {
-      const sha = commit(['rust/input']);
-      git(['tag', 'v5.0.0-alpha.2']);
-      git(['tag', 'v5.0.0-alpha.1']);
-      const p = project();
-      const releases = [release('v5.0.0-alpha.1', 2), release('v5.0.0-alpha.2', 1)];
-      const api = stateApi(p, releases, new Map([['issue-1', [closingPr(1, sha)]]]));
-      const input = { api, repository, dryRun: true, git: gitEvidence({ cwd: directory }), map };
-      expect(reconcile(input).rows[0].text).toBe('tmt-cli 5.0.0-alpha.2');
-      releases.push(release('v5.0.0-alpha.3', 3));
-      expect(() => reconcile(input)).toThrow('Git evidence failed');
-      expect(writes(api)).toHaveLength(0);
-    }));
-
-  it('fetches a tag published after checkout from origin, and names a tag that never resolves', () =>
-    history(({ directory, git }) => {
-      const origin = mkdtempSync(path.join(tmpdir(), 'tmt-project-release-origin-'));
-      try {
-        spawnSync('git', ['init', '--bare', '-q', origin], { timeout: 10_000 });
-        git(['remote', 'add', 'origin', origin]);
-        git(['tag', 'v5.0.0-alpha.1']);
-        // The sibling published alpha.2 after this checkout's tag fetch.
-        git(['tag', 'v5.0.0-alpha.2']);
-        git(['push', '-q', 'origin', 'HEAD:refs/heads/main', 'v5.0.0-alpha.1', 'v5.0.0-alpha.2']);
-        git(['tag', '-d', 'v5.0.0-alpha.2']);
-        const evidence = gitEvidence({ cwd: directory });
-        expect(() => evidence.validateTags(['v5.0.0-alpha.1', 'v5.0.0-alpha.2'])).not.toThrow();
-        expect(git(['tag', '--list', 'v5.0.0-alpha.2'])).toBe('v5.0.0-alpha.2');
-        expect(() => evidence.validateTags(['v5.0.0-alpha.1', 'v5.0.0-alpha.7'])).toThrow(
-          /do not resolve to a commit: v5\.0\.0-alpha\.7/
-        );
-        expect(git(['tag', '--list', 'v5.0.0-alpha.7'])).toBe('');
-      } finally {
-        rmSync(origin, { recursive: true, force: true });
-      }
     }));
 
   it('uses ancestry across branches and includes deletion and both rename owners', () =>
@@ -663,9 +631,125 @@ describe('full repository-state release sweep', () => {
 });
 
 describe('bounded discovery and mutation safety', () => {
-  const transportCases = ['graphql', 'rest'].flatMap((kind) =>
-    ['timeout', '5xx'].map((failure) => ({ kind, failure }))
-  );
+  it('reads no publication or closing PR history for 2,100 completed records', () => {
+    const p = project(
+      Array.from({ length: 2100 }, (_, i) =>
+        item(i + 1, 'Released', `tmt-cli 5.0.0-alpha.${i + 1}`)
+      )
+    );
+    const api = stateApi(p, [], new Map());
+    const result = reconcile({
+      api,
+      repository,
+      dryRun: true,
+      map,
+      git: { paths: vi.fn(), containingTags: vi.fn() },
+    });
+    expect(result.issues).toBe(2100);
+    expect(result.changed).toEqual([]);
+    expect(api.graphql).toHaveBeenCalledTimes(1);
+    expect(result.rows.every((row) => row.waiting[0] === 'kept: recorded publication')).toBe(true);
+  });
+
+  it('reports an exhausted exact lookup budget before applying Project updates', () => {
+    const sha = 'a'.repeat(40);
+    const tags = Array.from(
+      { length: LIMITS.releaseBatches * LIMITS.batch + 1 },
+      (_, index) => `v5.0.0-alpha.${index + 1}`
+    );
+    const api = stateApi(project(), [], new Map([['issue-1', [closingPr(1, sha)]]]));
+    expect(() =>
+      reconcile({
+        api,
+        repository,
+        dryRun: false,
+        map,
+        git: { paths: () => ['rust/input'], containingTags: () => new Set(tags) },
+      })
+    ).toThrow('Exact release lookup cap reached (30 batches)');
+    const queries = vi
+      .mocked(api.graphql)
+      .mock.calls.filter(([query]) => query.includes(':release(tagName:'));
+    expect(queries).toHaveLength(LIMITS.releaseBatches);
+    expect(
+      queries.every(([query]) => [...query.matchAll(/:release\(tagName:/g)].length <= LIMITS.batch)
+    ).toBe(true);
+    expect(writes(api)).toHaveLength(0);
+  });
+
+  it('walks beyond missing tags and drafts, without refreshing a recorded partial release', () => {
+    const prefix = 'v5.0.0-alpha.';
+    const p = project([item(1), item(2, 'Merged', 'tmt-cli 5.0.0-alpha.2')]);
+    const tag = (index: number) => `${prefix}${index}`;
+    const api = stateApi(
+      p,
+      [{ ...release(tag(2)), draft: true }, release(tag(3))],
+      new Map([
+        ['issue-1', [closingPr(1, 'a'.repeat(40))]],
+        ['issue-2', [closingPr(2, 'b'.repeat(40))]],
+      ])
+    );
+    const result = reconcile({
+      api,
+      repository,
+      dryRun: true,
+      map,
+      git: {
+        paths: () => ['rust/input'],
+        containingTags: () => new Set([tag(4), tag(3), tag(2), tag(1)]),
+      },
+    });
+    expect(result.rows.map(({ status, text }) => [status, text])).toEqual([
+      ['Released', 'tmt-cli 5.0.0-alpha.3'],
+      ['Released', 'tmt-cli 5.0.0-alpha.2'],
+    ]);
+    const queries = vi
+      .mocked(api.graphql)
+      .mock.calls.filter(([query]) => query.includes(':release(tagName:'));
+    expect(queries).toHaveLength(2);
+    expect(queries[0][0]).toContain(`tagName:"${tag(1)}"`);
+    expect(queries[0][0]).not.toContain(`tagName:"${tag(2)}"`);
+  });
+
+  it.each(['ordering violation', 'omitted alias'])('fails before writes on an %s', (failure) => {
+    const p = project([item(1), item(2)]);
+    const one = 'a'.repeat(40);
+    const two = 'b'.repeat(40);
+    const tags = ['v5.0.0-alpha.1', 'v5.0.0-alpha.2'];
+    const api = stateApi(
+      p,
+      [release(tags[0], 2), release(tags[1], 1)],
+      new Map([
+        ['issue-1', [closingPr(1, one)]],
+        ['issue-2', [closingPr(2, two)]],
+      ])
+    );
+    if (failure === 'omitted alias') {
+      const original = vi.mocked(api.graphql).getMockImplementation()!;
+      vi.mocked(api.graphql).mockImplementation((query) =>
+        query.includes(':release(tagName:') ? { repository: {} } : original(query)
+      );
+    }
+    expect(() =>
+      reconcile({
+        api,
+        repository,
+        dryRun: false,
+        map,
+        git: {
+          paths: () => ['rust/input'],
+          containingTags: (sha) => new Set(sha === one ? tags : [tags[1]]),
+        },
+      })
+    ).toThrow(
+      failure === 'omitted alias'
+        ? 'Incomplete exact release response'
+        : 'contradicts version order'
+    );
+    expect(writes(api)).toHaveLength(0);
+  });
+
+  const transportCases = ['timeout', '5xx'];
   const transportFailure = (failure: string) => ({
     status: failure === 'timeout' ? null : 1,
     signal: failure === 'timeout' ? 'SIGTERM' : null,
@@ -677,69 +761,54 @@ describe('bounded discovery and mutation safety', () => {
     stderr: failure === 'timeout' ? 'request stalled' : 'gh: Service Unavailable (HTTP 503)',
   });
 
-  it.each(transportCases)(
-    'retries a transient $kind $failure and records every attempt',
-    ({ kind, failure }) => {
-      const spawn = vi
-        .fn()
-        .mockReturnValueOnce(transportFailure(failure))
-        .mockReturnValue({
-          status: 0,
-          stdout:
-            kind === 'graphql'
-              ? '{"data":{"rateLimit":{"cost":2,"remaining":4998},"answer":42}}'
-              : '[42]',
-        });
-      const sleep = vi.fn();
-      const api = githubApi({
-        repository,
-        appToken: 'synthetic-token',
-        spawn: spawn as unknown as typeof spawnSync,
-        sleep,
-      });
-      expect(kind === 'graphql' ? api.graphql('query{}') : api.rest('releases')).toEqual(
-        kind === 'graphql' ? { rateLimit: { cost: 2, remaining: 4998 }, answer: 42 } : [42]
-      );
-      expect(api.counts[kind as 'graphql' | 'rest']).toBe(2);
-      expect(spawn).toHaveBeenCalledTimes(2);
-      expect(sleep.mock.calls).toEqual([[1000]]);
-    }
-  );
+  it.each(transportCases)('retries a transient %s and records every attempt', (failure) => {
+    const spawn = vi.fn().mockReturnValueOnce(transportFailure(failure)).mockReturnValue({
+      status: 0,
+      stdout: '{"data":{"rateLimit":{"cost":2,"remaining":4998},"answer":42}}',
+    });
+    const sleep = vi.fn();
+    const api = githubApi({
+      repository,
+      appToken: 'synthetic-token',
+      spawn: spawn as unknown as typeof spawnSync,
+      sleep,
+    });
+    expect(api.graphql('query{}')).toEqual({ rateLimit: { cost: 2, remaining: 4998 }, answer: 42 });
+    expect(api.counts.graphql).toBe(2);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(sleep.mock.calls).toEqual([[1000]]);
+  });
 
-  it.each(transportCases)(
-    'bounds persistent $kind $failure and names its cause',
-    ({ kind, failure }) => {
-      const failed = transportFailure(failure);
-      const spawn = vi.fn(() => ({
-        ...failed,
-        stderr: `discard-this-prefix${' old diagnostic'.repeat(300)}${failed.stderr}`,
-      }));
-      const sleep = vi.fn();
-      const api = githubApi({
-        repository,
-        appToken: 'synthetic-token',
-        spawn: spawn as unknown as typeof spawnSync,
-        sleep,
-      });
-      let message = '';
-      try {
-        if (kind === 'graphql') api.graphql('query{}');
-        else api.rest('releases');
-      } catch (error) {
-        message = (error as Error).message;
-      }
-      expect(message).toMatch(
-        failure === 'timeout'
-          ? /code=ETIMEDOUT.*signal=SIGTERM.*request stalled/s
-          : /status=1.*code=none.*signal=none.*HTTP 503/s
-      );
-      expect(message).not.toContain('discard-this-prefix');
-      expect(message.length).toBeLessThan(2500);
-      expect(spawn).toHaveBeenCalledTimes(3);
-      expect(api.counts[kind as 'graphql' | 'rest']).toBe(3);
-      expect(sleep.mock.calls).toEqual([[1000], [2000]]);
+  it.each(transportCases)('bounds persistent %s and names its cause', (failure) => {
+    const failed = transportFailure(failure);
+    const spawn = vi.fn(() => ({
+      ...failed,
+      stderr: `discard-this-prefix${' old diagnostic'.repeat(300)}${failed.stderr}`,
+    }));
+    const sleep = vi.fn();
+    const api = githubApi({
+      repository,
+      appToken: 'synthetic-token',
+      spawn: spawn as unknown as typeof spawnSync,
+      sleep,
+    });
+    let message = '';
+    try {
+      api.graphql('query{}');
+    } catch (error) {
+      message = (error as Error).message;
     }
-  );
+    expect(message).toMatch(
+      failure === 'timeout'
+        ? /code=ETIMEDOUT.*signal=SIGTERM.*request stalled/s
+        : /status=1.*code=none.*signal=none.*HTTP 503/s
+    );
+    expect(message).not.toContain('discard-this-prefix');
+    expect(message.length).toBeLessThan(2500);
+    expect(spawn).toHaveBeenCalledTimes(3);
+    expect(api.counts.graphql).toBe(3);
+    expect(sleep.mock.calls).toEqual([[1000], [2000]]);
+  });
 
   it.each(['timeout', '5xx'])(
     'never retries a mutation after %s, even with uncertain completion',
@@ -808,15 +877,9 @@ describe('bounded discovery and mutation safety', () => {
     expect(sleep).not.toHaveBeenCalled();
   });
 
-  it('paginates complete releases and closing relationships, including closed PRs', () => {
-    const api = fakeApi((url) =>
-      url.endsWith('page=1')
-        ? Array.from({ length: 100 }, () => release('v5.0.0-alpha.1'))
-        : [release('v5.0.0-alpha.2')]
-    );
-    expect(readReleases(api)).toHaveLength(101);
+  it('paginates closing relationships, including closed PRs', () => {
     const pr = closingPr(1, 'a'.repeat(40));
-    const paged = fakeApi(undefined, (query) => ({
+    const paged = fakeApi((query) => ({
       i0: {
         id: 'issue-1',
         state: 'CLOSED',
@@ -837,8 +900,10 @@ describe('bounded discovery and mutation safety', () => {
   });
   it('batches issue reads and follows Project pages, excluding foreign/open items from reconciliation', () => {
     const p = project([item(1)]);
-    const api = fakeApi(undefined, (query) =>
-      projectResponse(p, query.includes('after:"next"') ? null : 'next')
+    const api = fakeApi((query) =>
+      query.includes('after:"next"')
+        ? projectResponse(project([item(2)]), null, 2)
+        : projectResponse(p, 'next', 2)
     );
     expect(readProject(api).pages).toBe(2);
     for (const [query] of vi.mocked(api.graphql).mock.calls) {
@@ -856,26 +921,49 @@ describe('bounded discovery and mutation safety', () => {
       api: stateApi(p, [], new Map()),
       repository,
       dryRun: false,
-      git: { validateTags() {}, paths: () => [], containingTags: () => new Set() },
+      git: { paths: () => [], containingTags: () => new Set() },
       map,
     });
     expect(skipped.issues).toBe(0);
   });
-  it.each([2999, 3000])('reads all %i Project items within the 30-page cap', (size) => {
+  it.each([2999, 3000, 3001, 4000])('reads all %i Project items using the live count', (size) => {
     const api = pagedProjectApi(size);
     const result = readProject(api);
-    expect(LIMITS.pages).toBe(30);
+    const pages = Math.ceil(size / 100);
     expect(result.items.size).toBe(size);
-    expect(result.pages).toBe(30);
-    expect(api.counts.graphql).toBe(30);
+    expect(result.totalItems).toBe(size);
+    expect(result.pages).toBe(pages);
+    expect(api.counts.graphql).toBe(pages);
+    expect(vi.mocked(api.graphql).mock.calls[0][0]).toContain('{totalCount nodes');
     expect(writes(api)).toHaveLength(0);
   });
 
-  it('refuses 3001 Project items before a 31st page or any write', () => {
-    const api = pagedProjectApi(3001);
-    expect(() => readProject(api)).toThrow('Project pagination cap reached');
-    expect(api.counts.graphql).toBe(30);
+  it('names an oversize Project after its first page, before any further read or write', () => {
+    const api = pagedProjectApi(4001);
+    expect(() => readProject(api)).toThrow(
+      'Project has 4001 items (41 pages); ceiling is 4000 items (40 pages)'
+    );
+    expect(api.counts.graphql).toBe(1);
     expect(writes(api)).toHaveLength(0);
+  });
+
+  it('checks budget for the live Project count and its headroom before fetching page two', () => {
+    const api = pagedProjectApi(3001);
+    api.counts.graphql = 169;
+    expect(() => readProject(api)).toThrow(
+      'Project has 3001 items (31 pages), allowing 33 pages with headroom needs 32 more GraphQL requests, only 30 remain'
+    );
+    expect(api.graphql).toHaveBeenCalledTimes(1);
+  });
+
+  it('admits a Project that grows into the first page of reserved headroom', () => {
+    const api = fakeApi((query) =>
+      query.includes('after:"next"')
+        ? projectResponse(project([item(2)]), null, 2)
+        : projectResponse(project([item(1)]), 'next', 1)
+    );
+    expect(readProject(api).totalItems).toBe(2);
+    expect(api.graphql).toHaveBeenCalledTimes(2);
   });
 
   it('keeps full Project and closing-PR discovery within 150 of 200 GraphQL calls', () => {
@@ -901,7 +989,14 @@ describe('bounded discovery and mutation safety', () => {
     const p = readProject(api);
     const closing = readClosingPrs(api, [...p.items.values()], repository);
     expect(closing.issues.size).toBe(3000);
-    expect(LIMITS).toEqual({ graphql: 200, rest: 20, pages: 30, prs: 2000, batch: 25 });
+    expect(LIMITS).toEqual({
+      graphql: 200,
+      projectItems: 4000,
+      closingPages: 30,
+      prs: 2000,
+      batch: 25,
+      releaseBatches: 30,
+    });
     expect(api.counts.graphql).toBe(30 + Math.ceil(3000 / 25));
     expect(api.counts.graphql).toBe(150);
     expect(() => api.reserve(50)).not.toThrow();
@@ -912,9 +1007,6 @@ describe('bounded discovery and mutation safety', () => {
   });
 
   it('fails incomplete pagination, schema, merge and changed issue evidence before writes', () => {
-    expect(() =>
-      readReleases(fakeApi(() => Array.from({ length: 100 }, () => release('v5.0.0-alpha.1'))))
-    ).toThrow('pagination cap');
     const p = project();
     delete p.options.Done;
     expect(() => readProject(stateApi(p, [], new Map()))).toThrow('Project requires');
@@ -950,7 +1042,7 @@ describe('bounded discovery and mutation safety', () => {
       },
     ];
     for (const value of cases) {
-      const api = fakeApi(undefined, () => ({ i0: value }));
+      const api = fakeApi(() => ({ i0: value }));
       expect(() => readClosingPrs(api, [item(1)], repository)).toThrow();
       expect(writes(api)).toHaveLength(0);
     }
@@ -971,7 +1063,7 @@ describe('bounded discovery and mutation safety', () => {
     expect(planUpdates(evidence, p).changes).toMatchObject([
       { writeText: false, writeStatus: true },
     ]);
-    const failure = fakeApi(undefined, () => {
+    const failure = fakeApi(() => {
       throw new Error('write failure');
     });
     expect(() => applyUpdates(failure, p, planUpdates(evidence, p), false)).toThrow(
@@ -987,7 +1079,7 @@ describe('bounded discovery and mutation safety', () => {
     const plan = planUpdates(evidence, p);
     const api = stateApi(p, [], new Map());
     applyUpdates(api, p, plan, true);
-    expect(api.reserve).toHaveBeenCalledWith(2 + LIMITS.pages);
+    expect(api.reserve).toHaveBeenCalledWith(2 + Math.ceil(LIMITS.projectItems / 100));
     expect(writes(api)).toHaveLength(0);
     api.reserve = () => {
       throw new Error('budget');
@@ -998,24 +1090,21 @@ describe('bounded discovery and mutation safety', () => {
   });
   it('detects a readback mismatch instead of reporting an ignored write as success', () => {
     const p = project();
-    const api = fakeApi(
-      () => [],
-      (query) => {
-        if (query.startsWith('mutation')) return { u0: { projectV2Item: { id: 'item-1' } } };
-        if (query.includes('closedByPullRequestsReferences'))
-          return {
-            i0: { id: 'issue-1', state: 'CLOSED', closedByPullRequestsReferences: connection([]) },
-          };
-        return projectResponse(p);
-      }
-    );
+    const api = fakeApi((query) => {
+      if (query.startsWith('mutation')) return { u0: { projectV2Item: { id: 'item-1' } } };
+      if (query.includes('closedByPullRequestsReferences'))
+        return {
+          i0: { id: 'issue-1', state: 'CLOSED', closedByPullRequestsReferences: connection([]) },
+        };
+      return projectResponse(p);
+    });
     expect(() =>
       reconcile({
         api,
         repository,
         dryRun: false,
         map,
-        git: { validateTags() {}, paths: () => [], containingTags: () => new Set() },
+        git: { paths: () => [], containingTags: () => new Set() },
       })
     ).toThrow('readback did not match');
     expect(writes(api)).toHaveLength(2);
@@ -1025,27 +1114,24 @@ describe('bounded discovery and mutation safety', () => {
     const p = project([item(1), item(2, 'Released', 'stale\nevidence')]);
     const reportReadbackMismatch = vi.fn();
     let reads = 0;
-    const api = fakeApi(
-      () => [],
-      (query) => {
-        if (query.startsWith('mutation'))
-          return Object.fromEntries(
-            [...query.matchAll(/(u\d+):[^\n]+?itemId:"([^"]+)"/g)].map(([, alias, id]) => [
-              alias,
-              { projectV2Item: { id } },
-            ])
-          );
-        if (query.includes('closedByPullRequestsReferences'))
-          return Object.fromEntries(
-            [...p.items.keys()].map((id, i) => [
-              `i${i}`,
-              { id, state: 'CLOSED', closedByPullRequestsReferences: connection([]) },
-            ])
-          );
-        reads++;
-        return projectResponse(p);
-      }
-    );
+    const api = fakeApi((query) => {
+      if (query.startsWith('mutation'))
+        return Object.fromEntries(
+          [...query.matchAll(/(u\d+):[^\n]+?itemId:"([^"]+)"/g)].map(([, alias, id]) => [
+            alias,
+            { projectV2Item: { id } },
+          ])
+        );
+      if (query.includes('closedByPullRequestsReferences'))
+        return Object.fromEntries(
+          [...p.items.keys()].map((id, i) => [
+            `i${i}`,
+            { id, state: 'CLOSED', closedByPullRequestsReferences: connection([]) },
+          ])
+        );
+      reads++;
+      return projectResponse(p);
+    });
     let failure: Error | undefined;
     try {
       reconcile({
@@ -1054,7 +1140,7 @@ describe('bounded discovery and mutation safety', () => {
         dryRun: false,
         map,
         reportReadbackMismatch,
-        git: { validateTags() {}, paths: () => [], containingTags: () => new Set() },
+        git: { paths: () => [], containingTags: () => new Set() },
       });
     } catch (error) {
       failure = error as Error;
@@ -1100,7 +1186,7 @@ describe('bounded discovery and mutation safety', () => {
       map,
       workspace,
       reportReadbackMismatch,
-      git: { validateTags() {}, paths: () => ['rust/input'], containingTags: () => new Set() },
+      git: { paths: () => ['rust/input'], containingTags: () => new Set() },
     });
     expect(reportReadbackMismatch).toHaveBeenCalledTimes(1);
     expect(reportReadbackMismatch.mock.calls[0][0]).toContain('replacement-item');
@@ -1116,8 +1202,8 @@ describe('bounded discovery and mutation safety', () => {
       ['Merged', ''],
       ['Released', 'owner gate'],
     ]);
-    expect(result.requests).toEqual({ graphql: 7, rest: 1 });
-    expect(renderSummary(result)).toContain('REST 1/20; GraphQL 7/200');
+    expect(result.requests).toEqual({ graphql: 7 });
+    expect(renderSummary(result)).toContain('GraphQL 7/200');
   });
 
   it('corrects text-only drift without rewriting a settled status', () => {
@@ -1130,7 +1216,7 @@ describe('bounded discovery and mutation safety', () => {
       repository,
       dryRun: false,
       map,
-      git: { validateTags() {}, paths: () => [], containingTags: () => new Set() },
+      git: { paths: () => [], containingTags: () => new Set() },
     });
     expect(writes(api)).toHaveLength(2);
     expect(writes(api)[1][0]).toContain('clearProjectV2ItemFieldValue');
@@ -1155,7 +1241,7 @@ describe('bounded discovery and mutation safety', () => {
           repository,
           dryRun: false,
           map,
-          git: { validateTags() {}, paths: () => [], containingTags: () => new Set() },
+          git: { paths: () => [], containingTags: () => new Set() },
         })
       ).toThrow(/during reconciliation: https:\/\/github.com\/pj-tmt\/tmt\/issues\/1/);
       expect(writes(api)).toHaveLength(1);
@@ -1174,7 +1260,7 @@ describe('bounded discovery and mutation safety', () => {
         repository,
         dryRun: false,
         map,
-        git: { validateTags() {}, paths: () => [], containingTags: () => new Set() },
+        git: { paths: () => [], containingTags: () => new Set() },
       })
     ).toThrow('Issue reopened');
     expect(writes(api)).toHaveLength(2);
@@ -1187,7 +1273,7 @@ describe('bounded discovery and mutation safety', () => {
     const api = stateApi(p, [], new Map(), (fresh, read) => {
       if (read !== 2) return;
       fresh.items.get('issue-1')!.status = { name: 'Merged' };
-      budget.counts.graphql = LIMITS.graphql - LIMITS.pages;
+      budget.counts.graphql = LIMITS.graphql - Math.ceil(LIMITS.projectItems / 100);
     });
     api.reserve = vi.fn(budget.reserve);
     expect(() =>
@@ -1197,7 +1283,7 @@ describe('bounded discovery and mutation safety', () => {
         dryRun: false,
         map,
         reportReadbackMismatch,
-        git: { validateTags() {}, paths: () => [], containingTags: () => new Set() },
+        git: { paths: () => [], containingTags: () => new Set() },
       })
     ).toThrow('Insufficient GraphQL budget before writes');
     expect(api.reserve).toHaveBeenCalledTimes(2);
@@ -1217,7 +1303,7 @@ describe('bounded discovery and mutation safety', () => {
       dryRun: true,
       map,
       reportReadbackMismatch,
-      git: { validateTags() {}, paths: () => [], containingTags: () => new Set() },
+      git: { paths: () => [], containingTags: () => new Set() },
     });
     expect(onRead).toHaveBeenCalledTimes(1);
     expect(reportReadbackMismatch).not.toHaveBeenCalled();
@@ -1233,7 +1319,6 @@ describe('bounded discovery and mutation safety', () => {
     const api = githubApi({
       repository,
       appToken: 'project-token',
-      readToken: 'read-token',
       spawn,
     });
     for (let i = 0; i < LIMITS.graphql; i++) api.graphql('query{}');
@@ -1298,11 +1383,12 @@ describe('bounded discovery and mutation safety', () => {
     );
     const summary = renderSummary({
       dryRun: true,
-      releases: [],
       issues: 1,
+      projectItems: 1,
+      recordedIssues: 0,
       rows: row.rows,
       changed: row.changes,
-      requests: { graphql: 2, rest: 1 },
+      requests: { graphql: 2 },
       points: { cost: 7, remaining: 4993 },
     });
     expect(summary).toContain('&lt;script&gt;&#124;x<br>y');
@@ -1321,72 +1407,5 @@ describe('bounded discovery and mutation safety', () => {
     expect(workflow).toContain('group: project-release-tracking');
     expect(workflow).not.toContain('contents: write');
     expect(workflow).toContain('permission-organization-projects: write');
-  });
-});
-
-describe('published tag validation with an injected git', () => {
-  type Call = { args: string[]; input?: string };
-  /** Answers each cat-file batch from `batches`, so a later check can see a fetched tag. */
-  function fakeGit(batches: string[][], fetchStatus = 0) {
-    const calls: Call[] = [];
-    const spawn = ((_: string, args: string[], options: { input?: string }) => {
-      calls.push({ args, input: options.input });
-      if (args[0] === 'rev-parse') return { status: 0, stdout: 'false\n' };
-      if (args[0] === 'fetch') return { status: fetchStatus, stdout: '' };
-      return { status: 0, stdout: `${batches.shift()!.join('\n')}\n` };
-    }) as never;
-    return { calls, evidence: gitEvidence({ cwd: '/unused', spawn }) };
-  }
-  const commit = `${'a'.repeat(40)} commit`;
-  const fetches = (calls: Call[]) => calls.filter(({ args }) => args[0] === 'fetch');
-
-  it('does not fetch when every tag resolves', () => {
-    const { calls, evidence } = fakeGit([[commit, commit]]);
-    evidence.validateTags(['v1', 'v2']);
-    expect(fetches(calls)).toHaveLength(0);
-  });
-  it('fetches exactly the missing tags once, then revalidates every tag', () => {
-    const { calls, evidence } = fakeGit([
-      [commit, 'refs/tags/v2^{commit} missing', commit],
-      [commit, commit, commit],
-    ]);
-    evidence.validateTags(['v1', 'v2', 'v3']);
-    expect(fetches(calls).map(({ args }) => args)).toEqual([
-      [
-        'fetch',
-        '--no-tags',
-        '--no-recurse-submodules',
-        '--no-write-fetch-head',
-        '--quiet',
-        '--stdin',
-        'origin',
-      ],
-    ]);
-    expect(fetches(calls)[0].input).toBe('refs/tags/v2:refs/tags/v2\n');
-    expect(calls.filter(({ args }) => args[0] === 'cat-file')).toHaveLength(2);
-  });
-  it('fails closed naming the tag that still does not resolve, without a second fetch', () => {
-    const { calls, evidence } = fakeGit([
-      [commit, 'refs/tags/v2^{commit} missing'],
-      [commit, 'refs/tags/v2^{commit} missing'],
-    ]);
-    expect(() => evidence.validateTags(['v1', 'v2'])).toThrow(
-      'Git evidence failed: published tag(s) do not resolve to a commit: v2'
-    );
-    expect(fetches(calls)).toHaveLength(1);
-  });
-  it('fails closed naming the tag when the fetch itself fails', () => {
-    const { calls, evidence } = fakeGit([[commit, 'refs/tags/v2^{commit} missing']], 128);
-    expect(() => evidence.validateTags(['v1', 'v2'])).toThrow(
-      /commit: v2 \(Git evidence failed: git fetch/
-    );
-    expect(fetches(calls)).toHaveLength(1);
-  });
-  it('never passes an option-like or malformed tag name to git fetch', () => {
-    for (const name of ['-force', 'v1:refs/heads/main', 'refs/../x', '']) {
-      const { calls, evidence } = fakeGit([[`refs/tags/${name}^{commit} missing`]]);
-      expect(() => evidence.validateTags([name])).toThrow('not fetched');
-      expect(fetches(calls)).toHaveLength(0);
-    }
   });
 });

@@ -133,6 +133,78 @@ mod parser_tests {
         ]})))
     }
     #[test]
+    fn a_terminal_reference_resolves_only_at_a_word_start_and_names_an_ended_one() {
+        let live = "term_0123456789abcdef0123456789abcdef";
+        let gone = "term_fedcba9876543210fedcba9876543210";
+        let mut inventory = inventory();
+        inventory.terminals.insert(
+            live.into(),
+            crate::board::inventory::TerminalLink {
+                identity: "11111111-1111-4111-8111-111111111111".into(),
+                label: "Ada > Build".into(),
+            },
+        );
+        inventory.ended_terminals.insert(gone.into());
+        let text = format!("tmt/terminal/{live}。 (tmt/terminal/{gone})");
+        let links = resolve(&text, &inventory);
+        // An id no list has shown is not called ended; resolving it asks the board to list.
+        let unknown = "term_00000000000000000000000000000000";
+        let pending = resolve(&format!("tmt/terminal/{unknown}"), &inventory);
+        assert_eq!(
+            (pending[0].name.as_str(), pending[0].identity.as_str()),
+            (TERMINAL_UNLISTED, "")
+        );
+        assert!(
+            inventory
+                .unknown_terminals
+                .lock()
+                .unwrap()
+                .contains(unknown)
+        );
+        assert!(!inventory.unknown_terminals.lock().unwrap().contains(gone));
+        let shown: Vec<_> = links
+            .iter()
+            .map(|link| {
+                (
+                    link.name.as_str(),
+                    link.identity.as_str(),
+                    link.terminal.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "Ada > Build",
+                    "11111111-1111-4111-8111-111111111111",
+                    Some(live)
+                ),
+                ("terminal ended", "", Some(gone)),
+            ]
+        );
+        assert_eq!(
+            &text[links[0].range.clone()],
+            format!("tmt/terminal/{live}")
+        );
+        for literal in [
+            format!("x/tmt/terminal/{live}"),
+            format!("a@tmt/terminal/{live}"),
+            format!("~tmt/terminal/{live}"),
+            format!("tmt/terminal/{live}x"),
+            "tmt/terminal/term_0123".to_owned(),
+            format!("tmt/terminal/{}", live.to_uppercase()),
+        ] {
+            assert!(
+                resolve(&literal, &inventory)
+                    .iter()
+                    .all(|link| link.terminal.is_none()),
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
     fn canonical_bare_and_at_names_use_longest_complete_words_without_rewriting_source() {
         let text = "night-2. (@night-2-extra), @ben; ben builder @builder night-20 xnight-2 night-2x Night-2";
         let original = text.to_owned();
@@ -396,6 +468,95 @@ mod interaction_tests {
         );
     }
     #[test]
+    fn keyboard_walk_selects_a_live_terminal_link_and_skips_an_ended_one_at_every_width() {
+        use crate::board::app::workspace::tests::MEMBER;
+        use crate::board::member_terminals::{Completed, List, Listed};
+        use crate::board::workspace::OpsTarget;
+        let live = "term_0123456789abcdef0123456789abcdef";
+        let gone = "term_fedcba9876543210fedcba9876543210";
+        for (width, height) in [(160, 40), (100, 40), (80, 30)] {
+            let mut app = app();
+            app.terminals.finished(
+                Completed::Listed(vec![(
+                    MEMBER.into(),
+                    List::Terminals(vec![Listed {
+                        id: live.into(),
+                        socket: "/nonexistent/live.sock".into(),
+                        busy: false,
+                        created_ms: 0,
+                        shell: Some("zsh".into()),
+                        program: None,
+                        name: Some("Build".into()),
+                    }]),
+                )]),
+                0,
+            );
+            // `gone` belonged to a member no longer listed with it: the board saw it end.
+            for terminals in [
+                vec![Listed {
+                    id: gone.into(),
+                    socket: "/nonexistent/gone.sock".into(),
+                    busy: false,
+                    created_ms: 0,
+                    shell: None,
+                    program: None,
+                    name: None,
+                }],
+                Vec::new(),
+            ] {
+                app.terminals.finished(
+                    Completed::Listed(vec![("former".into(), List::Terminals(terminals))]),
+                    0,
+                );
+            }
+            app.sync_terminal_links();
+            app.view.as_mut().unwrap().replies = vec![serde_json::json!({
+                "recipientId": MEMBER, "requestId": "terminal-link",
+                "response": format!("Ended tmt/terminal/{gone}, read tmt/terminal/{live}."),
+            })];
+            app.focus = 1;
+            let draw = |app: &App| {
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, app))
+                    .unwrap();
+                terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+            };
+            let screen = draw(&app);
+            assert!(
+                screen.contains("Ended terminal ended, read worker > Build."),
+                "{width}x{height}: {screen}"
+            );
+            // The ended reference is no stop: the first Right lands on the live terminal.
+            app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+            let focused = app.member_links.borrow().focused.clone();
+            assert!(
+                focused.is_some(),
+                "{width}: Right selects the terminal link"
+            );
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert!(app.menu.is_none(), "{width}: a terminal link opens no menu");
+            assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Agents);
+            assert!(
+                matches!(
+                    &app.workspace.selected,
+                    Some(OpsTarget::Terminal { identity_id, terminal_id, .. })
+                        if identity_id == MEMBER && terminal_id == live
+                ),
+                "{width}: {:?}",
+                app.workspace.selected
+            );
+            draw(&app);
+        }
+    }
+
+    #[test]
     fn menu_jump_rechecks_binding_and_uuid_then_show_agents_keeps_draft() {
         use crate::board::app::workspace::tests::MEMBER;
         let mut app = app();
@@ -656,7 +817,7 @@ mod additional_tests {
                 "z".into(),
                 crate::action::Action::parse("run recorder {id}").unwrap(),
             );
-        app.invoker_tmux = false;
+        app.driver = crate::config::KeyDriver::Hosted;
         let opening = OpsTarget::Squad(crate::board::app::workspace::tests::ROOM.into());
         app.workspace.selected = Some(opening.clone());
         assert_eq!(
@@ -677,7 +838,7 @@ mod additional_tests {
                 "z".into(),
                 crate::action::Action::parse("jump lead").unwrap(),
             );
-        app.invoker_tmux = true;
+        app.driver = crate::config::KeyDriver::Tmux;
         assert_eq!(
             app.member_link_action(&test_target(), true),
             Effect::None,
@@ -1287,7 +1448,7 @@ mod named_surface_tests {
                             .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
                             .collect();
                         let cells:Vec<_> = buffer.content.iter().map(|cell| serde_json::json!({"symbol":cell.symbol(),"fg":format!("{:?}",cell.fg),"bg":format!("{:?}",cell.bg),"modifier":format!("{:?}",cell.modifier)})).collect();
-                        let hits:Vec<_> = app.member_links.borrow().hits.iter().map(|hit|serde_json::json!({"x":hit.area.x,"y":hit.area.y,"width":hit.area.width,"height":hit.area.height,"identity":match &hit.target { Target::Member(id) | Target::Work(id) | Target::Checklist(id) | Target::Url(id) | Target::File(id) => id, Target::Command(command) => &command.shown, Target::FenceCopy { .. } => "FenceCopy", Target::FenceRun { command, .. } => command },"reader":hit.reader})).collect();
+                        let hits:Vec<_> = app.member_links.borrow().hits.iter().map(|hit|serde_json::json!({"x":hit.area.x,"y":hit.area.y,"width":hit.area.width,"height":hit.area.height,"identity":match &hit.target { Target::Member(id) | Target::Terminal(id) | Target::Work(id) | Target::Checklist(id) | Target::Url(id) | Target::File(id) => id, Target::Command(command) => &command.shown, Target::FenceCopy { .. } => "FenceCopy", Target::FenceRun { command, .. } => command, Target::TalkRun { .. } => "TalkRun", Target::TerminalSend { .. } => "TerminalSend" },"reader":hit.reader})).collect();
                         frames.push(serde_json::json!({"scene":scene,"width":width,"height":36,"base":base,"depth":format!("{depth:?}"),"lines":lines,"cells":cells,"memberHits":hits}));
                     }
                 }
@@ -1840,7 +2001,7 @@ fn fence_copy_requires_a_same_cell_click_and_never_joins_selected_text() {
 }
 
 #[test]
-fn fence_buttons_use_reader_focus_copy_feedback_and_the_existing_run_form() {
+fn fence_buttons_use_reader_focus_copy_feedback_and_inline_run() {
     use crate::board::app::CopyFeedback;
     use std::time::{Duration, Instant};
     let mut app = capture_fence_case("talk-fence-copy", crate::look::Look::default(), 160, 36);
@@ -1879,14 +2040,58 @@ fn fence_buttons_use_reader_focus_copy_feedback_and_the_existing_run_form() {
         .collect();
     assert!(!text.contains("✓ copied"));
     app.key(key(KeyCode::Left));
-    app.key(key(KeyCode::Enter));
-    let form: String = draw_fence_case(&app, 160, 36)
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
-    assert!(
-        form.contains("Run command") && form.contains("make test"),
-        "{form}"
-    );
+    let effect = app.key(key(KeyCode::Enter));
+    assert!(matches!(
+        effect,
+        Effect::Standalone(super::super::standalone::Task::Target(..))
+    ));
+    assert!(!app.standalone.shown());
+}
+
+#[test]
+fn inline_run_keys_step_and_clamp_on_painted_controls_at_supported_widths() {
+    use crate::board::standalone::{TalkRunAction, scenes::capture_talk_run};
+    for width in [160, 100, 80, 60] {
+        let mut app = capture_talk_run("talk-run-result", crate::look::Look::default(), 100);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 36)).unwrap();
+        let mut draw = |app: &mut App| {
+            terminal
+                .draw(|frame| {
+                    crate::board::view::prepare(app, frame.area());
+                    crate::board::view::render(frame, app);
+                })
+                .unwrap();
+        };
+        draw(&mut app);
+        let hits: Vec<_> = app
+            .member_links
+            .borrow()
+            .hits
+            .iter()
+            .filter(|hit| hit.reader && matches!(hit.target, Target::TalkRun { .. }))
+            .cloned()
+            .collect();
+        assert!(hits.len() >= 3, "width {width}");
+        let first = hits.first().unwrap();
+        let last = hits.last().unwrap();
+        let Target::TalkRun {
+            run,
+            action: TalkRunAction::Output,
+        } = first.target
+        else {
+            panic!("full output is the first control");
+        };
+        app.focus_talk_run_control(run, TalkRunAction::Output);
+        draw(&mut app);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert_eq!(app.member_link_key(key(KeyCode::Up)), Some(Effect::None));
+        assert_eq!(app.member_links.borrow().focused.as_ref(), Some(first));
+        for expected in hits.iter().skip(1) {
+            assert_eq!(app.member_link_key(key(KeyCode::Down)), Some(Effect::None));
+            assert_eq!(app.member_links.borrow().focused.as_ref(), Some(expected));
+        }
+        assert_eq!(app.member_link_key(key(KeyCode::Down)), Some(Effect::None));
+        assert_eq!(app.member_links.borrow().focused.as_ref(), Some(last));
+    }
 }

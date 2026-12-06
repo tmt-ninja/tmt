@@ -1233,9 +1233,7 @@ fn run_once(
                     error
                 },
             )?;
-            if !read.blocks.get(block).is_some_and(|entry| {
-                entry.get("deleted").is_none() && entry["type"] != tmt_colab::blocks::schema::ROW
-            }) {
+            if !crate::cli_block::linkable_block(&read.blocks, block) {
                 return Err(fail(
                     "COLAB_BLOCK_NOT_FOUND",
                     "No live block with that ID can be opened on this page. List the page's block IDs with tmt colab block ls PAGE --json.",

@@ -3,11 +3,22 @@ export function releaseMode(input: { event: string; ref?: string; dryRun?: strin
   reason: string;
 };
 
-export function pushCadence(
-  input: { repository?: string; token?: string; runId?: string; now?: number },
-  execute?: (
-    executable: string,
-    args: string[],
-    options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
-  ) => string
+type HistoryInput = { repository?: string; token?: string; runId?: string; now?: number };
+type Execute = (
+  executable: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
+) => string;
+
+export function pushCadence(input: HistoryInput, execute?: Execute): { live: boolean; reason: string };
+
+export function enqueueDeferred(
+  input: HistoryInput & { event: string; ref?: string; attempt?: string },
+  execute?: Execute,
+  delay?: (ms: number) => Promise<unknown>
+): Promise<{ id: number; display_title: string }>;
+
+export function resumeDeferred(
+  input: HistoryInput & { origin: string; attempt?: string },
+  execute?: Execute
 ): { live: boolean; reason: string };

@@ -293,4 +293,4 @@ The planned direct children already exist; no runtime worker or execution slot i
 | #1867 | Colab export and admitted native/agent file I/O, owned temp cleanup   | #1853 and delivered #1856                                    |
 | #1857 | Colab product acceptance, later bounded Infra execution               | Delivered primitive/consumer/lifecycle heads including #1867 |
 
-Incomplete staging expiry is distinct from warning-only local page expiry; no automatic completed-object expiry/GC is approved. Later Firestore/Cloudflare profiles remain #1049/#1050 with their existing authorization. Tracking uses native parent/sub-issue links; preserve existing Project Epic values and leave new ones empty.
+Incomplete staging expiry is distinct from warning-only local page expiry; no automatic completed-object expiry/GC is approved. Tracking uses native parent/sub-issue links; preserve existing Project Epic values and leave new ones empty.

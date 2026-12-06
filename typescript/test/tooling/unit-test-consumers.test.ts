@@ -151,57 +151,20 @@ describe('retained unit consumer inventory', () => {
 });
 
 describe('selected unit consumers', () => {
-  it.each([
-    ['false', 'false'],
-    ['true', 'false'],
-    ['false', 'true'],
-    ['true', 'true'],
-  ])('requires the exact Rules selection %s/%s', (remote, colab) => {
-    const rules = remote === 'true' || colab === 'true' ? 'success' : 'skipped';
-    expect(() =>
-      checkUnitResults({ tooling: 'success', shell: 'success', rules }, remote, colab)
-    ).not.toThrow();
-    expect(() =>
-      checkUnitResults(
-        {
-          tooling: 'success',
-          shell: 'success',
-          rules: rules === 'success' ? 'skipped' : 'success',
-        },
-        remote,
-        colab
-      )
-    ).toThrow('Rules consumer');
+  it('requires both retained consumers to pass', () => {
+    expect(() => checkUnitResults({ tooling: 'success', shell: 'success' })).not.toThrow();
   });
   it.each(['failure', 'cancelled', 'skipped', undefined])(
     'refuses an unsuccessful selected consumer: %s',
     (state) => {
-      expect(() =>
-        checkUnitResults({ tooling: state, shell: 'success', rules: 'skipped' }, 'false', 'false')
-      ).toThrow('tooling');
-      expect(() =>
-        checkUnitResults({ tooling: 'success', shell: state, rules: 'skipped' }, 'false', 'false')
-      ).toThrow('shell');
+      expect(() => checkUnitResults({ tooling: state, shell: 'success' })).toThrow('tooling');
+      expect(() => checkUnitResults({ tooling: 'success', shell: state })).toThrow('shell');
     }
   );
-  it('refuses missing selection and an extra consumer', () => {
-    expect(() =>
-      checkUnitResults(
-        { tooling: 'success', shell: 'success', rules: 'skipped' },
-        undefined,
-        'false'
-      )
-    ).toThrow('selection');
-    expect(() =>
-      checkUnitResults(
-        Object.assign(
-          { extra: 'success' },
-          { tooling: 'success', shell: 'success', rules: 'skipped' }
-        ),
-        'false',
-        'false'
-      )
-    ).toThrow('inventory');
+  it('refuses a missing or extra consumer', () => {
+    expect(() => checkUnitResults({ tooling: 'success' })).toThrow('inventory');
+    const extra = { tooling: 'success', shell: 'success', rules: 'success' };
+    expect(() => checkUnitResults(extra)).toThrow('inventory');
   });
 });
 

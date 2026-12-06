@@ -39,12 +39,15 @@ A record has these required fields:
   and handoff protocol 1; never synthesized from a tag.
 - `sourceSha`: the lowercase 40-character release commit SHA.
 - `manifest`: `{name, url, size, sha256}` for `dist-manifest.json`.
-- `archives`: an object keyed by the four native target triples, each with
+- `archives`: an object keyed by the supported native target triples, each with
   `{name, url, size, sha256}` for the product's canonical archive.
 
-The target keys are `aarch64-apple-darwin`, `x86_64-apple-darwin`,
-`aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`. Each archive is
-`<archive-prefix>-<target>.tar.gz`. Asset names and URLs must match the fixed
+The target keys are `aarch64-apple-darwin`, `aarch64-unknown-linux-musl` and
+`x86_64-unknown-linux-musl`; all three are required. Intel Mac
+(`x86_64-apple-darwin`) is no longer supported (#7273). Records published before
+then may also list it: readers check that entry like any other and never select
+it, and any other key refuses. An Intel Mac client refuses to install or upgrade
+before fetching anything. Each archive is `<archive-prefix>-<target>.tar.gz`. Asset names and URLs must match the fixed
 repository, exact tag and native publication policy, with no aliases or redirects
 encoded in the documents. SHA-256 is 64 lowercase hex characters without a prefix.
 Sizes are positive safe integers: manifest at most 4 MiB, compressed archive at

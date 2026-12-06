@@ -241,6 +241,8 @@ fn framed_for(
     Ok(match guidance {
         Guidance::Own => framed_request(&message, sender, request_id, &receipt),
         Guidance::Shared => request_with_reply(&message, sender, request_id, &receipt),
+        // The recipient's driver records its turn's final as the reply (#7126).
+        Guidance::Captured => crate::request_frame::captured_request(&message, sender),
     })
 }
 
@@ -250,6 +252,8 @@ fn framed_for(
 enum Guidance {
     Own,
     Shared,
+    /// No reply command: typed alone to a driver that captures replies (#7126).
+    Captured,
 }
 
 /// A held request exactly as its live delivery reads, for a send-now that types it alone.
@@ -299,6 +303,18 @@ pub(crate) fn live_request_text_at(
     if !safe_id {
         return Ok(None);
     }
+    let guidance = match &attempt.route {
+        tmt_core::request::RequestRoute::Inbox {
+            recipient_identity_id,
+        } if storage
+            .reply_capturing_driver(recipient_identity_id)
+            .map_err(RequestError::Repository)?
+            .is_some() =>
+        {
+            Guidance::Captured
+        }
+        _ => Guidance::Own,
+    };
     framed_for(
         storage,
         clock,
@@ -306,7 +322,7 @@ pub(crate) fn live_request_text_at(
         &prompt.message,
         sender.name.as_deref().unwrap_or("unknown"),
         request_id,
-        Guidance::Own,
+        guidance,
     )
     .map(|text| Some((attempt.attempt_id.clone(), text)))
 }
@@ -317,6 +333,7 @@ pub(crate) fn live_request_text_at(
 fn item_block(
     storage: &mut Storage,
     item: &DigestItem,
+    captured: bool,
 ) -> Result<Block, RequestError<StorageError>> {
     let plain = |text: String| Block {
         text,
@@ -380,7 +397,11 @@ fn item_block(
             &prompt.message,
             sender_name,
             &item.request_id,
-            Guidance::Shared,
+            if captured {
+                Guidance::Captured
+            } else {
+                Guidance::Shared
+            },
         )?
     } else {
         // Not replyable any more: the original text stays readable with a truthful
@@ -429,17 +450,26 @@ pub fn text(
         0,
         MAX_ITEMS,
     )?;
+    let captured = captures_replies(storage, &batch.identity_id)?;
     let mut text = String::from(HEADER);
     let mut replyable = false;
     for (index, item) in items.0.iter().enumerate() {
         if index > 0 {
             text.push_str(SEPARATOR);
         }
-        let block = item_block(storage, item)?;
+        let block = item_block(storage, item, captured)?;
         replyable |= block.replyable;
         text.push_str(&block.text);
     }
-    if replyable {
+    if captured {
+        // The captured request speaks for itself; what this paste left held is counted.
+        let more = RequestService::new(&mut *storage, wall_time_ms)
+            .digest_claimable_items(&batch.identity_id, DigestOpportunity::Idle, MAX_ITEMS)?
+            .len();
+        if more > 0 {
+            text.push_str(&format!("{SEPARATOR}+{more} more waiting"));
+        }
+    } else if replyable {
         text.push_str(&shared_guidance());
     }
     Ok(text)
@@ -457,31 +487,214 @@ pub fn fitting_through(
     first_may_exceed: bool,
 ) -> Result<Option<u64>, RequestError<StorageError>> {
     let pending = RequestService::new(&mut *storage, wall_time_ms).digest_wake_pending(identity)?;
+    let through = fitting(
+        storage,
+        identity,
+        opportunity,
+        first_may_exceed,
+        DIGEST_BYTES,
+        str::len,
+    )?;
+    // Zero lets the launch-fenced owner try a count-only claim without granting
+    // a full checklist an unmeasured prefix when that summary must defer.
+    Ok(through.or_else(|| pending.then_some(0)))
+}
+
+/// Notes (results and other non-replyable items) one paste to a driver that captures replies
+/// carries beside its one replyable request (#7126).
+const CAPTURED_NOTES: usize = 5;
+
+/// Whether `identity`'s verified driver records its turn's final as the reply (#7126).
+fn captures_replies(
+    storage: &mut Storage,
+    identity: &str,
+) -> Result<bool, RequestError<StorageError>> {
+    Ok(storage
+        .reply_capturing_driver(identity)
+        .map_err(RequestError::Repository)?
+        .is_some())
+}
+
+/// The one replyable request in a checklist typed to a driver that captures replies.
+fn captured_request(
+    storage: &mut Storage,
+    batch: &DigestChecklist,
+) -> Result<Option<String>, RequestError<StorageError>> {
+    let items = RequestService::new(&mut *storage, wall_time_ms).digest_checklist_items(
+        &batch.identity_id,
+        Some(&batch.id),
+        0,
+        MAX_ITEMS,
+    )?;
+    for item in &items.0 {
+        if item_block(storage, item, true)?.replyable {
+            return Ok(Some(item.request_id.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// The longest ordered prefix whose paste, as `measure` counts it, stays within `bound`.
+fn fitting(
+    storage: &mut Storage,
+    identity: &str,
+    opportunity: DigestOpportunity,
+    first_may_exceed: bool,
+    bound: usize,
+    measure: fn(&str) -> usize,
+) -> Result<Option<u64>, RequestError<StorageError>> {
     let items = RequestService::new(&mut *storage, wall_time_ms).digest_claimable_items(
         identity,
         opportunity,
         MAX_ITEMS,
     )?;
     // The shared closing line is counted whether or not this prefix needs it.
-    let mut size = HEADER.len() + shared_guidance().len();
+    let mut size = measure(HEADER) + measure(&shared_guidance());
     let mut through = None;
+    let captured = captures_replies(storage, identity)?;
+    let (mut replyable, mut plain) = (0, 0);
     for item in &items {
-        let block = item_block(storage, item)?.text;
-        let added = block.len()
+        let block = item_block(storage, item, captured)?;
+        // A driver that captures replies answers one request per turn (#7126): a paste carries
+        // at most one replyable item and a bounded number of notes; the rest wait.
+        if captured {
+            if block.replyable {
+                if replyable == 1 {
+                    break;
+                }
+                replyable += 1;
+            } else {
+                if plain == CAPTURED_NOTES {
+                    break;
+                }
+                plain += 1;
+            }
+        }
+        let block = block.text;
+        let added = measure(&block)
             + if through.is_some() {
-                SEPARATOR.len()
+                measure(SEPARATOR)
             } else {
                 0
             };
-        if size + added > DIGEST_BYTES && (through.is_some() || !first_may_exceed) {
+        if size + added > bound && (through.is_some() || !first_may_exceed) {
             break;
         }
         size += added;
         through = Some(item.sequence);
     }
-    // Zero lets the launch-fenced owner try a count-only claim without granting
-    // a full checklist an unmeasured prefix when that summary must defer.
-    Ok(through.or_else(|| pending.then_some(0)))
+    Ok(through)
+}
+
+/// What a provider's prompt hook hands the model whole, in the unit that provider limits
+/// (#6985).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptBudget {
+    /// Unicode scalar values.
+    Chars(usize),
+    /// A conservative token estimate: each non-ASCII character is one token and ASCII is one
+    /// token per three characters, rounded up, so CJK text and IDs never run past the limit.
+    Tokens(usize),
+}
+
+impl PromptBudget {
+    pub fn measure(self, text: &str) -> usize {
+        match self {
+            Self::Chars(_) => chars(text),
+            Self::Tokens(_) => estimated_tokens(text),
+        }
+    }
+
+    pub fn limit(self) -> usize {
+        match self {
+            Self::Chars(limit) | Self::Tokens(limit) => limit,
+        }
+    }
+
+    /// Room kept beside a handed-over checklist for the hook's other context.
+    fn margin(self) -> usize {
+        match self {
+            Self::Chars(_) => 800,
+            Self::Tokens(_) => 200,
+        }
+    }
+
+    fn measure_fn(self) -> fn(&str) -> usize {
+        match self {
+            Self::Chars(_) => chars,
+            Self::Tokens(_) => estimated_tokens,
+        }
+    }
+}
+
+fn estimated_tokens(text: &str) -> usize {
+    let ascii = text.bytes().filter(u8::is_ascii).count();
+    let other = text.chars().filter(|c| !c.is_ascii()).count();
+    other + ascii.div_ceil(3)
+}
+
+const WAKE_PREFIX: &str = "▚ TMT Digest · ";
+
+fn chars(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// The one line typed in place of a checklist whose recipient's prompt hook hands it over
+/// (#6985). It names the checklist, so only that recipient's own hook can expand it.
+pub fn wake_line(batch: &DigestChecklist, items: usize) -> String {
+    let noun = if items == 1 { "item" } else { "items" };
+    format!("{WAKE_PREFIX}{items} {noun} waiting · {}", batch.id)
+}
+
+/// The checklist a submitted prompt names when it is exactly a [`wake_line`].
+pub fn wake_checklist(prompt: &str) -> Option<&str> {
+    let rest = prompt.trim().strip_prefix(WAKE_PREFIX)?;
+    let (count, id) = rest.split_once(" · ")?;
+    let (number, noun) = count.split_once(' ')?;
+    (number.parse::<usize>().is_ok_and(|n| n > 0)
+        && matches!(noun, "item waiting" | "items waiting")
+        && tmt_core::dispatch::canonical_id(id))
+    .then_some(id)
+}
+
+/// The checklist a prompt hook hands over for `prompt`, with its whole text: `None` unless the
+/// prompt is a wake line naming this identity's own idle checklist that is delivered and not yet
+/// confirmed. Another seat's typed copy, a repeat or a stale line names nothing (#6985).
+pub fn prompt_handoff(
+    storage: &mut Storage,
+    identity: &str,
+    prompt: &str,
+    budget: PromptBudget,
+) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
+    let Some(id) = wake_checklist(prompt) else {
+        return Ok(None);
+    };
+    let Some(batch) = storage.digest_prompt_handoff(identity, id)? else {
+        return Ok(None);
+    };
+    let text = text(storage, &batch)?;
+    Ok((budget.measure(&text) <= budget.limit()).then_some((batch, text)))
+}
+
+/// The prompt hook's context with a handed-over checklist first. The hook's other context
+/// follows only while the whole stays within what the provider keeps whole (#6985).
+pub fn prompt_context(checklist: &str, rest: &str, budget: PromptBudget) -> String {
+    let total = budget.measure(checklist) + budget.measure("\n\n") + budget.measure(rest);
+    if rest.is_empty() || total > budget.limit() + budget.margin() {
+        checklist.to_owned()
+    } else {
+        format!("{checklist}\n\n{rest}")
+    }
+}
+
+/// Confirms a checklist its prompt hook handed over, so no later boundary offers it again.
+/// Until this runs it stays unconfirmed, and the next turn-boundary claim offers its items
+/// again: a hook that never ran or never answered loses nothing (#6985).
+pub fn confirm_prompt_handoff(
+    storage: &mut Storage,
+    batch: &DigestChecklist,
+) -> Result<bool, StorageError> {
+    storage.confirm_digest_prompt_handoff(&batch.identity_id, &batch.id, wall_time_ms())
 }
 
 /// Names an empty turn boundary after [`fitting_through`] (`after_claim` false) or the
@@ -520,16 +733,81 @@ pub fn claim(
     identity: &str,
     opportunity: DigestOpportunity,
 ) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
-    if let Some(batch) = RequestService::new(&mut *storage, wall_time_ms).claim_digest_summary(
+    match claim_summary(storage, identity, opportunity)? {
+        Some(summary) => Ok(Some(summary)),
+        None => claim_full(storage, identity, opportunity),
+    }
+}
+
+fn claim_summary(
+    storage: &mut Storage,
+    identity: &str,
+    opportunity: DigestOpportunity,
+) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
+    match RequestService::new(&mut *storage, wall_time_ms).claim_digest_summary(
         identity,
         tmt_core::operation::new_operation_id(),
         tmt_core::operation::new_operation_id(),
         opportunity,
         || true,
     )? {
-        return rendered_claim(storage, batch);
+        Some(batch) => rendered_claim(storage, batch),
+        None => Ok(None),
     }
-    claim_full(storage, identity, opportunity)
+}
+
+/// An idle claim within what a prompt hook can hand over, paired with the [`wake_line`] typed
+/// in its place. `None` when not even the first item fits: that one is pasted as before.
+pub(crate) fn claim_for_prompt(
+    storage: &mut Storage,
+    identity: &str,
+    budget: PromptBudget,
+) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
+    let opportunity = DigestOpportunity::Idle;
+    let Some(through) = fitting(
+        storage,
+        identity,
+        opportunity,
+        false,
+        budget.limit(),
+        budget.measure_fn(),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(batch) = RequestService::new(&mut *storage, wall_time_ms).claim_digest_checklist(
+        identity,
+        tmt_core::operation::new_operation_id(),
+        tmt_core::operation::new_operation_id(),
+        opportunity,
+        Some(through),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some((batch, _)) = rendered_claim(storage, batch)? else {
+        return Ok(None);
+    };
+    let items = RequestService::new(&mut *storage, wall_time_ms)
+        .digest_checklist_items(identity, Some(&batch.id), 0, MAX_ITEMS)?
+        .0
+        .len();
+    let line = wake_line(&batch, items);
+    Ok(Some((batch, line)))
+}
+
+/// How much checklist this seat's remembered provider hands over through its prompt hook.
+fn prompt_budget(
+    storage: &mut Storage,
+    identity: &str,
+) -> Result<Option<PromptBudget>, StorageError> {
+    let preferences = storage.with_binding_transaction(|r| r.session_preferences(identity))?;
+    let registry = RuntimeRegistry::first_party();
+    Ok(preferences
+        .remembered
+        .as_ref()
+        .and_then(|remembered| registry.lifecycle(&remembered.harness))
+        .and_then(|driver| driver.prompt_budget()))
 }
 
 fn claim_full(
@@ -710,10 +988,30 @@ pub fn flush(
     };
     let may_claim_summary = !ordinary_fallback
         && (readiness == Readiness::Idle || idle_entry(storage, identity)?.is_some());
-    let claimed = if may_claim_summary {
-        claim(storage, identity, DigestOpportunity::Idle)?
-    } else {
-        claim_full(storage, identity, DigestOpportunity::Idle)?
+    // A provider whose prompt hook hands the checklist over is woken by one typed line (#6985).
+    // A channel carries the text itself, so only a plain paste is shortened to the line.
+    let prompt_wake = match may_claim_summary && readiness == Readiness::Idle {
+        true => prompt_budget(storage, identity)?,
+        false => None,
+    };
+    let prompt_wake = match prompt_wake {
+        Some(bound) if delivery::pastes_as_prompt(storage, identity)? => Some(bound),
+        _ => None,
+    };
+    let claimed = match prompt_wake {
+        Some(bound) => match claim_summary(storage, identity, DigestOpportunity::Idle)? {
+            Some(summary) => Some(summary),
+            None => match claim_for_prompt(storage, identity, bound)? {
+                Some(woken) => Some(woken),
+                None => claim_full(storage, identity, DigestOpportunity::Idle)?,
+            },
+        },
+        // A count-only summary asks the agent to run `tmt inbox`; a driver that captures
+        // replies gets its items typed instead (#7126).
+        None if may_claim_summary && !captures_replies(storage, identity)? => {
+            claim(storage, identity, DigestOpportunity::Idle)?
+        }
+        None => claim_full(storage, identity, DigestOpportunity::Idle)?,
     };
     let Some((batch, text)) = claimed else {
         return Ok(None);
@@ -751,6 +1049,15 @@ fn send_claim(
     } else {
         ready_entry(storage, identity, readiness)?.as_ref() == Some(entry)
     };
+    // The paste's one replyable request is answered by the turn this exact text starts.
+    if verified
+        && batch.projection == DigestProjection::Full
+        && captures_replies(storage, identity)?
+        && let Some(request) = captured_request(storage, batch)?
+    {
+        RequestService::new(&mut *storage, wall_time_ms)
+            .start_checklist_reply_capture(&request, text)?;
+    }
     let attempt = if verified {
         Some(delivery::send_digest(storage, entry, text, delay)?)
     } else {
@@ -766,7 +1073,14 @@ fn send_claim(
         &batch.id,
         &batch.attempt_token,
         state,
-        attempt.is_some_and(|a| a.message_started),
+        // Typed text that is this claim's own wake line carries no checklist (#6985).
+        if wake_checklist(text) == Some(batch.id.as_str()) {
+            tmt_core::request::digest::DigestCarry::WakeLine
+        } else {
+            tmt_core::request::digest::DigestCarry::Text {
+                message_started: attempt.is_some_and(|a| a.message_started),
+            }
+        },
     )?;
     Ok(state)
 }

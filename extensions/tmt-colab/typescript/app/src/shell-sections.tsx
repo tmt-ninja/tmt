@@ -16,14 +16,19 @@ import type { PageSummary } from './transport.js';
 
 const t = text.shellPage;
 
-/** The page's one-line greeting under the bar's title, which names the local time of day and the
- * number waiting. The greeting names no one. */
-export function ShellHead({ model }: { model: ShellModel }) {
+/** The page's head row (#7305): its title, then a one-line greeting that names the local time of day
+ * and the number waiting. The greeting names no one. */
+export function ShellHead({ title, model }: { title: string; model?: ShellModel }) {
   return (
-    <header className="tmt-ui-page-head">
-      <p className="tmt-ui-page-subtitle">
-        {t.greeting(model.timeOfDay, model.waiting, spellSmallNumber(model.waiting))}
-      </p>
+    <header className="tmt-ui-page-head" data-shell-head-row>
+      <div>
+        <h1 className="tmt-ui-page-title">{title}</h1>
+        {model && (
+          <p className="tmt-ui-page-subtitle">
+            {t.greeting(model.timeOfDay, model.waiting, spellSmallNumber(model.waiting))}
+          </p>
+        )}
+      </div>
     </header>
   );
 }

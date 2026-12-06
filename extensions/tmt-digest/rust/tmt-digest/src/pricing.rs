@@ -69,6 +69,10 @@ struct Rate {
     as_of: String,
 }
 
+/// Anthropic bills a one-hour cache write at twice the model's input rate (#7008). The
+/// table's `cacheWrite` is the five-minute rate; this rule prices the one-hour part.
+const ANTHROPIC_HOUR_WRITE_MULTIPLE: u64 = 2;
+
 /// Models the owner's plan does not bill per token (#6081). They are valued at zero
 /// unless a table prices them; any other model missing from the table stays unpriced.
 const UNBILLED: &[&str] = &["codex-auto-review"];
@@ -98,6 +102,8 @@ pub struct Tokens {
     pub input: u64,
     pub cached: u64,
     pub cache_write: Option<u64>,
+    /// The part of `cache_write` the source reported as written for one hour (#7008).
+    pub cache_write_1h: u64,
     pub output: u64,
 }
 
@@ -109,6 +115,17 @@ impl Tokens {
             cache_write: Some(0),
             ..Self::default()
         }
+    }
+}
+
+/// A Core row's one-hour cache writes (`cacheWrite1hTokens`): absent is none, and a count
+/// is part of the row's known writes. None when it is not a safe integer or outgrows them.
+pub fn long_writes(row: &Value, cache_write: Option<u64>) -> Option<u64> {
+    match row.get("cacheWrite1hTokens") {
+        None => Some(0),
+        Some(count) => count
+            .as_u64()
+            .filter(|n| *n == 0 || cache_write.is_some_and(|write| *n <= write)),
     }
 }
 
@@ -215,27 +232,44 @@ impl Table {
 
     /// Prices `tokens` of `model` at this table's list rates, rounding the sum once to the
     /// nearest micro-dollar, half upward. A class with tokens needs a rate. Unreported cache
-    /// writes of a model whose provider bills them separately make the quote a floor.
+    /// writes of a model whose provider bills them separately make the quote a floor. An
+    /// Anthropic model's one-hour writes take twice its input rate; every other write,
+    /// including writes reported without a retention split, takes `cacheWrite`.
     pub fn quote(&self, model: &str, observed_at: u64, tokens: Tokens) -> Result<Quote, Unpriced> {
         let counts = [tokens.input, tokens.cached, tokens.output]
             .into_iter()
             .chain(tokens.cache_write);
-        if observed_at > MAX || counts.into_iter().any(|n| n > MAX) {
+        if observed_at > MAX
+            || counts.into_iter().any(|n| n > MAX)
+            || (tokens.cache_write_1h != 0
+                && tokens
+                    .cache_write
+                    .is_none_or(|write| tokens.cache_write_1h > write))
+        {
             return Err(Unpriced::Unsafe);
         }
         let (rates, effective_from) = self.rate(model, observed_at).ok_or(Unpriced::NoPrice)?;
+        let hour_rate = (provider_of(model) == Some("anthropic"))
+            .then(|| rates.input.checked_mul(ANTHROPIC_HOUR_WRITE_MULTIPLE))
+            .flatten();
+        let long = if hour_rate.is_some() {
+            tokens.cache_write_1h
+        } else {
+            0
+        };
         let uncached = tokens
             .input
             .checked_sub(tokens.cached)
             .and_then(|rest| rest.checked_sub(tokens.cache_write.unwrap_or(0)))
             .ok_or(Unpriced::Unsafe)?;
-        let write = tokens.cache_write.unwrap_or(0);
+        let write = tokens.cache_write.unwrap_or(0) - long;
         let lower_bound =
             tokens.cache_write.is_none() && uncached > 0 && rates.cache_write != Some(rates.input);
         let mut sum = u128::from(uncached) * u128::from(rates.input);
         for (count, rate) in [
             (tokens.cached, rates.cached_input),
             (write, rates.cache_write),
+            (long, hour_rate),
             (tokens.output, rates.output),
         ] {
             if count > 0 {
@@ -246,6 +280,8 @@ impl Table {
             .ok()
             .filter(|n| *n <= MAX)
             .ok_or(Unpriced::Unsafe)?;
+        let mut per_million = rates.json();
+        per_million["cacheWrite1h"] = json!(hour_rate);
         Ok(Quote {
             usd_micros: micros,
             lower_bound,
@@ -253,8 +289,9 @@ impl Table {
                 "usdMicros": micros, "modelId": model, "modelObservedAtMs": observed_at,
                 "pricingVersion": self.version, "effectiveFrom": effective_from,
                 "tokens": {"uncachedInput": uncached, "cachedInput": tokens.cached,
-                    "cacheWrite": tokens.cache_write, "output": tokens.output},
-                "usdMicrosPerMillion": rates.json(),
+                    "cacheWrite": tokens.cache_write, "cacheWrite1h": long,
+                    "output": tokens.output},
+                "usdMicrosPerMillion": per_million,
                 "lowerBound": lower_bound,
                 "lowerBoundReason": lower_bound.then_some(CACHE_WRITE_UNREPORTED),
             }),

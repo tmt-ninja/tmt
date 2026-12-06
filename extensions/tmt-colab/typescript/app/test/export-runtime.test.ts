@@ -17,10 +17,29 @@ it('keeps app shell enhancements out of frame and export styles while styling au
       'utf8',
     ),
   ) as { classes: string[] };
-  for (const selector of ['[data-rail-pill]', '--tmt-ui-rail-progress']) {
-    expect(shared).toContain(selector);
-    expect(staticCss).not.toContain(selector);
-    expect(pageUiStyle).not.toContain(selector);
+  // A page's authored shell keeps the app's pill and menu (#7026). The route-owned flat surface and pill identity
+  // live in the app-only section and must never reach an authored frame or standalone export.
+  const start = '/* App shell rules */';
+  const end = '/* App shell end */';
+  const flatBar = '.tmt-ui-shell-bar[data-flat-topbar=flat]';
+  const scrollUnder = 'data-shell-scroll-under';
+  const appOnly = shared.slice(shared.indexOf(start) + start.length, shared.indexOf(end));
+  expect(appOnly).toContain(flatBar);
+  expect(appOnly).toContain(`.tmt-ui-shell [${scrollUnder}]`);
+  expect(appOnly).toContain('.tmt-ui-topbar[data-pill-title]');
+  for (const css of [staticCss, pageUiStyle]) {
+    expect(css).not.toContain(start);
+    expect(css).not.toContain('data-flat-topbar');
+    expect(css).not.toContain(scrollUnder);
+    expect(css).not.toContain('data-pill-title');
+    for (const rule of [
+      '.tmt-ui-shell-open',
+      '--tmt-ui-shell-open-width',
+      'data-nav-open',
+      '.tmt-ui-rail-pairing',
+      '.tmt-ui-rail-theme',
+    ])
+      expect(css).toContain(rule);
   }
   for (const className of ['tmt-ui-rail', 'tmt-ui-shell', 'tmt-ui-topbar', 'tmt-ui-action']) {
     expect(classes).toContain(className);

@@ -76,9 +76,7 @@ for (const width of [1440, 390]) {
     expect(await other.evaluate((option) => getComputedStyle(option).outlineStyle)).toBe('none');
   });
 
-  test(`the failed-send hint sits on its own line below the send row: ${width}px`, async ({
-    page,
-  }) => {
+  test(`the failed-send hint takes the hint line above the field: ${width}px`, async ({ page }) => {
     const input = await mount(page, width, 'write-failure');
     await input.pressSequentially('Kept draft.');
     const send = page.getByRole('button', { name: 'Send', exact: true });
@@ -88,7 +86,11 @@ for (const width of [1440, 390]) {
     await expect(hint).toBeVisible();
     const sendBox = (await send.boundingBox())!;
     const hintBox = (await hint.boundingBox())!;
-    expect(hintBox.y).toBeGreaterThanOrEqual(sendBox.y + sendBox.height - 1);
+    // Chat's composer (#7026) keeps its one hint line above its field, so the failed-send hint takes
+    // that line and never the send row.
+    const field = (await page.locator('.tmt-chat-composer-field').boundingBox())!;
+    expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(field.y + 1);
+    expect(sendBox.y).toBeGreaterThanOrEqual(field.y);
     // The send button keeps its place on the right of its own row.
     expect(Math.abs(sendBox.x + sendBox.width - (before.x + before.width))).toBeLessThanOrEqual(1);
     await capture(page, 'failed-hint', width);

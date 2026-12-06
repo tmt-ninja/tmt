@@ -67,7 +67,7 @@ pub(super) fn opening(frame: &mut Frame<'_>, look: crate::look::Look, tab: Optio
     strip::paint_left(
         frame.buffer_mut(),
         row(status_y),
-        ratatui::text::Line::styled(" ◌ Loading squads…", look.role(Role::Muted)),
+        ratatui::text::Line::styled(" ⠋ Loading squads…", look.role(Role::Muted)),
     );
     if area.height >= 4 {
         strip::paint_left(
@@ -118,7 +118,14 @@ pub fn render(frame: &mut Frame, app: &App) {
 
 /// Record the frame width before reconciling responsive workspace focus.
 pub(super) fn prepare(app: &mut App, area: Rect) {
+    app.screen = area;
     app.set_body_width(area.width);
+    super::activity_tab::keep_focus_drawn(app);
+}
+
+/// The workspace body band of a frame of this size.
+pub(super) fn workspace_body(area: Rect) -> Rect {
+    workspace_bands(area)[5]
 }
 
 fn bands(app: &App, area: Rect, has_usage: bool, limit_rows: u16) -> [Rect; 7] {
@@ -158,6 +165,19 @@ fn workspace_bands(area: Rect) -> [Rect; 7] {
         Constraint::Length(1),
     ])
     .areas(area)
+}
+
+/// The x of the divider between the body's two columns, when the tab draws two.
+fn column_divider(app: &App, body: Rect) -> Option<u16> {
+    app.workspace_snapshot()?;
+    match app.shell.tab {
+        OpsTab::Activity => super::activity_tab::divider(app, body),
+        OpsTab::Agents => app
+            .agents_body(body)?
+            .placement
+            .columns()
+            .map(|(list, _)| list.right()),
+    }
 }
 
 /// A launch scope shows as a chip at the right end of the tab strip on both tabs,
@@ -214,6 +234,7 @@ pub(in crate::board) fn render_frame(
     app.chip_hits.borrow_mut().clear();
     app.workspace_action_hits.borrow_mut().clear();
     app.cron_scope_hits.borrow_mut().clear();
+    app.held.clear_hits();
     app.workspace_strip_hits.borrow_mut().clear();
     app.selection_ink_regions.borrow_mut().clear();
     app.unread_hits.borrow_mut().clear();
@@ -224,6 +245,8 @@ pub(in crate::board) fn render_frame(
     app.scrolls.begin_frame();
     if app.framed() {
         super::terminal_tab::paint::frame(frame, app);
+        let area = frame.area();
+        app.render_terminal_rename(frame, area);
         app.member_links.borrow_mut().finish_frame();
         return;
     }
@@ -252,7 +275,7 @@ pub(in crate::board) fn render_frame(
         strip::paint_left(frame.buffer_mut(), summary, line);
         if matches!(
             app.shell.tab,
-            super::shell::OpsTab::Agents | super::shell::OpsTab::Digest
+            super::shell::OpsTab::Agents | super::shell::OpsTab::Activity
         ) {
             scope_chip(frame, app, summary, used);
         }
@@ -328,7 +351,14 @@ pub(in crate::board) fn render_frame(
         );
     }
     app.provider_answer.action_hit.set(None);
+    // Read before the body paints: the Agents layout resolves the usage chart at its width.
+    let divider = (workspace && limits.height > 0)
+        .then(|| column_divider(app, body))
+        .flatten();
     panes::render_body(frame, app, body);
+    if let Some(x) = divider {
+        super::divider::top_rule(frame.buffer_mut(), limits, x, look);
+    }
     app.member_links.borrow_mut().finish_frame();
     waiting::inline_prompt(frame, app, body);
     if !app.modal_open()

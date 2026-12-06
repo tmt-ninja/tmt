@@ -511,6 +511,11 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for ClaudeLifecycle {
     fn encode_digest_turn(&self, digest: &str) -> Option<String> {
         digest::encode(digest)
     }
+    // Claude Code keeps a hook's `additionalContext` whole up to 10,000 characters, then shows
+    // a file path and a 2,000-character preview (read from Claude Code 2.1.332, #6985).
+    fn prompt_budget(&self) -> Option<crate::digest::PromptBudget> {
+        Some(crate::digest::PromptBudget::Chars(9_000))
+    }
     fn encode_hook_notice(&self, message: &str, decision: Option<&str>) -> Option<String> {
         crate::runtime::hook_notices::system_message(message, decision)
     }
@@ -838,6 +843,7 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for ClaudeLifecycle {
 
     fn host_evidence(
         &self,
+        _deadline: std::time::Instant,
     ) -> Result<
         crate::runtime::lifecycle::HostEvidence,
         crate::runtime::lifecycle::LifecycleUnavailable,
@@ -869,6 +875,13 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for ClaudeLifecycle {
         crate::runtime::evidence::live_supersession(
             &runner, caller, pane, incoming, recorded, deadline, NAME,
         )
+    }
+
+    fn graceful_quit(&self) -> Option<crate::runtime::lifecycle::GracefulQuit> {
+        Some(crate::runtime::lifecycle::GracefulQuit {
+            command: "/exit",
+            escape: true,
+        })
     }
 
     fn movable_process(

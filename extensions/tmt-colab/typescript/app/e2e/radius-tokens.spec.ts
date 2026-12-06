@@ -2,8 +2,7 @@ import { expect, test, type Locator } from '@playwright/test';
 import { mount, openChat, attach, send } from '../test/attachment-page.js';
 import { pageAction } from '../test/page-actions.js';
 
-// #4778: the Colab app's leftover square boxes and literal radii take the rounded tokens
-// (--tmt-ui-radius-s 2px, --tmt-ui-radius 2px, --tmt-ui-radius-l 4px). A row of a ruled list stays square.
+// Rounded authoring controls distinguish field, card, menu and pill roles.
 const radius = (locator: Locator) =>
   locator.evaluate((node) => {
     const style = getComputedStyle(node);
@@ -37,25 +36,25 @@ for (const width of [1440, 390])
     await send(page).click();
     const thumbnail = panel.locator('.attachment-thumbnail').first();
     await expect(thumbnail).toBeVisible();
-    expect(await radius(thumbnail)).toEqual(all('2px'));
+    expect(await radius(thumbnail)).toEqual(all('10px'));
     await thumbnail.click();
     const viewer = page.locator('.attachment-viewer');
     await expect(viewer).toBeVisible();
-    expect(await radius(viewer)).toEqual(all('4px'));
+    expect(await radius(viewer)).toEqual(all('18px'));
     await page.keyboard.press('Escape');
     await input.click();
     await input.pressSequentially('@');
     const list = page.locator('.tmt-listbox-input-list:visible').first();
     await expect(list).toBeVisible();
-    expect(await radius(list)).toEqual(all('2px'));
-    expect(await radius(list.locator('.tmt-listbox-option').first())).toEqual(all('2px'));
+    expect(await radius(list)).toEqual(all('14px'));
+    expect(await radius(list.locator('.tmt-listbox-option').first())).toEqual(all('10px'));
   });
 
-test('the selection hint and its Esc key are rounded', async ({ page }) => {
+test("the Selection callout is rounded like the rail's tooltips", async ({ page }) => {
   await mount(page);
   await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
-  expect(await radius(page.locator('.selection-mode-hint'))).toEqual(all('2px'));
-  expect(await radius(page.locator('.selection-mode kbd'))).toEqual(all('2px'));
+  // The hint is a callout beside the pressed button (#7026): the field radius tooltips use.
+  expect(await radius(page.locator('.tmt-side-rail-callout'))).toEqual(all('10px'));
 });
 
 test('the New messages chip is rounded', async ({ page }) => {
@@ -88,7 +87,7 @@ test('the New messages chip is rounded', async ({ page }) => {
   );
   await run('scrollArrival');
   await expect(window.getByRole('button', { name: 'New messages', exact: true })).toBeVisible();
-  expect(await radius(window.locator('.conversation-arrivals'))).toEqual(all('2px'));
+  expect(await radius(window.locator('.conversation-arrivals'))).toEqual(all('14px'));
 });
 
 test('the group marker is a pill', async ({ page }) => {

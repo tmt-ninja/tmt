@@ -3,16 +3,28 @@ import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { binary, concat, digest, encodeBinary, text } from '@tmt/colab-client';
 import type { TitleReadBudget } from '../src/transport.js';
 import type { Admission } from '../src/admission.js';
-import { Connection } from '../src/connection.js';
+import { AskController } from '../src/ask-attempt.js';
+import type { AskRecordStore } from '../src/ask-record-store.js';
+import { Connection, type RetainedFold } from '../src/connection.js';
+import { ResumeRejected, SYNC_DISCONNECTED } from '../src/connection-state.js';
 import { recoveryDiagnostics } from '../src/recovery-diagnostics.js';
+import type { ReceivedEntry } from '../src/objects.js';
 import type { OwnState } from '../src/fold-protocol.js';
 import { SAVE_SOURCE_BYTES, SaveNotApplied, SaveTooLarge } from '../src/save.js';
+import { RemoteDouble, id, selection } from './ask-fixtures.js';
 
 const calls = vi.hoisted(() => [] as string[]);
+const closedFolds = vi.hoisted(() => vi.fn());
 const projection = vi.hoisted(() => ({ own: undefined as OwnState | undefined }));
-const provenance = vi.hoisted(() => ({ baseline: false, ownerOnly: true, priorOwnerOnly: false }));
+const provenance = vi.hoisted(() => ({
+  baseline: false,
+  ownerOnly: true,
+  priorOwnerOnly: false,
+  cursors: [] as unknown[],
+}));
 vi.mock('../src/fold.js', () => ({
   Fold: class {
+    idle = true;
     async run({ updates }: { updates?: Uint8Array[] }) {
       calls.push('fold');
       return {
@@ -21,11 +33,12 @@ vi.mock('../src/fold.js', () => ({
         ...(projection.own ? { own: projection.own } : {}),
       };
     }
-    close() {}
+    close = closedFolds;
   },
 }));
 vi.mock('../src/catchup.js', () => ({
   Catchup: class {
+    baselineIdentity = null;
     updates = [];
     checkpoints = [];
     baseline = provenance.baseline
@@ -46,6 +59,7 @@ vi.mock('../src/catchup.js', () => ({
 vi.mock('../src/objects.js', async (original) => ({
   ...(await original<typeof import('../src/objects.js')>()),
   Objects: class {
+    constructor(readonly admission: Admission) {}
     ownData = false;
     get ownerOnlyContent() {
       return provenance.ownerOnly;
@@ -54,9 +68,15 @@ vi.mock('../src/objects.js', async (original) => ({
       return { seq: 4n };
     }
     cursors() {
-      return [];
+      return provenance.cursors;
     }
-    async admit() {
+    continueWith() {
+      return this;
+    }
+    async prepareBroadcast(stream: string, entry: ReceivedEntry, _signal: AbortSignal) {
+      return () => this.admit(stream, entry);
+    }
+    async admit(_stream: string, _entry: ReceivedEntry) {
       calls.push('admit');
       return { namespace: 'content', writer: author, update: new Uint8Array([1]) };
     }
@@ -71,7 +91,8 @@ class Socket extends EventTarget {
   static current: Socket;
   readyState = 1;
   bufferedAmount = 0;
-  onopen = null;
+  protocol = 'colab-sync-v2';
+  onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onerror = null;
   onclose = null;
@@ -95,6 +116,8 @@ afterEach(() => {
   provenance.baseline = false;
   provenance.ownerOnly = true;
   provenance.priorOwnerOnly = false;
+  provenance.cursors = [];
+  closedFolds.mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -145,7 +168,12 @@ it('opens only the work-bundle gate for a proven owner-only baseline', async () 
   connection.close();
   expect(connection.ownerOnlyWorkBundle).toBe(false);
 });
-async function open(rejectChain = false, budget?: TitleReadBudget, diagnostics = false) {
+async function open(
+  rejectChain = false,
+  budget?: TitleReadBudget,
+  reconnect?: ConstructorParameters<typeof Connection>[9],
+  diagnostics = false,
+) {
   calls.length = 0;
   projection.own = undefined;
   vi.stubGlobal('WebSocket', Socket);
@@ -177,6 +205,7 @@ async function open(rejectChain = false, budget?: TitleReadBudget, diagnostics =
     false,
     budget,
     diagnostics,
+    reconnect,
   );
   expect(Socket.current.url).toBe(admission.registration.syncUrl);
   Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
@@ -188,7 +217,7 @@ it('records one client drop when the socket closes without a code', async () => 
   const drop = vi.spyOn(recoveryDiagnostics, 'drop');
   vi.stubGlobal('navigator', { onLine: false });
   try {
-    const { connection } = await open(false, undefined, true);
+    const { connection } = await open(false, undefined, undefined, true);
     connection.closeForRecovery('resync');
     connection.closeForRecovery('resync');
     expect(drop).toHaveBeenCalledExactlyOnceWith('client', 'offline');
@@ -202,13 +231,105 @@ it('adds the observed numeric code to the same socket drop', async () => {
   const drop = vi.spyOn(recoveryDiagnostics, 'drop');
   vi.stubGlobal('navigator', { onLine: true });
   try {
-    const { connection, socket } = await open(false, undefined, true);
+    const { connection, socket } = await open(false, undefined, undefined, true);
     socket.dispatchEvent(Object.assign(new Event('close'), { code: 1012 }));
     connection.close(new Error('Sync disconnected'));
     expect(drop).toHaveBeenCalledExactlyOnceWith('unknown', 'close-event');
     expect(drop.mock.results[0]!.value.code).toBe(1012);
   } finally {
     drop.mockRestore();
+  }
+});
+
+it.each([
+  ['DENIED', Error],
+  ['RESYNC_REQUIRED', ResumeRejected],
+] as const)('drops a retained fold when a replacement receives %s', async (code, failure) => {
+  provenance.cursors = [
+    {
+      streamId: author,
+      namespace: 'content',
+      seq: '4',
+      envelopeHash: encodeBinary(new Uint8Array(32)),
+    },
+  ];
+  let retained: RetainedFold | undefined;
+  const retain = (state: RetainedFold) => {
+    retained = state;
+  };
+  const first = await open(false, undefined, { retain });
+  await first.connection.run(async () => {});
+  first.connection.close(new Error(SYNC_DISCONNECTED));
+  expect(retained?.fold).toBe(first.connection.fold);
+  expect(closedFolds).not.toHaveBeenCalled();
+
+  const publish = vi.fn();
+  const replacement = new Connection(
+    first.connection.admission,
+    new URL('https://example.test/colab/'),
+    'private',
+    publish,
+    vi.fn(),
+    undefined,
+    false,
+    undefined,
+    undefined,
+    { resume: retained, retain },
+  );
+  const rejected = expect(replacement.ready).rejects.toBeInstanceOf(failure);
+  Socket.current.onopen?.();
+  expect(JSON.parse(Socket.current.send.mock.lastCall![0])).toMatchObject({
+    type: 'hello',
+    cursors: provenance.cursors,
+  });
+  Socket.current.receive({ ...scope, type: 'error', code });
+  await rejected;
+  expect(closedFolds).toHaveBeenCalledOnce();
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it('reuses an admitted zero-entry fold without worker apply or publication', async () => {
+  let retained: RetainedFold | undefined;
+  const retain = (state: RetainedFold) => {
+    retained = state;
+  };
+  const first = await open(false, undefined, { retain });
+  Object.assign(first.connection.admission, {
+    head: { revision: 3n, hash: new Uint8Array(32) },
+  });
+  provenance.cursors = [
+    {
+      streamId: author,
+      namespace: 'content',
+      seq: '4',
+      envelopeHash: encodeBinary(new Uint8Array(32)),
+    },
+  ];
+  await first.connection.run(async () => {});
+  first.connection.close(new Error(SYNC_DISCONNECTED));
+  expect(retained).toBeDefined();
+  const publish = vi.fn();
+  const reuseView = vi.fn(() => true);
+  const replacement = new Connection(
+    first.connection.admission,
+    new URL('https://example.test/colab/'),
+    'private',
+    publish,
+    vi.fn(),
+    undefined,
+    false,
+    undefined,
+    undefined,
+    { resume: retained, retain, reuseView },
+  );
+  try {
+    Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
+    expect(await replacement.ready).toMatchObject({ source: 'initial', title: 'Title' });
+    expect(reuseView).toHaveBeenCalledExactlyOnceWith(first.connection.admission);
+    expect(calls).toEqual([]);
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    replacement.close();
   }
 });
 
@@ -294,6 +415,52 @@ it('verifies live author chains before envelope admission and Worker publication
     connection.close();
   }
 });
+it('prepares the next broadcast while the first is held and ACKs only applied cursors', async () => {
+  const { connection, socket, publish, failed } = await open();
+  const admit = connection.objects.admit.bind(connection.objects);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const prepare = vi
+    .spyOn(connection.objects, 'prepareBroadcast')
+    .mockImplementation(async (_stream, entry) => async () => {
+      if (entry.seq === '1') await held;
+      const update = await admit(author, entry);
+      provenance.cursors = [
+        {
+          streamId: author,
+          namespace: 'content',
+          seq: entry.seq,
+          envelopeHash: entry.envelopeHash,
+        },
+      ];
+      return update!;
+    });
+  socket.send.mockClear();
+  publish.mockClear();
+  try {
+    socket.receive(broadcast());
+    socket.receive({ ...broadcast(), seq: '2' });
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    expect(publish).not.toHaveBeenCalled();
+    expect(socket.send).not.toHaveBeenCalled();
+    release();
+    await connection.run(async () => {});
+    expect(publish).toHaveBeenCalledTimes(2);
+    const acks = socket.send.mock.calls.map(([raw]) => JSON.parse(raw));
+    expect(acks).toMatchObject([
+      { type: 'ack', cursors: [{ seq: '1' }] },
+      { type: 'ack', cursors: [{ seq: '2' }] },
+    ]);
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    release();
+    prepare.mockRestore();
+    connection.close();
+  }
+});
+
 it('closes a forged live-chain broadcast before decoding or publishing its envelope', async () => {
   const { connection, socket, publish, failed } = await open(true);
   try {
@@ -600,22 +767,63 @@ it('closes on a work reply that nobody asked for', async () => {
   expect(connection.active).toBe(false);
 });
 
-it('allows one save or status request at a time per connection', async () => {
+it('queues status behind a save and keeps its original operation ID', async () => {
   const { connection, socket } = await open();
   try {
-    const first = connection.save(operation, 'old', 'new');
+    const save = connection.save(operation, 'old', 'new');
     await awaitSent(socket, 1);
-    await expect(connection.saveStatus(operation)).rejects.toThrow();
-    socket.receive(savedFrame({ state: 'committed', revision: '1' }));
-    await first;
     const status = connection.saveStatus(operation);
-    await awaitSent(socket, 2);
+    const outcome = status.catch((error: unknown) => error);
+    await Promise.resolve();
+    expect(sent(socket)).toHaveLength(1);
+    socket.receive(savedFrame({ state: 'committed', revision: '1' }));
+    await expect(save).resolves.toMatchObject({ state: 'committed', revision: '1' });
+    expect(await Promise.race([outcome, awaitSent(socket, 2).then(() => 'sent')])).toBe('sent');
     expect(sent(socket).at(-1)).toEqual({ ...scope, type: 'savestatus', operationId: operation });
     socket.receive(savedFrame({ state: 'absent' }));
     await expect(status).resolves.toEqual({ operationId: operation, state: 'absent' });
   } finally {
     connection.close();
   }
+});
+
+it('expires a queued request without closing the socket or sending its frame later', async () => {
+  vi.useFakeTimers();
+  const { connection, socket } = await open();
+  try {
+    const active = connection.metadata(operation, 'question.agent', { id: 'question' }, 'v1:base');
+    await awaitSent(socket, 1);
+    const waitingId = '40000000-0000-4000-8000-000000000002';
+    const waiting = connection.work(waitingId, 'subpage.create', { title: 'Page' }, 10);
+    const expired = expect(waiting).rejects.toMatchObject({ operationId: waitingId });
+    await vi.advanceTimersByTimeAsync(10);
+    await expired;
+    expect(connection.active).toBe(true);
+    socket.receive({
+      ...savedFrame({ state: 'committed', revision: 'v1:new' }),
+      type: 'metadataresult',
+    });
+    await expect(active).resolves.toMatchObject({ operationId: operation, revision: 'v1:new' });
+    expect(sent(socket)).toHaveLength(1);
+  } finally {
+    connection.close();
+  }
+});
+
+it('distinguishes an unfinished sent request from an unsent waiter when the socket closes', async () => {
+  const { connection, socket } = await open();
+  const active = connection.metadata(operation, 'question.agent', { id: 'question' }, 'v1:base');
+  await awaitSent(socket, 1);
+  const waitingId = '40000000-0000-4000-8000-000000000002';
+  const waiting = connection.saveStatus(waitingId);
+  const dropped = new Error('Connection dropped');
+  const sentOutcome = expect(active).rejects.toBe(dropped);
+  const waitingOutcome = expect(waiting).rejects.toEqual(new SaveNotApplied(waitingId));
+  // Let saveStatus enter the waiting queue after its readiness await.
+  await Promise.resolve();
+  connection.close(dropped);
+  await Promise.all([sentOutcome, waitingOutcome]);
+  expect(sent(socket)).toHaveLength(1);
 });
 
 it('closes on a reply for another operation or one nobody asked for', async () => {
@@ -981,6 +1189,63 @@ it('serializes a held local decoder command ahead of an arriving broadcast', asy
     });
     expect(failed).not.toHaveBeenCalled();
   } finally {
+    connection.close();
+  }
+});
+
+it('sends a question recipient clear after an outstanding save without replacing its base', async () => {
+  const { connection, socket } = await open();
+  const remote = new RemoteDouble();
+  const reading = Promise.withResolvers<void>();
+  const agents = Promise.withResolvers<Awaited<ReturnType<typeof remote.listAgents>>>();
+  vi.spyOn(remote, 'listAgents').mockImplementation(async () => {
+    reading.resolve();
+    return agents.promise;
+  });
+  const ask = new AskController({
+    remote,
+    store: { scope: { deviceId: id(4) } } as AskRecordStore,
+    key: {} as CryptoKey,
+    selection,
+  });
+  const directory = ask.destinations();
+  try {
+    await reading.promise;
+    const save = connection.save(operation, 'old', 'new');
+    await awaitSent(socket, 1);
+    const clearId = '40000000-0000-4000-8000-000000000002';
+    const body = { id: 'question' };
+    const clear = connection.metadata(clearId, 'question.agent', body, 'v1:base');
+    const outcome = clear.catch((error: unknown) => error);
+    await Promise.resolve();
+    expect(sent(socket)).toHaveLength(1);
+    socket.receive(savedFrame({ state: 'committed', revision: 'v1:new' }));
+    await expect(save).resolves.toMatchObject({ operationId: operation, revision: 'v1:new' });
+    const next = await Promise.race([outcome, awaitSent(socket, 2).then(() => 'sent')]);
+    expect(next).toBe('sent');
+    expect(sent(socket).at(-1)).toEqual({
+      ...scope,
+      type: 'metadata',
+      operationId: clearId,
+      action: 'question.agent',
+      body,
+      expectedRevision: 'v1:base',
+    });
+    socket.receive({
+      ...savedFrame({ state: 'rejected', code: 'COLAB_STALE_BASE', message: 'Page moved.' }),
+      type: 'metadataresult',
+      operationId: clearId,
+    });
+    await expect(clear).resolves.toMatchObject({
+      operationId: clearId,
+      state: 'rejected',
+      code: 'COLAB_STALE_BASE',
+    });
+    expect(connection.active).toBe(true);
+    expect(sent(socket)).toHaveLength(2);
+  } finally {
+    agents.resolve([]);
+    await directory;
     connection.close();
   }
 });

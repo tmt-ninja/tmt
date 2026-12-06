@@ -22,7 +22,10 @@ test('a directory read Remote refused keeps the generic line and shows its code 
   const status = page.getByRole('status');
   const retry = page.getByRole('button', { name: 'Try again', exact: true });
   // An unattributed failure shows no reference.
-  await expect(status).toHaveText('Agents are unavailable. You can still post a comment.');
+  // The line's control leads it (no agent asked: Comment only); the state follows (#7089).
+  await expect(status).toHaveText(
+    'Comment only · Agents are unavailable. You can still post a comment.',
+  );
   await expect(status.locator('[data-failure-reference]')).toHaveCount(0);
   await run(page, 'setDirectory', 'refuse');
   await retry.click();
@@ -47,28 +50,26 @@ test('the shared window awaits one admitted status action without replacing its 
   await input.evaluate((node) => {
     (node as HTMLDivElement).dataset.retained = 'yes';
   });
-  await window.getByRole('button', { name: 'Resolve', exact: true }).click();
-  await expect(window.getByRole('button', { name: 'Resolving…', exact: true })).toBeDisabled();
-  await expect(window.getByRole('button', { name: 'Close thread', exact: true })).toBeDisabled();
-  // The resolved thread shows in the click frame: the draft is folded away but stays mounted.
-  await expect(window.locator('.resolved-summary')).toBeVisible();
-  await expect(window.locator('[data-retained="yes"]')).toBeHidden();
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Resolving…', exact: true })).toBeDisabled();
+  // The canonical discussion keeps the same visible draft through the status action.
+  await expect(window.locator('.resolved-summary')).toHaveCount(0);
+  await expect(window.locator('[data-retained="yes"]')).toBeVisible();
   await expect(window.locator('[data-retained="yes"]')).toHaveCount(1);
   await expect(window.locator('.thread-state')).toHaveAttribute('title', 'Frozen original quote');
   expect(await run(page, 'windowProof')).toEqual({ statusCalls: 1, closes: 0 });
   await run(page, 'finishWindowStatus');
-  await expect(window.getByRole('button', { name: 'Reopen', exact: true })).toBeEnabled();
-  await expect(window.locator('[data-retained="yes"]')).toBeHidden();
-  await window.getByRole('button', { name: 'Show conversation', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Reopen', exact: true })).toBeEnabled();
+  await expect(window.locator('[data-retained="yes"]')).toBeVisible();
   await input.focus();
   await expect(input).toBeFocused();
   await input.press('End');
   await input.pressSequentially(' continues');
   await expect(input).toHaveText('Unsent draft continues', { useInnerText: true });
-  await window.getByRole('button', { name: 'Reopen', exact: true }).click();
+  await page.getByRole('button', { name: 'Reopen', exact: true }).click();
   await run(page, 'finishWindowStatus', 'failed');
   await expect(window.getByRole('alert')).toBeVisible();
-  await expect(window.getByRole('button', { name: 'Reopen', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Reopen', exact: true })).toBeEnabled();
   await expect(input).toHaveAttribute('data-retained', 'yes');
   await expect(input).toHaveText('Unsent draft continues', { useInnerText: true });
   expect(await run(page, 'windowProof')).toEqual({ statusCalls: 2, closes: 0 });
@@ -78,7 +79,7 @@ test('window status controls require owner-member provenance and current admissi
 }) => {
   await page.goto('/');
   await run(page, 'mountWindow', 'readonly');
-  await expect(page.getByRole('button', { name: 'Resolve', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Resolve', exact: true })).toBeDisabled();
   // Status is not writer-owned: an owner device controls another device's thread.
   await run(page, 'mountWindow', 'other-writer');
   await expect(page.getByRole('button', { name: 'Resolve', exact: true })).toBeEnabled();

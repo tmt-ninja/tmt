@@ -131,7 +131,14 @@ fn reap_stranded_claim<E>(
         return Ok(false);
     };
     if stale.projection != digest::DigestProjection::Full {
-        records.settle_digest_checklist(&stale, DigestState::Uncertain, now, false)?;
+        records.settle_digest_checklist(
+            &stale,
+            DigestState::Uncertain,
+            now,
+            digest::DigestCarry::Text {
+                message_started: false,
+            },
+        )?;
         summary::settled_marker(records, &stale, now)?;
         return Ok(true);
     }
@@ -603,7 +610,15 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
         token: &str,
         state: DigestState,
     ) -> Result<bool, RequestError<R::Error>> {
-        self.settle_digest_handoff(identity, id, token, state, false)
+        self.settle_digest_handoff(
+            identity,
+            id,
+            token,
+            state,
+            digest::DigestCarry::Text {
+                message_started: false,
+            },
+        )
     }
 
     /// Exact provider message-start evidence confirms the sealed envelope in
@@ -614,9 +629,11 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
         id: &str,
         token: &str,
         state: DigestState,
-        message_started: bool,
+        carry: digest::DigestCarry,
     ) -> Result<bool, RequestError<R::Error>> {
-        if state == DigestState::Claimed || (message_started && state != DigestState::Delivered) {
+        if state == DigestState::Claimed
+            || (carry.message_started() && state != DigestState::Delivered)
+        {
             return Err(digest_error(DigestRejection::Invalid));
         }
         let clock = &self.clock;
@@ -640,7 +657,7 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
             {
                 return Err(RequestError::RevisionExhausted);
             }
-            records.settle_digest_checklist(&batch, state, now, message_started)?;
+            records.settle_digest_checklist(&batch, state, now, carry)?;
             if batch.projection != digest::DigestProjection::Full {
                 summary::settled_marker(records, &batch, now)?;
             }

@@ -157,13 +157,12 @@ async function assertTokens(
   node: Locator,
   theme: Theme,
   role: 'paper' | 'sheet' = 'paper',
-  radius: 'radius-l' | 'radius' = 'radius-l',
 ): Promise<void> {
   await expect(node).toHaveCSS('background-color', rgb(tokens.browser.surface[role][theme]));
   await expect(node).toHaveCSS('color', rgb(tokens.browser.color.text[theme]));
   await expect(node).toHaveCSS('border-color', rgb(tokens.browser.surface.rule[theme]));
   await expect(node).toHaveCSS('border-width', tokens.browser.metric['rule-width']);
-  await expect(node).toHaveCSS('border-radius', tokens.browser.metric[radius]!);
+  await expect(node).toHaveCSS('border-radius', tokens.browser.metric['radius-menu']!);
   // A floating layer carries an elevation level (#5821): overlay (level 2), or level 3 for a modal.
   const level = (name: 'overlay' | 'elevation-3') =>
     tokens.browser.shadow[name][theme].split(' ').slice(1, 3).join(' ');
@@ -509,7 +508,7 @@ for (const width of [320, 390, 1440])
         await expect(
           page.getByRole('menuitem', { name: 'Open Dialog from menu', exact: true }),
         ).toBeFocused();
-        await assertTokens(page.getByRole('menu'), theme, 'sheet', 'radius');
+        await assertTokens(page.getByRole('menu'), theme, 'sheet');
         await assertBounds(page.getByRole('menu'), { left: 0, top: 0, width, height: 900 });
         await page.keyboard.press('ArrowDown');
         await expect(
@@ -612,7 +611,7 @@ for (const width of [320, 390, 1440])
         await opener.click();
         const popover = page.locator('[data-slot="popover-content"]');
         await expect(popover).toBeVisible();
-        await assertTokens(popover, theme, 'sheet', 'radius');
+        await assertTokens(popover, theme, 'sheet');
         await assertBounds(popover, { left: 0, top: 0, width, height: 900 });
         await capture(page, info, 'nested-nonmodal-popover');
         await page.keyboard.press('Escape');

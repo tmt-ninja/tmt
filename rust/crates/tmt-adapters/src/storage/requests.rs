@@ -16,6 +16,7 @@ mod notification;
 pub(super) mod passthrough;
 mod reply_batch;
 mod rows;
+mod terminal_sends;
 pub(super) mod turns;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -29,6 +30,8 @@ use super::{
     identities::with_immediate_transaction,
 };
 
+pub use terminal_sends::{NewTerminalSend, TerminalSendError};
+
 /// What is stored about whether an identity's pane could take typed input: no probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PassthroughFacts {
@@ -38,6 +41,17 @@ pub struct PassthroughFacts {
 }
 
 impl Storage {
+    /// The recipient's verified driver when it captures replies (#7126): a request typed to it
+    /// carries no reply command, and the final of the turn its text starts is the reply.
+    pub fn reply_capturing_driver(&self, identity: &str) -> Result<Option<String>, StorageError> {
+        let db = self.connection()?;
+        Ok(delivery::verified_activity(db, identity)?
+            .map(|(driver, _)| driver)
+            .filter(|driver| {
+                tmt_core::driver::descriptor::named(driver).is_some_and(|d| d.captures_replies)
+            }))
+    }
+
     /// `None` when the identity is unknown or retired.
     pub fn passthrough_facts(
         &self,
@@ -287,6 +301,15 @@ impl RequestRecords for RequestRows<'_> {
     ) -> Result<Option<tmt_core::request::passthrough::PassthroughCapture>, Self::Error> {
         passthrough::capture(self.0, id)
     }
+    fn is_terminal_send(&self, id: &str) -> Result<bool, Self::Error> {
+        RequestRows::is_terminal_send(self, id)
+    }
+    fn terminal_send(
+        &self,
+        id: &str,
+    ) -> Result<Option<tmt_core::request::terminal_send::TerminalSend>, Self::Error> {
+        terminal_sends::find(self.0, id)
+    }
     fn running_turn(
         &self,
         identity_id: &str,
@@ -295,6 +318,9 @@ impl RequestRecords for RequestRows<'_> {
     }
     fn start_passthrough_capture(&mut self, id: &str, at: u64) -> Result<(), Self::Error> {
         passthrough::start_capture(self.0, id, at)
+    }
+    fn start_reply_capture(&mut self, id: &str, prompt: &str, at: u64) -> Result<(), Self::Error> {
+        passthrough::start_reply_capture(self.0, id, prompt, at)
     }
     fn fold_passthrough_capture(
         &mut self,
@@ -593,9 +619,9 @@ impl RequestRecords for RequestRows<'_> {
         b: &tmt_core::request::digest::DigestChecklist,
         state: tmt_core::request::digest::DigestState,
         now: u64,
-        message_started: bool,
+        carry: tmt_core::request::digest::DigestCarry,
     ) -> Result<(), Self::Error> {
-        digest::settle(self.0, b, state, now, message_started)?;
+        digest::settle(self.0, b, state, now, carry)?;
         digest_journal::settle(self.0, b, state, now)
     }
     fn digest_history(
@@ -1763,6 +1789,25 @@ pub(super) fn confirm_digest_by_prompt(
     now: u64,
 ) -> Result<u64, StorageError> {
     digest::confirm_by_prompt(db, identity, prompt, now)
+}
+
+/// Whether `id` is this identity's own open idle checklist a prompt hook may hand over (#6985).
+pub(crate) fn digest_prompt_handoff_open(
+    db: &Connection,
+    identity: &str,
+    id: &str,
+) -> Result<bool, StorageError> {
+    digest::prompt_handoff_open(db, identity, id)
+}
+
+/// Confirms a checklist a prompt hook handed over (#6985).
+pub(crate) fn confirm_digest_prompt_handoff(
+    db: &Connection,
+    identity: &str,
+    id: &str,
+    now: u64,
+) -> Result<bool, StorageError> {
+    digest::confirm_prompt_handoff(db, identity, id, now)
 }
 
 /// Whether a Stop continuation that a Digest checklist started is still running (#4858).

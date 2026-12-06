@@ -19,7 +19,13 @@
   --colab-header-height: calc(var(--tmt-ui-header-height) + var(--colab-update-height));
   --colab-header-icon-size: var(--tmt-ui-header-icon-size);
   --colab-header-icon-stroke: var(--tmt-ui-header-icon-stroke);
-  --page-bar-size: calc(var(--tmt-ui-header-height) + var(--colab-update-height));
+  /* A phone's second bar row (#6997): its status and labels under the title row. */
+  --colab-bar-subrow: 0px;
+  /* How far below the sticky chrome a revealed block or thread lands (#7064). */
+  --colab-anchor-gap: var(--tmt-ui-space-xl);
+  --page-bar-size: calc(
+    var(--tmt-ui-header-height) + var(--colab-update-height) + var(--colab-bar-subrow)
+  );
   --reader-bar-size: var(--tmt-ui-header-height);
   --tmt-ui-host-header-action-gap: 6px;
   --tmt-ui-host-notice-mark-size: 18px;
@@ -168,7 +174,7 @@ body:not(:has(.tmt-ui-shell)) {
 button.colab-work-number {
   padding: 0;
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: transparent;
   cursor: pointer;
 }
@@ -190,7 +196,7 @@ button.colab-work-number:focus-visible {
   margin-block-start: var(--tmt-ui-space-xs);
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
   color: var(--tmt-ui-color-text);
   font: var(--tmt-ui-command-size) / 1.5 var(--tmt-ui-font-body);
@@ -290,22 +296,6 @@ button.colab-work-number:focus-visible {
     display: none;
   }
 }
-.colab-scope-crumb {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 24ch;
-  overflow: hidden;
-  color: var(--tmt-ui-color-text);
-  font: var(--tmt-ui-header-title-weight) var(--tmt-ui-header-title-size) /
-    var(--tmt-ui-header-title-line-height) var(--tmt-ui-font-display);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.colab-scope-crumb:focus-visible {
-  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
-}
-
 /* A page hosted in a panel names itself there: its actions and status make one compact row. */
 .colab-embedded-bar {
   display: flex;
@@ -321,6 +311,27 @@ button.colab-work-number:focus-visible {
    reads as one quiet segment before the title. */
 .colab-topbar-identity {
   display: contents;
+}
+/* Ben's D3 (#6997): a wide bar names the page only once its own heading has scrolled under it, so at
+   rest it shows no title. From 900px down the bar keeps the title. */
+@media (min-width: 901px) {
+  .colab-topbar-identity[data-title-away] .tmt-ui-topbar-title-current,
+  .colab-topbar-identity[data-title-away]
+    .colab-topbar-label:not(:has(.page-icon-bar))
+    .colab-crumb-group
+    > .colab-title-divider:last-child {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .colab-topbar-identity[data-block-title][data-title-away] .tmt-ui-topbar-title-current {
+    display: none;
+  }
+}
+.colab-topbar-icon {
+  margin-inline-end: 6px;
+  font-size: 15px;
+  line-height: 1;
 }
 /* A passing state in the title's place, on a phone only (#6795). Same slot, same line height: the
    bar's controls do not move when it comes or goes. */
@@ -363,23 +374,4 @@ button.colab-work-number:focus-visible {
 }
 .tmt-ui-topbar-title-prefix .colab-crumb-group {
   display: inline-flex;
-}
-.tmt-ui-topbar-title-prefix .colab-scope-crumb {
-  color: inherit;
-  font: inherit;
-}
-
-.colab-work-list-scope {
-  display: block;
-  max-inline-size: min(22ch, 20vw);
-  overflow: hidden;
-  color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@media (max-width: 900px) {
-  .tmt-ui-topbar-title-prefix:has(.colab-work-view-prefix) {
-    display: inline;
-  }
 }

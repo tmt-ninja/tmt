@@ -42,7 +42,6 @@ test('current remote uses the same door root for prefix and root pages', () => {
   assert.equal(currentRemote(root, prefix.url, prefixPage), false);
   assert.equal(currentRemote(root, undefined, `${root.url}settings`), true);
   assert.equal(currentRemote(prefix, undefined, `${root.url}settings`), false);
-  assert.equal(currentRemote({ ...root, kind: 'firestore' }, root.url, root.url), false);
 });
 
 test('moved Remote pages retain the saved door-root identity without marking another origin', () => {
@@ -53,7 +52,6 @@ test('moved Remote pages retain the saved door-root identity without marking ano
     assert.equal(currentRemote(root, undefined, page), true);
     assert.equal(currentRemote(root, `${root.url}r/aaaaaaaaaaaaaaaa`, page), true);
     assert.equal(currentRemote(foreign, undefined, page), false);
-    assert.equal(currentRemote({ ...root, kind: 'firestore' }, root.url, page), false);
   }
 });
 
@@ -68,41 +66,25 @@ test('management observations display Admin, Member or unknown without widening 
 });
 
 test('Remote routes separate the global list and current-door tabs without obsolete aliases', async () => {
-  const { REMOTE_ITEMS, REMOTE_PATHS, remoteItem, remoteTabAccess } =
-    await import('../src/remote-routes.js');
+  const { REMOTE_ITEMS, REMOTE_PATHS, remoteItem } = await import('../src/remote-routes.js');
   assert.deepEqual(
     REMOTE_ITEMS.map((item) => item.path),
-    [
-      '/remote/',
-      '/remote/create',
-      '/remote/join',
-      '/remote/overview',
-      '/remote/members',
-      '/remote/invites',
-      '/remote/my-devices',
-      '/remote/service',
-      '/remote/settings',
-    ],
+    ['/remote/', '/remote/overview', '/remote/members', '/remote/my-devices', '/remote/settings'],
   );
   assert.equal(remoteItem('/remote')?.id, 'remotes');
-  for (const old of ['/remote/machine', '/remote/devices', '/remote/connect', '/remote/unknown'])
+  for (const old of [
+    '/remote/machine',
+    '/remote/devices',
+    '/remote/connect',
+    '/remote/create',
+    '/remote/join',
+    '/remote/invites',
+    '/remote/service',
+    '/remote/unknown',
+  ])
     assert.equal(remoteItem(old), undefined);
   assert.equal(new Set(REMOTE_PATHS).size, REMOTE_PATHS.length);
   assert.equal(REMOTE_PATHS.at(-1), '/remote/');
-  for (const item of REMOTE_ITEMS) {
-    assert.equal(remoteTabAccess(item, 'owner').locked, false);
-    if (item.adminOnly) {
-      assert.equal(remoteTabAccess(item, 'user').locked, true);
-      assert.match(remoteTabAccess(item, 'user').reason, /Ask the person who manages/);
-      assert.ok(remoteTabAccess(item, 'user').request);
-      assert.equal(remoteTabAccess(item, undefined).request, '');
-      assert.match(remoteTabAccess(item, undefined).reason, /not confirmed/);
-    } else assert.equal(remoteTabAccess(item, 'user').locked, false);
-  }
-  assert.match(
-    remoteTabAccess(remoteItem('/remote/invites')!, 'user').reason,
-    /Only an admin can invite people/,
-  );
 });
 
 test('one pairing guidance owner preserves uncertainty and verified-refusal boundaries', async () => {

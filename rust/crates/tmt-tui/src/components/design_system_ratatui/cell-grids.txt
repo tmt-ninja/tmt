@@ -21,7 +21,7 @@ used 840M                                | 0..4:Rgb(216, 216, 216)/Reset/Reset/N
 │                                      │ | 0..0:Rgb(133, 133, 133)/Reset/Reset/NONE;1..38:Reset/Reset/Reset/NONE;39..39:Rgb(133, 133, 133)/Reset/Reset/NONE;
 └──────────────────────────────────────┘ | 0..39:Rgb(133, 133, 133)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..28:Rgb(216, 216, 216)/Reset/Reset/BOLD;29..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..26:Rgb(216, 216, 216)/Reset/Reset/BOLD;27..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                      ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..38:Reset/Reset/Reset/NONE;39..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                      ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..38:Reset/Reset/Reset/NONE;39..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                      ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..38:Reset/Reset/Reset/NONE;39..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -40,7 +40,7 @@ used 840M                                | 0..4:Rgb(216, 216, 216)/Reset/Reset/N
 ── Agents ──────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..29:Rgb(133, 133, 133)/Reset/Reset/NONE;30..30:Reset/Reset/Reset/NONE;31..36:Rgb(176, 176, 176)/Reset/Reset/NONE;37..39:Rgb(133, 133, 133)/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..29:Rgb(216, 216, 216)/Reset/Reset/NONE;30..30:Reset/Reset/Reset/NONE;31..36:Rgb(176, 176, 176)/Reset/Reset/NONE;37..37:Rgb(133, 133, 133)/Reset/Reset/NONE;38..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..29:Rgb(216, 216, 216)/Reset/Reset/NONE;30..30:Reset/Reset/Reset/NONE;31..36:Rgb(176, 176, 176)/Reset/Reset/NONE;37..37:Rgb(133, 133, 133)/Reset/Reset/NONE;38..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..29:Rgb(133, 133, 133)/Reset/Reset/NONE;30..30:Reset/Reset/Reset/NONE;31..36:Rgb(176, 176, 176)/Reset/Reset/NONE;37..39:Rgb(133, 133, 133)/Reset/Reset/NONE;
@@ -76,7 +76,7 @@ No aligned used/saved observations yet   | 0..37:Rgb(176, 176, 176)/Reset/Reset/
 ● working                                | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                          | 0..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                              | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                              | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                          | 0..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                              | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..39:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -134,7 +134,7 @@ used 840M                                                    | 0..4:Rgb(216, 216
 │                                                          │ | 0..0:Rgb(133, 133, 133)/Reset/Reset/NONE;1..58:Reset/Reset/Reset/NONE;59..59:Rgb(133, 133, 133)/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────┘ | 0..59:Rgb(133, 133, 133)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..28:Rgb(216, 216, 216)/Reset/Reset/BOLD;29..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..26:Rgb(216, 216, 216)/Reset/Reset/BOLD;27..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..58:Reset/Reset/Reset/NONE;59..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..58:Reset/Reset/Reset/NONE;59..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..58:Reset/Reset/Reset/NONE;59..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -153,7 +153,7 @@ used 840M                                                    | 0..4:Rgb(216, 216
 ── Agents ──────────────────────────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..49:Rgb(133, 133, 133)/Reset/Reset/NONE;50..50:Reset/Reset/Reset/NONE;51..56:Rgb(176, 176, 176)/Reset/Reset/NONE;57..59:Rgb(133, 133, 133)/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..49:Rgb(216, 216, 216)/Reset/Reset/NONE;50..50:Reset/Reset/Reset/NONE;51..56:Rgb(176, 176, 176)/Reset/Reset/NONE;57..57:Rgb(133, 133, 133)/Reset/Reset/NONE;58..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..49:Rgb(216, 216, 216)/Reset/Reset/NONE;50..50:Reset/Reset/Reset/NONE;51..56:Rgb(176, 176, 176)/Reset/Reset/NONE;57..57:Rgb(133, 133, 133)/Reset/Reset/NONE;58..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..49:Rgb(133, 133, 133)/Reset/Reset/NONE;50..50:Reset/Reset/Reset/NONE;51..56:Rgb(176, 176, 176)/Reset/Reset/NONE;57..59:Rgb(133, 133, 133)/Reset/Reset/NONE;
@@ -189,7 +189,7 @@ No aligned used/saved observations yet                       | 0..37:Rgb(176, 17
 ● working                                                    | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                              | 0..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                  | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                                                  | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                              | 0..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                  | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..59:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -247,7 +247,7 @@ used 840M                                                                       
 │                                                                              │ | 0..0:Rgb(133, 133, 133)/Reset/Reset/NONE;1..78:Reset/Reset/Reset/NONE;79..79:Rgb(133, 133, 133)/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────┘ | 0..79:Rgb(133, 133, 133)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..28:Rgb(216, 216, 216)/Reset/Reset/BOLD;29..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..26:Rgb(216, 216, 216)/Reset/Reset/BOLD;27..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..78:Reset/Reset/Reset/NONE;79..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..78:Reset/Reset/Reset/NONE;79..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..78:Reset/Reset/Reset/NONE;79..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -266,7 +266,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..69:Rgb(133, 133, 133)/Reset/Reset/NONE;70..70:Reset/Reset/Reset/NONE;71..76:Rgb(176, 176, 176)/Reset/Reset/NONE;77..79:Rgb(133, 133, 133)/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..69:Rgb(216, 216, 216)/Reset/Reset/NONE;70..70:Reset/Reset/Reset/NONE;71..76:Rgb(176, 176, 176)/Reset/Reset/NONE;77..77:Rgb(133, 133, 133)/Reset/Reset/NONE;78..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..69:Rgb(216, 216, 216)/Reset/Reset/NONE;70..70:Reset/Reset/Reset/NONE;71..76:Rgb(176, 176, 176)/Reset/Reset/NONE;77..77:Rgb(133, 133, 133)/Reset/Reset/NONE;78..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..69:Rgb(133, 133, 133)/Reset/Reset/NONE;70..70:Reset/Reset/Reset/NONE;71..76:Rgb(176, 176, 176)/Reset/Reset/NONE;77..79:Rgb(133, 133, 133)/Reset/Reset/NONE;
@@ -302,7 +302,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                        | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                  | 0..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                      | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                                                                      | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                  | 0..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                      | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..79:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -360,7 +360,7 @@ used 840M                                                                       
 │                                                                                                                      │ | 0..0:Rgb(133, 133, 133)/Reset/Reset/NONE;1..118:Reset/Reset/Reset/NONE;119..119:Rgb(133, 133, 133)/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ | 0..119:Rgb(133, 133, 133)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..28:Rgb(216, 216, 216)/Reset/Reset/BOLD;29..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..26:Rgb(216, 216, 216)/Reset/Reset/BOLD;27..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..118:Reset/Reset/Reset/NONE;119..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..118:Reset/Reset/Reset/NONE;119..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..118:Reset/Reset/Reset/NONE;119..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -379,7 +379,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..109:Rgb(133, 133, 133)/Reset/Reset/NONE;110..110:Reset/Reset/Reset/NONE;111..116:Rgb(176, 176, 176)/Reset/Reset/NONE;117..119:Rgb(133, 133, 133)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..109:Rgb(216, 216, 216)/Reset/Reset/NONE;110..110:Reset/Reset/Reset/NONE;111..116:Rgb(176, 176, 176)/Reset/Reset/NONE;117..117:Rgb(133, 133, 133)/Reset/Reset/NONE;118..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..109:Rgb(216, 216, 216)/Reset/Reset/NONE;110..110:Reset/Reset/Reset/NONE;111..116:Rgb(176, 176, 176)/Reset/Reset/NONE;117..117:Rgb(133, 133, 133)/Reset/Reset/NONE;118..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..109:Rgb(133, 133, 133)/Reset/Reset/NONE;110..110:Reset/Reset/Reset/NONE;111..116:Rgb(176, 176, 176)/Reset/Reset/NONE;117..119:Rgb(133, 133, 133)/Reset/Reset/NONE;
@@ -415,7 +415,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                              | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                                                                                                              | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                              | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..119:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -473,7 +473,7 @@ used 840M                                                                       
 │                                                                                                                                                              │ | 0..0:Rgb(133, 133, 133)/Reset/Reset/NONE;1..158:Reset/Reset/Reset/NONE;159..159:Rgb(133, 133, 133)/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ | 0..159:Rgb(133, 133, 133)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..28:Rgb(216, 216, 216)/Reset/Reset/BOLD;29..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..26:Rgb(216, 216, 216)/Reset/Reset/BOLD;27..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..158:Reset/Reset/Reset/NONE;159..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..158:Reset/Reset/Reset/NONE;159..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..0:Rgb(216, 216, 216)/Reset/Reset/NONE;1..158:Reset/Reset/Reset/NONE;159..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -492,7 +492,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..149:Rgb(133, 133, 133)/Reset/Reset/NONE;150..150:Reset/Reset/Reset/NONE;151..156:Rgb(176, 176, 176)/Reset/Reset/NONE;157..159:Rgb(133, 133, 133)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..149:Rgb(216, 216, 216)/Reset/Reset/NONE;150..150:Reset/Reset/Reset/NONE;151..156:Rgb(176, 176, 176)/Reset/Reset/NONE;157..157:Rgb(133, 133, 133)/Reset/Reset/NONE;158..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(216, 216, 216)/Reset/Reset/BOLD;1..1:Rgb(216, 216, 216)/Reset/Reset/NONE;2..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..149:Rgb(216, 216, 216)/Reset/Reset/NONE;150..150:Reset/Reset/Reset/NONE;151..156:Rgb(176, 176, 176)/Reset/Reset/NONE;157..157:Rgb(133, 133, 133)/Reset/Reset/NONE;158..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(133, 133, 133)/Reset/Reset/NONE;3..9:Rgb(176, 176, 176)/Reset/Reset/NONE;10..149:Rgb(133, 133, 133)/Reset/Reset/NONE;150..150:Reset/Reset/Reset/NONE;151..156:Rgb(176, 176, 176)/Reset/Reset/NONE;157..159:Rgb(133, 133, 133)/Reset/Reset/NONE;
@@ -528,7 +528,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                                                        | 0..8:Rgb(176, 176, 176)/Reset/Reset/NONE;9..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                                                                      | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
+✕ attention                                                                                                                                                      | 0..0:Rgb(247, 118, 142)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                                                                      | 0..0:Rgb(255, 158, 100)/Reset/Reset/BOLD;1..10:Rgb(176, 176, 176)/Reset/Reset/NONE;11..159:Rgb(216, 216, 216)/Reset/Reset/NONE;
@@ -586,7 +586,7 @@ used 840M                                | 0..4:Rgb(23, 23, 23)/Reset/Reset/NONE
 │                                      │ | 0..0:Rgb(118, 118, 118)/Reset/Reset/NONE;1..38:Reset/Reset/Reset/NONE;39..39:Rgb(118, 118, 118)/Reset/Reset/NONE;
 └──────────────────────────────────────┘ | 0..39:Rgb(118, 118, 118)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..28:Rgb(23, 23, 23)/Reset/Reset/BOLD;29..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..26:Rgb(23, 23, 23)/Reset/Reset/BOLD;27..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                      ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..38:Reset/Reset/Reset/NONE;39..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                      ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..38:Reset/Reset/Reset/NONE;39..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                      ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..38:Reset/Reset/Reset/NONE;39..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -605,7 +605,7 @@ used 840M                                | 0..4:Rgb(23, 23, 23)/Reset/Reset/NONE
 ── Agents ──────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..29:Rgb(118, 118, 118)/Reset/Reset/NONE;30..30:Reset/Reset/Reset/NONE;31..36:Rgb(98, 98, 98)/Reset/Reset/NONE;37..39:Rgb(118, 118, 118)/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..29:Rgb(23, 23, 23)/Reset/Reset/NONE;30..30:Reset/Reset/Reset/NONE;31..36:Rgb(98, 98, 98)/Reset/Reset/NONE;37..37:Rgb(118, 118, 118)/Reset/Reset/NONE;38..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..29:Rgb(23, 23, 23)/Reset/Reset/NONE;30..30:Reset/Reset/Reset/NONE;31..36:Rgb(98, 98, 98)/Reset/Reset/NONE;37..37:Rgb(118, 118, 118)/Reset/Reset/NONE;38..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..29:Rgb(118, 118, 118)/Reset/Reset/NONE;30..30:Reset/Reset/Reset/NONE;31..36:Rgb(98, 98, 98)/Reset/Reset/NONE;37..39:Rgb(118, 118, 118)/Reset/Reset/NONE;
@@ -641,7 +641,7 @@ No aligned used/saved observations yet   | 0..37:Rgb(98, 98, 98)/Reset/Reset/NON
 ● working                                | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                          | 0..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                              | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                              | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                          | 0..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                              | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..39:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -699,7 +699,7 @@ used 840M                                                    | 0..4:Rgb(23, 23, 
 │                                                          │ | 0..0:Rgb(118, 118, 118)/Reset/Reset/NONE;1..58:Reset/Reset/Reset/NONE;59..59:Rgb(118, 118, 118)/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────┘ | 0..59:Rgb(118, 118, 118)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..28:Rgb(23, 23, 23)/Reset/Reset/BOLD;29..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..26:Rgb(23, 23, 23)/Reset/Reset/BOLD;27..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..58:Reset/Reset/Reset/NONE;59..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..58:Reset/Reset/Reset/NONE;59..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..58:Reset/Reset/Reset/NONE;59..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -718,7 +718,7 @@ used 840M                                                    | 0..4:Rgb(23, 23, 
 ── Agents ──────────────────────────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..49:Rgb(118, 118, 118)/Reset/Reset/NONE;50..50:Reset/Reset/Reset/NONE;51..56:Rgb(98, 98, 98)/Reset/Reset/NONE;57..59:Rgb(118, 118, 118)/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..49:Rgb(23, 23, 23)/Reset/Reset/NONE;50..50:Reset/Reset/Reset/NONE;51..56:Rgb(98, 98, 98)/Reset/Reset/NONE;57..57:Rgb(118, 118, 118)/Reset/Reset/NONE;58..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..49:Rgb(23, 23, 23)/Reset/Reset/NONE;50..50:Reset/Reset/Reset/NONE;51..56:Rgb(98, 98, 98)/Reset/Reset/NONE;57..57:Rgb(118, 118, 118)/Reset/Reset/NONE;58..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..49:Rgb(118, 118, 118)/Reset/Reset/NONE;50..50:Reset/Reset/Reset/NONE;51..56:Rgb(98, 98, 98)/Reset/Reset/NONE;57..59:Rgb(118, 118, 118)/Reset/Reset/NONE;
@@ -754,7 +754,7 @@ No aligned used/saved observations yet                       | 0..37:Rgb(98, 98,
 ● working                                                    | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                              | 0..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                  | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                                                  | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                              | 0..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                  | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..59:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -812,7 +812,7 @@ used 840M                                                                       
 │                                                                              │ | 0..0:Rgb(118, 118, 118)/Reset/Reset/NONE;1..78:Reset/Reset/Reset/NONE;79..79:Rgb(118, 118, 118)/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────┘ | 0..79:Rgb(118, 118, 118)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..28:Rgb(23, 23, 23)/Reset/Reset/BOLD;29..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..26:Rgb(23, 23, 23)/Reset/Reset/BOLD;27..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..78:Reset/Reset/Reset/NONE;79..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..78:Reset/Reset/Reset/NONE;79..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..78:Reset/Reset/Reset/NONE;79..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -831,7 +831,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..69:Rgb(118, 118, 118)/Reset/Reset/NONE;70..70:Reset/Reset/Reset/NONE;71..76:Rgb(98, 98, 98)/Reset/Reset/NONE;77..79:Rgb(118, 118, 118)/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..69:Rgb(23, 23, 23)/Reset/Reset/NONE;70..70:Reset/Reset/Reset/NONE;71..76:Rgb(98, 98, 98)/Reset/Reset/NONE;77..77:Rgb(118, 118, 118)/Reset/Reset/NONE;78..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..69:Rgb(23, 23, 23)/Reset/Reset/NONE;70..70:Reset/Reset/Reset/NONE;71..76:Rgb(98, 98, 98)/Reset/Reset/NONE;77..77:Rgb(118, 118, 118)/Reset/Reset/NONE;78..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..69:Rgb(118, 118, 118)/Reset/Reset/NONE;70..70:Reset/Reset/Reset/NONE;71..76:Rgb(98, 98, 98)/Reset/Reset/NONE;77..79:Rgb(118, 118, 118)/Reset/Reset/NONE;
@@ -867,7 +867,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                        | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                  | 0..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                      | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                                                                      | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                  | 0..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                      | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..79:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -925,7 +925,7 @@ used 840M                                                                       
 │                                                                                                                      │ | 0..0:Rgb(118, 118, 118)/Reset/Reset/NONE;1..118:Reset/Reset/Reset/NONE;119..119:Rgb(118, 118, 118)/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ | 0..119:Rgb(118, 118, 118)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..28:Rgb(23, 23, 23)/Reset/Reset/BOLD;29..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..26:Rgb(23, 23, 23)/Reset/Reset/BOLD;27..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..118:Reset/Reset/Reset/NONE;119..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..118:Reset/Reset/Reset/NONE;119..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..118:Reset/Reset/Reset/NONE;119..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -944,7 +944,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..109:Rgb(118, 118, 118)/Reset/Reset/NONE;110..110:Reset/Reset/Reset/NONE;111..116:Rgb(98, 98, 98)/Reset/Reset/NONE;117..119:Rgb(118, 118, 118)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..109:Rgb(23, 23, 23)/Reset/Reset/NONE;110..110:Reset/Reset/Reset/NONE;111..116:Rgb(98, 98, 98)/Reset/Reset/NONE;117..117:Rgb(118, 118, 118)/Reset/Reset/NONE;118..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..109:Rgb(23, 23, 23)/Reset/Reset/NONE;110..110:Reset/Reset/Reset/NONE;111..116:Rgb(98, 98, 98)/Reset/Reset/NONE;117..117:Rgb(118, 118, 118)/Reset/Reset/NONE;118..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..109:Rgb(118, 118, 118)/Reset/Reset/NONE;110..110:Reset/Reset/Reset/NONE;111..116:Rgb(98, 98, 98)/Reset/Reset/NONE;117..119:Rgb(118, 118, 118)/Reset/Reset/NONE;
@@ -980,7 +980,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                              | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                                                                                                              | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                          | 0..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                              | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..119:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -1038,7 +1038,7 @@ used 840M                                                                       
 │                                                                                                                                                              │ | 0..0:Rgb(118, 118, 118)/Reset/Reset/NONE;1..158:Reset/Reset/Reset/NONE;159..159:Rgb(118, 118, 118)/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ | 0..159:Rgb(118, 118, 118)/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..28:Rgb(23, 23, 23)/Reset/Reset/BOLD;29..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..26:Rgb(23, 23, 23)/Reset/Reset/BOLD;27..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..158:Reset/Reset/Reset/NONE;159..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..158:Reset/Reset/Reset/NONE;159..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..0:Rgb(23, 23, 23)/Reset/Reset/NONE;1..158:Reset/Reset/Reset/NONE;159..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -1057,7 +1057,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..149:Rgb(118, 118, 118)/Reset/Reset/NONE;150..150:Reset/Reset/Reset/NONE;151..156:Rgb(98, 98, 98)/Reset/Reset/NONE;157..159:Rgb(118, 118, 118)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..149:Rgb(23, 23, 23)/Reset/Reset/NONE;150..150:Reset/Reset/Reset/NONE;151..156:Rgb(98, 98, 98)/Reset/Reset/NONE;157..157:Rgb(118, 118, 118)/Reset/Reset/NONE;158..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Rgb(23, 23, 23)/Reset/Reset/BOLD;1..1:Rgb(23, 23, 23)/Reset/Reset/NONE;2..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..149:Rgb(23, 23, 23)/Reset/Reset/NONE;150..150:Reset/Reset/Reset/NONE;151..156:Rgb(98, 98, 98)/Reset/Reset/NONE;157..157:Rgb(118, 118, 118)/Reset/Reset/NONE;158..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Rgb(118, 118, 118)/Reset/Reset/NONE;3..9:Rgb(98, 98, 98)/Reset/Reset/NONE;10..149:Rgb(118, 118, 118)/Reset/Reset/NONE;150..150:Reset/Reset/Reset/NONE;151..156:Rgb(98, 98, 98)/Reset/Reset/NONE;157..159:Rgb(118, 118, 118)/Reset/Reset/NONE;
@@ -1093,7 +1093,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                                                        | 0..8:Rgb(98, 98, 98)/Reset/Reset/NONE;9..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                                                                      | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
+✕ attention                                                                                                                                                      | 0..0:Rgb(182, 44, 59)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                                                                      | 0..0:Rgb(150, 80, 39)/Reset/Reset/BOLD;1..10:Rgb(98, 98, 98)/Reset/Reset/NONE;11..159:Rgb(23, 23, 23)/Reset/Reset/NONE;
@@ -1151,7 +1151,7 @@ used 840M                                | 0..4:Reset/Reset/Reset/NONE;5..8:Blue
 │                                      │ | 0..0:Reset/Reset/Reset/DIM;1..38:Reset/Reset/Reset/NONE;39..39:Reset/Reset/Reset/DIM;
 └──────────────────────────────────────┘ | 0..39:Reset/Reset/Reset/DIM;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..39:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..39:Reset/Reset/Reset/NONE;
 ┃                                      ┃ | 0..39:Reset/Reset/Reset/NONE;
 ┃                                      ┃ | 0..39:Reset/Reset/Reset/NONE;
 ┃                                      ┃ | 0..39:Reset/Reset/Reset/NONE;
@@ -1170,7 +1170,7 @@ used 840M                                | 0..4:Reset/Reset/Reset/NONE;5..8:Blue
 ── Agents ──────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..29:Reset/Reset/Reset/DIM;30..30:Reset/Reset/Reset/NONE;31..36:Gray/Reset/Reset/NONE;37..39:Reset/Reset/Reset/DIM;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..29:Reset/Reset/Reset/DIM;30..30:Reset/Reset/Reset/NONE;31..36:Gray/Reset/Reset/NONE;37..39:Reset/Reset/Reset/DIM;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..29:Reset/Reset/Reset/DIM;30..30:Reset/Reset/Reset/NONE;31..36:Gray/Reset/Reset/NONE;37..39:Reset/Reset/Reset/DIM;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..29:Reset/Reset/Reset/DIM;30..30:Reset/Reset/Reset/NONE;31..36:Gray/Reset/Reset/NONE;37..39:Reset/Reset/Reset/DIM;
@@ -1206,7 +1206,7 @@ No aligned used/saved observations yet   | 0..37:Gray/Reset/Reset/NONE;38..39:Re
 ● working                                | 0..8:Gray/Reset/Reset/NONE;9..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                              | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..39:Reset/Reset/Reset/NONE;
+✕ attention                              | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                              | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..39:Reset/Reset/Reset/NONE;
@@ -1264,7 +1264,7 @@ used 840M                                                    | 0..4:Reset/Reset/
 │                                                          │ | 0..0:Reset/Reset/Reset/DIM;1..58:Reset/Reset/Reset/NONE;59..59:Reset/Reset/Reset/DIM;
 └──────────────────────────────────────────────────────────┘ | 0..59:Reset/Reset/Reset/DIM;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..59:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..59:Reset/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..59:Reset/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..59:Reset/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..59:Reset/Reset/Reset/NONE;
@@ -1283,7 +1283,7 @@ used 840M                                                    | 0..4:Reset/Reset/
 ── Agents ──────────────────────────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..49:Reset/Reset/Reset/DIM;50..50:Reset/Reset/Reset/NONE;51..56:Gray/Reset/Reset/NONE;57..59:Reset/Reset/Reset/DIM;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..49:Reset/Reset/Reset/DIM;50..50:Reset/Reset/Reset/NONE;51..56:Gray/Reset/Reset/NONE;57..59:Reset/Reset/Reset/DIM;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..49:Reset/Reset/Reset/DIM;50..50:Reset/Reset/Reset/NONE;51..56:Gray/Reset/Reset/NONE;57..59:Reset/Reset/Reset/DIM;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..49:Reset/Reset/Reset/DIM;50..50:Reset/Reset/Reset/NONE;51..56:Gray/Reset/Reset/NONE;57..59:Reset/Reset/Reset/DIM;
@@ -1319,7 +1319,7 @@ No aligned used/saved observations yet                       | 0..37:Gray/Reset/
 ● working                                                    | 0..8:Gray/Reset/Reset/NONE;9..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                  | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..59:Reset/Reset/Reset/NONE;
+✕ attention                                                  | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                  | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..59:Reset/Reset/Reset/NONE;
@@ -1377,7 +1377,7 @@ used 840M                                                                       
 │                                                                              │ | 0..0:Reset/Reset/Reset/DIM;1..78:Reset/Reset/Reset/NONE;79..79:Reset/Reset/Reset/DIM;
 └──────────────────────────────────────────────────────────────────────────────┘ | 0..79:Reset/Reset/Reset/DIM;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..79:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..79:Reset/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..79:Reset/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..79:Reset/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..79:Reset/Reset/Reset/NONE;
@@ -1396,7 +1396,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..69:Reset/Reset/Reset/DIM;70..70:Reset/Reset/Reset/NONE;71..76:Gray/Reset/Reset/NONE;77..79:Reset/Reset/Reset/DIM;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..69:Reset/Reset/Reset/DIM;70..70:Reset/Reset/Reset/NONE;71..76:Gray/Reset/Reset/NONE;77..79:Reset/Reset/Reset/DIM;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..69:Reset/Reset/Reset/DIM;70..70:Reset/Reset/Reset/NONE;71..76:Gray/Reset/Reset/NONE;77..79:Reset/Reset/Reset/DIM;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..69:Reset/Reset/Reset/DIM;70..70:Reset/Reset/Reset/NONE;71..76:Gray/Reset/Reset/NONE;77..79:Reset/Reset/Reset/DIM;
@@ -1432,7 +1432,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                        | 0..8:Gray/Reset/Reset/NONE;9..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                      | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..79:Reset/Reset/Reset/NONE;
+✕ attention                                                                      | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                      | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..79:Reset/Reset/Reset/NONE;
@@ -1490,7 +1490,7 @@ used 840M                                                                       
 │                                                                                                                      │ | 0..0:Reset/Reset/Reset/DIM;1..118:Reset/Reset/Reset/NONE;119..119:Reset/Reset/Reset/DIM;
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ | 0..119:Reset/Reset/Reset/DIM;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..119:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..119:Reset/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..119:Reset/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..119:Reset/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..119:Reset/Reset/Reset/NONE;
@@ -1509,7 +1509,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..109:Reset/Reset/Reset/DIM;110..110:Reset/Reset/Reset/NONE;111..116:Gray/Reset/Reset/NONE;117..119:Reset/Reset/Reset/DIM;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..109:Reset/Reset/Reset/DIM;110..110:Reset/Reset/Reset/NONE;111..116:Gray/Reset/Reset/NONE;117..119:Reset/Reset/Reset/DIM;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..109:Reset/Reset/Reset/DIM;110..110:Reset/Reset/Reset/NONE;111..116:Gray/Reset/Reset/NONE;117..119:Reset/Reset/Reset/DIM;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..109:Reset/Reset/Reset/DIM;110..110:Reset/Reset/Reset/NONE;111..116:Gray/Reset/Reset/NONE;117..119:Reset/Reset/Reset/DIM;
@@ -1545,7 +1545,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                | 0..8:Gray/Reset/Reset/NONE;9..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                              | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..119:Reset/Reset/Reset/NONE;
+✕ attention                                                                                                              | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                              | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..119:Reset/Reset/Reset/NONE;
@@ -1603,7 +1603,7 @@ used 840M                                                                       
 │                                                                                                                                                              │ | 0..0:Reset/Reset/Reset/DIM;1..158:Reset/Reset/Reset/NONE;159..159:Reset/Reset/Reset/DIM;
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ | 0..159:Reset/Reset/Reset/DIM;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..159:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..159:Reset/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..159:Reset/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..159:Reset/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..159:Reset/Reset/Reset/NONE;
@@ -1622,7 +1622,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..149:Reset/Reset/Reset/DIM;150..150:Reset/Reset/Reset/NONE;151..156:Gray/Reset/Reset/NONE;157..159:Reset/Reset/Reset/DIM;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..149:Reset/Reset/Reset/DIM;150..150:Reset/Reset/Reset/NONE;151..156:Gray/Reset/Reset/NONE;157..159:Reset/Reset/Reset/DIM;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD | DIM;1..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..149:Reset/Reset/Reset/DIM;150..150:Reset/Reset/Reset/NONE;151..156:Gray/Reset/Reset/NONE;157..159:Reset/Reset/Reset/DIM;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..2:Reset/Reset/Reset/DIM;3..9:Gray/Reset/Reset/NONE;10..149:Reset/Reset/Reset/DIM;150..150:Reset/Reset/Reset/NONE;151..156:Gray/Reset/Reset/NONE;157..159:Reset/Reset/Reset/DIM;
@@ -1658,7 +1658,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                                                        | 0..8:Gray/Reset/Reset/NONE;9..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                                                                      | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..159:Reset/Reset/Reset/NONE;
+✕ attention                                                                                                                                                      | 0..0:Red/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                                                                      | 0..0:Yellow/Reset/Reset/BOLD;1..10:Gray/Reset/Reset/NONE;11..159:Reset/Reset/Reset/NONE;
@@ -1716,7 +1716,7 @@ used 840M                                | 0..39:Reset/Reset/Reset/NONE;
 │                                      │ | 0..39:Reset/Reset/Reset/NONE;
 └──────────────────────────────────────┘ | 0..39:Reset/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..39:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..39:Reset/Reset/Reset/NONE;
 ┃                                      ┃ | 0..39:Reset/Reset/Reset/NONE;
 ┃                                      ┃ | 0..39:Reset/Reset/Reset/NONE;
 ┃                                      ┃ | 0..39:Reset/Reset/Reset/NONE;
@@ -1735,7 +1735,7 @@ used 840M                                | 0..39:Reset/Reset/Reset/NONE;
 ── Agents ──────────────────── Search ── | 0..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..39:Reset/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────── Search ── | 0..39:Reset/Reset/Reset/NONE;
@@ -1771,7 +1771,7 @@ No aligned used/saved observations yet   | 0..39:Reset/Reset/Reset/NONE;
 ● working                                | 0..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                              | 0..0:Reset/Reset/Reset/BOLD;1..39:Reset/Reset/Reset/NONE;
+✕ attention                              | 0..0:Reset/Reset/Reset/BOLD;1..39:Reset/Reset/Reset/NONE;
                                          | 0..39:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                              | 0..0:Reset/Reset/Reset/BOLD;1..39:Reset/Reset/Reset/NONE;
@@ -1829,7 +1829,7 @@ used 840M                                                    | 0..59:Reset/Reset
 │                                                          │ | 0..59:Reset/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────┘ | 0..59:Reset/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..59:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..59:Reset/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..59:Reset/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..59:Reset/Reset/Reset/NONE;
 ┃                                                          ┃ | 0..59:Reset/Reset/Reset/NONE;
@@ -1848,7 +1848,7 @@ used 840M                                                    | 0..59:Reset/Reset
 ── Agents ──────────────────────────────────────── Search ── | 0..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..59:Reset/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────── Search ── | 0..59:Reset/Reset/Reset/NONE;
@@ -1884,7 +1884,7 @@ No aligned used/saved observations yet                       | 0..59:Reset/Reset
 ● working                                                    | 0..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                  | 0..0:Reset/Reset/Reset/BOLD;1..59:Reset/Reset/Reset/NONE;
+✕ attention                                                  | 0..0:Reset/Reset/Reset/BOLD;1..59:Reset/Reset/Reset/NONE;
                                                              | 0..59:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                  | 0..0:Reset/Reset/Reset/BOLD;1..59:Reset/Reset/Reset/NONE;
@@ -1942,7 +1942,7 @@ used 840M                                                                       
 │                                                                              │ | 0..79:Reset/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────┘ | 0..79:Reset/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..79:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..79:Reset/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..79:Reset/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..79:Reset/Reset/Reset/NONE;
 ┃                                                                              ┃ | 0..79:Reset/Reset/Reset/NONE;
@@ -1961,7 +1961,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────── Search ── | 0..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..79:Reset/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────── Search ── | 0..79:Reset/Reset/Reset/NONE;
@@ -1997,7 +1997,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                        | 0..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..79:Reset/Reset/Reset/NONE;
+✕ attention                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..79:Reset/Reset/Reset/NONE;
                                                                                  | 0..79:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..79:Reset/Reset/Reset/NONE;
@@ -2055,7 +2055,7 @@ used 840M                                                                       
 │                                                                                                                      │ | 0..119:Reset/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ | 0..119:Reset/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..119:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..119:Reset/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..119:Reset/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..119:Reset/Reset/Reset/NONE;
 ┃                                                                                                                      ┃ | 0..119:Reset/Reset/Reset/NONE;
@@ -2074,7 +2074,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..119:Reset/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..119:Reset/Reset/Reset/NONE;
@@ -2110,7 +2110,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                | 0..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                              | 0..0:Reset/Reset/Reset/BOLD;1..119:Reset/Reset/Reset/NONE;
+✕ attention                                                                                                              | 0..0:Reset/Reset/Reset/BOLD;1..119:Reset/Reset/Reset/NONE;
                                                                                                                          | 0..119:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                              | 0..0:Reset/Reset/Reset/BOLD;1..119:Reset/Reset/Reset/NONE;
@@ -2168,7 +2168,7 @@ used 840M                                                                       
 │                                                                                                                                                              │ | 0..159:Reset/Reset/Reset/NONE;
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ | 0..159:Reset/Reset/Reset/NONE;
 [frame-focused] hits=[]
-┏━ ▸ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..28:Reset/Reset/Reset/BOLD;29..159:Reset/Reset/Reset/NONE;
+┏━ Conversation · Esc back ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ | 0..1:Reset/Reset/Reset/NONE;2..26:Reset/Reset/Reset/BOLD;27..159:Reset/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..159:Reset/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..159:Reset/Reset/Reset/NONE;
 ┃                                                                                                                                                              ┃ | 0..159:Reset/Reset/Reset/NONE;
@@ -2187,7 +2187,7 @@ used 840M                                                                       
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [pane] hits=[]
-▸━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..159:Reset/Reset/Reset/NONE;
+━━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Search ━━ | 0..0:Reset/Reset/Reset/BOLD;1..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [pane-ascii] hits=[]
 ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Search ── | 0..159:Reset/Reset/Reset/NONE;
@@ -2223,7 +2223,7 @@ No aligned used/saved observations yet                                          
 ● working                                                                                                                                                        | 0..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
-✗ attention                                                                                                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..159:Reset/Reset/Reset/NONE;
+✕ attention                                                                                                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..159:Reset/Reset/Reset/NONE;
                                                                                                                                                                  | 0..159:Reset/Reset/Reset/NONE;
 [mark-bold] hits=[]
 ◆ attention                                                                                                                                                      | 0..0:Reset/Reset/Reset/BOLD;1..159:Reset/Reset/Reset/NONE;

@@ -1,6 +1,5 @@
 /** Public references only; keys, pairings, credentials, drafts and intents never enter a catalog. */
 import { base64url } from './canonical-bytes.js';
-import { verifyHostedLink } from './firebase-bootstrap.js';
 import { readRegistry, writeRegistry } from './browser-store.js';
 import {
   currentDoor,
@@ -13,9 +12,9 @@ import {
 
 export interface RemoteReference {
   readonly name: string;
-  readonly kind: 'local' | 'firestore';
+  readonly kind: 'local';
   readonly url: string;
-  readonly project: string | null;
+  readonly project: null;
 }
 export interface RemoteCatalog {
   readonly version: 1;
@@ -28,8 +27,6 @@ export interface RemoteRegistryRow {
   readonly url: string;
   readonly reference: RemoteReference | null;
   readonly thisMachine: boolean;
-  readonly backend: 'Local' | 'Firebase';
-  readonly project: string | null;
   readonly role: ViewerRole | undefined;
   readonly roleLabel: ReturnType<typeof remoteRole>;
   readonly connection: RemoteConnectionView;
@@ -60,8 +57,6 @@ export function registryView(
     url: entry?.url ?? currentDoor(observed.pageUrl),
     reference: entry,
     thisMachine,
-    backend: entry?.kind === 'firestore' ? 'Firebase' : 'Local',
-    project: entry?.project ?? null,
     role: thisMachine ? observed.role : undefined,
     roleLabel: remoteRole(thisMachine ? observed.role : undefined),
     connection: remoteState(observed.state, thisMachine),
@@ -126,12 +121,6 @@ export async function reference(alias: string, address: string): Promise<RemoteR
     url = new URL(address);
   } catch {
     valid(false);
-  }
-  if (url.protocol === 'https:' && url.hostname.endsWith('.web.app') && url.pathname === '/pair') {
-    const { publicWebConfig: config } = await verifyHostedLink(address, url.origin).catch(() => {
-      valid(false);
-    });
-    return { name: alias, kind: 'firestore', url: address, project: config.projectId };
   }
   valid(
     address.length <= 2048 &&
@@ -215,7 +204,6 @@ export async function buildHandoff(
 ): Promise<string> {
   const checked = await reference(destination.name, destination.url);
   valid(checked.kind === destination.kind && checked.project === destination.project);
-  if (checked.kind === 'firestore') return checked.url; // B1 has no hosted catalog receiver.
   const catalog = await parseCatalog(value);
   const params = new URLSearchParams({
     'tmt-remotes': base64url(encoder.encode(json(catalog))),
@@ -287,8 +275,17 @@ async function snapshot(): Promise<{ raw: unknown; catalog: RemoteCatalog }> {
       raw === undefined ||
         (typeof raw === 'string' && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT),
     );
-    const catalog = raw === undefined ? empty : await parseCatalog(JSON.parse(raw));
-    valid(raw === undefined || raw === json(catalog));
+    if (raw === undefined) return { raw, catalog: empty };
+    const saved = fields(JSON.parse(raw), ['version', 'entries']);
+    valid(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
+    const entries = (saved.entries as unknown[]).filter((entry) => {
+      const row = fields(entry, ['name', 'kind', 'url', 'project']);
+      // Previously saved hosted references never enter a live catalog or handoff.
+      return row.kind !== 'firestore';
+    });
+    valid(raw === JSON.stringify({ version: 1, entries: saved.entries }));
+    const catalog = await parseCatalog({ version: 1, entries });
+    valid(JSON.stringify({ version: 1, entries }) === json(catalog));
     return { raw, catalog };
   } catch {
     throw new RemoteRegistryError('REMOTE_SELECTOR_UNAVAILABLE', 'The remotes could not be read');

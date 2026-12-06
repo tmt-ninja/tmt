@@ -57,12 +57,15 @@ pub fn parse(page: &Value) -> Result<(Vec<WakeTurn>, bool), Error> {
                             Value::Null => None,
                             count => Some(number(count)?),
                         };
+                        let cache_write_1h =
+                            crate::pricing::long_writes(row, cache_write).ok_or_else(invalid)?;
                         Ok((
                             row["modelId"].as_str().ok_or_else(invalid)?.to_owned(),
                             Tokens {
                                 input: number(&row["inputTokens"])?,
                                 cached: number(&row["cachedInputTokens"])?,
                                 cache_write,
+                                cache_write_1h,
                                 output: number(&row["outputTokens"])?,
                             },
                         ))
@@ -234,6 +237,7 @@ pub fn figures(turns: Option<&[&WakeTurn]>, arrivals: &Arrivals, prices: &Table)
     value["wakeUps"] = json!({
         "delivered": turns.len(),
         "measured": measured.len(),
+        "partial": partial.len(),
         "tokensPerWake": {"measured": stats(&mut measured), "partial": stats(&mut partial)},
         "costPerWake": {
             "medianUsdMicros": median_cost,

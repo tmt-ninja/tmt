@@ -2,6 +2,7 @@
  * template page's own chrome and Save as template. The owner is a fixture; serve tests prove it. */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pageAction } from '../test/page-actions.js';
+import { openShellMenu } from '../test/shell-menu.js';
 
 async function list(page: Page, hash: string, width = 1440) {
   await page.setViewportSize({ width, height: 900 });
@@ -23,8 +24,12 @@ test('the Templates page lists the default first, filters by source and starts a
   await expect(cards.first()).toContainText('Default');
   await expect(cards.nth(6)).toHaveAccessibleName('design-proposal');
   await expect(cards.nth(7)).toContainText('by ben');
-  // The menu's Templates row counts them once they are read.
-  await expect(page.getByRole('link', { name: /Templates/ }).first()).toContainText('8');
+  // The menu's Templates row counts them once they are read; the pill opens the menu (#7026), and
+  // Escape closes it before the page takes presses again.
+  const menu = await openShellMenu(page);
+  await expect(menu.getByRole('link', { name: /Templates/ }).first()).toContainText('8');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
   await app(page).getByRole('radio', { name: /^TMT/ }).click();
   await expect(cards).toHaveCount(6);
   await app(page)

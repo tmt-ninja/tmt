@@ -123,67 +123,6 @@ impl ServeObjectRun {
             parent,
         }
     }
-    pub(super) fn start_native(
-        fixture: &ServeObjectFixture,
-        extensions: &'static [Extension],
-        reply: Vec<u8>,
-        ports: native_factory::NativePorts,
-    ) -> Self {
-        Self::start_with_native_ports(fixture, extensions, reply, Some(ports))
-    }
-    #[cfg(feature = "test-emulator")]
-    pub(super) fn start_native_production(
-        fixture: &ServeObjectFixture,
-        extensions: &'static [Extension],
-        reply: Vec<u8>,
-    ) -> Self {
-        Self::start_with_native_ports(fixture, extensions, reply, None)
-    }
-    fn start_with_native_ports(
-        fixture: &ServeObjectFixture,
-        extensions: &'static [Extension],
-        reply: Vec<u8>,
-        ports: Option<native_factory::NativePorts>,
-    ) -> Self {
-        struct Source(Vec<u8>);
-        impl tmt_remote::deploy_discovery::DeclarationSource for Source {
-            fn declaration(
-                &mut self,
-                extension: &str,
-            ) -> Result<Option<Vec<u8>>, tmt_remote::deploy_discovery::DiscoveryRefusal>
-            {
-                assert_eq!(extension, "colab");
-                Ok(Some(self.0.clone()))
-            }
-        }
-        let (parent, worker) = UnixStream::pair().unwrap();
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
-        let core = CoreClient::at(fixture.core.clone()).unwrap();
-        let thread = thread::spawn(move || {
-            let mut handoff =
-                Handoff::new(&handshake(), worker, flag.clone()).map_err(from_startup)?;
-            let result = foreground_with_native(
-                core,
-                extensions,
-                Some(0),
-                true,
-                &flag,
-                Some(&mut handoff),
-                native_factory::NativeInputs {
-                    source: &mut Source(reply),
-                    ports,
-                },
-            );
-            handoff.finish();
-            result
-        });
-        Self {
-            stop,
-            thread: Some(thread),
-            parent,
-        }
-    }
     pub(super) fn ready(&mut self) -> Ready {
         self.ready_after(|| {})
     }

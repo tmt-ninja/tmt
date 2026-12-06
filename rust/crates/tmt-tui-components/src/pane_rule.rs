@@ -15,7 +15,7 @@ pub struct PaneRuleProps {
 
 /// An unboxed pane control rule, with a bold focus marker.
 ///
-/// `▸━ Agents ━━━━━━━━━ / Search ━━`
+/// `━━ Agents ━━━━━━━━━ / Search ━━`
 ///
 /// The note drops first; the title is then ellipsized.
 pub struct PaneRule;
@@ -61,7 +61,8 @@ impl Component for PaneRule {
                 continue;
             };
             if x == area.x {
-                cell.glyph = if props.ascii { ">" } else { "▸" }.into();
+                // Focus is the heavier, brighter rule; ▸ only folds (#7256).
+                cell.glyph = if props.ascii { ">" } else { "━" }.into();
                 cell.underlay = cell.fg;
                 cell.fg = Some(Role::Text);
                 cell.bold = true;

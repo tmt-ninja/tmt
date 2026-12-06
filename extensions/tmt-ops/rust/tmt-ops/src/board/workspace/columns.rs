@@ -86,34 +86,31 @@ fn solve_tracks<K: Copy>(width: u16, tracks: &[(K, u16, &str, u16)]) -> Vec<(K, 
 pub enum AgentsField {
     Agent,
     State,
+    Held,
     Session,
     Activity,
     Tokens,
-    Cron,
 }
 
 impl AgentsField {
-    pub fn caption(self, glyphs: crate::board::overview::cron_counts::GlyphSet) -> &'static str {
+    pub fn caption(self) -> &'static str {
         match self {
             Self::Agent => "SQUAD / AGENT",
             Self::State => "STATE",
+            Self::Held => "HELD",
             Self::Session => "HOST",
             Self::Activity => "ACTIVITY 1h",
             Self::Tokens => crate::config::TokRange::Hour.caption(),
-            Self::Cron => match glyphs {
-                crate::board::overview::cron_counts::GlyphSet::Unicode => "◷",
-                crate::board::overview::cron_counts::GlyphSet::Ascii => "CRON",
-            },
         }
     }
     fn minimum(self) -> u16 {
         match self {
             Self::Agent => 18,
             Self::State => 15,
+            Self::Held => 5,
             Self::Session => 20,
             Self::Activity => 12,
             Self::Tokens => 7,
-            Self::Cron => 3,
         }
     }
     fn gap(self) -> u16 {
@@ -192,10 +189,10 @@ impl AgentsLayout {
             let mut fields = vec![
                 AgentsField::Agent,
                 AgentsField::State,
+                AgentsField::Held,
                 AgentsField::Session,
                 AgentsField::Activity,
                 AgentsField::Tokens,
-                AgentsField::Cron,
             ];
             let demand = |fields: &[AgentsField]| {
                 fields.iter().map(|f| f.minimum()).sum::<u16>()
@@ -214,8 +211,10 @@ impl AgentsLayout {
                 }
                 fields.retain(|f| *f != optional);
             }
-            let mut state_width = AgentsField::State.minimum().min(width.saturating_sub(2));
-            let mut name_width = AgentsField::Agent.minimum();
+            let mut name_width = AgentsField::Agent.minimum().min(width);
+            let mut state_width = AgentsField::State
+                .minimum()
+                .min(width.saturating_sub(name_width + AgentsField::Held.minimum() + 2));
             let mut spare = width.saturating_sub(demand(&fields));
             // Approved Agents mock: first widen names, then state, then names again.
             const NAME_FIRST_TARGET: u16 = 21;
@@ -246,7 +245,7 @@ impl AgentsLayout {
                         } else {
                             field.minimum()
                         },
-                        field.caption(Default::default()),
+                        field.caption(),
                         field.gap(),
                     )
                 })
@@ -310,7 +309,6 @@ pub fn paint_agents_header(
     area: Rect,
     slots: &[(AgentsField, Rect)],
     look: crate::look::Look,
-    glyphs: crate::board::overview::cron_counts::GlyphSet,
     heading: AgentsHeading,
     marks: &crate::board::header_sort::Marks,
 ) -> AgentsHeaderHits {
@@ -327,7 +325,7 @@ pub fn paint_agents_header(
             _ => None,
         };
         let base = look.role(Role::Muted);
-        let mut word = field.caption(glyphs);
+        let mut word = field.caption();
         let mut style = base;
         let caption = if *field == AgentsField::Activity {
             hits.activity = Some(*slot);
@@ -363,8 +361,6 @@ pub fn paint_agents_header(
         };
         let align = if *field == AgentsField::Tokens {
             tmt_cli_style::grid::Align::Right
-        } else if *field == AgentsField::Cron {
-            tmt_cli_style::grid::Align::Center
         } else {
             tmt_cli_style::grid::Align::Left
         };
@@ -461,11 +457,8 @@ fn paint_header_tracks<K: Copy>(
     }
 }
 
-pub fn state_symbol(state: Option<&str>) -> &'static str {
-    match crate::board::state_cell::glyph(state) {
-        "?" => "—",
-        known => known,
-    }
+pub fn state_symbol(state: Option<&str>, glyphs: tmt_cli_style::Glyphs) -> &'static str {
+    crate::board::state_cell::member_mark(state).map_or("—", |mark| mark.glyph(glyphs))
 }
 
 /// State semantics apply only to the state cell; other table cells stay neutral.
@@ -484,7 +477,7 @@ pub fn state_style(app: &crate::board::app::App, row: &OpsTreeRow) -> ratatui::s
 }
 
 /// The activity glyph: only a request that waits on the user uses attention
-/// colour; the `?` of stale or unknown activity is muted.
+/// colour; the `!` of stale or unknown activity is muted.
 pub fn activity_style(app: &crate::board::app::App, state: &str) -> ratatui::style::Style {
     app.look().role(activity_role(state))
 }
@@ -497,15 +490,15 @@ fn activity_role(state: &str) -> Role {
     }
 }
 
-/// The secondary task state is muted; only a blocked-type (`✗`) task is red.
-/// `◆` and `✗` are the board's only attention colours, so no authored task
+/// The secondary task state is muted; only a blocked-type (`✕`) task is red.
+/// `◆` and `✕` are the board's only attention colours, so no authored task
 /// colour applies here.
 fn task_role(row: &OpsTreeRow) -> Role {
     let task = row
         .activity
         .as_ref()
         .and_then(|member| member.task.as_deref());
-    if crate::board::state_cell::glyph(task) == "✗" {
+    if task == Some("blocked") {
         Role::Blocked
     } else {
         Role::Muted
@@ -592,7 +585,7 @@ pub(in crate::board) fn activity_projection(
     let (primary, task) = if width == 0 {
         (Vec::new(), None)
     } else if let Some(unread) =
-        crate::board::state_cell::unread(app.unread_target(&row.target), app.look())
+        crate::board::state_cell::unread(app.unread_target(&row.target), app.look(), app.glyphs)
     {
         let mut used = 0;
         let mut primary = Vec::new();
@@ -634,22 +627,13 @@ pub(in crate::board) fn activity_projection(
     } else {
         let over = label
             .idle_over
-            .then(|| crate::board::state_cell::over(app.cron_glyphs, app.look()));
+            .then(|| crate::board::state_cell::over(app.glyphs, app.look()));
         let symbol = over.as_ref().map_or_else(
-            || crate::board::state_cell::glyph(Some(label.state)),
+            || crate::board::state_cell::glyph(Some(label.state), app.glyphs),
             |mark| mark.content.as_ref(),
         );
-        let unknown = label.state == "unknown";
-        let (head, task) = label.fit(if unknown {
-            width
-        } else {
-            width.saturating_sub(symbol.width() + 1)
-        });
-        let words = if unknown {
-            String::new()
-        } else {
-            format!(" {head}")
-        };
+        let (head, task) = label.fit(width.saturating_sub(symbol.width() + 1));
+        let words = format!(" {head}");
         let room = width.saturating_sub(symbol.width());
         let words = crate::board::view::fit(&words, words.width().min(room));
         let mut primary = vec![span(
@@ -669,9 +653,26 @@ pub(in crate::board) fn activity_projection(
         }
         (primary, task.map(|text| span(text, task_role(row))))
     };
-    let used = primary.iter().map(|part| part.text.width()).sum::<usize>()
-        + task.as_ref().map_or(0, |part| part.text.width());
-    let todo = todo_text(app, row, used, width).map(|text| span(text, Role::Muted));
+    let mut primary = primary;
+    let width_of = |primary: &[TextSpan], task: &Option<TextSpan>| {
+        primary.iter().map(|part| part.text.width()).sum::<usize>()
+            + task.as_ref().map_or(0, |part| part.text.width())
+    };
+    let mut todo = todo_text(app, row, width_of(&primary, &task), width);
+    // Unknown activity yields its word, never its `!`, to a todo count that would not fit
+    // beside it (#7256).
+    if todo.is_none()
+        && label.state == "unknown"
+        && primary.len() == 2
+        && primary[1].text.trim() == label.word()
+    {
+        let bare = primary[..1].to_vec();
+        if let Some(text) = todo_text(app, row, width_of(&bare, &task), width) {
+            primary = bare;
+            todo = Some(text);
+        }
+    }
+    let todo = todo.map(|text| span(text, Role::Muted));
     ActivityProjection {
         primary,
         task,
@@ -876,32 +877,31 @@ mod tests {
 
     #[test]
     fn live_activity_tracks_drop_optional_columns_in_spec_order() {
-        use crate::board::overview::cron_counts::GlyphSet;
         let mut layout = AgentsLayout::default();
         for (width, expected) in [
             (
-                88,
+                90,
                 vec![
                     "SQUAD / AGENT",
                     "STATE",
+                    "HELD",
                     "HOST",
                     "ACTIVITY 1h",
                     "TOK 1h",
-                    "◷",
                 ],
             ),
             (
-                67,
-                vec!["SQUAD / AGENT", "STATE", "ACTIVITY 1h", "TOK 1h", "◷"],
+                69,
+                vec!["SQUAD / AGENT", "STATE", "HELD", "ACTIVITY 1h", "TOK 1h"],
             ),
-            (66, vec!["SQUAD / AGENT", "STATE", "TOK 1h", "◷"]),
-            (46, vec!["SQUAD / AGENT", "STATE", "TOK 1h", "◷"]),
+            (68, vec!["SQUAD / AGENT", "STATE", "HELD", "TOK 1h"]),
+            (48, vec!["SQUAD / AGENT", "STATE", "HELD", "TOK 1h"]),
         ] {
             let slots = layout.slots(Rect::new(0, 0, width, 1));
             assert_eq!(
                 slots
                     .iter()
-                    .map(|(field, _)| field.caption(GlyphSet::Unicode))
+                    .map(|(field, _)| field.caption())
                     .collect::<Vec<_>>(),
                 expected,
                 "width {width}"
@@ -919,10 +919,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 (AgentsField::Agent, 0, 29),
-                (AgentsField::State, 30, 20),
-                (AgentsField::Activity, 51, 12),
-                (AgentsField::Tokens, 64, 7),
-                (AgentsField::Cron, 72, 3),
+                (AgentsField::State, 30, 18),
+                (AgentsField::Held, 49, 5),
+                (AgentsField::Activity, 55, 12),
+                (AgentsField::Tokens, 68, 7),
             ]
         );
         let labelled = layout.slots_with_labels(Rect::new(0, 7, 75, 1), true);
@@ -933,7 +933,7 @@ mod tests {
                 .unwrap()
                 .1
                 .width,
-            33
+            32
         );
         assert_eq!(
             labelled
@@ -942,7 +942,7 @@ mod tests {
                 .unwrap()
                 .1
                 .width,
-            16
+            15
         );
         assert_eq!(layout.slots(Rect::new(0, 7, 75, 1)), wide);
         let stacked = layout.slots_with_labels(Rect::new(0, 7, 160, 1), true);
@@ -977,15 +977,15 @@ mod tests {
                     .windows(2)
                     .all(|pair| pair[0].1.right() <= pair[1].1.x)
             );
-            for (field, threshold) in [(AgentsField::Session, 88), (AgentsField::Activity, 67)] {
+            for (field, threshold) in [(AgentsField::Session, 90), (AgentsField::Activity, 69)] {
                 let slot = slots.iter().find(|(held, _)| *held == field);
                 assert_eq!(slot.is_some(), width >= threshold, "{field:?} at {width}");
                 if let Some((_, slot)) = slot {
                     assert_eq!(slot.width, field.minimum(), "optional fields fit whole");
                 }
             }
-            if width >= 46 {
-                for field in [AgentsField::Tokens, AgentsField::Cron] {
+            if width >= 48 {
+                for field in [AgentsField::Tokens, AgentsField::Held] {
                     assert_eq!(
                         slots
                             .iter()
@@ -998,33 +998,24 @@ mod tests {
                 }
             }
         }
-        assert_eq!(AgentsField::Cron.caption(Default::default()), "◷");
+        assert_eq!(AgentsField::Held.caption(), "HELD");
     }
 
     #[test]
-    fn timer_header_matches_the_timer_value_column() {
+    fn held_header_fits_the_five_cell_track() {
         let look = crate::look::Look::default();
-        let slot = Rect::new(0, 0, 4, 1);
+        let slot = Rect::new(0, 0, 5, 1);
         let mut buffer = ratatui::buffer::Buffer::empty(slot);
         paint_agents_header(
             &mut buffer,
             slot,
-            &[(AgentsField::Cron, slot)],
+            &[(AgentsField::Held, slot)],
             look,
-            Default::default(),
             AgentsHeading::default(),
             &crate::board::header_sort::Marks::new(Default::default(), None, Default::default()),
         );
-        let x = (0..slot.width)
-            .find(|&x| buffer[(x, 0)].symbol() == "◷")
-            .unwrap();
-        let value = tmt_tui::text::fit_line(
-            "1",
-            slot.width,
-            tmt_tui::style::TextFlow::Truncate,
-            tmt_cli_style::grid::Align::Center,
-        );
-        assert_eq!(usize::from(x), value.find('1').unwrap());
+        let text: String = (0..slot.width).map(|x| buffer[(x, 0)].symbol()).collect();
+        assert_eq!(text, "HELD ");
     }
 
     #[test]
@@ -1045,7 +1036,6 @@ mod tests {
                     Rect { height: 2, ..area },
                     &slots,
                     look,
-                    Default::default(),
                     AgentsHeading::default(),
                     &crate::board::header_sort::Marks::new(
                         Default::default(),
@@ -1220,11 +1210,11 @@ mod live_width_review {
     fn reclaimed_space_widens_the_name_and_preserves_state_widths() {
         let mut layout = AgentsLayout::default();
         for (width, name, state) in [
-            (67, 26, 15),
-            (70, 29, 15),
-            (75, 29, 20),
-            (78, 32, 20),
-            (100, 32, 20),
+            (67, 32, 20),
+            (70, 27, 15),
+            (75, 29, 18),
+            (78, 30, 20),
+            (100, 31, 20),
         ] {
             let slots = layout.slots(Rect::new(0, 0, width, 1));
             let get = |field| slots.iter().find(|(f, _)| *f == field).unwrap().1;
@@ -1234,9 +1224,9 @@ mod live_width_review {
                 "width {width}"
             );
             assert_eq!(
-                get(AgentsField::Cron).x,
-                get(AgentsField::Tokens).right() + 1,
-                "timer stays adjacent to the TOK range"
+                get(AgentsField::Held).x,
+                get(AgentsField::State).right() + 1,
+                "HELD stays adjacent to STATE"
             );
         }
     }

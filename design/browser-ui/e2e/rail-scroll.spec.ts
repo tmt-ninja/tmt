@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
+import { openSideMenu } from './side-menu.js';
 
 const scrollOwners = (rail: Locator) =>
   rail.evaluate((node) =>
@@ -14,16 +15,19 @@ for (const theme of ['light', 'dark'] as const)
     }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`/?frame=shell&projects=${projects}&theme=${theme}`);
+      // The whole rail is the menu the bar's pill floats (#7026); its foot follows in flow.
+      await openSideMenu(page);
       const rail = page.locator('nav.tmt-ui-rail');
       const brand = rail.locator('> .tmt-ui-shell-brand');
-      const bottom = rail.locator('> .tmt-ui-rail-bottom');
+      const bottom = rail.locator('> .tmt-ui-rail-foot');
       expect(await scrollOwners(rail)).toEqual(['tmt-ui-rail']);
       await expect(brand).toHaveCSS('position', 'sticky');
       await expect(bottom).toHaveCSS('position', 'static');
       const brandTop = (await brand.boundingBox())!.y;
       const cover = await brand.boundingBox();
       const railBox = await rail.boundingBox();
-      expect(cover!.x).toBe(railBox!.x);
+      // The head covers the menu's inner width, inside its edge.
+      expect(cover!.x).toBe(railBox!.x + (await rail.evaluate((node) => node.clientLeft)));
       expect(cover!.width).toBe(await rail.evaluate((node) => node.clientWidth));
       await expect(rail).not.toHaveAttribute('data-scrolled');
       if (projects === 20) {
@@ -45,9 +49,11 @@ for (const theme of ['light', 'dark'] as const)
           '1px',
         );
       }
+      // The foot ends at the menu's own bottom pad.
       const box = (await bottom.boundingBox())!;
-      expect(box.y + box.height).toBeLessThanOrEqual(900);
-      expect(box.y + box.height).toBeGreaterThan(875);
+      const end = (await rail.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(end.y + end.height);
+      expect(box.y + box.height).toBeGreaterThan(end.y + end.height - 24);
       // Moving the page leaves the rail's independent scroll position unchanged.
       const top = await rail.evaluate((node) => node.scrollTop);
       await page.evaluate(() => window.scrollTo(0, 200));
@@ -56,11 +62,15 @@ for (const theme of ['light', 'dark'] as const)
       expect((await brand.boundingBox())!.y).toBe(brandTop);
       await page.evaluate(() => window.scrollTo(0, 0));
       if (projects === 20) {
+        // The floated menu covers the host's control: close it, press it, and open the menu again.
+        await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'Use 3 projects', exact: true }).click();
+        await openSideMenu(page);
         await expect(rail).not.toHaveAttribute('data-scrolled');
         expect(await rail.evaluate((node) => node.scrollTop)).toBe(0);
         const short = (await bottom.boundingBox())!;
-        expect(short.y + short.height).toBeGreaterThan(875);
+        const end = (await rail.boundingBox())!;
+        expect(short.y + short.height).toBeGreaterThan(end.y + end.height - 24);
       }
       await rail.getByRole('link', { name: 'TMT settings', exact: true }).focus();
       await expect(rail.getByRole('link', { name: 'TMT settings', exact: true })).toBeInViewport();
@@ -77,10 +87,11 @@ for (const theme of ['light', 'dark'] as const)
     await page.setViewportSize({ width: 390, height: 260 });
     await page.goto(`/?frame=shell&projects=20&theme=${theme}`);
     const rail = page.locator('nav.tmt-ui-rail');
-    const open = page.getByRole('button', { name: 'Open navigation', exact: true });
+    const open = page.locator('.tmt-ui-shell-open');
     await open.click();
     expect(await scrollOwners(rail)).toEqual(['tmt-ui-rail']);
-    await expect(rail.locator('.tmt-ui-shell-brand')).toBeHidden();
+    // The head stays as the rows scroll under it.
+    await expect(rail.locator('.tmt-ui-shell-brand')).toHaveCSS('position', 'sticky');
     await expect(rail.locator('.tmt-ui-rail-bottom')).toHaveCSS('position', 'static');
     await rail.getByRole('link', { name: 'TMT settings', exact: true }).focus();
     await expect(rail.getByRole('link', { name: 'TMT settings', exact: true })).toBeInViewport();
@@ -93,12 +104,15 @@ for (const theme of ['light', 'dark'] as const)
 test('disposed rail releases its scroll listener', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?frame=shell&projects=20');
+  await openSideMenu(page);
   const rail = page.locator('nav.tmt-ui-rail');
   await rail.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
   await expect(rail).toHaveAttribute('data-scrolled', '');
   const detached = await rail.elementHandle();
+  // Close the menu so its scrim leaves the fixture's controls reachable.
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Unmount shell', exact: true }).click();
   await expect(rail).toHaveCount(0);
   expect(

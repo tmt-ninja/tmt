@@ -33,6 +33,7 @@ import { tmtSettingsPage } from './tmt-settings-page.js';
 import { applyStoredTheme } from '@tmt/browser-ui/theme';
 import { navigationSnapshot, RootSearch, type SearchModule } from './root-search.js';
 import { channelFor } from './session-channel.js';
+import { sharedAttempt } from './shared-attempt.js';
 import type { Session } from './device.js';
 
 /** Root-private cancellation; modules still consume the existing shared slot contract. */
@@ -59,8 +60,11 @@ async function adopt(slot: ShellSlot, html: string): Promise<() => void> {
     ...(main ? [...main.childNodes].map((node) => document.adoptNode(node)) : []),
   );
   adoptBar(slot, bar);
-  document.documentElement.dataset.tmtPage = page.documentElement.dataset.tmtPage ?? '';
-  setRouteTitle(slot, page.title.replace(/ · TMT$/, ''));
+  const pageId = page.documentElement.dataset.tmtPage ?? '';
+  document.documentElement.dataset.tmtPage = pageId;
+  const pageTitle = page.title.replace(/ · TMT$/, '');
+  const hasPillIdentity = ['home', 'digest', 'tmt-settings'].includes(pageId);
+  setRouteTitle(slot, hasPillIdentity ? '' : pageTitle, [], pageTitle);
   return release;
 }
 
@@ -151,7 +155,7 @@ async function adoptRemote(
     ),
   );
   adoptBar(slot, bar);
-  setRouteTitle(slot, remoteItem(location.pathname)?.title ?? 'Remote', ['Remote']);
+  setRouteTitle(slot, '', [], remoteItem(location.pathname)?.title ?? 'Remote');
   document.documentElement.dataset.tmtPage = 'landing';
   return () => {
     releaseLanding();
@@ -232,6 +236,8 @@ function message(
   // The shell's main area is the one main landmark; a message is a section inside it.
   const main = document.createElement('section');
   main.className = 'tmt-page';
+  // A module's card is not a page head: it keeps the bar's offset (#7305).
+  main.dataset.shellHeadNone = '';
   const heading = document.createElement('h2');
   heading.textContent = title;
   const body = document.createElement('p');
@@ -648,29 +654,23 @@ function observedSession(next: object): void {
   publishSearch?.();
 }
 
-let sessionAdmission: { signal: AbortSignal; result: Promise<Session> } | undefined;
+/** Root admissions share one attempt: concurrent callers with different signals open one
+ * session, and a session opened for callers that have all left is ended rather than kept. */
+const admitRoot = sharedAttempt<Session>({
+  start: (signal) =>
+    import('./browser.js').then(({ reopenSession }) => reopenSession(undefined, { signal })),
+  adopt: observedSession,
+  abandon: (unused) => {
+    const channel = channelFor(unused);
+    if (channel) channel.ended = true;
+  },
+});
 /** One root-owned signer, reused by owner reads and DM reads rather than reopened per poll. */
 function rootSession(signal?: AbortSignal): Promise<Session> {
-  if (!signal && sessionAdmission) return sessionAdmission.result;
-  signal ??= new AbortController().signal;
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   if (session && channelFor(session as Session)?.ended === false)
     return Promise.resolve(session as Session);
-  if (sessionAdmission?.signal === signal) return sessionAdmission.result;
-  const result = import('./browser.js').then(async ({ reopenSession }) => {
-    const next = await reopenSession(undefined, { signal });
-    signal.throwIfAborted();
-    observedSession(next);
-    return next;
-  });
-  const admitted = { signal, result };
-  sessionAdmission = admitted;
-  void result
-    .finally(() => {
-      if (sessionAdmission === admitted) sessionAdmission = undefined;
-    })
-    .catch(() => {});
-  return result;
+  return admitRoot(signal);
 }
 function forgetSession(previous: Session): void {
   if (session !== previous) return;

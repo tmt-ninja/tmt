@@ -1,42 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
+import { oneSidedRounded } from '../scripts/ui-source-policy.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
-
-/**
- * Selectors that give a rounded box (radius above 0) a lone edge: a side-specific border (also an
- * override of a full `border`, which leaves unequal sides) or an inset box-shadow stripe. Rules
- * with the same selector are merged in order, so a later `.x { border-left: ... }` still meets the
- * radius an earlier `.x { ... }` set.
- */
-function oneSidedRounded(css: string): string[] {
-  const side =
-    /^border-(top|right|bottom|left|block-start|block-end|inline-start|inline-end)(-width|-style|-color)?$/;
-  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const merged = new Map<string, Map<string, string>>();
-  for (const match of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    for (const selector of match[1]!.split(',').map((part) => part.trim().replace(/\s+/g, ' '))) {
-      const declarations = merged.get(selector) ?? new Map<string, string>();
-      for (const declaration of match[2]!.split(';')) {
-        const at = declaration.indexOf(':');
-        if (at < 0) continue;
-        declarations.set(declaration.slice(0, at).trim(), declaration.slice(at + 1).trim());
-      }
-      merged.set(selector, declarations);
-    }
-  }
-  return [...merged].flatMap(([selector, declarations]) => {
-    const radius = declarations.get('border-radius');
-    const rounded = radius !== undefined && !/^0(px)?$/.test(radius);
-    const lone = [...declarations].some(
-      ([name, value]) =>
-        (side.test(name) && !/^(0|none)\b/.test(value)) ||
-        (name === 'box-shadow' && /\binset\b/.test(value)),
-    );
-    return rounded && lone ? [selector] : [];
-  });
-}
 
 describe('browser-ui CSS tokens', () => {
   it('defines every shared token its source CSS reads; only host tokens come from the host', () => {
@@ -45,8 +12,19 @@ describe('browser-ui CSS tokens', () => {
         (match) => match[1],
       ),
     );
-    // ListTable hosts define this layout value in their own stylesheets.
-    const hostValues = new Set(['--tmt-ui-list-tracks', '--tmt-ui-list-tracks-compact']);
+    // The shell measures the pill's physical geometry and publishes it inline.
+    const shell = read('src/shell.ts');
+    for (const token of ['--tmt-ui-shell-pill-top', '--tmt-ui-shell-pill-inline-end']) {
+      expect(shell).toContain(`'${token}':`);
+      defined.add(token);
+    }
+    // Hosts own their column tracks and the optional gutter within a full-width scrollport.
+    const hostValues = new Set([
+      '--tmt-ui-list-tracks',
+      '--tmt-ui-list-tracks-compact',
+      '--tmt-ui-scroll-under-gutter',
+    ]);
+    expect(read('src/shell.css')).toContain('var(--tmt-ui-scroll-under-gutter, 0px)');
     const undefinedTokens = new Map<string, string[]>();
     for (const file of readdirSync(new URL('src/', root)).filter((name) => name.endsWith('.css'))) {
       for (const [, token] of read(`src/${file}`).matchAll(/var\((--tmt-ui-[a-z0-9-]+)/g)) {

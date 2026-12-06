@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { attachment, binary, encodeBinary, strictJson, text } from '@tmt/colab-client';
+import { attachment, binary, digest, encodeBinary, strictJson, text } from '@tmt/colab-client';
 import corpus from '../../../contracts/vectors/attachment-v1.json';
 import { text as chromeText } from '../src/strings.js';
 import {
@@ -337,6 +337,14 @@ it('uses only explicit HTTP capability absence to select authenticated legacy ra
         headers: { 'tmt-object-proof': proof },
       }),
     );
+    fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(open(reader(mint))).rejects.toThrow('changed');
+    expect(mint.mock.calls.map(([request]) => request.method)).toEqual(['httpread', 'httpread']);
+
+    const malformed = vi.fn<AttachmentObjectCall>(async () => ({ ok: { result: 'read' } }));
+    await expect(open(reader(malformed))).rejects.toThrow();
+    expect(malformed.mock.calls.map(([request]) => request.method)).toEqual(['httpread']);
+
     const later = attachment.attachmentSelector({
       ...reference,
       contentRevision: `v1:${'9'.repeat(64)}`,
@@ -361,6 +369,31 @@ it('uses only explicit HTTP capability absence to select authenticated legacy ra
     await expect(second).rejects.toThrow('denied');
     expect(batch).toHaveBeenCalledTimes(1);
 
+    const mixed = vi.fn<AttachmentObjectCall>(async (request, _deadline, progress) => {
+      if (request.method === 'httpreadbatch') {
+        progress?.(0, { error: { code: 'denied' } });
+        return { ok: { result: 'mint-end' } };
+      }
+      if (request.method === 'httpread') return { ok: { result: 'http-unavailable' } };
+      return {
+        ok: { result: 'read', offset: 0, totalBytes: raw.length, bytes: encodeBinary(raw) },
+      };
+    });
+    const partialBatch = new AttachmentObjectChannel(mixed, {
+      mount,
+      signal,
+      batchMint: () => true,
+    });
+    partialBatch.prepareMints([reference], performance.now() + 5_000);
+    // A separate read learned the carrier lacks HTTP. A retained indexed denial still wins.
+    expect(await open(partialBatch.read(later, descriptor))).toEqual(raw);
+    await expect(open(partialBatch.read(reference, descriptor))).rejects.toThrow('denied');
+    expect(mixed.mock.calls.map(([request]) => request.method)).toEqual([
+      'httpreadbatch',
+      'httpread',
+      'read',
+    ]);
+
     const legacyBatch = vi.fn<AttachmentObjectCall>(async (request) =>
       request.method === 'httpreadbatch'
         ? { ok: { result: 'http-unavailable' } }
@@ -380,4 +413,128 @@ it('uses only explicit HTTP capability absence to select authenticated legacy ra
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('mints an exact message revision or reads only its bounded ranges on an older carrier', async () => {
+  const policy = corpus.channelPolicies.find((entry) => entry.reference.kind === 'message')!;
+  const value = corpus.cases.find((entry) => entry.name === `${policy.name}-asset`)!;
+  const descriptor = attachment.attachmentDescriptor(strictJson(text(value.input), 2048));
+  const raw = binary('payload' in value ? value.payload! : '', attachment.ATTACHMENT_PAYLOAD_BYTES);
+  const reference = attachment.attachmentSelector(policy.reference);
+  const namespace = await (
+    await import('../src/attachments.js')
+  ).attachmentNamespace(descriptor.space, descriptor.page);
+  const key = Uint8Array.from(descriptor.objectId.match(/../g)!, (byte) => parseInt(byte, 16));
+  const mount = new URL('http://127.0.0.1:1/private/x/colab/');
+  const id = '11111111-1111-4111-8111-111111111111';
+  const proof = '22222222-2222-4222-8222-222222222222';
+  const fetch = vi.fn(
+    async () =>
+      new Response(raw.slice(), {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(raw.length),
+          etag: `"${descriptor.payloadSha256}"`,
+        },
+      }),
+  );
+  const controller = new AbortController();
+  const open = (call: AttachmentObjectCall) =>
+    new AttachmentObjectChannel(call, { mount, signal: controller.signal })
+      .read(reference, descriptor)
+      .readCommitted(namespace, key, performance.now() + 5_000);
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('location', { origin: mount.origin });
+  try {
+    const mint = vi.fn<AttachmentObjectCall>(async () => ({
+      ok: { result: 'minted-read', id, proof },
+    }));
+    expect(await open(mint)).toEqual(raw);
+    expect(mint.mock.calls.map(([request]) => request)).toEqual([
+      { method: 'httpread', selector: reference },
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    const older = vi.fn<AttachmentObjectCall>(async (request) =>
+      request.method === 'httpread'
+        ? { ok: { result: 'http-unavailable' } }
+        : { ok: { result: 'read', offset: 0, totalBytes: raw.length, bytes: encodeBinary(raw) } },
+    );
+    expect(await open(older)).toEqual(raw);
+    expect(older.mock.calls.map(([request]) => request)).toEqual([
+      { method: 'httpread', selector: reference },
+      { method: 'read', selector: reference, offset: 0, count: raw.length },
+    ]);
+    const stale = vi.fn<AttachmentObjectCall>(async () => ({ error: { code: 'conflict' } }));
+    await expect(open(stale)).rejects.toThrow('changed');
+    expect(stale.mock.calls.map(([request]) => request.method)).toEqual(['httpread']);
+
+    const disconnected = vi.fn<AttachmentObjectCall>(async () => {
+      controller.abort();
+      return { ok: { result: 'http-unavailable' } };
+    });
+    await expect(open(disconnected)).rejects.toThrow();
+    expect(disconnected.mock.calls.map(([request]) => request.method)).toEqual(['httpread']);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+// Synthetic size spread for #6973. The sum matches the reported alpha.533 plaintext total.
+const attachmentMeasurementSizes = [
+  200_000, 260_000, 329_000, 401_000, 475_000, 520_000, 600_000, 645_000, 751_000, 895_000,
+  1_200_798,
+];
+
+function attachmentMeasurementBytes(size: number): Uint8Array {
+  const bytes = new Uint8Array(size);
+  let state = size;
+  for (let index = 0; index < size; index++) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    bytes[index] = state;
+  }
+  return bytes;
+}
+
+it('reads the #6973 synthetic size spread within the existing bounded range protocol', async () => {
+  const policy = corpus.channelPolicies.find((entry) => entry.reference.kind === 'message')!;
+  const value = corpus.cases.find((entry) => entry.name === `${policy.name}-asset`)!;
+  const template = attachment.attachmentDescriptor(strictJson(text(value.input), 2048));
+  const selector = attachment.attachmentSelector(policy.reference);
+  const namespace = await (
+    await import('../src/attachments.js')
+  ).attachmentNamespace(template.space, template.page);
+  const key = Uint8Array.from(template.objectId.match(/../g)!, (byte) => parseInt(byte, 16));
+  let plainBytes = 0;
+  let rangeBytes = 0;
+  for (const size of attachmentMeasurementSizes) {
+    const raw = attachmentMeasurementBytes(size);
+    const descriptor = {
+      ...template,
+      plaintextBytes: String(size),
+      payloadBytes: String(size),
+      payloadSha256: Buffer.from(await digest(raw)).toString('hex'),
+    };
+    let offset = 0;
+    const reader = new AttachmentObjectChannel(async (request) => {
+      if (request.method !== 'read') throw new Error('range expected');
+      expect(request.selector).toEqual(selector);
+      expect(request.offset).toBe(offset);
+      expect(request.count).toBe(Math.min(32_768, size - offset));
+      const bytes = encodeBinary(raw.subarray(offset, offset + request.count));
+      offset += request.count;
+      rangeBytes += bytes.length;
+      return { ok: { result: 'read', offset: request.offset, totalBytes: size, bytes } };
+    }).read(selector, descriptor);
+    expect((await reader.readCommitted(namespace, key, performance.now() + 5_000)).length).toBe(
+      size,
+    );
+    expect(offset).toBe(size);
+    plainBytes += size;
+  }
+  expect(plainBytes).toBe(6_276_798);
+  expect(rangeBytes / plainBytes).toBeCloseTo(4 / 3, 4);
 });

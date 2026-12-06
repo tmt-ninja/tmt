@@ -107,7 +107,9 @@ test('PDF and UTF-8 attachments earn byte-derived CLI extensions despite mislead
       await expect(panel.getByTestId('attachment-chip')).toHaveCount(2);
       await expect(panel.getByTestId('attachment-chip').locator('img')).toHaveCount(0);
       await expectAsks(panel, agent.name);
-      await panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await panel
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       await expect(panel.getByTestId('message-attachment')).toHaveCount(2, { timeout: 30_000 });
       await until(() => agent.received().length === 1, 'typed files reached the agent');
       await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
@@ -198,7 +200,9 @@ test('an agent sees the files of a Chat message in its request and reads them by
       }[] = [];
       try {
         await expectAsks(panel, agent.name);
-        await panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+        await panel
+          .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+          .click();
         marks.push({ event: 'send_clicked', atMs: Date.now() });
         await expect(panel.getByTestId('message-attachment')).toHaveCount(2, { timeout: 30_000 });
         marks.push({ event: 'attachments_visible', atMs: Date.now() });
@@ -274,7 +278,10 @@ test('an agent sees the files of a Chat message in its request and reads them by
       const requestId = agent.received()[0].requestId as string;
       const exchange = panel.getByTestId('ask-entry');
       await expect(exchange).toHaveAttribute('data-ledger-state', 'accepted');
-      await expect(exchange.getByTestId('ask-state')).toHaveText('✓ Delivered');
+      await expect(exchange.getByTestId('ask-state')).toHaveCount(0);
+      await expect(panel.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText(
+        'Delivered',
+      );
       fs.writeFileSync(`${agent.gate}/${requestId}.release`, '');
       const reply = `ask-reply:${sha(Buffer.from(request)).slice(0, 16)}`;
       await expect(exchange.getByTestId('ask-reply')).toHaveText(reply);

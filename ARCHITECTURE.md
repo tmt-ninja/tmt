@@ -101,8 +101,7 @@ owns their module rules and the Core command surface.
 Core owns typed command output and stream selection across human, JSON and
 specialized protocols, as defined in the [command output boundary](.agents/skills/tmt-core-runtime/references/extension-surface.md#command-output-boundary).
 
-Files under `contracts/` are Core contracts owned by tmt-lead, except the channel
-contracts #606 assigns to a squad (`remote-channel-v1.md`: tmt-remote);
+Files under `contracts/` are Core contracts owned by tmt-lead;
 `extensions/<ext>/contracts/` belongs to the squad that owns `<ext>`.
 A contract is the single definition owner: guides and skills link to it and never
 restate it. The directory listing is the contract index.
@@ -168,7 +167,7 @@ verification uses Vite's emitted metadata, kept outside served and archived inve
 ### Main release cuts
 
 A release is a product-prefixed tag on a main commit. `release.yml` admits main
-pushes by cadence, with hourly backup and manual dispatch. Each allocated tag owns an
+pushes by cadence, with a deferred cut after a cadence skip, hourly backup and manual dispatch. Each allocated tag owns an
 independent pipeline; allocation, failed-draft replacement and predecessor history are in
 the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#cut-allocation).
 
@@ -204,13 +203,11 @@ registry, release catalog, process runner, archive parser or memory/MCP layer.
 ## Remote extension
 
 `extensions/tmt-remote` owns the Remote door, its browser SDK and `<dataRoot>/remote/`.
-Behavior: [channel contract](contracts/remote-channel-v1.md) and
-[message v1](contracts/remote-message-v1.md); structure:
+Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 [tmt-remote architecture](.agents/skills/tmt-remote/references/architecture.md).
 
 - **Core.** Core distrusts Remote. Remote calls only public Core JSON through the absolute
-  `TMT_EXECUTABLE`/`tmt-invoke`. `talk --remote` reaches the serving owner, which dispatches
-  to Core under the same ID; finals are receipt-bound Core `reply`s.
+  `TMT_EXECUTABLE`/`tmt-invoke`.
 - **Extensions.** Only Remote's public CLI, browser SDK and `tmt-extension-objects`; no
   private Remote state.
 - **Colab.** Owner-installed at `/r/<prefix>/x/colab/`; see [Colab](#colab-extension).
@@ -229,7 +226,8 @@ no private Core or Remote crate or state dependency. The native architecture gua
 enforces these dependency and decoder boundaries. The sole native writer owns the
 capacity-triggered content cut, edit and bounded recovery receipt in one Colab store transaction.
 
-Trusted parent chrome admits discussion and sends. Author HTML runs in an opaque
+Trusted parent chrome admits discussion and sends and resolves reply block references
+against the visible page projection. Author HTML runs in an opaque
 sandbox frame; its messages are cosmetic claims, never authority. Parent scripts
 and styles are self-hosted. The frame's policy denies network access, but author
 self-navigation can still leak a request. Only the isolated native decoder child
@@ -237,6 +235,6 @@ parses Yjs. No browser route serves plaintext except owner-only local page title
 the browser Worker provides resource containment, not a security sandbox.
 
 The [Colab contract](extensions/tmt-colab/contracts/colab-v1.md) owns behavior and
-hosted packaging. The [Colab skill](.agents/skills/tmt-colab/SKILL.md) routes module,
+the mounted application boundary. The [Colab skill](.agents/skills/tmt-colab/SKILL.md) routes module,
 content, attachment, design-system and verification details. Shared visual sources
 remain owned by [tmt-design](.agents/skills/tmt-design/SKILL.md).

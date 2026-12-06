@@ -248,7 +248,10 @@ for (const surface of ['chat'] as const) {
     await run(page, 'scrollArrival');
     await expect(jump).toBeVisible();
     await scroll(history, 0);
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await expect(window).not.toBeVisible();
     const host = page.locator('#ask-page-fixture');
     const toggle = await pageAction(host, 'Chat');

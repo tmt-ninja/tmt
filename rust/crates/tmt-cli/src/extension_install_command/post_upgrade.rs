@@ -3,7 +3,9 @@
 use super::Human;
 use crate::output::Failure;
 use serde_json::Value;
-use tmt_adapters::native_install::{self, InstallReport, PostUpgradeObservation, Product};
+use tmt_adapters::native_install::{
+    self, DeferredRestart, InstallReport, PostUpgrade, PostUpgradeObservation, Product,
+};
 
 #[derive(Default)]
 pub(super) struct PostUpgradeNotice(Option<&'static str>);
@@ -19,21 +21,33 @@ impl PostUpgradeNotice {
         let core = tmt_adapters::core_executable::selected().ok();
         native_install::observe_before_upgrade(product, executable, core.as_deref())
     }
+    /// Settles the notice. With `deferred`, an admitted Remote restart is handed to the
+    /// caller, which runs it once after its last product; without, it runs here.
     pub fn observe(
         product: Product,
         report: &InstallReport,
         previous: Option<&str>,
         before: PostUpgradeObservation,
+        deferred: Option<&mut Option<DeferredRestart>>,
     ) -> Self {
         let core = tmt_adapters::core_executable::selected().ok();
         let replaced = previous.is_some_and(|old| old != report.version);
-        Self(native_install::post_upgrade_hint(
+        match native_install::post_upgrade_outcome(
             product,
             report,
             replaced,
             core.as_deref(),
             before,
-        ))
+        ) {
+            PostUpgrade::Settled(hint) => Self(hint),
+            PostUpgrade::Restart(restart) => match deferred {
+                Some(slot) => {
+                    *slot = Some(restart);
+                    Self(None)
+                }
+                None => Self(restart.run()),
+            },
+        }
     }
 
     pub fn after_failure(
@@ -41,9 +55,10 @@ impl PostUpgradeNotice {
         error: &std::io::Error,
         previous: Option<&str>,
         before: PostUpgradeObservation,
+        deferred: Option<&mut Option<DeferredRestart>>,
     ) -> Self {
         native_install::activated_report(error)
-            .map(|report| Self::observe(product, report, previous, before))
+            .map(|report| Self::observe(product, report, previous, before, deferred))
             .unwrap_or_default()
     }
 
@@ -87,7 +102,8 @@ mod tests {
                 Product::Remote,
                 &report,
                 None,
-                PostUpgradeObservation::Running
+                PostUpgradeObservation::Running,
+                None
             )
             .0
             .is_none()
@@ -97,7 +113,8 @@ mod tests {
                 Product::Remote,
                 &report,
                 Some(previous),
-                PostUpgradeObservation::Running
+                PostUpgradeObservation::Running,
+                None
             )
             .0
             .is_none()
@@ -107,7 +124,8 @@ mod tests {
                 Product::Remote,
                 &std::io::Error::other("before activation"),
                 Some(previous),
-                PostUpgradeObservation::Running
+                PostUpgradeObservation::Running,
+                None
             )
             .0
             .is_none()

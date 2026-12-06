@@ -19,7 +19,7 @@ fn fixed_token_columns_fit_whole_and_do_not_change_with_the_totals_unit() {
     use Field::*;
     for width in [60, 75, 76, 80, 100, 112, 120, 160] {
         let shown = fields(width, SavingsUnit::Tokens);
-        assert!(shown.contains(&Tokens) && shown.contains(&Saved) && shown.contains(&Percent));
+        assert!(shown.contains(&Tokens) && shown.contains(&Saved) && shown.contains(&Held));
         assert_eq!(shown, fields(width, SavingsUnit::Cost));
         let total = tracks(width, SavingsUnit::Tokens)
             .iter()
@@ -30,7 +30,7 @@ fn fixed_token_columns_fit_whole_and_do_not_change_with_the_totals_unit() {
     }
     assert_eq!(
         fields(160, SavingsUnit::Tokens),
-        vec![Agent, State, Activity, Tokens, Saved, Percent, Held, Mode]
+        vec![Agent, State, Tokens, Activity, Saved, Held, Mode]
     );
 }
 
@@ -113,12 +113,8 @@ fn saved_cells_show_the_supplied_estimate_in_the_shared_unit_and_at_list_price()
             Some("18.2k"),
             "{agent}"
         );
-        assert_eq!(
-            cell(&shown, "SAVED %", agent).as_deref(),
-            Some("18%"),
-            "{agent}"
-        );
         assert!(cell(&shown, "≈ $ USED", agent).is_none(), "{agent}");
+        assert!(cell(&shown, "SAVED %", agent).is_none(), "{agent}");
     }
     assert!(cell(&shown, "≈ $ in", "worker").is_none());
 }
@@ -137,12 +133,12 @@ fn a_sum_that_leaves_agents_out_is_a_lower_bound_and_unknown_never_reads_zero() 
     let shown = grid(&mut app, 160, 40);
     assert_eq!(cell(&shown, "SAVED", "all").as_deref(), Some("≥18.2k"));
     assert_eq!(cell(&shown, "SAVED", "agent-1").as_deref(), Some("—"));
-    assert_eq!(cell(&shown, "SAVED %", "all").as_deref(), Some("18%"));
+    assert!(cell(&shown, "SAVED %", "all").is_none());
     assert!(
         shown
             .concat()
             .concat()
-            .contains("SAVED % covers 1 of 7 agents")
+            .contains("data incomplete (1/7 agents)")
     );
     assert_eq!(sum(&app).cost.value, Some(12_398_600));
     let mut zero = valued_document();
@@ -162,7 +158,7 @@ fn a_sum_that_leaves_agents_out_is_a_lower_bound_and_unknown_never_reads_zero() 
         let shown = digest(&mut app);
         for agent in ["all", "worker"] {
             assert_eq!(cell(&shown, "SAVED", agent).as_deref(), Some("—"));
-            assert_eq!(cell(&shown, "SAVED %", agent).as_deref(), Some("—"));
+            assert!(cell(&shown, "SAVED %", agent).is_none());
         }
     }
 }
@@ -197,13 +193,18 @@ fn the_totals_switch_is_local_and_never_changes_list_units_or_writes_config() {
     let after = grid(&mut app, 160, 36);
     assert!(app.digest_cost);
     assert_eq!(app.workspace_snapshot().unwrap().preferences, preferences);
-    for heading in ["SAVED", "SAVED %", "TOK"] {
+    for heading in ["SAVED", "TOK"] {
         assert_eq!(
             cell(&before, heading, "worker"),
             cell(&after, heading, "worker")
         );
     }
-    assert!(after.concat().concat().contains("≈ $ saved"));
+    assert!(
+        after
+            .concat()
+            .concat()
+            .contains("≈ $12.40 saved  ·  18.2k TOK · list price")
+    );
     app.perform(&crate::action::Action::parse("savings-unit").unwrap());
     assert!(!app.digest_cost);
 }
@@ -247,19 +248,4 @@ fn the_summary_and_the_all_row_share_one_sum_until_its_status_or_window_changes(
     let read = sum(&app);
     assert!(!Rc::ptr_eq(&first, &read), "a new read sums again");
     assert_eq!(*read, *first);
-}
-
-#[test]
-fn digest_redesign_list_has_window_saved_percent_without_used_price() {
-    let _no_commands = crate::runner::forbid_commands();
-    let mut app = valued_board();
-    let shown = digest(&mut app).concat().concat();
-    assert!(
-        shown.contains("SAVED %"),
-        "range percentage is an independent column"
-    );
-    assert!(
-        !shown.contains("≈ $ USED"),
-        "uncomputable used-price column is removed"
-    );
 }

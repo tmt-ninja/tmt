@@ -6,7 +6,7 @@ description: >-
 inputs:
   node-version:
     description: Node.js version.
-    default: 26.12.1
+    default: 26.14.0
   pnpm-version:
     description: pnpm version activated through Corepack.
     default: 10.33.0

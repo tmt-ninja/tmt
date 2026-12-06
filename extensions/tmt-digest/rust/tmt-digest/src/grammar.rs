@@ -285,6 +285,15 @@ pub fn command() -> Command {
                         .help("Savings window ending at the collected evidence watermark"),
                 )
                 .arg(
+                    Arg::new("max-buckets")
+                        .long("max-buckets")
+                        .value_name("N")
+                        .value_parser(
+                            clap::value_parser!(u64).range(1..=crate::history::MAX_BUCKETS),
+                        )
+                        .help("Cut savings.series as Core's consumption.history maxBuckets does (1-720; not with lifetime)"),
+                )
+                .arg(
                     Arg::new("json")
                         .long("json")
                         .required(true)

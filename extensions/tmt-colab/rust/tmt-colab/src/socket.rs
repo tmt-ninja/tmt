@@ -8,7 +8,6 @@ use crate::{
     Result,
     assets::{self, App},
     attachments::slots::StagingSlots,
-    cloud_sync::{self, ActivePage, CloudSync, PageRef},
     control::{self, Control, StopReply},
     keyring::{Layout, StateFault},
     limits, management,
@@ -118,14 +117,6 @@ pub struct MountSocket {
     sync: Option<Server<OwnerAdmission>>,
     objects: Arc<ChannelOwner>,
     slots: Option<Arc<StagingSlots>>,
-    cloud: Option<Cloud>,
-}
-/// Everything the cloud-sync worker is started with, held until the serve loop begins.
-struct Cloud {
-    activity: ActivePage,
-    config: cloud_sync::Config,
-    layout: Layout,
-    owner: [u8; 32],
 }
 #[derive(Clone)]
 struct Browser {
@@ -189,7 +180,6 @@ impl MountSocket {
             sync: None,
             objects: Arc::new(ChannelOwner::new(Arc::new(|| None))),
             slots: None,
-            cloud: None,
         })
     }
     /// Share the serve's owner-activity observations with the owner list (#6474).
@@ -232,29 +222,6 @@ impl MountSocket {
         self.slots = Some(Arc::new(StagingSlots::open(layout)?));
         Ok(self)
     }
-    /// Run the native cloud-sync worker for this space while serving. It follows the pages the
-    /// sync server reports as active and needs the registered sync server first.
-    pub fn with_cloud_sync(
-        mut self,
-        layout: &Layout,
-        owner: [u8; 32],
-        config: cloud_sync::Config,
-    ) -> Result<Self> {
-        let sync = self
-            .sync
-            .as_ref()
-            .ok_or("Cloud sync needs the registered sync server.")?;
-        let activity = ActivePage::default();
-        sync.set_activity(activity.clone())
-            .map_err(|_| "Sync lock poisoned.")?;
-        self.cloud = Some(Cloud {
-            activity,
-            config,
-            layout: layout.clone(),
-            owner,
-        });
-        Ok(self)
-    }
     pub fn run(self, stop: &AtomicBool) -> Result<()> {
         self.run_until_replacement(stop, &AtomicBool::new(false))
             .map(|_| ())
@@ -264,7 +231,7 @@ impl MountSocket {
     /// no new request is admitted; already admitted saves and maintenance finish before close.
     /// The caller performs normal door cleanup after this socket and registration close.
     pub fn run_until_replacement(
-        mut self,
+        self,
         stop: &AtomicBool,
         replacement: &AtomicBool,
     ) -> Result<bool> {
@@ -279,19 +246,6 @@ impl MountSocket {
                 Arc::clone(&self.objects),
                 Arc::clone(slots),
                 Arc::clone(registration),
-                sync.clone(),
-            )?),
-            _ => None,
-        };
-        let activity = self.cloud.as_ref().map(|cloud| cloud.activity.clone());
-        let cloud = match (self.cloud.take(), &self.sync) {
-            (Some(cloud), Some(sync)) => Some(CloudSync::serve(
-                Arc::clone(&self.objects),
-                cloud.activity,
-                cloud.config,
-                cloud.layout,
-                cloud.owner,
-                self.browser.space_id.clone(),
                 sync.clone(),
             )?),
             _ => None,
@@ -372,7 +326,6 @@ impl MountSocket {
                     let objects = Arc::clone(&self.objects);
                     let slots = self.slots.clone();
                     let rekey = rekeyer.as_ref().map(Rekeyer::nudge);
-                    let activity = activity.clone();
                     let handle =
                         thread::Builder::new()
                             .name("colab-socket".into())
@@ -389,7 +342,6 @@ impl MountSocket {
                                         objects: &objects,
                                         slots: slots.as_deref(),
                                         rekey: rekey.as_ref(),
-                                        activity: activity.as_ref(),
                                     },
                                 )
                             })?;
@@ -411,9 +363,6 @@ impl MountSocket {
         self.objects.close();
         if let Some(rekeyer) = rekeyer {
             rekeyer.stop();
-        }
-        if let Some(cloud) = cloud {
-            cloud.stop();
         }
         let mut panicked = false;
         for worker in workers {
@@ -463,8 +412,6 @@ struct MountedServices<'a> {
     objects: &'a ChannelOwner,
     slots: Option<&'a StagingSlots>,
     rekey: Option<&'a Nudge>,
-    /// Wakes the cloud-sync worker for a page.
-    activity: Option<&'a ActivePage>,
 }
 fn serve(
     mut socket: UnixStream,
@@ -480,7 +427,6 @@ fn serve(
         objects,
         slots,
         rekey,
-        activity,
     } = services;
     let request = match acquire(&mut socket) {
         Ok(request) => request,
@@ -827,20 +773,6 @@ fn serve(
                 if let Some(rekey) = rekey {
                     rekey.now();
                 }
-                // Links, members and policy decide what the cloud copy must hold or no longer hold,
-                // so the worker looks at the pages they concern without waiting for an edit.
-                if let (Some(activity), Some(registration)) = (activity, registration) {
-                    for page in &committed.touched {
-                        let epoch = registration.lock().ok().and_then(|r| r.page_epoch(page));
-                        if let Some(epoch) = epoch {
-                            activity.touch(PageRef {
-                                space: browser.space_id.clone(),
-                                page: page.clone(),
-                                epoch,
-                            });
-                        }
-                    }
-                }
                 if let Some(page) = committed.deleted_page
                     && let Some(source) =
                         registration.and_then(|service| service.lock().ok()?.save_source())
@@ -1047,6 +979,8 @@ fn serve(
                         waiting: false,
                         needs_you: 0,
                         author: None,
+                        icon: None,
+                        todo_count: None,
                         work: None,
                     },
                     readings: Vec::new(),
@@ -1249,15 +1183,27 @@ fn serve(
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|reason| !reason.is_empty());
             let as_of = registration::now_ms()?;
-            let state = crate::work_index::computed_state(
-                todo.map(|t| (usize::from(t.checked), 1))
-                    .or(projection.todo_counts),
-                blocked,
-                projection.summary.waiting,
-                known.then_some(statuses.as_slice()),
-                owner_activity,
-                as_of,
-            );
+            let todos = todo
+                .map(|t| (usize::from(t.checked), 1))
+                .or(projection.todo_counts);
+            let state = |needs_you| {
+                crate::work_index::computed_state(
+                    todos,
+                    blocked,
+                    needs_you,
+                    known.then_some(statuses.as_slice()),
+                    owner_activity,
+                    as_of,
+                )
+            };
+            let page_state = state(projection.summary.waiting);
+            // A page of blocks marks its waiting questions in its outline (#6997), and only
+            // questions wait on one: its own status names the rest of its work. `state` keeps
+            // them for the page list, so Work home still finds the page.
+            let own_state = (todo.is_none() && projection.todo_counts.is_some())
+                .then(|| state(false))
+                .filter(|own| *own != page_state);
+            let state = page_state;
             let activity = activity.map(|activity| serde_json::json!({"state":activity.state,"lastActivityMs":activity.last_activity_ms,"observedAtMs":activity.observed_at_ms}));
             // Each section reads the facts of the PRs it links to, read once above for the page
             // (#6619).
@@ -1283,6 +1229,9 @@ fn serve(
             }
             if projection.sections_omitted {
                 result["sectionsOmitted"] = serde_json::json!(true);
+            }
+            if let Some(own) = own_state {
+                result["ownState"] = serde_json::json!(own);
             }
             let current = service
                 .lock()
@@ -1668,30 +1617,60 @@ fn serve(
     }
     if request.method == "GET"
         && request.owner.is_some()
-        && let Some((kind, bytes)) = browser.app.as_ref().and_then(|app| app.find(&request.path))
+        && let Some(app) = &browser.app
     {
-        let policy = if request.path == "/renderer.html" {
-            assets::RENDERER_POLICY
-        } else {
-            assets::POLICY
-        };
-        // Preserve the verified internal mount when legacy entry discovery canonicalizes
-        // the visible location. Assets and API never resolve relative to the short URL.
-        if matches!(request.path.as_str(), "/" | "/index.html")
-            && let Some(mount) = crate::short_links::mounted_root(request.mount.as_deref())
-            && let Ok(html) = std::str::from_utf8(bytes)
+        if request.path == "/assets/colab-module.js"
+            && let Some(location) = app.versioned_module_location()
         {
-            let html = html.replace(
-                "</head>",
-                &format!("<meta name=\"tmt-colab-mount\" content=\"{mount}\"></head>"),
+            let _ = response_with_headers(
+                &mut socket,
+                307,
+                b"",
+                "text/plain; charset=utf-8",
+                assets::POLICY,
+                &format!("Location: {location}\r\n"),
             );
-            let _ = response_with_policy(&mut socket, 200, html.as_bytes(), kind, policy);
-        } else if assets::is_runtime_chunk(&request.path) {
-            let _ = response_immutable(&mut socket, bytes, kind, policy);
-        } else {
-            let _ = response_with_policy(&mut socket, 200, bytes, kind, policy);
+            return;
         }
-        return;
+        if let Some((kind, bytes)) = app.versioned_asset(&request.path) {
+            let _ = if kind == "text/javascript; charset=utf-8" {
+                write_response(
+                    &mut socket,
+                    200,
+                    bytes,
+                    kind,
+                    assets::POLICY,
+                    PRIVATE_IMMUTABLE,
+                    limits::RESPONSE,
+                )
+            } else {
+                response_with_policy(&mut socket, 200, bytes, kind, assets::POLICY)
+            };
+            return;
+        }
+        if let Some((kind, bytes)) = app.find(&request.path) {
+            let policy = if request.path == "/renderer.html" {
+                assets::RENDERER_POLICY
+            } else {
+                assets::POLICY
+            };
+            if matches!(request.path.as_str(), "/" | "/index.html")
+                && let Ok(html) = std::str::from_utf8(bytes)
+            {
+                let mut html = app.version_index(html);
+                // Legacy entry discovery can canonicalize the visible URL to a short link.
+                if let Some(mount) = crate::short_links::mounted_root(request.mount.as_deref()) {
+                    html = html.replace(
+                        "</head>",
+                        &format!("<meta name=\"tmt-colab-mount\" content=\"{mount}\"></head>"),
+                    );
+                }
+                let _ = response_with_policy(&mut socket, 200, html.as_bytes(), kind, policy);
+            } else {
+                let _ = response_with_policy(&mut socket, 200, bytes, kind, policy);
+            }
+            return;
+        }
     }
     // A page's deep link (Home's recent pages, #4218): the app keeps one mounted entry, so the
     // owner is sent on to it with the page as the fragment target it already accepts. Static
@@ -2240,6 +2219,7 @@ fn response_immutable(
     write_response(socket, 200, body, kind, policy, IMMUTABLE, limits::RESPONSE)
 }
 const IMMUTABLE: &str = "Cache-Control: public, max-age=31536000, immutable\r\n";
+const PRIVATE_IMMUTABLE: &str = "Cache-Control: private, max-age=31536000, immutable\r\n";
 const NO_STORE: &str = "Cache-Control: no-store\r\n";
 /// One response written, and its peer's close awaited, within `wait` altogether. `headers` carries the
 /// response's `Cache-Control` line (`NO_STORE` or `IMMUTABLE`) and any others.

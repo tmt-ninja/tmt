@@ -1,12 +1,15 @@
 //! The supervisor against real pseudo-terminals, in this process: the programs
 //! are model-free `sh` one-liners and every client is a real socket connection.
 
-use super::{Connection, Launch, Supervisor, lock_path, socket_path, supervisor::MAX_CLIENTS};
+use super::{
+    Connection, Launch, Supervisor, lock_path, script_path, socket_path, supervisor::MAX_CLIENTS,
+};
 use crate::{private_file::ensure_private_directory, test_support::TestDirectory};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
+use std::num::NonZeroU16;
 use std::{
     ffi::OsString,
     fs,
@@ -433,7 +436,11 @@ fn snapshot(connection: &mut Connection) -> Snapshot {
             }
             ServerMessage::SnapshotEnd(at) => {
                 assert!(started, "an end before a start");
-                let mut screen = vt100::Parser::new(at.rows, at.cols, 0);
+                let mut screen = vt100::Parser::new(
+                    NonZeroU16::new(at.rows).unwrap(),
+                    NonZeroU16::new(at.cols).unwrap(),
+                    0,
+                );
                 screen.process(&data);
                 return Snapshot {
                     before,
@@ -491,7 +498,7 @@ fn a_snapshot_rebuilds_the_screen_with_its_colors_cursor_and_input_modes() {
 
     let rebuilt = snapshot(&mut client);
     let screen = rebuilt.screen.screen();
-    assert_eq!(screen.size(), (30, 100));
+    assert_eq!((screen.size().0.get(), screen.size().1.get()), (30, 100));
     assert_eq!(screen.contents(), "red plain\nnext");
     assert_eq!(screen.cell(0, 0).unwrap().fgcolor(), vt100::Color::Idx(1));
     assert_eq!(screen.cell(0, 4).unwrap().fgcolor(), vt100::Color::Default);
@@ -921,6 +928,8 @@ fn host_controls_pin_the_pane_marker_and_keep_only_the_visible_screen() {
             terminal: false,
             terminal_detail: false,
             terminal_run: false,
+            terminal_rename: false,
+            terminal_script: false,
         }
     );
     let deadline = Instant::now() + WAIT;
@@ -1792,6 +1801,8 @@ fn an_extra_terminal_names_its_owner_and_says_when_a_program_holds_it() {
             terminal: true,
             terminal_detail: true,
             terminal_run: true,
+            terminal_rename: true,
+            terminal_script: false,
         }
     );
     assert!(matches!(
@@ -1837,6 +1848,103 @@ fn an_extra_terminal_names_its_owner_and_says_when_a_program_holds_it() {
             ControlReply::Error(_)
         ));
     }
+    close(&terminal.directory, &terminal.id);
+}
+
+fn incarnation(pid: u64) -> tmt_core::endpoint::ProcessIncarnation {
+    match crate::process::runtime::observe_runtime_process(
+        &crate::process::UnixCommandRunner,
+        pid,
+        Instant::now() + WAIT,
+    )
+    .unwrap()
+    {
+        crate::process::runtime::ProcessObservation::Live(process) => process,
+        other => panic!("process {pid} is not live: {other:?}"),
+    }
+}
+
+#[test]
+fn a_stop_key_is_typed_only_for_the_exact_foreground_process() {
+    use tmt_pty_protocol::{Control, ControlReply, FEATURE_STOP_KEYS, StopKey, StopKeyResult};
+    let member = Member::start(&["sh", "-c", "read l; echo got:[$l]"]);
+    let mut client = member.connect();
+    assert_eq!(
+        client.control(Control::Features, WAIT).unwrap(),
+        ControlReply::Features(FEATURE_STOP_KEYS)
+    );
+    let agent = incarnation(u64::from(member.pid));
+    let key =
+        |process: &tmt_core::endpoint::ProcessIncarnation, start: &str, key| Control::StopKey {
+            pid: process.pid(),
+            start: start.into(),
+            key,
+        };
+    // This test process is alive but outside the terminal's foreground group.
+    let outsider = incarnation(u64::from(std::process::id()));
+    assert_eq!(
+        client
+            .control(
+                key(
+                    &outsider,
+                    outsider.start_identity(),
+                    StopKey::Command("/no".into())
+                ),
+                WAIT
+            )
+            .unwrap(),
+        ControlReply::StopKeyed(StopKeyResult::NotForeground)
+    );
+    assert_eq!(
+        client
+            .control(
+                key(
+                    &agent,
+                    "ps-v1:not its start",
+                    StopKey::Command("/no".into())
+                ),
+                WAIT
+            )
+            .unwrap(),
+        ControlReply::StopKeyed(StopKeyResult::Replaced)
+    );
+    for typed in [StopKey::Command("/exit".into()), StopKey::Enter] {
+        assert_eq!(
+            client
+                .control(key(&agent, agent.start_identity(), typed), WAIT)
+                .unwrap(),
+            ControlReply::StopKeyed(StopKeyResult::Typed)
+        );
+    }
+    // Only the exact foreground process's keys arrived: nothing from the refusals.
+    collect(&mut client, says("got:[/exit]"));
+    collect(&mut client, exited(Exit::Code(0)));
+    member.finish().unwrap();
+}
+
+#[test]
+fn an_extra_terminal_types_no_stop_key() {
+    use tmt_pty_protocol::{Control, ControlReply, StopKey};
+    let terminal = start_terminal(&["/bin/sh", "-i"], alive());
+    let mut client = terminal.connect();
+    assert_eq!(
+        client.control(Control::Features, WAIT).unwrap(),
+        ControlReply::Features(0)
+    );
+    let shell = incarnation(u64::from(terminal.pid));
+    assert!(matches!(
+        client
+            .control(
+                Control::StopKey {
+                    pid: shell.pid(),
+                    start: shell.start_identity().into(),
+                    key: StopKey::Enter,
+                },
+                WAIT
+            )
+            .unwrap(),
+        ControlReply::Error(_)
+    ));
     close(&terminal.directory, &terminal.id);
 }
 
@@ -1907,6 +2015,77 @@ fn terminal_command_refuses_a_different_launch_without_typing_into_the_shell() {
     );
     collect(&mut client, says("FENCE-DONE"));
     assert_eq!(std::fs::read_to_string(output).unwrap(), "ok");
+    close(&terminal.directory, &terminal.id);
+}
+
+#[test]
+fn a_multi_line_script_is_one_submission_in_the_same_shell_and_leaves_no_file() {
+    use tmt_pty_protocol::{Control, ControlReply, TerminalRunResult};
+    let terminal = start_terminal(&["/bin/sh", "-i"], alive());
+    let mut client = terminal.connect();
+    assert!(matches!(
+        client.control(Control::Capabilities, WAIT).unwrap(),
+        ControlReply::Capabilities {
+            terminal_script: true,
+            ..
+        }
+    ));
+    client
+        .control(Control::Paste(b"printf 'READY-%s\\n' SHELL".to_vec()), WAIT)
+        .unwrap();
+    client.control(Control::Enter, WAIT).unwrap();
+    collect(&mut client, says("READY-SHELL"));
+    let place = terminal._root.path.join("script-place");
+    std::fs::create_dir(&place).unwrap();
+    let run = |command: String| Control::TerminalRun {
+        owner: "11111111-1111-4111-8111-111111111111".into(),
+        member_pid: 123,
+        member_start: "test-start".into(),
+        command,
+    };
+    // Three lines that only work as one unit in one shell: a directory change and a
+    // variable carry into the last line.
+    let script = format!(
+        "cd '{}'\nscript_word=three-lines\n\tprintf 'SCRIPT-%s-%s\\n' \"$script_word\" \"${{PWD##*/}}\"",
+        place.display()
+    );
+    assert_eq!(
+        client.control(run(script), WAIT).unwrap(),
+        ControlReply::TerminalRan(TerminalRunResult::Submitted)
+    );
+    let seen = collect(&mut client, says("SCRIPT-three-lines-script-place"));
+    assert!(
+        !seen.text.contains("script_word=three-lines"),
+        "the lines were typed at the prompt instead of run as one script: {:?}",
+        seen.text
+    );
+    assert!(!script_path(&terminal.directory, &terminal.id).exists());
+    // The script ran in the terminal's own shell, which keeps what it changed.
+    assert_eq!(
+        client
+            .control(run("printf 'AFTER-%s\\n' \"$script_word\"".into()), WAIT)
+            .unwrap(),
+        ControlReply::TerminalRan(TerminalRunResult::Submitted)
+    );
+    collect(&mut client, says("AFTER-three-lines"));
+    // A TAB typed at a prompt asks the shell to complete; a one-line command with one runs
+    // from the file too, and the staging leaves no variable in the shell.
+    assert_eq!(
+        client
+            .control(
+                run("printf 'TAB-%s-[%s]\\n'\tone-line \"${__tmt_script-none}\"".into()),
+                WAIT
+            )
+            .unwrap(),
+        ControlReply::TerminalRan(TerminalRunResult::Submitted)
+    );
+    let seen = collect(&mut client, says("TAB-one-line-[none]"));
+    assert!(
+        seen.text.contains(" eval "),
+        "the TAB command was typed raw: {:?}",
+        seen.text
+    );
+    assert!(!script_path(&terminal.directory, &terminal.id).exists());
     close(&terminal.directory, &terminal.id);
 }
 
@@ -1982,6 +2161,52 @@ fn terminal_exec_input_fixture() {
 }
 
 #[test]
+fn a_snapshot_keeps_the_bottom_prompt_when_the_member_shrinks_and_grows() {
+    let (member, gate) = Gate::member(r"printf 'one\ntwo\nthree\nfour\nask> '; read l");
+    let mut client = member.connect();
+    client.send(&ClientMessage::Resize(size(12, 5))).unwrap();
+    gate.open();
+    collect(&mut client, says("ask> "));
+
+    for (height, expected) in [
+        (5, "one\ntwo\nthree\nfour\nask> "),
+        (3, "three\nfour\nask> "),
+        (5, "\n\nthree\nfour\nask> "),
+    ] {
+        client
+            .send(&ClientMessage::Resize(size(12, height)))
+            .unwrap();
+        let rebuilt = snapshot(&mut client);
+        let screen = rebuilt.screen.screen();
+        assert_eq!(screen.size().0.get(), height);
+        assert_eq!(screen.contents(), expected);
+        assert_eq!(screen.cursor_position(), (height - 1, 5));
+    }
+}
+
+#[test]
+fn invalid_launch_sizes_are_refused_before_opening_a_terminal() {
+    let root = TestDirectory::short();
+    let directory = root.path.join("pty");
+    for invalid in [
+        Size { cols: 0, rows: 24 },
+        Size { cols: 80, rows: 0 },
+        Size {
+            cols: 80,
+            rows: tmt_pty_protocol::MAX_DIMENSION + 1,
+        },
+    ] {
+        let mut launch = launch(&directory, "pty_test", &["/bin/sh", "-c", "exit 1"]);
+        launch.size = invalid;
+        let Err(error) = Supervisor::start(launch) else {
+            panic!("accepted an invalid size: {invalid:?}");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(!directory.exists(), "launch opened a terminal directory");
+    }
+}
+
+#[test]
 fn a_resize_that_clips_a_wide_cell_survives_a_write_over_its_remaining_half() {
     // #6984: a wide character in the last two columns, a resize one column narrower, then a
     // write at the column that kept its first half. vt100 0.16.2 panicked on that write.
@@ -1997,6 +2222,7 @@ fn a_resize_that_clips_a_wide_cell_survives_a_write_over_its_remaining_half() {
     collect(&mut client, says("fresh"));
 
     let rebuilt = snapshot(&mut client);
-    assert_eq!(rebuilt.screen.screen().size(), (2, 7));
+    let (rows, cols) = rebuilt.screen.screen().size();
+    assert_eq!((rows.get(), cols.get()), (2, 7));
     assert_eq!(rebuilt.screen.screen().contents(), "      x\nfresh");
 }

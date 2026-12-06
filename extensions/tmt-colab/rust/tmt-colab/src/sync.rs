@@ -3,7 +3,6 @@
 mod edit_requests;
 pub(crate) mod wire;
 use crate::{
-    cloud_sync::{ActivePage, PageRef},
     limits,
     store::{self, Accepted, Store, StreamScope},
 };
@@ -78,16 +77,6 @@ impl From<store::Fault> for Code {
             _ => Self::Invalid,
         }
     }
-}
-/// One admitted object of [`Server::ingest_bootstrap`]: a checkpoint or fold, or the update a
-/// fold binds.
-pub struct Bootstrapped {
-    pub namespace: store::Namespace,
-    pub hash: [u8; 32],
-    pub previous: [u8; 32],
-    pub bytes: Vec<u8>,
-    /// The device that signed a fold.
-    pub signer: Option<String>,
 }
 /// The trusted caller resolves live device/page/epoch authority from its verified
 /// owner log and certificate chain. It must reject expired/revoked principals,
@@ -705,11 +694,6 @@ struct State<A> {
     saving: HashMap<(String, String), Saving>,
     /// A service replacement finishes admitted saves but admits no new peer mutations.
     draining: bool,
-    /// Tells the cloud-sync worker which page was last opened or written. Nothing waits on it
-    /// unless the serve runs the worker.
-    activity: ActivePage,
-    /// Pages where a link session stored its own original, which may carry an edit request: the
-    /// connection that polls next settles them all once it is outside the lock.
     requests_due: edit_requests::Due,
 }
 /// Shared queue/admission/store owner. No worker threads; dropping a Connection
@@ -846,13 +830,6 @@ impl Server<crate::registration::OwnerAdmission> {
             if let Some(combined) = &combined {
                 state.announce_combined(&outputs.0, combined);
             }
-            if let Ok(epoch) = values::decimal(&job.manifest.epoch, false) {
-                state.activity.touch(PageRef {
-                    space: job.manifest.space_id.clone(),
-                    page: job.manifest.page_id.clone(),
-                    epoch,
-                });
-            }
         }
         Ok(crate::page::Published {
             record: committed.record,
@@ -931,7 +908,6 @@ impl Server<crate::registration::OwnerAdmission> {
             )?;
         if report.error.is_some() && !dry_run {
             // A stream may have committed before failure; reconnect readers to its new cut.
-            state.activity.nudge();
             for peer in state.peers.values_mut() {
                 if peer.scope.as_ref().is_some_and(|scope| scope.page == page) {
                     peer.end(Code::ResyncRequired);
@@ -1172,99 +1148,8 @@ impl<A: Admission> Server<A> {
             next: 0,
             saving: HashMap::new(),
             draining: false,
-            activity: ActivePage::default(),
             requests_due: edit_requests::Due::default(),
         })))
-    }
-    /// Apply one original read from the cloud. The caller has already admitted its author and
-    /// passes the key that author's chain proves; the original is then checked and stored by the
-    /// same code as a browser append and announced to the peers that follow its page. Nothing is
-    /// sent to an Ask or a reply, and nothing here queues the original for publication.
-    pub fn ingest(
-        &self,
-        scope: &SyncScope,
-        bytes: &[u8],
-        author_key: &[u8; 32],
-    ) -> Result<Accepted, Code> {
-        if bytes.is_empty() || bytes.len() > limits::OBJECT_BYTES {
-            return Err(Code::Invalid);
-        }
-        let decoded = object::Envelope::from_bytes(bytes)?;
-        let header = object::Header::decode(decoded.header())?;
-        let principal = header.context.author_device.clone();
-        let checked = Checked::new(
-            scope,
-            &principal,
-            AppendRequest {
-                stream: principal.clone(),
-                seq: header.context.stream_seq.clone(),
-                hash: values::encode_binary(&decoded.hash()?),
-                bytes: bytes.to_vec(),
-                object_id: None,
-            },
-        )?;
-        let mut state = self.0.lock().map_err(|_| Code::Denied)?;
-        if state.draining {
-            return Err(Code::ResyncRequired);
-        }
-        state.apply(None, scope, &principal, &checked, author_key, false)
-    }
-    /// Install the checkpoint pair (or owner fold pair) the cloud delivered for a stream this
-    /// machine holds nothing of, in the Store's one bootstrap transaction, then announce each
-    /// stored checkpoint as for a local compact. The caller has already admitted every object and
-    /// the anchor a fold binds. Nothing is queued for publication.
-    pub fn ingest_bootstrap(
-        &self,
-        scope: &SyncScope,
-        stream: &str,
-        seq: u64,
-        anchor: Option<&Bootstrapped>,
-        objects: &[Bootstrapped],
-    ) -> Result<Accepted, Code> {
-        let epoch = values::decimal(&scope.epoch, false)?;
-        let at = StreamScope {
-            page: &scope.page,
-            epoch,
-            stream,
-        };
-        fn envelope<'a>(
-            scope: StreamScope<'a>,
-            seq: u64,
-            object: &'a Bootstrapped,
-        ) -> store::Envelope<'a> {
-            store::Envelope {
-                scope,
-                namespace: object.namespace,
-                seq,
-                hash: object.hash,
-                previous: object.previous,
-                bytes: &object.bytes,
-            }
-        }
-        let anchor = anchor.map(|object| envelope(at, seq, object));
-        let installed: Vec<store::Bootstrapped<'_>> = objects
-            .iter()
-            .map(|object| store::Bootstrapped {
-                envelope: envelope(at, seq, object),
-                signer: object.signer.as_deref(),
-            })
-            .collect();
-        let mut state = self.0.lock().map_err(|_| Code::Denied)?;
-        if state.draining {
-            return Err(Code::ResyncRequired);
-        }
-        let accepted = state.store.bootstrap(anchor.as_ref(), &installed)?;
-        if accepted == Accepted::New {
-            for object in objects {
-                state.announce_checkpoint(scope, stream, object.namespace, seq);
-            }
-        }
-        Ok(accepted)
-    }
-    /// Share the activity the cloud-sync worker waits on.
-    pub fn set_activity(&self, activity: ActivePage) -> Result<(), Code> {
-        self.0.lock().map_err(|_| Code::Denied)?.activity = activity;
-        Ok(())
     }
     /// A preparation outside the mutex remains a live operation until its saved outcome settles.
     pub fn is_idle(&self) -> bool {
@@ -1371,7 +1256,6 @@ impl<A: Admission> DetachedCatchup<A> {
             next: 1,
             saving: HashMap::new(),
             draining: false,
-            activity: ActivePage::default(),
             requests_due: edit_requests::Due::default(),
         };
         // The consumer already admitted current membership and eligible opaque
@@ -1433,7 +1317,6 @@ impl<A: Admission> State<A> {
         if !report.compacted {
             return;
         }
-        self.activity.nudge();
         let mut scopes: Vec<SyncScope> = Vec::new();
         for scope in self
             .peers
@@ -1557,10 +1440,6 @@ impl<A: Admission> State<A> {
             return Err(Code::ResyncRequired);
         }
         self.peers.get_mut(&id).ok_or(Code::Denied)?.scope = Some(scope.clone());
-        let writes = matches!(
-            &frame,
-            Frame::Append { .. } | Frame::Chunk { .. } | Frame::Compact { .. }
-        );
         let subscribing = matches!(&frame, Frame::Subscribe { .. });
         match frame {
             Frame::Object { .. } => return Err(Code::Invalid),
@@ -1971,22 +1850,7 @@ impl<A: Admission> State<A> {
                 self.reply_save(id, &scope, "saveresult", &reply)?;
             }
         }
-        // Foreground subscriptions select a page; Hello also serves bounded title reads.
-        // Retain write wakes, including the wake after each successful store above.
-        if writes || subscribing {
-            self.touch(&scope);
-        }
         Ok(None)
-    }
-    /// Ask the cloud-sync worker to look at this page.
-    fn touch(&self, scope: &SyncScope) {
-        if let Ok(epoch) = values::decimal(&scope.epoch, false) {
-            self.activity.touch(PageRef {
-                space: scope.space.clone(),
-                page: scope.page.clone(),
-                epoch,
-            });
-        }
     }
     /// An assembled source, once its bytes match the digest the client bound to it.
     fn save_job(
@@ -2277,7 +2141,6 @@ impl<A: Admission> State<A> {
             if let Some(combined) = &combined {
                 self.announce_combined(&scope, combined);
             }
-            self.touch(&scope);
         }
         Ok(SaveFinish::Replied(Box::new(reply)))
     }

@@ -14,7 +14,7 @@
   max-width: 100%;
   overflow: auto;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .tui-frame-scroll:focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
@@ -58,7 +58,7 @@ tmt-tui-frame,
   box-sizing: border-box;
   max-width: 100%;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   padding: var(--tmt-ui-ref-space-2);
   background: var(--tmt-ui-surface-paper);
   color: var(--tmt-ui-color-text);

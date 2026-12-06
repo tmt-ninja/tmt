@@ -67,7 +67,7 @@ for (const width of [1440, 800])
         else {
           await page
             .getByRole('listbox', { name: 'Insert a block' })
-            .getByRole('option', { name: /^Paragraph/ })
+            .getByRole('option', { name: 'Text Plain text /text', exact: true })
             .click();
           await expect
             .poll(() =>
@@ -89,7 +89,7 @@ for (const width of [1440, 800])
 
 for (const width of [1440, 800])
   for (const block of ['two', 'nested'] as const)
-    test(`at ${width}px the ${block} block's handle is on the screen and clear of the sidebar`, async ({
+    test(`at ${width}px the ${block} block's handle is on the screen and inside the page`, async ({
       page,
     }) => {
       await mountShell(page, width);
@@ -99,12 +99,9 @@ for (const width of [1440, 800])
       const handle = target.locator(':scope > [data-slot="block-handle"]');
       await expect(handle).toBeVisible();
       const box = (await handle.boundingBox())!;
-      // Both buttons are inside the window, and beside the sidebar where there is one.
+      // Both buttons are inside the window; the closed menu floats and takes no room (#7026).
       expect(box.x).toBeGreaterThanOrEqual(0);
-      if (width === 1440) {
-        const rail = (await page.locator('.tmt-ui-rail').boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(rail.x + rail.width);
-      }
+      await expect(page.locator('.tmt-ui-rail')).toBeHidden();
       // And inside the page root, so a pointer on the way to them has not left the page.
       const root = (await page.locator('.structured-page-stage .tmt-block-doc').boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(root.x);
@@ -127,7 +124,9 @@ for (const width of [1440, 800, 390])
     const text = await textEdge(page, '.structured-page-stage [data-block-id="one"]');
     // No work row under the title any more (#6652): the blocks start right under it.
     await expect(page.locator('.page-mobile-title .work-band')).toHaveCount(0);
-    if (width > 900) expect(text).toBe(await textEdge(page, '.page-mobile-title h1'));
+    if (width > 900) {
+      expect(await textEdge(page, '.page-mobile-title h1')).toBe(text);
+    }
   });
 
 test('at 390px the handle sits at its block’s end, inside the window, as the design system says', async ({
@@ -234,7 +233,7 @@ test('at 390px the page tools step aside while a block’s actions sheet is open
   page,
 }) => {
   await mountShell(page, 390);
-  const tools = page.locator('.selection-mode');
+  const tools = page.locator('.tmt-side-rail');
   await expect(tools).toBeVisible();
   const block = page.locator('.structured-page-stage [data-block-id="two"]');
   await block.click();

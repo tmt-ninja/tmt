@@ -11,7 +11,7 @@
 //! serving the same terminal and screen until Core relaunches a program on it
 //! (`Control::Relaunch`) or closes it (`Control::Close`).
 
-use super::{lock_path, socket_path, validate};
+use super::{lock_path, script_path, socket_path, validate};
 use crate::{file_lock, private_file::ensure_private_directory};
 use nix::{
     errno::Errno,
@@ -24,8 +24,9 @@ use nix::{
         termios::{SetArg, Termios, tcgetattr, tcsetattr},
         wait::{WaitPidFlag, WaitStatus, waitpid},
     },
-    unistd::{Pid, tcgetpgrp, ttyname},
+    unistd::{Pid, getpgid, tcgetpgrp, ttyname},
 };
+use std::num::NonZeroU16;
 use std::{
     collections::VecDeque,
     ffi::OsString,
@@ -33,7 +34,7 @@ use std::{
     io::{self, Read, Write},
     os::fd::AsFd,
     os::unix::{
-        fs::PermissionsExt,
+        fs::{OpenOptionsExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
@@ -74,6 +75,8 @@ const HANGUP_GRACE: Duration = Duration::from_secs(2);
 const RELAUNCH_ADMISSION: Duration = Duration::from_secs(90);
 /// How often an extra terminal checks that its member still runs.
 const OWNER_CHECK: Duration = Duration::from_secs(1);
+/// The most a stop key waits to prove its process; the serve loop is paused meanwhile.
+const STOP_KEY_OBSERVATION: Duration = Duration::from_millis(500);
 
 /// Where and how to run one member.
 pub struct Launch {
@@ -137,13 +140,37 @@ fn shell_executable(program: &std::ffi::OsStr) -> Option<PathBuf> {
 struct Files {
     socket: PathBuf,
     lock: PathBuf,
+    /// A submitted script the shell has not read yet; normally it removes the file itself.
+    script: PathBuf,
 }
 
 impl Drop for Files {
     fn drop(&mut self) {
+        let _ = fs::remove_file(&self.script);
         let _ = fs::remove_file(&self.socket);
         let _ = fs::remove_file(&self.lock);
     }
+}
+
+/// Shells whose `$(cat …)`, `&&` and `eval` run a submitted script as one unit.
+fn posix_shell(executable: &Path) -> bool {
+    executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            matches!(
+                name,
+                "sh" | "bash" | "dash" | "zsh" | "ksh" | "mksh" | "ash" | "yash"
+            )
+        })
+}
+
+/// One typed line that reads the script, removes its file and runs it in the current shell,
+/// so the lines are one unit, an `exit` in them leaves no file behind and no variable is
+/// left in the member's shell (#7254).
+fn script_line(path: &Path) -> String {
+    let quoted = format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
+    format!(" eval \"$(cat {quoted} && rm -f {quoted})\"")
 }
 
 enum Fate {
@@ -333,6 +360,8 @@ pub struct Supervisor {
     /// An extra terminal's shell name (#6112): the started program's file name
     /// without a login dash, cleaned as display text.
     shell_name: Option<String>,
+    /// The optional display name of this live member terminal.
+    terminal_name: Option<String>,
     /// The selected shell binary, separate from its untrusted display name.
     shell_executable: Option<PathBuf>,
     // Drop order: the files go before the lock is released.
@@ -354,6 +383,7 @@ impl Supervisor {
             terminal: extra,
         } = launch;
         validate(&directory, &id)?;
+        let (rows, cols) = screen_dimensions(size)?;
         let Some((name, arguments)) = program.split_first() else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -398,12 +428,14 @@ impl Supervisor {
                 {
                     continue;
                 }
+                let _ = fs::remove_file(script_path(&directory, other));
                 let _ = fs::remove_file(entry.path());
             }
         }
         let files = Files {
             socket: socket_path(&directory, &id),
             lock: lock_path(&directory, &id),
+            script: script_path(&directory, &id),
         };
         // Holding the lock, a socket file here is a dead supervisor's leftover.
         match fs::remove_file(&files.socket) {
@@ -446,7 +478,7 @@ impl Supervisor {
             active: None,
             input: VecDeque::new(),
             owner: nix::unistd::geteuid().as_raw(),
-            screen: vt100::Parser::new(size.rows, size.cols, 0),
+            screen: vt100::Parser::new(rows, cols, 0),
             marker: None,
             last_key: None,
             launch_ready: false,
@@ -455,6 +487,7 @@ impl Supervisor {
             paused: false,
             foreground: (Instant::now(), false),
             shell_name: extra.as_ref().and_then(|_| shell_name(name)),
+            terminal_name: None,
             shell_executable,
             terminal: extra.map(|extra| (extra, Instant::now())),
             _files: files,
@@ -695,6 +728,71 @@ impl Supervisor {
             group.as_raw().unsigned_abs().into(),
             Instant::now() + FOREGROUND_READ,
         )
+    }
+
+    /// Write a multi-line script to this terminal's private file and return the one line
+    /// that runs it. `None` submits nothing: the shell cannot run scripts, or the file
+    /// could not be created fresh (an earlier script not read yet counts as busy).
+    fn stage_script(&self, script: &str) -> Option<String> {
+        if !self.shell_executable.as_deref().is_some_and(posix_shell) {
+            return None;
+        }
+        let path = &self._files.script;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .ok()?;
+        if file.write_all(script.as_bytes()).is_err() {
+            drop(file);
+            let _ = fs::remove_file(path);
+            return None;
+        }
+        Some(script_line(path))
+    }
+
+    /// Types one key of the agent's own quit (#7252) only while the exact process leads the
+    /// terminal's foreground group, the rule `process::terminal::foreground` applies to a tmux
+    /// pane. Anything uncertain refuses with nothing typed.
+    fn stop_key(&mut self, pid: u64, start: &str, key: &tmt_pty_protocol::StopKey) -> ControlReply {
+        use tmt_core::binding::session::RuntimeLiveness;
+        use tmt_pty_protocol::{StopKey, StopKeyResult};
+        if self.terminal.is_some() {
+            return ControlReply::Error("this supervisor serves a terminal, not a member".into());
+        }
+        if self.child.is_none() || self.closing || self.paused || !self.input.is_empty() {
+            return ControlReply::StopKeyed(StopKeyResult::Busy);
+        }
+        let exact = tmt_core::endpoint::ProcessIncarnation::new(pid, start)
+            .ok()
+            .is_some_and(|incarnation| {
+                crate::process::runtime::observe_runtime_process(
+                    &crate::process::UnixCommandRunner,
+                    pid,
+                    Instant::now() + STOP_KEY_OBSERVATION,
+                )
+                .is_ok_and(|seen| seen.matches(&incarnation) == RuntimeLiveness::Alive)
+            });
+        if !exact {
+            return ControlReply::StopKeyed(StopKeyResult::Replaced);
+        }
+        let leads = i32::try_from(pid)
+            .ok()
+            .and_then(|pid| getpgid(Some(Pid::from_raw(pid))).ok())
+            .is_some_and(|group| {
+                tcgetpgrp(self.master.as_fd()).is_ok_and(|foreground| foreground == group)
+            });
+        if !leads {
+            return ControlReply::StopKeyed(StopKeyResult::NotForeground);
+        }
+        // Typed, never pasted: the agent must read a slash command as typed input.
+        match key {
+            StopKey::Escape => self.input.push_back(0x1b),
+            StopKey::Enter => self.input.push_back(b'\r'),
+            StopKey::Command(text) => self.input.extend(text.as_bytes()),
+        }
+        ControlReply::StopKeyed(StopKeyResult::Typed)
     }
 
     /// The foreground group when a program other than the terminal's own shell
@@ -1013,23 +1111,20 @@ impl Supervisor {
                 if self.active != Some(id)
                     && let Some(size) = self.clients[index].size
                 {
-                    self.active = Some(id);
-                    self.resize(size);
+                    self.resize(index, size);
                 }
                 self.input.extend(data);
             }
             ClientMessage::Resize(size) => {
                 self.clients[index].size = Some(size);
-                self.active = Some(id);
-                self.resize(size);
+                self.resize(index, size);
             }
             ClientMessage::TakeSole => {
                 for other in self.clients.iter_mut().filter(|c| c.id != id && c.live()) {
                     other.fate = Some(Fate::Evict(Eviction::TakenOver));
                 }
                 if let Some(size) = self.clients[index].size {
-                    self.active = Some(id);
-                    self.resize(size);
+                    self.resize(index, size);
                 }
             }
         }
@@ -1053,7 +1148,7 @@ impl Supervisor {
         if screen.alternate_screen() {
             state.extend_from_slice(b"\x1b[?1049h");
         }
-        state.extend_from_slice(&screen.state_formatted());
+        state.extend_from_slice(screen.state_formatted().as_bytes());
         let size = self.size;
         let client = &mut self.clients[index];
         client.queue(&ServerMessage::SnapshotStart);
@@ -1093,6 +1188,10 @@ impl Supervisor {
                 return;
             }
         }
+        let member_terminal = self
+            .terminal
+            .as_ref()
+            .is_some_and(|(terminal, _)| terminal.member_pid != 0);
         let answer = match request {
             Control::AwaitLaunch => self.marker.as_ref().map_or_else(
                 || ControlReply::Error("the launch has no committed binding marker".into()),
@@ -1122,6 +1221,12 @@ impl Supervisor {
                 }
                 ControlReply::Applied(matches)
             }
+            Control::Features => ControlReply::Features(if self.terminal.is_none() {
+                tmt_pty_protocol::FEATURE_STOP_KEYS
+            } else {
+                0
+            }),
+            Control::StopKey { pid, start, key } => self.stop_key(pid, &start, &key),
             Control::Capabilities => ControlReply::Capabilities {
                 resume: true,
                 relaunch: self.terminal.is_none(),
@@ -1129,6 +1234,9 @@ impl Supervisor {
                 terminal: self.terminal.is_some(),
                 terminal_detail: self.terminal.is_some(),
                 terminal_run: self.terminal.is_some(),
+                terminal_rename: member_terminal,
+                terminal_script: self.terminal.is_some()
+                    && self.shell_executable.as_deref().is_some_and(posix_shell),
             },
             Control::TerminalRun {
                 owner,
@@ -1168,16 +1276,24 @@ impl Supervisor {
                             });
                         if !foreground_is_shell || !shell_unchanged || !self.input.is_empty() {
                             TerminalRunResult::Busy
+                        } else if let Some(line) = if tmt_pty_protocol::staged(&command) {
+                            self.stage_script(&command)
                         } else {
+                            Some(command)
+                        } {
                             if self.screen.screen().bracketed_paste() {
                                 self.input.extend(b"\x1b[200~");
                             }
-                            self.input.extend(command.as_bytes());
+                            self.input.extend(line.as_bytes());
                             if self.screen.screen().bracketed_paste() {
                                 self.input.extend(b"\x1b[201~");
                             }
                             self.input.push_back(b'\r');
                             TerminalRunResult::Submitted
+                        } else {
+                            // A shell that cannot run a script (its capability is off), or a
+                            // script file that could not be written: nothing was typed.
+                            TerminalRunResult::Busy
                         }
                     }
                 };
@@ -1193,25 +1309,39 @@ impl Supervisor {
                     ControlReply::Error("this supervisor serves a member, not a terminal".into())
                 }
             },
-            Control::TerminalDetail => match &self.terminal {
-                Some((terminal, _)) => {
-                    let job = self.foreground_job();
-                    ControlReply::TerminalDetail {
-                        owner: terminal.owner.clone(),
-                        created_ms: terminal.created_ms,
-                        busy: job.is_some(),
-                        shell: self.shell_name.clone(),
-                        // The job's group leader names it; a leader that already
-                        // ended leaves the job unnamed.
-                        program: job
-                            .and_then(|group| tmt_sys::process_name(group.as_raw()))
-                            .and_then(|name| tmt_pty_protocol::display_name(&name)),
+            detail @ (Control::TerminalDetail | Control::TerminalNamedDetail) => {
+                match &self.terminal {
+                    Some((terminal, _)) => {
+                        let job = self.foreground_job();
+                        ControlReply::TerminalDetail {
+                            owner: terminal.owner.clone(),
+                            created_ms: terminal.created_ms,
+                            busy: job.is_some(),
+                            shell: self.shell_name.clone(),
+                            // The job's group leader names it; a leader that already
+                            // ended leaves the job unnamed.
+                            program: job
+                                .and_then(|group| tmt_sys::process_name(group.as_raw()))
+                                .and_then(|name| tmt_pty_protocol::display_name(&name)),
+                            name: if detail == Control::TerminalNamedDetail {
+                                self.terminal_name.clone()
+                            } else {
+                                None
+                            },
+                        }
                     }
+                    None => ControlReply::Error(
+                        "this supervisor serves a member, not a terminal".into(),
+                    ),
                 }
-                None => {
-                    ControlReply::Error("this supervisor serves a member, not a terminal".into())
+            }
+            Control::TerminalRename(name) => {
+                let live = member_terminal && self.child.is_some() && !self.closing;
+                if live {
+                    self.terminal_name = name;
                 }
-            },
+                ControlReply::Applied(live)
+            }
             // An extra terminal has no binding: nothing may publish one into it, and it has
             // no kept terminal to relaunch on.
             Control::Publish { .. } | Control::PublishIf { .. } | Control::Relaunch { .. }
@@ -1311,14 +1441,19 @@ impl Supervisor {
         self.clients[index].queue(&ServerMessage::Control(answer));
     }
 
-    fn resize(&mut self, size: Size) {
+    fn resize(&mut self, index: usize, size: Size) {
+        let Ok((rows, cols)) = screen_dimensions(size) else {
+            self.clients[index].fate = Some(Fate::Leave);
+            return;
+        };
+        self.active = Some(self.clients[index].id);
         if size == self.size {
             return;
         }
         // A terminal the program already closed cannot be resized; nothing to do.
         let _ = tmt_sys::set_window_size(self.master.as_fd(), size.cols, size.rows);
         self.size = size;
-        self.screen.screen_mut().set_size(size.rows, size.cols);
+        self.screen.screen_mut().set_size(rows, cols);
         self.broadcast(&ServerMessage::Resized(size));
     }
 
@@ -1401,6 +1536,14 @@ fn spawn(
         }
     }
     tmt_sys::spawn_on_terminal(command, slave)
+}
+
+fn screen_dimensions(size: Size) -> io::Result<(NonZeroU16, NonZeroU16)> {
+    let size = Size::new(size.cols, size.rows)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    NonZeroU16::new(size.rows)
+        .zip(NonZeroU16::new(size.cols))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a window dimension is zero"))
 }
 
 fn winsize(size: Size) -> Winsize {

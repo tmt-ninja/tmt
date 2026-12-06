@@ -20,14 +20,12 @@ pub(super) fn install(
     progress: native_install::ProgressObserver<'_>,
 ) -> Result<InstalledExtension, Failure> {
     let name = product.as_str();
+    if let Some(refusal) = crate::native_install_command::platform_refusal("EXTENSION_UNSUPPORTED")
+    {
+        return Err(refusal);
+    }
     let target = tmt_core::native_install::native_target(env::consts::OS, env::consts::ARCH)
-        .ok_or_else(|| {
-            Failure::new(
-                "EXTENSION_UNSUPPORTED",
-                format!("No {name} artifact supports this platform."),
-                1,
-            )
-        })?;
+        .expect("a platform with no refusal has a native target");
     let current = if installed(product, prefix)? {
         Some(
             native_install::inspect_product_prefix(product, prefix)
@@ -107,11 +105,17 @@ pub(super) fn install(
         .as_ref()
         .map(|current| current.state.version.to_string());
     let report = result.map_err(|error| {
-        let notice =
-            PostUpgradeNotice::after_failure(product, &error, previous_version.as_deref(), before);
+        let notice = PostUpgradeNotice::after_failure(
+            product,
+            &error,
+            previous_version.as_deref(),
+            before,
+            None,
+        );
         notice.retain(installation_failure(error))
     })?;
-    let notice = PostUpgradeNotice::observe(product, &report, previous_version.as_deref(), before);
+    let notice =
+        PostUpgradeNotice::observe(product, &report, previous_version.as_deref(), before, None);
     let human = if report.changed {
         let mut human = Human::done(format!(
             "Installed {name} {} at {}.",

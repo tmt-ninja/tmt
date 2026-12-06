@@ -75,115 +75,18 @@ export function expectedFiles(directory) {
   return files;
 }
 
-/** Every current release carries a plain hosted tree matching its portable declaration. */
-export function verifyColabHosting({ executable, cwd, env, notices }, run = runPackedCommand) {
-  const bundle = JSON.parse(
-    run(executable, ['hosting-bundle', '--json'], {
-      cwd,
-      env,
-      maxBuffer: 256 * 1024,
-    })
-  );
-  const declaration = JSON.parse(run(executable, ['deploy-declaration', '--json'], { cwd, env }));
-  assert(
-    declaration.version === 1 && typeof declaration.declaration === 'string',
-    'Colab release lacks a declaration reply'
-  );
-  const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-  assert.equal(
-    declaration.declarationDigest,
-    sha256(declaration.declaration),
-    'Colab declaration text digest differs'
-  );
-  const manifest = JSON.parse(declaration.declaration).hosting;
-  assert(bundle.version === 1 && manifest?.version === 1, 'Colab release lacks hosted inventory');
-  assert(Array.isArray(bundle.files) && bundle.files.length > 0, 'Colab hosted bundle is empty');
-  assert(Array.isArray(manifest.files), 'Colab declaration lacks hosted files');
-  assert.equal(bundle.files.length, manifest.files.length, 'Colab hosted inventory count mismatch');
-  assert.deepEqual(
-    Object.keys(manifest).sort(),
-    ['files', 'version'],
-    'Unexpected hosted manifest fields'
-  );
-  const files = manifest.files.map((file) => {
-    assert.deepEqual(
-      Object.keys(file).sort(),
-      [
-        'contentType',
-        'csp',
-        'length',
-        'path',
-        'sha256',
-        ...(file.immutable === true ? ['immutable'] : []),
-      ].sort(),
-      'Unexpected hosted file fields'
-    );
-    return {
-      path: file.path,
-      sha256: file.sha256,
-      length: file.length,
-      contentType: file.contentType,
-      csp: file.csp,
-      ...(file.immutable === true ? { immutable: true } : {}),
-    };
-  });
-  assert.equal(
-    bundle.manifestDigest,
-    sha256(JSON.stringify({ version: 1, files })),
-    'Colab declaration and hosted manifest differ'
-  );
-  const root = fs.realpathSync(path.join(path.dirname(fs.realpathSync(executable)), 'dist-hosted'));
-  for (const [index, file] of bundle.files.entries()) {
-    const declared = files[index];
-    assert(
-      typeof declared.path === 'string' &&
-        declared.path.startsWith('/') &&
-        declared.path
-          .slice(1)
-          .split('/')
-          .every((part) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(part)),
-      'Unsafe declared hosted route'
-    );
-    const expected = path.join(root, declared.path.slice(1));
-    assert.equal(
-      file.path,
-      expected,
-      'Colab hosted absolute path differs from executable-derived root'
-    );
-    assert.equal(fs.realpathSync(file.path), file.path, 'Colab hosted path is not canonical');
-    assert.deepEqual(
-      { ...file, path: declared.path },
-      declared,
-      'Hosted reply metadata differs from declaration'
-    );
-    const fd = fs.openSync(
-      file.path,
-      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
-    );
-    let bytes;
-    try {
-      const stat = fs.fstatSync(fd);
-      assert(
-        stat.isFile() && stat.size === declared.length,
-        'Colab hosted file type/length mismatch'
-      );
-      bytes = fs.readFileSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    assert.equal(bytes.length, declared.length, 'Colab hosted file length mismatch');
-    assert.equal(sha256(bytes), declared.sha256, 'Colab hosted file digest mismatch');
-    if (
-      declared.path.endsWith('THIRD-PARTY-NOTICES.txt') ||
-      declared.path === '/sdk/THIRD-PARTY-NOTICES-remote.txt'
-    ) {
-      const text = bytes.toString('utf8').trim();
-      assert(
-        text.length > 0 && notices.includes(text),
-        'Colab archive notices omit hosted attribution'
-      );
-    }
+function assetVersion(files) {
+  const digest = createHash('sha256');
+  const length = Buffer.alloc(8);
+  // Match App::set_asset_version: ASCII routes in byte order, with u64-BE lengths.
+  for (const route of [...files.keys()].filter((name) => name.startsWith('/assets/')).sort()) {
+    const bytes = files.get(route);
+    length.writeBigUInt64BE(BigInt(Buffer.byteLength(route)));
+    digest.update(length).update(route);
+    length.writeBigUInt64BE(BigInt(bytes.length));
+    digest.update(length).update(bytes);
   }
+  return digest.digest('hex');
 }
 
 function requestAsset(socket, route, owner = true) {
@@ -223,6 +126,16 @@ function requestAsset(socket, route, owner = true) {
     );
     request.end();
   });
+}
+
+async function verifiedAsset(socket, route, expected) {
+  const response = await requestAsset(socket, route);
+  assert.equal(response.status, 200, `Colab asset unavailable: ${route}`);
+  if (expected) assert(response.bytes.equals(expected), `Colab embedded bytes differ: ${route}`);
+  if (route.endsWith('.js'))
+    assert.match(response.headers['content-type'] ?? '', /^text\/javascript/);
+  if (route.endsWith('.css')) assert.match(response.headers['content-type'] ?? '', /^text\/css/);
+  return response.bytes;
 }
 
 function waitReady(child) {
@@ -320,6 +233,13 @@ export async function verifyColabApp({
   assert.equal(typeof notices, 'string', 'Colab proof requires combined archive notices');
   assert(notices.length > 0, 'Colab combined notices are empty');
   const expected = expectedApp ? expectedFiles(expectedApp) : null;
+  const digest = expected && assetVersion(expected);
+  if (expected) {
+    const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      expected.get('/index.html')
+    );
+    expected.set('/index.html', Buffer.from(raw.replaceAll('"./assets/', `"./assets/${digest}/`)));
+  }
   // Short paths stay below the Unix socket bound on macOS, even with a long TMPDIR.
   const root = fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'tmt-colab-proof-'));
   let child;
@@ -369,51 +289,65 @@ export async function verifyColabApp({
     assert.equal(index.status, 200, 'Colab index did not serve');
     assert.match(index.headers['content-type'] ?? '', /^text\/html/);
     const html = index.bytes.toString('utf8');
-    const assets = [
-      ...html.matchAll(/(?:src|href)=["']\.\/assets\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,127})["']/g),
-    ].map((match) => `/assets/${match[1]}`);
+    const assets = new Map(
+      [
+        ...html.matchAll(
+          /(?:src|href)=["']\.\/assets\/([a-f0-9]{64}\/)?([a-zA-Z0-9][a-zA-Z0-9._-]{0,127})["']/g
+        ),
+      ].map(([, versioned, name]) => [`/assets/${versioned ?? ''}${name}`, `/assets/${name}`])
+    );
+    const assetRoutes = [...assets.keys()];
     assert(
-      assets.some((route) => route.endsWith('.js')) &&
-        assets.some((route) => route.endsWith('.css')),
+      assetRoutes.some((route) => route.endsWith('.js')) &&
+        assetRoutes.some((route) => route.endsWith('.css')),
       'Colab served a placeholder or incomplete app'
     );
     if (expected)
       assert(
         index.bytes.equals(expected.get('/index.html')),
-        'Colab embedded index differs from the build'
+        'Colab embedded index differs from the digest-versioned build'
       );
-    const routes = expected
-      ? [...expected.keys()]
-      : [...new Set(assets), '/THIRD-PARTY-NOTICES.txt'];
+    const routes = expected ? [...expected.keys()] : [...assetRoutes, '/THIRD-PARTY-NOTICES.txt'];
     assert(routes.length <= APP_FILES, 'Colab app inventory exceeds its bound');
     let total = 0;
     for (const route of routes) {
-      const response = await requestAsset(socket, route);
-      assert.equal(response.status, 200, `Colab asset unavailable: ${route}`);
-      total += response.bytes.length;
-      assert(
-        response.bytes.length > 0 && total <= APP_BYTES,
-        'Colab app bytes are empty or oversized'
-      );
-      if (expected)
-        assert(response.bytes.equals(expected.get(route)), `Colab embedded bytes differ: ${route}`);
-      if (route.endsWith('.js'))
-        assert.match(response.headers['content-type'] ?? '', /^text\/javascript/);
-      if (route.endsWith('.css'))
-        assert.match(response.headers['content-type'] ?? '', /^text\/css/);
+      let target = route;
+      if (expected && route === '/assets/colab-module.js') {
+        const redirect = await requestAsset(socket, route);
+        assert.equal(redirect.status, 307, 'Colab module did not redirect');
+        assert.equal(
+          redirect.headers.location,
+          `./${digest}/colab-module.js`,
+          'Colab module redirected outside the expected asset version'
+        );
+        target = `/assets/${digest}/colab-module.js`;
+      }
+      const bytes = await verifiedAsset(socket, target, expected?.get(route));
+      total += bytes.length;
+      assert(bytes.length > 0 && total <= APP_BYTES, 'Colab app bytes are empty or oversized');
       if (route === '/THIRD-PARTY-NOTICES.txt') {
-        const frontend = response.bytes.toString('utf8');
+        const frontend = bytes.toString('utf8');
         assert(
           notices.endsWith(frontend) && notices.length > frontend.length,
           'Colab combined notices omit Rust or frontend attribution'
         );
       }
     }
-    assert.equal(
-      (await requestAsset(socket, assets[0], false)).status,
-      403,
-      'Colab assets must remain owner-only'
-    );
+    if (expected) {
+      assert(assets.size <= APP_FILES, 'Colab app references exceed their bound');
+      for (const [route, source] of assets) {
+        assert(expected.has(source), `Colab index references an unknown asset: ${route}`);
+        if (route !== source) await verifiedAsset(socket, route, expected.get(source));
+      }
+    }
+    const first = assetRoutes[0];
+    for (const route of new Set([first, assets.get(first)])) {
+      assert.equal(
+        (await requestAsset(socket, route, false)).status,
+        403,
+        'Colab assets must remain owner-only'
+      );
+    }
     assert.equal(
       (await requestAsset(socket, '/assets/missing-packaging-proof.js')).status,
       404,

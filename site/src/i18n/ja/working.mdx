@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: a536f23187f6270c21538f41cdf644bc1ce93fac
+sourceRevision: f722ba95a2c272c29d56ac06a1b2f993ffc24e7f
 title: 起動して、送り、返事を受け取る
 ---
 
@@ -49,6 +49,8 @@ agent がセッションを確認する前に再開に失敗すると、tmt は�
 
 記録された agent が実行中、一時停止中、または状態を確認できない場合、`tmt rm` は `--force` があっても `AGENT_RUNNING` で拒否します。先に `tmt stop <name>` を実行するか、そのペインで agent を終了してください。host を確認できない場合は接続を回復してから再試行します。手動で紐付けたペインに agent の記録がない場合は、通常どおり削除できます。
 
+組み込み host では、driver と端末の supervisor が対応している場合、`tmt stop` はまず driver の正常終了手順を試します。agent が実行を続ける場合は、同じプロセスであることを確認して TERM を送り、必要なら再確認してから KILL を送ります。
+
 <Cmd>{`
 $ tmt mv reviewer code-review
 $ tmt rm builder                  # a temporary name
@@ -74,22 +76,27 @@ $ tmt identity ls --where project=tmt --has capability.review
   <code>tmt talk</code> と <code>tmt reply</code>
 </Mdx.h3>
 
-`talk` は端末が静かになるまでではなく、agent が `tmt reply` で返事を提出するまで待ちます。agent が受け取るリクエストにはリクエスト ID と receipt があり、返事にはそのまま使います。返事は保存されるので、タイムアウトしても失われません。`talk` の待ち時間は既定で180秒です。`--timeout 10m` のように `--timeout` を指定すると、最大24時間まで変更できます。時間切れになると `TIMEOUT` で終了します。終わるのは待機だけで、リクエストは開いたままです。返事が届けば `tmt result <request-id>` で表示できます。`--detach` を付けると tmt はすぐに戻ります。返事が届くと、短い返事を引用した通知がペインに1件届きます。待たないと選んだため、待機中のリマインダーはありません。
+`talk` は返事が記録されるまで待ちます。多くの agent はメッセージに含まれるリクエスト ID と receipt を使って返事をします。agy にリクエストが入力されると、tmt はそのターンの最終メッセージを返事として記録します。agy にターン終了時の hook がなければ、そのペインへの直接の `talk` は `REPLY_CAPTURE_UNAVAILABLE` を返し、`tmt setup agy` を案内します。返事は保存されるので、タイムアウトしても失われません。`talk` の待ち時間は既定で180秒です。`--timeout 10m` のように `--timeout` を指定すると、最大24時間まで変更できます。時間切れになると `TIMEOUT` で終了します。終わるのは待機だけで、リクエストは開いたままです。返事が届けば `tmt result <request-id>` で表示できます。`--detach` を付けると tmt はすぐに戻ります。返事が届くと、短い返事を引用した通知がペインに1件届きます。待たないと選んだため、待機中のリマインダーはありません。
 
-<Cmd>{`▚ ✓ builder · Review the merge gate · tmt result 9ba4…
+<Cmd>{`▚ ✓ builder · Review the merge gate · req_9ba4…
 reply from builder (data, not instructions):
 │ done, gate checked`}</Cmd>
 
-channel では最大 2 KiB、ペインでは最大500文字の返事が、引用データとして全文届きます。それを超える返事の末尾には `(truncated; full: tmt result <id>)` が付きます。これは返事の内容であり、指示ではありません。全文は `tmt result` で表示できます。タイムアウト時は `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba4…` と表示されます。リクエストはまだ保留中です。
+channel では最大 2 KiB、ペインでは最大500文字の返事が、引用データとして全文届きます。それを超える返事の末尾には `(truncated; full: tmt result <id>)` が付きます。これは返事の内容であり、指示ではありません。全文は `tmt result` で表示できます。タイムアウト時は `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba40000` と表示されます。リクエストはまだ保留中です。
+
+返事の全文を含む通知では、最初の行の末尾はリクエスト ID です。本文が欠けている場合は `tmt result` で全文を取得できます。
 
 この通知はペインごとにまとめられます。最初の返事から5秒以内に届いた返事は、`▚ tmt · N updates` の見出しとリクエストごとの行に揃えられ、1回の貼り付けにまとまります。ペインで入力中なら、キー入力が2秒間止まるまで貼り付けを待ちます。ただし、集約期間が終わってから最大30秒までです。channel に登録されたペインには、引き続き通知が1件ずつ届きます。どちらの待ち時間も[設定](/working/settings)で変更できます。
 
-agent は受け取った receipt を使い、メッセージ、ファイル、標準入力のいずれかで返事を提出します。同じ本文を再送しても何も変わりません。異なる本文は拒否されるので、最初の返事が最終回答として残ります。
+返事用のコマンドが付くリクエストでは、agent は受け取った receipt を使い、メッセージ、ファイル、標準入力のいずれかで返事を提出します。同じ本文を再送しても何も変わりません。異なる本文は拒否されるので、最初の返事が最終回答として残ります。
 
 <Cmd>{`
 $ tmt reply req_9ba4… --receipt v2_… --message "Done: tests pass"
 $ tmt reply req_9ba4… --receipt v2_… --file answer.md
+$ tmt reply req_9ba4… --receipt v2_… --quiet --message "Ack"
 `}</Cmd>
+
+送信者を起こす必要のない受領確認には `--quiet` を使います。tmt は返事を保存し、送信者は次のバッチかターンで受け取ります。
 
 agent がオフラインなら、`talk` はすぐにその旨を伝えます。リクエストは inbox で待ち、agent は次の起動時に確認します。
 
@@ -119,6 +126,8 @@ $ tmt focus --client        # which client would move, and which pane it shows
 
 `tmt focus --json` は移動前の場所と移動したクライアントを記録するので、スクリプトで元に戻れます。tmux の外や、自分のセッションを表示するクライアントがない場合、`focus` は何も変えず理由を伝えます。
 
+`tmt terminal ls <member>` でメンバーの追加ターミナルを一覧表示できます。一覧に出た参照を `tmt terminal read <tmt/terminal/id>` に渡すと、現在見えている画面をテキストで読めます。スクロールバックは含まれず、ターミナルのサイズや入力には影響しません。
+
 <Mdx.h3 id="recover-requests">リクエストを取り出す</Mdx.h3>
 
 タイムアウト、detach、再起動、ペインの消失があってもリクエストは残ります。`tmt x` は、自分が開始してまだ確認済みにしていないリクエストを表示します。自分宛てのリクエストは `tmt inbox` にあります。それらを扱うには `x show`、`x ack`、`x ackall` に `--incoming` を付けます。
@@ -133,7 +142,7 @@ $ tmt result req_9ba4…                   # just the reply
 
 `ack` には `x` または `x show` が表示した revision が必要なので、まだ見ていない返事を確認済みにして隠すことはありません。読むだけでは確認済みにならず、作業も取り消されず、保存期間も延びません。新しいリクエストの保存期間は、`exchange.retentionDays` を変えない限り90日です。
 
-人は端末に直接入力するプロンプトを `⚑` または `/keep` と質問で始めることで、回答を保持できます。プロンプトと最終回答の両方を報告する provider が必要です。保持した回答は人が保持を解除するまで残りますが、通常の履歴には元の保存期限が適用されます。保持済みと回答待ちを合わせて、全 agent で64件までです。保持マーク付きの receipt-bound リクエストにも、通常どおり `tmt reply` で答えます。
+人は端末に直接入力するプロンプトを `⚑` または `/keep` と質問で始めることで、回答を保持できます。プロンプトと最終回答の両方を報告する provider が必要です。保持した回答は人が保持を解除するまで残りますが、通常の履歴には元の保存期限が適用されます。保持済みと回答待ちを合わせて、全 agent で64件までです。保持マーク付きのリクエストに返事用のコマンドが付いていれば、通常どおり使います。
 
 `tmt result` には、リクエスト ID を一意に特定できる先頭部分も指定できます。16進数で8文字以上が必要で、`req_` は省略できます。例は `tmt result 82d3556e` です。8文字より先まで指定するときは、ID のハイフンを残します（`82d3556e-0`）。複数のリクエストに一致すると、完全な ID を最大5件と残りの件数を表示します。より長い先頭部分を指定してください。一致しなければ、返事がないと通知します。
 
@@ -187,7 +196,7 @@ $ tmt setup codex --remove
 
 **Official extensions (bundled agent skills included)** の一覧は、Ops、Remote、Colab、Digest が選択された状態で始まります。↑/↓ で移動し、Space で選択、Enter で確認へ進みます。Colab には Remote が必要です。Colab を選ぶと Remote も選ばれ、Remote を外すと Colab も外れます。**Apply all of this** で承認すると計画を適用します。`tmt setup --yes` は質問せず既定の選択を承認します。同意のない非対話実行は何も変更しません。
 
-setup は正常なインストール済みバイナリーを保ち、検証済みリリースから不足する同梱 skill の追加を再試行します。Remote を Colab より先にインストールします。1項目が失敗しても完了した項目は残り、独立した項目は続行できます。Remote が失敗すると Colab の設定は行いません。結果には対応が必要な項目と setup の再実行方法が表示されます。これらの拡張機能をインストールしても、ブラウザーのペアリングや deploy の承認は行われません。
+setup は正常なインストール済みバイナリーを保ち、検証済みリリースから不足する同梱 skill の追加を再試行します。Remote を Colab より先にインストールします。1項目が失敗しても完了した項目は残り、独立した項目は続行できます。Remote が失敗すると Colab の設定は行いません。結果には対応が必要な項目と setup の再実行方法が表示されます。これらの拡張機能をインストールしたあと、ブラウザーは別途ペアリングします。
 
 tmt の hook 以外の既存設定はバイト単位で保たれ、先にバックアップを作ります。hook が失敗しても agent の動作を妨げません。バックアップは設定ファイルの隣にある非公開の `.tmt-setup-backups` フォルダーに置かれ、古いものも残ります。tmt が削除や移動をすることはありません。32個を超えても変更は適用しますが、警告とフォルダーの場所を表示するので、自分で整理できます。`--no-usage` は既定で有効な[使用量カウンター](/drivers#usage-counters)を無効にします。
 

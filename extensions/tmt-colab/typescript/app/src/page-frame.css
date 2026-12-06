@@ -5,7 +5,8 @@
 
    Every page reserves a marker lane at the right edge of the frame from its first paint, so a
    comment's number never stands on text and the text never reflows when the first thread appears.
-   The renderer reads the lane's width from `--colab-lane`.
+   The renderer reads the lane's width from `--colab-lane`. An inline desktop mockup preview
+   carries no page markers and uses the full width of its stage.
 
    Colab owns the column width, the side gutters and the vertical rhythm between top-level blocks.
    The `!important` declarations sit in a layer declared before any author style, so an author's
@@ -19,6 +20,10 @@
     --colab-lane: 28px !important;
     box-sizing: border-box !important;
     padding-inline-end: var(--colab-lane) !important;
+  }
+
+  html[data-colab-inline-preview] {
+    --colab-lane: 0px !important;
   }
 
   html:is([data-colab-layout='column'], [data-colab-layout='full']) {
@@ -118,6 +123,42 @@
       }
     }
   }
+  /* A mockup's Auto stage (#7244): the page at its natural width, centred, never wider than the
+     stage; a root the frame marks as one that would collapse there takes the whole width. */
+  html[data-colab-mockup-fit] > body {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: safe center !important;
+
+    > * {
+      max-width: 100% !important;
+    }
+  }
+  html[data-colab-mockup-fit] [data-colab-fill] {
+    align-self: stretch !important;
+  }
+  /* For a moment while the frame measures the narrowest width the page fits in: each root at its
+     own width, not held to the frame's. */
+  html[data-colab-mockup-fit] > body[data-colab-measure] {
+    width: min-content !important;
+
+    > * {
+      max-width: none !important;
+    }
+
+    /* A design-system stage is a size container, and size containment would hide its content's
+       width from the measure: the stage would be squeezed to the column, not scaled. */
+    [data-tmt-ds-scope] {
+      container-type: normal !important;
+    }
+  }
+
+  /* A design-system stage with no height of its own, which the frame found drawing nothing,
+     hugs its content (#7244). */
+  [data-colab-scope-fallback] {
+    container-type: inline-size !important;
+  }
+
   /* A template rule the frame draws above its block (#6333), only for someone who may edit the
      page. The frame owns the node; the author's CSS cannot restyle it. Its colours follow the
      scheme the page paints, which the frame sets on it as `data-scheme` (generate-renderer-style.mjs
@@ -137,7 +178,7 @@
       box-sizing: border-box !important;
       max-width: 100% !important;
       padding: 2px 8px !important;
-      border-radius: var(--tmt-ui-radius-l, 4px) !important;
+      border-radius: var(--tmt-ui-radius-menu, 18px) !important;
       background: var(--colab-rule-surface) !important;
       color: var(--colab-rule-ink) !important;
       font: 500 11px/16px var(--tmt-ui-font-mono, ui-monospace, monospace) !important;

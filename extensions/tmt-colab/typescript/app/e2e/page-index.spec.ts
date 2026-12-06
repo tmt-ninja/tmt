@@ -102,11 +102,10 @@ for (const width of [1440, 390])
         document.documentElement.dataset.theme = theme;
       }, theme);
       const rows = page.locator('#index-fixture .page-list-table [data-page-id]');
-      const count = page.locator('#index-fixture [data-page-list-count]').first();
       const list = page.locator('#index-fixture [data-page-list]');
       const search = page.locator('#index-fixture .page-list-search');
       await expect(rows).toHaveCount(50);
-      await expect(count).toHaveText('200 pages in this view');
+      await expect(page.locator('#index-fixture [data-page-list-count]')).toHaveCount(0);
       await expect(rows.first().getByRole('link')).toHaveText('Page 001');
       await expect(rows.first()).toHaveCSS('box-shadow', 'none');
       await expect(rows.nth(1)).toHaveCSS('border-top-width', '1px');
@@ -117,7 +116,6 @@ for (const width of [1440, 390])
         await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
         await expect(rows).toHaveCount(drawn);
       }
-      await expect(count).toHaveText('200 pages in this view');
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
       await expect(rows.last().getByRole('link')).toBeInViewport();
       await expect(rows.last().getByRole('link')).toHaveText('Page 200');
@@ -142,27 +140,18 @@ for (const width of [1440, 390])
             .map((node) => node.className),
         };
       });
-      // Home remains the only scroll viewport. Its controls now stick below the shell chrome;
-      // this adds no nested scroller and does not make the document scroll.
+      // Home remains the only scroll viewport. The sticky controls share the pill line,
+      // without adding a nested scroller or making the document scroll.
       expect(scroll).toEqual({
         window: false,
         horizontal: false,
         nested: ['home tmt-ui-page'],
-        fixed:
-          width < 480
-            ? // The phone's menu button sits in the shared bar now, not fixed on its own.
-              [
-                'tmt-ui-shell-bar',
-                'tmt-page-list-controls page-list-controls',
-                'tmt-data-table-head',
-              ]
-            : [
-                'tmt-ui-rail',
-                'tmt-ui-shell-brand',
-                'tmt-ui-shell-bar',
-                'tmt-page-list-controls page-list-controls',
-                'tmt-data-table-head',
-              ],
+        // The pill sits in the shared bar at every width, and the closed menu draws nothing (#7026).
+        fixed: [
+          'tmt-ui-shell-bar',
+          'tmt-page-list-controls page-list-controls tmt-ui-shell-sticky-tools',
+          'tmt-data-table-head',
+        ],
       });
     });
   }

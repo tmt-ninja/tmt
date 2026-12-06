@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { posix, resolve } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import { isMinimumReleaseVersion } from './release-versions.mjs';
 import { e2eShardFiles } from './e2e-shards.mjs';
 import { runPackedCommand } from './packed-command.mjs';
@@ -457,17 +457,12 @@ export function ownerOf(path, map = componentMap()) {
 export function explainCiSelection(paths, map = componentMap()) {
   return paths.map((path) => {
     const rule = map.rules.find(({ patterns }) => patterns.some((pattern) => pattern.test(path)));
-    const nativeSync =
-      rule && !rule.consumers.includes('native') && selectNativeSyncEmulator([path]);
     return {
       path,
       owner: ownerOf(path, map),
-      rule: nativeSync ? 'native-sync-emulator' : (rule?.id ?? 'unmapped'),
-      why: nativeSync
-        ? 'Shared native emulator input requires the selected workspace proof.'
-        : (rule?.why ?? 'Unmapped input retains full native verification.'),
-      native: nativeSync || (rule ? rule.consumers.includes('native') : true),
-      colabHostedEmulator: selectHostedReaderEmulator([path]),
+      rule: rule?.id ?? 'unmapped',
+      why: rule?.why ?? 'Unmapped input retains full native verification.',
+      native: rule ? rule.consumers.includes('native') : true,
     };
   });
 }
@@ -539,7 +534,7 @@ export function selectColabHarness(paths, map = componentMap()) {
 
 // The app component suite renders the app in Chromium against its own dev server, so it
 // reads the app, the client and design system it imports, and the lockfile; it needs no
-// Rust. Native-fixture specs skip there; the PR-selected hosted job owns the served proof.
+// Rust. Native-fixture specs skip there; the PR-selected native served job owns that proof.
 // Keep the selector's lockfile reader here. The native verification image
 // copies this module for its Node-only component policy consumers.
 const PNPM_LOCKFILE = 'typescript/pnpm-lock.yaml';
@@ -676,25 +671,71 @@ function appClosure(lock) {
   return closure;
 }
 
+function lockfileDiagnosticExcerpt(value) {
+  const line = stripVTControlCharacters(String(value))
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ')
+    .trim();
+  return (line.length > 240 ? `${line.slice(0, 237)}...` : line).replace(
+    /[&<>`:#\[\]()*_~\\]/g,
+    (char) => `&#${char.charCodeAt(0)};`
+  );
+}
+
+function parseColabLockfiles(texts) {
+  return spawnSync('ruby', ['-rpsych', '-rjson', '-e', PARSE_LOCKFILES], {
+    input: JSON.stringify(texts),
+    encoding: 'utf8',
+    timeout: 5_000,
+    killSignal: 'SIGKILL',
+    maxBuffer: 8 * 1024 * 1024,
+  });
+}
+
+function compareColabAppLockfiles(texts, reportFallback, parse = parseColabLockfiles) {
+  const fallback = (reason) => {
+    reportFallback(reason);
+    return true;
+  };
+  if (texts.length < 2 || texts.some((text) => !text || text.length > 2 * 1024 * 1024))
+    return fallback('Lockfile input count or size is outside the comparison bounds.');
+
+  const started = performance.now();
+  let parsed;
+  try {
+    parsed = parse(texts);
+  } catch (error) {
+    return fallback(`Ruby parser threw: ${lockfileDiagnosticExcerpt(error?.message ?? error)}`);
+  }
+  if (parsed.status !== 0 || parsed.error || parsed.stderr) {
+    const elapsed = Math.round(performance.now() - started);
+    const status = `status ${parsed.status ?? 'none'}, signal ${parsed.signal ?? 'none'}`;
+    const failure =
+      parsed.error?.code === 'ETIMEDOUT'
+        ? 'Ruby parser timed out (ETIMEDOUT)'
+        : parsed.error
+          ? `Ruby parser spawn error ${lockfileDiagnosticExcerpt(parsed.error.code ?? 'unknown')}`
+          : parsed.status !== 0
+            ? 'Ruby parser did not exit successfully'
+            : 'Ruby parser wrote stderr';
+    const excerpt = parsed.stderr ? `; stderr: ${lockfileDiagnosticExcerpt(parsed.stderr)}` : '';
+    return fallback(`${failure} after ${elapsed} ms (${status})${excerpt}.`);
+  }
+  try {
+    const locks = JSON.parse(parsed.stdout);
+    if (!Array.isArray(locks) || locks.length !== texts.length)
+      throw new Error('Ruby parser returned an unexpected lockfile count.');
+    const closures = locks.map(appClosure);
+    return closures.slice(1).some((current) => !isDeepStrictEqual(closures[0], current));
+  } catch (error) {
+    return fallback(
+      `Lockfile parse or closure failed: ${lockfileDiagnosticExcerpt(error?.message ?? error)}`
+    );
+  }
+}
+
 /** A skip requires positive evidence that all supplied lockfiles resolve the same app closure. */
 export function colabAppLockfilesDiffer(...texts) {
-  try {
-    if (texts.length < 2 || texts.some((text) => !text || text.length > 2 * 1024 * 1024)) {
-      return true;
-    }
-    const parsed = spawnSync('ruby', ['-rpsych', '-rjson', '-e', PARSE_LOCKFILES], {
-      input: JSON.stringify(texts),
-      encoding: 'utf8',
-      timeout: 5_000,
-      killSignal: 'SIGKILL',
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    if (parsed.status !== 0 || parsed.error || parsed.stderr) return true;
-    const closures = JSON.parse(parsed.stdout).map(appClosure);
-    return closures.slice(1).some((current) => !isDeepStrictEqual(closures[0], current));
-  } catch {
-    return true;
-  }
+  return compareColabAppLockfiles(texts, () => {});
 }
 
 const COLAB_APP_OWNERS = new Set(['colab-app', 'colab-client', 'browser-ui']);
@@ -740,18 +781,10 @@ export function selectColabApp(paths, map = componentMap(), lockfileAffectsApp =
   );
 }
 
-// The hosted bundle embeds Remote's pinned Firebase client next to Colab's hosted app. Only the
-// pin manifest and bundle inputs select its job, alongside the narrow native served surface. A Remote source
-// change that alters the Firebase build must already move the pin in Remote's own CI, so the
-// pin is the drift signal and `remote-client/src/**` stays out.
-const COLAB_HOSTED_INPUTS = new Set([
+const COLAB_SERVED_INPUTS = new Set([
   '.github/workflows/colab-browser.yml',
-  'extensions/tmt-remote/typescript/remote-client/firebase-build-pin.json',
-  'extensions/tmt-remote/typescript/remote-client/vite.firebase.config.ts',
-  'extensions/tmt-colab/rust/tmt-colab/build/hosting.rs',
   'extensions/tmt-colab/typescript/app/package.json',
   'extensions/tmt-colab/typescript/app/vite.config.ts',
-  'extensions/tmt-colab/typescript/app/acceptance/hosted-bundle.spec.ts',
   // Exact serve-surface inputs approved in #3126; adjacent Rust helpers/tests stay out.
   'extensions/tmt-colab/rust/tmt-colab/src/serve.rs',
   'extensions/tmt-colab/rust/tmt-colab/src/socket.rs',
@@ -767,8 +800,8 @@ const COLAB_HOSTED_INPUTS = new Set([
 ]);
 
 /** Empty/unknown diffs do not select advisory work; weekly/manual runs cover shared drift. */
-export function selectColabHosted(paths) {
-  return paths.some((path) => COLAB_HOSTED_INPUTS.has(path));
+export function selectColabServed(paths, selectApp = () => selectColabApp(paths)) {
+  return paths.some((path) => COLAB_SERVED_INPUTS.has(path)) || selectApp();
 }
 
 // The cross-screen chrome spec mounts the real router and pages (its fixture imports most of the
@@ -846,110 +879,6 @@ export function selectRendererProof(paths) {
   );
 }
 
-// The Remote Firestore Rules emulator suite (Java 21 plus firebase-tools, no Docker) runs as
-// steps of the Unit tests job. Remote is a CLI-scope owner, so every selected path below is a
-// full native scope and that job always runs for it; selection stays a plain path match.
-const REMOTE_FIRESTORE_ROOTS = [
-  '.github/actions/setup-firebase-tools',
-  'extensions/tmt-remote/rust/tmt-remote/tests/emulator',
-  'extensions/tmt-remote/rust/tmt-remote/tests/fixtures/rules',
-];
-
-const REMOTE_FIRESTORE_INPUTS = new Set([
-  '.github/workflows/ci.yml',
-  'extensions/tmt-remote/rust/tmt-remote/assets/remote-v1.js',
-  'extensions/tmt-remote/rust/tmt-remote/src/rules.rs',
-]);
-
-/** The suite, its fixtures, the composer, the SDK bundle its guard test imports or the pinned CI step changed. Empty diffs select nothing. */
-export function selectRemoteFirestore(paths) {
-  return paths.some(
-    (path) =>
-      REMOTE_FIRESTORE_INPUTS.has(path) || REMOTE_FIRESTORE_ROOTS.some((root) => within(root, path))
-  );
-}
-
-// Colab runs its pinned, network-isolated Docker suite in the same full-native Unit tests gate.
-const COLAB_FIRESTORE_ROOTS = [
-  'extensions/tmt-colab/firestore',
-  'extensions/tmt-colab/rust/tmt-colab/tests/emulator',
-];
-
-/** Admission sources, composed declaration vectors, suite or CI wiring changed. */
-export function selectColabFirestore(paths) {
-  return paths.some(
-    (path) =>
-      path === '.github/workflows/ci.yml' ||
-      path.startsWith('extensions/tmt-colab/contracts/vectors/deploy-declaration-') ||
-      COLAB_FIRESTORE_ROOTS.some((root) => within(root, path))
-  );
-}
-
-/** Native ordinary-user Auth and sealed REST proof, selected independently of Rules suites. */
-export function selectNativeSyncEmulator(paths) {
-  return paths.some(
-    (path) =>
-      path === '.github/workflows/ci.yml' ||
-      path === 'typescript/scripts/ci-scope.mjs' ||
-      within('.github/actions/setup-firebase-tools', path) ||
-      path === 'extensions/tmt-remote/rust/tmt-remote/src/firebase_auth.rs' ||
-      path === 'extensions/tmt-remote/rust/tmt-remote/src/native_sync.rs' ||
-      path === 'extensions/tmt-remote/rust/tmt-remote/src/sealed_sync.rs' ||
-      path === 'extensions/tmt-remote/rust/tmt-remote/src/declaration.rs' ||
-      path === 'extensions/tmt-colab/scripts/cloud-sync-emulator.mjs' ||
-      path === 'extensions/tmt-colab/rust/tmt-colab/src/object_channel/cloud_sync.rs' ||
-      path === 'extensions/tmt-colab/rust/tmt-colab/src/object_channel/documents.rs' ||
-      path === 'extensions/tmt-colab/rust/tmt-colab/src/object_channel/sealed.rs' ||
-      path === 'extensions/tmt-colab/rust/tmt-colab/src/sync.rs' ||
-      path === 'extensions/tmt-colab/rust/tmt-colab/src/fold.rs' ||
-      [
-        'extensions/tmt-remote/rust/tmt-remote/src/firebase_auth',
-        'extensions/tmt-remote/rust/tmt-remote/src/native_sync',
-        'extensions/tmt-remote/rust/tmt-remote/src/declaration',
-        'extensions/tmt-remote/typescript/remote-client/test/emulator',
-        'extensions/tmt-colab/rust/tmt-colab/src/object_channel/cloud_sync',
-        'extensions/tmt-colab/rust/tmt-colab/src/object_channel/documents',
-      ].some((root) => within(root, path)) ||
-      path.startsWith('extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.')
-  );
-}
-
-const HOSTED_READER_EMULATOR_INPUTS = new Set([
-  '.github/workflows/colab-browser.yml',
-  'extensions/tmt-colab/scripts/hosted-reader-emulator.mjs',
-  'extensions/tmt-colab/typescript/app/acceptance/hosted-reader.proof.ts',
-  'extensions/tmt-colab/typescript/app/playwright.hosted.config.ts',
-  'extensions/tmt-colab/typescript/app/src/admission.ts',
-  'extensions/tmt-colab/typescript/app/src/fold.ts',
-  'extensions/tmt-colab/typescript/app/src/fold-protocol.ts',
-  'extensions/tmt-colab/typescript/app/src/reader-link.ts',
-  'extensions/tmt-colab/typescript/app/src/objects.ts',
-  'extensions/tmt-colab/typescript/app/src/catchup.ts',
-  'extensions/tmt-colab/typescript/app/src/reader-keys.ts',
-  'extensions/tmt-colab/rust/tmt-colab/build/hosting.rs',
-  'extensions/tmt-remote/rust/tmt-remote/examples/compose_hosting.rs',
-  'extensions/tmt-remote/typescript/remote-client/firebase-build-pin.json',
-]);
-const HOSTED_READER_EMULATOR_ROOTS = [
-  '.github/actions/hosted-reader-emulator',
-  '.github/actions/setup-firebase-tools',
-  'extensions/tmt-colab/typescript/colab-client/src',
-  'extensions/tmt-remote/rust/tmt-remote/src',
-  'extensions/tmt-remote/rust/tmt-remote/assets',
-  'extensions/tmt-remote/typescript/remote-client/src',
-];
-
-/** Advisory real producer/hosted reader proof; Remote test and documentation trees stay out. */
-export function selectHostedReaderEmulator(paths) {
-  return paths.some(
-    (path) =>
-      HOSTED_READER_EMULATOR_INPUTS.has(path) ||
-      HOSTED_READER_EMULATOR_ROOTS.some((root) => within(root, path)) ||
-      path.startsWith('extensions/tmt-colab/typescript/app/src/hosted-') ||
-      (!path.startsWith('extensions/tmt-remote/') && selectNativeSyncEmulator([path]))
-  );
-}
-
 /**
  * How much of the native work a change needs. `none`: nothing native is selected.
  * A component name (only `ops` declares `scopedChecks`): every path that selects
@@ -991,10 +920,6 @@ export function renderSelectionEvidence({
   nativeScope,
   range = '...',
 }) {
-  const selects = (row) =>
-    [row.native && 'native', row.colabHostedEmulator && 'colab-hosted-emulator']
-      .filter(Boolean)
-      .join(', ') || 'nothing';
   const lines = [
     '### CI selection',
     '',
@@ -1006,7 +931,10 @@ export function renderSelectionEvidence({
     '| --- | --- | --- | --- |',
     ...rows
       .slice(0, EVIDENCE_ROWS)
-      .map((row) => `| \`${row.path}\` | ${row.owner} | ${row.rule} | ${selects(row)} |`),
+      .map(
+        (row) =>
+          `| \`${row.path}\` | ${row.owner} | ${row.rule} | ${row.native ? 'native' : 'nothing'} |`
+      ),
   ];
   if (rows.length > EVIDENCE_ROWS) {
     const rest = rows.slice(EVIDENCE_ROWS);
@@ -1031,12 +959,13 @@ const NATIVE_JOBS = [
   'unitTests',
   'e2eShard1',
   'e2eShard2',
+  'e2eShard3',
   'runtimeBuild',
   'packedInstall',
   'macosRuntimeBuild',
   'macosPackedInstall',
 ];
-const E2E_JOBS = ['e2eShard1', 'e2eShard2'];
+const E2E_JOBS = ['e2eShard1', 'e2eShard2', 'e2eShard3'];
 /** Positional result order accepted by the gate-rust CLI. */
 export const RUST_WORKERS = ['clippy', 'tests', 'process', 'msrv'];
 /** Positional result order accepted by the gate-process CLI. */
@@ -1059,10 +988,10 @@ export const MAIN_FULL_JOBS = [
   'native-rust',
   'unit-tooling',
   'unit-shell',
-  'unit-rules',
   'unit-tests',
   'docker-e2e-shard-1',
   'docker-e2e-shard-2',
+  'docker-e2e-shard-3',
   'docker-e2e',
   'native-runtime-build',
   'native-runtime-build-macos',
@@ -1104,11 +1033,8 @@ export function mainFullGatePasses(context, needs) {
       'main_full_admitted',
       'native',
       'native_notices',
-      'remote_firestore',
-      'colab_firestore',
       'colab_chrome',
       'browser_ui',
-      'native_sync_emulator',
     ].some((key) => outputs[key] !== 'true')
   )
     return false;
@@ -1227,7 +1153,7 @@ export function notifyMainFullFailure(context, request, { sleep } = {}) {
  * What each native job must have reported for the scope. A scoped component runs
  * its Rust checks, the first E2E shard (which holds them) when it names E2E files,
  * and the Linux runtime builds with tooling unit tests when `unitTests` is true
- * because tooling tests read its sources; the second shard, packed installs and
+ * because tooling tests read its sources; the other shards, packed installs and
  * macOS jobs are skipped because the CLI is unchanged. `none` skips everything. Anything
  * unexpected, including an unknown scope, fails: a selected job that was skipped,
  * cancelled or missing is as wrong as a job that ran when the selector skipped it.
@@ -1251,6 +1177,7 @@ function expectedNativeResults(scope, map, macos = 'true') {
     unitTests,
     e2eShard1: checks.e2eFiles.length > 0 ? 'success' : 'skipped',
     e2eShard2: 'skipped',
+    e2eShard3: 'skipped',
     runtimeBuild: unitTests,
     packedInstall: 'skipped',
     macosRuntimeBuild: 'skipped',
@@ -1272,13 +1199,13 @@ function gatePasses(jobs, scope, results, map, macos) {
   return jobs.every((job) => results[job] === expected[job]);
 }
 
-/** `Native package matrix`: every native job, the two E2E shards included. */
+/** `Native package matrix`: every native job, including all three E2E shards. */
 export function nativeGatePasses(scope, results, macos, map = componentMap()) {
   if (!['true', 'false'].includes(macos)) return false;
   return gatePasses(NATIVE_JOBS, scope, results, map, macos);
 }
 
-/** `Docker E2E`: the two shards alone, with the same expectations. */
+/** `Docker E2E`: the three shards alone, with the same expectations. */
 export function e2eGatePasses(scope, results, map = componentMap()) {
   return gatePasses(E2E_JOBS, scope, results, map);
 }
@@ -1338,26 +1265,36 @@ export function readChangedCiAreas(base, head, cwd) {
   return readChangedCiSelection(base, head, cwd).areas;
 }
 
-function colabAppLockfileAffectsSelection(base, head, cwd) {
+function colabAppLockfileAffectsSelection(base, head, cwd, reportFallback, parse) {
+  let lockfiles;
   try {
     const mergeBase = runPackedCommand('git', ['merge-base', '--all', base, head], { cwd }).trim();
-    if (!/^[a-f0-9]{40}$/.test(mergeBase)) return true;
+    if (!/^[a-f0-9]{40}$/.test(mergeBase)) {
+      reportFallback('Git did not provide one exact lockfile merge base.');
+      return true;
+    }
     // The PR diff starts at the merge base, but the workflow builds against
     // the actual event base. A relevant change on either side keeps the suite.
-    const lockfiles = [...new Set([mergeBase, base, head])].map((rev) =>
+    lockfiles = [...new Set([mergeBase, base, head])].map((rev) =>
       runPackedCommand('git', ['show', `${rev}:${PNPM_LOCKFILE}`], { cwd })
     );
-    return colabAppLockfilesDiffer(...lockfiles);
-  } catch {
+  } catch (error) {
+    reportFallback(
+      `Git lockfile read failed: ${lockfileDiagnosticExcerpt(error?.message ?? error)}`
+    );
     return true;
   }
+  return compareColabAppLockfiles(lockfiles, reportFallback, parse);
 }
 
 /**
  * Standard output is the step's `$GITHUB_OUTPUT`, so it carries only the
  * selection outputs; the evidence table goes to standard error and the step summary.
  */
-export function runCiScope(args, { cwd, stdout, stderr, summaryFile, env = process.env, request }) {
+export function runCiScope(
+  args,
+  { cwd, stdout, stderr, summaryFile, env = process.env, request, parseLockfiles }
+) {
   if (['main-admit', 'gate-main', 'notify-main-failure'].includes(args[0])) {
     if (args.length !== 1) throw new Error('Unexpected main verification arguments.');
     const context = {
@@ -1491,16 +1428,24 @@ export function runCiScope(args, { cwd, stdout, stderr, summaryFile, env = proce
   selection ??= { paths: [], areas: selectCiAreas([]), nativeScope: selectNativeScope([]) };
   if (full) selection.areas = { native: true };
   const colabHarness = !queue && !seed && !full && selectColabHarness(selection.paths);
+  let colabLockfileFallback;
   const colabApp =
     !queue &&
     !seed &&
     !full &&
     selectColabApp(selection.paths, undefined, () =>
-      colabAppLockfileAffectsSelection(base, head, cwd)
+      colabAppLockfileAffectsSelection(
+        base,
+        head,
+        cwd,
+        (reason) => {
+          colabLockfileFallback = reason;
+        },
+        parseLockfiles
+      )
     );
-  const colabHosted = !queue && !seed && !full && selectColabHosted(selection.paths);
-  const colabHostedEmulator =
-    !queue && !seed && !full && selectHostedReaderEmulator(selection.paths);
+  const colabServed =
+    !queue && !seed && !full && selectColabServed(selection.paths, () => colabApp);
   const runtimeProofProduct = (product) =>
     !seed &&
     (full ||
@@ -1517,50 +1462,42 @@ export function runCiScope(args, { cwd, stdout, stderr, summaryFile, env = proce
   const rendererProof =
     !seed && (full || Boolean(fallback) || selectRendererProof(selection.paths));
   const nativeNotices = !seed && (full || selectNativeNotices(selection.paths));
-  const remoteFirestore = mainFull || (!seed && !full && selectRemoteFirestore(selection.paths));
-  const colabFirestore = mainFull || (!seed && !full && selectColabFirestore(selection.paths));
   const browserUi = !seed && (full || selectBrowserUi(selection.paths));
   const colabChrome = mainFull || (!seed && !full && selectColabChrome(selection.paths));
-  const nativeSyncEmulator =
-    mainFull || (!seed && !full && selectNativeSyncEmulator(selection.paths));
   const evidence =
     (full || seed || fallback
       ? `### CI selection\n\n${fallback ?? (mainFull ? 'Complete trusted-main verification.' : full ? 'Weekly/manual retained-product verification.' : 'Main cache seed.')}\n`
       : renderSelectionEvidence({ base, head, range, ...selection })) +
     `\nColab browser PR selection (client, model, vectors or harness workflow): ${colabHarness}.\n` +
     `\nColab app component suite PR selection (app, client, browser UI, workflow or relevant lockfile): ${colabApp}.\n` +
-    `\nColab served/hosted PR selection (serve surface, Firebase pin/build config, hosting generator, hosted build or spec): ${colabHosted}.\n` +
+    (colabLockfileFallback
+      ? `\nColab app lockfile fallback (keeping the suite selected): ${colabLockfileFallback}\n`
+      : '') +
+    `\nColab native served PR selection (serve surface, app inputs or served spec): ${colabServed}.\n` +
     `\nColab cross-screen chrome spec selection (app suite inputs or native fallback chrome; required through Native package matrix): ${colabChrome}.\n` +
     `\nBrowser UI gallery audits selection (leaf, tokens or closed build inputs; required through Native package matrix): ${browserUi}.\n` +
-    `\nHosted reader emulator PR selection (hosted reader, native producer or qualifier inputs): ${colabHostedEmulator}.\n` +
-    `\nNative dependency notices selection: ${nativeNotices}.\n` +
-    `\nRemote Firestore Rules emulator selection (Unit tests job): ${remoteFirestore}.\n` +
-    `\nColab Firestore Rules emulator selection (Unit tests job): ${colabFirestore}.\n` +
-    `\nNative Auth+Firestore emulator selection (workspace tests job): ${nativeSyncEmulator}.\n`;
+    `\nNative dependency notices selection: ${nativeNotices}.\n`;
   stderr.write(evidence);
   if (summaryFile) appendFileSync(summaryFile, evidence);
   const { areas, nativeScope } = selection;
   const checks = scopedChecks(nativeScope);
-  const [firstShard, secondShard] = e2eShardFiles(nativeScope, checks.e2eFiles);
+  const [firstShard, secondShard, thirdShard] = e2eShardFiles(nativeScope, checks.e2eFiles);
   stdout.write(
     `native=${areas.native}\n` +
       `colab_harness=${colabHarness}\n` +
       `colab_app=${colabApp}\n` +
-      `colab_hosted=${colabHosted}\n` +
+      `colab_served=${colabServed}\n` +
       `colab_chrome=${colabChrome}\n` +
       `browser_ui=${browserUi}\n` +
-      `colab_hosted_emulator=${colabHostedEmulator}\n` +
       `renderer_proof=${rendererProof}\n` +
       `native_notices=${nativeNotices}\n` +
       `remote_runtime_proof=${remoteRuntimeProof}\ncolab_runtime_proof=${colabRuntimeProof}\n` +
-      `remote_firestore=${remoteFirestore}\n` +
-      `colab_firestore=${colabFirestore}\n` +
-      `native_sync_emulator=${nativeSyncEmulator}\n` +
       `native_scope=${nativeScope}\n` +
       `scoped_native_tests=${checks.nativeTests.join(' ')}\n` +
       `scoped_unit_tests=${checks.unitTests}\n` +
       `e2e_shard_1=${firstShard.join(' ')}\n` +
-      `e2e_shard_2=${secondShard.join(' ')}\n`
+      `e2e_shard_2=${secondShard.join(' ')}\n` +
+      `e2e_shard_3=${thirdShard.join(' ')}\n`
   );
 }
 

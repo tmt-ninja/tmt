@@ -3,6 +3,7 @@
 use super::*;
 use crate::action::{Action, OpsUiAction, Verb};
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 mod panels;
 pub use panels::{
@@ -365,37 +366,53 @@ pub struct WorkspaceKeys {
     pub notices: Vec<String>,
 }
 
+/// The key that runs an agent's host action, jump by default.
+pub(crate) const HOST_ACTION_KEY: &str = "z";
+
 pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
+    default_bindings(scope).clone()
+}
+
+pub(super) fn default_bindings(scope: OpsKeyScope) -> &'static Bindings {
+    static DEFAULTS: OnceLock<BTreeMap<OpsKeyScope, Bindings>> = OnceLock::new();
+    &DEFAULTS.get_or_init(|| {
+        OpsKeyScope::ALL
+            .into_iter()
+            .map(|scope| (scope, build_defaults(scope)))
+            .collect()
+    })[&scope]
+}
+
+fn build_defaults(scope: OpsKeyScope) -> Bindings {
     let mut entries = if scope == OpsKeyScope::Orchestration {
         vec![
             ("1", "agents"),
-            ("2", "digest-dashboard"),
-            ("3", "orchestration"),
+            ("2", "activity"),
             ("up", "previous"),
             ("down", "next"),
             ("left", "fold"),
             ("right", "expand"),
             ("home", "first"),
             ("end", "last"),
-            ("d", "orchestration-day"),
-            ("7", "orchestration-week"),
-            ("0", "orchestration-month"),
-            ("P", "orchestration-plans"),
-            ("N", "orchestration-now"),
-            ("[", "orchestration-earlier"),
-            ("]", "orchestration-later"),
-            ("a", "allow-once"),
+            ("b", "usage-controls"),
+            ("d", "digest-previous-window"),
+            ("$", "savings-unit"),
+            ("[", "deck-previous"),
+            ("]", "deck-next"),
+            ("i", "digest-details"),
+            ("o", "digest"),
             ("f", "focus-hour"),
             ("F", "end-focus"),
+            ("a", "allow-once"),
+            ("c", "owner-view"),
+            ("delete", "dismiss-suggestion"),
             ("r", "release-held"),
             ("w", "why"),
             ("tab", "orchestration-section"),
             ("backtab", "orchestration-section"),
-            ("p", "job-pause"),
-            ("x", "job-run"),
             ("e", "orchestration-edit"),
             ("n", "job-new"),
-            ("o", "plan-toggle"),
+            ("space", "plan-toggle"),
             ("enter", "plan-only"),
             ("/", "search"),
             ("?", "help"),
@@ -407,9 +424,9 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
     } else if scope.is_reader() {
         vec![
             ("1", "agents"),
-            ("2", "digest-dashboard"),
-            ("3", "orchestration"),
+            ("2", "activity"),
             ("]", "digest-details"),
+            ("K", "keep-message"),
             ("up", "scroll-up"),
             ("k", "scroll-up"),
             ("down", "scroll-down"),
@@ -428,17 +445,16 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
             ("o", "open"),
             ("D", "digest"),
             ("c", "timers"),
-            ("C", "member-checklist"),
+            ("ctrl-l", "member-checklist"),
             ("T", "pane-talk"),
             ("M", "pane-measure"),
             ("ctrl-g", "member-back"),
-            ("ctrl-t", "keep-reply"),
+            ("ctrl-k", "keep-reply"),
         ]
     } else {
         vec![
             ("1", "agents"),
-            ("2", "digest-dashboard"),
-            ("3", "orchestration"),
+            ("2", "activity"),
             ("up", "previous"),
             ("down", "next"),
             ("left", "fold"),
@@ -469,24 +485,25 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
     };
     match scope {
         OpsKeyScope::Reader | OpsKeyScope::Orchestration => {}
+        // e renames or edits everywhere; a squad's rename is in its manage menu (#7256).
         OpsKeyScope::Squad => entries.extend([
-            ("r", "rename"),
-            ("z", "jump"),
+            (HOST_ACTION_KEY, "jump"),
             ("o", "open"),
             ("D", "digest"),
-            ("m", "manage"),
+            ("e", "manage"),
             ("N", "create-squad"),
             ("H", "hide-squad"),
             ("S", "show-squad"),
+            ("x", "delete-squad"),
         ]),
         OpsKeyScope::Member => entries.extend([
-            ("r", "rename"),
+            ("e", "rename"),
             ("enter", "talk"),
-            ("ctrl-t", "keep-reply"),
-            ("z", "jump"),
+            ("ctrl-k", "keep-reply"),
+            (HOST_ACTION_KEY, "jump"),
             ("o", "open"),
             ("x", "remove-member"),
-            ("C", "member-checklist"),
+            ("ctrl-l", "member-checklist"),
             ("m", "order-member"),
             ("D", "digest"),
             ("t", "terminal-new"),
@@ -496,9 +513,10 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
             ("enter", "terminal-type"),
             ("double-click", "terminal-type"),
             ("z", "terminal-full-screen"),
+            ("e", "terminal-rename"),
             ("x", "terminal-close"),
         ]),
-        OpsKeyScope::Pool => entries.extend([("m", "manage"), ("N", "create-squad")]),
+        OpsKeyScope::Pool => entries.extend([("e", "manage"), ("N", "create-squad")]),
     }
     if matches!(
         scope,
@@ -1134,6 +1152,17 @@ impl Config {
         event: &str,
         factory: &Bindings,
     ) -> Result<super::ResolvedBinding, SquadError> {
+        let keys = self.location_keys(scope, locations)?;
+        self.binding_in(&keys, locations, event, factory)
+    }
+
+    /// The effective keys at `locations`: the same for every event, so a caller resolving
+    /// many events computes them once and passes them to `binding_in`.
+    pub fn location_keys(
+        &self,
+        scope: OpsKeyScope,
+        locations: &[super::BindingLocation],
+    ) -> Result<WorkspaceKeys, SquadError> {
         let host = locations.iter().find_map(|location| match location {
             super::BindingLocation::Host(host) => Some(host.as_str()),
             _ => None,
@@ -1150,8 +1179,17 @@ impl Config {
             })
             .transpose()?
             .flatten();
-        let keys =
-            self.workspace_keys(scope, host, sections.as_ref().map(|section| &section.bind))?;
+        self.workspace_keys(scope, host, sections.as_ref().map(|section| &section.bind))
+    }
+
+    /// `binding` for one event over keys from `location_keys` at the same locations.
+    pub fn binding_in(
+        &self,
+        keys: &WorkspaceKeys,
+        locations: &[super::BindingLocation],
+        event: &str,
+        factory: &Bindings,
+    ) -> Result<super::ResolvedBinding, SquadError> {
         let mut owner = None;
         let mut authored = None;
         for location in locations {
@@ -1209,7 +1247,7 @@ impl Config {
                 if !removed
                     && !OpsKeyScope::ALL
                         .iter()
-                        .any(|scope| defaults(*scope).contains_key(&key))
+                        .any(|scope| default_bindings(*scope).contains_key(&key))
                 {
                     notices.push(format!(
                         "`bind.{key}` = unbound: `{key}` has no default binding to remove."
@@ -1383,8 +1421,8 @@ mod tests {
             !scoped.contains_key("S"),
             "runtime changes belong in Edit by default"
         );
-        assert!(!scoped.contains_key("e"));
-        assert_eq!(scoped["r"].text, "rename");
+        assert!(!scoped.contains_key("r"));
+        assert_eq!(scoped["e"].text, "rename");
         for (event, action) in scoped {
             assert!(!event.is_empty());
             assert!(!action.description().is_empty());
@@ -1500,10 +1538,14 @@ mod tests {
             for key in ["d", "a", "v"] {
                 assert!(!factory.bindings.contains_key(key), "{scope:?}: {key}");
             }
-            if matches!(scope, OpsKeyScope::Member | OpsKeyScope::Squad) {
-                assert_eq!(factory.bindings["r"].text, "rename");
-            } else {
-                assert!(!factory.bindings.contains_key("r"));
+            // e renames a member and manages a squad or the pool; r is free (#7256).
+            assert!(!factory.bindings.contains_key("r"), "{scope:?}");
+            match scope {
+                OpsKeyScope::Member => assert_eq!(factory.bindings["e"].text, "rename"),
+                OpsKeyScope::Squad | OpsKeyScope::Pool => {
+                    assert_eq!(factory.bindings["e"].text, "manage")
+                }
+                _ => assert!(!factory.bindings.contains_key("e")),
             }
         }
     }
@@ -1613,7 +1655,7 @@ mod tests {
     }
     #[test]
     fn reader_digit_overrides_are_active_and_leave_the_authored_config_unchanged() {
-        let config = config("[bind]\n1='copy $name'\n2='agents'\n3='digest-dashboard'\n");
+        let config = config("[bind]\n1='copy $name'\n2='agents'\n3='activity'\n");
         let original = config.document.to_string();
         let reader = config
             .workspace_keys(OpsKeyScope::Reader, None, None)
@@ -1631,11 +1673,7 @@ mod tests {
     fn source_reader_and_destination_defaults_are_unique_and_yield_to_authored_keys() {
         for scope in [OpsKeyScope::Member, OpsKeyScope::Reader] {
             let defaults = defaults(scope);
-            for (event, verb) in [
-                ("1", "agents"),
-                ("2", "digest-dashboard"),
-                ("3", "orchestration"),
-            ] {
+            for (event, verb) in [("1", "agents"), ("2", "activity")] {
                 assert_eq!(defaults[event].text, verb);
                 assert_eq!(
                     defaults
@@ -1693,38 +1731,38 @@ mod tests {
     fn unbound_removes_the_default_of_its_key_in_every_scope_and_layer() {
         for scope in OpsKeyScope::ALL {
             let factory = config("").workspace_keys(scope, None, None).unwrap();
-            let keys = config("[bind]\nC='unbound'\n")
+            let keys = config("[bind]\nctrl-l='unbound'\n")
                 .workspace_keys(scope, None, None)
                 .unwrap();
-            assert!(!keys.bindings.contains_key("C"), "{scope:?}");
-            assert!(!keys.sources.contains_key("C"), "{scope:?}");
+            assert!(!keys.bindings.contains_key("ctrl-l"), "{scope:?}");
+            assert!(!keys.sources.contains_key("ctrl-l"), "{scope:?}");
             assert!(keys.notices.is_empty(), "{scope:?}: {:?}", keys.notices);
             // Nothing else moves.
             let mut expected = factory.bindings.clone();
-            expected.remove("C");
+            expected.remove("ctrl-l");
             assert_eq!(keys.bindings, expected, "{scope:?}");
         }
         // A host table may remove it for that host only, and a later layer may bind it again.
-        let host = config("[bind.tmux]\nC='unbound'\n");
+        let host = config("[bind.tmux]\nctrl-l='unbound'\n");
         assert!(
             !host
                 .workspace_keys(OpsKeyScope::Member, Some("tmux"), None)
                 .unwrap()
                 .bindings
-                .contains_key("C")
+                .contains_key("ctrl-l")
         );
         assert!(
             host.workspace_keys(OpsKeyScope::Member, None, None)
                 .unwrap()
                 .bindings
-                .contains_key("C")
+                .contains_key("ctrl-l")
         );
-        let rebound = config("[bind]\nC='unbound'\n[bind.tmux]\nC='copy'\n");
+        let rebound = config("[bind]\nctrl-l='unbound'\n[bind.tmux]\nctrl-l='copy'\n");
         assert_eq!(
             rebound
                 .workspace_keys(OpsKeyScope::Member, Some("tmux"), None)
                 .unwrap()
-                .bindings["C"]
+                .bindings["ctrl-l"]
                 .verb,
             Verb::Copy
         );
@@ -1748,11 +1786,11 @@ mod tests {
         }
         // A key that is a default in some other scope is not a no-op, so it is not noticed.
         let keys = config("[bind]\nx='unbound'\n")
-            .workspace_keys(OpsKeyScope::Squad, None, None)
+            .workspace_keys(OpsKeyScope::Pool, None, None)
             .unwrap();
         assert!(
             defaults(OpsKeyScope::Member).contains_key("x")
-                && !defaults(OpsKeyScope::Squad).contains_key("x")
+                && !defaults(OpsKeyScope::Pool).contains_key("x")
         );
         assert!(keys.notices.is_empty(), "{:?}", keys.notices);
     }
@@ -1841,7 +1879,7 @@ mod tests {
         assert!(!squad.contains_key("p"));
         for scope in [OpsKeyScope::Member, OpsKeyScope::Reader] {
             let keys = config.workspace_keys(scope, None, None).unwrap().bindings;
-            assert_eq!(keys["C"].text, "member-checklist", "{scope:?}");
+            assert_eq!(keys["ctrl-l"].text, "member-checklist", "{scope:?}");
             assert!(!keys.contains_key("N"), "{scope:?}");
         }
         let pool = config
@@ -1853,7 +1891,7 @@ mod tests {
             .workspace_keys(OpsKeyScope::Member, None, None)
             .unwrap()
             .bindings;
-        assert_eq!(member["r"].text, "rename");
+        assert_eq!(member["e"].text, "rename");
         assert_eq!(member["D"].text, "digest");
         assert_eq!(member["x"].text, "remove-member");
         assert_eq!(squad["w"].text, "workspace-snapshots");
@@ -1894,14 +1932,14 @@ mod tests {
     }
     #[test]
     fn rename_default_accepts_explicit_global_host_and_section_bindings() {
-        let config = config("[bind]\nr='talk'\n[bind.tmux]\nr='open'\n");
-        let section: Bindings = [("r".into(), Action::parse("copy").unwrap())].into();
-        assert_eq!(defaults(OpsKeyScope::Member)["r"].text, "rename");
+        let config = config("[bind]\ne='talk'\n[bind.tmux]\ne='open'\n");
+        let section: Bindings = [("e".into(), Action::parse("copy").unwrap())].into();
+        assert_eq!(defaults(OpsKeyScope::Member)["e"].text, "rename");
         assert_eq!(
             config
                 .workspace_keys(OpsKeyScope::Member, None, None)
                 .unwrap()
-                .bindings["r"]
+                .bindings["e"]
                 .verb,
             Verb::Talk
         );
@@ -1909,7 +1947,7 @@ mod tests {
             config
                 .workspace_keys(OpsKeyScope::Member, Some("tmux"), None)
                 .unwrap()
-                .bindings["r"]
+                .bindings["e"]
                 .verb,
             Verb::Open
         );
@@ -1917,12 +1955,15 @@ mod tests {
             config
                 .workspace_keys(OpsKeyScope::Member, Some("tmux"), Some(&section))
                 .unwrap()
-                .bindings["r"]
+                .bindings["e"]
                 .verb,
             Verb::Copy
         );
         for scope in [OpsKeyScope::Pool, OpsKeyScope::Reader] {
-            assert!(!defaults(scope).contains_key("r"));
+            assert_ne!(
+                defaults(scope).get("e").map(|action| action.text.as_str()),
+                Some("rename")
+            );
         }
     }
     #[test]
@@ -1996,7 +2037,6 @@ mod tests {
                 );
                 assert!(!keys.bindings.contains_key("e"), "{scope:?}");
                 assert_eq!(keys.bindings["z"].verb, Verb::Jump, "{scope:?}");
-                assert_eq!(keys.bindings["r"].text, "rename", "{scope:?}");
             }
             assert_eq!(config.document.to_string(), before);
         }

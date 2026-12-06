@@ -223,18 +223,6 @@ fn canonical_generated_pipeline_rejects_drift_and_app_declarations() {
     let assets =
         fs::read_to_string(repository.join("extensions/tmt-colab/rust/tmt-colab/build/assets.rs"))
             .unwrap();
-    let hosting =
-        fs::read_to_string(repository.join("extensions/tmt-colab/rust/tmt-colab/build/hosting.rs"))
-            .unwrap();
-    fixture.write(&format!("{crate_dir}/build/hosting.rs"), &hosting);
-    fixture.write(
-        &format!("{crate_dir}/src/browser_policy.rs"),
-        "pub const POLICY: &str = \"policy\";\n",
-    );
-    fixture.write(
-        &format!("{crate_dir}/src/hosting.rs"),
-        "include!(concat!(env!(\"OUT_DIR\"), \"/colab_hosting.rs\"));\n",
-    );
     fixture.write(&format!("{crate_dir}/build.rs"), &build);
     fixture.write(&format!("{crate_dir}/build/assets.rs"), &assets);
     fixture.write(
@@ -245,18 +233,13 @@ fn canonical_generated_pipeline_rejects_drift_and_app_declarations() {
         &format!("{crate_dir}/src/assets.rs"),
         "include!(concat!(env!(\"OUT_DIR\"), \"/colab_assets.rs\"));\n",
     );
-    fixture.write("scripts/build-native-artifact.sh", &format!("unset TMT_COLAB_HOSTING_DIR\nif [ \"$product\" = colab ] && [ \"$frontend_notices\" = true ]; then\ncorepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build 1>&2\nTMT_COLAB_APP_DIR=\"$repo/{app}/dist\"\nexport TMT_COLAB_APP_DIR\ncorepack pnpm@10.33.0 --filter @tmt/remote-client --fail-if-no-match exec vp build --config vite.firebase.config.ts 1>&2\ncorepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build:hosted 1>&2\nTMT_COLAB_HOSTING_DIR=\"$repo/{app}/dist-hosted\"\nexport TMT_COLAB_HOSTING_DIR\nfi\n"));
+    fixture.write("scripts/build-native-artifact.sh", &format!("if [ \"$product\" = colab ] && [ \"$frontend_notices\" = true ]; then\ncorepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build 1>&2\nTMT_COLAB_APP_DIR=\"$repo/{app}/dist\"\nexport TMT_COLAB_APP_DIR\nfi\n"));
     fixture.metadata["packages"][0]["targets"].as_array_mut().unwrap().push(json!({"kind":["custom-build"],"src_path":fixture.root.join(format!("{crate_dir}/build.rs"))}));
     fixture.map["components"]["product"]["generatedInputs"] = json!([{
         "includeSite":format!("{crate_dir}/src/assets.rs"), "expression":"concat!(env!(\"OUT_DIR\"), \"/colab_assets.rs\")",
         "generator":format!("{crate_dir}/build/assets.rs"), "generatorBlob":"8a934c2344d9d0be29bee61d4a054213c2c8b109", "buildScript":format!("{crate_dir}/build.rs"),
         "variable":"TMT_COLAB_APP_DIR", "inputDirectory":format!("{app}/dist"), "packageRoot":app,
         "releaseScript":"scripts/build-native-artifact.sh", "reason":"Canonical pipeline"
-    }, {
-        "includeSite":format!("{crate_dir}/src/hosting.rs"), "expression":"concat!(env!(\"OUT_DIR\"), \"/colab_hosting.rs\")",
-        "generator":format!("{crate_dir}/build/hosting.rs"), "generatorBlob":"acab2593599318de6351b8ae3e7e5e3fb6e8a236", "buildScript":format!("{crate_dir}/build.rs"),
-        "variable":"TMT_COLAB_HOSTING_DIR", "inputDirectory":format!("{app}/dist-hosted"), "packageRoot":app,
-        "releaseScript":"scripts/build-native-artifact.sh", "reason":"Canonical hosted release pipeline"
     }]);
     fixture.check().unwrap();
     fixture.write(
@@ -292,33 +275,6 @@ fn canonical_generated_pipeline_rejects_drift_and_app_declarations() {
     fixture.write(&format!("{crate_dir}/build.rs"), &build);
     let release =
         fs::read_to_string(fixture.root.join("scripts/build-native-artifact.sh")).unwrap();
-    for changed in [
-        release.replace("unset TMT_COLAB_HOSTING_DIR\n", ""),
-        format!(
-            "{}unset TMT_COLAB_HOSTING_DIR\n",
-            release.replace("unset TMT_COLAB_HOSTING_DIR\n", "")
-        ),
-    ] {
-        fixture.write("scripts/build-native-artifact.sh", &changed);
-        assert!(
-            fixture
-                .check()
-                .unwrap_err()
-                .contains("hosted release reset drift")
-        );
-    }
-    fixture.write("scripts/build-native-artifact.sh", &release);
-    fixture.write(
-        &format!("{crate_dir}/build/hosting.rs"),
-        &format!("{hosting}\nfn undeclared_generator() {{}}\n"),
-    );
-    assert!(
-        fixture
-            .check()
-            .unwrap_err()
-            .contains("asset generator drift")
-    );
-    fixture.write(&format!("{crate_dir}/build/hosting.rs"), &hosting);
     fixture.write(
         "scripts/build-native-artifact.sh",
         &release.replace("/dist\"", "/other\""),
@@ -329,32 +285,9 @@ fn canonical_generated_pipeline_rejects_drift_and_app_declarations() {
         &release.replace("corepack pnpm", "# corepack pnpm"),
     );
     assert!(fixture.check().unwrap_err().contains("directory pin drift"));
-    for changed in [
-        release.replace("/dist-hosted\"", "/other-hosted\""),
-        release.replace(
-            "export TMT_COLAB_HOSTING_DIR",
-            "export TMT_COLAB_HOSTING_DIR=/developer",
-        ),
-    ] {
-        fixture.write("scripts/build-native-artifact.sh", &changed);
-        assert!(fixture.check().unwrap_err().contains("directory pin drift"));
-    }
-    let firebase = "corepack pnpm@10.33.0 --filter @tmt/remote-client --fail-if-no-match exec vp build --config vite.firebase.config.ts 1>&2";
-    fixture.write(
-        "scripts/build-native-artifact.sh",
-        &release.replace(firebase, "# omitted Firebase build"),
-    );
-    assert!(
-        fixture
-            .check()
-            .unwrap_err()
-            .contains("hosted release build order drift")
-    );
     fixture.write("scripts/build-native-artifact.sh", &release);
     fixture.check().unwrap();
     for root in [
-        "extensions/tmt-remote/rust/tmt-remote/assets".to_owned(),
-        format!("{app}/dist-hosted"),
         app.to_owned(),
         format!("{app}/dist"),
         format!("{app}/dist/assets"),

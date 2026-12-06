@@ -23,6 +23,7 @@ pub enum Kind {
     RenameMember,
     RemoveMember,
     Remove,
+    DeleteSquad,
 }
 impl Kind {
     pub(in crate::board) fn label(self) -> &'static str {
@@ -34,6 +35,7 @@ impl Kind {
             Self::RenameMember => "Rename",
             Self::RemoveMember => "Close and delete",
             Self::Remove => "Leave squad",
+            Self::DeleteSquad => "Delete squad",
         }
     }
 }
@@ -74,6 +76,7 @@ impl Change {
                 Operation::Assign {
                     move_member: false, ..
                 } => "Add",
+                Operation::DeleteSquad { .. } => "Delete",
             },
         }
     }
@@ -111,7 +114,7 @@ pub(in crate::board) fn review_start(
     reopened: bool,
 ) -> tmt_tui::components::DialogState {
     tmt_tui::components::DialogState {
-        focus: if matches!(kind, Kind::Remove | Kind::RemoveMember) {
+        focus: if matches!(kind, Kind::Remove | Kind::RemoveMember | Kind::DeleteSquad) {
             review_cancel(reopened)
         } else {
             tmt_tui::components::Focus::Buttons(0)
@@ -175,7 +178,7 @@ impl Draft {
             Kind::Lead => &["Lead (tmt/agent; blank clears leadership only)"],
             Kind::RenameSquad => &["New squad name"],
             Kind::RenameMember => &["New agent name"],
-            Kind::Remove | Kind::RemoveMember => &[],
+            Kind::Remove | Kind::RemoveMember | Kind::DeleteSquad => &[],
         }
     }
     fn identity(&self, text: &str) -> Result<String, String> {
@@ -268,6 +271,7 @@ impl Draft {
             Kind::RemoveMember => {
                 unreachable!("close/delete uses the typed lifecycle request")
             }
+            Kind::DeleteSquad => unreachable!("the Delete dialog freezes its operation"),
             Kind::Remove => Operation::Remove {
                 room: room()?,
                 member: member()?,
@@ -305,6 +309,7 @@ impl Draft {
                 Some(member) => format!("Remove {} from {name}", member.name),
                 None => format!("Leave squad {name}"),
             },
+            Kind::DeleteSquad => format!("Delete squad {name}"),
         }
     }
     pub fn review_command(&self) -> Option<String> {
@@ -412,6 +417,8 @@ impl Draft {
                 }
                 lines.push(outcome);
             }
+            // The shared Delete dialog words a squad deletion; this review never shows it.
+            Some(Operation::DeleteSquad { .. }) => {}
             Some(Operation::Assign {
                 source,
                 destination,
@@ -464,7 +471,7 @@ impl Draft {
         lines.join("\n")
     }
     /// Include the timer consequence when timers pause or their state is unknown.
-    fn timer_outcome(&self) -> Option<String> {
+    pub(super) fn timer_outcome(&self) -> Option<String> {
         match self.timer_impact {
             Some(0) => None,
             Some(count) => Some(format!("{count} timers pause until resumed.")),
@@ -758,7 +765,12 @@ impl App {
             self.set_notice(Some(message.into()), false);
             return;
         }
-        if matches!(draft.stage, Stage::Result(_)) {
+        // A squad deletion keeps nothing to reopen: x reviews the current squad again.
+        if matches!(draft.stage, Stage::Result(_))
+            || (draft.kind == Kind::DeleteSquad
+                && draft.stage == Stage::Review
+                && draft.close.is_some())
+        {
             self.workspace_form = None;
             return;
         }

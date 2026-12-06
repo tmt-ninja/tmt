@@ -296,6 +296,28 @@ pub struct DigestHistoryRead {
     pub next_after: Option<u64>,
 }
 
+/// What reached the recipient for a settled checklist (#6985).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DigestCarry {
+    /// The checklist text itself; `message_started` is exact provider evidence that it
+    /// started a message in a running turn.
+    Text { message_started: bool },
+    /// Only a wake line, which the recipient's own prompt hook expands. Settlement never
+    /// confirms it: the hook does, and a hook that never ran leaves it to be offered again.
+    WakeLine,
+}
+
+impl DigestCarry {
+    pub fn message_started(self) -> bool {
+        matches!(
+            self,
+            Self::Text {
+                message_started: true
+            }
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DigestOpportunity {
     /// The provider adapter has admitted this exact launch's turn boundary.

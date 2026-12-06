@@ -83,14 +83,49 @@ function mermaidFiveKinds() {
     throw new Error(`Expected Mermaid's on-demand modules, found ${loaders.size}`);
   // Not a \0 id: the emitted chunk's name must start with a letter, as every app asset's does.
   const stub = 'virtual:colab-mermaid-not-drawn';
+  const paint = 'virtual:colab-mermaid-paint';
+  let building = false;
   return {
     name: 'colab-mermaid-five-kinds',
     enforce: 'pre' as const,
+    configResolved(config: { command: string }) {
+      building = config.command === 'build';
+    },
+    transform(source: string, id: string) {
+      if (!building || id !== core) return;
+      // Pinned Mermaid needs its own rules during layout. Keep the original rules as inert markup
+      // for the SVG cleaner and install them before renderer.draw through the app's CSSOM path.
+      const insert = `  style1.innerHTML = rules;
+  svg.insertBefore(style1, firstChild);
+  try {`;
+      const dispose = '  const svgNode = root.select(';
+      if (source.split(insert).length !== 2 || source.split(dispose).length !== 2)
+        throw new Error('Mermaid changed its measuring stylesheet integration');
+      return source
+        .replace(
+          insert,
+          `  style1.type = "text/plain";
+  style1.textContent = rules;
+  svg.insertBefore(style1, firstChild);
+  const releaseDiagramRules = adoptDiagramRules(svg, rules);
+  try {`,
+        )
+        .replace(
+          dispose,
+          `  finally {
+    releaseDiagramRules();
+  }
+${dispose}`,
+        )
+        .replace(/^/, `import { adoptDiagramRules } from ${JSON.stringify(paint)};\n`);
+    },
     resolveId: (source: string, importer?: string) =>
-      importer?.includes(`${path.sep}mermaid${path.sep}dist${path.sep}`) &&
-      (loaders.has(path.basename(source)) || source === 'katex')
-        ? stub
-        : null,
+      source === paint
+        ? fileURLToPath(new URL('./src/diagram-paint.ts', import.meta.url))
+        : importer?.includes(`${path.sep}mermaid${path.sep}dist${path.sep}`) &&
+            (loaders.has(path.basename(source)) || source === 'katex')
+          ? stub
+          : null,
     load: (id: string) =>
       id === stub
         ? "throw new Error('Colab draws five diagram kinds with the default layout only');"
@@ -115,15 +150,12 @@ export default defineConfig(({ mode }) => ({
   // The page runtime's compiler is a prebuilt browser script, so the lib build appends it as text
   // instead of bundling it (see src/runtime/entry.ts and scripts/verify-runtime.mjs).
   plugins: [
-    ...(mode === 'production' || mode === 'hosted'
+    ...(mode === 'production'
       ? [
           bundledLicenseOutput({
             sourceRoot: fileURLToPath(new URL('../../../../', import.meta.url)),
             metadataFile: fileURLToPath(
-              new URL(
-                `../../../../rust/target/bundled-notices/colab-${mode === 'hosted' ? 'hosted' : 'app'}.json`,
-                import.meta.url,
-              ),
+              new URL('../../../../rust/target/bundled-notices/colab-app.json', import.meta.url),
             ),
           }),
         ]
@@ -131,14 +163,6 @@ export default defineConfig(({ mode }) => ({
     mermaidFiveKinds(),
     react(),
     designTokens(),
-    {
-      name: 'colab-hosted-entry',
-      apply: () => mode === 'hosted',
-      transformIndexHtml: {
-        order: 'pre',
-        handler: (html) => html.replace('/src/main.tsx', '/src/hosted-index.tsx'),
-      },
-    },
     {
       name: 'colab-shared-design-data',
       apply: () => mode === 'module',
@@ -337,9 +361,7 @@ export default defineConfig(({ mode }) => ({
                 rollupOptions: { output: diagramChunk },
                 license: {
                   fileName:
-                    mode === 'production' || mode === 'hosted'
-                      ? 'THIRD-PARTY-NOTICES.json'
-                      : 'THIRD-PARTY-NOTICES.txt',
+                    mode === 'production' ? 'THIRD-PARTY-NOTICES.json' : 'THIRD-PARTY-NOTICES.txt',
                 },
               },
 }));

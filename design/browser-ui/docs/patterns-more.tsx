@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowUpDown,
   Bookmark,
@@ -17,7 +17,8 @@ import {
   RotateCcw,
   Search,
 } from 'lucide-react';
-import { BrowserNotifications, type BrowserNotification } from '../src/react.js';
+import { BrowserIconAction, BrowserNotifications, type BrowserNotification } from '../src/react.js';
+import { BrowserSidePanel, BrowserSideRail } from '../src/side-rail/index.js';
 import { RichInput, emptyRichInputValue, type RichInputValue } from '../src/rich-input/index.js';
 import {
   Alert,
@@ -43,18 +44,12 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  FloatingAction,
-  FloatingActions,
-  FloatingDock,
-  FloatingWindow,
-  FloatingWindowAction,
   Skeleton,
   Surface,
   Tabs,
   TabsBar,
   TabsList,
   TabsTrigger,
-  TooltipProvider,
   UiTheme,
   useDsScope,
 } from '../src/ui/index.js';
@@ -173,92 +168,120 @@ function ListControls() {
 
 function FabWindow({ state }: { state: string }) {
   const scope = useDsScope();
-  const [open, setOpen] = useState<'chat' | 'comments' | null>(
-    scope || state === 'closed' ? null : 'comments',
-  );
+  const panelId = useId();
+  const tabIds = useId();
+  const [tab, setTab] = useState<'chat' | 'comments'>('comments');
+  const [shown, setShown] = useState(!scope && state !== 'closed');
   const resolved = state === 'resolved';
+  const toggle = (next: 'chat' | 'comments') => {
+    if (shown && tab === next) setShown(false);
+    else {
+      setTab(next);
+      setShown(true);
+    }
+  };
+  const action = (label: string, icon: ReactNode, disabled = false) => (
+    <BrowserIconAction
+      type="button"
+      variant="text"
+      label={label}
+      icon={icon}
+      disabled={disabled}
+      onActivate={() => undefined}
+    />
+  );
+  // The page tools on the side rail at the window's end (#7026); Chat and Comments are one panel.
   return (
-    <TooltipProvider>
+    <div className="tmt-ui-shell pattern-shell">
       <div className="pattern-topbar">Release plan / Theme B review</div>
-      <p className="pattern-page">The page column sits here; the dock floats at the bottom end.</p>
-      <FloatingDock top={56}>
-        {open && (
-          <FloatingWindow
-            key={open}
-            open
-            label={open === 'chat' ? 'Chat' : 'Discussion'}
-            onClose={() => setOpen(null)}
-            header={
-              open === 'comments' ? (
-                <>
-                  <span className="pattern-counter">{resolved ? '3 / 3' : '1 / 2'}</span>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button type="button" variant="ghost" size="xs">
-                        {resolved ? 'All' : 'Open'} <ChevronDown aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start">
-                      <DropdownMenuItem>Open</DropdownMenuItem>
-                      <DropdownMenuItem>Needs you</DropdownMenuItem>
-                      <DropdownMenuItem>All</DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <span className="pattern-grow" />
-                  <FloatingWindowAction
-                    label="Previous"
-                    icon={<ChevronLeft />}
-                    disabled={!resolved}
-                  />
-                  <FloatingWindowAction label="Next" icon={<ChevronRight />} disabled={resolved} />
-                  <FloatingWindowAction
-                    label={resolved ? 'Reopen' : 'Resolve'}
-                    icon={resolved ? <RotateCcw /> : <Check />}
-                  />
-                  <FloatingWindowAction label="Resolve all open (2)" icon={<CheckCheck />} />
-                </>
-              ) : undefined
-            }
-          >
-            <p className="pattern-quote">
-              “
-              {resolved
-                ? 'Disabled is neutral grey on every variant'
-                : 'Corners are small: 2px on controls, 4px on surfaces.'}
-              ”
-            </p>
-            {resolved ? (
-              <Badge variant="secondary">Resolved</Badge>
-            ) : (
-              <>
-                <p>
-                  <b>sample-lead</b> Agree on 2/4. Counts keep the same radius.
-                </p>
-                <p>
-                  <b>sample-1</b> Try 4/6 once on the gallery before we lock it.
-                </p>
-              </>
-            )}
-          </FloatingWindow>
-        )}
-        <FloatingActions label="Page actions">
-          <FloatingAction label="Select to comment" icon={<MousePointer2 />} />
-          <FloatingAction
-            label="Chat"
-            icon={<MessageCircle />}
-            expanded={open === 'chat'}
-            onClick={() => setOpen(open === 'chat' ? null : 'chat')}
-          />
-          <FloatingAction
-            label="Comments (2)"
-            icon={<MessagesSquare />}
-            count={2}
-            expanded={open === 'comments'}
-            onClick={() => setOpen(open === 'comments' ? null : 'comments')}
-          />
-        </FloatingActions>
-      </FloatingDock>
-    </TooltipProvider>
+      <p className="pattern-page">
+        The page column sits here; the page tools sit on the side rail at the window’s end.
+      </p>
+      <BrowserSideRail
+        label="Page tools"
+        items={[
+          {
+            id: 'chat',
+            label: 'Chat',
+            icon: <MessageCircle />,
+            controls: panelId,
+            expanded: shown && tab === 'chat',
+            onActivate: () => toggle('chat'),
+          },
+          {
+            id: 'comments',
+            label: 'Comments (2)',
+            shortLabel: 'Comments',
+            icon: <MessagesSquare />,
+            count: 2,
+            controls: panelId,
+            expanded: shown && tab === 'comments',
+            onActivate: () => toggle('comments'),
+          },
+          { id: 'select', label: 'Select', icon: <MousePointer2 />, onActivate: () => undefined },
+        ]}
+      />
+      <BrowserSidePanel
+        id={panelId}
+        open={shown}
+        label="Discussion"
+        tabs={[
+          { id: 'chat', label: 'Chat', tabId: `${tabIds}-chat`, panelId: `${tabIds}-chat-panel` },
+          {
+            id: 'comments',
+            label: 'Comments',
+            count: 2,
+            tabId: `${tabIds}-comments`,
+            panelId: `${tabIds}-comments-panel`,
+          },
+        ]}
+        current={tab}
+        onTab={(next) => setTab(next as 'chat' | 'comments')}
+        closeLabel="Close discussion"
+        onDismiss={() => setShown(false)}
+      >
+        {(current) =>
+          current.id === 'chat'
+            ? { body: <p>Chat with the page’s agents.</p> }
+            : {
+                caption: (
+                  <div className="pattern-caption">
+                    <span className="pattern-counter">{resolved ? '3 / 3' : '1 / 2'}</span>
+                    <span className="pattern-filter">{resolved ? 'All' : 'Open'}</span>
+                    <span className="pattern-grow" />
+                    {action('Previous', <ChevronLeft />, !resolved)}
+                    {action('Next', <ChevronRight />, resolved)}
+                    {resolved ? action('Reopen', <RotateCcw />) : action('Resolve', <Check />)}
+                    {action('Resolve all open (2)', <CheckCheck />)}
+                  </div>
+                ),
+                body: (
+                  <>
+                    <p className="pattern-quote">
+                      “
+                      {resolved
+                        ? 'Disabled is neutral grey on every variant'
+                        : 'Corners are small: 2px on controls, 4px on surfaces.'}
+                      ”
+                    </p>
+                    {resolved ? (
+                      <Badge variant="secondary">Resolved</Badge>
+                    ) : (
+                      <>
+                        <p>
+                          <b>sample-lead</b> Agree on 2/4. Counts keep the same radius.
+                        </p>
+                        <p>
+                          <b>sample-1</b> Try 4/6 once on the gallery before we lock it.
+                        </p>
+                      </>
+                    )}
+                  </>
+                ),
+              }
+        }
+      </BrowserSidePanel>
+    </div>
   );
 }
 

@@ -373,7 +373,14 @@ export interface ComposedChat {
   delivered(): string;
 }
 export async function openChat(page: Page) {
-  if (await page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])').isVisible()) return;
+  if (
+    await page
+      .locator(
+        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+      )
+      .isVisible()
+  )
+    return;
   const toggle = await pageAction(page, 'Chat');
   await expect(toggle).toBeAttached();
   await toggle.click();
@@ -389,7 +396,7 @@ export async function expectAsks(panel: Locator, agent: string) {
   await expect(
     panel.locator('.annotation-hint[role="status"]'),
     `the composer does not ask ${agent}: the agent directory did not list it`,
-  ).toContainText(new RegExp(`^Asks .*${agent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  ).toContainText(new RegExp(`^Send to .*${agent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
 }
 /** Compose the visible mention and question, with no effect before Enter. */
 export async function composeChat(
@@ -422,7 +429,7 @@ export async function sendChat(page: Page, composed: ComposedChat) {
     .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.operationId));
   // Echoing keeps the next draft editable while the previous send is still settling.
   await expect(
-    panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    panel.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeEnabled();
   await panel.getByRole('combobox', { name: 'Message' }).press('Enter');
   const entries = panel.getByTestId('ask-entry');

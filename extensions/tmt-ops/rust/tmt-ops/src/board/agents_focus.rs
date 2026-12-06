@@ -72,7 +72,10 @@ fn member_state(app: &App, target: &OpsTarget, width: usize) -> Line<'static> {
         return neutral("—", app.look());
     };
     let Some(label) = app.activity_label(&row) else {
-        return neutral("?", app.look());
+        return neutral(
+            format!("{} unknown", super::state_cell::glyph(None, app.glyphs)),
+            app.look(),
+        );
     };
     let (primary, task, todo) =
         super::workspace::columns::activity_spans(app, &row, &label, width, false);
@@ -203,7 +206,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
                 )];
                 if waiting > 0 {
                     spans.push(Span::raw(" · "));
-                    spans.push(state_cell::mark(Some("waiting"), app.look()));
+                    spans.push(state_cell::mark(Some("waiting"), app.look(), app.glyphs));
                     spans.push(Span::styled(
                         format!(" {partial}{waiting} waiting"),
                         app.look().role(Role::Muted),
@@ -290,12 +293,12 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
                 app,
                 &app.workspace_bindings(),
                 crate::action::Verb::Jump,
-                "z",
+                crate::config::HOST_ACTION_KEY,
             );
             let terminal_available = raw.is_some_and(|row| {
                 (row["pane"]["location"]["host"] == super::new_member::model::BUILT_IN_HOST
                     && row["presence"] == "active")
-                    || super::overview::actions::host(row, app.invoker_tmux).is_ok()
+                    || super::overview::actions::host(row, app.driver).is_ok()
             });
             let check = snapshot.forms_stale || app.provider_answer.terminal_only(form);
             let hint = match (check, jump_key, terminal_available) {

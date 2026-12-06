@@ -380,7 +380,9 @@ pub(super) struct RenderedTranscript {
     pub timeline_spans: Vec<super::timeline::BodySpan>,
     pub timeline_inputs: Vec<String>,
     pub timeline_entries: Vec<String>,
+    pub originals: std::collections::HashMap<String, std::ops::Range<usize>>,
     pub feedback: Vec<(std::ops::Range<usize>, u64)>,
+    pub keepable: Vec<super::Keepable>,
     pub copy: super::copy::Map,
     pub note_sources: super::note_source::Map,
 }

@@ -569,7 +569,7 @@ mod tests {
                     .all(|hit| hit.target != crate::board::app::HitTarget::AllRoomTimers)
             );
             assert_eq!(
-                buffer[(find(0, "● 1 online"), 0)].fg,
+                buffer[(find(0, "✓ 1 online"), 0)].fg,
                 app.look().role(Role::Muted).fg.unwrap_or_default(),
                 "the online count uses the preview's muted role"
             );

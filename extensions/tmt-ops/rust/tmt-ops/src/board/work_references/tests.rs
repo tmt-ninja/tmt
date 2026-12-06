@@ -115,12 +115,12 @@ fn colab_work_binds_page_uuid_and_only_unique_exact_todo_names() {
     body["pages"][0]["summary"]["todos"][1]["assignee"] = json!("worker\u{1b}[0m");
     let snapshot = Snapshot::decode(&body).unwrap();
     let (binding, count) = snapshot.bindings(&roster)[MEMBER];
-    assert_eq!(binding.chip(count), "✗ COLAB-119 +1");
+    assert_eq!(binding.chip(count), "✕ COLAB-119 +1");
     let mut duplicate = roster.members[MEMBER].clone();
     duplicate.id = DONE.into();
     roster.members.insert(DONE.into(), duplicate);
     let (binding, count) = snapshot.bindings(&roster)[MEMBER];
-    assert_eq!(binding.chip(count), "✗ COLAB-119");
+    assert_eq!(binding.chip(count), "✕ COLAB-119");
 }
 
 #[test]

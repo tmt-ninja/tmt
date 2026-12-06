@@ -2,7 +2,9 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
+import { commentsRegion, discussionThread } from '../test/comments-region.js';
 import { showAllPages } from '../test/home-list.js';
+import { menuSearch, openShellMenu, shellPill } from '../test/shell-menu.js';
 import { annotationInput } from '../acceptance/harness/ask.js';
 import { servePageRuntime } from './page-runtime.js';
 import {
@@ -347,10 +349,10 @@ test.describe('the door serving the TMT app', () => {
 
   test('a reload of a page route serves the TMT app, unpaired', async ({ page }) => {
     await page.goto(`${origin}/colab/pages/${page1}`);
-    const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
-    await expect(rail).toBeVisible();
+    // The app's shell leads its bar with the pill (#7026).
+    await expect(shellPill(page)).toBeVisible();
     await page.reload();
-    await expect(rail).toBeVisible();
+    await expect(shellPill(page)).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(`/colab/pages/${page1}`);
   });
 
@@ -402,9 +404,7 @@ test.describe('the door serving the TMT app', () => {
         page.frameLocator('iframe').getByRole('heading', { name: 'Restart content' }),
       ).toBeVisible();
       await expect(
-        page
-          .getByRole('navigation', { name: 'TMT', exact: true })
-          .getByRole('link', { name: 'Colab', exact: true }),
+        (await openShellMenu(page)).getByRole('link', { name: 'Colab', exact: true }),
       ).not.toHaveAttribute('aria-disabled', 'true');
     });
 
@@ -436,6 +436,11 @@ test.describe('the door serving the TMT app', () => {
       await expect(row).toBeVisible();
       await expect(row).toHaveAttribute('role', 'status');
       expect(reads).toBeGreaterThanOrEqual(1);
+      await Promise.all([
+        page.waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame() }),
+        row.getByRole('button', { name: 'Reload', exact: true }).click(),
+      ]);
+      await expect(page.locator('.colab-route')).toBeVisible();
     });
 
     test('a tab that runs the build the door serves shows no update row', async ({ page }) => {
@@ -484,21 +489,20 @@ test.describe('the door serving the TMT app', () => {
       await expect(page.locator('.colab-route')).toBeVisible();
     });
 
-    test('a Recent card on Home opens its page in the same document', async ({ page }) => {
-      const id = await door!.createPage('Recent page', '<h1>Recent content</h1>');
+    test('a page on the claimed Work Home opens in the same document', async ({ page }) => {
+      const id = await door!.createPage('Work fixture page', '<h1>Work fixture content</h1>');
       await door!.pair(page);
-      const card = page.locator('#home-recent').getByRole('link', { name: 'Recent page' });
-      // Colab records titles in the background after a page-list read; Home lists them then.
-      await page.goto(`${door!.origin}/colab/`);
-      await showAllPages(page);
-      await expect(page.getByText('Recent page').first()).toBeVisible();
+      const home = page.locator('[data-work-home]');
+      const card = home.getByRole('link', { name: 'Work fixture page', exact: true });
+      // Colab claims the shell's Home. Re-read it until the owner has folded the new page summary.
       await expect(async () => {
         await page.goto(`${door!.origin}/`);
+        await expect.poll(() => here(page), { timeout: 2000 }).toBe('/colab/work');
         await expect(card).toBeVisible({ timeout: 1000 });
       }).toPass({ timeout: 20000 });
-      const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
-      // Module links stay stable; the active module adds its own nested pages.
-      const moduleLinks = rail.locator(':scope > .tmt-ui-rail-items > li > a');
+      // Module links stay stable; the active module adds its own nested pages. The closed menu keeps
+      // its rows in the tree.
+      const moduleLinks = page.locator('nav.tmt-ui-rail > .tmt-ui-rail-items > li > a');
       const items = await moduleLinks.allTextContents();
       await page.evaluate(() => ((window as unknown as { __same: boolean }).__same = true));
       await card.click();
@@ -507,8 +511,11 @@ test.describe('the door serving the TMT app', () => {
       expect(await page.evaluate(() => (window as unknown as { __same?: boolean }).__same)).toBe(
         true,
       );
+      expect(items.length).toBeGreaterThan(0);
       expect(await moduleLinks.allTextContents()).toEqual(items);
-      await expect(rail.getByRole('link', { name: /^All pages(?: · .+)?$/ })).toBeVisible();
+      await expect(
+        (await openShellMenu(page)).getByRole('link', { name: /^All pages(?: · .+)?$/ }),
+      ).toBeVisible();
     });
 
     test('moving between routes never runs out of this device’s sessions', async ({ page }) => {
@@ -572,14 +579,20 @@ test.describe('the door serving the TMT app', () => {
           ).toBeVisible();
           const rail = page.locator('nav[aria-label="TMT"]');
           const openRail = async () => {
-            if (width <= 900) await page.getByRole('button', { name: 'Open navigation' }).click();
+            await openShellMenu(page);
             await expect(rail).toBeVisible();
           };
           await openRail();
           await page.evaluate(() => {
             const state = {
               active: true,
-              frames: [] as { rail: number[] | null; bar: number[]; opening: boolean }[],
+              frames: [] as {
+                rail: number[] | null;
+                bar: number[];
+                tools: number[] | null;
+                route: string | undefined;
+                opening: boolean;
+              }[],
             };
             (window as unknown as { switchRecording: typeof state }).switchRecording = state;
             const box = (element: Element) => {
@@ -590,9 +603,15 @@ test.describe('the door serving the TMT app', () => {
               if (!state.active) return;
               const nav = document.querySelector('nav[aria-label="TMT"]')!;
               const bar = document.querySelector('.tmt-ui-shell-bar')!;
+              const tools = document.querySelector('[role="group"][aria-label="Page tools"]');
+              const main = [...document.querySelectorAll<HTMLElement>('.tmt-ui-shell-main')].find(
+                (node) => node.getClientRects().length,
+              );
               state.frames.push({
                 rail: nav.getClientRects().length ? box(nav) : null,
                 bar: box(bar),
+                tools: tools?.getClientRects().length ? box(tools) : null,
+                route: main?.dataset.route,
                 opening: document.body.innerText.includes('Opening space'),
               });
               requestAnimationFrame(sample);
@@ -613,11 +632,11 @@ test.describe('the door serving the TMT app', () => {
                 }),
             );
           await present();
-          await rail.locator('a[data-id="digest"]').click();
+          await (await openShellMenu(page)).locator('a[data-id="digest"]').click();
           await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
           await present();
           await openRail();
-          await rail.locator('a[data-id="colab"]').click();
+          await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
           await expect(
             page
               .frameLocator('.colab-route iframe')
@@ -639,7 +658,13 @@ test.describe('the door serving the TMT app', () => {
               window as unknown as {
                 switchRecording: {
                   active: boolean;
-                  frames: { rail: number[] | null; bar: number[]; opening: boolean }[];
+                  frames: {
+                    rail: number[] | null;
+                    bar: number[];
+                    tools: number[] | null;
+                    route: string | undefined;
+                    opening: boolean;
+                  }[];
                 };
               }
             ).switchRecording;
@@ -647,9 +672,16 @@ test.describe('the door serving the TMT app', () => {
             return state.frames;
           });
           expect(frames.length).toBeGreaterThan(1);
+          const [x, y, , height] = frames[0]!.bar;
           for (const frame of frames) {
             if (frame.rail) expect(frame.rail).toEqual(frames[0]!.rail);
-            expect(frame.bar).toEqual(frames[0]!.bar);
+            // A Colab page shows its page tools from its first frame; Digest has none.
+            expect(frame.tools !== null).toBe(frame.route === 'colab');
+            // The bar keeps its row. From 761 px the shell keeps it clear of the page tools' 56 px
+            // column (#7064), so it ends where that column starts; elsewhere at the window's edge.
+            const column = width > 760 && frame.tools ? frame.tools[0]! : width;
+            if (column !== width) expect(width - column).toBe(56);
+            expect(frame.bar).toEqual([x, y, column - x, height]);
             expect(frame.opening).toBe(false);
           }
           const video = page.video()!;
@@ -686,8 +718,7 @@ test.describe('the door serving the TMT app', () => {
       );
       await page.goto(`${door!.origin}/colab/`);
       await expect(page.getByText('Search route')).toBeVisible();
-      const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
-      await page.getByRole('button', { name: 'Search TMT', exact: true }).click();
+      await (await menuSearch(page)).click();
       const proof = () =>
         page.evaluate(
           () =>
@@ -695,9 +726,9 @@ test.describe('the door serving the TMT app', () => {
               .searchLifetime,
         );
       await expect.poll(proof).toEqual({ mounts: 1, closes: 0 });
-      await rail.locator('a[data-id="digest"]').click();
+      await (await openShellMenu(page)).locator('a[data-id="digest"]').click();
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
-      await rail.locator('a[data-id="colab"]').click();
+      await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
       await expect(page.getByText('Search route')).toBeVisible();
       expect(await proof()).toEqual({ mounts: 1, closes: 0 });
       await page.evaluate(() =>
@@ -783,11 +814,10 @@ test.describe('the door serving the TMT app', () => {
           ).routeProof;
           return { aborted: route.signal.aborted, mounts: route.mounts, resumes: route.resumes };
         });
-      const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
-      await rail.locator('a[data-id="digest"]').click();
+      await (await openShellMenu(page)).locator('a[data-id="digest"]').click();
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
       expect(await proof()).toEqual({ aborted: false, mounts: 1, resumes: 0 });
-      await rail.locator('a[data-id="colab"]').click();
+      await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
       await expect(page.getByText('Kept route')).toBeVisible();
       expect(await proof()).toEqual({ aborted: false, mounts: 1, resumes: 1 });
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
@@ -819,8 +849,7 @@ test.describe('the door serving the TMT app', () => {
       const id = await door!.createPage('History page', '<h1>History content</h1>');
       await door!.pair(page);
       await page.goto(`${door!.origin}/digest/`);
-      const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
-      await rail.locator('a[data-id="colab"]').click();
+      await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
       await showAllPages(page);
       await page.locator(`[data-page-id="${id}"] a`).click();
       await expect(
@@ -828,7 +857,7 @@ test.describe('the door serving the TMT app', () => {
       ).toBeVisible();
       await page.evaluate(() => history.go(-2));
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
-      await rail.locator('a[data-id="colab"]').click();
+      await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
       await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
     });
 
@@ -848,10 +877,10 @@ test.describe('the door serving the TMT app', () => {
         const renderer = (await original.contentFrame())!;
         await original.evaluate((node) => ((node as HTMLElement & { kept?: boolean }).kept = true));
         await renderer.evaluate(() => ((window as Window & { kept?: boolean }).kept = true));
-        const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
-        await rail.locator('a[data-id="digest"]').click();
+        await (await openShellMenu(page)).locator('a[data-id="digest"]').click();
         await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
-        if (returnBy === 'rail') await rail.locator('a[data-id="colab"]').click();
+        if (returnBy === 'rail')
+          await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
         else await page.goBack();
         await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
         await expect(
@@ -899,10 +928,7 @@ test.describe('the door serving the TMT app', () => {
       });
       const url = `${door!.origin}/colab/pages/${id}`;
       await page.goto(`${door!.origin}/`);
-      await page
-        .getByRole('navigation', { name: 'TMT', exact: true })
-        .locator('a[data-id="colab"]')
-        .click();
+      await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
       await showAllPages(page);
       await page.locator(`[data-page-id="${id}"] a`).click();
       const sockets = () =>
@@ -939,7 +965,14 @@ test.describe('the door serving the TMT app', () => {
       await input.fill('Anchored note');
       await input.press('Enter');
       await expect(view.locator('[data-colab-thread]')).toHaveCount(1);
+      // The saved annotation takes over in Discussion. Put the page at rest before the rail
+      // switch: an open Comments panel pushes the page from 1280 px.
+      await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
+      await expect(
+        discussionThread(page).getByTestId('comment-entry').locator('.comment-body'),
+      ).toHaveText('Anchored note');
       await page.keyboard.press('Escape');
+      await expect(commentsRegion(page)).toHaveCount(0);
       const before = await sockets();
       const registered = await sessions();
       // The renderer is an opaque-origin frame: mark its own window from inside it.
@@ -947,13 +980,13 @@ test.describe('the door serving the TMT app', () => {
       await renderer.evaluate(() => ((window as Window & { kept?: boolean }).kept = true));
       await frame.evaluate((node) => ((node as HTMLElement & { kept?: boolean }).kept = true));
       const styles = page.locator('link[href$="/colab-module.css"]');
-      const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
       // Leaving Colab through the rail suspends it: its sockets stay open and its styles are off.
-      await rail.locator('a[data-id="digest"]').click();
+      await (await openShellMenu(page)).locator('a[data-id="digest"]').click();
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
       expect(await sockets()).toEqual(before);
       expect(await sessions()).toBe(registered);
-      expect(await styles.evaluate((link: HTMLLinkElement) => link.disabled)).toBe(true);
+      // The parsed sheet is kept and switched off, so a return draws with it at once (#7317).
+      expect(await styles.evaluate((link: HTMLLinkElement) => link.sheet?.disabled)).toBe(true);
       // A suspended Colab is as quiet as a background tab: no request of its own for 10 s.
       const requests: string[] = [];
       const record = (request: { url(): string }) => {
@@ -975,7 +1008,7 @@ test.describe('the door serving the TMT app', () => {
       const search = page.getByRole('dialog', { name: 'Search TMT', exact: true });
       await expect(search).toBeVisible();
       await expect(search.getByRole('option', { name: /Kept page/ })).toBeVisible();
-      expect(await styles.evaluate((link: HTMLLinkElement) => link.disabled)).toBe(false);
+      expect(await styles.evaluate((link: HTMLLinkElement) => link.sheet?.disabled)).toBe(false);
       expect(
         await search
           .locator('.quick-switcher-search-mark')
@@ -1001,7 +1034,7 @@ test.describe('the door serving the TMT app', () => {
       expect(await sessions()).toBe(searched.sessions);
       expect(admissions).toBe(1);
       expect(registrations).toBe(1);
-      expect(await styles.evaluate((link: HTMLLinkElement) => link.disabled)).toBe(false);
+      expect(await styles.evaluate((link: HTMLLinkElement) => link.sheet?.disabled)).toBe(false);
       // Resume measures again: the same frame element shows the new text, and the frame and the
       // thread's marker sit where a fresh open puts them.
       expect(await frame.evaluate((node) => (node as HTMLElement & { kept?: boolean }).kept)).toBe(
@@ -1012,12 +1045,39 @@ test.describe('the door serving the TMT app', () => {
         const inner = target.frameLocator('.colab-route iframe');
         await expect(inner.locator('[data-colab-thread]')).toHaveCount(1);
         await expect(inner.getByText('Inserted while away.')).toBeVisible();
+        // The frame places the marker after the text shows (#7337): read it once its box is drawn
+        // and holds still across two frames. A marker that is never placed still fails below.
+        const read = () =>
+          inner.locator('[data-colab-thread]').evaluate(
+            (node) =>
+              new Promise<{ x: number; y: number; placed: boolean }>((resolve) => {
+                const box = () => {
+                  const rect = node.getBoundingClientRect();
+                  return [rect.left + scrollX, rect.top + scrollY, rect.width, rect.height];
+                };
+                const first = box();
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => {
+                    const [x, y, width, height] = box();
+                    resolve({
+                      x,
+                      y,
+                      placed:
+                        width > 0 &&
+                        height > 0 &&
+                        (x !== 0 || y !== 0) &&
+                        [x, y, width, height].every((value, index) => value === first[index]),
+                    });
+                  }),
+                );
+              }),
+          );
+        let marker = await read();
+        await expect
+          .poll(async () => (marker = await read()).placed, { timeout: 5_000 })
+          .toBe(true);
         const box = (await shown.boundingBox())!;
-        const marker = await inner.locator('[data-colab-thread]').evaluate((node) => {
-          const rect = node.getBoundingClientRect();
-          return { x: rect.left + scrollX, y: rect.top + scrollY };
-        });
-        return { width: box.width, height: box.height, ...marker };
+        return { width: box.width, height: box.height, x: marker.x, y: marker.y };
       };
       const fresh = await page.context().newPage();
       await fresh.goto(url);

@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: preflight (stop at the first unexpected red)
         run: node typescript/scripts/pr-rc-selftest.mjs preflight
       - uses: actions/upload-artifact@v4
@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -110,7 +110,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -143,7 +143,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -184,7 +184,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -217,7 +217,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -257,7 +257,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -290,7 +290,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -330,7 +330,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -363,7 +363,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest
@@ -404,7 +404,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - uses: actions/download-artifact@v4
         with:
           name: pr-rc-selftest-manifest

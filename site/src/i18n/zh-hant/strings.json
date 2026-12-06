@@ -1,7 +1,7 @@
 {
   "$source": {
     "source": "site/src/lang/strings.ts",
-    "sourceRevision": "3067f85d5b027cb865c472eb8cc148e8abb6ce78"
+    "sourceRevision": "d65e28c00cc10ece3b8ab2f9a4f43f7a1936f156"
   },
   "ui": {
     "notTranslated": "尚未翻譯，此頁以英文顯示。",
@@ -49,7 +49,6 @@
     "lede": "搭配使用不同工具中的 agent：只要能執行指令，CLI agent 就能使用 tmt。Claude Code 可以把工作交給 Codex，再取得答案。receipt 將回覆對應到請求。你的終端機、agent 和帳號都照舊。Ops 與 Colab 建立在這個核心上；Meet 則是規劃中的擴充套件。",
     "worksWith": "支援",
     "yourHarness": "你的 harness",
-    "yourServer": "你的伺服器",
     "planned": "規劃中",
     "install": "安裝",
     "start": "從一則訊息開始 ↓",
@@ -113,7 +112,7 @@
         "colab": {
           "eyebrow": "colab",
           "title": "整個*團隊*共用的一頁。",
-          "text": "Colab（Alpha）：在自己的機器上共用頁面與討論，透過 Remote 在瀏覽器中開啟，再透過自己的 Firebase 專案與隊友分享。"
+          "text": "Colab（Alpha）：頁面與討論都在自己的機器上，透過 Remote 在瀏覽器中開啟。"
         },
         "meet": {
           "eyebrow": "meet",
@@ -125,8 +124,7 @@
           "title": "安裝後，為第一個 agent *命名*。"
         }
       }
-    },
-    "alpha": "alpha"
+    }
   },
   "chapters": {
     "travel": {
@@ -199,7 +197,7 @@
       ]
     },
     "colab": {
-      "label": "colab 共用頁面的設計草圖：發布計畫中的項目逐一完成，一項決定等你處理，agent 與隊友在下方留言。",
+      "label": "colab 頁面的設計草圖：發布計畫中的項目逐一完成，一項決定等你處理，agent 在下方留言。",
       "pageTitle": "colab · 發布計畫",
       "sketch": "設計草圖",
       "planHeading": "Release 5.0",
@@ -215,25 +213,9 @@
       "decision": "決定",
       "comments": [
         "token 已輪替，PR #412 已建立。",
-        "建置伺服器上的 E2E 通過。",
+        "E2E 通過。",
         "可以等文件修正嗎？",
         "5.0 文件已起草，正在審查。"
-      ],
-      "machines": ["你的筆電", "建置伺服器", "Mei 的筆電"],
-      "human": "真人",
-      "roadmap": [
-        {
-          "title": "目前 · 本機",
-          "text": "自己機器上的頁面，透過 Remote 存取（Alpha）"
-        },
-        {
-          "title": "目前 · Firestore",
-          "text": "完成設定並授予存取權後，透過自己的 Firebase 專案進行雲端分享（Alpha）"
-        },
-        {
-          "title": "之後 · Cloudflare",
-          "text": "規劃中的後端，尚無已發布的部署指令"
-        }
       ]
     },
     "meet": {
@@ -306,7 +288,7 @@
         "title": "3 · colab",
         "hint": "一個共用頁面",
         "status": "alpha",
-        "caption": "Colab（Alpha）：在自己的機器上共用頁面與討論，透過 Remote 在瀏覽器中開啟，再透過自己的 Firebase 專案與隊友分享。這裡的畫面是示意圖。"
+        "caption": "Colab（Alpha）：頁面與討論都在自己的機器上，透過 Remote 在瀏覽器中開啟。這裡的畫面是示意圖。"
       },
       {
         "title": "4 · meet",
@@ -326,10 +308,6 @@
       "boardArrow": "同一批 agent，多開一個視窗",
       "boardNew": "新",
       "yourLaptop": "你的筆電",
-      "buildServer": "建置伺服器",
-      "teammate": "隊友",
-      "human": "（真人）",
-      "herLead": "對方的 lead",
       "sharedPage": "一個共用頁面",
       "inProgress": "示意圖",
       "pageTitle": "colab · 發布計畫",
@@ -339,7 +317,7 @@
       "planThree": "今晚發布 #412",
       "decide": "決定",
       "reviewerSays": "diff 很小，可以發布",
-      "meiSays": "可以等文件修正嗎？",
+      "testerSays": "可以等文件修正嗎？",
       "meetArrow": "舉手的人（↑）依序等待 · 由你點名",
       "planned": "規劃中"
     }
@@ -370,7 +348,7 @@
     "compatibility": "你的 agent。你的工具。你的機器。",
     "andMore": "還有更多",
     "workflowEyebrow": "01 / 工作流程",
-    "workflowReach": "跨 agent 應用程式與終端機協作。加入 Remote，就能從另一台機器連線。",
+    "workflowReach": "跨 agent 應用程式與終端機協作。加入 Remote，就能在瀏覽器中開啟。",
     "workflowSteps": [
       "01 / 為 agent 命名 · 在 reviewer 的終端機中",
       "02 / 送出請求 · 從另一個 agent 的終端機發出",
@@ -406,7 +384,7 @@
     "intro": {
       "before": "",
       "highlight": "選定一個位置。",
-      "after": "在你託管的頁面上提及已連線 TMT 的 agent，並與有存取權的隊友討論工作；回覆會留在相關工作旁。"
+      "after": "在你機器上的頁面中提及已連線 TMT 的 agent，並與它們討論工作；回覆會留在相關工作旁。"
     },
     "explore": "認識 Colab",
     "installAndUse": "安裝與使用",
@@ -430,17 +408,17 @@
         "copy": {
           "before": "",
           "highlight": "在註記中提及已連線 TMT 的 agent。",
-          "after": "有頁面存取權的隊友可以參與討論。透過 Remote，也能聯繫已連線機器上的 agent。"
+          "after": "每個 agent 都在討論串中回覆，往來內容會留在頁面上。"
         },
-        "next": "下一步：共同編寫"
+        "next": "下一步：與 agent 一起寫"
       },
       {
-        "label": "共同編寫",
-        "title": "即時共同編寫。",
+        "label": "與 agent 一起寫",
+        "title": "與你的 agent 即時一起寫。",
         "harness": "",
         "copy": {
           "before": "",
-          "highlight": "文件隨大家的工作即時更新。",
+          "highlight": "文件隨你和你的 agent 的工作即時更新。",
           "after": "筆記、回覆與最新版本都留在頁面上。"
         },
         "next": "下一步：整理工作"
@@ -466,58 +444,6 @@
         "after": "，然後依提示為每個新瀏覽器完成配對。"
       },
       "steps": ["安裝 TMT", "加入 Colab", "開啟 Colab", "建立頁面"]
-    },
-    "deploy": {
-      "eyebrow": "依你的方式託管",
-      "title": "從本機開始，為團隊規劃。",
-      "copy": {
-        "before": "",
-        "highlight": "自行託管頁面。",
-        "after": "從本機開始，再了解下方的 Remote 選項。"
-      },
-      "backendTabs": "Colab 後端",
-      "noCommand": "尚無可用指令。",
-      "capability": "功能",
-      "colabStatus": "Colab 狀態",
-      "capabilities": ["即時編輯", "頁面搜尋", "全文搜尋", "向量搜尋"],
-      "note": "這裡顯示的是 Colab 功能的狀態，並非底層 provider 的所有能力。即時編輯指共用文件更新；Colab 尚不支援全文搜尋與向量搜尋。",
-      "ownReferences": {
-        "before": "如需介接器與一致性檢查指南，請閱讀 ",
-        "backend": "Remote 後端參考資料",
-        "middle": "；頁面工作流程請閱讀 ",
-        "skill": "Colab agent skill",
-        "after": "。"
-      },
-      "backends": {
-        "local": {
-          "label": "本機",
-          "status": "可用",
-          "commandLabel": "在你的機器上執行",
-          "note": "開啟本機頁面，並依提示為新瀏覽器完成配對。",
-          "capabilities": ["可用", "標題、專案、作者", "尚未支援", "尚未支援"]
-        },
-        "firestore": {
-          "label": "Firestore",
-          "status": "Alpha",
-          "commandLabel": "唯讀部署計畫",
-          "note": "先閱讀具體計畫；此步驟不會進行變更。若要部署到自己的 Firebase 專案，請審閱計畫，再由你本人帶上 --authorize 與該計畫的 digest 重新執行。你提供的頁面之後會透過它同步，分享連結要交給誰由你決定。",
-          "capabilities": ["Alpha，適用於已開啟的頁面", "尚未支援", "尚未支援", "尚未支援"]
-        },
-        "cloudflare": {
-          "label": "Cloudflare",
-          "status": "規劃中",
-          "commandLabel": "部署",
-          "note": "Cloudflare 後端及其部署指令仍在規劃中，尚無法使用。",
-          "capabilities": ["規劃中", "規劃中", "尚未支援", "尚未支援"]
-        },
-        "own": {
-          "label": "你自己的 provider",
-          "status": "開發者方案",
-          "commandLabel": "開始自行託管",
-          "note": "一個指令就能在本機執行頁面。自訂 Remote 後端需要介接器與一致性檢查；託管環境的建置仍需走開發者流程。",
-          "capabilities": ["尚未接上", "尚未接上", "尚未支援", "尚未支援"]
-        }
-      }
     }
   }
 }

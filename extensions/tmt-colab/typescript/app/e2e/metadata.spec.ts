@@ -156,8 +156,8 @@ for (const width of [1440, 390])
 test('unavailable directory preserves creator, explicit Retry recovers, stale choice stays visible', async ({
   page,
 }) => {
-  await ready(page);
-  await command(page, 'setMode', 'unavailable');
+  // The page's one directory read (#7087) fails; the dialog shows that answer and its Retry.
+  await ready(page, '?directory=unavailable');
   const dialog = await open(page, 'Creator First creator');
   await expect(dialog.getByText(/Agent directory unavailable/)).toBeVisible();
   await expect(dialog.getByText('Current creator: First creator')).toBeVisible();

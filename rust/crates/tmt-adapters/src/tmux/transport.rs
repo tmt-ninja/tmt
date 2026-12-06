@@ -2,15 +2,13 @@
 
 use super::valid_pane_id;
 use super::{CommandRunner, OPERATION_TIMEOUT, Tmux, TmuxError, TmuxFailure, socket_args};
-use crate::host::{DeliveryError, DeliveryStage, SCREEN_MAX_BYTES};
+use crate::host::{DeliveryError, DeliveryStage, KEY_INPUT_GAP, SCREEN_MAX_BYTES};
 use crate::runtime::provider_form::FormKey;
 use std::time::{Duration, Instant};
 use tmt_core::limits::is_valid_capture_lines;
 
 const SEND_MAX_OUTPUT: usize = 64 * 1024;
 const CAPTURE_MAX_OUTPUT: usize = 4 * 1024 * 1024;
-/// The pause between form keys, so the provider reads each one as its own input.
-pub const FORM_KEY_GAP: Duration = Duration::from_millis(50);
 
 fn validate_target(socket: &str, pane: &str) -> Result<(), TmuxError> {
     if socket.is_empty() || socket.contains('\0') || !valid_pane_id(pane) {
@@ -111,7 +109,7 @@ impl<R: CommandRunner> Tmux<R> {
         }
         for (index, key) in keys.iter().enumerate() {
             if index > 0 {
-                wait(FORM_KEY_GAP);
+                wait(KEY_INPUT_GAP);
             }
             let mut args = vec!["send-keys".into(), "-t".into(), pane.into()];
             match key {

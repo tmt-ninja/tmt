@@ -3,10 +3,6 @@
   width: 100%;
   margin: 12px 0;
 }
-.tmt-listbox-label {
-  display: block;
-  margin-bottom: 4px;
-}
 .tmt-listbox-options {
   position: absolute;
   z-index: 30;
@@ -58,9 +54,6 @@
   cursor: default;
 }
 
-.tmt-listbox-input .tmt-listbox-label {
-  display: none;
-}
 .tmt-listbox-input-list {
   position: fixed;
   z-index: 60;

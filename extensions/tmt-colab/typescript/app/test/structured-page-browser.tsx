@@ -131,9 +131,10 @@ const SPEC_PAGE: BlockRecord[] = (() => {
         .sort((a, b) => a.from - b.from || a.to - b.to),
     };
   };
-  const row = (id: string, name: string, use: string): BlockRecord => ({
+  const row = (id: string, name: string, use: string, marks?: Mark[]): BlockRecord => ({
     ...block(id, 'row', undefined, {}, 'table'),
     cells: { name, use },
+    ...(marks && { cellMarks: { use: marks } }),
   });
   return [
     block('card', 'card', undefined, { title: '一句話' }),
@@ -177,7 +178,12 @@ const SPEC_PAGE: BlockRecord[] = (() => {
     }),
     row('r1', '小標題', '## 和 ###'),
     row('r2', '段落', '一般文字'),
-    row('r3', '卡片／區段', '唯一能放其他區塊的區塊'),
+    // A cell carries the same marks as a block's text (#7202).
+    row('r3', '卡片／區段', '唯一能放其他區塊的區塊', [
+      { from: 0, to: 2, mark: 'bold' },
+      { from: 4, to: 6, mark: 'italic' },
+      { from: 9, to: 11, mark: 'code' },
+    ]),
     block('look', 'heading', '文件的樣子', { level: 2 }),
     block('l1', 'list', '區塊之間沒有框線，只有卡片畫框。'),
     block('l2', 'list', '滑過或選取是淡色底。'),
@@ -236,6 +242,75 @@ const SPEC_PAGE: BlockRecord[] = (() => {
 
 /** Every chart kind with the data of the design mock (Colab 97e24647, #6746): no markup, only
  * props, and a meter written as its percent. */
+/** Topics (#7243): an unmarked H2 to mark, a topic with a sub-heading, and a plain H2 after it. */
+const TOPICS_PAGE: BlockRecord[] = [
+  { id: 'intro', type: 'paragraph', text: 'This quarter in one page.', props: {} },
+  { id: 'search', type: 'heading', text: 'Search revamp', props: { level: 2 } },
+  { id: 'find', type: 'todo', text: 'Ship the new index', props: {} },
+  { id: 'details', type: 'heading', text: 'Details', props: { level: 3 } },
+  { id: 'notes', type: 'paragraph', text: 'Ranking notes live here.', props: {} },
+  { id: 'billing', type: 'heading', text: 'Billing', props: { level: 2, topic: true } },
+  { id: 'invoice', type: 'todo', text: 'Send the invoices', props: { checked: true } },
+  { id: 'audit', type: 'paragraph', text: 'Audit the ledger.', props: {} },
+  { id: 'other', type: 'heading', text: 'Other work', props: { level: 2 } },
+  { id: 'outside', type: 'paragraph', text: 'Not in any topic.', props: {} },
+].map((block, index): BlockRecord => ({
+  ...block,
+  type: block.type as BlockRecord['type'],
+  parent: 'root',
+  pos: String.fromCharCode(66 + index),
+  deleted: false,
+}));
+
+const LISTS_PAGE = [
+  { id: 'bullets', type: 'heading', text: 'Bulleted list', props: { level: 2 } },
+  { id: 'scope', type: 'list', text: 'Plan the release', props: { style: 'bullet' } },
+  {
+    id: 'links',
+    type: 'list',
+    text: 'Collect review links',
+    props: { style: 'bullet', indent: 1 },
+  },
+  {
+    id: 'notes',
+    type: 'list',
+    text: 'Attach the release notes',
+    props: { style: 'bullet', indent: 2 },
+  },
+  { id: 'todos', type: 'heading', text: 'Nested to-dos', props: { level: 2 } },
+  { id: 'prepare', type: 'todo', text: 'Prepare the release', props: { checked: true } },
+  { id: 'proof', type: 'todo', text: 'Verify the example', props: { indent: 1 } },
+  {
+    id: 'phone',
+    type: 'todo',
+    text: 'Check the phone layout',
+    props: { checked: true, indent: 2 },
+  },
+  { id: 'numbered', type: 'heading', text: 'Numbered list', props: { level: 2 } },
+  { id: 'draft', type: 'list', text: 'Draft the plan', props: { style: 'number' } },
+  {
+    id: 'review',
+    type: 'list',
+    text: 'Review the requirements',
+    props: { style: 'number', indent: 1 },
+  },
+  {
+    id: 'compare',
+    type: 'list',
+    text: 'Compare the captures',
+    props: { style: 'number', indent: 2 },
+  },
+  { id: 'result', type: 'list', text: 'Record the result', props: { style: 'number', indent: 1 } },
+  { id: 'publish', type: 'list', text: 'Publish the change', props: { style: 'number' } },
+  { id: 'share', type: 'list', text: 'Share the link', props: { style: 'number', indent: 1 } },
+].map((block, index): BlockRecord => ({
+  ...block,
+  type: block.type as BlockRecord['type'],
+  parent: 'root',
+  pos: String.fromCharCode(66 + index),
+  deleted: false,
+}));
+
 const CHARTS_PAGE: BlockRecord[] = (() => {
   let at = 0;
   const chart = (id: string, props: Record<string, unknown>): BlockRecord => ({
@@ -548,8 +623,11 @@ export function mount(
     | 'plan'
     | 'spec'
     | 'layout'
+    | 'lists'
+    | 'topics'
     | 'charts'
     | 'diagrams'
+    | 'unsupported-diagram'
     | 'empty'
     | 'empty-reader'
     | 'empty-failure' = 'plan',
@@ -562,6 +640,11 @@ export function mount(
     follows?: boolean;
     /** Hold the mockup design system until the fixture releases it. */
     slowMockup?: boolean;
+    /** The spec page's mockup with these props instead, as stored (#7244). */
+    mockup?: Record<string, unknown>;
+    /** Mockups drawn after the spec page's own, with their stored props (a board's, #7244). */
+    mockups?: { id: string; props: Record<string, unknown> }[];
+    copyBlockLink?: boolean;
   } = {},
 ) {
   document.getElementById('root')?.setAttribute('hidden', '');
@@ -575,13 +658,36 @@ export function mount(
       ? SPEC_PAGE
       : content === 'layout'
         ? LAYOUT_PAGE
-        : content === 'charts'
-          ? CHARTS_PAGE
-          : content === 'diagrams'
-            ? DIAGRAMS_PAGE
-            : content.startsWith('empty')
-              ? []
-              : start;
+        : content === 'lists'
+          ? LISTS_PAGE
+          : content === 'topics'
+            ? TOPICS_PAGE
+            : content === 'charts'
+              ? CHARTS_PAGE
+              : content === 'diagrams'
+                ? DIAGRAMS_PAGE
+                : content === 'unsupported-diagram'
+                  ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
+                  : content.startsWith('empty')
+                    ? []
+                    : start;
+  if (options.mockup) {
+    const props = options.mockup;
+    blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
+  }
+  if (options.mockups) {
+    // Right after the page's own mockup: its position, then one more character each.
+    const at = blocks.findIndex((b) => b.id === 'mock');
+    const added = options.mockups.map(({ id, props }, index): BlockRecord => ({
+      id,
+      type: 'mockup',
+      parent: 'root',
+      pos: `${blocks[at]!.pos}M${String.fromCharCode(65 + index)}`,
+      props,
+      deleted: false,
+    }));
+    blocks = [...blocks.slice(0, at + 1), ...added, ...blocks.slice(at + 1)];
+  }
   if (options.questionKind) {
     const kind = options.questionKind;
     blocks = blocks.map((b) =>
@@ -919,12 +1025,16 @@ export function mount(
     signal: AbortSignal,
     theme?: 'light' | 'dark',
     onReady?: () => void,
+    fit?: boolean,
+    onFitWidth?: (width: number) => void,
   ) =>
     mountRenderer(frameHost, source, {
       signal,
       onState: () => onReady?.(),
       designSystem,
       fitContent: true,
+      inlinePreview: true,
+      ...(fit ? { mockupFit: true, onFitWidth } : {}),
       theme,
     });
   const pageViewSource: ParentPageViewSource = (publish, failed) => {
@@ -1119,6 +1229,7 @@ export function mount(
       typed,
       key,
       pasteUrl,
+      setLink,
       pasteStructure,
       check,
       authoring,
@@ -1135,6 +1246,7 @@ export function mount(
       toast,
       undo,
       blockMenu,
+      canCopyBlockLink,
       act,
       move,
       openBlockMenu,
@@ -1151,6 +1263,8 @@ export function mount(
       mention,
       pickMention,
       hoverMention,
+      topicAsk,
+      answerTopic,
     } = useBlockEditing(
       view.records,
       sendStale,
@@ -1162,6 +1276,12 @@ export function mount(
       undefined,
       held,
       blocked,
+      false,
+      options.copyBlockLink
+        ? (id) => {
+            void navigator.clipboard.writeText(`https://colab.example/p/page#anchor=block-${id}`);
+          }
+        : undefined,
     );
     return (
       <section ref={subscribe}>
@@ -1177,10 +1297,13 @@ export function mount(
           onRowAction={rowAction}
           onColumnAction={columnAction}
           onPasteUrl={pasteUrl}
+          onSetLink={setLink}
           onPasteStructure={pasteStructure}
           onChecked={check}
           authoring={authoring}
           onAuthor={author}
+          topicAsk={topicAsk}
+          onAnswerTopic={answerTopic}
           onQuestionEdit={questionEdit}
           {...(content === 'spec' && {
             mountMockup,
@@ -1225,6 +1348,7 @@ export function mount(
           onFilesRefused={refuseFiles}
           onUndo={undo}
           blockMenu={blockMenu}
+          canCopyBlockLink={canCopyBlockLink}
           onAction={act}
           onHoverAction={hoverBlockMenu}
           onCloseBlockMenu={closeBlockMenu}

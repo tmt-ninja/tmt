@@ -11,7 +11,6 @@ import {
 } from './design-system.js';
 import { pageLinkRequest, type PageLinkRequest } from './page-link-request.js';
 import { admitImageDownload, type ImageDownload } from './image-download.js';
-import { isHostedOrigin } from './hosted-location.js';
 import { validShellAnchor } from './shell.js';
 import { validateSelector, type QuoteSelector } from './thread-records.js';
 import type { PageLayout } from './page-layout.js';
@@ -43,12 +42,20 @@ export const MAX_RENDER_SOURCE_BYTES = 2 * 1024 * 1024;
 export const MAX_SELECTION_BYTES = 16 * 1024;
 /** Cosmetic layout claims never allocate an unbounded frame or resize it faster than 10 Hz. */
 export const MAX_RENDER_HEIGHT = 1_000_000;
+/** The widest fit width a mockup's frame may claim: past the widest stage. */
+const MAX_FIT_WIDTH = 4096;
 const HEIGHT_UPDATE_MS = 100;
 /** How long a reveal waits for the frame's answer before reporting that nothing was found. */
 const REVEAL_MS = 3000;
 /** A reveal whose target lies below the height the frame has so far finishes its scroll only when
  * the frame grows within this time, and never after the reader has scrolled. */
 const PENDING_SCROLL_MS = 2000;
+/** A revealed thread's line sits `--colab-anchor-gap` below the sticky chrome, as a block page's
+ * anchor does, so its marker, taller than the line, is never under it. */
+const anchorGap = () =>
+  Number.parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue('--colab-anchor-gap'),
+  ) || 0;
 const GROWTH_REPORT_LIMIT = 5;
 /** A design-system page's parts paint over several frames (#5981): until the frame reports them
  * settled, and for at most this long after bind, its growth does not count toward the limit. */
@@ -211,10 +218,9 @@ function sameFrameDesign(
  * update or the end of the render replaced it. */
 export type SourceUpdate = 'applied' | 'remount' | 'superseded';
 
-/** Short hosted routes share the root build-owned renderer; mounted routes stay mount-relative. */
+/** The renderer resolves against the mounted app. */
 export function rendererUrl(baseUri: string): string {
-  const base = new URL(baseUri);
-  return new URL(isHostedOrigin(base.origin) ? '/renderer.html' : './renderer.html', base).href;
+  return new URL('./renderer.html', baseUri).href;
 }
 
 /** Only plaintext HTML and render metadata enter the opaque frame. Page scripts
@@ -277,9 +283,17 @@ export async function mountRenderer(
     /** An admitted `data:` image download request; the parent still confirms before saving. */
     onImageDownload?(image: ImageDownload): void;
     taskCheckboxes?: boolean;
-    onTaskCheckbox?(source: string, ordinal: number, anchor: () => SelectionRect): void;
+    onTaskCheckbox?(
+      source: string,
+      ordinal: number,
+      anchor: () => SelectionRect,
+      precedingOutline: readonly OutlineEntry[],
+    ): void;
     onSelection?(text: string, selector?: QuoteSelector | null, rect?: SelectionRect | null): void;
     onAnnotate?(): void;
+    /** A plain press in the page's content, on no annotation (#7266): a cosmetic hint that lets the
+     * page close an open saved annotation, as a press around the frame does. */
+    onContentClick?(): void;
     onToggleSelectionMode?(): void;
     /** Closed-set cosmetic key request; only trusted chrome decides its admitted action. */
     onKey?(key: 'Escape' | '@' | SwitcherKeyRequest): void;
@@ -291,6 +305,13 @@ export async function mountRenderer(
     /** The frame is part of a page (a mockup block, #6005): it takes its content's height, with
      * no viewport-high floor. Absent, a page's frame is at least the viewport. */
     fitContent?: boolean;
+    /** A desktop block preview uses the full iframe width, without a page annotation lane. */
+    inlinePreview?: boolean;
+    /** A mockup's Auto stage (#7244): the frame lays the page out at its natural width, centred,
+     * and a root that would collapse at that width takes the whole width. */
+    mockupFit?: boolean;
+    /** With `mockupFit`: the narrowest width the page fits in, each time it changes. */
+    onFitWidth?(width: number): void;
     /** The theme the frame paints instead of the app's (a mockup stage's Light or Dark); the
      * handle's `setTheme` changes it, and absent follows the app. */
     theme?: Theme;
@@ -302,6 +323,9 @@ export async function mountRenderer(
     frameLead?(): number;
     /** Height of the trusted phone outline that stays above a revealed heading. */
     outlineInset?(): number;
+    /** The trusted chrome a revealed anchor lands under (the bar, a phone's outline band): while a
+     * reveal settles, it re-aligns whenever one of them resizes. Absent is none. */
+    revealChrome?(): Element[];
     /** Window space at the bottom that trusted chrome covers (the Chat FAB group), so a page's
      * modal keeps its buttons above it (#6090). Absent is none. */
     viewportBottom?(): number;
@@ -430,6 +454,8 @@ export async function mountRenderer(
   let designUpdates = 0;
   let updateHeightPending = false;
   let pendingScroll: { top: number; until: number; scrollY: number } | undefined;
+  /** The anchor reveal still holding its place while the page settles; a new reveal ends it. */
+  let anchorReveal: { align(): void; end(): void } | undefined;
   let imageResolver: DocumentImages | undefined;
   const images = (input: DocumentImageInput) => {
     imageInput = input;
@@ -490,6 +516,9 @@ export async function mountRenderer(
   let waitingSlots: InlineSlot[] | undefined;
   const inset = () => Math.max(0, Math.min(window.innerHeight, options.viewportInset?.() ?? 0));
   const lead = () => Math.max(0, options.frameLead?.() ?? 0);
+  /** A phone's outline band, sticky under the bar: a scroll target lands below it too. */
+  const outlineInset = () =>
+    Math.max(0, Math.min(window.innerHeight, options.outlineInset?.() ?? 0));
   const viewportHeight = () => Math.max(1, window.innerHeight - inset() - lead());
   /** The least height the frame takes while it follows its page (window scrolling). */
   const floorHeight = () => (options.fitContent ? 1 : viewportHeight());
@@ -580,8 +609,17 @@ export async function mountRenderer(
     settleTimer = undefined;
     growthReports = 0;
   };
+  // A mockup's Auto fit width rides on its height reports and keeps their pace (#7244).
+  let pendingFitWidth: number | undefined;
+  const applyFitWidth = () => {
+    if (pendingFitWidth === undefined || stopped) return;
+    const width = pendingFitWidth;
+    pendingFitWidth = undefined;
+    options.onFitWidth?.(width);
+  };
   const applyHeight = () => {
     heightTimer = undefined;
+    applyFitWidth();
     if (stopped || innerScroll || pendingHeight === undefined) return;
     const now = performance.now(),
       claimed = pendingHeight,
@@ -628,6 +666,7 @@ export async function mountRenderer(
     pendingUpdate?.settle('superseded');
     pendingDesign?.settle('superseded');
     pendingScroll = undefined;
+    anchorReveal?.end();
     readyWaiters.splice(0).forEach((resume) => resume());
     imageResolver?.close();
     if (ready) {
@@ -709,10 +748,16 @@ export async function mountRenderer(
       };
       let last = inParent();
       // A refusal can arrive as a concurrent source edit remounts the frame.
-      options.onTaskCheckbox(appliedSource, value.input, () => {
-        if (frame.isConnected) last = inParent();
-        return last;
-      });
+      options.onTaskCheckbox(
+        appliedSource,
+        value.input,
+        () => {
+          if (frame.isConnected) last = inParent();
+          return last;
+        },
+        // The admitted outline and nomination both use frame coordinates. This is cosmetic.
+        outline.entries.filter((entry) => entry.top < rect.y),
+      );
       return;
     }
     if (
@@ -748,14 +793,30 @@ export async function mountRenderer(
       else pendingLink = { request: value, active };
       return;
     }
-    if (ready && value.renderId === snapshot.renderId && Object.keys(value).length === 3) {
+    // A mockup's Auto page adds the width it fits in to its height reports (#7244).
+    const fields =
+      options.mockupFit && value.type === 'colab.render.height' && Object.hasOwn(value, 'width')
+        ? 4
+        : 3;
+    if (ready && value.renderId === snapshot.renderId && Object.keys(value).length === fields) {
       if (
         value.type === 'colab.render.height' &&
         typeof value.height === 'number' &&
         Number.isFinite(value.height) &&
         value.height > 0
       ) {
-        if (innerScroll) return;
+        // A mockup's Auto page also says the narrowest width it fits in (#7244).
+        if (
+          options.mockupFit &&
+          typeof value.width === 'number' &&
+          Number.isFinite(value.width) &&
+          value.width >= 0
+        )
+          pendingFitWidth = Math.min(MAX_FIT_WIDTH, Math.ceil(value.width));
+        if (innerScroll) {
+          applyFitWidth();
+          return;
+        }
         pendingHeight = Math.min(MAX_RENDER_HEIGHT, Math.ceil(value.height));
         const remaining = HEIGHT_UPDATE_MS - (performance.now() - updatedAt);
         // Admit the first report after a source update promptly, then resume the normal throttle.
@@ -787,24 +848,23 @@ export async function mountRenderer(
         // A host that scrolls its own box (Design's workspace) takes the scroll; else the window.
         const box = scrollingAncestor(frame);
         if (box) {
+          const scrollPadding =
+            Number.parseFloat(getComputedStyle(box).scrollPaddingBlockStart) || 0;
           const within =
             frame.getBoundingClientRect().top -
             box.getBoundingClientRect().top +
             box.scrollTop +
-            (innerScroll ? 0 : value.top);
+            (innerScroll ? 0 : value.top) -
+            scrollPadding;
           box.scrollTo({ top: Math.max(0, within), behavior: 'instant' });
           return;
         }
-        const outlineInset = Math.max(
-          0,
-          Math.min(window.innerHeight, options.outlineInset?.() ?? 0),
-        );
         const top =
           frame.getBoundingClientRect().top +
           window.scrollY +
           (innerScroll ? 0 : value.top) -
           inset() -
-          outlineInset;
+          outlineInset();
         const limit = document.documentElement.scrollHeight - window.innerHeight;
         window.scrollTo({ top: Math.max(0, Math.min(limit, top)), behavior: 'instant' });
         // The frame may not have its full height yet: finish the scroll once it grows.
@@ -855,9 +915,15 @@ export async function mountRenderer(
       ready &&
       Object.keys(value).length === 2 &&
       value.renderId === snapshot.renderId &&
-      (value.type === 'colab.render.annotate' || value.type === 'colab.render.toggle-selection')
+      (value.type === 'colab.render.annotate' ||
+        value.type === 'colab.render.toggle-selection' ||
+        value.type === 'colab.render.input' ||
+        value.type === 'colab.render.content-click')
     ) {
-      if (value.type === 'colab.render.toggle-selection') options.onToggleSelectionMode?.();
+      // The reader's own input inside the frame ends a reveal, as it does on the page.
+      if (value.type === 'colab.render.input') anchorReveal?.end();
+      else if (value.type === 'colab.render.content-click') options.onContentClick?.();
+      else if (value.type === 'colab.render.toggle-selection') options.onToggleSelectionMode?.();
       else options.onAnnotate?.();
       return;
     }
@@ -1447,6 +1513,7 @@ export async function mountRenderer(
         }
         positions.set(position.id, { top: position.top, rect: structuredClone(position.rect) });
       }
+      anchorReveal?.align();
     }
     options.onAnchors?.([...value.resolved] as string[], true);
   };
@@ -1845,6 +1912,8 @@ export async function mountRenderer(
         theme: frameTheme(),
         ...(taskCheckboxes ? { taskCheckboxes: true } : {}),
         ...(options.layout ? { layout: options.layout } : {}),
+        ...(options.inlinePreview ? { inlinePreview: true } : {}),
+        ...(options.mockupFit ? { mockupFit: true } : {}),
         ...(boundRuntime ? { runtime: boundRuntime } : {}),
         ...(bundle && ds ? { ds: { script: ds.script, style: ds.style } } : {}),
       },
@@ -1869,12 +1938,56 @@ export async function mountRenderer(
         requestId,
         id,
       });
-    window.scrollTo({
-      top: Math.max(
+    // Where the anchor's line sits `--colab-anchor-gap` below the sticky chrome, read live: the bar,
+    // a phone's second row and its outline band, and the anchor itself, can still change as the
+    // page lays out after a resize (a band that appears, a font that loads).
+    const target = () => {
+      const now = positions.get(id)?.top ?? top;
+      return Math.max(
         0,
-        frame.getBoundingClientRect().top + window.scrollY + (innerScroll ? 0 : top) - inset(),
-      ),
-      behavior: 'instant',
+        frame.getBoundingClientRect().top +
+          window.scrollY +
+          (innerScroll ? 0 : now) -
+          inset() -
+          outlineInset() -
+          anchorGap(),
+      );
+    };
+    anchorReveal?.end();
+    // The reveal holds its place while the chrome or the frame resizes, or the anchor moves. It ends
+    // on the reader's own input (wheel, touch, key or pointer, on the page or in the frame, which
+    // forwards it as `colab.render.input`), on another reveal, or on the first
+    // frame with no resize once the fonts are ready. A scroll offset that moved is not the reader's:
+    // a reveal that starts before the frame has grown is clamped by the short page, and the
+    // browser's scroll anchoring then adds the growth, so the next resize places the line again.
+    let moved = false;
+    const align = () => {
+      if (stopped || anchorReveal !== reveal) return;
+      moved = true;
+      const next = target();
+      if (Math.abs(next - window.scrollY) >= 1) window.scrollTo({ top: next, behavior: 'instant' });
+    };
+    const observer = new ResizeObserver(align);
+    const input = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+    const end = () => {
+      observer.disconnect();
+      for (const type of input) window.removeEventListener(type, end, true);
+      if (anchorReveal === reveal) anchorReveal = undefined;
+    };
+    const reveal = { align, end };
+    anchorReveal = reveal;
+    align();
+    for (const element of [frame, ...(options.revealChrome?.() ?? [])]) observer.observe(element);
+    for (const type of input) window.addEventListener(type, end, { capture: true, passive: true });
+    const quiet = () => {
+      if (anchorReveal !== reveal) return;
+      if (!moved) return end();
+      moved = false;
+      requestAnimationFrame(quiet);
+    };
+    void document.fonts.ready.then(() => {
+      moved = false;
+      requestAnimationFrame(quiet);
     });
   };
   const focusThread = (id: string) => {

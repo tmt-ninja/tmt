@@ -154,11 +154,24 @@ export function DocsApp({ path }: { path: string }) {
   const page = pages.find((entry) => entry.href === path) ?? pages[0]!;
   const index = pages.indexOf(page);
   const [menuOpen, setMenuOpen] = useState(false);
+  const isHosted = hosted();
+  const toggleMenu = () => setMenuOpen((open) => !open);
   return (
     <UiTheme theme={theme}>
       <div className="docs" data-system={system.id}>
-        <TopBar system={system} onMenu={() => setMenuOpen((open) => !open)} />
+        {!isHosted && <TopBar system={system} onMenu={toggleMenu} />}
         <div className="docs-body">
+          {isHosted && (
+            <button
+              type="button"
+              className="docs-menu-button docs-hosted-menu"
+              aria-label="Menu"
+              aria-expanded={menuOpen}
+              onClick={toggleMenu}
+            >
+              ☰
+            </button>
+          )}
           <nav
             className="docs-nav"
             data-open={menuOpen || undefined}
@@ -311,7 +324,7 @@ function Principles() {
   const rules: [string, string][] = [
     [
       'Red is rare',
-      'The ninja retains its canonical pale ink on a dark tile. Accent red marks keyboard focus, the selected tab and the one primary action on a surface. Nothing else is red-filled.',
+      'The ninja retains its canonical pale ink on a dark tile. Ink marks the selected tab and the primary action. Red signals errors.',
     ],
     [
       'Status is never the accent',

@@ -36,6 +36,7 @@ import {
   createReleaseRecord,
   releaseRecordBytes,
   RELEASE_RECORD,
+  RELEASE_TARGETS,
   RECORD_LIMIT,
 } from './release-index.mjs';
 
@@ -51,12 +52,14 @@ export function bundleFiles(product, manifest, tag) {
     .filter(([, artifact]) => artifact.kind === 'executable-zip')
     .map(([name]) => name)
     .sort();
-  if (archives.length !== 4) {
-    throw new Error(`Expected four archives in the bundle of ${tag}, found ${archives.length}.`);
+  if (archives.length !== RELEASE_TARGETS.length) {
+    throw new Error(`Expected three archives in the bundle of ${tag}, found ${archives.length}.`);
   }
-  const prefix = `${archivePrefix(product)}-`;
+  const expected = new Set(
+    RELEASE_TARGETS.map((target) => `${archivePrefix(product)}-${target}.tar.gz`)
+  );
   for (const name of archives) {
-    if (!name.startsWith(prefix) || !name.endsWith('.tar.gz')) {
+    if (!expected.has(name)) {
       throw new Error(`Unexpected archive ${name} in the ${product} bundle.`);
     }
   }

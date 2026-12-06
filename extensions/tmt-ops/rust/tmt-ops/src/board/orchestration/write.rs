@@ -26,6 +26,16 @@ pub(in crate::board) enum Step {
     JobMessage { job_id: String },
     /// Resolve who acts (and, for an edit, the stored job) before a Timers form opens.
     JobForm(JobForm),
+    /// The person sets or clears the Digest owner (Ops state, compare-and-swap).
+    Owner {
+        expected_revision: u64,
+        owner: Option<(String, String)>,
+    },
+    /// The person closes a suggestion card: applied with Core's resulting revision, or dismissed.
+    Settle {
+        id: String,
+        applied_revision: Option<u64>,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::board) enum JobOp {
@@ -60,6 +70,23 @@ pub(in crate::board) struct Completed {
 /// Mutations that record who allowed or resumed: a verified agent caller other than the
 /// recorded person is attributed (Core admits only a current lead); the person is not.
 const ATTRIBUTED: [&str; 2] = ["route.allow", "talks.resume"];
+
+/// The Digest owner and its cards belong to the person at this terminal, never to an agent.
+fn person(core: &Core) -> Result<String, SquadError> {
+    let person = crate::me::current(core)?.ok_or_else(|| {
+        SquadError::new(
+            "SQUAD_SENDER_UNKNOWN",
+            "Record yourself with tmt ops squad me <name> before choosing a Digest owner.",
+        )
+    })?;
+    if crate::me::caller(core)?.is_some_and(|caller| caller.me.id != person.id) {
+        return Err(SquadError::new(
+            "SQUAD_DIGEST_PERMISSION_DENIED",
+            "Only the recorded user chooses the Digest owner and applies its suggestions.",
+        ));
+    }
+    Ok(person.id)
+}
 
 fn actor(core: &Core) -> Result<Option<String>, SquadError> {
     let person = crate::me::current(core)?;
@@ -119,6 +146,38 @@ pub(in crate::board) fn complete(core: &Core, task: Task) -> Completed {
             .map(|done| json!({ "done": done }))
             .map_err(|message| SquadError::new("SQUAD_CRON_FAILED", &message))
         })(),
+        Step::Owner {
+            expected_revision,
+            owner,
+        } => person(core).and_then(|person| {
+            crate::digest_owner::assign(
+                &crate::paths::state_root(core)?,
+                *expected_revision,
+                owner.clone(),
+                &person,
+                crate::status::now_ms(),
+            )
+            .map(|document| document.encode())
+        }),
+        Step::Settle {
+            id,
+            applied_revision,
+        } => person(core).and_then(|person| {
+            let state = if applied_revision.is_some() {
+                crate::digest_owner::State::Applied
+            } else {
+                crate::digest_owner::State::Dismissed
+            };
+            crate::digest_owner::settle(
+                &crate::paths::state_root(core)?,
+                id,
+                state,
+                &person,
+                *applied_revision,
+                crate::status::now_ms(),
+            )
+            .map(|document| document.encode())
+        }),
         Step::JobMessage { job_id } => core.api(
             "orchestration.read",
             json!({"view": "job", "jobId": job_id}),
@@ -170,18 +229,52 @@ pub(in crate::board) fn preview_lines(
             if changes.is_empty() {
                 lines.push("No member's effective policy changes at this time.".into());
             }
+            let plan = matches!(
+                preview["mutation"]["kind"].as_str(),
+                Some("plan.add" | "plan.set" | "plan.rm")
+            );
+            if plan {
+                let noun = if changes.len() == 1 {
+                    "agent"
+                } else {
+                    "agents"
+                };
+                lines.push(format!("Affects {} {noun}", changes.len()));
+            }
             for change in changes.iter().take(8) {
+                let id = change["identityId"].as_str().unwrap_or("?");
                 let fields: Vec<_> = change["fields"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
                     .collect();
-                lines.push(format!(
-                    "{} · {}",
-                    name(change["identityId"].as_str().unwrap_or("?")),
-                    fields.join(", ")
-                ));
+                if plan {
+                    let member = |phase| {
+                        preview[phase]["members"].as_array().and_then(|members| {
+                            members.iter().find(|member| member["identityId"] == id)
+                        })
+                    };
+                    let before = member("before");
+                    let after = member("after");
+                    for field in fields {
+                        let label = |view: Option<&Value>| {
+                            view.and_then(|member| member["effective"][field].get("value"))
+                                .map_or_else(
+                                    || "—".to_owned(),
+                                    |value| super::model::field_value(field, value),
+                                )
+                        };
+                        lines.push(format!(
+                            "{} · {field}: {} → {}",
+                            name(id),
+                            label(before),
+                            label(after)
+                        ));
+                    }
+                } else {
+                    lines.push(format!("{} · {}", name(id), fields.join(", ")));
+                }
             }
             if changes.len() > 8 {
                 lines.push(format!("… and {} more members", changes.len() - 8));
@@ -208,6 +301,24 @@ mod tests {
         );
         assert_eq!(lines[0], "Releases 1 of 2 held messages.");
         assert_eq!(lines[1], "Expired held messages stay unsent.");
+    }
+
+    #[test]
+    fn a_plan_preview_uses_returned_values_and_counts_each_affected_agent_once() {
+        let member = |mode| json!({"identityId":"a", "effective":{"receiving":{"value":mode}}});
+        let lines = preview_lines(
+            &json!({
+                "mutation":{"kind":"plan.set"},
+                "before":{"members":[member(json!({"mode":"direct"}))]},
+                "after":{"members":[member(json!({"mode":"batch","intervalMs":300000}))]},
+                "changes":[{"identityId":"a","fields":["receiving"]}],
+            }),
+            |_| "worker".into(),
+        );
+        assert_eq!(
+            &lines[..2],
+            ["Affects 1 agent", "worker · receiving: direct → batch 5m"]
+        );
     }
 
     #[test]

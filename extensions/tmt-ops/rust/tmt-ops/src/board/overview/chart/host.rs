@@ -24,7 +24,9 @@ use std::{collections::BTreeSet, rc::Rc};
 mod controls;
 mod dropdown;
 mod render;
-pub(in crate::board) use render::{overview_demand, render_controls, render_panel};
+pub(in crate::board) use render::{
+    axis_labels, mark_selected, overview_demand, render_controls, render_panel, zone,
+};
 pub(in crate::board) const MAX_REMEMBERED_ROWS: u16 = 128;
 #[cfg(test)]
 pub(in crate::board) mod tests;
@@ -226,7 +228,7 @@ impl App {
     pub(in crate::board) fn retained_history_request(
         &self,
     ) -> Option<crate::board::rate::history::rollup::Request> {
-        if !matches!(self.shell.tab, OpsTab::Agents | OpsTab::Digest)
+        if !matches!(self.shell.tab, OpsTab::Agents | OpsTab::Activity)
             || self.workspace_snapshot().is_none()
             || self.usage_panel_hidden()
         {
@@ -248,7 +250,7 @@ impl App {
     }
     pub(in crate::board) fn usage_chart_available(&self) -> bool {
         self.workspace_snapshot().is_some()
-            && matches!(self.shell.tab, OpsTab::Agents | OpsTab::Digest)
+            && matches!(self.shell.tab, OpsTab::Agents | OpsTab::Activity)
             && self.focused() == Pane::Rows
     }
     fn usage_series(&self, selection: Selection, now: u64) -> Series {
@@ -336,7 +338,7 @@ pub(in crate::board) fn focus(app: &mut App) -> Effect {
     // a pre-frame or invalidated workspace never bypasses the visibility fence.
     let overview_table = app.shell.tab == OpsTab::Agents && app.scrolls.visible(Pane::Rows);
     if !app.usage_chart.borrow().visible {
-        if app.shell.tab == OpsTab::Digest
+        if app.shell.tab == OpsTab::Activity
             && app.scrolls.visible(Pane::Rows)
             && !app.usage_panel_hidden()
         {

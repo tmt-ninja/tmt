@@ -4,6 +4,7 @@ use super::*;
 fn retained_board(width: u16) -> App {
     let mut app = board();
     fixtures::mixed(&mut app);
+    stacked(&mut app);
     app.usage_chart
         .borrow_mut()
         .apply(Target::Range(10_080))

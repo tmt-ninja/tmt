@@ -470,7 +470,6 @@ fn record_failure(
     );
 }
 
-/// The one line a person is shown when cloud sync cannot run.
 fn warn(line: &str) {
     let mut warning = tmt_cli_style::stream::stderr();
     let terminal = warning.terminal();
@@ -513,7 +512,6 @@ fn serve(
             ));
         }
         let space_id = keyring.space_id.clone();
-        let owner = keyring.owner_public();
         let (pages, all_pages) = open_pages(&store, &keyring);
         let save_root = root.to_path_buf();
         let summary_root = root.to_path_buf();
@@ -539,24 +537,11 @@ fn serve(
             tmt_colab::serve_release::Running::detect(),
         ));
         fence(stop, detached)?;
-        let mut socket = MountSocket::bind(&layout, &space_id, Tunnels::PRODUCT)?
+        let socket = MountSocket::bind(&layout, &space_id, Tunnels::PRODUCT)?
             .with_registration(&layout, Arc::clone(&registration))?
             .with_release(Arc::clone(&release))
             .with_work_facts(work_facts)
             .with_app(app);
-        // An executable whose declaration cannot be produced refuses itself everywhere else;
-        // here it simply never syncs.
-        if let Ok(digest) = tmt_colab::deploy_declaration::declaration_digest() {
-            socket = socket.with_cloud_sync(
-                &layout,
-                owner,
-                tmt_colab::cloud_sync::Config {
-                    activate: Arc::new(supervisor::activate_sync),
-                    report: Arc::new(warn),
-                    declaration_digest: digest,
-                },
-            )?;
-        }
         // The first list read folds every page for its summary and title: start that fold now, so a
         // store that has no titles yet (an upgrade) fills without anyone opening the list.
         if let Ok(registration) = registration.lock() {

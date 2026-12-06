@@ -4,7 +4,10 @@ use super::{Launch, RunRequest, diagnostic, storage_failure, warn};
 use crate::output::Failure;
 use tmt_adapters::{
     config::ConfigPaths,
-    runtime::{RuntimeCommand, RuntimeError, RuntimeRegistry, launch_preset::LaunchPreset},
+    runtime::{
+        RuntimeCommand, RuntimeError, RuntimeRegistry, launch_preset::LaunchPreset,
+        provider_config::ProviderConfig,
+    },
     skill_installation::ProviderEnvironment,
     storage::{Storage, StorageError},
 };
@@ -182,14 +185,18 @@ pub(super) fn select_command(
     request: RunRequest<'_>,
     preferences: &SessionPreferences,
     preset: Option<&LaunchPreset>,
+    provider_config: &ProviderConfig,
 ) -> Result<Launch, Failure> {
-    select_command_in(
-        registry,
-        request,
-        preferences,
-        preset,
-        provider_environment().as_ref(),
-    )
+    let environment = provider_environment().map(|environment| {
+        if let Some(session) = &preferences.remembered {
+            // Probe the same provider location the exact launch would use.
+            environment
+                .with_child_overrides(&provider_config.child_environment(session.harness.as_str()))
+        } else {
+            environment
+        }
+    });
+    select_command_in(registry, request, preferences, preset, environment.as_ref())
 }
 
 /// Unit tests never read the host's provider trees; they pass their own.

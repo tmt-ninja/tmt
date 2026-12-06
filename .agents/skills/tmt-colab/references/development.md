@@ -35,23 +35,11 @@ each shipped reference with relocated `skill <name>` output after the whole tree
 equals its source; missing, extra and drifted reference bytes refuse. Shared release prepare
 verification derives this argument from `shipsSkills(product)`.
 
-## Hosted bundle build
+## Browser runtime build
 
-`tmt colab hosting-bundle --json` emits bounded metadata for the plain `dist-hosted` tree
-beside the resolved release executable, or the development checkout's `dist-hosted` output.
-The reply contains absolute paths, lengths, SHA-256, content types and CSP, never file bytes.
-It uses no core discovery, storage or network. Builds without hosted metadata return
-`COLAB_UNAVAILABLE`; `TMT_COLAB_APP_DIR` and native `--app-dir` do not supply hosted files.
-
-The build-only `TMT_COLAB_HOSTING_DIR` selects an absolute, separate hosted distribution.
-Its files are published at the site root; `index.html` and `THIRD-PARTY-NOTICES.txt` are
-required. The shell must use absolute `/assets/` URLs with no `<base>` so rewritten
-short routes resolve the same assets. Build a hosted distribution with Vite's `--base /`
-option (`pnpm run build:hosted` in `extensions/tmt-colab/typescript/app`);
-native mounted distributions retain their relative base. Both distributions also carry the bundled
+The mounted distribution carries the bundled
 page runtime (build mode `runtime`) as content-hashed chunks, `assets/colab-runtime-<name>-<hash>.js`,
-listed by `extensions/tmt-colab/contracts/vectors/page-runtime-chunks-v1.json`: the `build`, `build:bundles` and
-`build:hosted` scripts run it, print each chunk's raw and gzip size, and fail when it differs from
+listed by `extensions/tmt-colab/contracts/vectors/page-runtime-chunks-v1.json`: the `build` and `build:bundles` scripts run it, print each chunk's raw and gzip size, and fail when it differs from
 `typescript/app/runtime-pin.json` or exceeds a chunk's gzip cap or the total budget. Which chunk owns a module is
 set in `extensions/tmt-colab/scripts/runtime-chunks.mjs` (first match wins, the rest is `base`); each chunk entry
 under `typescript/app/src/runtime/chunks/` registers exactly its vector names, and the build refuses a module that
@@ -67,43 +55,6 @@ rolldown bump, which changes the output bytes), run
 also carries `assets/colab-runtime.css`, the Tailwind theme generated from `design/tokens/tokens.json`: after a
 token change run `node ../../scripts/generate-runtime-theme.mjs --write` (the build and `check` run `--check`),
 then rebuild and `--update` the pin.
-
-The frontend's `hosting-tree.mjs` stages Remote's output, never editing it, at three reserved routes: the committed
-`extensions/tmt-remote/rust/tmt-remote/assets/remote-v1.js` to `/sdk/remote-v1.js`, and Remote's
-hosted-only Firebase build to `/sdk/remote-firebase-v1.js` and `/sdk/THIRD-PARTY-NOTICES-remote.txt`.
-The latter come from `extensions/tmt-remote/typescript/remote-client/dist`, so run Remote's
-`vp build --config vite.firebase.config.ts` in `remote-client` first. Each file must match the
-SHA-256 and length in `remote-client/firebase-build-pin.json`, which must name exactly those two
-files; a missing build, a reshaped pin or a mismatch fails the build. The native build verifies these staged files against their sources. Files and directories must
-be real, with supported bare content types. There are no product file-count, per-file or total
-byte caps. The manifest must fit the 256 KiB reply bound, and its portable metadata must keep
-`deploy-declaration` within 64 KiB.
-Non-renderer manifest files carry the hosted CSP with exactly the three Firebase connect hosts;
-native parent and renderer policies retain their existing boundaries. The canonical manifest is a Cargo snapshot; hosted bytes remain plain release files. Explicitly
-marked `/assets/` files whose 16 lowercase hex hash suffix matches the verified SHA-256 prefix receive immutable caching; other cache policies stay unchanged.
-
-`tmt colab deploy-declaration --json` adds the canonical manifest as the declaration's last
-`hosting` key when the executable embeds one (colab-v1, "tmt colab hosting-bundle --json"), and
-declares no `hosting` key otherwise. `contracts/vectors/deploy-declaration-reference.py` rebuilds
-the golden `deploy-declaration-v1.hosting.json` and its manifest from a fixed fixture with the
-standard library alone; run it without `--write` to verify and with `--write` after a reviewed
-change. Remote's mirror reads the vector.
-
-The app's [hosted reader](../../../../extensions/tmt-colab/contracts/colab-v1.md#hosted-page-consumer-2452-b4-3122)
-uses this inventory and Remote SDK without a local door. Native releases pin
-`TMT_COLAB_HOSTING_DIR` ([Packaging and archives](#packaging-and-archives)). The `hosted-bundle.spec.ts` acceptance runs
-real release-tree files at a logical demo origin under Remote's unchanged composed CSP; the
-`hosted-reader.spec.ts` browser fixture checks the read-only states and responsive renderer.
-The hosted producer/reader emulator proof is CI-only. Reproduce it by rerunning
-its qualifying CI hosted-reader job; the
-[acceptance guidance](acceptance.md#hosted-producerreader-emulator-proof) owns setup,
-isolation and coverage.
-
-Focused checks: `cargo +1.97.0 test --offline --locked -p tmt-colab --test build_hosting --test hosting --test deploy_declaration`
-from `rust/`. Run `hosting` and `deploy_declaration` again with `TMT_COLAB_HOSTING_DIR` set to a
-hosted distribution (and Remote's Firebase build present) to exercise the hosted-success path,
-where file metadata and hashes must equal the declared manifest; the ordinary build exercises
-`COLAB_UNAVAILABLE` and the absent `hosting` key.
 
 ## Package gates
 
@@ -155,12 +106,6 @@ python3 extensions/tmt-colab/contracts/vectors/baseline-reference.py
 python3 extensions/tmt-colab/contracts/vectors/send-preview-reference.py
 ```
 
-The Firestore declaration maps sealed REST fields, named discovery and write modes without
-shipping a cloud consumer. Its `authority` records retain original statement/wrap/chain bytes;
-recipient-only wrap reads are part of the Rules emulator gate. Follow the contract's
-[declaration mapping](../../../../extensions/tmt-colab/contracts/colab-v1.md#firestore-deployment-declaration)
-when changing fields, especially seven-field members and checkpoint `seq = index + 1`.
-
 ## Focused Rust suites
 
 User-template copy regressions use `--lib templates::tests`, `--lib page_check` and
@@ -190,16 +135,7 @@ Each is `(cd rust && cargo test --offline --locked -p tmt-colab <selector>)`:
 | Object channel and admitted attachments             | `--lib object_channel::tests`, `--test attachments`                                                                                                                               |
 | Unreferenced attachments (#5284)                    | `--lib attachments::unreferenced`, `--lib object_channel::tests::namespace`, `--lib object_channel::tests::attach::the_reference_set`, `--lib storage::tests`                     |
 | Native attach                                       | `--lib attachments::slots`, `--lib object_channel::attach`, `--lib object_channel::tests::attach`, `--test cli attachment_attach`, `--test socket root_local_attach`              |
-| Cloud-sync worker (publication and inbound)         | `--lib object_channel::cloud_sync`, `--test sync the_page_a_peer_opens`, `--test sync a_page_is_touched`, `--test socket the_serve_runs_cloud_sync`                               |
-| Cloud-sync emulator proof (explicit)                | `node extensions/tmt-colab/scripts/cloud-sync-emulator.mjs`                                                                                                                       |
-| Firestore declaration command and vector            | `--test deploy_declaration`, `--lib deploy_declaration`, then Remote's `-p tmt-remote --test deploy_vectors` mirror                                                               |
 
-- The cloud-sync emulator proof needs Java 21 and `firebase-tools`, builds Remote with its `test-emulator`
-  feature, and runs only the five ignored `object_channel::cloud_sync::proof` scenarios in a private world on
-  loopback emulators; it never touches the host browser, tmux or stores. Each scenario restarts the serves
-  once every device chain is in the cloud, so it does not depend on which home read first; a device that
-  joins later without a membership change waits up to a minute for the chain recheck, which the worker and
-  puller tests cover instead.
 - Object-channel fixtures exercise the real private socket and neutral Bus with scripted
   extension outcomes; they do not prove the production Remote backend route. Production
   activation and the three-binary routed proof remain separate acceptance gates. Browser
@@ -214,8 +150,8 @@ Each is `(cd rust && cargo test --offline --locked -p tmt-colab <selector>)`:
   `tmt colab share mode <page> link --yes`.
 - Full management includes `share member add/remove/role`, `share history`,
   `retention <page> [<days>|forever]`, `archive <page>` and `delete <page> --yes`.
-  Member add is advanced/scripted raw-public-key use; invitation flows come with
-  the Firestore stage. Widening and deletion require `--yes`. Explicit retries keep
+  Member add is advanced/scripted raw-public-key use. Widening and deletion require
+  `--yes`. Explicit retries keep
   the operation ID, revision and selections, including after deletion.
 - `--bin tmt-colab --test cli -- --test-threads=1` covers serving/stopped mutations,
   complete member assignments, confirmations/input refusal before IPC, original-head
@@ -233,36 +169,6 @@ Each is `(cd rust && cargo test --offline --locked -p tmt-colab <selector>)`:
   child address-space limit.
 - The `yrs` 0.28.0 pin brings `smallstr` (RUSTSEC-2026-0215, unmaintained, no fix):
   accepted as maintenance debt with decoder containment and hostile-corpus gates.
-
-## Firestore Rules emulator
-
-The Colab admission Rules (`extensions/tmt-colab/firestore/admission.rules`) are proved against the
-composed golden `contracts/vectors/deploy-declaration-v1.firestore.rules`, never the bare fragment.
-After editing the Rules or declaration: run `contracts/vectors/deploy-declaration-reference.py --write`,
-then regenerate the goldens into a staging directory with Remote's example (from `rust/`):
-
-```sh
-CARGO_BUILD_JOBS=2 cargo run --offline --locked -p tmt-remote --example compose_firestore -- ../extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.json /absolute/staging
-```
-
-Review the three outputs, copy them over `deploy-declaration-v1.{firestore.rules,firestore.indexes.json,plan.json}`,
-and run the oracle without `--write`, the Colab suites above and Remote's `deploy_vectors` test.
-
-`tests/emulator/suite.mjs` proves admission with caller-authenticated writes and reads. It has no npm dependency and no skip path: it runs only under
-`firebase emulators:exec --only firestore` (firebase-tools 15.29.0, Java 21, pins identical to Remote's). Run it
-locally in Docker in the booked slot: `scripts/dev-disk-check.sh` first (30 GiB free), one image tag per worktree,
-remove the image after the run (DEVELOPMENT's disk section). CI runs selected changes in the Unit tests lane with the same pinned image, network-none/read-only isolation and no credentials ([selection](../../tmt-release/references/ci-selection.md)).
-
-```sh
-tag=tmt-colab-rules:$(printf %s "$(basename "$PWD")" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_.-' '-')
-docker build -t "$tag" extensions/tmt-colab/rust/tmt-colab/tests/emulator
-docker run --rm --init --network none -v "$PWD/extensions/tmt-colab:/c:ro" "$tag" firebase emulators:exec --only firestore --project demo-tmt-colab --config /c/rust/tmt-colab/tests/emulator/firebase.json --non-interactive 'node --test /c/rust/tmt-colab/tests/emulator/suite.mjs'
-docker image rm "$tag"
-```
-
-Sensitivity: a negative case must fail for the intended guard only, so each case sits next to a
-positive control that differs in that one condition. After changing a guard, remove it from a copy of the
-composed golden and confirm the suite fails.
 
 ## Run it
 
@@ -322,11 +228,9 @@ counterpart in `page_check/group.rs`, a review-section rule in `REVIEW_RULES` an
 
 ## App and browser client
 
-Editor metadata checks: app `test/link-metadata.test.ts` and `test/hosted-entry.test.ts`
-cover request identity, receipt provenance, uncertainty and replacement; `e2e/reader-metadata.spec.ts`
+Editor metadata checks: app `test/link-metadata.test.ts` covers request identity, receipt provenance, uncertainty and replacement; `e2e/reader-metadata.spec.ts`
 covers controls, focus, drafts and 1440/390 light/dark captures. Real owner state and reader
-receipts are checked by the `editor metadata` case in `acceptance/reader.spec.ts` and the
-metadata phase of `acceptance/hosted-reader.proof.ts` (the existing emulator wrapper).
+receipts are checked by the `editor metadata` case in `acceptance/reader.spec.ts`.
 Reader Info changes require the `colab-acceptance` PR label. Capture-only before evidence can
 select a frozen pre-change ReaderApp module with `COLAB_5195_BEFORE_MODULE`; behavior assertions
 always run against the current component.
@@ -380,8 +284,9 @@ embedded assets; restart serve to adopt disk builds.
   `<tmpdir>/colab-app-captures`); never hard-code a host path in a spec.
 - `ci.yml`'s gating `colab-chrome` job runs `e2e/chrome.spec.ts` with the built socket fixture
   and `COLAB_CHROME_REQUIRED=1`, so there a missing fixture fails instead of skipping.
-- The PR-selected `colab-hosted` job also runs `e2e/served.spec.ts` last with its
-  embedded executable and a task-owned expected-byte copy. `COLAB_SERVE_REQUIRED=1`
+- The `colab-served` job runs `e2e/served.spec.ts` and the native “the door serving
+  the TMT app” suite from `e2e/spa-links.spec.ts`. The embedded proof uses a
+  task-owned expected-byte copy. `COLAB_SERVE_REQUIRED=1`
   makes missing-native a failure; the list/result JSON guard refuses empty, incomplete
   or skipped runs. The checkout `dist` is restored after the embedded relocation proof.
 - Dev server chrome carries no production CSP (hot reload needs inline scripts); only
@@ -455,11 +360,8 @@ package. Core registers Colab with the shared installer
 `scripts/build-native-artifact.sh <target> colab` installs frozen dependencies with
 `corepack pnpm@10.33.0`, builds `@tmt/colab-app` (requires index, assets and a
 nonempty `THIRD-PARTY-NOTICES.txt`), exports the absolute dist path as
-`TMT_COLAB_APP_DIR`. It then builds Remote’s Firebase client followed by Colab’s
-`build:hosted`, pins the absolute `dist-hosted` as `TMT_COLAB_HOSTING_DIR`, and
-builds Cargo with both inputs. This follows the Colab browser workflow’s order;
-ambient hosting overrides are cleared. The archive notices include the mounted
-app, hosted app and Firebase client after cargo-about. The release
+`TMT_COLAB_APP_DIR` and builds Cargo with that input. The archive notices include
+the mounted app after cargo-about. The release
 Cargo wrapper gets `TMT_NATIVE_PRODUCT=colab` and rejects a build without an
 absolute existing `TMT_COLAB_APP_DIR`. Fixture checks (no Docker, no release build):
 
@@ -479,10 +381,8 @@ build so a mismatch fails the pull request, not the release.
 
 The fixture binary comes from `rust/target/debug/examples/colab-runtime-fixture` or an
 absolute `TMT_TEST_COLAB_FIXTURE`; tests select defects by `--fixture-variant` and
-never compile during execution. The common archive proof requires a nonempty plain hosted tree beside the executable,
-checks each file's length and hash against the manifest, includes CSP in its canonical digest,
-and verifies hosted notices. The metadata-only hosted-bundle probe has a 256 KiB stdout
-bound; other packed commands retain 2 MiB.
+never compile during execution. The packed runtime proof checks the mounted fallback,
+embedded assets and notices; packed commands keep the 2 MiB stdout bound.
 Only the Colab verifier loads its app proof;
 `native-runtime-proof.test.ts` checks that an eager Colab import fails in the raw
 CLI verifier's minimal image. For an actual archive, reserve the heavy slot, build
@@ -501,9 +401,3 @@ node typescript/scripts/verify-native-artifact.mjs --product colab \
 The extracted binary is copied to a fresh directory and must serve without
 `--app-dir`, checkout output or pnpm on `PATH`; exact HTML, every asset and both
 Rust and frontend notices must match.
-
-`acceptance/hosted-bundle.spec.ts` runs the plain hosted tree through Remote's offline composer
-(`cargo build --locked -p tmt-remote --example compose_hosting`, its own invocation after the three
-executables: an example selected next to `tmt-cli` turns on its dev-dependency features and that
-`tmt` then refuses to run in a world). CI snapshots hosted metadata in the one acceptance build and retains its plain tree
-(`TMT_COLAB_APP_DIR` and `TMT_COLAB_HOSTING_DIR`; the app's `build:hosted` runs its three Vite modes).

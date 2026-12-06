@@ -97,6 +97,10 @@ const SKILL_REFERENCES: &[(&str, &str)] = &[
         "blocks",
         include_str!("../../../skills/tmt-colab/references/blocks.md"),
     ),
+    (
+        "composition",
+        include_str!("../../../skills/tmt-colab/references/composition.md"),
+    ),
 ];
 use clap::{Arg, ArgAction, Command};
 use serde_json::json;
@@ -161,16 +165,6 @@ fn grammar() -> Command {
         outputs: OutputModes::Human,
         details: "Prints the canonical skill bytes without core discovery, storage access or a running server. Install through tmt extension install colab --skills; this command only reads the embedded instructions. An optional reference name prints its exact bundled bytes; tmt-design-system prints the companion skill for using design systems.",
     };
-    const HOSTING_BUNDLE: CommandSpec = CommandSpec {
-        name: "hosting-bundle",
-        summary: "Print the manifest of this release's hosted files",
-        examples: &[Example {
-            command: "tmt colab hosting-bundle --json",
-            note: "Read public file paths and integrity metadata for Remote deployment",
-        }],
-        outputs: OutputModes::Json,
-        details: "Returns absolute paths, lengths, digests, content types and CSP for the installed plain hosted tree (dev: dist-hosted). No asset bytes, copy, core discovery, app override, storage or network. An executable built without a hosted inventory returns COLAB_UNAVAILABLE.",
-    };
     const SERVE: CommandSpec = CommandSpec {
         name: "serve",
         summary: "Serve a local space in the background",
@@ -190,16 +184,6 @@ fn grammar() -> Command {
         ],
         outputs: OutputModes::HumanAndJson,
         details: "Human output starts in the background and returns once the space and the Remote door are ready; use tmt colab stop to end it.\n--foreground keeps the serve owned by this command until Ctrl-C or SIGTERM. Bare --json remains foreground; use --background --json to detach.\nRunning it again while it serves shows the running page and opens it per your settings; --json reports COLAB_ALREADY_SERVING.\nListens only on <data root>/colab/door.sock. Attaches to a running Remote door, or starts tmt remote serve itself, and prints the state and the next step (pairing for page access stays explicit: tmt remote pair; sending to agents requires tmt remote pair --talk or enabling sending in Remote settings).\nStopping closes the socket, its workers and tunnels, then stops a door it started; an attached door keeps running.",
-    };
-    const DEPLOY_DECLARATION: CommandSpec = CommandSpec {
-        name: "deploy-declaration",
-        summary: "Print Colab's Firestore backend declaration",
-        examples: &[Example {
-            command: "tmt colab deploy-declaration --json",
-            note: "Read the declaration and admission Rules compiled into this executable",
-        }],
-        outputs: OutputModes::Json,
-        details: "For tmt remote deploy firestore, which runs it through the installed tmt. One strict JSON object, a pure function of this executable: it reads no Colab state, network or provider and changes nothing.",
     };
     const STOP: CommandSpec = CommandSpec {
         name: "stop",
@@ -356,20 +340,6 @@ fn grammar() -> Command {
                             .map(|(name, _)| *name),
                     )),
             ))
-            .subcommand(
-                tmt_cli_style::command(&DEPLOY_DECLARATION)
-                    .hide(true)
-                    .arg(
-                        Arg::new("json")
-                            .long("json")
-                            .required(true)
-                            .action(ArgAction::SetTrue)
-                            .help("Output one JSON document"),
-                    ),
-            )
-            .subcommand(tmt_cli_style::command(&HOSTING_BUNDLE).arg(
-                Arg::new("json").long("json").action(ArgAction::SetTrue).help("Print the versioned bundle as JSON"),
-            ))
             .subcommand(tmt_cli_style::command(&STOP))
             .subcommand(open_args(
                 tmt_cli_style::command(&OPEN)
@@ -408,6 +378,7 @@ fn grammar() -> Command {
             .subcommand(cli_work::subpage_command())
             .subcommand(cli_work::summary_command())
             .subcommand(cli_metadata::question_command())
+            .subcommand(cli_metadata::resource_command())
             .subcommand(cli_template::command())
             .subcommand(
                 tmt_cli_style::command(&PAGE)
@@ -463,6 +434,7 @@ fn grammar() -> Command {
                     .subcommand(cli_metadata::creator_command())
                     .subcommand(cli_metadata::state_command())
                     .subcommand(cli_metadata::title_command())
+                    .subcommand(cli_metadata::icon_command())
                     .subcommand(cli_metadata::set_command()),
             )
             .subcommand(
@@ -511,16 +483,6 @@ fn run(matches: &clap::ArgMatches) -> Result<()> {
     if command == "template" {
         return cli_template::run(args);
     }
-    if command == "deploy-declaration" {
-        return tmt_colab::deploy_declaration::run();
-    }
-    if command == "hosting-bundle" {
-        let mut output = tmt_cli_style::stream::stdout(true);
-        output.write_all(&tmt_colab::hosting::bundle()?)?;
-        output.write_all(b"\n")?;
-        output.flush()?;
-        return Ok(());
-    }
     // Ordinary markup needs no core or local store. The checker resolves a space design pin
     // on demand; --page additionally needs the current attachment and question registry.
     if command == "page"
@@ -528,6 +490,11 @@ fn run(matches: &clap::ArgMatches) -> Result<()> {
         && check.get_one::<String>("page").is_none()
     {
         return cli_page_check::run(None, check);
+    }
+    if command == "block"
+        && let Some(("types", types)) = args.subcommand()
+    {
+        return cli_block::run_types(types);
     }
     let stop = Arc::new(AtomicBool::new(false));
     let launcher = command == "serve" && serve::is_launcher(args);
@@ -566,7 +533,7 @@ fn run(matches: &clap::ArgMatches) -> Result<()> {
     if command == "subpage" || command == "summary" {
         return cli_work::run(&root, command, args);
     }
-    if command == "question" {
+    if matches!(command, "question" | "resource") {
         return cli_metadata::run(&root, command, args);
     }
     let json_output = args.get_flag("json");
@@ -1063,7 +1030,7 @@ fn page(root: &std::path::Path, args: &clap::ArgMatches) -> Result<()> {
     if command == "reclaim" {
         return cli_storage::page(root, args);
     }
-    if matches!(command, "creator" | "state" | "set" | "title") {
+    if matches!(command, "creator" | "state" | "set" | "title" | "icon") {
         return cli_metadata::run(root, command, args);
     }
     if command == "create" && !args.get_flag("html") {
@@ -1249,7 +1216,13 @@ fn recover_content_owned(
         let mut store = Store::write_existing(layout)?;
         let effect = page::compact::recover_edit(&mut store, key, intent, decoder, now);
         let closed = store.close();
-        let effect = effect.map_err(|_| original)?;
+        let effect = effect.map_err(|error| {
+            if error.is::<tmt_colab::blocks::diagram::Refused>() {
+                error
+            } else {
+                original
+            }
+        })?;
         closed?;
         effect
     } else {
@@ -1257,7 +1230,18 @@ fn recover_content_owned(
             Ok(Some(saved)) => saved,
             // A definite refusal preserves the ordinary capacity error. An uncertain reply
             // never retries the intent, including on the offline path.
-            Err(_) => return Err(original),
+            Err(error) => {
+                return Err(
+                    if error
+                        .downcast_ref::<page::ipc::WriteError>()
+                        .is_some_and(|error| !error.findings().is_empty())
+                    {
+                        error
+                    } else {
+                        original
+                    },
+                );
+            }
             Ok(None) => Store::read(layout)
                 .ok()
                 .and_then(|store| {
@@ -1489,6 +1473,9 @@ fn spaces(root: &std::path::Path, json_output: bool) -> Result<()> {
     Ok(())
 }
 fn error_code(error: &(dyn std::error::Error + Send + Sync + 'static)) -> &'static str {
+    if error.is::<tmt_colab::blocks::diagram::Refused>() {
+        return "COLAB_INPUT_INVALID";
+    }
     if let Some(refused) = error.downcast_ref::<tmt_colab::question_registry::Refused>() {
         return refused.code();
     }
@@ -1674,6 +1661,17 @@ fn main() -> ExitCode {
                 if let Some(refused) = error.downcast_ref::<tmt_colab::question_registry::Refused>()
                 {
                     value["findings"] = cli_page_check::findings_json(&refused.findings);
+                }
+                let diagram_findings = error
+                    .downcast_ref::<tmt_colab::blocks::diagram::Refused>()
+                    .map(|refused| refused.0.as_slice())
+                    .or_else(|| {
+                        error
+                            .downcast_ref::<tmt_colab::page::ipc::WriteError>()
+                            .map(|error| error.findings())
+                    });
+                if let Some(findings) = diagram_findings.filter(|findings| !findings.is_empty()) {
+                    value["findings"] = json!(findings);
                 }
                 if let Some(usage) = error
                     .downcast_ref::<tmt_colab::page::ipc::WriteError>()

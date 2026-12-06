@@ -446,7 +446,6 @@ impl<A: Admission> Server<A> {
         if let Some(combined) = &committed.combined {
             state.announce_combined(scope, combined);
         }
-        state.touch(scope);
         Ok(())
     }
 }

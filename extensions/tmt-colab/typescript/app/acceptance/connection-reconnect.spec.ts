@@ -143,7 +143,7 @@ test('a device revoked while its Chat drawer is open shows the ended notice in t
     const page = await openPage(door, browser, created);
     await expect(page.locator('.status.live .status-label')).toHaveText('Live');
     await openChat(page);
-    const drawer = page.locator('.tmt-ui-panel[data-panel=chat]');
+    const drawer = page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]');
     await expect(drawer).toBeVisible();
     await expect(drawer.locator('.drawer-recovery')).toHaveCount(0);
 
@@ -165,7 +165,7 @@ test('a device revoked while its Chat drawer is open shows the ended notice in t
       drawer.getByRole('combobox', { name: 'Message', exact: true }),
     ).not.toHaveAttribute('contenteditable', 'true');
     await expect(
-      drawer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      drawer.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     for (const [width, theme] of [
       [1440, 'light'],

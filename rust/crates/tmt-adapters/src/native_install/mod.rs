@@ -10,7 +10,8 @@ pub use progress::{ProgressEvent, ProgressObserver, ReleasePreview};
 mod post_upgrade;
 pub use former_prefix::{in_moved_prefix, retained_former_hint};
 pub use post_upgrade::{
-    POST_UPGRADE_RESTART_BOUND, PostUpgradeObservation, observe_before_upgrade, post_upgrade_hint,
+    DeferredRestart, POST_UPGRADE_RESTART_BOUND, PostUpgrade, PostUpgradeObservation,
+    observe_before_upgrade, post_upgrade_hint, post_upgrade_outcome,
 };
 mod remove;
 mod retired_squad;
@@ -18,7 +19,8 @@ pub use online::{
     MAX_PARALLEL_ACQUISITION, PrefetchRequest, PrefetchedRelease, ReleaseInstallRequest,
     default_install_prefix, install_missing_release_observed,
     install_missing_release_prefetched_observed, install_release, install_release_observed,
-    latest_release_version, latest_release_versions, prefetch_releases, preview_release,
+    latest_release_version, latest_release_versions, prefetch_releases, prefetch_releases_each,
+    preview_release,
 };
 pub use remove::{ProductRemoval, plan_product_removal, remove_product, uninstall_extension};
 pub use retired_squad::{RetiredSquad, retired_squad};

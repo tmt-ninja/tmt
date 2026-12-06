@@ -211,8 +211,8 @@ async function unsentThenEdit(panel: Locator, reference?: string) {
   const row = panel.getByTestId('comment-echo');
   await expect(row.getByRole('alert')).toHaveText(
     reference
-      ? `✗ ${text.messageUnsent} ${text.messageSendReference(reference)}`
-      : new RegExp(`^✗ ${text.messageUnsent} `),
+      ? `✕ ${text.messageUnsent} ${text.messageSendReference(reference)}`
+      : new RegExp(`^✕ ${text.messageUnsent} `),
   );
   await row.getByRole('button', { name: text.commentEdit, exact: true }).click();
   await expect(row).toHaveCount(0);
@@ -296,7 +296,7 @@ test('a file that cannot be opened is reported on its own row without touching o
   await send(page).click();
   const entries = panel.getByTestId('message-attachment');
   await entries.nth(0).getByRole('button', { name: text.attachmentDownload }).click();
-  await expect(entries.nth(0).getByRole('alert')).toHaveText(`✗ ${text.attachmentUnavailable}`);
+  await expect(entries.nth(0).getByRole('alert')).toHaveText(`✕ ${text.attachmentUnavailable}`);
   await expect(entries.nth(1).getByRole('alert')).toHaveCount(0);
 });
 
@@ -446,7 +446,7 @@ for (const surface of ['chat', 'thread'] as const)
           fixture,
         );
         await expect(pending.getByRole('alert')).toHaveText(
-          `✗ ${text.messageUnsent} ${text.messageSendReference('S10')}`,
+          `✕ ${text.messageUnsent} ${text.messageSendReference('S10')}`,
         );
         await shot('send-failed');
         await unsentThenEdit(panel, 'S10');

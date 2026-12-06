@@ -150,7 +150,7 @@ it('closes owner recovery on lost admission and keeps other spaces and owners se
   const beforeDenied = storageAccesses.length;
   session = undefined;
   expect(recovery.recoveryOwner?.()).toBe(admitted.root);
-  expect(recovery.canOpenOwnerDrafts?.()).toBe(false);
+  expect(recovery.ownerDraftSession?.()).toBeUndefined();
   expect(await recovery.recover!('page')).toEqual({ drafts: [], issues: [] });
   expect(await recovery.clear('page', block())).toBe(true);
   expect(storageAccesses.slice(beforeDenied)).toEqual([
@@ -291,6 +291,16 @@ it('shows recovered chat and comment sends in their own surfaces without treatin
     { key: 'unconfirmed:comment:two', text: 'A comment', unconfirmed: true },
   ]);
   expect(savedDrafts(drafts, [])).toEqual([]);
+});
+
+it('a selection’s draft returns to recovery only after its composer is closed', () => {
+  const quote = JSON.stringify({ exact: 'Selected quote', prefix: '', suffix: '' });
+  const drafts = new Map([[quote, { value: 'Retained text', edited: true }]]);
+  expect(savedDrafts(drafts, [], quote)).toEqual([]);
+  expect(drafts.get(quote)?.value).toBe('Retained text');
+  expect(savedDrafts(drafts, [])).toEqual([
+    { key: quote, quote: 'Selected quote', text: 'Retained text' },
+  ]);
 });
 
 it('encrypts drafts with a key kept apart from title hints and restores exact bytes', async () => {

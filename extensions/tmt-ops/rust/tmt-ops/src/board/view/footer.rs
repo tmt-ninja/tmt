@@ -24,7 +24,7 @@ pub(in crate::board) fn hint_word(app: &App, action: &crate::action::Action) -> 
                 .unwrap_or("?")
         );
     }
-    if app.shell.tab == crate::board::shell::OpsTab::Digest {
+    if app.shell.tab == crate::board::shell::OpsTab::Activity {
         match action.verb {
             Verb::Talk | Verb::Ui(crate::action::OpsUiAction::Inspect) => {
                 return "chat in Agents".into();
@@ -82,8 +82,27 @@ pub(in crate::board) fn key_label(event: &str) -> &str {
         "tab" => "Tab",
         "pageup" => "PgUp",
         "pagedown" => "PgDn",
-        other => other,
+        other => ctrl_label(other).unwrap_or(other),
     }
+}
+
+/// The short spelling of a control chord, the same in footers, Help and Settings (#7256).
+fn ctrl_label(event: &str) -> Option<&'static str> {
+    Some(match event {
+        "ctrl-l" => "^L",
+        "ctrl-k" => "^K",
+        "ctrl-g" => "^G",
+        "ctrl-r" => "^R",
+        _ => return None,
+    })
+}
+
+/// A list of keys as Help and Settings print it: control chords short, the rest as written.
+pub(in crate::board) fn short_keys(keys: &str) -> String {
+    keys.split(", ")
+        .map(|key| ctrl_label(key).unwrap_or(key))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Whether the selected row allows the action. Board-level actions always do;
@@ -342,7 +361,7 @@ fn agents_legend(app: &App) -> Option<Hints> {
             keys: [
                 ("⏎", "Output"),
                 ("r", "Run again"),
-                ("s", "Open a shell here"),
+                ("t", "Open a shell here"),
                 ("m", "Move"),
                 ("x", "Remove"),
             ]
@@ -377,17 +396,22 @@ fn agents_legend(app: &App) -> Option<Hints> {
     let find = |verb, preferred: &str| effective_key(app, &bindings, verb, preferred);
     if matches!(app.workspace.selected, Some(OpsTarget::Terminal { .. })) {
         // A terminal row: mock 8's keys, in its order.
-        let can_type = app
-            .selected_terminal()
-            .is_some_and(|(_, row)| app.can_type_in_terminal(row));
+        let selected = app.selected_terminal().map(|(_, row)| row);
+        let can_type = selected.is_some_and(|row| app.can_type_in_terminal(row));
+        let can_rename = selected.is_some_and(|row| !row.ended);
         let keys = [
             (Ui::TerminalNew, "t", "New terminal"),
             (Ui::TerminalType, "enter", "Type"),
             (Ui::TerminalFullScreen, "z", "Full screen"),
+            (Ui::TerminalRename, "e", "Rename"),
             (Ui::TerminalClose, "x", "Close"),
         ]
         .into_iter()
-        .filter(|(action, _, _)| *action != Ui::TerminalType || can_type)
+        .filter(|(action, _, _)| match action {
+            Ui::TerminalType => can_type,
+            Ui::TerminalRename => can_rename,
+            _ => true,
+        })
         .filter_map(|(action, preferred, word)| {
             Some((
                 key_label(&find(Verb::Ui(action), preferred)?).to_owned(),
@@ -429,6 +453,9 @@ fn agents_legend(app: &App) -> Option<Hints> {
             }
         }
     }
+    if !bindings.contains_key("h") && crate::board::digest::held::selected(app) {
+        keys.push(("h".into(), "held".into()));
+    }
     if let Some(action) = bindings.get("enter").filter(|action| {
         row_allows(app, action)
             && !matches!(action.verb, Verb::Ui(ui) if !ui.footer_hint() || matches!(ui, Ui::Quit | Ui::Help | Ui::KeepReply))
@@ -438,9 +465,9 @@ fn agents_legend(app: &App) -> Option<Hints> {
     let row: &[(Ui, &str, &str)] = if app.workspace_selected_member().is_some() {
         &[
             (Ui::NewMember, "n", "new"),
-            (Ui::Rename, "r", "rename"),
+            (Ui::Rename, "e", "rename"),
             (Ui::OrderMember, "m", "move"),
-            (Ui::RemoveMember, "x", "close"),
+            (Ui::RemoveMember, "x", "remove"),
             (Ui::MemberSession, "R", "resume"),
         ]
     } else {
@@ -453,22 +480,23 @@ fn agents_legend(app: &App) -> Option<Hints> {
             {
                 &[
                     (Ui::NewMember, "n", "new"),
-                    (Ui::Rename, "r", "rename"),
-                    (Ui::Manage, "m", "manage"),
+                    (Ui::Rename, "e", "rename"),
+                    (Ui::Manage, "e", "manage"),
                     (Ui::CreateSquad, "N", "create squad"),
                     (Ui::ShowSquad, "S", ""),
                 ]
             }
             Some(OpsTarget::Squad(_)) => &[
                 (Ui::NewMember, "n", "new"),
-                (Ui::Rename, "r", "rename"),
-                (Ui::Manage, "m", "manage"),
+                (Ui::Rename, "e", "rename"),
+                (Ui::Manage, "e", "manage"),
+                (Ui::DeleteSquad, "x", "delete"),
                 (Ui::CreateSquad, "N", "create squad"),
                 (Ui::HideSquad, "H", ""),
             ],
             Some(OpsTarget::Pool) => &[
                 (Ui::NewMember, "n", "new"),
-                (Ui::Manage, "m", "manage"),
+                (Ui::Manage, "e", "manage"),
                 (Ui::CreateSquad, "N", "create squad"),
             ],
             _ => &[(Ui::NewMember, "n", "new")],
@@ -513,246 +541,145 @@ fn agents_legend(app: &App) -> Option<Hints> {
     Some(Hints { keys, tail })
 }
 
-/// The Orchestration tab's line, from its bound keys: moves first, then `? help` and `q quit`,
-/// then only the actions that apply to what is selected now (#5890 review).
-fn orchestration_pairs(app: &App, width: usize) -> Vec<Hint> {
+/// Activity footer reflects the focused section and the effective map.
+fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
     use crate::action::{OpsUiAction as Ui, Verb};
+    use crate::board::orchestration::{DeckPage, Section};
     let bindings = app.bindings();
-    let key = |action: Ui, preferred: &str| {
-        effective_key(app, &bindings, Verb::Ui(action), preferred).map(|key| match key.as_str() {
-            "up" => "↑".to_owned(),
-            "down" => "↓".to_owned(),
-            other => key_label(other).to_owned(),
-        })
-    };
     let state = &app.orchestration;
-    let mut hints: Vec<Hint> = Vec::new();
-    let mut tail: Vec<Hint> = Vec::new();
-    for (action, preferred, word) in [(Ui::Help, "?", "help"), (Ui::Quit, "q", "quit")] {
-        if let Some(key) = key(action, preferred) {
-            tail.push((key, word.into()));
-        }
-    }
-    let Some(snapshot) = state.snapshot() else {
-        // Loading or an unsupported Core: nothing to move through or act on yet. A failed first
-        // read offers the retry its section names.
-        if state.failure.is_some()
-            && !state.unavailable
-            && let Some(key) = effective_key(app, &bindings, Verb::Refresh, "ctrl-r")
-        {
-            hints.push((key_label(&key).to_owned(), "retry".into()));
-        }
-        return fit_hints(hints, tail, width);
-    };
-    let focus = state.focus();
-    let routes = focus == crate::board::orchestration::Section::Routes;
-    let jobs = focus == crate::board::orchestration::Section::Jobs;
-    let matrix = routes && !state.plans && snapshot.sending.routes.is_some();
-    let pair = |a: Option<String>, b: Option<String>, word: &str| {
-        let keys = format!("{}{}", a.unwrap_or_default(), b.unwrap_or_default());
-        (!keys.is_empty()).then(|| (keys, word.to_owned()))
-    };
-    // On the matrix the four arrows move one cell: one hint, as the page writes it.
-    let rows = pair(key(Ui::Previous, "up"), key(Ui::Next, "down"), "cell");
-    let columns = pair(key(Ui::Fold, "left"), key(Ui::Expand, "right"), "cell");
-    if matrix && let (Some((a, _)), Some((b, _))) = (&rows, &columns) {
-        hints.push((format!("{a}{b}"), "cell".into()));
-    } else {
-        hints.extend(pair(
-            key(Ui::Previous, "up"),
-            key(Ui::Next, "down"),
-            if jobs {
-                "job"
-            } else if !routes {
-                "pair"
-            } else if state.plans {
-                "plan"
-            } else {
-                "member"
-            },
-        ));
-        // In the plans list `[` and `]` move the time; `←→` still do, unlisted.
-        if routes && !state.plans {
-            hints.extend(pair(
-                key(Ui::Fold, "left"),
-                key(Ui::Expand, "right"),
-                "time",
-            ));
-        }
-    }
-    if state.enlarge.get() {
-        // The tab asks for room: nothing it cannot show is offered, only the moves.
-        return fit_hints(hints, tail, width);
-    }
-    let (blocked, held) = state.cell_actions();
-    let sections = state.sections().len() > 1;
-    // A plan selected in the plans list: only then do its keys apply.
-    let plan = routes && state.plans && state.selected_plan().is_some();
-    let job = state.selected_job().filter(|_| jobs);
-    let jobs_failed = jobs && state.jobs_failure().is_some();
-    if jobs_failed && let Some(key) = effective_key(app, &bindings, Verb::Refresh, "ctrl-r") {
-        hints.push((key_label(&key).to_owned(), "retry".into()));
-    }
-    let writable = job.is_some_and(|job| job.key.is_some());
-    let owned = job.is_some_and(|job| job.state != crate::cron_service::rows::JobState::NoOwner);
-    // Only what the focused section offers, at most eight with the moves.
-    let actions = [
-        (Ui::OrchestrationSection, "tab", sections),
-        (
-            Ui::PlanOnly,
-            "enter",
-            routes && (plan || state.only_plan.is_some()),
-        ),
-        (Ui::PlanToggle, "o", plan && snapshot.writes),
-        (Ui::OrchestrationEdit, "e", plan),
-        (Ui::AllowOnce, "a", blocked && !jobs),
-        (Ui::ReleaseHeld, "r", held && !jobs),
-        (Ui::JobPause, "p", writable && owned),
-        (Ui::JobRun, "x", writable),
-        (Ui::OrchestrationEdit, "e", writable),
-        (Ui::JobNew, "n", jobs && !jobs_failed),
-        (Ui::FocusHour, "f", routes && !state.plans),
-        (Ui::EndFocus, "F", routes && !state.plans),
-        (Ui::Why, "w", !state.plans && !jobs),
-        (Ui::OrchestrationPlans, "P", routes),
-        (Ui::OrchestrationEarlier, "[", routes),
-        (Ui::OrchestrationNow, "N", !state.follow_now),
-        (Ui::Search, "/", routes),
-    ];
-    for (action, preferred, applies) in actions {
-        // `[` and `]` are one hint, `[ ] time`, or none: a pair is never split.
-        if action == Ui::OrchestrationEarlier {
-            if applies
-                && let (Some(a), Some(b)) =
-                    (key(action, preferred), key(Ui::OrchestrationLater, "]"))
-            {
-                hints.push((format!("{a} {b}"), "time".into()));
-            }
-            continue;
-        }
-        if applies && let Some(key) = key(action, preferred) {
-            let word = match action {
-                Ui::Search if app.search.is_empty() => "filter",
-                Ui::OrchestrationPlans if state.plans => "members",
-                Ui::PlanOnly if !state.plans => "all members",
-                Ui::JobPause
-                    if job.is_some_and(|job| {
-                        job.state == crate::cron_service::rows::JobState::Paused
-                    }) =>
-                {
-                    "resume"
-                }
-                _ => action.spec().label,
+    let writable = state.snapshot().is_some_and(|snapshot| snapshot.writes);
+    let mut actions = vec![(Ui::OrchestrationSection, "tab", "section")];
+    let mut moves = Vec::new();
+    let mut actions_owner_key = None;
+    match state.focus() {
+        Section::Chart => {
+            let bar = match (app.digest_window(), app.digest_each.max(1)) {
+                (crate::config::DigestWindow::Day, 1) => "hour",
+                (crate::config::DigestWindow::Day, _) => "bar",
+                (_, 1) => "day",
+                _ => "bar",
             };
-            hints.push((key, word.into()));
+            moves.push(("←→".into(), bar.into()));
+            if app.digest_allowance.partial() {
+                moves.push(("↑↓".into(), "allowance".into()));
+            }
+            actions.extend([
+                (Ui::UsageControls, "b", "range"),
+                (Ui::SavingsUnit, "$", "TOK/$"),
+            ]);
+        }
+        Section::Agents => {
+            moves.push(("↑↓".into(), "agent".into()));
+            actions.extend([
+                (Ui::Search, "/", "filter"),
+                (Ui::Why, "w", "why"),
+                (Ui::DigestDetails, "i", "estimate basis"),
+            ]);
+        }
+        Section::Deck if state.deck == DeckPage::Rules => {
+            moves.push(("↑↓".into(), "rule".into()));
+            if writable {
+                actions.extend([
+                    (Ui::JobNew, "n", "new rule"),
+                    (Ui::FocusHour, "f", "focus agent"),
+                ]);
+                if state.selected_plan().is_some() {
+                    actions.extend([
+                        (Ui::PlanOnly, "enter", "edit"),
+                        (Ui::PlanToggle, "space", "toggle"),
+                    ]);
+                }
+            }
+            actions.push((Ui::Why, "w", "why"));
+        }
+        Section::Matrix => {
+            moves.extend([
+                ("↑↓←→".into(), "cell".into()),
+                ("/".into(), "squad".into()),
+                ("Esc".into(), "agent".into()),
+            ]);
+            actions.push((Ui::Why, "w", "why"));
+            let (restricted, held) = crate::board::orchestration::route_matrix::actions(app);
+            if restricted {
+                actions.push((Ui::AllowOnce, "a", "allow once"));
+            }
+            if held {
+                actions.push((Ui::ReleaseHeld, "r", "release"));
+            }
+            if state.failure.is_some()
+                || state.unavailable
+                || state.snapshot().is_some_and(|s| s.sending.routes.is_none())
+            {
+                actions.push((Ui::ReleaseHeld, "r", "retry"));
+            }
+            actions.push((Ui::OwnerView, "c", "owner"));
+        }
+        Section::Deck if state.deck == DeckPage::Owner => {
+            let owned = matches!(
+                crate::board::digest_owner::document(app),
+                Some(Ok(document)) if document.owner.is_some()
+            );
+            if owned {
+                actions.push((Ui::PlanOnly, "enter", "send"));
+            }
+            if !crate::board::digest_owner::open_cards(app).is_empty() {
+                moves.push(("↑↓".into(), "suggestion".into()));
+                actions.extend([
+                    (Ui::AllowOnce, "a", "apply"),
+                    (Ui::DismissSuggestion, "delete", "dismiss"),
+                ]);
+            }
+            if let Some(key) = effective_key(app, &bindings, Verb::Digest, "o") {
+                actions_owner_key = Some(key_label(&key).to_owned());
+            }
+        }
+        Section::Deck => {
+            moves.push(("↑↓".into(), "job".into()));
+            if let Some(job) = state.selected_job() {
+                actions.push((Ui::PlanOnly, "enter", "show text"));
+                if job.key.is_some() {
+                    actions.extend([
+                        (Ui::PlanToggle, "space", "pause/resume"),
+                        (Ui::ReleaseHeld, "r", "run"),
+                        (Ui::OrchestrationEdit, "e", "edit"),
+                    ]);
+                }
+            }
+            actions.push((Ui::JobNew, "n", "new job"));
         }
     }
-    // At most eight hints: the section's own keys first, so board-wide `q quit` yields first,
-    // then `F end focus` unless the selected member is in a focus.
-    let moves = hints.len().min(2);
-    let mut actions = hints.split_off(moves);
-    let in_focus = state.selected.as_ref().is_some_and(|id| {
-        snapshot
-            .document
-            .members
-            .iter()
-            .any(|m| &m.identity_id == id && m.effective.routine.source.kind == "focus")
-    });
-    let end_focus = key(Ui::EndFocus, "F");
-    if moves + tail.len() + actions.len() > 8 {
-        tail.retain(|(_, word)| word != "quit");
+    if state.focus() == Section::Deck {
+        actions.push((Ui::DeckNext, "]", "page"));
     }
-    if moves + tail.len() + actions.len() > 8
-        && !in_focus
-        && let Some(at) = actions
-            .iter()
-            .position(|(k, _)| Some(k) == end_focus.as_ref())
+    if state.focus() == Section::Agents
+        && !bindings.contains_key("h")
+        && crate::board::digest::held::selected(app)
     {
-        actions.remove(at);
+        moves.push(("h".into(), "held".into()));
     }
-    let room = 8usize.saturating_sub(moves + tail.len());
-    // Moves and help lead and stay; each action follows only while the whole line fits.
-    let mut line = fit_hints(hints, tail, width);
-    for action in actions.into_iter().take(room) {
-        line.push(action);
-        if hint_text(&line).width() > width {
-            line.pop();
-            break;
-        }
+    if state.focus() == Section::Agents
+        && app.workspace_selected_member().is_some()
+        && let Some(key) = effective_key(app, &bindings, Verb::Digest, "o")
+    {
+        moves.push((key_label(&key).to_owned(), "delivery mode".into()));
     }
-    line
-}
-
-fn digest_pairs(app: &App, width: usize) -> Vec<Hint> {
-    use crate::action::{OpsUiAction as Ui, Verb};
-    if app.digest_inline.is_some() {
-        return fit_hints(
-            vec![
-                ("↑↓".into(), "field".into()),
-                ("←→".into(), "value".into()),
-                ("⏎".into(), "apply/open".into()),
-            ],
-            vec![("Esc".into(), "cancel".into())],
-            width,
-        );
+    if let Some(key) = actions_owner_key {
+        moves.push((key, "owner".into()));
     }
-    let bindings = app.bindings();
-    let key = |verb, preferred| {
-        effective_key(app, &bindings, verb, preferred).map(|key| match key.as_str() {
-            "up" => "↑".to_owned(),
-            "down" => "↓".to_owned(),
-            other => key_label(other).to_owned(),
-        })
-    };
-    let movement = [
-        (Ui::Previous, "up"),
-        (Ui::Next, "down"),
-        (Ui::Fold, "left"),
-        (Ui::Expand, "right"),
-    ]
-    .into_iter()
-    .filter_map(|(action, preferred)| key(Verb::Ui(action), preferred))
-    .collect::<Vec<_>>()
-    .join("");
-    let mut hints = vec![(movement, "move".into())];
-    for (verb, preferred, label) in [
-        (Verb::Talk, "enter", "chat"),
-        (Verb::Digest, "o", "mode"),
-        (Verb::Ui(Ui::SavingsUnit), "u", "TOK/$"),
-        (Verb::Ui(Ui::Search), "/", "search"),
-    ] {
-        if row_allows(
-            app,
-            &crate::action::Action::parse(match verb {
-                Verb::Digest => "digest",
-                Verb::Talk => "talk",
-                Verb::Ui(Ui::SavingsUnit) => "savings-unit",
-                _ => "search",
-            })
-            .unwrap(),
-        ) && let Some(key) = key(verb, preferred)
-        {
-            hints.push((key, label.into()));
-        }
-    }
-    let range = [
-        key(Verb::Ui(Ui::DigestPreviousWindow), "["),
-        key(Verb::Ui(Ui::CycleTokRange), "]"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" ");
-    if !range.is_empty() {
-        hints.insert(3.min(hints.len()), (range, "range".into()));
-    }
-    let tail = [(Ui::Help, "?", "help"), (Ui::Quit, "q", "quit")]
-        .into_iter()
-        .filter_map(|(action, preferred, label)| {
-            Some((key(Verb::Ui(action), preferred)?, label.into()))
-        })
-        .collect();
-    fit_hints(hints, tail, width)
+    moves.extend(
+        actions
+            .into_iter()
+            .filter_map(|(action, preferred, label)| {
+                let binding = effective_key(app, &bindings, Verb::Ui(action), preferred)?;
+                let key = if binding == "space" {
+                    "Space"
+                } else {
+                    key_label(&binding)
+                };
+                Some((key.to_owned(), label.to_owned()))
+            }),
+    );
+    fit_hints(moves, vec![("?".into(), "help".into())], width)
 }
 
 /// These actions remain bound and discoverable in Help, but do not occupy the base footer.
@@ -771,11 +698,8 @@ fn help_only(verb: crate::action::Verb) -> bool {
 }
 
 fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
-    if app.shell.tab == crate::board::shell::OpsTab::Digest && !app.searching {
-        return digest_pairs(app, width);
-    }
-    if app.shell.tab == crate::board::shell::OpsTab::Orchestration && !app.searching {
-        return orchestration_pairs(app, width);
+    if app.shell.tab == crate::board::shell::OpsTab::Activity && !app.searching {
+        return activity_pairs(app, width);
     }
     if app.usage_chart_available() && app.usage_chart.borrow().focused() {
         let scrollable = app.usage_chart.borrow().scrollable();
@@ -798,7 +722,7 @@ fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
     let mut entries: Vec<_> = bindings
         .iter()
         .filter(|(event, action)| {
-            if app.shell.tab == crate::board::shell::OpsTab::Digest {
+            if app.shell.tab == crate::board::shell::OpsTab::Activity {
                 let useful = matches!(
                     action.verb,
                     Verb::NextPane
@@ -838,8 +762,7 @@ fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
                     action.verb,
                     Verb::Ui(
                         OpsUiAction::Agents
-                            | OpsUiAction::DigestDashboard
-                            | OpsUiAction::Orchestration
+                            | OpsUiAction::Activity
                             | OpsUiAction::First
                             | OpsUiAction::Last
                             | OpsUiAction::PageUp
@@ -853,6 +776,8 @@ fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
                     )
                 )
                 && (action.verb != Verb::Ui(OpsUiAction::SavingsUnit) || app.savings_visible())
+                && (action.verb != Verb::Ui(OpsUiAction::KeepMessage)
+                    || app.keep_message_capable())
                 && row_allows(app, action)
         })
         .collect();
@@ -863,7 +788,7 @@ fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
             } else {
                 action.order()
             },
-            app.shell.tab == crate::board::shell::OpsTab::Digest && event.as_str() == "backtab",
+            app.shell.tab == crate::board::shell::OpsTab::Activity && event.as_str() == "backtab",
         )
     });
     let mut seen = std::collections::BTreeSet::new();
@@ -918,7 +843,6 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         && !app.searching
         && app.shown_notice().is_none()
         && app.error.is_none()
-        && app.migration_notice.is_none()
         && let Some(hint) = app.pane_resize.hint()
     {
         let area = Rect::new(
@@ -941,19 +865,18 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         footer.width,
         u16::from(footer.height > 0),
     );
-    // Persistent migration/acquisition failures retain their existing priority.
+    // Persistent acquisition failures retain their existing priority.
     // Fit whole key hints into the remaining width before any text is painted.
     let hint_area = app
         .shown_notice()
-        .filter(|_| app.migration_notice.is_none() && app.error.is_none())
+        .filter(|_| app.error.is_none())
         .map_or(last_row, |text| {
-            crate::board::notice::paint_links(frame, app, last_row, text, app.notice_clock.failed)
+            crate::board::notice::paint_links(frame, app, last_row, text)
         });
     if app.right_tab == crate::board::shell::RightTab::Checklist
         && app.focused() == crate::config::Pane::Replies
         && app.notes_overlay.is_some()
         && app.error.is_none()
-        && app.migration_notice.is_none()
     {
         let form = app
             .notes_overlay
@@ -981,9 +904,10 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
             }
             hints.extend(
                 [
-                    ("a", "add"),
+                    // The overlay's own keys (#7256), as its surface lists them.
+                    ("n", "add"),
                     ("e", "edit"),
-                    ("d", "delete"),
+                    ("x", "delete"),
                     ("Shift+↑↓", "move"),
                 ]
                 .into_iter()
@@ -994,7 +918,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
                 .as_ref()
                 .is_some_and(|controller| controller.selected_can_reference(app))
             {
-                hints.push(("r".into(), "reference".into()));
+                hints.push(("#".into(), "reference".into()));
             }
             hints
         };
@@ -1014,7 +938,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         );
         return;
     }
-    let legend = if footer.height > 0 && app.error.is_none() && app.migration_notice.is_none() {
+    let legend = if footer.height > 0 && app.error.is_none() {
         agents_line(
             app,
             usize::from(hint_area.width.saturating_sub(u16::from(
@@ -1093,8 +1017,6 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         Line::from(spans)
     } else if app.searching {
         Line::styled("↑↓ move · ⏎ done · Esc clear", look.role(Role::Text))
-    } else if let Some(notice) = app.migration_notice.as_ref() {
-        Line::from(Span::styled(notice.as_str(), look.role(Role::Waiting)))
     } else if let Some(error) = &app.error {
         Line::from(Span::styled(error.as_str(), look.role(Role::Blocked)))
     } else if app.modal_open() {
@@ -1134,6 +1056,11 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
             ),
             look.role(Role::Muted),
         )
+    } else if let Some(hint) = crate::board::digest::held::hover_hint(app) {
+        Line::styled(
+            crate::board::view::fit(&format!(" {hint}"), usize::from(hint_area.width)),
+            look.role(Role::Muted),
+        )
     } else if let Some(hint) = app.member_link_hint() {
         if matches!(app.shell.tab, crate::board::shell::OpsTab::Agents) {
             crate::board::key_hints::legacy_line(hint, look, look.role(Role::Text), "  ")
@@ -1157,8 +1084,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
                     app,
                     usize::from(hint_area.width.saturating_sub(u16::from(matches!(
                         app.shell.tab,
-                        crate::board::shell::OpsTab::Agents
-                            | crate::board::shell::OpsTab::Orchestration
+                        crate::board::shell::OpsTab::Agents | crate::board::shell::OpsTab::Activity
                     )))),
                 )
             },
@@ -1175,10 +1101,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         } else {
             hint_line(&text, look)
         };
-        if matches!(
-            app.shell.tab,
-            crate::board::shell::OpsTab::Agents | crate::board::shell::OpsTab::Orchestration
-        ) {
+        if matches!(app.shell.tab, crate::board::shell::OpsTab::Agents) {
             line.spans.insert(0, Span::raw(" "));
         }
         line
@@ -1253,12 +1176,12 @@ mod tests {
         });
         assert_eq!(
             agents_hints(&member, 1000).unwrap(),
-            "↑↓←→ move  ⏎ talk  l label  n new  r rename  m move  x close  / search  ? help  q quit"
+            "↑↓←→ move  ⏎ talk  l label  n new  e rename  m move  x remove  / search  ? help  q quit"
         );
         let squad = agents_hints(&selected(OpsTarget::Squad(ROOM.into())), 1000).unwrap();
         assert!(
             squad.starts_with("↑↓←→ move  ⏎ ")
-                && squad.contains("  n new  r rename  m manage  N create squad  H Hide squad  ")
+                && squad.contains("  n new  e manage  x delete  N create squad  H Hide squad  ")
                 && squad.ends_with("/ search  ? help  q quit"),
             "{squad}"
         );
@@ -1282,7 +1205,7 @@ mod tests {
         );
         let pool = agents_hints(&selected(OpsTarget::Pool), 1000).unwrap();
         assert!(
-            pool.contains("  n new  m manage  N create squad  / search  ? help  q quit"),
+            pool.contains("  n new  e manage  N create squad  / search  ? help  q quit"),
             "{pool}"
         );
         for line in [agents_hints(&member, 1000).unwrap(), squad, pool] {
@@ -1311,13 +1234,13 @@ mod tests {
             identity_id: MEMBER.into(),
         });
         let line = agents_hints(&app, 100).unwrap();
-        for hint in ["T talk", "M measure", "C checklist"] {
+        for hint in ["T talk", "M measure", "^L checklist"] {
             assert!(!line.contains(hint), "{line}");
         }
         for (key, verb) in [
             ("T", crate::action::OpsUiAction::PaneTalk),
             ("M", crate::action::OpsUiAction::PaneMeasure),
-            ("C", crate::action::OpsUiAction::MemberNotes),
+            ("ctrl-l", crate::action::OpsUiAction::MemberNotes),
         ] {
             assert_eq!(app.bindings()[key].verb, crate::action::Verb::Ui(verb));
         }

@@ -94,7 +94,7 @@ fn the_first_admitted_frame_shows_board_chrome_without_live_data() {
     for width in [60, 100, 160] {
         let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
         terminal
-            .draw(|frame| opening(frame, crate::look::Look::default(), Some(OpsTab::Digest)))
+            .draw(|frame| opening(frame, crate::look::Look::default(), Some(OpsTab::Activity)))
             .unwrap();
         let buffer = terminal.backend().buffer();
         let lines = buffer_text(buffer);
@@ -103,7 +103,7 @@ fn the_first_admitted_frame_shows_board_chrome_without_live_data() {
             "missing board header at {width} columns: {lines:?}"
         );
         let tabs = &lines[1];
-        for label in ["Agents", "Digest", "Orchestration"] {
+        for label in ["Agents", "Activity"] {
             assert!(
                 tabs.contains(label),
                 "missing tab at {width} columns: {tabs}"
@@ -112,7 +112,7 @@ fn the_first_admitted_frame_shows_board_chrome_without_live_data() {
         assert_eq!(
             lines
                 .iter()
-                .filter(|line| line.contains("◌ Loading squads…"))
+                .filter(|line| line.contains("⠋ Loading squads…"))
                 .count(),
             1,
             "one marked loading row"
@@ -139,7 +139,7 @@ fn the_first_admitted_frame_shows_board_chrome_without_live_data() {
         .unwrap();
     assert_eq!(
         buffer_text(terminal.backend().buffer()),
-        [" ◌ Loading squads…"]
+        [" ⠋ Loading squads…"]
     );
 }
 
@@ -307,26 +307,24 @@ fn footer_keys_are_bold_accent_and_labels_muted_in_every_board_mode() {
             let mut x = 0u16;
             for part in list.split("  ") {
                 let (key, label) = part.split_once(' ').unwrap();
-                if key != "◆" {
-                    for offset in 0..key.width() as u16 {
-                        let cell = &buffer[(x + offset, 0)];
-                        assert_eq!(
-                            cell.fg,
-                            app.look().role(Role::Accent).fg.unwrap_or_default()
-                        );
-                        assert!(cell.modifier.contains(Modifier::BOLD));
-                    }
-                    let label_x = x + key.width() as u16 + 1;
+                for offset in 0..key.width() as u16 {
+                    let cell = &buffer[(x + offset, 0)];
                     assert_eq!(
-                        buffer[(label_x, 0)].fg,
-                        app.look().role(Role::Muted).fg.unwrap_or_default()
+                        cell.fg,
+                        app.look().role(Role::Accent).fg.unwrap_or_default()
                     );
-                    assert_eq!(
-                        buffer[(label_x, 0)].modifier,
-                        app.look().role(Role::Muted).add_modifier
-                    );
-                    assert!(!label.is_empty());
+                    assert!(cell.modifier.contains(Modifier::BOLD));
                 }
+                let label_x = x + key.width() as u16 + 1;
+                assert_eq!(
+                    buffer[(label_x, 0)].fg,
+                    app.look().role(Role::Muted).fg.unwrap_or_default()
+                );
+                assert_eq!(
+                    buffer[(label_x, 0)].modifier,
+                    app.look().role(Role::Muted).add_modifier
+                );
+                assert!(!label.is_empty());
                 x += part.width() as u16 + 2;
             }
         }
@@ -396,7 +394,7 @@ fn footer_orders_hints_by_priority_and_always_keeps_quit_and_more() {
     let mut app = workspace_board();
     workspace_row(&mut app)["fields"] = json!({"link":"https://example.test/pr"});
     let full = hints(&app, usize::MAX);
-    let order = ["⏎ talk", "n new", "r rename", "down next", "up previous"];
+    let order = ["⏎ talk", "e rename", "n new", "down next", "up previous"];
     let at = |hint: &str| full.find(hint).unwrap_or_else(|| panic!("{hint}: {full}"));
     assert!(
         order.windows(2).all(|pair| at(pair[0]) < at(pair[1])),
@@ -657,9 +655,7 @@ z = "jump"
     );
     let rendered = draw(&app, 120, 30).join("\n");
     assert!(
-        rendered.contains("worker")
-            && rendered.contains("r rename")
-            && !rendered.contains("e edit"),
+        rendered.contains("worker") && !rendered.contains("e edit"),
         "{rendered}"
     );
     let summary = super::super::workspace::render::summary(&app, 120).to_string();
@@ -669,7 +665,6 @@ z = "jump"
     );
     assert!(!app.bindings().contains_key("e"));
     assert_eq!(app.bindings()["z"].verb, crate::action::Verb::Jump);
-    assert_eq!(app.bindings()["r"].text, "rename");
     let help = help_lines(&app).join("\n");
     assert!(
         help.contains("bind.e") && help.contains("'edit' is retired") && help.contains("rename"),
@@ -709,17 +704,17 @@ fn fit_truncates_by_display_width_and_selected_workspace_targets_scroll_into_vie
 }
 
 #[test]
-fn refresh_hint_and_help_render_exact_lowercase_ctrl_r() {
+fn refresh_hint_and_help_read_caret_r() {
     let mut app = workspace_board();
     let screen = draw(&app, 160, 12);
-    assert!(hints(&app, usize::MAX).contains("ctrl-r refresh"));
+    assert!(hints(&app, usize::MAX).contains("^R refresh"));
     assert!(!screen[11].contains("f5") && !screen[11].contains("F5"));
     app.help = true;
     let screen = help_lines(&app);
     assert!(
         screen
             .iter()
-            .any(|line| line == "ctrl-r  refresh the board now"),
+            .any(|line| line == "^R  refresh the board now"),
         "{screen:?}"
     );
     assert!(
@@ -840,8 +835,10 @@ fn the_agents_state_track_omits_authored_text_whatever_the_projected_token() {
                         "the Agents row omits authored text: {row_text}"
                     );
                     assert!(row_text.contains(" working"), "{row_text}");
+                    // A working row keeps its ● (#7256); ⠋ marks only an action in progress.
+                    assert!(row_text.contains("● working"), "{row_text}");
                     assert!(
-                        row_text.chars().any(|ch| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(ch)),
+                        !row_text.chars().any(|ch| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(ch)),
                         "{row_text}"
                     );
                     let state_area = app
@@ -969,7 +966,7 @@ fn startup_spinner_is_delayed_and_animated_without_squad_switch_state() {
     );
     let screen = draw(&app, 80, 8);
     let tab_y = usize::from(app.tab_hits.borrow()[0].y);
-    assert!(screen[tab_y].contains("1  Agents") && screen[tab_y].contains("2  Digest"));
+    assert!(screen[tab_y].contains("1  Agents") && screen[tab_y].contains("2  Activity"));
     assert!(screen.iter().any(|line| line.contains("Opening")));
     let settled = workspace_board();
     assert!(!settled.loading());
@@ -1094,7 +1091,7 @@ fn quota_clock_tracks_its_visible_projection_and_stays_out_of_digest() {
                 .iter()
                 .any(|surface| matches!(surface, super::ClockSurface::OverviewUsageQuota { .. }))
         );
-        app.shell.tab = crate::board::shell::OpsTab::Digest;
+        app.shell.tab = crate::board::shell::OpsTab::Activity;
         draw(&app, 160, 36);
         assert!(
             !app.frame_clocks
@@ -1125,7 +1122,7 @@ fn editor_help_distinguishes_portable_newlines_from_enhanced_shift_enter() {
 fn policy_chips_keep_actual_workspace_row_height_hits_and_selection_at_each_width() {
     use crate::board::{app::RowTarget, shell::OpsTab};
     crate::status::with_now_ms(1_000, || {
-        for tab in [OpsTab::Agents, OpsTab::Digest] {
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
             for width in [40, 80, 160] {
                 for (base, depth) in [
                     (tmt_cli_style::Base::Tmt, tmt_cli_style::Depth::TrueColor),
@@ -1227,10 +1224,7 @@ fn policy_chips_keep_actual_workspace_row_height_hits_and_selection_at_each_widt
                         let line = (*x..*x + *cells)
                             .map(|column| buffer[(column, *y)].symbol())
                             .collect::<String>();
-                        let label = match tab {
-                            OpsTab::Digest => "—",
-                            OpsTab::Agents | OpsTab::Orchestration => "—",
-                        };
+                        let label = "—";
                         assert!(line.contains(label), "{tab:?}/{width}/{depth:?}: {line}");
                         if tab == OpsTab::Agents {
                             assert!(
@@ -1247,45 +1241,11 @@ fn policy_chips_keep_actual_workspace_row_height_hits_and_selection_at_each_widt
 }
 
 #[test]
-fn migration_notice_survives_keys_and_refresh_until_promotion_in_all_themes() {
-    let paused = "Ops migration pending: quit old Squad boards (q); Ops then retries.";
-    let holder = "Ops migration pending: quit the old board in pane %41 (q); Ops then retries.";
-    for width in [80, 100, 160] {
-        for (base, depth) in [
-            ("tmt", tmt_cli_style::Depth::TrueColor),
-            ("tmt-light", tmt_cli_style::Depth::TrueColor),
-            ("tmt", tmt_cli_style::Depth::None),
-        ] {
-            let mut app = board(json!([]));
-            app.view.as_mut().unwrap().look = crate::look::Look {
-                theme: tmt_cli_style::Theme::new(tmt_cli_style::Base::parse(base).unwrap()),
-                depth,
-            };
-            for notice in [paused, holder] {
-                app.migration_notice = Some(notice.into());
-                app.notice = Some("Unrelated action".into());
-                app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
-                assert_eq!(draw(&app, width, 24).last().unwrap(), notice);
-                app.apply(crate::board::app::tests::snapshot("product", json!([])));
-                assert_eq!(draw(&app, width, 24).last().unwrap(), notice);
-            }
-            app.migration_notice = None;
-            assert!(
-                !draw(&app, width, 24)
-                    .last()
-                    .unwrap()
-                    .contains("migration pending")
-            );
-        }
-    }
-}
-
-#[test]
 fn supplied_digest_zero_held_and_mode_changes_replace_old_labels_and_keep_the_choice_hit() {
     use crate::board::app::workspace::tests::{MEMBER, ROOM};
     use crate::board::shell::OpsTab;
     use crate::labels::{Choose, Label, Supplied};
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         for width in [80, 100, 160] {
             crate::status::with_now_ms(1000, || {
                 let mut app = workspace_board();
@@ -1350,18 +1310,12 @@ fn supplied_digest_zero_held_and_mode_changes_replace_old_labels_and_keep_the_ch
                             "trailing labels never partially clip: {context}"
                         );
                     } else {
-                        assert_eq!(screen.contains("3 held"), held, "{context}");
-                    }
-                    // Complete trailing labels may be omitted at compact widths.
-                    if width == 160 && tab != crate::board::shell::OpsTab::Agents {
-                        assert_eq!(screen.contains("Latest in 4:58"), held, "{context}");
-                    }
-                    if tab == OpsTab::Digest {
-                        assert!(screen.contains(text), "{context}");
-                        assert!(
-                            app.chip_hits.borrow().is_empty(),
-                            "display-only mode: {context}"
-                        );
+                        // Activity uses the typed Digest observation for held counts and
+                        // mode provenance. Labels alone cannot create Activity controls.
+                        assert!(!screen.contains("3 held"), "{context}");
+                        assert!(!screen.contains("Latest in 4:58"), "{context}");
+                        assert!(!screen.contains(&format!("{text} ▾")), "{context}");
+                        assert!(app.chip_hits.borrow().is_empty(), "{context}");
                         continue;
                     }
                     for old in ["Auto ▾", "Every 5m ▾", "Off ▾"] {
@@ -1411,12 +1365,13 @@ fn supplied_digest_zero_held_and_mode_changes_replace_old_labels_and_keep_the_ch
 }
 
 #[test]
-fn the_hotkeys_offer_fits_the_footer_whole_at_80_columns() {
+fn the_setup_notice_fits_the_footer_whole_at_80_columns() {
     let mut app = workspace_board();
-    app.set_notice(Some(crate::hotkeys::OFFER.into()), false);
+    let notice = "Terminal keys saved.";
+    app.set_notice(Some(notice.into()), false);
     let screen = draw(&app, 80, 24);
     let footer = screen.last().unwrap();
-    assert!(footer.contains(crate::hotkeys::OFFER), "{footer}");
+    assert!(footer.contains(notice), "{footer}");
 }
 
 #[test]
@@ -1438,18 +1393,23 @@ fn applied_search_and_footer_notices_fit_whole_effective_hints() {
             footer.contains("Esc clear filter"),
             "{tab:?}/{width}: {footer}"
         );
-        for tab in [OpsTab::Agents, OpsTab::Digest] {
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
             let mut app = workspace_board();
             app.shell.tab = tab;
             app.finished(Err("Could not show worker".into()));
             let screen = draw(&app, width, 51);
             let footer = screen.last().unwrap();
             assert!(
-                footer.contains("✗ Could not show worker"),
+                footer.contains("✕ Could not show worker"),
                 "{tab:?}/{width}: {footer}"
             );
             assert!(
-                footer.contains("? help") && footer.contains("q quit"),
+                footer.contains("? help")
+                    && footer.contains(if tab == OpsTab::Activity {
+                        "w why"
+                    } else {
+                        "q quit"
+                    }),
                 "{tab:?}/{width}: {footer}"
             );
             assert!(

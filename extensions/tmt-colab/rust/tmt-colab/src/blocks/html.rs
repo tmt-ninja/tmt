@@ -6,7 +6,20 @@
 //! stores markup that passed the page check. Pure: no Yjs, storage or authority.
 use serde_json::{Map, Value};
 
-const MARKS: [&str; 6] = ["link", "bold", "italic", "code", "agent", "block"];
+/// The order marks nest in, outermost first. A colour sits inside a link so the link does not
+/// repaint it; a highlight is outermost so its background is one piece.
+const MARKS: [&str; 10] = [
+    "highlight",
+    "link",
+    "color",
+    "bold",
+    "italic",
+    "strike",
+    "underline",
+    "code",
+    "agent",
+    "block",
+];
 
 pub fn escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -64,6 +77,11 @@ fn rich(value: &Value) -> String {
                 "bold" => ("<strong>".to_owned(), "</strong>"),
                 "italic" => ("<em>".to_owned(), "</em>"),
                 "code" => ("<code>".to_owned(), "</code>"),
+                "strike" => ("<s>".to_owned(), "</s>"),
+                "underline" => ("<u>".to_owned(), "</u>"),
+                // A palette name, never a colour: a reader with the tokens draws it (#7218).
+                "color" => (format!("<span data-color=\"{value}\">"), "</span>"),
+                "highlight" => (format!("<mark data-highlight=\"{value}\">"), "</mark>"),
                 "agent" => (format!("<span data-agent=\"{value}\">"), "</span>"),
                 // A block on another page names its page too (#6208).
                 _ => match value.split_once('/') {
@@ -123,7 +141,18 @@ fn item(block: &Value) -> String {
     format!("{}{note}", rich(&block["text"]))
 }
 
-/// Adjacent items as nested `ul`/`ol`: each level takes its first item's kind.
+fn start_list(tag: &str, depth: usize) -> &'static str {
+    match (tag, depth) {
+        ("ol", 0) => "<ol>",
+        ("ol", 1) => "<ol type=\"a\">",
+        ("ol", _) => "<ol type=\"i\">",
+        (_, 0) => "<ul>",
+        (_, 1) => "<ul type=\"circle\">",
+        (_, _) => "<ul type=\"square\">",
+    }
+}
+
+/// Adjacent items as nested `ul`/`ol`. A jump in depth gets markerless intermediate parents.
 fn list_run(out: &mut String, run: &[(&str, &Value)]) {
     let mut open: Vec<&str> = Vec::new();
     for (_, block) in run {
@@ -140,13 +169,20 @@ fn list_run(out: &mut String, run: &[(&str, &Value)]) {
             if open[depth] == tag {
                 out.push_str("</li>");
             } else {
-                out.push_str(&format!("</li></{}><{tag}>", open[depth]));
+                out.push_str(&format!("</li></{}>", open[depth]));
+                out.push_str(start_list(tag, depth));
                 open[depth] = tag;
             }
         }
+        let carried = open.len();
         while open.len() < depth + 1 {
-            out.push_str(&format!("<{tag}>"));
-            open.push(tag);
+            if !open.is_empty() && open.len() > carried {
+                out.push_str("<li class=\"list-indent-gap\" role=\"presentation\">");
+            }
+            let level = open.len();
+            let kind = if level == depth { tag } else { "ul" };
+            out.push_str(start_list(kind, level));
+            open.push(kind);
         }
         out.push_str(
             match (block["type"].as_str(), block["props"]["checked"] == true) {
@@ -205,9 +241,23 @@ fn block(out: &mut String, all: &Map<String, Value>, id: &str, block: &Value) {
     let kind = block["type"].as_str().unwrap_or_default();
     match kind {
         "paragraph" => out.push_str(&format!("<p>{}</p>\n", rich(&block["text"]))),
+        "quote" => out.push_str(&format!(
+            "<blockquote>{}</blockquote>\n",
+            rich(&block["text"])
+        )),
+        "divider" => out.push_str("<hr>\n"),
         "heading" => {
             let level = if props["level"] == 3 { 3 } else { 2 };
-            out.push_str(&format!("<h{level}>{}</h{level}>\n", rich(&block["text"])));
+            // A topic, the page's big ticket, is an H2 (#7243).
+            let topic = if level == 2 && props["topic"] == true {
+                " data-topic"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "<h{level}{topic}>{}</h{level}>\n",
+                rich(&block["text"])
+            ));
         }
         "table" => table(out, all, id, block),
         "card" => {
@@ -485,10 +535,27 @@ fn chart(out: &mut String, props: &Value) {
     out.push_str("</tbody></table></figure>\n");
 }
 
+/// A level 2 heading, and whether it is a topic (#7243).
+fn h2(block: &Value) -> Option<bool> {
+    (block["type"] == "heading" && block["props"]["level"] != 3)
+        .then(|| block["props"]["topic"] == true)
+}
+
 fn children(out: &mut String, all: &Map<String, Value>, parent: &str) {
     let items = live_children(all, parent);
+    // On the page's own level, a topic and everything up to the next H2 is one section (#7243).
+    let mut topic = false;
     let mut at = 0;
     while at < items.len() {
+        if let Some(marked) = h2(items[at].1).filter(|_| parent == "root") {
+            if topic {
+                out.push_str("</section>\n");
+            }
+            if marked {
+                out.push_str("<section data-topic>\n");
+            }
+            topic = marked;
+        }
         if is_item(items[at].1) {
             let end = items[at..]
                 .iter()
@@ -501,11 +568,14 @@ fn children(out: &mut String, all: &Map<String, Value>, parent: &str) {
             at += 1;
         }
     }
+    if topic {
+        out.push_str("</section>\n");
+    }
 }
 
 /// The first line of a rendering: the starter layer's section rhythm, which also marks the page as
 /// one that uses the design system, so Colab paints its plain elements with the editorial layer.
-const STARTER: &str = "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n";
+const STARTER: &str = "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}section[data-topic]{padding:12px 16px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:12px;background:var(--tmt-ui-surface-topic,#f6f4ef)}h2[data-topic]::before{content:\"Topic\";display:inline-block;margin-inline-end:8px;padding:0 6px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:6px;font-size:13px;font-weight:500;line-height:1.4;vertical-align:middle}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n";
 
 /// The page's live blocks as HTML, each block-level fragment on its own line; nothing for a page
 /// without live blocks.
@@ -557,6 +627,36 @@ mod tests {
         vec![
             ("an empty page", doc(vec![])),
             (
+                "quoted marks, a divider, and a quote in a collapsed card",
+                doc(vec![
+                    (
+                        1,
+                        block(
+                            "quote",
+                            root,
+                            "V",
+                            json!({}),
+                            Some(rich(
+                                "Quoted text",
+                                json!([{"from": 0, "to": 6, "mark": "bold"}]),
+                            )),
+                        ),
+                    ),
+                    (2, block("divider", root, "W", json!({}), None)),
+                    (
+                        3,
+                        block(
+                            "card",
+                            root,
+                            "X",
+                            json!({"title": "Details", "collapsible": true, "collapsed": true}),
+                            None,
+                        ),
+                    ),
+                    (4, item(&id(3), "V", "quote", json!({}), "Nested quote")),
+                ]),
+            ),
+            (
                 "a block mark naming a block on another page",
                 doc(vec![(
                     1,
@@ -570,6 +670,26 @@ mod tests {
                                 "mark": "block",
                                 "value": format!("50000000-0000-4000-8000-000000000008/{}", id(9)),
                             }]),
+                        ),
+                    ),
+                )]),
+            ),
+            (
+                "strike, underline, colour and highlight, nested with a link (#7218)",
+                doc(vec![(
+                    1,
+                    p(
+                        "V",
+                        rich(
+                            "old plan, see the guide now",
+                            json!([
+                                {"from": 0, "to": 3, "mark": "color", "value": "red"},
+                                {"from": 0, "to": 8, "mark": "strike"},
+                                {"from": 10, "to": 13, "mark": "underline"},
+                                {"from": 14, "to": 23, "mark": "link", "value": "https://example.com/guide"},
+                                {"from": 14, "to": 27, "mark": "highlight", "value": "yellow"},
+                                {"from": 18, "to": 23, "mark": "color", "value": "blue"},
+                            ]),
                         ),
                     ),
                 )]),
@@ -614,6 +734,43 @@ mod tests {
                             Some(rich("Second", json!([]))),
                         ),
                     ),
+                ]),
+            ),
+            (
+                "a topic and what follows it up to the next H2 form one section (#7243)",
+                doc(vec![
+                    (
+                        1,
+                        block(
+                            "heading",
+                            root,
+                            "V",
+                            json!({"topic": true}),
+                            Some(rich("Search", json!([]))),
+                        ),
+                    ),
+                    (2, p("W", rich("Under the topic", json!([])))),
+                    (
+                        3,
+                        block(
+                            "heading",
+                            root,
+                            "X",
+                            json!({"level": 3}),
+                            Some(rich("Inside", json!([]))),
+                        ),
+                    ),
+                    (
+                        4,
+                        block(
+                            "heading",
+                            root,
+                            "Y",
+                            json!({}),
+                            Some(rich("Not a topic", json!([]))),
+                        ),
+                    ),
+                    (5, p("Z", rich("Outside", json!([])))),
                 ]),
             ),
             (
@@ -671,6 +828,69 @@ mod tests {
                     (
                         8,
                         item(root, "c", "list", json!({"style": "number"}), "again"),
+                    ),
+                ]),
+            ),
+            (
+                "list depth gaps, numbering styles and restarts",
+                doc(vec![
+                    (
+                        1,
+                        item(
+                            root,
+                            "M",
+                            "list",
+                            json!({"style":"number","indent":2}),
+                            "Deep first",
+                        ),
+                    ),
+                    (
+                        2,
+                        item(root, "N", "list", json!({"style":"number"}), "Parent"),
+                    ),
+                    (
+                        3,
+                        item(
+                            root,
+                            "O",
+                            "list",
+                            json!({"style":"number","indent":1}),
+                            "Child",
+                        ),
+                    ),
+                    (
+                        4,
+                        item(
+                            root,
+                            "P",
+                            "todo",
+                            json!({"checked":true,"indent":2}),
+                            "Done",
+                        ),
+                    ),
+                    (
+                        5,
+                        item(
+                            root,
+                            "Q",
+                            "list",
+                            json!({"style":"number","indent":1}),
+                            "Another child",
+                        ),
+                    ),
+                    (
+                        6,
+                        item(root, "R", "list", json!({"style":"number"}), "New parent"),
+                    ),
+                    (
+                        7,
+                        item(
+                            root,
+                            "S",
+                            "list",
+                            json!({"style":"number","indent":1}),
+                            "Restart",
+                        ),
                     ),
                 ]),
             ),
@@ -970,12 +1190,21 @@ mod tests {
         for (name, blocks) in cases() {
             let html = render(&blocks);
             let report = crate::page_check::check(&html).unwrap();
-            // The registry is not read offline; an unregistered question is the only finding allowed.
-            assert!(
-                report.findings.iter().all(|f| f.element == "tmt-question"),
-                "{name}: {:?}",
-                report.findings
-            );
+            // Registry findings are independent of the exported markup. The empty diagram
+            // deliberately preserves unfinished source and should produce the offline warning.
+            let findings: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|finding| finding.element != "tmt-question")
+                .map(|finding| (finding.element.as_str(), finding.ordinal, finding.code))
+                .collect();
+            let expected: &[(&str, usize, &str)] =
+                if name == "diagrams as their source, with and without a title" {
+                    &[("code", 2, "diagram-empty")]
+                } else {
+                    &[]
+                };
+            assert_eq!(findings, expected, "{name}: {:?}", report.findings);
         }
     }
 }

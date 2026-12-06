@@ -39,6 +39,7 @@ pub(super) fn token_text(reading: Option<(u128, bool)>) -> String {
         )
     })
 }
+#[cfg(test)]
 pub(super) fn activity(report: Option<&Report>, ids: &[&str]) -> Vec<Option<u64>> {
     let Some(report) = report else {
         return vec![None; 24];
@@ -151,29 +152,5 @@ pub(super) fn held(app: &App, ids: &[&str]) -> Option<u64> {
     };
     ids.iter().try_fold(0u64, |total, id| {
         total.checked_add(status.members.get(*id)?.held_count?)
-    })
-}
-pub(super) fn mode(app: &App, id: Option<&str>) -> String {
-    let Some(id) = id else { return "—".into() };
-    let Some((status, false)) = app.labels.digest() else {
-        return "—".into();
-    };
-    status
-        .members
-        .get(id)
-        .map_or("—".into(), |member| match member.mode {
-            crate::labels::digest::Mode::Auto => "Auto".into(),
-            crate::labels::digest::Mode::Off => "Off".into(),
-            crate::labels::digest::Mode::Interval => format!("timed {}", member.setting_value),
-        })
-}
-pub(super) fn name(app: &App, id: Option<&str>) -> String {
-    id.map_or("unknown".into(), |id| {
-        app.workspace_snapshot()
-            .and_then(|snapshot| snapshot.roster.members.get(id))
-            .map_or_else(
-                || id.chars().take(8).collect(),
-                |member| member.name.clone(),
-            )
     })
 }

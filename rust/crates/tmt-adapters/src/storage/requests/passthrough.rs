@@ -31,6 +31,28 @@ pub(in crate::storage) fn start_capture(
     Ok(())
 }
 
+/// Starts the `pending` capture of a request typed to a driver that captures replies (#7126).
+/// Like a passthrough's, it exists before the text is typed; it binds only a turn whose prompt
+/// is `prompt`, the exact text typed, and its answer is recorded as the request's reply.
+pub(in crate::storage) fn start_reply_capture(
+    db: &Connection,
+    request_id: &str,
+    prompt: &str,
+    claimed_at_ms: u64,
+) -> Result<(), StorageError> {
+    db.execute(
+        "INSERT INTO request_passthrough(request_id,delivered_at_ms,state,prompt_text,records_reply)
+         VALUES(?1,?2,'pending',?3,1) ON CONFLICT(request_id) DO NOTHING",
+        params![
+            request_id,
+            checked_i64(claimed_at_ms, "Reply capture delivery time")?,
+            prompt
+        ],
+    )
+    .map_err(|error| classify(error, "Start reply capture"))?;
+    Ok(())
+}
+
 /// The text was typed into a running turn: no prompt will announce it, so a capture still
 /// `pending` binds to that turn at once, and the turn's end settles it. A capture the prompt
 /// has already bound keeps its own turn.
@@ -184,7 +206,7 @@ pub(in crate::storage) fn bind(
     )?;
     let mut pending = db
         .prepare(
-            "SELECT p.request_id,a.message_text FROM request_passthrough p
+            "SELECT p.request_id,COALESCE(p.prompt_text,a.message_text) FROM request_passthrough p
              JOIN request_attempts a ON a.request_id=p.request_id
              WHERE a.recipient_identity_id=?1 AND p.state='pending' AND p.delivered_at_ms>=?2
              ORDER BY p.delivered_at_ms,p.request_id",
@@ -250,9 +272,10 @@ pub(in crate::storage) fn settle_turn(
             let truncated = text.truncated() || kept.len() < text.text().len();
             // Read before the update takes them out of `bound`.
             let answered = bound_requests(db, in_turn, identity, session, turn)?;
+            record_replies(db, &answered, text.text(), now)?;
             // Only the exact batch bound by the observed prompt may pin its own final.
             // Ordinary settlement still handles folded or ambiguous turns as before.
-            if let [(request, _)] = answered.as_slice() {
+            if let [Bound { request, .. }] = answered.as_slice() {
                 let writer_now = checked_i64(
                     crate::request_runtime::wall_time_ms(),
                     "Keep settlement time",
@@ -318,6 +341,69 @@ pub(in crate::storage) fn settle_turn(
     Ok(changed > 0)
 }
 
+/// A capture-only reply's answer is the request's own final (#7126), stored in this
+/// transaction with its retention, flow and attention. The full text is the reply; the capture
+/// keeps its bounded copy as for any capture. The first final wins. A final that cannot be kept
+/// never undoes the capture's settlement: its writes roll back to a savepoint and the capture
+/// records why, which the request's delivery state shows.
+fn record_replies(
+    db: &Connection,
+    answered: &[Bound],
+    text: &str,
+    now: u64,
+) -> Result<(), StorageError> {
+    use tmt_core::request::CapturedReply;
+    for bound in answered.iter().filter(|bound| bound.records_reply) {
+        db.execute_batch("SAVEPOINT captured_reply")
+            .map_err(|error| classify(error, "Open the captured reply savepoint"))?;
+        let mut records = super::RequestRows(db, None, None, None);
+        let outcome =
+            tmt_core::request::record_captured_final(&mut records, &bound.request, text, now);
+        let refusal = match outcome {
+            Ok(CapturedReply::Recorded | CapturedReply::AlreadyAnswered) => None,
+            Ok(CapturedReply::NotRecorded(reason)) => Some(reason),
+            Err(_) => Some("error"),
+        };
+        let close = if refusal.is_some() {
+            "ROLLBACK TO captured_reply; RELEASE captured_reply"
+        } else {
+            "RELEASE captured_reply"
+        };
+        db.execute_batch(close)
+            .map_err(|error| classify(error, "Close the captured reply savepoint"))?;
+        if let Some(reason) = refusal {
+            db.execute(
+                "UPDATE request_passthrough SET reply_refusal=?2 WHERE request_id=?1 AND records_reply=1",
+                params![bound.request, reason],
+            )
+            .map_err(|error| classify(error, "Record why the captured reply was not kept"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Why an answered capture-only reply's final was not kept as the request's reply (#7126).
+pub(in crate::storage) fn reply_refusal(
+    db: &Connection,
+    request_id: &str,
+) -> Result<Option<String>, StorageError> {
+    db.query_row(
+        "SELECT reply_refusal FROM request_passthrough WHERE request_id=?1",
+        [request_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(|error| classify(error, "Read the captured reply refusal"))
+}
+
+/// A capture a turn end is about to settle.
+struct Bound {
+    request: String,
+    originator: Option<String>,
+    records_reply: bool,
+}
+
 /// The captures a turn end is about to settle, with their senders.
 fn bound_requests(
     db: &Connection,
@@ -325,28 +411,36 @@ fn bound_requests(
     identity: &str,
     session: &str,
     turn: Option<&str>,
-) -> Result<Vec<(String, Option<String>)>, StorageError> {
+) -> Result<Vec<Bound>, StorageError> {
     let mut statement = db
         .prepare(&format!(
             "SELECT request_id,(SELECT originator_identity_id FROM request_attempts AS a
-             WHERE a.request_id=request_passthrough.request_id) FROM request_passthrough WHERE {in_turn}"
+             WHERE a.request_id=request_passthrough.request_id),records_reply
+             FROM request_passthrough WHERE {in_turn}"
         ))
         .map_err(|error| classify(error, "Prepare bound captures"))?;
     statement
         .query_map(params![identity, session, turn], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok(Bound {
+                request: row.get(0)?,
+                originator: row.get(1)?,
+                records_reply: row.get::<_, i64>(2)? == 1,
+            })
         })
         .map_err(|error| classify(error, "Read bound captures"))?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|error| classify(error, "Decode bound captures"))
 }
 
-fn raise_originator_attention(
-    db: &Connection,
-    answered: &[(String, Option<String>)],
-) -> Result<(), StorageError> {
+fn raise_originator_attention(db: &Connection, answered: &[Bound]) -> Result<(), StorageError> {
     let mut records = super::RequestRows(db, None, None, None);
-    for (request, originator) in answered {
+    // A recorded reply raised its own attention; a reply that came first already had.
+    for Bound {
+        request,
+        originator,
+        ..
+    } in answered.iter().filter(|b| !b.records_reply)
+    {
         let Some(originator) = originator else {
             continue;
         };

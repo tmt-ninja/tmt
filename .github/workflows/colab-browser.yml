@@ -24,8 +24,7 @@ jobs:
     outputs:
       colab_harness: ${{ steps.scope.outputs.colab_harness || 'false' }}
       colab_app: ${{ steps.scope.outputs.colab_app || 'false' }}
-      colab_hosted: ${{ steps.scope.outputs.colab_hosted || 'false' }}
-      colab_hosted_emulator: ${{ steps.scope.outputs.colab_hosted_emulator || 'false' }}
+      colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
@@ -206,7 +205,7 @@ jobs:
           key: ${{ steps.browsers.outputs.cache-primary-key }}
 
   colab-app:
-    name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/12)
+    name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/14)
     needs: changes
     concurrency:
       group: colab-browser-app-${{ github.event.pull_request.number || github.ref }}-${{ matrix.shard }}
@@ -219,7 +218,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     permissions:
       contents: read
     steps:
@@ -257,7 +256,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 12 component)"
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 14 component)"
           read -r -a files <<< "$shard_files"
           if [ "${#files[@]}" -eq 0 ]; then
             echo 'No component spec files selected for this shard.' >&2
@@ -273,18 +272,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  colab-hosted:
-    name: Colab hosted and native served specs (Chromium)
+  colab-served:
+    name: Colab native served specs (Chromium)
     needs: changes
-    # The pin manifest, the hosted build and this spec select it for a PR; the label, weekly and
-    # manual runs include the same spec in full acceptance, so the label never runs it twice.
-    if: >-
-      github.event_name == 'pull_request' &&
-      (needs.changes.outputs.colab_hosted == 'true' || needs.changes.outputs.colab_hosted_emulator == 'true') &&
-      !contains(github.event.pull_request.labels.*.name, 'colab-acceptance')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.colab_served == 'true'
     concurrency:
-      group: colab-hosted-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+      group: colab-served-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -305,9 +299,6 @@ jobs:
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Install frozen Remote client tooling for the hosted bundle
-        working-directory: typescript
-        run: pnpm --filter @tmt/remote-client... --fail-if-no-match install --frozen-lockfile --ignore-scripts
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript
@@ -315,14 +306,6 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      # The hosted inventory rides in the same executable as the app: Remote's pinned Firebase
-      # client first, then the hosted distribution (--base /), both embedded by the one build below.
-      - name: Build Remote's Firebase client before embedding it
-        working-directory: typescript
-        run: pnpm --filter @tmt/remote-client --fail-if-no-match exec vp build --config vite.firebase.config.ts
-      - name: Build the hosted app before embedding it
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match build:hosted
       - name: Install pinned Rust toolchain
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Restore shared Rust dependencies without saving
@@ -332,20 +315,7 @@ jobs:
           shared-key: native-rust
           save-if: false
       - name: Build all three real executables once
-        env:
-          TMT_COLAB_HOSTING_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist-hosted
         run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
-      # A separate invocation on purpose: selecting an example next to tmt-cli enables its
-      # dev-dependency features (tmt-adapters test-isolation), and that `tmt` then refuses to run in a world.
-      - name: Build Remote's offline Hosting composer example
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote --example compose_hosting
-      - name: Run the hosted bundle spec with one worker
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list acceptance/hosted-bundle.spec.ts
-      # The qualifier rebuilds Remote with test-emulator; ordinary acceptance must finish first.
-      - name: Prove the real producer and hosted reader through the emulators
-        if: needs.changes.outputs.colab_hosted_emulator == 'true'
-        uses: ./.github/actions/hosted-reader-emulator
       # Last: the embedded proof temporarily hides checkout dist, always restoring it on exit.
       - name: Run native served specs without skips
         env:
@@ -365,9 +335,11 @@ jobs:
           cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"
           mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-served-checkout"
           trap 'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-colab/typescript/app/dist' EXIT
+          native_specs=(e2e/served.spec.ts e2e/spa-links.spec.ts
+            --grep ' served\.spec\.ts | spa-links\.spec\.ts the door serving the TMT app ')
           PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/colab-served-results/list.json" \
-            pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/served.spec.ts --list --reporter=json
-          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/served.spec.ts --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-served-results/traces"
+            pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --list --reporter=json
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-served-results/traces"
           node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-served-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 
   colab-acceptance:
@@ -387,7 +359,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Four single-worker jobs run whole spec files. The allocator balances measured test time
-    # against each build-inclusive cutoff, reserving time for shard 1's hosted proof (#6596).
+    # against each build-inclusive cutoff.
     strategy:
       fail-fast: false
       matrix:
@@ -416,9 +388,6 @@ jobs:
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Install frozen Remote client tooling for the hosted bundle
-        working-directory: typescript
-        run: pnpm --filter @tmt/remote-client... --fail-if-no-match install --frozen-lockfile --ignore-scripts
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript
@@ -426,14 +395,6 @@ jobs:
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      # The hosted inventory rides in the same executable as the app: Remote's pinned Firebase
-      # client first, then the hosted distribution (--base /), both embedded by the one build below.
-      - name: Build Remote's Firebase client before embedding it
-        working-directory: typescript
-        run: pnpm --filter @tmt/remote-client --fail-if-no-match exec vp build --config vite.firebase.config.ts
-      - name: Build the hosted app before embedding it
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match build:hosted
       - name: Install pinned Rust toolchain
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Restore shared Rust dependencies without saving
@@ -443,13 +404,7 @@ jobs:
           shared-key: native-rust
           save-if: false
       - name: Build all three real executables once
-        env:
-          TMT_COLAB_HOSTING_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist-hosted
         run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
-      # A separate invocation on purpose: selecting an example next to tmt-cli enables its
-      # dev-dependency features (tmt-adapters test-isolation), and that `tmt` then refuses to run in a world.
-      - name: Build Remote's offline Hosting composer example
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote --example compose_hosting
       # Core's native fixture the recipient provider runs as (codex/claude basename, managed launch
       # options accepted, then the recipient script under Node). Its own invocation, like the example above.
       - name: Build Core's interpreted provider fixture
@@ -462,7 +417,6 @@ jobs:
           printf 'pr-head: %s\ntested-merge: %s\n' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"
           sha256sum rust/target/debug/tmt rust/target/debug/tmt-remote rust/target/debug/tmt-colab rust/target/debug/examples/provider-script-fixture > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
           find extensions/tmt-colab/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/assets.sha256"
-          find extensions/tmt-colab/typescript/app/dist-hosted -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/hosted-assets.sha256"
       - name: Run this shard of the real-binary suite with one worker
         working-directory: typescript
         shell: bash
@@ -475,12 +429,6 @@ jobs:
             exit 1
           fi
           node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
-      # Run once per full event, after the ordinary binaries and their hashes were consumed.
-      # Covers Firebase setup, native builds, the browser proof and cleanup.
-      - name: Prove the real producer and hosted reader through the emulators
-        timeout-minutes: 6
-        if: ${{ !cancelled() && matrix.shard == 1 }}
-        uses: ./.github/actions/hosted-reader-emulator
       - name: Retain only test outcomes without credentials or trace payloads
         if: always()
         shell: bash

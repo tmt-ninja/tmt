@@ -2854,21 +2854,33 @@ mod describe_tests {
             waiting: false,
             needs_you: 0,
             author: None,
+            icon: None,
+            todo_count: None,
             work: None,
         });
         let title = "x".repeat(crate::sections::SECTION_TITLE);
         let blocks: serde_json::Map<String, serde_json::Value> = (0..crate::sections::SECTIONS)
-            .map(|index| {
-                (
-                    format!("h{index}"),
-                    json!({
-                        "type":"heading","parent":"root","pos":format!("{index:03}"),
-                        "props":{"level":2,"progress":"done"},"text":{"s":title,"marks":[]}
-                    }),
-                )
+            .flat_map(|index| {
+                [
+                    (
+                        format!("h{index}"),
+                        json!({
+                            "type":"heading","parent":"root","pos":format!("{index:03}a"),
+                            "props":{"level":2},"text":{"s":title,"marks":[]}
+                        }),
+                    ),
+                    (
+                        format!("t{index}"),
+                        json!({
+                            "type":"todo","parent":"root","pos":format!("{index:03}b"),
+                            "props":{"checked":true}
+                        }),
+                    ),
+                ]
             })
             .collect();
-        projection.sections = crate::sections::sections(Some(&blocks.into())).0;
+        projection.sections =
+            crate::sections::sections(Some(&blocks.into()), &Default::default()).0;
         projection.todo_items = (0..crate::limits::WORK_TODOS)
             .map(|index| crate::summary::TodoItem {
                 id: format!("t{index}"),
@@ -2964,6 +2976,8 @@ mod describe_tests {
                     waiting: false,
                     needs_you: 0,
                     author: None,
+                    icon: None,
+                    todo_count: None,
                     work: meta.and_then(crate::work_index::page_work).map(Box::new),
                 })),
             )
@@ -3055,6 +3069,8 @@ mod describe_tests {
                 waiting: false,
                 needs_you: 0,
                 author: None,
+                icon: None,
+                todo_count: None,
                 work: crate::work_index::page_work(&json!({"blocked":"Waiting on Core"}))
                     .map(Box::new),
             });
@@ -3066,7 +3082,7 @@ mod describe_tests {
                 "t1": {"type":"todo","parent":"root","pos":"b","props":{"checked":checked},"text":{"s":"","marks":[]}},
                 "t2": {"type":"todo","parent":"root","pos":"c","props":{"checked":false},"text":{"s":"","marks":[]}},
                 "h2": {"type":"heading","parent":"root","pos":"d","props":{"level":2},"text":{"s":"About","marks":[]}},
-            })))
+            })), &Default::default())
             .0;
             service
                 .summaries
@@ -3352,6 +3368,8 @@ mod describe_tests {
                     waiting: count > 0,
                     needs_you: count,
                     author: None,
+                    icon: None,
+                    todo_count: None,
                     work: None,
                 })),
             )

@@ -92,12 +92,15 @@ fn rows(app: &App, now: u64) -> Vec<Row> {
 }
 
 /// Where the tile painted and how far it is scrolled. Paint records the rows and the area;
-/// the wheel over that area moves the offset, clamped to the rows the tile holds.
+/// the wheel over that area, or the up and down keys on the focused band, move the offset,
+/// clamped to the rows the tile holds.
 #[derive(Default)]
 pub(in crate::board) struct Scroll {
     area: Cell<Rect>,
     offset: Cell<usize>,
     hidden: Cell<usize>,
+    /// The latest line left a provider out: scrolled past or behind `…`.
+    partial: Cell<bool>,
 }
 
 impl Scroll {
@@ -106,19 +109,33 @@ impl Scroll {
         if !self.area.get().contains(point) {
             return false;
         }
-        let offset = self.offset.get();
-        self.offset.set(if down {
-            (offset + 1).min(self.hidden.get())
-        } else {
-            offset.saturating_sub(1)
-        });
+        self.step(down, false);
         true
+    }
+
+    /// Whether the line painted in this frame leaves a provider out; the focused band's footer
+    /// then names the keys that bring it in.
+    pub(in crate::board) fn partial(&self) -> bool {
+        self.partial.get()
+    }
+
+    /// Moves the leading provider one row, or to either end, as the wheel does: the keyboard's
+    /// path while the band is focused (#7232).
+    pub(in crate::board) fn step(&self, down: bool, to_end: bool) {
+        let offset = self.offset.get();
+        self.offset.set(match (down, to_end) {
+            (true, false) => (offset + 1).min(self.hidden.get()),
+            (false, false) => offset.saturating_sub(1),
+            (true, true) => self.hidden.get(),
+            (false, true) => 0,
+        });
     }
 }
 
 /// A frame that paints no allowance leaves no wheel target behind.
 pub(super) fn forget(app: &App) {
     app.digest_allowance.area.set(Rect::default());
+    app.digest_allowance.partial.set(false);
 }
 
 /// One fitted allowance line; wheel changes the leading provider when several do not fit.
@@ -130,6 +147,7 @@ pub(super) fn paint_inline(frame: &mut Frame, app: &App, area: Rect) {
     scroll
         .offset
         .set(scroll.offset.get().min(scroll.hidden.get()));
+    scroll.partial.set(scroll.offset.get() > 0);
     let zone = app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
     let span = |text: String, role, bold| {
         (
@@ -159,10 +177,7 @@ pub(super) fn paint_inline(frame: &mut Frame, app: &App, area: Rect) {
             spans.extend(tile_row(
                 row,
                 &zone,
-                matches!(
-                    app.cron_glyphs,
-                    crate::board::overview::cron_counts::GlyphSet::Ascii
-                ),
+                matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii),
             ));
         }
     }
@@ -173,6 +188,7 @@ pub(super) fn paint_inline(frame: &mut Frame, app: &App, area: Rect) {
             let remaining = usize::from(area.width.saturating_sub(x));
             let clipped = span.text.width() > remaining;
             if clipped {
+                scroll.partial.set(scroll.hidden.get() > 0);
                 // A partially visible provider segment is less useful than a single marker.
                 span.text = if remaining > 0 {
                     "…".into()
@@ -226,21 +242,34 @@ fn tile_row(row: &Row, zone: &jiff::tz::TimeZone, ascii: bool) -> Vec<(ds::TextS
             span("  no recent reading".into(), Role::Muted, false),
         ];
     };
-    let (outlook, runs_out) = match weekly.worst() {
-        Outcome::RunsOut(at) => (
-            format!(
-                "{} runs out {}",
-                if ascii { "x" } else { "✗" },
-                clock(at, zone)
-            ),
-            true,
-        ),
-        Outcome::Lasts(_) => ("lasts past reset".into(), false),
-        Outcome::Unknown => ("—".into(), false),
+    let (outlook, role) = match weekly.worst() {
+        Outcome::RunsOut(at) => {
+            let minutes = weekly.resets_at_ms.saturating_sub(at) / 60_000;
+            let early = if minutes >= 60 {
+                format!("{}h early", minutes / 60)
+            } else {
+                format!("{minutes}m early")
+            };
+            (
+                format!(
+                    "{} out {} · {early}",
+                    if ascii { "x" } else { "✕" },
+                    clock(at, zone)
+                ),
+                Role::Blocked,
+            )
+        }
+        Outcome::Lasts(_) => ("lasts past reset".into(), Role::Working),
+        Outcome::Unknown => ("—".into(), Role::Muted),
     };
+    let filled = (weekly.left.clamp(0.0, 100.0) / 10.0).round() as usize;
+    let on = if ascii { "#" } else { "▰" };
+    let off = if ascii { "-" } else { "▱" };
     let mut parts = vec![
         span(label, Role::Text, false),
-        span(format!("{:.0}%", weekly.left), Role::Text, true),
+        span(on.repeat(filled), role, false),
+        span(off.repeat(10 - filled), Role::Dim, false),
+        span(format!(" {:.0}%", weekly.left), Role::Text, true),
         (
             ds::TextSpan {
                 text: " · ".into(),
@@ -249,13 +278,9 @@ fn tile_row(row: &Row, zone: &jiff::tz::TimeZone, ascii: bool) -> Vec<(ds::TextS
             },
             true,
         ),
-        span(
-            outlook,
-            if runs_out { Role::Waiting } else { Role::Text },
-            false,
-        ),
+        span(outlook, role, false),
     ];
-    if !runs_out {
+    if role != Role::Blocked {
         parts.push(span(
             format!("  resets {}", clock(weekly.resets_at_ms, zone)),
             Role::Muted,
@@ -372,7 +397,7 @@ fn dated(at: u64, zone: &jiff::tz::TimeZone) -> String {
 fn outcome(value: Outcome, zone: &jiff::tz::TimeZone, ascii: bool) -> (String, Role) {
     match value {
         Outcome::RunsOut(at) => (
-            format!("{} {}", if ascii { "x" } else { "✗" }, dated(at, zone)),
+            format!("{} {}", if ascii { "x" } else { "✕" }, dated(at, zone)),
             Role::Waiting,
         ),
         Outcome::Lasts(micros) => (dollars(Some(micros.round() as u64)), Role::Text),
@@ -422,10 +447,7 @@ pub(super) fn paint_budgets(frame: &mut Frame, app: &App, area: Rect) {
         return;
     }
     let zone = app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
-    let ascii = matches!(
-        app.cron_glyphs,
-        crate::board::overview::cron_counts::GlyphSet::Ascii
-    );
+    let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
     let wide = area.width >= WIDE_BUDGET;
     super::paint_grid(frame, app, area, |grid| {
         let text = |grid: &mut ds::CellGrid, y, x, width: u16, value: &str, role| {
@@ -573,10 +595,7 @@ pub(super) fn readable_reasons(reasons: &[String]) -> String {
 
 pub(super) fn budget_details(app: &App, now: u64) -> Vec<String> {
     let zone = app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
-    let ascii = matches!(
-        app.cron_glyphs,
-        crate::board::overview::cron_counts::GlyphSet::Ascii
-    );
+    let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
     let mut lines = Vec::new();
     for row in budget_rows(app, now) {
         lines.push(format!("{} · {}", row.budget.name, row.plan()));

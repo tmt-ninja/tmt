@@ -34,6 +34,11 @@ pub struct Summary {
     pub needs_you: u32,
     /// The creator label, or the original-author display label on a legacy page.
     pub author: Option<String>,
+    /// The page's icon (#6997), one emoji, as `meta.icon` holds it.
+    pub icon: Option<String>,
+    /// Checked and all to-dos (#6997): a page of blocks' to-do blocks, an HTML page's saved task
+    /// checkboxes. Counted from the page alone; nothing an agent writes is a count.
+    pub todo_count: Option<(u32, u32)>,
     /// The page's own state and sub-pages; `None` for a shell. It stays out of `json()`: the list
     /// read resolves progress across pages (`work_links::Graph`).
     pub work: Option<Box<crate::work_index::PageWork>>,
@@ -44,6 +49,12 @@ impl Summary {
             json!({"comments": self.comments, "waiting": self.waiting, "needsYou": self.needs_you});
         if let Some(author) = &self.author {
             summary["author"] = json!(author);
+        }
+        if let Some(icon) = &self.icon {
+            summary["icon"] = json!(icon);
+        }
+        if let Some((done, total)) = self.todo_count.filter(|(_, total)| *total > 0) {
+            summary["todoCount"] = json!({"done": done, "total": total});
         }
         summary
     }
@@ -80,6 +91,8 @@ fn count(conversations: &Conversations, meta: &Value, needs_you: u32) -> Summary
         author: author
             .filter(|label| decoder::valid_publisher_agent(label))
             .map(str::to_owned),
+        icon: None,
+        todo_count: None,
         work: None,
     }
 }
@@ -272,6 +285,12 @@ fn fold_details(
     }
     let mut summary = count(&conversations, &folded.meta, u32::try_from(pending.len())?);
     summary.work = crate::work_index::page_work(&folded.meta).map(Box::new);
+    summary.icon = folded
+        .meta
+        .get("icon")
+        .filter(|icon| crate::page_state::valid_icon(icon))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let title = active.then(|| folded.title.clone());
     let pr_links = if active {
         crate::work_facts::page_links(&folded.source, folded.blocks.as_ref())
@@ -296,22 +315,33 @@ fn fold_details(
             )
         })
         .or_else(|| folded.blocks.is_none().then_some((0, 0)));
+    summary.todo_count = match (todo_counts, folded.blocks.is_none()) {
+        (Some((done, total)), false) => Some((done, total)),
+        (_, true) => crate::sections::html_todo_count(&folded.source),
+        _ => None,
+    }
+    .map(|(done, total)| {
+        (
+            u32::try_from(done).unwrap_or(u32::MAX),
+            u32::try_from(total).unwrap_or(u32::MAX),
+        )
+    });
     let todos = if active {
         crate::page::todo_ids(folded.blocks.as_ref())
     } else {
         Vec::new()
     };
+    // The questions still waiting are the pending answers, on a page of blocks as on an HTML page.
+    let open: std::collections::BTreeSet<&str> = pending
+        .iter()
+        .filter(|item| item.kind == "answer")
+        .map(|item| item.id.as_str())
+        .collect();
     let (sections, sections_omitted) = if !active {
         (Vec::new(), false)
     } else if folded.blocks.is_some() {
-        crate::sections::sections(folded.blocks.as_ref())
+        crate::sections::sections(folded.blocks.as_ref(), &open)
     } else {
-        // An HTML page: its questions still waiting are the pending answers.
-        let open = pending
-            .iter()
-            .filter(|item| item.kind == "answer")
-            .map(|item| item.id.as_str())
-            .collect();
         crate::sections::html_sections(&folded.source, &open)
     };
     let todo_items = todos
@@ -905,6 +935,7 @@ mod tests {
             state: if replied { "replied" } else { "accepted" }.into(),
             reason: None,
             request_id: None,
+            intent_only: false,
             reply: replied.then(|| crate::export::conversations::Reply {
                 request_id: "r".into(),
                 agent_id: "agent".into(),
@@ -980,6 +1011,8 @@ mod tests {
             waiting: false,
             needs_you: 0,
             author: None,
+            icon: None,
+            todo_count: None,
             work: None,
         }
     }

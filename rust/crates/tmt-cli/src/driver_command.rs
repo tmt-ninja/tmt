@@ -287,7 +287,7 @@ fn remove(paths: &ConfigPaths, name: &str) -> Result<Answer, Failure> {
     Ok((json!({"removed": name}), Human::Success(text)))
 }
 
-/// A driver's leading mark: `●` runs as approved, `✗` changed since its
+/// A driver's leading mark: `●` runs as approved, `✕` changed since its
 /// approval so it won't run, `○` gone.
 fn mark(state: registry::ApprovalState) -> Mark {
     match state {
@@ -322,7 +322,7 @@ fn write_listing(output: &mut impl Write, terminal: Terminal, rows: &[Listed]) -
     for (record, state, _) in rows {
         let mark = mark(*state);
         let cells: [Cell; 5] = [
-            Cell::styled(mark.symbol(), mark.token()),
+            Cell::styled(mark.glyph(tmt_cli_style::Glyphs::current()), mark.token()),
             record.name.as_str().into(),
             record.capabilities.version().into(),
             state.as_str().into(),

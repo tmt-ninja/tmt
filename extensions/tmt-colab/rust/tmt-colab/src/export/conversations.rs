@@ -131,6 +131,9 @@ pub struct Ask {
     pub reason: Option<String>,
     pub request_id: Option<String>,
     pub reply: Option<Reply>,
+    /// An admitted intent without a published state is not yet a Chat occurrence.
+    #[serde(skip)]
+    pub(crate) intent_only: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -464,6 +467,7 @@ fn ask(
         reason: None,
         request_id: None,
         reply: None,
+        intent_only: true,
     };
     let mut states: Vec<&Value> = roots
         .get("messages")?
@@ -474,10 +478,9 @@ fn ask(
         })
         .collect();
     states.sort_by_key(|state| revision(state));
-    let mut started = false;
     for state in states {
         let next = text(state, "state")?;
-        if started && !can_transition(&view.state, next) {
+        if !view.intent_only && !can_transition(&view.state, next) {
             return None;
         }
         let request = state.get("requestId").and_then(Value::as_str);
@@ -490,7 +493,7 @@ fn ask(
             .and_then(Value::as_str)
             .map(str::to_owned);
         view.request_id = request.map(str::to_owned);
-        started = true;
+        view.intent_only = false;
     }
     if let Some(reply) = roots
         .get("replies")

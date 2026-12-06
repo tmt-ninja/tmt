@@ -41,23 +41,23 @@ fn an_unbound_checklist_key_leaves_the_footer_help_and_the_chip() {
     app.focus = 0;
     let before = text(&app);
     assert!(
-        before.contains("C  Checklist"),
+        before.contains("^L  Checklist"),
         "the chip leads with its key\n{before}"
     );
-    assert!(app.bindings().contains_key("C"));
-    configured(&mut app, "[bind]\nC = 'unbound'\n", "checklist");
-    assert!(!app.bindings().contains_key("C"), "the key is free");
+    assert!(app.bindings().contains_key("ctrl-l"));
+    configured(&mut app, "[bind]\nctrl-l = 'unbound'\n", "checklist");
+    assert!(!app.bindings().contains_key("ctrl-l"), "the key is free");
     let after = text(&app);
     assert!(
         after.contains("Checklist"),
         "the chip keeps its label\n{after}"
     );
     assert!(
-        !after.contains("C  Checklist"),
+        !after.contains("^L  Checklist"),
         "and loses the keycap\n{after}"
     );
     assert!(
-        !after.contains("C checklist"),
+        !after.contains("^L checklist"),
         "the footer drops the hint\n{after}"
     );
     let help = crate::board::help::model(&app);
@@ -66,13 +66,13 @@ fn an_unbound_checklist_key_leaves_the_footer_help_and_the_chip() {
             .sections
             .iter()
             .flat_map(|section| &section.entries)
-            .any(|entry| entry.keys == "C"),
-        "Help lists no C"
+            .any(|entry| entry.keys == "^L" || entry.keys == "ctrl-l"),
+        "Help lists no ^L"
     );
     // Pressing the key now does nothing.
     app.key(ratatui::crossterm::event::KeyEvent::new(
-        ratatui::crossterm::event::KeyCode::Char('C'),
-        ratatui::crossterm::event::KeyModifiers::NONE,
+        ratatui::crossterm::event::KeyCode::Char('l'),
+        ratatui::crossterm::event::KeyModifiers::CONTROL,
     ));
     assert!(app.notes_overlay.is_none() && !app.checklist_shown());
 }

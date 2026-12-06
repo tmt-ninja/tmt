@@ -7,7 +7,16 @@ import { UiTheme } from '../src/ui/index.js';
 import { BlocksFrame } from '../gallery/blocks-frame.js';
 import { DataTableFrame } from '../gallery/data-table-frame.js';
 import { PageListFrame } from '../gallery/page-list-frame.js';
-import { DialogFrame, DrawerFrame, PanelFrame, SourceFrame } from '../gallery/frames.js';
+import {
+  DialogFrame,
+  DrawerFrame,
+  HostedFrame,
+  PanelFrame,
+  ShellFrame,
+  SourceFrame,
+} from '../gallery/frames.js';
+import { RailFrame } from '../gallery/rail-frame.js';
+import { TopBarFrame } from '../gallery/topbar-frame.js';
 import { motionNotes, Replay } from './motion.js';
 import { Article, ComponentTemplate, UsageSection, type PageExample } from './templates.js';
 
@@ -80,6 +89,10 @@ const scenes: Record<string, ComponentType<{ params: URLSearchParams }>> = {
   drawer: DrawerFrame,
   panel: PanelFrame,
   source: SourceFrame,
+  topbar: TopBarFrame,
+  shell: ShellFrame,
+  hosted: HostedFrame,
+  rail: RailFrame,
 };
 /** A page frame cannot load the docs site's frame pages: the host that runs DocsComponentPage
  * calls this once, before rendering, so their scenes draw inline, as in Design's hosted docs. */
@@ -91,8 +104,13 @@ function drawScene(_path: string, params: URLSearchParams) {
   const next = new URLSearchParams(params);
   next.set('open', 'false');
   next.set('scope', 'true');
-  const Scene = scenes[next.get('frame') ?? ''];
-  return Scene ? <Scene params={next} /> : <p role="alert">Unknown preview</p>;
+  const name = next.get('frame');
+  const Scene = name && Object.hasOwn(scenes, name) ? scenes[name] : undefined;
+  return Scene ? (
+    <Scene params={next} />
+  ) : (
+    <p role="alert">Unknown preview {name || '(missing frame name)'}</p>
+  );
 }
 
 /** A component's page as the docs show it, by its docs path (`components/button`,

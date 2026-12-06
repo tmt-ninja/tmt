@@ -26,6 +26,22 @@ pub fn request_with_reply(message: &str, sender: &str, request_id: &str, receipt
     )
 }
 
+/// What a request typed to a driver that captures replies says after its message (#7126):
+/// no reply command or receipt, because the final message of the turn this exact text starts
+/// is recorded as the reply.
+pub const CAPTURED_GUIDANCE: &str =
+    "Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.";
+
+/// A request for a driver that captures replies: the message, who sent it and
+/// [`CAPTURED_GUIDANCE`]. The whole text is what the reply capture binds by, so it is built
+/// once and typed exactly as returned.
+pub fn captured_request(message: &str, sender: &str) -> String {
+    format!(
+        "{message}\n\n<tmt-request from=\"{}\">{CAPTURED_GUIDANCE}</tmt-request>",
+        escape_sender_attribute(sender),
+    )
+}
+
 /// The thread root a reply names may be at most this many characters of preview.
 pub const THREAD_PREVIEW_CHARS: usize = 160;
 

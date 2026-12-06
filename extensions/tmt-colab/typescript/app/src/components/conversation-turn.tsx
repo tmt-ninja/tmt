@@ -1,4 +1,5 @@
 import { ConversationPresentation } from './conversation-presentation.js';
+import { ConversationOwnWriter } from './conversation-window.js';
 import {
   useContext,
   useEffect,
@@ -7,6 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 import { BrowserAvatar } from '@tmt/browser-ui/react';
+import { BrowserChatBubble } from '@tmt/browser-ui/chat';
+import { text } from '../strings.js';
 import { compactRelativeTime } from '../display-time.js';
 import { AgentChip } from './agent-chip.js';
 
@@ -21,6 +24,8 @@ export function ConversationTurn({
   actions,
   status,
   delivery,
+  references,
+  writer,
   children,
   className = '',
   ...attributes
@@ -34,10 +39,51 @@ export function ConversationTurn({
   actions?: ReactNode;
   status?: ReactNode;
   delivery?: ReactNode;
+  /** Chips for this page's blocks a reply cites (#7056). */
+  references?: ReactNode;
+  /** A person's turn: its writer, so Chat draws another person's message on the other side. */
+  writer?: string;
 }) {
   const chat = useContext(ConversationPresentation) === 'chat';
+  const ownWriter = useContext(ConversationOwnWriter);
+  const own = role === 'user' && (!writer || !ownWriter || writer === ownWriter);
   const [now, setNow] = useState(0);
   useEffect(() => setNow(Date.now()), [at]);
+  const dateTime = new Date(at).toISOString();
+  const time = compactRelativeTime(at, now);
+  // Chat draws each turn as the shared chat bubble (#7026); the person's own turns carry their
+  // name for assistive technology only, as the bubble's side already says who wrote them.
+  if (chat)
+    return (
+      <article {...attributes} className={`conversation-turn ${className}`} data-turn-role={role}>
+        {!own ? (
+          <BrowserChatBubble
+            side="agent"
+            name={author}
+            time={time}
+            dateTime={dateTime}
+            references={references}
+            status={status}
+            actions={actions}
+          >
+            {children}
+          </BrowserChatBubble>
+        ) : (
+          <BrowserChatBubble
+            side="own"
+            ownLabel={text.askYou}
+            time={time}
+            dateTime={dateTime}
+            references={references}
+            status={status}
+            actions={actions}
+          >
+            {children}
+          </BrowserChatBubble>
+        )}
+        {delivery && <div className="conversation-delivery">{delivery}</div>}
+      </article>
+    );
   return (
     <article {...attributes} className={`conversation-turn ${className}`} data-turn-role={role}>
       <div className="comment-main conversation-main">
@@ -53,14 +99,17 @@ export function ConversationTurn({
               {role === 'agent' ? <AgentChip name={author} mark={false} /> : author}
             </span>{' '}
             <span className="conversation-time-separator">· </span>
-            <time dateTime={new Date(at).toISOString()} title={new Date(at).toISOString()}>
-              {compactRelativeTime(at, now)}
+            <time dateTime={dateTime} title={dateTime}>
+              {time}
             </time>
             {meta}
           </p>
           {(actions || chat) && <span className="comment-header-end">{actions}</span>}
         </header>
-        <div className="conversation-body">{children}</div>
+        <div className="conversation-body">
+          {children}
+          {references && <div className="reply-block-references">{references}</div>}
+        </div>
         {/* A person's message always holds its status line, so a state change swaps the words in
             place instead of adding or removing a row (#5911). */}
         {(status || role === 'user') && <div className="conversation-turn-status">{status}</div>}

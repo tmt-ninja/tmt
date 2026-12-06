@@ -25,7 +25,8 @@ fn a_rebound_checklist_key_shows_on_the_chip_and_help_without_a_redundant_footer
     app.focus = 0;
     let before = text(&app);
     assert!(
-        before.contains("C  Checklist") && !before.contains("C checklist"),
+        before.contains("^L  Checklist")
+            && !before.lines().last().unwrap().contains("^L checklist"),
         "{before}"
     );
     let scratch = crate::test_support::Scratch::new("rekey");
@@ -33,7 +34,7 @@ fn a_rebound_checklist_key_shows_on_the_chip_and_help_without_a_redundant_footer
     std::fs::write(&path, "# mine\n").unwrap();
     let mut config = crate::config::Config::read(path.clone()).unwrap();
     config
-        .set_setting(None, "keys.member-checklist", "K")
+        .set_setting(None, "keys.member-checklist", "Y")
         .unwrap();
     let saved = crate::config::Config::read(path).unwrap();
     app.view
@@ -47,18 +48,18 @@ fn a_rebound_checklist_key_shows_on_the_chip_and_help_without_a_redundant_footer
         .unwrap();
     let shown = text(&app);
     assert!(
-        shown.contains("K  Checklist"),
-        "the chip leads with K\n{shown}"
+        shown.contains("Y  Checklist"),
+        "the chip leads with Y\n{shown}"
     );
     assert!(
-        !shown.contains("K checklist"),
+        !shown.contains("Y checklist"),
         "the chip owns the key hint, so the footer stays short\n{shown}"
     );
     assert!(
-        !shown.contains("C  Checklist") && !shown.contains("C checklist"),
+        !shown.contains("^L  Checklist") && !shown.contains("^L checklist"),
         "{shown}"
     );
-    assert!(app.bindings().contains_key("K") && !app.bindings().contains_key("C"));
+    assert!(app.bindings().contains_key("Y") && !app.bindings().contains_key("ctrl-l"));
     let help = crate::board::help::model(&app);
     let keys: Vec<_> = help
         .sections
@@ -66,6 +67,9 @@ fn a_rebound_checklist_key_shows_on_the_chip_and_help_without_a_redundant_footer
         .flat_map(|section| &section.entries)
         .map(|entry| entry.keys.as_str())
         .collect();
-    assert!(keys.contains(&"K") && !keys.contains(&"C"), "{keys:?}");
-    assert_eq!(app.bindings()["K"].text, "member-checklist");
+    assert!(
+        keys.contains(&"Y") && !keys.contains(&"^L") && !keys.contains(&"ctrl-l"),
+        "{keys:?}"
+    );
+    assert_eq!(app.bindings()["Y"].text, "member-checklist");
 }

@@ -1,0 +1,70 @@
+[
+  {
+    "source": "﻿%% comment\r\n　graph LR\nA --> B\n"
+  },
+  {
+    "source": "\n%% note\n",
+    "reason": "empty",
+    "line": 1
+  },
+  {
+    "source": "\n%% comment\npie\n",
+    "reason": "kind",
+    "line": 3
+  },
+  {
+    "source": "flowchart LR\n%%{init: {}}%%",
+    "reason": "directive",
+    "line": 2
+  },
+  {
+    "source": "graph\n%%",
+    "repeat": "a",
+    "count": 16376
+  },
+  {
+    "source": "graph\n%%",
+    "repeat": "流",
+    "count": 5460,
+    "suffix": "a",
+    "reason": "size",
+    "line": 2,
+    "limit": 16384
+  },
+  {
+    "source": "sequenceDiagram",
+    "repeat": "\nA->>B: hi",
+    "count": 399,
+    "suffix": "\n  LINKS A: {}"
+  },
+  {
+    "source": "sequenceDiagram",
+    "repeat": "\nA->>B: hi",
+    "count": 399,
+    "suffix": "\n  LINKS A: {}\nA->>B: hi",
+    "reason": "lines",
+    "line": 402,
+    "limit": 400
+  },
+  {
+    "source": "stateDiagram-v2",
+    "repeat": "\nA --> B",
+    "count": 299,
+    "suffix": "\n  CLASS A x\n:::x"
+  },
+  {
+    "source": "gantt",
+    "repeat": "\na :a, 2026-01-01, 1d",
+    "count": 399,
+    "suffix": "\n  excludes weekends"
+  },
+  {
+    "source": "classDiagram-v2",
+    "repeat": "\nclass A",
+    "count": 299,
+    "suffix": "\n  cssClass A x\nclass B",
+    "reason": "lines",
+    "line": 302,
+    "limit": 300
+  }
+]

@@ -25,7 +25,8 @@ impl Attention {
         Line::styled(
             format!(
                 "{} {}{}",
-                if self.ascii { "+" } else { "●" },
+                // ● is for working only (#7256); online reads as on.
+                if self.ascii { "+" } else { "✓" },
                 self.online,
                 if words { " online" } else { "" },
             ),
@@ -68,6 +69,14 @@ pub(in crate::board) struct Caption<'a> {
     pub version: Option<&'a str>,
     pub ops: Option<&'a str>,
     pub compact: Option<&'a str>,
+    pub driver: Option<DriverChip<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::board) struct DriverChip<'a> {
+    pub full: &'a str,
+    pub compact: &'a str,
+    pub setup: bool,
 }
 
 /// What a painted caption and attention strip leaves for the caller.
@@ -76,6 +85,7 @@ pub(in crate::board) struct Painted {
     pub control: Option<Rect>,
     /// How many of the leading controls fit in `control`; the last ones yield first.
     pub controls: usize,
+    pub driver: Option<Rect>,
 }
 
 /// Paints the caption and attention strip. A control of `control_width` columns takes the right
@@ -115,6 +125,7 @@ pub(in crate::board) fn paint_attention(
         version,
         ops,
         compact,
+        driver,
     }: Caption<'_>,
     attention: Option<&Attention>,
     observations: Option<&Observations<'_>>,
@@ -178,6 +189,19 @@ pub(in crate::board) fn paint_attention(
                 Span::styled(if brand { "   " } else { "" }, look.role(Role::Text)),
                 Span::styled(if brand { "OPS / UI" } else { "" }, look.role(Role::Muted)),
             ]);
+            let driver = driver.and_then(|chip| {
+                let room = usize::from(left_width)
+                    .saturating_sub(caption.width() + usize::from(control_width) + 2);
+                [chip.full, chip.compact]
+                    .into_iter()
+                    .find(|text| text.width() <= room)
+                    .map(|text| (chip, text))
+            });
+            let driver_width = driver.map_or(0, |(_, text)| text.width() as u16);
+            let chip_right = left_width;
+            if driver.is_some() {
+                left_width = left_width.saturating_sub(driver_width + 1);
+            }
             let control = (control_width > 0
                 && control_width.saturating_add(caption.width() as u16 + 1) <= left_width
                 && area.height > 0)
@@ -241,15 +265,27 @@ pub(in crate::board) fn paint_attention(
             if let Some(right) = right.filter(|line| line.width() <= usize::from(area.width)) {
                 strip::paint_right(buffer, area, right);
             }
+            let driver = driver.map(|(chip, text)| {
+                let rect = Rect::new(area.x + chip_right - driver_width, area.y, driver_width, 1);
+                let role = if chip.setup {
+                    Role::Waiting
+                } else {
+                    Role::Muted
+                };
+                strip::paint_left(buffer, rect, Line::styled(text, look.role(role)));
+                rect
+            });
             return Painted {
                 controls: if control.is_some() { count } else { 0 },
                 control,
+                driver,
             };
         }
     }
     Painted {
         control: None,
         controls: 0,
+        driver: None,
     }
 }
 
@@ -277,7 +313,7 @@ mod tests {
             let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
             assert!(text.contains("OPS / UI"), "{text}");
             assert!(
-                text.contains("● 28 online") && !text.contains("todo") && !text.contains("blocked"),
+                text.contains("✓ 28 online") && !text.contains("todo") && !text.contains("blocked"),
                 "{text}"
             );
             assert!(control.is_some(), "{text}");
@@ -314,6 +350,7 @@ mod tests {
                 ops: version.and_then(|(_, ops)| ops),
                 compact: version
                     .and_then(|(version, _)| version.split_once('-').map(|(_, tail)| tail)),
+                driver: None,
             },
             Some(&attention()),
             None,
@@ -340,6 +377,7 @@ mod tests {
                     version: Some(VERSION.0),
                     ops: VERSION.1,
                     compact: VERSION.0.split_once('-').map(|(_, tail)| tail),
+                    driver: None,
                 },
                 Some(&attention()),
                 None,
@@ -460,6 +498,6 @@ mod tests {
             Look::default(),
         );
         let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-        assert!(text.ends_with("● ≥28 online"), "{text}");
+        assert!(text.ends_with("✓ ≥28 online"), "{text}");
     }
 }

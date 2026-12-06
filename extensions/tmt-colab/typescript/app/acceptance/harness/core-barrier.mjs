@@ -27,9 +27,11 @@ if (argv[0] === 'api') {
     // Not JSON: forwarded unchanged and recorded without an operation.
   }
 }
+// A command other than `api` is named by its arguments (Remote's agent list is `list --json`).
+const command = argv[0] === 'api' ? null : argv.join(' ');
 fs.appendFileSync(
   path.join(directory, 'calls.jsonl'),
-  `${JSON.stringify({ operation, operationId, pid: process.pid, atMs: Date.now() })}\n`,
+  `${JSON.stringify({ operation, operationId, command, pid: process.pid, atMs: Date.now() })}\n`,
 );
 
 let barrier = null;

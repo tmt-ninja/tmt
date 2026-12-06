@@ -1,8 +1,176 @@
+import { discussionThread } from '../test/comments-region.js';
 import { chatAction, pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { id } from '../test/ask-fixtures.js';
+import { capturePath } from './captures.js';
 
 const fixture = '/test/message-composer-browser.html';
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`Chat and comment paste each produce one editable block citation at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const normalMotion = process.env.COLAB_CITATION_NORMAL_MOTION === '1';
+      await page.emulateMedia({
+        colorScheme: theme,
+        reducedMotion: normalMotion ? 'no-preference' : 'reduce',
+      });
+      await page.addInitScript((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await page.route('**/src/main.tsx', (route) =>
+        route.fulfill({ body: '', contentType: 'text/javascript' }),
+      );
+      await page.goto('/');
+      await page.evaluate(async () => {
+        const path = '/test/ask-page-browser.tsx';
+        await (await import(path)).mount({ structuredOutline: true, creator: true });
+      });
+      const target = page.locator(`[data-block-id="${id(101)}"]`);
+      await expect(target.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+      // This fixture is comment-capable and has no edit menu. The mounted test covers copying.
+      const href = await page.evaluate(async (blockId) => {
+        const path = '/test/ask-page-browser.tsx';
+        return (await import(path)).blockCitationHref(blockId);
+      }, id(101));
+      expect(href).toMatch(new RegExp(`[?&#]anchor=block-${id(101)}$`));
+      await chatAction(page).click();
+      const chat = page.getByTestId('chat-panel');
+      if (width === 390) {
+        const editor = chat.getByRole('combobox', { name: 'Message', exact: true });
+        await expect(editor).toBeInViewport({ ratio: 1 });
+        const settled = await editor.evaluate(async (field) => {
+          const sheet = field.closest('.tmt-side-panel')!;
+          const finite = sheet
+            .getAnimations({ subtree: true })
+            .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity);
+          await Promise.allSettled(finite.map((animation) => animation.finished));
+          const bar = document.querySelector('.tmt-ui-topbar')!;
+          const measure = () => {
+            const bounds = field.getBoundingClientRect();
+            return {
+              barTop: bar.getBoundingClientRect().top,
+              fieldTop: bounds.top,
+              fieldBottom: bounds.bottom,
+              viewportHeight: innerHeight,
+            };
+          };
+          const frames = [];
+          for (let frame = 0; frame < 6; frame++) {
+            frames.push(
+              await new Promise<ReturnType<typeof measure>>((resolve) =>
+                requestAnimationFrame(() => resolve(measure())),
+              ),
+            );
+          }
+          return frames;
+        });
+        for (const layout of settled) {
+          expect(layout.barTop).toBeGreaterThanOrEqual(0);
+          expect(layout.barTop).toBeLessThan(24);
+          expect(layout.fieldTop).toBeGreaterThan(0);
+          expect(layout.fieldBottom).toBeLessThanOrEqual(layout.viewportHeight);
+        }
+      }
+      const paste = async (input: import('@playwright/test').Locator, value: string) => {
+        await input.evaluate((node, text) => {
+          const data = new DataTransfer();
+          data.setData('text/plain', text);
+          node.dispatchEvent(
+            new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+          );
+        }, value);
+      };
+      const token = `colab://block/${id(1)}/${id(101)}`;
+      const deleted = `colab://block/${id(1)}/${id(999)}`;
+      const checkDraft = async (panel: import('@playwright/test').Locator) => {
+        const input = panel.getByRole('combobox', { name: 'Message', exact: true });
+        await input.focus();
+        await input.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+        await input.pressSequentially('Before ');
+        const recipients = await input.locator('.agent-chip').allTextContents();
+        for (const value of [href, token]) {
+          await paste(input, value);
+          const chip = input.getByRole('button', { name: 'Jump to Overview', exact: true });
+          await expect(chip).toHaveCount(1);
+          await expect(chip).toHaveText('Overview');
+          await expect(chip.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+          await expect(chip).toBeInViewport({ ratio: 1 });
+          await expect(input).toBeInViewport({ ratio: 1 });
+          if (width === 390 && panel === chat) {
+            await expect
+              .poll(async () => {
+                const bar = await page.locator('.tmt-ui-topbar:visible').boundingBox();
+                const field = await input.boundingBox();
+                return (
+                  !!bar &&
+                  !!field &&
+                  bar.y >= 0 &&
+                  bar.y < 24 &&
+                  field.y > 0 &&
+                  field.y + field.height <= 900
+                );
+              })
+              .toBe(true);
+          }
+          await expect(input).toContainText('Before');
+          expect(await input.locator('.agent-chip').allTextContents()).toEqual(recipients);
+          await page.screenshot({
+            animations: normalMotion ? 'allow' : 'disabled',
+            path: capturePath(
+              `block-citation-draft-${width}-${theme}-${value === token ? 'token' : 'url'}-${panel === chat ? 'chat' : 'comment'}.png`,
+            ),
+          });
+          await input
+            .getByRole('button', { name: 'Remove block reference: Overview', exact: true })
+            .click();
+          await expect(input.locator('[data-block-reference]')).toHaveCount(0);
+        }
+        await paste(input, deleted);
+        await expect(
+          input.getByRole('button', { name: 'Deleted block', exact: true }),
+        ).toBeDisabled();
+      };
+      await checkDraft(chat);
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .click();
+      if (width === 390) {
+        const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
+        await mode.click();
+        await expect(mode).toHaveAttribute('aria-pressed', 'true');
+        const heading = target.getByRole('heading', { name: 'Overview', exact: true });
+        await heading.scrollIntoViewIfNeeded();
+        const range = await heading.evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const { left, right, top, height } = range.getBoundingClientRect();
+          return { left, right, y: top + height / 2 };
+        });
+        await page.mouse.move(range.left + 1, range.y);
+        await page.mouse.down();
+        await page.mouse.move(range.right - 1, range.y, { steps: 12 });
+        await page.mouse.up();
+      } else {
+        await target.hover();
+        await target.getByRole('button', { name: 'Comment on block', exact: true }).click();
+      }
+      const comment = page.getByRole('dialog', { name: 'Annotate selection', exact: true });
+      await checkDraft(comment);
+      const proof = await page.evaluate(async () => {
+        const path = '/test/ask-page-browser.tsx';
+        const fixture = await import(path);
+        return { sends: fixture.proof().sends, threads: fixture.discussionProof() };
+      });
+      expect(proof.sends).toEqual([]);
+      expect(proof.threads ?? []).toHaveLength(0);
+    });
+  }
+}
+
 for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`mention choices use available viewport outside the popover: ${width}px ${theme}`, async ({
@@ -46,7 +214,7 @@ for (const width of [1440, 390]) {
             return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom };
           };
           const element = node as HTMLElement;
-          const popover = document.querySelector('.annotation-popover')!;
+          const popover = document.getElementById('annotation-fixture')!;
           return {
             viewport: { width: innerWidth, height: innerHeight },
             list: rect(node),
@@ -234,15 +402,27 @@ for (const width of [1440, 390]) {
               const composer = control.closest('.annotation-compose')!;
               const chat = composer.hasAttribute('data-chat');
               const label = composer.querySelector('.tmt-ui-field-label')!;
-              const send = composer.querySelector('.message-toolbar-end [data-variant="primary"]')!;
+              // Chat's field is the shared chat composer, whose frame holds Send (#7026).
+              const frame = chat ? composer.querySelector('.tmt-chat-composer-field')! : control;
+              const send = composer.querySelector(
+                chat ? '.tmt-chat-composer-send' : '.message-toolbar-end [data-variant="primary"]',
+              )!;
+              const style = getComputedStyle(frame);
               const fieldBox = control.getBoundingClientRect(),
+                frameBox = frame.getBoundingClientRect(),
                 sendBox = send.getBoundingClientRect();
               return {
                 labelWidth: label.getBoundingClientRect().width,
                 clearance: sendBox.top - fieldBox.bottom,
-                sendRight: sendBox.right,
-                fieldRight: fieldBox.right,
+                inset: frameBox.right - sendBox.right,
+                // The annotation composer's Send sits 6px in from its box; Chat's sits on the
+                // frame's padding inside its edge.
+                expectedInset: chat
+                  ? parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)
+                  : 6,
                 padding: parseFloat(getComputedStyle(send).paddingLeft),
+                // A new thread's card sends with the text action Comment (m3, #7089).
+                card: send.textContent?.trim() === 'Comment',
                 chat,
               };
             }),
@@ -250,11 +430,12 @@ for (const width of [1440, 390]) {
         expect(fields.length).toBeGreaterThan(0);
         for (const field of fields) {
           expect(field.labelWidth).toBe(1);
-          // Send sits in the field's toolbar: 4px under the text, and 6px in from the box's edge.
+          // Send sits under the text, at least 4px below it, and in from the box's edge.
           expect(field.clearance).toBeGreaterThanOrEqual(4);
-          expect(Math.abs(field.fieldRight - field.sendRight - 6)).toBeLessThan(1);
-          // The shared round icon Send has no padding on every surface.
-          expect(field.padding).toBe(0);
+          expect(Math.abs(field.inset - field.expectedInset)).toBeLessThan(1);
+          // The annotation composer's round icon Send has no padding; Chat's is the shared chat
+          // composer's own (#7026).
+          if (!field.chat && !field.card) expect(field.padding).toBe(0);
         }
         const state = await page.evaluate(() =>
           [...document.querySelectorAll<HTMLButtonElement>('.tmt-ui-action')].map((button) => {
@@ -268,6 +449,10 @@ for (const width of [1440, 390]) {
               variant: button.dataset.variant,
               // A mention chip's remove control is a filled corner badge on a device with a pointer.
               chipRemove: button.closest('.agent-chip[data-variant="chip"]') !== null,
+              // A selected tab or an open panel's opener shows that state with its fill.
+              marked:
+                button.getAttribute('aria-selected') === 'true' ||
+                button.getAttribute('aria-expanded') === 'true',
               background: style.backgroundColor,
               color: style.color,
               disabledColor: (() => {
@@ -282,11 +467,12 @@ for (const width of [1440, 390]) {
           if (
             button.variant === 'text' &&
             !button.chipRemove &&
+            !button.marked &&
             ((!button.hovered && !button.focusVisible) || button.disabled)
           )
             expect(button.background).toBe('rgba(0, 0, 0, 0)');
           if (button.disabled && button.variant === 'text')
-            expect(button.color).toBe(button.disabledColor);
+            expect(button.color, `${button.label} reads as disabled`).toBe(button.disabledColor);
         }
         writeFileSync(
           `${directory}/${width}-${theme}-${name}.json`,
@@ -299,25 +485,30 @@ for (const width of [1440, 390]) {
       await input.pressSequentially('A plain comment about the selected text.');
       await capture('annotation-comment');
       await input.press('Enter');
-      await expect(dialog.getByTestId('comment-entry')).toHaveCount(1);
-      await input.pressSequentially('A reply to the original comment.');
+      await expect(dialog).toHaveCount(0);
+      const discussion = discussionThread(page);
+      await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
+      const replyInput = discussion.getByRole('combobox', { name: 'Message', exact: true });
+      await replyInput.pressSequentially('A reply to the original comment.');
       await capture('reply-comment');
-      await input.press('End');
-      await input.pressSequentially(' @');
+      await replyInput.press('End');
+      await replyInput.pressSequentially(' @');
       await page.getByRole('option').filter({ hasText: '@Agent 1 ·' }).click();
       await capture('reply-agent');
       await run('pausePrepare');
-      await dialog.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await discussion
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       // The pending reply shows as the sent message; the composer is cleared and stays editable.
       await expect(
-        dialog.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]').last(),
+        discussion.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]').last(),
       ).toContainText('A reply to the original comment.');
-      await expect(input).toHaveText('', { useInnerText: true });
-      await expect(input).toHaveAttribute('contenteditable', 'true');
+      await expect(replyInput).toHaveText('', { useInnerText: true });
+      await expect(replyInput).toHaveAttribute('contenteditable', 'true');
       await capture('reply-busy');
       await run('resumePrepare');
-      await expect(input).toHaveAttribute('contenteditable', 'true');
-      await dialog.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+      await expect(replyInput).toHaveAttribute('contenteditable', 'true');
+      await page.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
       const toggle = await pageAction(page.locator('#ask-page-fixture'), 'Chat');
       await toggle.click();
       const chat = page.getByTestId('chat-panel');
@@ -327,7 +518,9 @@ for (const width of [1440, 390]) {
       await chatInput.pressSequentially('Ask about the complete page.');
       await capture('chat-ready');
       await run('pausePrepare');
-      await chat.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await chat
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       // The pending Chat message shows in place; the composer is cleared and stays editable.
       await expect(
         chat.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]').last(),
@@ -337,14 +530,16 @@ for (const width of [1440, 390]) {
       await capture('chat-busy');
       await run('resumePrepare');
       await expect(chatInput).toHaveAttribute('contenteditable', 'true');
-      const close = page.getByRole('button', { name: 'Close Chat', exact: true });
+      const close = page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true });
       await close.focus();
       await close.press('Shift+Tab');
       await page.keyboard.press('Tab');
       await expect(close).toBeFocused();
       if (!process.env.COLAB_INTERACTION_BASELINE)
         await expect(page.locator('.tmt-ui-icon-action-tooltip:popover-open')).toHaveText(
-          'Close Chat · Esc',
+          'Close (Esc)',
         );
       await capture('drawer-focus');
       if (!process.env.COLAB_INTERACTION_BASELINE) {

@@ -50,6 +50,7 @@ struct SettledCounts {
 }
 
 impl SettledReports {
+    #[cfg(test)]
     pub(crate) fn get(&self, window: DigestWindow) -> Option<&SettledReport> {
         self.windows[settled_index(window)].as_ref()
     }
@@ -118,6 +119,7 @@ impl SettledReport {
     }
 
     /// A scoped aggregate sums only admitted member IDs. Missing rows reduce coverage.
+    #[cfg(test)]
     pub(crate) fn counts(&self, ids: &[&str]) -> Option<(u128, u128, bool)> {
         let ids: BTreeSet<_> = ids.iter().copied().collect();
         let mut observed = 0;
@@ -288,6 +290,7 @@ pub struct Member {
     pub set_at_ms: Option<u64>,
     pub held_count: Option<u64>,
     pub stats_observed_at_ms: Option<u64>,
+    pub oldest_held_age_ms: Option<u64>,
     pub next_send_at_ms: Option<u64>,
     pub next_eligible_at_ms: Option<u64>,
     pub last_delivery: Option<LastDelivery>,
@@ -787,6 +790,7 @@ impl Member {
             set_at_ms,
             held_count,
             stats_observed_at_ms: nullable(row, "statsObservedAtMs")?,
+            oldest_held_age_ms: row.get("oldestHeldAgeMs").and_then(number),
             next_send_at_ms,
             next_eligible_at_ms: row.get("nextEligibleAtMs").and_then(number),
             last_delivery: row.get("lastDelivery").and_then(LastDelivery::parse),

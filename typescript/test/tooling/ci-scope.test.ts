@@ -24,8 +24,6 @@ import { listE2eFiles } from '../../scripts/e2e-shards.mjs';
 import { COMPONENT_SHARDS } from '../../scripts/colab-acceptance-shards.mjs';
 import { UNIT_CONSUMER_NAMES } from '../../scripts/unit-test-consumers.mjs';
 import { readCargoWorkspace } from '../../scripts/cargo-workspace.mjs';
-import { QUALIFIER_README, qualifierCommands } from '../../scripts/remote-squads-qualifier.mjs';
-import { REMOTE_EMULATOR_LINT } from '../../scripts/remote-emulator-lint.mjs';
 import {
   PROCESS_JOBS,
   RUST_WORKERS,
@@ -53,15 +51,11 @@ import {
   selectCiAreas,
   selectNativeScope,
   selectColabApp,
-  selectRemoteFirestore,
-  selectNativeSyncEmulator,
-  selectHostedReaderEmulator,
-  selectColabFirestore,
   selectColabHarness,
   selectColabChrome,
   selectBrowserUi,
   selectRendererProof,
-  selectColabHosted,
+  selectColabServed,
   selectNativeNotices,
 } from '../../scripts/ci-scope.mjs';
 
@@ -190,7 +184,7 @@ describe('complete trusted-main verification', () => {
   };
   const job = (id: number, conclusion = 'success') => ({ id, name: `worker ${id}`, conclusion });
 
-  it('selects both Rules suites and native sync, unlike weekly cache seeding', () => {
+  it('selects native work and notices on trusted main', () => {
     let output = '';
     runCiScope(['main-full'], {
       cwd: '/no-diff-required',
@@ -207,9 +201,6 @@ describe('complete trusted-main verification', () => {
       native: 'true',
       native_scope: 'full',
       native_notices: 'true',
-      remote_firestore: 'true',
-      colab_firestore: 'true',
-      native_sync_emulator: 'true',
     });
   });
 
@@ -272,21 +263,21 @@ describe('complete trusted-main verification', () => {
       'main_full_admitted',
       'native',
       'native_notices',
-      'remote_firestore',
-      'colab_firestore',
       'colab_chrome',
       'browser_ui',
-      'native_sync_emulator',
     ]) {
       const needs = completeNeeds();
       needs.changes.outputs![key] = 'false';
       expect(mainFullGatePasses(context, needs), key).toBe(false);
     }
-    for (const key of ['native_scope', 'e2e_shard_1', 'e2e_shard_2']) {
+    for (const key of ['native_scope', 'e2e_shard_1', 'e2e_shard_2', 'e2e_shard_3']) {
       const needs = completeNeeds();
       needs.changes.outputs![key] = '';
       expect(mainFullGatePasses(context, needs), key).toBe(false);
     }
+    const repeated = completeNeeds();
+    repeated.changes.outputs!.e2e_shard_3 = repeated.changes.outputs!.e2e_shard_1;
+    expect(mainFullGatePasses(context, repeated)).toBe(false);
     const extra = completeNeeds();
     extra.unclassified = { result: 'success' };
     expect(mainFullGatePasses(context, extra)).toBe(false);
@@ -620,20 +611,14 @@ describe('complete trusted-main verification', () => {
       'aarch64-unknown-linux-musl',
       'x86_64-unknown-linux-musl',
     ]);
-    expect(targets('native-runtime-build-macos')).toEqual([
-      'aarch64-apple-darwin',
-      'x86_64-apple-darwin',
-    ]);
+    expect(targets('native-runtime-build-macos')).toEqual(['aarch64-apple-darwin']);
     expect(targets('packed-native-install')).toEqual([
       'aarch64-unknown-linux-musl',
       'aarch64-unknown-linux-musl',
       'x86_64-unknown-linux-musl',
       'x86_64-unknown-linux-musl',
     ]);
-    expect(targets('packed-native-install-macos')).toEqual([
-      'aarch64-apple-darwin',
-      'x86_64-apple-darwin',
-    ]);
+    expect(targets('packed-native-install-macos')).toEqual(['aarch64-apple-darwin']);
   });
 });
 
@@ -800,16 +785,9 @@ describe('native dependency notices selection', () => {
     }
 
     expect(helper).toContain('using: composite');
-    expect(helper.match(/uses: /g)).toHaveLength(1);
-    const packages = [
-      ...(
-        helper.match(
-          /uses: \.\/\.github\/actions\/apt-install\n {6}with:\n {8}packages: >-\n((?: {10}.+\n)+)/
-        )?.[1] ?? ''
-      )
-        .split(/\s+/)
-        .filter(Boolean),
-    ];
+    const packages = (helper.match(/\n {8}PACKAGES: >-\n((?: {10}.+\n)+)/)?.[1] ?? '')
+      .trim()
+      .split(/\s+/);
     expect(packages).toEqual([
       ...['xvfb', 'fonts-noto-color-emoji', 'fonts-unifont', 'libfontconfig1', 'libfreetype6'],
       ...['xfonts-cyrillic', 'xfonts-scalable', 'fonts-liberation', 'fonts-ipafont-gothic'],
@@ -819,6 +797,12 @@ describe('native dependency notices selection', () => {
       ...['libnspr4', 'libnss3', 'libpango-1.0-0', 'libx11-6', 'libxcb1', 'libxcomposite1'],
       ...['libxdamage1', 'libxext6', 'libxfixes3', 'libxkbcommon0', 'libxrandr2'],
     ]);
+    expect(helper.match(/uses: \.\/\.github\/actions\/apt-install/g)).toHaveLength(1);
+    expect(helper).toContain('packages: ${{ steps.debs.outputs.packages }}');
+    expect(helper).toContain("CACHE_WRITER: ${{ github.ref == 'refs/heads/main' }}");
+    expect(helper).toContain('uses: actions/cache/restore@v4');
+    expect(helper).toContain('uses: actions/cache/save@v4');
+    expect(helper).not.toContain('restore-keys:');
   });
   it('bounds Chromium-only installs while retaining the three-engine safety net', () => {
     const workflows = fileURLToPath(new URL('../../../.github/workflows/', import.meta.url));
@@ -839,7 +823,7 @@ describe('native dependency notices selection', () => {
     for (const [file, names] of [
       ['remote-pairing.yml', ['remote-pairing']],
       ['browser-addon.yml', ['browser-addon']],
-      ['colab-browser.yml', ['colab-browser', 'colab-app', 'colab-hosted', 'colab-acceptance']],
+      ['colab-browser.yml', ['colab-browser', 'colab-app', 'colab-served', 'colab-acceptance']],
     ] as const) {
       const source = readFileSync(path.join(workflows, file), 'utf8');
       if (file !== 'colab-browser.yml')
@@ -864,70 +848,6 @@ describe('native dependency notices selection', () => {
     expect(colab).toContain(
       "      - name: Install Linux dependencies for PRs\n        if: github.event_name == 'pull_request'\n        uses: ./.github/actions/install-chromium-deps\n"
     );
-  });
-  it('runs the Remote squads emulator qualifier advisory, path-filtered and bounded', () => {
-    const read = (file: string) =>
-      readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-    const workflow = read('.github/workflows/remote-squads-emulator.yml');
-    const readme = read(QUALIFIER_README);
-    // The Remote README owns the command; the script reads its two lines at run time.
-    const lines = readme
-      .split('## Native CLI emulator qualifier\n')[1]
-      .split('```sh\n')[1]
-      .split('```')[0]
-      .trim()
-      .split('\n');
-    expect(lines).toHaveLength(2);
-    expect(lines[1]).toContain('--only auth,firestore --project demo-native-pairing');
-    const prefix =
-      'CARGO_BUILD_JOBS=3 cargo test --offline --locked --manifest-path rust/Cargo.toml -p tmt-remote --lib --features test-emulator';
-    expect(qualifierCommands(readme)).toEqual({
-      build: [lines[0], `${prefix} --no-run`],
-      qualify: [lines[1]],
-    });
-    expect(lines[1]).toContain(` '${prefix.replace('CARGO_BUILD_JOBS=3 ', '')} cloud_pairing::`);
-    for (const broken of [
-      readme.replace('## Native CLI emulator qualifier', '## Renamed'),
-      readme.replace(lines[1], `${lines[1]}\n${lines[1]}`),
-      readme.replace(' -- --ignored', ''),
-      readme.replace(' firebase emulators:exec ', ' firebase serve '),
-    ])
-      expect(() => qualifierCommands(broken)).toThrow(QUALIFIER_README);
-    // Remote's test_emulator_guard refuses the default-off feature anywhere under .github/.
-    expect(workflow).not.toMatch(/--features|--all-features|test-emulator/);
-    const step = (name: string) =>
-      workflow.split(`      - name: ${name}\n`)[1].split('\n      - ')[0];
-    expect(step('Build the emulator-featured door and qualifier test')).toBe(
-      '        timeout-minutes: 25\n        run: node typescript/scripts/remote-squads-qualifier.mjs build'
-    );
-    expect(step('Run the two-machine squads qualifier against Auth and Firestore emulators')).toBe(
-      '        timeout-minutes: 10\n        run: node typescript/scripts/remote-squads-qualifier.mjs qualify\n'
-    );
-    expect(workflow).toContain('    timeout-minutes: 40\n');
-    // The Firestore emulator shares the Unit tests pins: hosted Temurin 21 and firebase-tools.
-    const ci = read('.github/workflows/ci.yml');
-    const firebaseTools = 'uses: ./.github/actions/setup-firebase-tools';
-    expect(ci).toContain(firebaseTools);
-    expect(workflow).toContain(firebaseTools);
-    expect(workflow).toContain('test -n "$JAVA_HOME_21_X64"');
-    // PRs and main pushes share one Remote path filter; no merge-group trigger keeps it advisory.
-    const filter = (event: string) =>
-      workflow
-        .split(`\n  ${event}:\n`)[1]
-        .split('    paths:\n')[1]
-        .split(/\n {2}[a-z_]+:/)[0];
-    expect(filter('pull_request')).toBe(filter('push'));
-    for (const input of [
-      'extensions/tmt-remote/rust/**',
-      '.github/workflows/remote-squads-emulator.yml',
-      'typescript/scripts/remote-squads-qualifier.mjs',
-      'rust/Cargo.lock',
-    ])
-      expect(`${filter('pull_request')}\n`).toContain(`      - '${input}'\n`);
-    expect(workflow).toContain('  push:\n    branches: [main]\n');
-    expect(workflow).not.toContain('merge_group');
-    expect(ci).not.toContain('remote-squads-emulator');
-    expect(workflow).not.toContain('continue-on-error');
   });
 });
 
@@ -979,11 +899,14 @@ describe('CI area selection', () => {
     expect(ownerOf('rust/crates/tmt-extension-state-other/src/lib.rs')).toBe('cli');
   });
 
-  it('runs the full native workspace for Colab contract vectors that Remote mirrors', () => {
+  it('runs the full native workspace for Colab contract vectors consumed by Rust', () => {
     const vectors = [
-      'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.json',
-      'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.plan.json',
+      'extensions/tmt-colab/contracts/vectors/attachment-v1.json',
+      'extensions/tmt-colab/contracts/vectors/authority-v1.json',
     ];
+    for (const file of vectors) {
+      expect(existsSync(new URL(`../../../${file}`, import.meta.url)), file).toBe(true);
+    }
     for (const row of explainCiSelection(vectors)) {
       expect(row.owner).toBe('tmt-colab');
       expect(row.rule).toBe('unmapped');
@@ -1357,27 +1280,26 @@ describe('component map', () => {
     return () => parseComponentMap(JSON.stringify(value));
   };
 
-  it('admits the canonical two-generator map and retains single-generator maps', () => {
+  it('pins the local Colab generated input', () => {
     expect(
       map.components
         .find((component) => component.name === 'tmt-colab')!
         .generatedInputs.map((entry) => entry.variable)
-    ).toEqual(['TMT_COLAB_APP_DIR', 'TMT_COLAB_HOSTING_DIR']);
-    const single = JSON.parse(mapText);
-    single.components['tmt-colab'].generatedInputs.pop();
-    expect(
-      parseComponentMap(JSON.stringify(single)).components.find(
-        (component) => component.name === 'tmt-colab'
-      )!.generatedInputs
-    ).toHaveLength(1);
+    ).toEqual(['TMT_COLAB_APP_DIR']);
   });
 
   it.each(['reversed', 'variable', 'generator', 'includeSite', 'third'])(
-    'rejects %s generated-input drift',
+    'rejects %s generated-input drift in a historical two-generator map',
     (drift) => {
       expect(
         invalid((value) => {
           const entries = value.components['tmt-colab'].generatedInputs;
+          entries.push({
+            ...entries[0],
+            variable: 'TMT_COLAB_HOSTING_DIR',
+            generator: 'extensions/tmt-colab/rust/tmt-colab/build/hosting.rs',
+            includeSite: 'extensions/tmt-colab/rust/tmt-colab/src/hosting.rs',
+          });
           if (drift === 'reversed') entries.reverse();
           else if (drift === 'third')
             entries.push({
@@ -1597,6 +1519,7 @@ describe('component map', () => {
       unitTests: 'success',
       e2eShard1: 'success',
       e2eShard2: 'skipped',
+      e2eShard3: 'skipped',
       runtimeBuild: 'success',
       packedInstall: 'skipped',
       macosRuntimeBuild: 'skipped',
@@ -1625,8 +1548,6 @@ describe('component map', () => {
     for (const unmapped of [
       'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
       'extensions/tmt-colab/contracts/vectors/authority-v1.json',
-      'extensions/tmt-colab/firestore/admission.rules',
-      'extensions/tmt-colab/scripts/cloud-sync-emulator.mjs',
     ]) {
       expect(explainCiSelection([unmapped], colab)[0], unmapped).toMatchObject({
         owner: 'tmt-colab',
@@ -1682,7 +1603,7 @@ describe('component map', () => {
     value.components.ops.scopedChecks.e2eFiles = [];
     const noE2e = parseComponentMap(JSON.stringify(value));
     expect(scopedChecks('ops', noE2e).e2eFiles).toEqual([]);
-    const skipped = { e2eShard1: 'skipped', e2eShard2: 'skipped' };
+    const skipped = { e2eShard1: 'skipped', e2eShard2: 'skipped', e2eShard3: 'skipped' };
     expect(e2eGatePasses('ops', skipped, noE2e)).toBe(true);
     expect(e2eGatePasses('ops', { ...skipped, e2eShard1: 'success' }, noE2e)).toBe(false);
     // Ops itself still names its files, so its first shard must run.
@@ -1891,11 +1812,8 @@ describe('Colab browser-only native scope', () => {
   it.each([
     'src/style.css',
     'src/reader.ts',
-    'src/hosted-reader.ts',
     'test/reader-editor-browser.tsx',
     'e2e/reader-editor.spec.ts',
-    'acceptance/hosted-reader.proof.ts',
-    'acceptance/harness/firestore-proxy.ts',
   ])('retains the browser consumer without full native work for %s', (relative) => {
     const file = app + relative;
     expect(selectNativeScope([file])).toBe('none');
@@ -1920,15 +1838,11 @@ describe('Colab browser-only native scope', () => {
     'src/app-build.ts',
     'src/main.tsx',
     'src/reader-main.tsx',
-    'src/hosted-main.tsx',
-    'src/hosted-entry.ts',
     'src/new.config.ts',
     'public/renderer.html',
     'index.html',
     'package.json',
     'vite.config.ts',
-    'playwright.hosted.config.ts',
-    'acceptance/hosted-bundle.spec.ts',
   ])('keeps native/build/entry/config input %s full', (relative) => {
     expect(selectNativeScope([app + relative])).toBe('full');
   });
@@ -1939,8 +1853,6 @@ describe('Colab browser-only native scope', () => {
     'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
     'extensions/tmt-colab/skills/tmt-colab/references/editing.md',
     'extensions/tmt-colab/contracts/vectors/authority-v1.json',
-    'extensions/tmt-colab/scripts/cloud-sync-emulator.mjs',
-    'extensions/tmt-colab/scripts/hosted-reader-emulator.mjs',
     'extensions/tmt-colab/typescript/colab-client/src/link.ts',
     'extensions/tmt-remote/typescript/remote-client/test/vectors.json',
     'typescript/scripts/ci-scope.mjs',
@@ -1956,14 +1868,16 @@ describe('Colab browser-only native scope', () => {
     expect(selectNativeScope([app + 'src/style.css', file])).toBe('full');
   });
 
-  it('keeps every tracked hosted-bundle input native as that consumer evolves', () => {
+  it('keeps tracked native served inputs in their declared scope', () => {
     const root = fileURLToPath(new URL('../../../', import.meta.url));
     const inventory: string = runPackedCommand('git', ['ls-files', '-z'], {
       cwd: root,
       env: process.env,
     });
-    const files = inventory.split('\0').filter((file) => file && selectColabHosted([file]));
-    expect(files).toContain(app + 'acceptance/hosted-bundle.spec.ts');
+    const files = inventory
+      .split('\0')
+      .filter((file) => file && selectColabServed([file], () => false));
+    expect(files).toContain(app + 'e2e/served.spec.ts');
     const browserOnly = new Set([
       app + 'src/reader-link.ts',
       app + 'src/reader.ts',
@@ -2083,6 +1997,7 @@ describe('remote Rust retains full CI coverage', () => {
       unitTests: 'success',
       e2eShard1: 'success',
       e2eShard2: 'success',
+      e2eShard3: 'success',
       runtimeBuild: 'success',
       packedInstall: 'success',
       macosRuntimeBuild: 'success',
@@ -2098,15 +2013,10 @@ describe('remote Rust retains full CI coverage', () => {
   });
 
   it.each([
-    {
-      discovery: 'door_lifecycle: test\n1 test, 0 benchmarks',
-      listStatus: 0,
-      testStatus: 0,
-      status: 0,
-    },
-    { discovery: '0 tests, 0 benchmarks', listStatus: 0, testStatus: 0, status: 1 },
-    { discovery: 'door_lifecycle: test', listStatus: 7, testStatus: 0, status: 7 },
-    { discovery: 'door_lifecycle: test', listStatus: 0, testStatus: 8, status: 8 },
+    { remote: true, checkStatus: 0, testStatus: 0, status: 0 },
+    { remote: false, checkStatus: 0, testStatus: 0, status: 1 },
+    { remote: true, checkStatus: 7, testStatus: 0, status: 7 },
+    { remote: true, checkStatus: 0, testStatus: 8, status: 8 },
   ])('executes producer discovery/compilation with status $status', (fixture) => {
     const workflow = readFileSync(
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
@@ -2130,9 +2040,15 @@ describe('remote Rust retains full CI coverage', () => {
         '#!/bin/sh\ncase "$*" in *--ignored*) echo "ignored: test";; *) printf "a: test\\nb: test\\nignored: test\\n";; esac\n',
         0o755
       );
+      const packageName = fixture.remote ? 'tmt-remote' : 'unrelated';
+      const packageRoot = path.join(root, 'extensions', packageName, 'rust', packageName);
+      const packageId = `path+file://${packageRoot}#0.1.0`;
       const build = JSON.stringify({
         reason: 'compiler-artifact',
         profile: { test: true },
+        package_id: packageId,
+        manifest_path: path.join(packageRoot, 'Cargo.toml'),
+        target: { name: 'fixture', kind: ['test'] },
         executable,
       });
       const example = path.join(root, 'rust/target/debug/examples/fixture-example');
@@ -2148,6 +2064,10 @@ describe('remote Rust retains full CI coverage', () => {
         'rust-suites': {
           fixture: {
             'binary-id': 'fixture',
+            'package-name': packageName,
+            'package-id': packageId,
+            'binary-name': 'fixture',
+            kind: 'test',
             'binary-path': executable,
             testcases: { a: { ignored: false }, b: { ignored: false }, ignored: { ignored: true } },
           },
@@ -2174,7 +2094,7 @@ console.log(JSON.stringify(inventory));
         `#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
-  'test --locked -p tmt-remote -- --list') printf '%s\\n' "$DISCOVERY"; exit "$LIST_STATUS" ;;
+  'check --locked -p tmt-remote --tests') exit "$CHECK_STATUS" ;;
   'test --locked --workspace --no-run --message-format=json') printf '%s\\n' "$BUILD"; exit "$TEST_STATUS" ;;
   'build --locked --workspace --examples --message-format=json') printf '%s\\n' "$EXAMPLES" ;;
 esac
@@ -2194,19 +2114,19 @@ esac
             EXAMPLES: examples,
             RUNNER_TEMP: path.join(root, 'temp'),
             K: '2',
-            DISCOVERY: fixture.discovery,
-            LIST_STATUS: String(fixture.listStatus),
+            CHECK_STATUS: String(fixture.checkStatus),
             TEST_STATUS: String(fixture.testStatus),
           },
           expectedStatus: fixture.status === 0 ? 0 : 1,
         }
       );
       const calls = readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
-      const expected = ['test --locked -p tmt-remote -- --list'];
-      if (fixture.status === 0 || fixture.testStatus !== 0)
+      const expected = ['check --locked -p tmt-remote --tests'];
+      if (fixture.checkStatus === 0)
         expected.push('test --locked --workspace --no-run --message-format=json');
-      if (fixture.status === 0) {
+      if (fixture.checkStatus === 0 && fixture.testStatus === 0)
         expected.push('build --locked --workspace --examples --message-format=json');
+      if (fixture.status === 0) {
         expect(
           JSON.parse(
             readFileSync(path.join(root, 'temp/workspace-proof/runtime-files.json'), 'utf8')
@@ -2217,98 +2137,11 @@ esac
       const phases = JSON.parse(
         readFileSync(path.join(root, 'temp/workspace-proof/phases.json'), 'utf8')
       );
-      if (fixture.listStatus !== 0) expect(phases[0].exit).toBe(fixture.listStatus);
+      if (fixture.checkStatus !== 0) expect(phases[0].exit).toBe(fixture.checkStatus);
       if (fixture.testStatus !== 0) expect(phases[1].exit).toBe(fixture.testStatus);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-});
-
-describe('hosted reader emulator selection', () => {
-  it.each([
-    'extensions/tmt-colab/typescript/app/src/hosted-reader.ts',
-    'extensions/tmt-colab/typescript/app/src/hosted-app.css',
-    'extensions/tmt-colab/typescript/app/src/admission.ts',
-    'extensions/tmt-colab/typescript/app/src/fold.ts',
-    'extensions/tmt-colab/typescript/app/src/fold-protocol.ts',
-    'extensions/tmt-colab/typescript/app/src/reader-link.ts',
-    'extensions/tmt-colab/typescript/app/src/objects.ts',
-    'extensions/tmt-colab/typescript/app/src/catchup.ts',
-    'extensions/tmt-colab/typescript/app/src/reader-keys.ts',
-    'extensions/tmt-colab/typescript/colab-client/src/link.ts',
-    'extensions/tmt-colab/typescript/app/acceptance/hosted-reader.proof.ts',
-    'extensions/tmt-colab/typescript/app/playwright.hosted.config.ts',
-    'extensions/tmt-colab/scripts/hosted-reader-emulator.mjs',
-    'extensions/tmt-colab/scripts/cloud-sync-emulator.mjs',
-    'extensions/tmt-colab/rust/tmt-colab/build/hosting.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/object_channel/cloud_sync/append.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/fold.rs',
-    'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.firestore.rules',
-    'extensions/tmt-remote/rust/tmt-remote/src/serve.rs',
-    'extensions/tmt-remote/rust/tmt-remote/src/object_service/requests.rs',
-    'extensions/tmt-remote/rust/tmt-remote/src/firestore_budget.rs',
-    'extensions/tmt-remote/rust/tmt-remote/assets/remote-v1.js',
-    'extensions/tmt-remote/rust/tmt-remote/assets/settings-v1.js',
-    'extensions/tmt-remote/rust/tmt-remote/examples/compose_hosting.rs',
-    'extensions/tmt-remote/typescript/remote-client/src/firebase-client.ts',
-    'extensions/tmt-remote/typescript/remote-client/src/browser.ts',
-    'extensions/tmt-remote/typescript/remote-client/firebase-build-pin.json',
-    '.github/workflows/ci.yml',
-    '.github/workflows/colab-browser.yml',
-    '.github/actions/hosted-reader-emulator/action.yml',
-    'typescript/scripts/ci-scope.mjs',
-  ])('selects the real producer/reader proof for %s', (file) => {
-    expect(selectHostedReaderEmulator([file])).toBe(true);
-    expect(selectHostedReaderEmulator(['README.md', file])).toBe(true);
-    expect(explainCiSelection([file])[0].colabHostedEmulator).toBe(true);
-  });
-
-  it.each([
-    'README.md',
-    'extensions/tmt-remote/rust/tmt-remote/tests/serve.rs',
-    'extensions/tmt-remote/rust/tmt-remote/docs/serve.md',
-    'extensions/tmt-remote/rust/tmt-remote/src-other/serve.rs',
-    'extensions/tmt-remote/typescript/remote-client/test/emulator/browser.spec.ts',
-    'extensions/tmt-remote/typescript/remote-client/test/emulator/colab-source.json',
-    'extensions/tmt-remote/typescript/remote-client/firebase-build-pin.json.bak',
-    'extensions/tmt-colab/typescript/app/src/page-list.tsx',
-    'extensions/tmt-colab/typescript/app/src/hosted.ts',
-    'extensions/tmt-colab/typescript/app/acceptance/hosted-bundle.spec.ts',
-    'extensions/tmt-colab/typescript/app/acceptance/ask.spec.ts',
-    'extensions/tmt-colab/typescript/colab-client/test/link.test.ts',
-    '.github/actions/hosted-reader-emulator-other/action.yml',
-  ])('does not expand the qualifier to unrelated/test-only input %s', (file) => {
-    expect(selectHostedReaderEmulator([file])).toBe(false);
-    expect(explainCiSelection([file])[0].colabHostedEmulator).toBe(false);
-  });
-
-  it('leaves empty, main and seed browser scope empty', () => {
-    expect(selectHostedReaderEmulator([])).toBe(false);
-    for (const mode of ['seed', 'full', 'main-full']) {
-      let outputs = '';
-      runCiScope([mode], {
-        cwd: '/unused',
-        stdout: { write: (text: string) => (outputs += text) },
-        stderr: { write: () => undefined },
-      });
-      expect(outputs).toContain('colab_hosted_emulator=false\n');
-    }
-  });
-
-  it('shows the same advisory predicate in path explanations and the evidence table', () => {
-    const paths = ['extensions/tmt-colab/typescript/app/src/hosted-reader.ts', 'README.md'];
-    const rows = explainCiSelection(paths);
-    const text = renderSelectionEvidence({
-      base: 'a'.repeat(40),
-      head: 'b'.repeat(40),
-      rows,
-      areas: selectCiAreas(paths),
-      digest: 'fixture',
-    });
-    expect(rows.map((row) => row.colabHostedEmulator)).toEqual([true, false]);
-    expect(text).toContain('colab-hosted-emulator');
-    expect(text).toContain('| `README.md` |');
   });
 });
 
@@ -2424,13 +2257,14 @@ describe('CI diff and command integration', () => {
         native: 'true',
         colab_harness: 'false',
         colab_app: 'false',
-        colab_hosted: 'false',
-        colab_hosted_emulator: 'false',
+        colab_served: 'false',
         native_scope: 'full',
         scoped_native_tests: '',
       });
       // Every retained scenario file is in exactly one of the two shards.
-      const shardFiles = [...full.e2e_shard_1.split(' '), ...full.e2e_shard_2.split(' ')];
+      const shardFiles = [full.e2e_shard_1, full.e2e_shard_2, full.e2e_shard_3].flatMap((files) =>
+        files.split(' ')
+      );
       expect(shardFiles.sort()).toEqual(listE2eFiles());
       expect(stderr.text()).toContain('### CI selection');
       expect(stderr.text()).toContain('native scope full.');
@@ -2454,8 +2288,7 @@ describe('CI diff and command integration', () => {
         native: 'true',
         colab_harness: 'false',
         colab_app: 'false',
-        colab_hosted: 'false',
-        colab_hosted_emulator: 'false',
+        colab_served: 'false',
         colab_chrome: 'false',
         browser_ui: 'false',
         native_scope: 'ops',
@@ -2463,14 +2296,12 @@ describe('CI diff and command integration', () => {
         native_notices: 'false',
         remote_runtime_proof: 'false',
         colab_runtime_proof: 'false',
-        remote_firestore: 'false',
-        colab_firestore: 'false',
-        native_sync_emulator: 'false',
         scoped_native_tests:
           'ops.test.ts extension-install.test.ts extension-upgrade-proof.test.ts native-installation.test.ts uninstall.test.ts',
         scoped_unit_tests: 'false',
         e2e_shard_1: 'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts',
         e2e_shard_2: '',
+        e2e_shard_3: '',
       });
       expect(scopedLog.text()).toContain('native scope ops.');
       // A real remote-only git diff must drive the full output consumed by the workflow.
@@ -2482,46 +2313,9 @@ describe('CI diff and command integration', () => {
       runCiScope([opsHead, remoteHead], { cwd: root, stdout: remoteOutput, stderr: remoteLog });
       expect(outputs(remoteOutput.text())).toEqual({
         ...full,
-        colab_hosted_emulator: 'true',
         remote_runtime_proof: 'true',
       });
-      expect(remoteLog.text()).toContain(
-        'Hosted reader emulator PR selection (hosted reader, native producer or qualifier inputs): true.'
-      );
-      expect(remoteLog.text()).toContain(
-        '| tmt-remote | remote-rust | native, colab-hosted-emulator |'
-      );
-      // The Rules emulator suite's fixtures select its Unit tests steps and stay a full native scope.
-      const rulesDir = 'extensions/tmt-remote/rust/tmt-remote/tests/fixtures/rules';
-      mkdirSync(path.join(root, rulesDir), { recursive: true });
-      writeFileSync(path.join(root, rulesDir, 'composed.rules'), '// x\n');
-      const rulesHead = commit();
-      const rulesOutput = capture();
-      runCiScope([remoteHead, rulesHead], { cwd: root, stdout: rulesOutput, stderr: capture() });
-      expect(outputs(rulesOutput.text())).toEqual({
-        ...full,
-        remote_firestore: 'true',
-        remote_runtime_proof: 'true',
-      });
-      const colabRulesDir = 'extensions/tmt-colab/firestore';
-      mkdirSync(path.join(root, colabRulesDir), { recursive: true });
-      writeFileSync(path.join(root, colabRulesDir, 'admission.rules'), '// Colab Rules\n');
-      const colabRulesHead = commit();
-      const colabRulesOutput = capture();
-      const colabRulesLog = capture();
-      runCiScope([rulesHead, colabRulesHead], {
-        cwd: root,
-        stdout: colabRulesOutput,
-        stderr: colabRulesLog,
-      });
-      expect(outputs(colabRulesOutput.text())).toEqual({
-        ...full,
-        colab_firestore: 'true',
-        colab_runtime_proof: 'true',
-      });
-      expect(colabRulesLog.text()).toContain(
-        'Colab Firestore Rules emulator selection (Unit tests job): true.'
-      );
+      expect(remoteLog.text()).toContain('| tmt-remote | remote-rust | native |');
 
       const officePath = path.join(root, 'extensions/tmt-office/docs/fixture.md');
       mkdirSync(path.dirname(officePath), { recursive: true });
@@ -2581,6 +2375,26 @@ describe('CI diff and command integration', () => {
     }
   }, 5000);
 
+  function withLockfileDiff(
+    before: string,
+    after: string,
+    inspect: (root: string, base: string, head: string) => void
+  ) {
+    const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-scope-lock-'));
+    const { git, commit } = fixtureGit(root);
+    try {
+      git(['init', '--quiet']);
+      mkdirSync(path.join(root, 'typescript'));
+      const lockPath = path.join(root, 'typescript/pnpm-lock.yaml');
+      writeFileSync(lockPath, before);
+      const base = commit();
+      writeFileSync(lockPath, after);
+      inspect(root, base, commit());
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
   it.each([
     ['false', 'an unrelated importer changes', lockFixture(), lockFixture('2.0.0')],
     [
@@ -2592,28 +2406,89 @@ describe('CI diff and command integration', () => {
   ])(
     'sets colab_app=%s when %s in a Git lockfile diff',
     (expected, _change, before, after) => {
-      const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-scope-lock-'));
-      const { git, commit } = fixtureGit(root);
-      try {
-        git(['init', '--quiet']);
-        mkdirSync(path.join(root, 'typescript'));
-        const lockPath = path.join(root, 'typescript/pnpm-lock.yaml');
-        writeFileSync(lockPath, before);
-        const base = commit();
-        writeFileSync(lockPath, after);
-        const head = commit();
+      withLockfileDiff(before, after, (root, base, head) => {
         const stdout = capture();
-        runCiScope([base, head], { cwd: root, stdout, stderr: capture() });
+        const stderr = capture();
+        runCiScope([base, head], { cwd: root, stdout, stderr });
+        const fallback = stderr
+          .text()
+          .split('\n')
+          .find((line) => line.startsWith('Colab app lockfile fallback'));
+        expect(fallback, fallback ?? 'Expected a real lockfile comparison').toBeUndefined();
         expect(outputs(stdout.text())).toMatchObject({
           colab_app: expected,
+          colab_served: expected,
           colab_chrome: 'true',
           colab_harness: 'true',
         });
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      });
     },
     5000
+  );
+
+  it.each([
+    [
+      'timeout',
+      { status: null, signal: 'SIGKILL', error: Object.assign(new Error(), { code: 'ETIMEDOUT' }) },
+      /Ruby parser timed out \(ETIMEDOUT\) after \d+ ms \(status none, signal SIGKILL\)/,
+    ],
+    [
+      'spawn error',
+      { status: null, error: Object.assign(new Error(), { code: 'ENOENT' }) },
+      /Ruby parser spawn error ENOENT after \d+ ms \(status none, signal none\)/,
+    ],
+    [
+      'exit status',
+      { status: 1, stderr: 'Psych parse error' },
+      /Ruby parser did not exit successfully after \d+ ms \(status 1, signal none\); stderr: Psych parse error/,
+    ],
+    [
+      'untrusted stderr',
+      { stderr: '\u001b[31m::warning::\u001b[0m\n<script>' + 'x'.repeat(350) },
+      /Ruby parser wrote stderr after \d+ ms \(status 0, signal none\); stderr: &#58;&#58;warning&#58;&#58; &#60;script&#62;x+\.\.\./,
+    ],
+    [
+      'closure error',
+      { stdout: '[{},{}]' },
+      /Lockfile parse or closure failed: Expected a lockfile scalar/,
+    ],
+  ] as const)(
+    'records the %s lockfile fallback without changing stdout',
+    (_kind, result, reason) => {
+      withLockfileDiff(lockFixture(), lockFixture('2.0.0'), (root, base, head) => {
+        const stdout = capture();
+        const stderr = capture();
+        const summaryFile = path.join(root, 'summary.md');
+        let calls = 0;
+        runCiScope([base, head], {
+          cwd: root,
+          stdout,
+          stderr,
+          summaryFile,
+          parseLockfiles: () => {
+            calls += 1;
+            return { status: 0, signal: null, stdout: '', stderr: '', ...result };
+          },
+        });
+        expect(calls).toBe(1);
+        expect(outputs(stdout.text())).toMatchObject({
+          colab_app: 'true',
+          colab_chrome: 'true',
+          colab_harness: 'true',
+        });
+        expect(stdout.text()).not.toContain('fallback');
+        const diagnostic = stderr
+          .text()
+          .split('\n')
+          .filter((line) => line.startsWith('Colab app lockfile fallback'));
+        expect(diagnostic).toHaveLength(1);
+        expect(diagnostic[0]).toMatch(reason);
+        expect(diagnostic[0].length).toBeLessThan(400);
+        expect(diagnostic[0]).not.toContain('::warning::');
+        expect(diagnostic[0]).not.toContain('<script>');
+        expect(readFileSync(summaryFile, 'utf8')).toBe(stderr.text());
+      });
+    }
   );
 
   it.each([
@@ -2754,12 +2629,8 @@ describe('CI diff and command integration', () => {
 
   it.each([
     '.github/workflows/colab-browser.yml',
-    'extensions/tmt-remote/typescript/remote-client/firebase-build-pin.json',
-    'extensions/tmt-remote/typescript/remote-client/vite.firebase.config.ts',
-    'extensions/tmt-colab/rust/tmt-colab/build/hosting.rs',
     'extensions/tmt-colab/typescript/app/package.json',
     'extensions/tmt-colab/typescript/app/vite.config.ts',
-    'extensions/tmt-colab/typescript/app/acceptance/hosted-bundle.spec.ts',
     'extensions/tmt-colab/rust/tmt-colab/src/serve.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/socket.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/door.rs',
@@ -2771,34 +2642,32 @@ describe('CI diff and command integration', () => {
     'extensions/tmt-colab/typescript/app/src/reader-main.tsx',
     'extensions/tmt-colab/typescript/app/src/reader.ts',
     'extensions/tmt-colab/typescript/app/e2e/served.spec.ts',
-  ])('selects the served and hosted job for %s', (file) => {
-    expect(selectColabHosted([file])).toBe(true);
-    expect(selectColabHosted(['.agents/skills/tmt-dev/references/development.md', file])).toBe(
+    'extensions/tmt-colab/typescript/app/src/index.tsx',
+    'extensions/tmt-colab/typescript/app/acceptance/page-save.spec.ts',
+    'design/browser-ui/src/browser-shell.tsx',
+  ])('selects the native served job for %s', (file) => {
+    expect(selectColabServed([file])).toBe(true);
+    expect(selectColabServed(['.agents/skills/tmt-dev/references/development.md', file])).toBe(
       true
     );
   });
 
-  // The pin manifest is the drift signal: Remote source or package edits do not select the job.
   it.each([
-    'extensions/tmt-remote/typescript/remote-client/src/firebase-client.ts',
     'extensions/tmt-remote/typescript/remote-client/package.json',
-    'extensions/tmt-remote/typescript/remote-client/firebase-build-pin.json.bak',
     'extensions/tmt-colab/rust/tmt-colab/src/serve_release.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/socket_tests.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/readers/tests.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/object_channel/cloud_sync/reader.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/sync.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/deploy_declaration.rs',
-    'extensions/tmt-colab/typescript/app/src/index.tsx',
-    'extensions/tmt-colab/typescript/app/acceptance/page-save.spec.ts',
+    'design/browser-ui/docs/tui/browser.spec.ts',
+    'design/browser-ui/docs/tui/playwright.config.ts',
+    'design/browser-ui/docs/tui/README.md',
     '.github/workflows/ci.yml',
     '.agents/skills/tmt-dev/references/development.md',
-  ])('does not select the hosted bundle spec for %s', (file) => {
-    expect(selectColabHosted([file])).toBe(false);
+  ])('does not select the native served job for %s', (file) => {
+    expect(selectColabServed([file])).toBe(false);
   });
 
-  it('does not select the hosted bundle spec for an empty diff', () => {
-    expect(selectColabHosted([])).toBe(false);
+  it('does not select the native served job for an empty diff', () => {
+    expect(selectColabServed([])).toBe(false);
   });
 
   // The chrome fixture mounts the real router and pages, so any app input selects the gating job,
@@ -2827,7 +2696,7 @@ describe('CI diff and command integration', () => {
     'extensions/tmt-colab/rust/tmt-colab/src/serve_release.rs',
     'extensions/tmt-colab/rust/tmt-colab/src/deploy_declaration.rs',
     'extensions/tmt-colab/rust/tmt-colab/tests/state.rs',
-    'extensions/tmt-remote/typescript/remote-client/src/firebase-client.ts',
+    'extensions/tmt-remote/typescript/remote-client/src/browser.ts',
     '.agents/skills/tmt-dev/references/development.md',
     'unknown/input',
   ])('does not select the Colab chrome spec for %s', (file) => {
@@ -2844,212 +2713,6 @@ describe('CI diff and command integration', () => {
       JSON.stringify({ components: { cli: { owns: ['.'] } }, rules: [] })
     );
     expect(selectColabApp(['extensions/tmt-colab/typescript/app/src/index.ts'], map)).toBe(false);
-  });
-
-  it.each([
-    'extensions/tmt-remote/rust/tmt-remote/tests/emulator/suite.mjs',
-    'extensions/tmt-remote/rust/tmt-remote/tests/emulator/firebase.json',
-    'extensions/tmt-remote/rust/tmt-remote/tests/emulator/Dockerfile',
-    'extensions/tmt-remote/rust/tmt-remote/tests/fixtures/rules/composed.rules',
-    'extensions/tmt-remote/rust/tmt-remote/tests/fixtures/rules/hostile/path-literal.rules',
-    'extensions/tmt-remote/rust/tmt-remote/src/rules.rs',
-    'extensions/tmt-remote/rust/tmt-remote/assets/remote-v1.js',
-    '.github/workflows/ci.yml',
-  ])('selects the Remote Firestore Rules emulator steps for %s', (file) => {
-    expect(selectRemoteFirestore([file])).toBe(true);
-    expect(selectRemoteFirestore(['.agents/skills/tmt-dev/references/development.md', file])).toBe(
-      true
-    );
-    // The steps live in the Unit tests job, which runs only for a full native scope: a selected
-    // path must never be scoped away, or the selected steps would be skipped unexpectedly.
-    expect(selectNativeScope([file])).toBe('full');
-  });
-
-  it.each([
-    'extensions/tmt-remote/rust/tmt-remote/tests/emulator-other/suite.mjs',
-    'extensions/tmt-remote/rust/tmt-remote/tests/fixtures/declarations/colab-firestore.json',
-    'extensions/tmt-remote/rust/tmt-remote/tests/fixtures/rules-other/x.rules',
-    'extensions/tmt-remote/rust/tmt-remote/src/deploy_plan.rs',
-    'extensions/tmt-remote/rust/tmt-remote/assets/settings-v1.js',
-    'extensions/tmt-remote/rust/tmt-remote/tests/rules.rs',
-    '.github/workflows/colab-browser.yml',
-    '.agents/skills/tmt-dev/references/development.md',
-    'unknown/input',
-  ])('does not select the Remote Firestore Rules emulator steps for %s', (file) => {
-    expect(selectRemoteFirestore([file])).toBe(false);
-  });
-
-  it('does not select the Rules emulator steps for an empty diff', () => {
-    expect(selectRemoteFirestore([])).toBe(false);
-  });
-  it('runs the Rules emulator in its pinned, fail-closed selected Unit consumer', () => {
-    const read = (file: string) =>
-      readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-    const ci = read('.github/workflows/ci.yml');
-    const job = ci.slice(ci.indexOf('\n  unit-rules:'), ci.indexOf('\n  unit-tests:'));
-    const steps = job.slice(job.indexOf('# Firestore Rules emulator suites'), job.length);
-    expect(ci).toContain(
-      "      remote_firestore: ${{ steps.mainfull.outputs.remote_firestore || steps.scope.outputs.remote_firestore || steps.queue.outputs.remote_firestore || 'false' }}"
-    );
-    expect(
-      steps.match(/^        if: needs\.changes\.outputs\.remote_firestore == 'true'$/gm)
-    ).toHaveLength(3);
-    expect(
-      steps.match(/^        if: needs\.changes\.outputs\.colab_firestore == 'true'$/gm)
-    ).toHaveLength(1);
-    expect(steps).toContain('timeout-minutes: 8');
-    expect(steps).toContain('test -n "$JAVA_HOME_21_X64"');
-    expect(steps).toContain('"$JAVA_HOME_21_X64/bin/java" -version');
-    // Only the shared locked installer; no third-party action, retry, cache or relaxed failure.
-    for (const forbidden of ['continue-on-error', 'retry', 'cache', '|| true']) {
-      expect(steps).not.toContain(forbidden);
-    }
-    // Both retained emulator suites use the same pinned tools.
-    const pin = 'firebase-tools@15.29.0';
-    for (const file of [
-      'extensions/tmt-remote/rust/tmt-remote/tests/emulator/Dockerfile',
-      'extensions/tmt-colab/rust/tmt-colab/tests/emulator/Dockerfile',
-    ]) {
-      expect(read(file)).toContain(pin);
-    }
-    expect(steps).toContain('uses: ./.github/actions/setup-firebase-tools');
-    const javaImage = /eclipse-temurin:21-jre-jammy@sha256:[0-9a-f]{64}/;
-    expect(
-      read('extensions/tmt-remote/rust/tmt-remote/tests/emulator/Dockerfile').match(javaImage)?.[0]
-    ).toBe(
-      read('extensions/tmt-colab/rust/tmt-colab/tests/emulator/Dockerfile').match(javaImage)?.[0]
-    );
-  });
-
-  it.each([
-    'extensions/tmt-colab/firestore/admission.rules',
-    'extensions/tmt-colab/firestore/declaration.json',
-    'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.json',
-    'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.firestore.rules',
-    'extensions/tmt-colab/contracts/vectors/deploy-declaration-reference.py',
-    'extensions/tmt-colab/rust/tmt-colab/tests/emulator/suite.mjs',
-    'extensions/tmt-colab/rust/tmt-colab/tests/emulator/firebase.json',
-    'extensions/tmt-colab/rust/tmt-colab/tests/emulator/Dockerfile',
-    '.github/workflows/ci.yml',
-  ])('selects the Colab Firestore Rules emulator steps for %s', (file) => {
-    expect(selectColabFirestore([file])).toBe(true);
-    expect(selectColabFirestore(['.agents/skills/tmt-dev/references/development.md', file])).toBe(
-      true
-    );
-    expect(selectNativeScope([file])).toBe('full');
-  });
-
-  it.each([
-    'extensions/tmt-colab/firestore-other/admission.rules',
-    'extensions/tmt-colab/contracts/vectors/other.json',
-    'extensions/tmt-colab/contracts/vectors/deploy-declaration.json',
-    'extensions/tmt-colab/rust/tmt-colab/tests/emulator-other/suite.mjs',
-    'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
-    'extensions/tmt-colab/typescript/colab-client/src/index.ts',
-    'extensions/tmt-remote/rust/tmt-remote/src/rules.rs',
-    '.agents/skills/tmt-dev/references/development.md',
-    'unknown/input',
-  ])('does not select the Colab Firestore Rules emulator steps for %s', (file) => {
-    expect(selectColabFirestore([file])).toBe(false);
-  });
-
-  it('keeps Colab emulator execution selected, pinned and fail closed in the Rules consumer', () => {
-    expect(selectColabFirestore([])).toBe(false);
-    const read = (file: string) =>
-      readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-    const ci = read('.github/workflows/ci.yml');
-    const job = ci.slice(ci.indexOf('\n  unit-rules:'), ci.indexOf('\n  unit-tests:'));
-    expect(ci).toContain(
-      "      colab_firestore: ${{ steps.mainfull.outputs.colab_firestore || steps.scope.outputs.colab_firestore || steps.queue.outputs.colab_firestore || 'false' }}"
-    );
-    expect(job).toContain(
-      "if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')"
-    );
-    expect(job).toContain('timeout-minutes: 15');
-    const steps = job.slice(job.indexOf('# Firestore Rules emulator suites'), job.length);
-    expect(steps.match(/uses: \.\/\.github\/actions\/setup-firebase-tools/g)).toHaveLength(1);
-    const colab = steps.slice(
-      steps.indexOf('- name: Run the Colab Firestore Rules emulator suite')
-    );
-    expect(colab).toContain("if: needs.changes.outputs.colab_firestore == 'true'");
-    expect(colab).toContain('timeout-minutes: 8');
-    expect(colab).toContain('firebase emulators:exec --only firestore --project demo-tmt-colab');
-    expect(colab).toContain(
-      '--config /c/rust/tmt-colab/tests/emulator/firebase.json --non-interactive'
-    );
-    expect(colab).toContain("'node --test /c/rust/tmt-colab/tests/emulator/suite.mjs'");
-    expect(colab).toContain(
-      'docker build --tag "$image" extensions/tmt-colab/rust/tmt-colab/tests/emulator'
-    );
-    expect(colab).toContain('docker run --rm --init --network none');
-    expect(colab).toContain('--volume "$GITHUB_WORKSPACE/extensions/tmt-colab:/c:ro" "$image"');
-    expect(colab).toContain('trap cleanup EXIT');
-    expect(colab).toContain('docker image rm "$image"');
-    expect(colab.match(/--volume /g)).toHaveLength(1);
-    expect(colab).not.toMatch(/--env|--mount|--network host|--privileged|secrets\./);
-    expect(steps).not.toMatch(/continue-on-error|\|\| true|secrets\./);
-    expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.12.1');
-    expect(read('extensions/tmt-colab/rust/tmt-colab/tests/emulator/Dockerfile')).toContain(
-      'node:26.12.1-'
-    );
-  });
-
-  it.each([
-    { build: 0, suite: 0, cleanup: 0, status: 0 },
-    { build: 23, suite: 0, cleanup: 0, status: 23 },
-    { build: 0, suite: 7, cleanup: 0, status: 7 },
-    { build: 0, suite: 0, cleanup: 9, status: 1 },
-  ])('propagates Colab Docker build/suite/cleanup status $status', (fixture) => {
-    const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-    const step = ci
-      .split('      - name: Run the Colab Firestore Rules emulator suite\n')[1]
-      .split('\n  unit-tests:')[0];
-    const script = step.split('        run: |\n')[1].replace(/^ {10}/gm, '');
-    const root = mkdtempSync(path.join(tmpdir(), 'tmt-colab-rules-ci-'));
-    try {
-      writeExecutable(
-        path.join(root, 'docker'),
-        `#!/bin/sh
-printf '%s\\n' "$*" >> "$CALLS"
-case "$1" in
-  build) exit "$BUILD_STATUS" ;;
-  run) exit "$SUITE_STATUS" ;;
-  image) exit "$CLEANUP_STATUS" ;;
-  *) exit 99 ;;
-esac
-`
-      );
-      runPackedCommand('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
-        cwd: root,
-        env: {
-          ...process.env,
-          PATH: `${root}:${process.env.PATH}`,
-          GITHUB_RUN_ID: '123',
-          GITHUB_RUN_ATTEMPT: '1',
-          GITHUB_WORKSPACE: root,
-          CALLS: path.join(root, 'calls'),
-          BUILD_STATUS: String(fixture.build),
-          SUITE_STATUS: String(fixture.suite),
-          CLEANUP_STATUS: String(fixture.cleanup),
-        },
-        expectedStatus: fixture.status,
-      });
-      const calls = readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
-      expect(calls[0]).toBe(
-        'build --tag tmt-colab-rules:123-1 extensions/tmt-colab/rust/tmt-colab/tests/emulator'
-      );
-      if (fixture.build !== 0) {
-        expect(calls).toHaveLength(1);
-      } else {
-        expect(calls).toHaveLength(3);
-        expect(calls[1]).toContain(
-          `run --rm --init --network none --volume ${root}/extensions/tmt-colab:/c:ro tmt-colab-rules:123-1 firebase emulators:exec`
-        );
-        expect(calls[2]).toBe('image rm tmt-colab-rules:123-1');
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 
   it('requires mapped Colab ownership and does not expand empty advisory scope', () => {
@@ -3128,6 +2791,7 @@ esac
         native_scope: 'none',
         e2e_shard_1: '',
         e2e_shard_2: '',
+        e2e_shard_3: '',
       });
       expect(docsRun.evidence).toContain(`${base.slice(0, 12)}..${docs.slice(0, 12)}`);
       expect(docsRun.evidence).toContain('.agents/first.md');
@@ -3139,6 +2803,7 @@ esac
         native: 'true',
         native_scope: 'ops',
         e2e_shard_2: '',
+        e2e_shard_3: '',
       });
       expect(opsRun.outputs.e2e_shard_1).toBe(
         'ops.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts'
@@ -3152,8 +2817,7 @@ esac
       expect(select(['merge-group', office]).outputs).toMatchObject({
         colab_harness: 'false',
         colab_app: 'false',
-        colab_hosted: 'false',
-        colab_hosted_emulator: 'false',
+        colab_served: 'false',
       });
       expect(select(['merge-group', shared]).outputs).toEqual(full);
       git(['update-ref', 'refs/remotes/origin/main', docs]);
@@ -3175,12 +2839,6 @@ esac
         });
         expect(fallback.evidence).toContain('diff unreadable; using full verification');
       }
-      const colabRules = commit('extensions/tmt-colab/firestore/admission.rules', '// rules');
-      const colabQueue = select(['merge-group', colabRules]);
-      expect(colabQueue.outputs).toMatchObject({ native_scope: 'full', colab_firestore: 'true' });
-      expect(colabQueue.outputs).toEqual(select([base, colabRules]).outputs);
-      expect(select(['full']).outputs.colab_firestore).toBe('false');
-      expect(select(['seed']).outputs.colab_firestore).toBe('false');
       const chromeHead = commit('extensions/tmt-colab/rust/tmt-colab/src/chrome.rs', '// chrome');
       const chromeQueue = select(['merge-group', chromeHead]);
       expect(chromeQueue.outputs.colab_chrome).toBe('true');
@@ -3342,12 +3000,13 @@ describe('required CI gate', () => {
     expect(ciGatePasses(native[0], [...native[1]])).toBe(true);
   });
 
-  /** The results of the eight native jobs, all `success` unless overridden. */
+  /** The results of the nine native jobs, all `success` unless overridden. */
   const native = (overrides: Record<string, string> = {}) => ({
     nativeRust: 'success',
     unitTests: 'success',
     e2eShard1: 'success',
     e2eShard2: 'success',
+    e2eShard3: 'success',
     runtimeBuild: 'success',
     packedInstall: 'success',
     macosRuntimeBuild: 'success',
@@ -3359,6 +3018,7 @@ describe('required CI gate', () => {
     unitTests: 'skipped',
     e2eShard1: 'skipped',
     e2eShard2: 'skipped',
+    e2eShard3: 'skipped',
     runtimeBuild: 'skipped',
     packedInstall: 'skipped',
     macosRuntimeBuild: 'skipped',
@@ -3367,6 +3027,7 @@ describe('required CI gate', () => {
   const opsRun = native({
     unitTests: 'skipped',
     e2eShard2: 'skipped',
+    e2eShard3: 'skipped',
     runtimeBuild: 'skipped',
     packedInstall: 'skipped',
     macosRuntimeBuild: 'skipped',
@@ -3502,36 +3163,20 @@ describe('required CI gate', () => {
 
   describe('Docker E2E gate', () => {
     it.each([
-      ['full', 'success', 'success'],
-      ['ops', 'success', 'skipped'],
-      ['none', 'skipped', 'skipped'],
-    ])(
-      'passes for %s only with the results the selector implies (%s, %s)',
-      (scope, first, second) => {
-        expect(e2eGatePasses(scope, { e2eShard1: first, e2eShard2: second })).toBe(true);
+      ['full', 'success', 'success', 'success'],
+      ['ops', 'success', 'skipped', 'skipped'],
+      ['none', 'skipped', 'skipped', 'skipped'],
+    ])('requires all three exact results for %s', (scope, e2eShard1, e2eShard2, e2eShard3) => {
+      const results = { e2eShard1, e2eShard2, e2eShard3 };
+      expect(e2eGatePasses(scope, results)).toBe(true);
+      expect(e2eGatePasses('', results)).toBe(false);
+      expect(e2eGatePasses('unknown', results)).toBe(false);
+      for (const [key, expected] of Object.entries(results)) {
+        for (const value of ['success', 'skipped', 'cancelled', 'failure', '', undefined]) {
+          if (value === expected) continue;
+          expect(e2eGatePasses(scope, { ...results, [key]: value }), key).toBe(false);
+        }
       }
-    );
-
-    it.each([
-      ['full', 'skipped', 'success', 'a selected shard that was skipped'],
-      ['full', 'success', 'skipped', 'a selected shard that was skipped'],
-      ['full', 'skipped', 'skipped', 'both shards skipped although native work was selected'],
-      ['full', 'cancelled', 'success', 'a cancelled shard'],
-      ['full', 'success', 'cancelled', 'a cancelled shard'],
-      ['full', 'failure', 'success', 'a failed shard'],
-      ['full', 'success', '', 'a missing shard result'],
-      ['full', '', '', 'both results missing'],
-      ['ops', 'skipped', 'skipped', 'the Ops shard skipped'],
-      ['ops', 'cancelled', 'skipped', 'the Ops shard cancelled'],
-      ['ops', 'success', 'success', 'a second shard that must be skipped'],
-      ['ops', 'success', 'failure', 'a second shard that ran and failed'],
-      ['none', 'success', 'skipped', 'a shard that ran although nothing was selected'],
-      ['none', 'skipped', 'success', 'a shard that ran although nothing was selected'],
-      ['none', 'failure', 'failure', 'failed shards although nothing was selected'],
-      ['', 'skipped', 'skipped', 'an unavailable selector scope'],
-      ['unknown', 'success', 'success', 'an unknown scope'],
-    ])('rejects %s with (%s, %s): %s', (scope, first, second) => {
-      expect(e2eGatePasses(scope, { e2eShard1: first, e2eShard2: second })).toBe(false);
     });
 
     it('rejects results that are not there at all', () => {
@@ -3580,26 +3225,28 @@ describe('required CI gate', () => {
       expect(PROCESS_JOBS).toHaveLength(3);
     });
 
-    it('fails the command with the same rules, and needs exactly two shard results', () => {
+    it('fails the command with the same rules, and needs exactly three shard results', () => {
       const io = () => ({
         cwd: fileURLToPath(new URL('../../../', import.meta.url)),
         stdout: { write: () => {} },
         stderr: { write: () => {} },
       });
-      runCiScope(['gate-e2e', 'full', 'success', 'success'], io());
-      runCiScope(['gate-e2e', 'ops', 'success', 'skipped'], io());
-      runCiScope(['gate-e2e', 'none', 'skipped', 'skipped'], io());
+      runCiScope(['gate-e2e', 'full', 'success', 'success', 'success'], io());
+      runCiScope(['gate-e2e', 'ops', 'success', 'skipped', 'skipped'], io());
+      runCiScope(['gate-e2e', 'none', 'skipped', 'skipped', 'skipped'], io());
       for (const args of [
-        ['gate-e2e', 'full', 'success', 'skipped'],
-        ['gate-e2e', 'full', 'success'],
-        ['gate-e2e', 'full', 'success', 'success', 'success'],
-        ['gate-e2e', 'none', 'success', 'skipped'],
-        ['gate-e2e', 'full', 'success', 'cancelled'],
-        ['gate-e2e', '', 'skipped', 'skipped'],
+        ['gate-e2e', 'full', 'success', 'skipped', 'success'],
+        ['gate-e2e', 'full', 'success', 'success'],
+        ['gate-e2e', 'full', 'success', 'success', 'success', 'success'],
+        ['gate-e2e', 'none', 'success', 'skipped', 'skipped'],
+        ['gate-e2e', 'full', 'success', 'success', 'cancelled'],
+        ['gate-e2e', 'full', 'success', 'success', 'skipped'],
+        ['gate-e2e', '', 'skipped', 'skipped', 'skipped'],
       ]) {
         expect(() => runCiScope(args, io()), args.join(' ')).toThrow('Docker E2E shards');
       }
       const queueResults = [
+        'success',
         'success',
         'success',
         'success',
@@ -3631,6 +3278,7 @@ describe('required CI gate', () => {
           'skipped',
           'skipped',
           'skipped',
+          'skipped',
         ],
         io()
       );
@@ -3640,6 +3288,7 @@ describe('required CI gate', () => {
             'gate-native',
             'true',
             'full',
+            'success',
             'success',
             'success',
             'success',
@@ -3679,20 +3328,14 @@ describe('required CI gate', () => {
       '- target: x86_64-unknown-linux-musl',
       '- target: aarch64-unknown-linux-musl',
     ]);
-    expect(macBuild.match(/- target: (.+)/g)).toEqual([
-      '- target: x86_64-apple-darwin',
-      '- target: aarch64-apple-darwin',
-    ]);
+    expect(macBuild.match(/- target: (.+)/g)).toEqual(['- target: aarch64-apple-darwin']);
     expect(packed.match(/- label: (.+)/g)).toEqual([
       '- label: Linux glibc x64',
       '- label: Linux glibc arm64',
       '- label: Linux musl x64',
       '- label: Linux musl arm64',
     ]);
-    expect(macPacked.match(/- label: (.+)/g)).toEqual([
-      '- label: macOS x64',
-      '- label: macOS arm64',
-    ]);
+    expect(macPacked.match(/- label: (.+)/g)).toEqual(['- label: macOS arm64']);
     expect(macBuild).toContain(
       "if: needs.changes.outputs.macos == 'true' && needs.changes.outputs.native_scope == 'full'"
     );
@@ -3726,11 +3369,10 @@ describe('required CI gate', () => {
     const job = (id: string) => workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
     const tooling = job('unit-tooling'),
       shell = job('unit-shell'),
-      rules = job('unit-rules'),
       gate = job('unit-tests');
     for (const [group, name] of Object.entries(UNIT_CONSUMER_NAMES))
       expect(job(`unit-${group}`)).toContain(`name: ${name}\n`);
-    for (const consumer of [tooling, shell, rules]) {
+    for (const consumer of [tooling, shell]) {
       expect(consumer).toContain('needs: [changes, native-runtime-build]');
       expect(consumer).toContain('runs-on: ubuntu-latest');
       expect(consumer).toContain('timeout-minutes: 15');
@@ -3752,16 +3394,10 @@ describe('required CI gate', () => {
       expect(consumer).toContain('overwrite: true');
       expect(consumer).toContain('if: always()');
     }
-    expect(rules).toContain(
-      "&& (needs.changes.outputs.remote_firestore == 'true' || needs.changes.outputs.colab_firestore == 'true')"
-    );
-    expect(gate).toContain('needs: [changes, unit-tooling, unit-shell, unit-rules]');
+    expect(gate).toContain('needs: [changes, unit-tooling, unit-shell]');
     for (const [variable, expression] of [
       ['TOOLING_RESULT', 'needs.unit-tooling.result'],
       ['SHELL_RESULT', 'needs.unit-shell.result'],
-      ['RULES_RESULT', 'needs.unit-rules.result'],
-      ['REMOTE_RULES', 'needs.changes.outputs.remote_firestore'],
-      ['COLAB_RULES', 'needs.changes.outputs.colab_firestore'],
     ])
       expect(gate).toContain(`${variable}: \${{ ${expression} }}`);
     expect(gate).toContain('node scripts/unit-test-consumers.mjs results');
@@ -3864,12 +3500,9 @@ describe('required CI gate', () => {
         .map((line) => line.split('='))
     );
     expect(outputs).toMatchObject({ native: 'true', native_scope: 'full' });
-    const first = outputs.e2e_shard_1.split(' ');
-    const second = outputs.e2e_shard_2.split(' ');
-    expect(first.length).toBeGreaterThan(0);
-    expect(second.length).toBeGreaterThan(0);
-    expect(first.filter((file) => second.includes(file))).toEqual([]);
-    expect([...first, ...second].sort()).toEqual(listE2eFiles());
+    const shards = [outputs.e2e_shard_1, outputs.e2e_shard_2, outputs.e2e_shard_3];
+    for (const files of shards) expect(files).not.toBe('');
+    expect(shards.flatMap((files) => files.split(' ')).sort()).toEqual(listE2eFiles());
     expect(stderr.text()).toContain('Weekly/manual retained-product verification.');
     const workflow = readFileSync(
       new URL('../../../.github/workflows/ci.yml', import.meta.url),
@@ -4232,7 +3865,7 @@ describe('required CI gate', () => {
         }));
 
     const changes = job('changes');
-    for (const output of ['scoped_native_tests', 'e2e_shard_1', 'e2e_shard_2']) {
+    for (const output of ['scoped_native_tests', 'e2e_shard_1', 'e2e_shard_2', 'e2e_shard_3']) {
       expect(changes).toContain(
         `${output}: \${{ steps.mainfull.outputs.${output} || steps.scope.outputs.${output} || steps.queue.outputs.${output} }}`
       );
@@ -4299,7 +3932,7 @@ describe('required CI gate', () => {
     expect(job('native-msrv')).toContain('sh scripts/install-ci-rust.sh "$MSRV" --profile minimal');
     expect(job('native-msrv')).not.toMatch(/install-ci-rust\.sh \d/);
     expect(job('native-msrv')).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
-    // The E2E suite is two shard jobs; only the first runs for a scoped component that
+    // The E2E suite is three shard jobs; only the first runs for a scoped component that
     // names E2E files, and only the first of a full run also runs the Rust adapter tests.
     // An empty file list would make the harness run every file, so it skips the job.
     expect(job('docker-e2e-shard-1')).toContain(
@@ -4311,22 +3944,22 @@ describe('required CI gate', () => {
     expect(job('docker-e2e-shard-1')).toContain(
       "TMT_E2E_ADAPTER_TESTS: ${{ needs.changes.outputs.native_scope == 'full' && '1' || '0' }}"
     );
-    expect(job('docker-e2e-shard-2')).toContain(
-      "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
-    );
-    expect(job('docker-e2e-shard-2')).toContain(
-      'TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_2 }}'
-    );
-    expect(job('docker-e2e-shard-2')).toContain("TMT_E2E_ADAPTER_TESTS: '0'");
-    // Both shards run the same steps (a YAML alias), so they cannot drift apart.
     expect(job('docker-e2e-shard-1')).toContain('steps: &docker-e2e-steps');
-    expect(job('docker-e2e-shard-2')).toContain('steps: *docker-e2e-steps');
+    for (const index of [2, 3]) {
+      const worker = job(`docker-e2e-shard-${index}`);
+      expect(worker).toContain(
+        `if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_${index} != ''`
+      );
+      expect(worker).toContain(`TMT_E2E_FILES: \${{ needs.changes.outputs.e2e_shard_${index} }}`);
+      expect(worker).toContain("TMT_E2E_ADAPTER_TESTS: '0'");
+      expect(worker).toContain('steps: *docker-e2e-steps');
+    }
     const dockerSteps = job('docker-e2e-shard-1').split('steps: &docker-e2e-steps')[1];
     expect(dockerSteps).toContain('uses: actions/setup-node@v4');
-    expect(dockerSteps).toContain('node-version: 26.12.1');
+    expect(dockerSteps).toContain('node-version: 26.14.0');
     expect(dockerSteps).toContain('run: node scripts/run-e2e.mjs');
     expect(dockerSteps).not.toMatch(/setup-tooling|pnpm|corepack|Install dependencies/);
-    for (const name of ['docker-e2e-shard-1', 'docker-e2e-shard-2']) {
+    for (const name of ['docker-e2e-shard-1', 'docker-e2e-shard-2', 'docker-e2e-shard-3']) {
       expect(job(name).match(/^ {4}runs-on: (.+)$/gm)).toEqual(['    runs-on: ubuntu-latest']);
     }
     const builder = steps(job('docker-e2e-shard-1')).find((step) =>
@@ -4385,16 +4018,19 @@ describe('required CI gate', () => {
       "await run('docker', ['image', 'rm', '--force', image]"
     );
 
-    // `Docker E2E`, the required check, is a gate over exactly the two shards.
+    // `Docker E2E`, the required check, is a gate over exactly the three shards.
     const e2eGate = job('docker-e2e');
     expect(e2eGate).toContain('name: Docker E2E\n');
-    expect(e2eGate).toContain('needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2]');
+    expect(e2eGate).toContain(
+      'needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2, docker-e2e-shard-3]'
+    );
     // Like the other gates, only for verification events: a seeding run has no gate to satisfy.
     expect(e2eGate).toContain("if: ${{ always() && needs.changes.outputs.verify != 'false' }}");
     expect(e2eGate).toContain('SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}');
     expect(e2eGate).toContain('SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}');
+    expect(e2eGate).toContain('SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}');
     expect(e2eGate).toContain(
-      'ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT"'
+      'ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"'
     );
     // Each required check name belongs to exactly one job, and no shard reuses one.
     for (const required of [
@@ -4406,7 +4042,7 @@ describe('required CI gate', () => {
     ]) {
       expect(workflow.match(new RegExp(`^ {4}name: ${required}$`, 'gm')), required).toHaveLength(1);
     }
-    expect(workflow.match(/^ {4}name: Docker E2E shard \d\/2$/gm)).toHaveLength(2);
+    expect(workflow.match(/^ {4}name: Docker E2E shard \d\/3$/gm)).toHaveLength(3);
     expect(job('unit-tooling')).toContain(
       'name: runtime-x86_64-unknown-linux-musl\n          path: rust/target/debug'
     );
@@ -4452,21 +4088,7 @@ describe('required CI gate', () => {
       steps(job(worker))
         .filter((step) => step.scope === `needs.changes.outputs.native_scope == '${scope}'`)
         .map((step) => step.name);
-    expect(scoped('native-clippy', 'full')).toEqual([
-      'Lint workspace',
-      'Set up Node.js for the Remote emulator lint',
-      'Lint Remote emulator proof targets',
-    ]);
-    // The required clippy job compiles every Remote target with the emulator feature (#5003);
-    // the script holds the flag, because Remote's test_emulator_guard keeps it out of .github/.
-    expect(
-      steps(job('native-clippy')).find(({ name }) => name === 'Lint Remote emulator proof targets')
-        ?.body
-    ).toContain('        run: node typescript/scripts/remote-emulator-lint.mjs');
-    expect(job('native-clippy')).not.toMatch(/--features|--all-features|test-emulator/);
-    expect(REMOTE_EMULATOR_LINT.join(' ')).toBe(
-      'cargo clippy --locked -p tmt-remote --all-targets --features test-emulator -- -D warnings'
-    );
+    expect(scoped('native-clippy', 'full')).toEqual(['Lint workspace']);
     expect(scoped('native-clippy', 'ops')).toEqual(['Lint Ops']);
     expect(job('native-workspace-tests')).toContain(
       'uses: ./.github/workflows/workspace-partitions.yml'
@@ -4552,13 +4174,14 @@ describe('required CI gate', () => {
     const gate = job('native-install-gate');
     expect(gate).toContain('NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}');
     expect(gate).toContain(
-      'ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"'
+      'ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"'
     );
     for (const [variable, jobName] of [
       ['CONTRACT_RESULT', 'native-rust'],
       ['UNIT_RESULT', 'unit-tests'],
       ['SHARD_1_RESULT', 'docker-e2e-shard-1'],
       ['SHARD_2_RESULT', 'docker-e2e-shard-2'],
+      ['SHARD_3_RESULT', 'docker-e2e-shard-3'],
       ['BUILD_RESULT', 'native-runtime-build'],
       ['MATRIX_RESULT', 'packed-native-install'],
       ['MACOS_BUILD_RESULT', 'native-runtime-build-macos'],
@@ -4709,9 +4332,6 @@ describe('required CI gate', () => {
     expect(acceptance).toContain('TMT_ACCEPTANCE_STARTED_AT=$(date +%s)');
     expect(acceptance).not.toContain('actions: read');
     expect(acceptance).toContain('node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm');
-    expect(acceptance).toContain(
-      'name: Prove the real producer and hosted reader through the emulators\n        timeout-minutes: 6'
-    );
     expect(acceptance).toContain('permissions:\n      contents: read');
     expect(acceptance).not.toContain('CARGO_BUILD_JOBS:');
     expect(acceptance).toContain('cargo build --locked --manifest-path rust/Cargo.toml -j 2');
@@ -4736,16 +4356,11 @@ describe('required CI gate', () => {
     const nativeBuild = acceptance.indexOf('cargo build --locked --manifest-path rust/Cargo.toml');
     expect(appBuild).toBeGreaterThan(0);
     expect(nativeBuild).toBeGreaterThan(appBuild);
-    // One compile of the three executables; Remote's offline composer (#3048) and Core's
-    // interpreted provider fixture (#3306) are each their own invocation, because an example
-    // selected next to tmt-cli enables tmt-adapters' `test-isolation` dev-dependency feature
-    // and the resulting `tmt` refuses to run in a world.
-    expect(acceptance.match(/cargo build /g)).toHaveLength(3);
+    // Build the three executables together and Core's interpreted provider fixture separately.
+    // Selecting that example next to tmt-cli enables the test-isolation dev-dependency feature.
+    expect(acceptance.match(/cargo build /g)).toHaveLength(2);
     expect(acceptance).toContain(
       'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins\n'
-    );
-    expect(acceptance).toContain(
-      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote --example compose_hosting\n'
     );
     expect(acceptance).toContain(
       'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture\n'
@@ -4780,68 +4395,90 @@ describe('required CI gate', () => {
     expect(upload).not.toContain('colab-acceptance-private');
 
     expect(acceptance).toContain('node typescript/scripts/colab-acceptance-report.mjs');
-    // The hosted inventory rides in the same single build (#2487): Remote's pinned Firebase client
-    // and the hosted app are built first, then embedded by that one compile, never a second one.
-    expect(acceptance).toContain(
-      'TMT_COLAB_HOSTING_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist-hosted'
+    expect(acceptance).not.toContain('dist-hosted');
+    expect(workflow).toContain("colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}");
+    const served = job('colab-served');
+    expect(served).toContain('needs: changes');
+    expect(served).toContain(
+      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.colab_served == 'true'"
     );
-    expect(acceptance).toContain(
-      'pnpm --filter @tmt/remote-client... --fail-if-no-match install --frozen-lockfile --ignore-scripts'
+    expect(served).toContain(
+      'group: colab-served-${{ github.event.pull_request.number || github.ref }}'
     );
-    const firebaseBuild = acceptance.indexOf('exec vp build --config vite.firebase.config.ts');
-    const hostedBuild = acceptance.indexOf(
-      'pnpm --filter @tmt/colab-app --fail-if-no-match build:hosted'
-    );
-    expect(firebaseBuild).toBeGreaterThan(appBuild);
-    expect(hostedBuild).toBeGreaterThan(appBuild);
-    expect(nativeBuild).toBeGreaterThan(firebaseBuild);
-    expect(nativeBuild).toBeGreaterThan(hostedBuild);
-    expect(acceptance).toContain('hosted-assets.sha256');
-    // A pull request that moves the Firebase pin, the hosted build or the spec runs only that one
-    // spec in its own job; a label already runs it inside the full suite, so it never runs twice.
-    expect(workflow).toContain("colab_hosted: ${{ steps.scope.outputs.colab_hosted || 'false' }}");
-    const hosted = job('colab-hosted');
-    expect(hosted).toContain('needs: changes');
-    expect(hosted).toContain("needs.changes.outputs.colab_hosted == 'true'");
-    expect(hosted).toContain(
-      "!contains(github.event.pull_request.labels.*.name, 'colab-acceptance')"
-    );
-    expect(hosted).toContain("github.event_name == 'pull_request'");
-    expect(hosted).toContain('permissions:\n      contents: read');
-    expect(hosted).toContain('persist-credentials: false');
-    expect(hosted).not.toContain('actions/cache/save');
-    expect(hosted).toContain('shared-key: native-rust\n          save-if: false');
-    expect(hosted).toContain('TMT_COLAB_HOSTING_DIR: ${{ github.workspace }}');
-    expect(hosted.match(/cargo build /g)).toHaveLength(2);
-    expect(hosted).toContain('-p tmt-remote --example compose_hosting');
-    expect(hosted).not.toMatch(/-p tmt-cli[^\n]*--example/);
-    expect(hosted).toContain('acceptance/hosted-bundle.spec.ts');
-    expect(hosted).toContain('name: Colab hosted and native served specs (Chromium)');
-    expect(hosted).toContain("COLAB_SERVE_REQUIRED: '1'");
-    expect(hosted).toContain("COLAB_SERVE_EMBEDDED: '1'");
-    expect(hosted).toContain("TMT_AGENT: '1'");
-    expect(hosted).toContain('BROWSER: /usr/bin/true');
-    expect(hosted).toContain('COLAB_SERVE_APP_DIR: ${{ runner.temp }}/colab-served-app');
-    expect(hosted).toContain(
+    expect(served).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+    expect(served).toContain('permissions:\n      contents: read');
+    expect(served).toContain('persist-credentials: false');
+    expect(served).not.toContain('actions/cache/save');
+    expect(served).toContain('shared-key: native-rust\n          save-if: false');
+    expect(served.match(/cargo build /g)).toHaveLength(1);
+    expect(served).toContain('name: Colab native served specs (Chromium)');
+    expect(served).toContain("COLAB_SERVE_REQUIRED: '1'");
+    expect(served).toContain("COLAB_SERVE_EMBEDDED: '1'");
+    expect(served).toContain("TMT_AGENT: '1'");
+    expect(served).toContain('BROWSER: /usr/bin/true');
+    expect(served).toContain('COLAB_SERVE_APP_DIR: ${{ runner.temp }}/colab-served-app');
+    expect(served).toContain(
       'cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"'
     );
-    expect(hosted).toContain(
+    expect(served).toContain(
       'trap \'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-colab/typescript/app/dist\' EXIT'
     );
-    expect(hosted).toContain('e2e/served.spec.ts --workers=1 --reporter=list,json');
-    expect(hosted.indexOf('name: Run native served specs without skips')).toBeGreaterThan(
-      hosted.indexOf('uses: ./.github/actions/hosted-reader-emulator')
-    );
+    const appPath = 'extensions/tmt-colab/typescript/app';
+    const appRoot = fileURLToPath(new URL(`../../../${appPath}/`, import.meta.url));
+    const door = path.join(appRoot, 'e2e/isolated-door');
+    const doorSuites = { 'e2e/spa-links.spec.ts': 'the door serving the TMT app' };
+    const doorSpecs = readdirSync(path.join(appRoot, 'e2e'), { encoding: 'utf8', recursive: true })
+      .filter((file) => /\.(?:spec|test)\.[cm]?[jt]sx?$/.test(file))
+      .map((file) => `e2e/${file}`)
+      .filter((file) => {
+        const source = path.join(appRoot, file);
+        return imports(source, readFileSync(source, 'utf8')).some(
+          (edge) =>
+            edge.startsWith('.') &&
+            path.resolve(path.dirname(source), edge.replace(/\.[cm]?[jt]sx?$/, '')) === door
+        );
+      })
+      .sort();
     expect(
-      hosted
+      doorSpecs,
+      'Register each isolated-door spec and its native describe in colab-served'
+    ).toEqual(Object.keys(doorSuites).sort());
+    const grep = [' served\\.spec\\.ts '];
+    for (const [file, title] of Object.entries(doorSuites)) {
+      const source = path.join(appRoot, file);
+      const spec = ts.createSourceFile(file, readFileSync(source, 'utf8'), ts.ScriptTarget.Latest);
+      expect(
+        spec.statements.some(
+          (statement) =>
+            ts.isExpressionStatement(statement) &&
+            ts.isCallExpression(statement.expression) &&
+            statement.expression.expression.getText(spec) === 'test.describe' &&
+            statement.expression.arguments.length > 0 &&
+            ts.isStringLiteralLike(statement.expression.arguments[0]) &&
+            statement.expression.arguments[0].text === title
+        ),
+        `${file} must declare the native describe selected by colab-served`
+      ).toBe(true);
+      expect(selectColabServed([`${appPath}/${file}`]), file).toBe(true);
+      const literal = `${path.basename(file)} ${title}`.replace(/[.*+?^${}()|[\]\\$]/g, '\\$&');
+      grep.push(` ${literal} `);
+    }
+    expect(served).toContain(
+      `native_specs=(e2e/served.spec.ts ${doorSpecs.join(' ')}\n` +
+        `            --grep '${grep.join('|')}')`
+    );
+    expect(served).toContain('test:browser "${native_specs[@]}" --list --reporter=json');
+    expect(served).toContain('test:browser "${native_specs[@]}" --workers=1 --reporter=list,json');
+    expect(
+      served
         .trim()
         .endsWith(
           'node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-served-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"'
         )
     ).toBe(true);
 
-    expect(hosted).not.toContain('colab-acceptance-shards');
-    expect(hosted).not.toContain('continue-on-error');
+    expect(served).not.toContain('colab-acceptance-shards');
+    expect(served).not.toContain('continue-on-error');
   });
 });
 
@@ -4910,9 +4547,9 @@ it('pins and verifies Node before native-workspace-tests executes Rust tests', (
   const job = workflow.split('\n  producer:\n')[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
   expect(job).toContain(`uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1`);
+          node-version: 26.14.0`);
   expect(job).toContain(`node --version
-          test "$(node --version)" = v26.12.1`);
+          test "$(node --version)" = v26.14.0`);
   expect(job.indexOf('actions/setup-node@v4')).toBeLessThan(job.indexOf('node --version'));
   expect(job.indexOf('node --version')).toBeLessThan(job.indexOf('cargo test'));
   expect(job).not.toContain('uses: ./.github/actions/setup-tooling');
@@ -4979,309 +4616,6 @@ it('rejects hostname commit addresses on pull requests first in Code quality', (
     quality.indexOf('Install dependencies')
   );
   expect(quality).toContain('test/tooling/pr-commit-email-check.test.ts');
-});
-
-describe('native Auth+Firestore emulator selection', () => {
-  it.each([
-    'extensions/tmt-remote/rust/tmt-remote/src/firebase_auth.rs',
-    'extensions/tmt-remote/rust/tmt-remote/src/firebase_auth/emulator_tests.rs',
-    'extensions/tmt-remote/rust/tmt-remote/src/native_sync/client.rs',
-    'extensions/tmt-remote/rust/tmt-remote/src/sealed_sync.rs',
-    'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.firestore.rules',
-    'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.firestore.indexes.json',
-    'extensions/tmt-remote/typescript/remote-client/test/emulator/native-qualify.mjs',
-    'extensions/tmt-colab/scripts/cloud-sync-emulator.mjs',
-    'extensions/tmt-colab/rust/tmt-colab/src/object_channel/cloud_sync.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/object_channel/cloud_sync/inbound.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/object_channel/cloud_sync/proof/world.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/object_channel/documents/originals.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/sync.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/fold.rs',
-    '.github/workflows/ci.yml',
-  ])('selects the real native client proof for %s', (file) => {
-    expect(selectNativeSyncEmulator([file])).toBe(true);
-    expect(selectCiAreas([file]).native).toBe(true);
-    expect(selectNativeScope([file])).toBe('full');
-  });
-  it.each([
-    'site/src/chapters/start.mdx',
-    'extensions/tmt-remote/rust/tmt-remote/src/serve.rs',
-    'extensions/tmt-remote/rust/tmt-remote/src/native_sync-other/client.rs',
-    'extensions/tmt-colab/contracts/vectors/deploy-declaration-v1-other.json',
-    'extensions/tmt-colab/rust/tmt-colab/src/object_channel/cloud_sync-other/inbound.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/object_channel/attach.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/sync/wire.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/syncing.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/store.rs',
-  ])('does not select unrelated %s', (file) => {
-    expect(selectNativeSyncEmulator([file])).toBe(false);
-  });
-  it('runs one selected ignored test in the existing workspace job, with no new dependency edge', () => {
-    const ci = readFileSync(
-      new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
-      'utf8'
-    );
-    const job = ci.split('\n  producer:\n')[1].split('\n  consumers:')[0];
-    expect(job).toContain('runs-on: ubuntu-latest');
-    expect(job).toContain("inputs.scope == 'full' && inputs.native-sync");
-    expect(job).toContain('uses: ./.github/actions/setup-firebase-tools');
-    expect(job).toContain('timeout-minutes: 8');
-    expect(job).toContain('test/emulator/native-qualify.mjs');
-    const runner = readFileSync(
-      new URL(
-        '../../../extensions/tmt-remote/typescript/remote-client/test/emulator/native-qualify.mjs',
-        import.meta.url
-      ),
-      'utf8'
-    );
-    expect(runner).toMatch(/'--ignored',\s*'--exact'/);
-    expect(runner).toContain('runInPrivateWorld');
-    expect(runner).toContain("'127.0.0.1'");
-    expect(runner).toContain('1 passed; 0 failed; 0 ignored;');
-    expect(runner).not.toContain('docker');
-  });
-  it('runs the Colab cloud sync proof after the native one, from a script that names exactly its scenarios', () => {
-    const ci = readFileSync(
-      new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
-      'utf8'
-    );
-    const job = ci.split('\n  producer:\n')[1].split('\n  consumers:')[0];
-    expect(job.indexOf('native-qualify.mjs')).toBeLessThan(
-      job.indexOf('extensions/tmt-colab/scripts/cloud-sync-emulator.mjs')
-    );
-    expect(job).toContain('shell: bash');
-    expect(job).toContain('tee "$RUNNER_TEMP/workspace-proof/colab-cloud-sync.log"');
-    expect(job).toContain('tail -n 120');
-    expect(job).toContain('steps.cloud-sync.outcome');
-    const runner = readFileSync(
-      new URL('../../../extensions/tmt-colab/scripts/cloud-sync-emulator.mjs', import.meta.url),
-      'utf8'
-    );
-    expect(runner).toContain('runInPrivateWorld');
-    expect(runner).toContain("'--ignored'");
-    expect(runner).toContain('const scenarios = 5;');
-    expect(runner).toContain('passed; 0 failed; 0 ignored;');
-    expect(runner).toContain("host: '127.0.0.1'");
-    expect(runner).not.toContain('docker');
-  });
-});
-
-describe('hosted producer/reader emulator workflow wiring', () => {
-  const workflow = readFileSync(
-    new URL('../../../.github/workflows/colab-browser.yml', import.meta.url),
-    'utf8'
-  );
-  const job = (name: string) =>
-    workflow.split(`  ${name}:\n`)[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
-
-  it('admits selected PRs through either predicate without duplicating label acceptance', () => {
-    expect(job('changes')).toContain(
-      "colab_hosted_emulator: ${{ steps.scope.outputs.colab_hosted_emulator || 'false' }}"
-    );
-    const hosted = job('colab-hosted');
-    const condition = hosted.match(/^    if: >-\n([\s\S]*?)\n    concurrency:/m)?.[1];
-    expect(condition).toBeDefined();
-    const admit = new Function(
-      'github',
-      'needs',
-      'contains',
-      `return (${condition?.replace('github.event.pull_request.labels.*.name', 'github.event.pull_request.labels.map(label => label.name)')})`
-    );
-    for (const event_name of [
-      'pull_request',
-      'merge_group',
-      'push',
-      'schedule',
-      'workflow_dispatch',
-    ]) {
-      for (const oldSelection of ['true', 'false'])
-        for (const emulator of ['true', 'false'])
-          for (const labelled of [true, false]) {
-            const github = {
-              event_name,
-              event: { pull_request: { labels: labelled ? [{ name: 'colab-acceptance' }] : [] } },
-            };
-            const needs = {
-              changes: { outputs: { colab_hosted: oldSelection, colab_hosted_emulator: emulator } },
-            };
-            expect(
-              admit(github, needs, (values: string[], value: string) => values.includes(value))
-            ).toBe(
-              event_name === 'pull_request' &&
-                !labelled &&
-                (oldSelection === 'true' || emulator === 'true')
-            );
-          }
-    }
-    expect(hosted).toContain(
-      "if: needs.changes.outputs.colab_hosted_emulator == 'true'\n        uses: ./.github/actions/hosted-reader-emulator"
-    );
-    expect(hosted.indexOf('uses: ./.github/actions/hosted-reader-emulator')).toBeGreaterThan(
-      hosted.indexOf('acceptance/hosted-bundle.spec.ts')
-    );
-    expect(hosted).toContain('timeout-minutes: 20');
-    expect(hosted).toContain('permissions:\n      contents: read');
-  });
-
-  it('qualifies once after ordinary acceptance regardless of its result unless cancelled', () => {
-    const acceptance = job('colab-acceptance');
-    expect(acceptance.match(/uses: \.\/.github\/actions\/hosted-reader-emulator/g)).toHaveLength(1);
-    expect(acceptance).toContain(
-      'if: ${{ !cancelled() && matrix.shard == 1 }}\n        uses: ./.github/actions/hosted-reader-emulator'
-    );
-    const qualifier = acceptance.indexOf('uses: ./.github/actions/hosted-reader-emulator');
-    expect(qualifier).toBeGreaterThan(
-      acceptance.indexOf('name: Record the tested source and exact build hashes')
-    );
-    expect(qualifier).toBeGreaterThan(
-      acceptance.indexOf('pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance')
-    );
-    expect(acceptance).toContain('timeout-minutes: 30');
-    expect(acceptance).toContain('permissions:\n      contents: read');
-  });
-
-  it('installs Firebase only through one committed npm lockfile', () => {
-    const root = fileURLToPath(new URL('../../../', import.meta.url));
-    const owner = '.github/actions/setup-firebase-tools';
-    const action = readFileSync(path.join(root, owner, 'action.yml'), 'utf8');
-    const manifest = JSON.parse(readFileSync(path.join(root, owner, 'package.json'), 'utf8'));
-    const lock = JSON.parse(readFileSync(path.join(root, owner, 'package-lock.json'), 'utf8'));
-    expect(manifest).toMatchObject({
-      private: true,
-      dependencies: { 'firebase-tools': '15.29.0' },
-    });
-    expect(lock.lockfileVersion).toBe(3);
-    expect(lock.packages[''].dependencies).toEqual(manifest.dependencies);
-    expect(lock.packages['node_modules/firebase-tools'].version).toBe('15.29.0');
-    for (const [name, entry] of Object.entries(lock.packages)) {
-      if (!name) continue;
-      expect(entry, name).toMatchObject({
-        resolved: expect.stringMatching(/^https:\/\/registry\.npmjs\.org\//),
-        integrity: expect.stringMatching(/^sha512-/),
-      });
-    }
-    expect(action).toContain(
-      'npm ci --prefix "$GITHUB_ACTION_PATH" --ignore-scripts --no-audit --no-fund'
-    );
-    expect(action).toContain('"$GITHUB_ACTION_PATH/node_modules/.bin" >> "$GITHUB_PATH"');
-    const callers = [
-      '.github/workflows/ci.yml',
-      '.github/workflows/workspace-partitions.yml',
-      '.github/workflows/remote-squads-emulator.yml',
-      '.github/actions/hosted-reader-emulator/action.yml',
-    ];
-    // Installed node_modules contain vendor workflows; only repository-owned inputs count.
-    const tracked = spawnSync('git', ['ls-files', '-z', '--', '.github'], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 5_000,
-    });
-    expect(tracked.status).toBe(0);
-    const files = tracked.stdout.split('\0').filter((file) => /\.ya?ml$/.test(file));
-    const actual = [];
-    for (const file of files) {
-      const source = readFileSync(path.join(root, file), 'utf8');
-      expect(source, file).not.toMatch(/(?:npm|pnpm|npx|yarn)[^\n]*firebase-tools/);
-      if (source.includes(`uses: ./${owner}`)) actual.push(file);
-    }
-    expect(actual.sort()).toEqual(callers.sort());
-    for (const file of ['action.yml', 'package.json', 'package-lock.json']) {
-      const input = `${owner}/${file}`;
-      expect(selectRemoteFirestore([input])).toBe(true);
-      expect(selectNativeSyncEmulator([input])).toBe(true);
-      expect(selectHostedReaderEmulator([input])).toBe(true);
-    }
-  });
-
-  it.each([0, 23])(
-    'publishes only the local Firebase path after npm ci succeeds (exit %s)',
-    (exit) => {
-      const action = readFileSync(
-        new URL('../../../.github/actions/setup-firebase-tools/action.yml', import.meta.url),
-        'utf8'
-      );
-      const script = action
-        .split('      run: |\n')[1]
-        .split('\n')
-        .map((line) => line.replace(/^        /, ''))
-        .join('\n');
-      const root = mkdtempSync(path.join(tmpdir(), 'firebase install path-'));
-      try {
-        const bin = path.join(root, 'bin');
-        const owner = path.join(root, 'action');
-        mkdirSync(bin);
-        mkdirSync(owner);
-        const args = path.join(root, 'npm-args.json');
-        const published = path.join(root, 'github-path');
-        writeFileSync(published, '');
-        writeExecutable(
-          path.join(bin, 'npm'),
-          `#!${process.execPath}\nrequire('node:fs').writeFileSync(process.env.NPM_ARGS, JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.NPM_EXIT));\n`
-        );
-        const result = spawnSync(
-          'bash',
-          ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
-          {
-            encoding: 'utf8',
-            timeout: 5_000,
-            env: {
-              PATH: `${bin}:${process.env.PATH}`,
-              GITHUB_ACTION_PATH: owner,
-              GITHUB_PATH: published,
-              NPM_ARGS: args,
-              NPM_EXIT: String(exit),
-            },
-          }
-        );
-        expect(result.error).toBeUndefined();
-        expect(result.status).toBe(exit);
-        expect(JSON.parse(readFileSync(args, 'utf8'))).toEqual([
-          'ci',
-          '--prefix',
-          owner,
-          '--ignore-scripts',
-          '--no-audit',
-          '--no-fund',
-        ]);
-        expect(readFileSync(published, 'utf8')).toBe(
-          exit === 0 ? `${owner}/node_modules/.bin\n` : ''
-        );
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    }
-  );
-
-  it('reuses the owner wrapper with pinned Java/Firebase and no retry or credentials', () => {
-    const action = readFileSync(
-      new URL('../../../.github/actions/hosted-reader-emulator/action.yml', import.meta.url),
-      'utf8'
-    );
-    expect(action).toContain('using: composite');
-    expect(action).toContain('test -n "$JAVA_HOME_21_X64"');
-    expect(action).toContain('echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"');
-    expect(action).toContain('echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"');
-    expect(action).toContain('uses: ./.github/actions/setup-firebase-tools');
-    expect(action).toContain('firebase setup:emulators:firestore');
-    expect(action).toContain('node extensions/tmt-colab/scripts/hosted-reader-emulator.mjs');
-    const diagnostics = action.split('    - name: Preserve failed hosted reader diagnostics\n')[1];
-    expect(diagnostics).toContain('if: failure()');
-    expect(diagnostics).toContain('uses: actions/upload-artifact@v4');
-    expect(diagnostics).toContain('path: extensions/tmt-colab/typescript/app/test-results/');
-    expect(diagnostics).toContain('retention-days: 3');
-    expect(diagnostics).toContain(
-      '${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}'
-    );
-    expect(action.indexOf('Preserve failed hosted reader diagnostics')).toBeGreaterThan(
-      action.indexOf('node extensions/tmt-colab/scripts/hosted-reader-emulator.mjs')
-    );
-    expect(action.indexOf('firebase setup:emulators:firestore')).toBeLessThan(
-      action.indexOf('node extensions/tmt-colab/scripts/hosted-reader-emulator.mjs')
-    );
-    expect(action).not.toMatch(
-      /continue-on-error|\|\| true|secrets\.|GH_TOKEN|GITHUB_TOKEN|docker|retry-command/
-    );
-  });
 });
 
 describe('browser UI gallery gate', () => {

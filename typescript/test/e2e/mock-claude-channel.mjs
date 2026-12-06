@@ -406,10 +406,27 @@ if (configIndex >= 0) {
   log({ event: 'launch', channel: null });
 }
 
-// What is typed or pasted into the terminal is a paste, whatever else happens.
-readline
-  .createInterface({ input: process.stdin })
-  .on('line', (line) => log({ event: 'paste', line }));
+// What is typed or pasted into the terminal is a paste, whatever else happens. Claude
+// submits a typed line as the next prompt; for a TMT Digest wake line the mock does the
+// same, so the installed UserPromptSubmit hook hands the checklist over (#6985).
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  log({ event: 'paste', line });
+  if (!line.startsWith('▚ TMT Digest · ') || !args.includes('--settings')) return;
+  void emitInstalledHooks(
+    {
+      hook_event_name: 'UserPromptSubmit',
+      session_id: process.env.MOCK_SESSION_ID,
+      ...(process.env.MOCK_TURN_TRANSCRIPT
+        ? { transcript_path: process.env.MOCK_TURN_TRANSCRIPT }
+        : {}),
+      prompt: line,
+    },
+    'wake-line-submitted'
+  ).catch((error) => {
+    log({ event: 'hook-error', message: error.message });
+    process.exitCode = 1;
+  });
+});
 
 const control = setInterval(() => {
   if (fs.existsSync(`${logPath}.quit`)) stopping = true;

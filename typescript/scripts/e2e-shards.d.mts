@@ -27,4 +27,4 @@ export function e2eShardFiles(
   scope: string,
   scopedFiles: readonly string[],
   files?: readonly string[]
-): [string[], string[]];
+): [string[], string[], string[]];

@@ -321,15 +321,17 @@ export const checkPageElements = (
   bundle: Bundle | null,
 ) => checkElements(elements, pin, bundle, ownElements);
 
-/** Every element of a body as `{tag, attrs}`. */
-export const bodyElements = (body: HTMLElement) =>
+/** Every element under a root as `{tag, attrs}`, a `style` element with its CSS as `text`. */
+export const bodyElements = (body: Element) =>
   [...body.querySelectorAll('*')].map((element) => ({
     tag: element.localName,
     attrs: Object.fromEntries([...element.attributes].map((a) => [a.name, a.value])),
+    ...(element.localName === 'style' ? { text: element.textContent ?? '' } : {}),
   }));
-/** Every element of the page's source as `{tag, attrs}`, parsed inertly. */
+/** Every element of the page's source as `{tag, attrs}`, parsed inertly: a leading `style` the
+ * parser puts in the head is the author's too. */
 export const pageElements = (source: string) =>
-  bodyElements(new DOMParser().parseFromString(source, 'text/html').body);
+  bodyElements(new DOMParser().parseFromString(source, 'text/html').documentElement);
 
 /** A frame script that lists the page check's findings at the top of the page. */
 export function findingsScript(findings: readonly Finding[]): string {

@@ -1,5 +1,6 @@
-import type { CSSProperties, ReactNode } from 'react';
-import { Check, Copy } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Check, ChevronRight, Copy } from 'lucide-react';
+import { BrowserDisclosure } from '../disclosure.js';
 import { BrowserCheckbox } from '../checkbox.js';
 import { BrowserCommand } from '../command.js';
 import { BrowserNotice } from '../notice.js';
@@ -72,12 +73,46 @@ export function TextBlock({
   );
 }
 
+export function QuoteBlock({ children }: { children?: ReactNode }) {
+  return (
+    <blockquote data-slot="quote-block" className="tmt-block-quote">
+      {children}
+    </blockquote>
+  );
+}
+
+export function DividerBlock() {
+  return <hr data-slot="divider-block" className="tmt-block-divider" />;
+}
+
 export interface ListItemBlockProps {
   /** `number` items take their number from the run of same-level items before them. */
   marker?: 'bullet' | 'number';
   number?: number;
   indent?: 0 | 1 | 2;
   children?: ReactNode;
+}
+
+const romanDigits = [
+  ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'],
+  ['', 'x', 'xx', 'xxx', 'xl', 'l', 'lx', 'lxx', 'lxxx', 'xc'],
+  ['', 'c', 'cc', 'ccc', 'cd', 'd', 'dc', 'dcc', 'dccc', 'cm'],
+] as const;
+
+function numberedMarker(number: number, indent: 0 | 1 | 2): string {
+  if (!Number.isSafeInteger(number) || number < 1) return String(number);
+  if (indent === 1) {
+    let letters = '';
+    for (let rest = number; rest > 0; rest = Math.floor((rest - 1) / 26)) {
+      letters = String.fromCharCode(97 + ((rest - 1) % 26)) + letters;
+    }
+    return letters;
+  }
+  if (indent === 2 && number <= 3999) {
+    const roman = romanDigits.map((digits, place) => digits[Math.floor(number / 10 ** place) % 10]);
+    return 'm'.repeat(Math.floor(number / 1000)) + roman.reverse().join('');
+  }
+  return String(number);
 }
 
 /** One list item is one block, so each item moves and is mentioned on its own. */
@@ -88,14 +123,9 @@ export function ListItemBlock({
   children,
 }: ListItemBlockProps) {
   return (
-    <div
-      data-slot="list-item"
-      className="tmt-block-list"
-      data-marker={marker}
-      style={indent ? ({ '--tmt-block-indent': indent } as CSSProperties) : undefined}
-    >
+    <div data-slot="list-item" className="tmt-block-list" data-marker={marker} data-indent={indent}>
       <span className="tmt-block-list-marker" aria-hidden="true">
-        {marker === 'number' ? `${number}.` : Number(indent) === 1 ? '◦' : '•'}
+        {marker === 'number' ? `${numberedMarker(number, indent)}.` : null}
       </span>
       <div className="tmt-block-list-text">{children}</div>
     </div>
@@ -136,7 +166,7 @@ export function TodoBlock({
       className="tmt-block-todo"
       data-checked={checked ? '' : undefined}
       data-overdue={overdue ? '' : undefined}
-      style={indent ? ({ '--tmt-block-indent': indent } as CSSProperties) : undefined}
+      data-indent={indent}
     >
       <BrowserCheckbox
         checked={checked}
@@ -224,12 +254,39 @@ export interface CardBlockProps {
   variant?: 'card' | 'section';
   title?: ReactNode;
   meta?: ReactNode;
+  collapsible?: boolean;
+  /** Initial disclosure state when the card is collapsible. */
+  collapsed?: boolean;
   /** Its child blocks: one level only, never another card. */
   children?: ReactNode;
 }
 
 /** The only block that nests, and the only one that draws a frame. */
-export function CardBlock({ variant = 'card', title, meta, children }: CardBlockProps) {
+export function CardBlock({
+  variant = 'card',
+  title,
+  meta,
+  collapsible,
+  collapsed,
+  children,
+}: CardBlockProps) {
+  if (collapsible) {
+    return (
+      <BrowserDisclosure
+        data-slot="card-block"
+        open={!collapsed}
+        summary={
+          <>
+            <ChevronRight aria-hidden="true" className="tmt-block-toggle-chevron" />
+            <span>{title || 'Toggle'}</span>
+          </>
+        }
+      >
+        {meta !== undefined && <span className="tmt-block-card-meta">{meta}</span>}
+        <div className="tmt-block-card-body">{children}</div>
+      </BrowserDisclosure>
+    );
+  }
   return (
     <section data-slot="card-block" className="tmt-block-card" data-variant={variant}>
       {(title !== undefined || meta !== undefined) && (
@@ -249,7 +306,8 @@ export const calloutLabels: Record<CalloutTone, [mark: string, word: string]> = 
   working: ['●', 'Working'],
   waiting: ['◆', 'Waiting on you'],
   review: ['◇', 'In review'],
-  blocked: ['✗', 'Blocked'],
+  // tokens.json's mark for 'failed or blocked' (#7304).
+  blocked: ['✕', 'Blocked'],
 };
 
 export interface CalloutProps {

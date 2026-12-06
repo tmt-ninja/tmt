@@ -16,6 +16,7 @@ pub(crate) fn summary_of(app: &App, view: &View, width: u16, look: Look) -> Line
         width,
         look,
         app.activity_stale(std::time::Instant::now()),
+        app.glyphs,
     )
 }
 

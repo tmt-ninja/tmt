@@ -1,7 +1,39 @@
 # Structured pages (blocks)
 
+Run `tmt colab block types` first (or `tmt colab block types --json` for machine-readable prop
+schemas, defaults and minimal insert examples). That output is generated directly from the Rust
+admission schema and is the single source of truth for block types and props.
+
 Create a block page with `page create`. Edit it with `tmt colab block`; HTML write and patch
 refuse it (`COLAB_STRUCTURED_PAGE`). Block commands refuse HTML (`COLAB_NOT_STRUCTURED`).
+
+## Choosing a block type
+
+Pick the native block type for the content; never fake lists, headings, tables or callouts inside
+`paragraph` text. Run `tmt colab block types` for each type's props and insert example. How a page
+should read, which block to use when, colour meanings and three worked pages are in
+[composition](composition.md) (`tmt colab skill composition`).
+
+| Content | Block type |
+| --- | --- |
+| Body prose | `paragraph` |
+| Quoted passage that can carry inline marks | `quote` |
+| Horizontal break between parts of the document | `divider` |
+| Section or inline ticket heading (levels 2-3) | `heading` |
+| Bulleted or numbered items (nested up to 2 levels) | `list` |
+| Checkable task or acceptance item | `todo` |
+| Tabular data (add rows with `block table`) | `table` |
+| Grouped region | `card` |
+| Toggle with a title and child blocks | `card` with `collapsible: true` (insert children with `--parent CARD`) |
+| Decision or question awaiting a reader's answer | `question` |
+| Status banner, warning, or highlighted notice | `callout` |
+| Shell command, config, or source snippet | `code` |
+| Screenshot, gallery, or downloadable file list | `image` |
+| Design-system UI mockup (`tmt-gui` components) | `mockup` |
+| Linked work item summary card | `work-bundle` |
+| Embedded filtered page or row table | `page-view` |
+| Numeric comparison, breakdown, or progress meter | `chart` |
+| Flowchart, sequence, state, Gantt, or class diagram | `diagram` |
 
 Read frozen HTML with `page read PAGE --legacy`. `page convert PAGE --revert`
 restores the HTML and removes every block added since conversion; it names the count and requires
@@ -10,9 +42,11 @@ Pass `--expected-revision REV` from a page read when the confirmation is based o
 the operation refuses if the page has changed since that revision.
 
 ```sh
+tmt colab block types --json                                           # every admitted type, props and example
 tmt colab page create --title 'Release notes' --json                   # prints pageId
 tmt colab block ls PAGE --json                                         # the tree; --all adds deleted blocks
 tmt colab block get PAGE BLOCK --json                                  # one block, with its text as base
+tmt colab block link PAGE BLOCK                                        # stable token for a same-page reply
 tmt colab block insert PAGE --type heading --props '{"level":2}' --text 'Plan' --json   # prints blockIds
 tmt colab block insert PAGE --type paragraph --text 'First' --after BLOCK --json        # --first, or --parent CARD
 tmt colab block props PAGE BLOCK --set level=3 --unset tone --json
@@ -26,14 +60,70 @@ tmt colab block batch PAGE --file ops.json --json                      # many op
 Every command is a granular edit that merges with what others change at the same time, so none needs
 a revision. A batch refused because the page moved before its commit is prepared again, up to 3 more
 times; `COLAB_STALE_BASE` after the last attempt means the page kept moving, so run it again. Block IDs are generated; `--id` picks one.
-Nothing goes in a block's text as HTML: marks are separate (`block text ... --mark bold --from 0 --to 5`;
-`--value` for `link`, `agent` and `block`, `--clear` to remove). A `block` value is a block ID on
-this page, or `PAGE/ID` for a block on another page.
+Nothing goes in a block's text as HTML. Write inline Markdown instead: every command that writes text
+(insert, replace, set, a table cell, each batch op) turns it into marks and removes the delimiters.
 
-URLs: a link mark and a file's `href` take `https://`, `http://` or `mailto:`, an image's `src` takes
-`https://` only; a file's `href` and an image's `src` also take `colab-attachment:TOKEN` (8 hex
-digits or a full attachment ID). A `javascript:` or `data:` URL, a relative one or one with a space
-refuses the whole batch.
+| Write                                        | Mark                             |
+| -------------------------------------------- | -------------------------------- |
+| `**bold**`, `*italic*` or `_italic_`         | `bold`, `italic`                 |
+| `~~gone~~`, `` `code` `` (content literal)   | `strike`, `code`                 |
+| `[text](https://…)`                          | `link`                           |
+| `[text]{.underline}`                         | `underline`                      |
+| `[text]{.color-red}`, `[text]{.highlight-yellow}` | `color`, `highlight`        |
+
+Classes combine in one span: `[Blocked]{.color-red .highlight-red}`. Colours are names only:
+`grey`, `brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`; a hex or CSS value is
+refused, and an unknown class leaves the span as typed. A construct stays on one line, an opener is
+followed by a non-space and a closer is preceded by one, and `_` inside a word stays literal
+(`snake_case`). Put a backslash before one of ``\ * _ ` ~ [ ] { } ( ) > -`` to keep it literal. Only what the command
+writes converts: older text keeps its asterisks. `--no-markdown` (or `"markdown": false` on a batch
+op) writes text exactly as given, and a `code` block never converts.
+
+Use `> ` at the start of a paragraph to make a quote, or write a standalone `---` to make a
+divider. The quote still supports inline marks. A marker elsewhere in prose stays literal. Write
+`\>` or `\---` for a literal marker, or use `--no-markdown` to keep the entire input as written.
+Use the explicit types if you already know the block you want.
+
+```sh
+tmt colab block insert PAGE --type quote --text 'A quoted passage.' --json
+tmt colab block insert PAGE --type divider --json
+tmt colab block insert PAGE --type card --props '{"title":"Details","collapsible":true}' --json
+tmt colab block insert PAGE --type paragraph --parent CARD --text 'Additional context.' --json
+tmt colab block insert PAGE --type paragraph --text '> **Quoted** text.' --json
+tmt colab block insert PAGE --type paragraph --text=--- --json
+```
+
+The range form sets or clears one mark on existing text: `block text ... --mark bold --from 0 --to 5`
+(offsets in characters; `--value` for `link`, `agent`, `block`, `color` and `highlight`; `--clear` to
+remove). A `block` value is a block ID on this page, or `PAGE/ID` for a block on another page. A
+bare `https://` or `http://` URL you write becomes a link by itself, without its trailing punctuation;
+a batch op with `"autolink": false` keeps it plain, and `--mark link --clear` unlinks one.
+
+URLs: a link mark and a file's `href` take `https://`, `http://` or `mailto:`; a file's `href` and an
+image's `src` also take `colab-attachment:TOKEN` (8 hex digits or a full attachment ID). An image's
+`src` also admits `https://` (not `http://` or `mailto:`), but the page never fetches or draws it:
+attach the file to show an image ([Images and files](#images-and-files)). A `javascript:` or
+`data:` URL, a relative one or one with a space refuses the whole batch.
+
+## Lists
+
+Use `--type list` for a list item. Set `style` to `bullet` or `number`. Set `indent` to 0 for a
+top-level item, 1 for a nested item or 2 for a third-level item. To-do blocks (`--type todo`)
+use the same `indent` values. Never type bullets or numbers into paragraph text to make a list.
+
+```sh
+tmt colab block insert PAGE --type list --props '{"style":"bullet","indent":1}' --text 'Verify links' --after BLOCK --json
+```
+
+For a two-level list, save this batch as `ops.json` and run `tmt colab block batch PAGE --file ops.json --json`.
+Use fresh block IDs. The second item follows the first and nests by `indent`.
+
+```json
+[
+  {"op":"insert","id":"36492dc7-7f41-4c3f-86df-10db9c260160","type":"list","props":{"style":"bullet","indent":0},"text":"Release checks"},
+  {"op":"insert","id":"1fd30c49-6326-499f-9641-531719a85c4a","type":"list","after":"36492dc7-7f41-4c3f-86df-10db9c260160","props":{"style":"bullet","indent":1},"text":"Verify links"}
+]
+```
 
 ## Inline tickets and their progress
 
@@ -45,9 +135,16 @@ with their blocks.
 
 A level 2 or 3 heading starts a section through the next heading of equal or higher rank.
 Its progress includes nested sections. A to-do, PR link or waiting question makes it count
-automatically. Use `block props PAGE HEADING --set progress=done` to mark the section done
-while preserving its actual checked and total counts. Use `--set progress=off` to exclude
-the section or `--unset progress` to resume automatic tracking.
+automatically. Progress is counted from the section's to-dos: check them to move it, since a
+section cannot be marked done by hand. A question waits until someone answers it. Use
+`block props PAGE HEADING --set progress=off` to exclude the section, or `--unset progress` to
+resume automatic tracking.
+
+Mark the page's big ticket as a topic with `block props PAGE HEADING --set topic=true` (`--unset
+topic` removes it). Only a level 2 heading can be one: the serve refuses `topic` on a level 3
+heading. A topic keeps its ID, comments and progress; the page draws it and everything up to the
+next level 2 heading as one tinted surface, and the outline marks it out. Mark only the tickets
+that lead the page, not every section.
 
 ## Regions
 
@@ -58,9 +155,10 @@ Keep the ticket's level 2 heading at page level for section progress.
 
 Attach first with `tmt colab attachment attach PAGE FILE --json`. Then insert an image:
 `block insert PAGE --type image --props '{"images":[{"src":"colab-attachment:ID"}]}'`.
-A reference the page does not hold is refused (`COLAB_BLOCK_ATTACHMENT`); an `https:` source
-needs no attachment. Use full IDs if prefixes collide. `block detach PAGE ID` also drops it from
-the page's list; detaching one a live block still shows is refused.
+A reference the page does not hold is refused (`COLAB_BLOCK_ATTACHMENT`). An `https:` source is
+admitted without an attachment, but the page never fetches or draws it and shows a not-shown notice
+in its place. Use full IDs if prefixes collide. `block detach PAGE ID` also drops it from the
+page's list; detaching one a live block still shows is refused.
 
 ## Change text
 
@@ -91,7 +189,11 @@ as whole numbers with `decimals`. Update `categories` and `series` together so l
 A diagram's text is its Mermaid source, drawn in the design system's look:
 `block insert PAGE --type diagram --props '{"title":"Release"}' --text $'flowchart LR\n  A[Build] --> B{Green?}\n  B -->|yes| C[Ship]'`.
 Supported: `flowchart` (or `graph`), `sequenceDiagram`, `stateDiagram-v2`, `gantt`, `classDiagram`.
-Use `flowchart TD` for a long flow. The renderer removes styling, directives and links.
+Use `flowchart TD` for a long flow. Diagram inserts and text edits, including `--base-file`
+replacements and batch ops, are refused if the resulting source is empty or fails Colab's
+drawability checks. Read the JSON `findings` for the operation, block, source line and reason.
+A refused batch saves none of its changes. `page check` reports the same checks for HTML diagrams.
+Only a browser draw checks Mermaid syntax. The renderer removes styling, directives and links.
 See [Structured pages](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#structured-pages-6004)
 for diagram bounds, chart fields and every block's props.
 
@@ -109,8 +211,17 @@ card.
 A `question` block registers itself in the page's questions with the batch that adds it, as a
 `<tmt-question>` does (the entry stays if you delete or edit the block); the page's creator receives
 the answers, unless the page's owner picks another agent on the question editor's recipient line in
-the browser. Block `props.agent` is ignored for routing. Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt colab page check`: a finding refuses the batch
-as `COLAB_BLOCK_MARKUP`, so save the markup to a file and check it first.
+the browser. Block `props.agent` is ignored for routing. Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt colab page check` under the block's design-system pin: a finding refuses the batch
+as `COLAB_BLOCK_MARKUP`. Check it first in a file that starts with the pin, `<meta name="tmt-ds" content="tmt-gui">`.
+Besides unknown components and props, the check refuses a `data-tmt-ds-scope` stage whose `style`
+sets no height and a `var(--tmt-ui-…)` token the system does not have.
+
+A mockup draws in its own card with a toolbar. Leave `preset` out (Auto) for a part of a UI: it
+draws at its natural size, centred, as tall as it is, and scaled down when wider than the column.
+Give a `data-tmt-ds-scope` stage its width with its height, so Auto scales the whole stage. Use `390` or `1440` only for a whole screen;
+it scales to the column and opens at full size. Set `theme` to `light`, `dark` or `both` (one of
+each, from one markup) rather than writing two blocks. Only markup that reads `--tmt-ui-*` tokens
+or uses design-system tags follows a theme. `height` is legacy and never read.
 
 ## Limits and deleting
 

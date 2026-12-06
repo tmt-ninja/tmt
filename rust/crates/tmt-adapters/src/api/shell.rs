@@ -39,14 +39,14 @@ struct Input {
 
 pub(super) fn decode(input: &[u8]) -> Result<Request, Fault> {
     let input: Input = serde_json::from_slice(input).map_err(|_| invalid())?;
-    if !tmt_core::dispatch::canonical_id(&input.identity_id)
-        || !tmt_pty_protocol::valid_command(&input.command)
-    {
+    let Some(command) = tmt_pty_protocol::script(&input.command)
+        .filter(|_| tmt_core::dispatch::canonical_id(&input.identity_id))
+    else {
         return Err(invalid());
-    }
+    };
     Ok(Request::ShellRun {
         identity_id: input.identity_id,
-        command: input.command,
+        command,
     })
 }
 
@@ -281,15 +281,11 @@ pub(super) fn decode_saved(operation: &str, input: &[u8]) -> Result<Request, Fau
             SavedOperation::Target(target)
         }
         "terminal.command.run" => {
-            let run: CommandInput = parse(input)?;
+            let mut run: CommandInput = parse(input)?;
+            // A multi-line script runs as one `-c` argument, in its normalized form (#7254).
+            let script = run.command.as_deref().and_then(tmt_pty_protocol::script);
             let valid = match &run.target {
-                CommandTarget::Local { cwd } => {
-                    valid_cwd(cwd)
-                        && run
-                            .command
-                            .as_deref()
-                            .is_some_and(tmt_pty_protocol::valid_command)
-                }
+                CommandTarget::Local { cwd } => valid_cwd(cwd) && script.is_some(),
                 CommandTarget::Member {
                     identity_id,
                     room_id,
@@ -303,10 +299,7 @@ pub(super) fn decode_saved(operation: &str, input: &[u8]) -> Result<Request, Fau
                         && canonical_id(binding_id)
                         && !pane_incarnation.is_empty()
                         && pane_incarnation.len() <= 256
-                        && run
-                            .command
-                            .as_deref()
-                            .is_some_and(tmt_pty_protocol::valid_command)
+                        && script.is_some()
                 }
                 CommandTarget::Saved {
                     terminal_id,
@@ -319,6 +312,9 @@ pub(super) fn decode_saved(operation: &str, input: &[u8]) -> Result<Request, Fau
             };
             if !valid {
                 return Err(invalid());
+            }
+            if script.is_some() {
+                run.command = script;
             }
             SavedOperation::Run(run)
         }
@@ -1198,5 +1194,32 @@ mod tests {
         assert_eq!(loaded["stderr"], "");
         assert_eq!(loaded["truncated"], true);
         assert!(loaded["exitCode"].is_null() && loaded["signal"].is_null());
+    }
+
+    #[test]
+    fn a_multi_line_script_runs_as_one_shell_and_crlf_is_normalized() {
+        use std::{os::fd::AsFd, os::unix::net::UnixStream};
+
+        let root = crate::test_support::TestDirectory::new();
+        let paths =
+            crate::config::ConfigPaths::resolve(&root.path, &root.path, Some(&root.path), None);
+        let mut session = crate::api::Session::new(paths);
+        let (_client, server) = UnixStream::pair().unwrap();
+        let body = |command: &str| {
+            json!({"version":1,"operation":"terminal.command.run","input":{
+                "target": {"kind":"local","cwd":root.path},
+                "command": command,
+            }})
+            .to_string()
+        };
+        assert!(crate::api::decode(&body("printf a\rprintf b")).is_err());
+        let request =
+            crate::api::decode(&body("word=one-shell\r\n\tprintf '%s' \"$word\"")).unwrap();
+        let response = session
+            .execute_with_lifeline(request, Some(server.as_fd()))
+            .unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(result["stdout"], "one-shell", "{result:#}");
+        assert_eq!(result["exitCode"], 0, "{result:#}");
     }
 }

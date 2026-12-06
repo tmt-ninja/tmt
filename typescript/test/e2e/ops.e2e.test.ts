@@ -15,7 +15,7 @@ import { requestAttempts, requestResponses } from './request-state-oracle.js';
 import { publishDigestStep } from './claude-digest-step.js';
 import { readCompleteJsonLines } from './harness.js';
 import { waitForFileContent } from './wait-for-file.js';
-import { storedDocument } from '../support/ops-state.js';
+import { seedCompletedOpsKeySetup, storedDocument } from '../support/ops-state.js';
 import { withE2EFixture, processState, type E2EFixture, type MockEvent } from './harness.js';
 import { savedMemberExited, savedMemberLifetime } from './ops-saved-member-lifetime.js';
 
@@ -34,6 +34,7 @@ function installSquad(fixture: E2EFixture): void {
   fs.mkdirSync(home);
   fixture.tmux(['set-environment', '-g', 'HOME', home]);
   fixture.tmux(['set-environment', '-g', 'XDG_CACHE_HOME', path.join(home, 'cache')]);
+  seedCompletedOpsKeySetup(fixture.globalDir, 'tmux');
 }
 
 /** Walk a rendered list one row at a time; never send a burst past the target. */
@@ -136,16 +137,38 @@ function clientPlace(fixture: E2EFixture): string {
   return fixture.tmux(['list-clients', '-F', '#{session_name}/#{pane_id}']).trim();
 }
 
-async function squadWithMember(fixture: E2EFixture, command = 'cat'): Promise<string> {
+async function initProduct(fixture: E2EFixture): Promise<string> {
+  const init = expectJsonResult(
+    await squadCli<{ squad: { roomId: string }; me: string }>(fixture, [
+      'init',
+      'product',
+      '--me',
+      'Ben',
+    ])
+  );
+  expect(init.me).toBe('Ben');
+  return init.squad.roomId;
+}
+
+async function squadWithRoster(fixture: E2EFixture, command = 'cat', extraMembers: string[] = []) {
   installSquad(fixture);
   const member = fixture
     .tmux(['new-session', '-d', '-s', 'crew', '-P', '-F', '#{pane_id}', command])
     .trim();
-  expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
   expectJsonResult(await fixture.runJsonCli(['add', member, 'auth-fix']));
-  expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
-  expectJsonResult(await squadCli(fixture, ['add', 'auth-fix']));
-  return member;
+  for (const name of extraMembers) {
+    const pane = fixture
+      .tmux(['new-window', '-d', '-t', 'crew', '-P', '-F', '#{pane_id}', 'cat'])
+      .trim();
+    expectJsonResult(await fixture.runJsonCli(['add', pane, name]));
+  }
+  const roomId = await initProduct(fixture);
+  expectJsonResult(await squadCli(fixture, ['add', 'auth-fix', ...extraMembers]));
+  return { member, roomId };
+}
+
+async function squadWithMember(fixture: E2EFixture, command = 'cat'): Promise<string> {
+  return (await squadWithRoster(fixture, command)).member;
 }
 
 /** A real launch and installed Stop hook, shared by causal captured-answer scenarios. */
@@ -296,12 +319,32 @@ function hostPaneSlots(fixture: E2EFixture): Record<string, string> {
   );
 }
 
+/**
+ * Search the roster for one member, then move to its row. The Search chrome draws before the
+ * board's first live view, so End waits for the committed filter's count: it selects a match and
+ * carries no `~`, which the board shows while its roster observation is still partial. `count` is a
+ * regex source for the committed count; a caller that knows the exact count passes it.
+ */
+async function searchMember(
+  fixture: E2EFixture,
+  board: string,
+  name: string,
+  count = '[1-9]\\d* of \\d+'
+) {
+  await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board);
+  fixture.tmux(['send-keys', '-t', board, '/']);
+  fixture.tmux(['send-keys', '-t', board, '-l', name]);
+  fixture.tmux(['send-keys', '-t', board, 'Enter']);
+  const query = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const committed = new RegExp(`\\/[ \\t]+${query}[ \\t]+${count}[ \\t]+×`);
+  await fixture.waitForCapture((screen) => committed.test(screen), board);
+  fixture.tmux(['send-keys', '-t', board, 'End']);
+}
+
 /** Select only after the committed filter has produced its current row geometry. */
 async function selectHostWorker(fixture: E2EFixture, board: string) {
-  await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board);
-  fixture.tmux(['send-keys', '-t', board, '/', 'worker', 'Enter']);
-  await fixture.waitForCapture((screen) => /\/[ \t]+worker[ \t]+1 of 1[ \t]+×/.test(screen), board);
-  fixture.tmux(['send-keys', '-t', board, 'End']);
+  // Exactly one roster row matches `worker`.
+  await searchMember(fixture, board, 'worker', '1 of 1');
   await fixture.waitForCapture((screen) => screen.includes('⏎ to message worker'), board);
 }
 
@@ -784,10 +827,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         `PATH=${quote(shim)}:$PATH tmt ops ui; echo SWITCH_BOARD_EXIT=$?`,
       ]);
       fixture.tmux(['send-keys', '-t', board, 'Enter']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board);
-      fixture.tmux(['send-keys', '-t', board, '/', 'worker', 'Enter', 'End']);
-      await fixture.waitForCapture((screen) => screen.includes('r rename'), board);
-      fixture.tmux(['send-keys', '-t', board, 'r']);
+      await searchMember(fixture, board, 'worker');
+      await fixture.waitForCapture((screen) => screen.includes('e rename'), board);
+      fixture.tmux(['send-keys', '-t', board, 'e']);
       await fixture.waitForCapture(
         (screen) => screen.includes('Edit member · worker') && /More\s+current effort/.test(screen),
         board
@@ -928,19 +970,19 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       const shell = fixture.createShellPane('idle-alert-board');
       fixture.tmux(['select-window', '-t', shell.pane]);
       fixture.tmux(['send-keys', '-t', shell.pane, 'tmt ops ui; echo IDLE_BOARD_EXIT=$?', 'Enter']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
+      // The Search chrome draws before the first live view; the squad row proves the tree loaded.
+      await fixture.waitForCapture((screen) => /^[ \t]*[▸▾] product\b/m.test(screen), shell.pane);
       // Agents tab opens on the Squads tree: first row (Common pool), then the squad row below it.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Home', 'Down']);
-      await fixture.waitForCapture((screen) => screen.includes('SQUAD / AGENT'), shell.pane);
+      await fixture.waitForCapture((screen) => screen.includes('── product'), shell.pane);
       // `,` opens the ? panel on its settings rows, below the keys.
       fixture.tmux(['send-keys', '-t', shell.pane, ',']);
       await fixture.waitForCapture(
         (screen) => screen.includes('Squad settings: product'),
         shell.pane
       );
-      // The entry is last; Down saturates there and never lands on the rule above it.
-      // Enter applies only the painted row, so it waits for the entry to show as focused.
-      fixture.tmux(['send-keys', '-t', shell.pane, ...Array(40).fill('Down')]);
+      // End goes to the last enabled row. Enter still waits for its painted focus.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'End']);
       await fixture.waitForCapture(
         (screen) => /›\s*Squad settings: product\b/.test(screen),
         shell.pane
@@ -999,12 +1041,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           db.close();
         }
       };
-      // Empty-job adoption owns the shared configuration revision. Complete it
-      // before freezing the exact no-lead-publication baseline; no squad exists yet.
-      const initialCoreLeads = coreLeadState().leads;
-      expectJsonResult(await squadCli(fixture, ['cron', 'ls']));
+      // The exact no-lead-publication baseline; no squad exists yet.
       const beforeCoreLeads = coreLeadState();
-      expect(beforeCoreLeads.leads).toEqual(initialCoreLeads);
       const beforeRequests = requestAttempts(fixture);
       const beforeIdentities = durableState(fixture);
       await fixture.attachSessionClient('e2e');
@@ -1029,15 +1067,20 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         const rule = screen
           .split('\n')
           .find((line) => line.includes('Squads') && line.includes('Search'));
+        // The conversation's title row is the body's top row, beside the Usage band.
+        const title = screen
+          .split('\n')
+          .find((line) => line.includes('Talk') && line.includes('Measure'));
         return (
           header !== undefined &&
           rule !== undefined &&
-          /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]+◷[ \t]*$/.test(
+          title !== undefined &&
+          /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+HELD[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]*$/.test(
             header.slice(0, 75)
           ) &&
-          /Talk[ \t]+M[ \t]+Measure[ \t]+[─━]{2} Common pool /.test(rule.slice(75)) &&
-          /^[ \t]+├ Ben[ \t]+\?[ \t]/m.test(screen) &&
-          /^[ \t]+└ worker[ \t]+\?[ \t]/m.test(screen)
+          /Talk[ \t]+M[ \t]+Measure[ \t]+[─━]{2} Common pool /.test(title.slice(75)) &&
+          /^[ \t]+├ Ben[ \t]+! unknown[ \t]/m.test(screen) &&
+          /^[ \t]+└ worker[ \t]+! unknown[ \t]/m.test(screen)
         );
       }, shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'N']);
@@ -1156,215 +1199,72 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
-  it.each(
-    [80, 100, 160].flatMap((width) =>
-      [
-        { theme: 'tmt', noColor: false },
-        { theme: 'tmt-light', noColor: false },
-        { theme: 'tmt', noColor: true },
-      ].map((look) => ({ width, ...look }))
-    )
-  )(
-    'keeps a $width-column $theme UI (noColor=$noColor) clock-less until migration',
-    async ({ width, theme, noColor }) => {
-      await withE2EFixture(async (fixture) => {
-        installSquad(fixture);
-        expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
-        expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'worker']));
-        expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
-        expectJsonResult(await squadCli(fixture, ['add', 'worker']));
-        const added = expectJsonResult<{ job: { id: string; message: string } }>(
-          await squadCli(fixture, [
-            'cron',
-            'add',
-            'product',
-            'worker',
-            '--every',
-            '1h',
-            'retained migration job',
-          ])
-        );
-        const config = path.join(fixture.globalDir, 'ops.toml');
-        const ops = path.join(fixture.globalDir, 'ops');
-        fs.appendFileSync(config, `\n[board]\nrefresh = "off"\n[board.theme]\nbase = "${theme}"\n`);
-        const beforeConfig = fs.readFileSync(config);
-        const readJobs = () => storedDocument(path.join(ops, 'ops.db'), 'cron');
-        let beforeJobs: Buffer | undefined;
+  it('adopts an edited ops.toml key on Ctrl-R with automatic refresh off', async () => {
+    await withE2EFixture(async (fixture) => {
+      installSquad(fixture);
+      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
+      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'worker']));
+      expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
+      expectJsonResult(await squadCli(fixture, ['add', 'worker']));
+      const config = path.join(fixture.globalDir, 'ops.toml');
+      fs.appendFileSync(config, '\n[board]\nrefresh = "off"\n');
+      const beforeConfig = fs.readFileSync(config);
+      await fixture.attachSessionClient('e2e');
+      const shell = fixture.createShellPane('refresh-off-board');
+      fixture.tmux(['select-window', '-t', shell.pane]);
+      fixture.tmux(['resize-window', '-t', shell.pane, '-x', '100', '-y', '24']);
+      // tmux changes the pane's tty size a moment after the resize returns. A board
+      // started before that reads the old size, then clears and repaints the screen
+      // when the new one arrives, which a capture can land in the middle of.
+      const ttySize = fixture
+        .tmux(['display-message', '-p', '-t', shell.pane, '#{pane_height} #{pane_width}'])
+        .trim();
+      fixture.tmux([
+        'send-keys',
+        '-t',
+        shell.pane,
+        `until [ "$(stty size)" = "${ttySize}" ]; do sleep 0.02; done; ` +
+          'tmt ops ui --squad product; echo REFRESH_BOARD_EXIT=$?',
+        'Enter',
+      ]);
+      // At 100 columns the squad row is folded, so the room line proves the board drew.
+      await fixture.waitForCapture(
+        (screen) => screen.includes('room product') && /1\s+Agents/.test(screen),
+        shell.pane
+      );
+      // Refresh is off, so only Ctrl-R reads the edited file.
+      const adoptedConfig = Buffer.concat([beforeConfig, Buffer.from('\n[bind]\n0 = "help"\n')]);
+      fs.writeFileSync(config, adoptedConfig);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'C-r', '?']);
+      try {
         await fixture.waitFor(
-          () => {
-            beforeJobs = readJobs();
-            return beforeJobs !== undefined;
-          },
+          () => /\b0\s+show effective scoped bindings\b/.test(fixture.capture(24, shell.pane)),
           5_000,
-          'cron document before migration'
+          'manual refresh adopting the edited key in effective Help'
         );
-        expect(beforeJobs).toBeDefined();
-        const assertJobsUnchanged = async () => {
-          let current: Buffer | undefined;
-          await fixture.waitFor(
-            () => {
-              current = readJobs();
-              return current !== undefined;
-            },
-            5_000,
-            'cron document available for preservation check'
-          );
-          expect(current).toEqual(beforeJobs);
-        };
-        fs.renameSync(config, path.join(fixture.globalDir, 'squad.toml'));
-        fs.renameSync(ops, path.join(fixture.globalDir, 'squad'));
-        fs.unlinkSync(path.join(fixture.globalDir, '.ops-paths-v1'));
-        fs.unlinkSync(path.join(fixture.globalDir, '.ops-paths-cutover-v1'));
-        const lease = path.join(fixture.globalDir, 'squad', 'cron', 'clock.json');
-        fs.mkdirSync(path.join(fixture.globalDir, 'squad', 'cron'), {
-          recursive: true,
-          mode: 0o700,
-        });
-        fs.writeFileSync(path.join(fixture.globalDir, 'squad', 'cron', 'clock.lock'), '');
-        fs.writeFileSync(
-          lease,
-          JSON.stringify({
-            version: 1,
-            pid: 123,
-            pane: '%41',
-            sinceMs: Date.now() - 1000,
-            expiresMs: Date.now() + 120_000,
-          })
-        );
-        const heldLease = fs.readFileSync(lease);
-        await fixture.attachSessionClient('e2e');
-        const shell = fixture.createShellPane('pending-migration-board');
-        fixture.tmux(['select-window', '-t', shell.pane]);
-        fixture.tmux(['resize-window', '-t', shell.pane, '-x', String(width), '-y', '24']);
-        // tmux changes the pane's tty size a moment after the resize returns. A board
-        // started before that reads the old size, then clears and repaints the screen
-        // when the new one arrives, which a capture can land in the middle of.
-        const ttySize = fixture
-          .tmux(['display-message', '-p', '-t', shell.pane, '#{pane_height} #{pane_width}'])
-          .trim();
-        fixture.tmux([
-          'send-keys',
-          '-t',
-          shell.pane,
-          `until [ "$(stty size)" = "${ttySize}" ]; do sleep 0.02; done; ` +
-            `${noColor ? 'NO_COLOR=1 ' : ''}tmt ops ui --squad product; echo MIGRATION_BOARD_EXIT=$?`,
-          'Enter',
-        ]);
-        await fixture.waitForCapture(
-          (screen) =>
-            screen.includes('OPS / UI') &&
-            screen.includes('product') &&
-            !screen.includes('Opening product') &&
-            screen.includes('pane %41') &&
-            screen.includes('Ops then retries'),
-          shell.pane
-        );
-        fixture.tmux(['send-keys', '-t', shell.pane, 'Right', 'Down']);
-        await fixture.waitForCapture(
-          (screen) => screen.includes('worker') && screen.includes('Ops then retries'),
-          shell.pane
-        );
-        const screen = fixture.capture(24, shell.pane);
-        expect(screen).toContain(
-          'Ops migration pending: quit the old board in pane %41 (q); Ops then retries.'
-        );
-        expect(
-          Number(fixture.tmux(['display-message', '-p', '-t', shell.pane, '#{pane_width}']).trim())
-        ).toBe(width);
-        console.info(
-          'OPS_MIGRATION_CAPTURE ' +
-            JSON.stringify({
-              width,
-              theme,
-              noColor,
-              screen,
-              ansi: fixture.tmux(['capture-pane', '-p', '-e', '-t', shell.pane]),
-            })
-        );
-        expect(fs.existsSync(config)).toBe(false);
-        expect(fs.existsSync(ops)).toBe(false);
-        const pending = await squadCli<{ jobs: { id: string; message: string }[] }>(fixture, [
-          'cron',
-          'ls',
-          '--squad',
-          'product',
-        ]);
-        expect(pending.code, pending.stderr || pending.stdout).toBe(0);
-        expect(pending.json).toBeDefined();
-        expect(pending.stderr.match(/Ops migration deferred/g)).toHaveLength(1);
-        expect(pending.stderr).toContain('PID 123 in pane %41');
-        expect(pending.stderr).toContain('until that board exits');
-        expect(pending.json!.jobs).toHaveLength(1);
-        expect(pending.json!.jobs[0]).toMatchObject({
-          id: added.job.id,
-          message: added.job.message,
-        });
-        expect(fs.readFileSync(lease)).toEqual(heldLease);
-        fs.unlinkSync(lease);
-        // No CLI observation may perform the cutover: the same live UI must do it.
-        await fixture.waitFor(
-          () => fs.existsSync(path.join(fixture.globalDir, '.ops-paths-v1')),
-          5_000,
-          'UI-owned migration completion'
-        );
-        const nextLease = path.join(fixture.globalDir, 'tick', 'clock.json');
-        await fixture.waitFor(
-          () => fs.existsSync(nextLease),
-          5_000,
-          'public Core clock publication after UI migration'
-        );
-        expect(JSON.parse(fs.readFileSync(nextLease, 'utf8')).pid).not.toBe(123);
-        await fixture.waitForCapture(
-          (screen) =>
-            screen.includes('worker') &&
-            !screen.includes('Ops migration pending') &&
-            !screen.includes('old clock PID 123') &&
-            !screen.includes('legacy config/state stay active'),
-          shell.pane
-        );
-        expect(fs.readFileSync(config)).toEqual(beforeConfig);
-        await assertJobsUnchanged();
-        // A compatible authored key proves refresh reads the promoted file.
-        // Retired factory views no longer change the workspace shell.
-        const adoptedConfig = Buffer.concat([beforeConfig, Buffer.from('\n[bind]\n0 = "help"\n')]);
-        fs.writeFileSync(config, adoptedConfig);
-        fixture.tmux(['send-keys', '-t', shell.pane, 'C-r', '?']);
-        try {
-          await fixture.waitFor(
-            () => /\b0\s+show effective scoped bindings\b/.test(fixture.capture(24, shell.pane)),
-            5_000,
-            'manual refresh adopting the compatible key in effective Help'
-          );
-        } catch (error) {
-          throw new Error(`${String(error)}\n${fixture.capture(24, shell.pane)}`, { cause: error });
-        }
-        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-        await fixture.waitForCapture(
-          (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
-          shell.pane
-        );
-        fixture.tmux(['send-keys', '-t', shell.pane, '0']);
-        await fixture.waitForCapture(
-          (screen) => screen.includes('effective scoped bindings'),
-          shell.pane
-        );
-        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-        await fixture.waitForCapture(
-          (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
-          shell.pane
-        );
-        fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
-        await fixture.waitForCapture(
-          (screen) => screen.includes('MIGRATION_BOARD_EXIT=0'),
-          shell.pane
-        );
-        expect(fs.existsSync(nextLease)).toBe(false);
-        expect(fs.readFileSync(config)).toEqual(adoptedConfig);
-        await assertJobsUnchanged();
-        expect(fs.existsSync(path.join(fixture.globalDir, 'squad'))).toBe(false);
-      });
-    }
-  );
+      } catch (error) {
+        throw new Error(`${String(error)}\n${fixture.capture(24, shell.pane)}`, { cause: error });
+      }
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture(
+        (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '0']);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('effective scoped bindings'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture(
+        (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+      await fixture.waitForCapture((screen) => screen.includes('REFRESH_BOARD_EXIT=0'), shell.pane);
+      expect(fs.readFileSync(config)).toEqual(adoptedConfig);
+    });
+  });
 
   it('delivers an admitted scheduled slot to its peer once across exact replays', async () => {
     await withE2EFixture(
@@ -1671,9 +1571,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(boundCommand(fixture, 'G')).toBe('last-window');
       expect(boundCommand(fixture, 'S')).toContain('ops ui --popup');
       expect(options(), 'install sets no server option').toBe(optionsBefore);
-      expect(fs.readFileSync(conf, 'utf8')).toMatch(
-        /^set -g mouse on\nsource-file -q '.*ops\.tmux\.conf' # tmt ops hotkeys\n$/
-      );
+      expect(fs.readFileSync(conf, 'utf8')).toBe('set -g mouse on\n');
 
       // The user rebinds B afterwards: removal must leave it alone.
       fixture.tmux(['bind-key', 'B', 'split-window']);
@@ -1684,13 +1582,14 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(boundCommand(fixture, 'S')).toBeUndefined();
       expect(boundCommand(fixture, 'B')).toBe('split-window');
       expect(boundCommand(fixture, 'G')).toBe('last-window');
+      expect(fs.readFileSync(conf, 'utf8')).toBe('set -g mouse on\n');
 
       // With G free, install binds the default back key.
       fixture.tmux(['unbind-key', 'G']);
       fixture.tmux(['unbind-key', 'B']);
       expectJsonResult(await opsCli(fixture, install));
       expect(notedKeys(fixture)).toEqual(expect.arrayContaining(['G|tmt ops back']));
-      expect(boundCommand(fixture, 'G')).toContain('ops squad back');
+      expect(boundCommand(fixture, 'G')).toContain('ops hotkeys invoke return');
       expect(options(), 'install sets no server option').toBe(optionsBefore);
     });
   });
@@ -1698,11 +1597,13 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
   it('uses the settings Actions row for an empty room and persists explicit checklist updates without dispatch', async () => {
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
-      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
-      expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
+      const roomId = await initProduct(fixture);
       await fixture.attachSessionClient('e2e');
       const shell = fixture.createShellPane('checklist-board');
       const keyTrace = path.join(fixture.root, 'checklist-navigation.jsonl');
+      const emptyProductRoom = (screen: string) =>
+        /^[ \t]*[▸▾] product[ \t]+—[ \t]*│/m.test(screen) &&
+        /[─━]{2} product [─━]+ 0 members [─━]+/m.test(screen);
       fixture.tmux(['select-window', '-t', shell.pane]);
       // ops.toml may not exist: the user lives in Core, not in this file.
       const configPath = path.join(fixture.globalDir, 'ops.toml');
@@ -1718,18 +1619,29 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           `TMT_OPS_TEST_KEY_TRACE=${quote(keyTrace)} tmt ops ui --squad product; echo CHECKLIST_BOARD_EXIT=$?`,
           'Enter',
         ]);
-        await fixture.waitForCapture(
-          (screen) =>
-            /^[ \t]*[▸▾] product[ \t]+—[ \t]+0[ \t]*│/m.test(screen) &&
-            screen.includes('0 members'),
-          shell.pane
-        );
+        await fixture.waitForCapture(emptyProductRoom, shell.pane);
         fixture.tmux(['send-keys', '-t', shell.pane, ',']);
         await fixture.waitForCapture(
           (screen) => screen.includes('Enter apply or open') && screen.includes('Actions'),
           shell.pane
         );
-        await selectRow(fixture, shell.pane, 'Actions', menuSelection('left'));
+        const focused = menuSelection('left');
+        fixture.tmux(['send-keys', '-t', shell.pane, 'End']);
+        const last = focused(
+          await fixture.waitForCapture(
+            (screen) => /^(Actions|Panels|Squad settings: product)$/.test(focused(screen) ?? ''),
+            shell.pane
+          )
+        );
+        if (last !== 'Actions') {
+          fixture.tmux([
+            'send-keys',
+            '-t',
+            shell.pane,
+            ...Array(last === 'Panels' ? 1 : 2).fill('Up'),
+          ]);
+          await fixture.waitForCapture((screen) => focused(screen) === 'Actions', shell.pane);
+        }
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
         // The Actions menu opens as a layer over the ? panel.
         await fixture.waitForCapture(
@@ -1759,10 +1671,6 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           (screen) => screen.includes('Review exact update') && screen.includes('inventory Absent'),
           shell.pane
         );
-        const shown = expectJsonResult(
-          await fixture.runJsonCli<{ room: { id: string } }>(['room', 'show', 'squad-product'])
-        );
-        const roomId = shown.room.id;
         const database = path.join(fixture.globalDir, 'ops', 'ops.db');
         const read = () => storedChecklist(database, roomId);
         expect(read()).toBeUndefined();
@@ -1833,8 +1741,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           (screen) =>
             !screen.includes('Enter apply or open') &&
             screen.includes('Checklist · 0 todo') &&
-            /^[ \t]*[▸▾] product[ \t]+—[ \t]+0[ \t]*│/m.test(screen) &&
-            screen.includes('0 members'),
+            emptyProductRoom(screen),
           shell.pane
         );
         fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
@@ -1848,17 +1755,14 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
 
   it('publishes Checklist completion to its chip and member row', async () => {
     await withE2EFixture(async (fixture) => {
-      await squadWithMember(fixture);
-      const shown = expectJsonResult(
-        await fixture.runJsonCli<{ room: { id: string } }>(['room', 'show', 'squad-product'])
-      );
+      const { roomId } = await squadWithRoster(fixture);
       const item = randomUUID();
       const created = expectJsonResult(
         await squadCli<{ current: { member: { id: string } } }>(fixture, [
           'checklist',
           'create',
           '--room',
-          shown.room.id,
+          roomId,
           '--member',
           'auth-fix',
           '--item',
@@ -1869,7 +1773,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         ])
       );
       const database = path.join(fixture.globalDir, 'ops', 'ops.db');
-      const read = () => storedChecklist(database, `${shown.room.id}/${created.current.member.id}`);
+      const read = () => storedChecklist(database, `${roomId}/${created.current.member.id}`);
       let initial: StoredChecklist | undefined;
       await fixture.waitFor(
         () => {
@@ -1898,7 +1802,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           ?.split('│')[0];
       const checklistTab = (screen: string) =>
         screen.match(
-          /\bT[ \t]+Talk[ \t]+M[ \t]+Measure[ \t]+C[ \t]+(Checklist(?: [0-9]+)?)[ \t]*$/m
+          /\bT[ \t]+Talk[ \t]+M[ \t]+Measure[ \t]+\^L[ \t]+(Checklist(?: [0-9]+)?)[ \t]*$/m
         )?.[1];
       await fixture.waitForCapture(
         (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
@@ -1919,7 +1823,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           !screen.includes('1 todo · 0 done'),
         shell.pane
       );
-      fixture.tmux(['send-keys', '-t', shell.pane, 'C']);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'C-l']);
       await fixture.waitForCapture(
         (screen) =>
           screen.includes('Todo · 1') &&
@@ -1932,7 +1836,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           'checklist',
           'complete',
           '--room',
-          shown.room.id,
+          roomId,
           '--member',
           'auth-fix',
           '--item',
@@ -1984,6 +1888,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
       expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
+      const config = path.join(fixture.globalDir, 'ops.toml');
+      fs.appendFileSync(config, '\n[board]\nrefresh = "off"\n');
       await fixture.attachSessionClient('e2e');
       const shell = fixture.createShellPane('wheel-board');
       fixture.tmux(['select-window', '-t', shell.pane]);
@@ -2031,8 +1937,22 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitFor(() => reports() === '110', 5_000, 'mouse asked again after overlay');
 
-      // An idle board has no resize, focus or overlay to repair the request: the
-      // periodic refresh (5 s by default) asks again with no user action.
+      // Keep periodic repair out of the resize and overlay checks. Now enable
+      // the shortest supported refresh and wait for its snapshot to reach the
+      // board. The new room is the visible evidence that this refresh applied.
+      fixture.tmux(['resize-window', '-t', shell.pane, '-y', '38']);
+      fs.writeFileSync(
+        config,
+        fs.readFileSync(config, 'utf8').replace('refresh = "off"', 'refresh = "1s"')
+      );
+      expectJsonResult(await squadCli(fixture, ['init', 'mouse-refresh-probe']));
+      fixture.tmux(['send-keys', '-t', shell.pane, 'C-r']);
+      await fixture.waitForCapture(
+        (screen) => /[▸▾] mouse-refresh-probe\b/.test(screen),
+        shell.pane
+      );
+
+      // No input, resize or overlay transition follows this reset.
       dropRequest();
       await fixture.waitFor(() => reports() === '000', 2_000, 'request dropped on an idle board');
       await fixture.waitFor(() => reports() === '110', 10_000, 'mouse asked again by the refresh');
@@ -2045,13 +1965,12 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
   it('pairs a raw Ops chat with its captured turn and settles only the oldest question', async () => {
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
-      const { cli, api, event, step, events, finish } = capturedTurnWorker(fixture, 'chat-worker');
+      const { api, event, step, events, finish } = capturedTurnWorker(fixture, 'chat-worker');
       try {
         await event('prompt-recorded');
         await step('initial-stop', { message: 'An earlier unrelated turn' });
-        const user = cli(['identity', 'create', 'Ben', '--json']).identity.id as string;
-        cli(['identity', 'meta', 'set', 'user', 'true', '--identity', user, '--json']);
-        expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
+        await initProduct(fixture);
+        const user = api('user.identity', {}).identityId as string;
         expectJsonResult(await squadCli(fixture, ['add', 'chat-worker']));
         const member = durableIdentity(fixture, 'chat-worker')!;
         const recipient = member.id;
@@ -2086,8 +2005,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           board.pane
         );
         fixture.tmux(['send-keys', '-t', board.pane, '1']);
-        await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), board.pane);
-        fixture.tmux(['send-keys', '-t', board.pane, '/', 'chat-worker', 'Enter', 'End']);
+        await searchMember(fixture, board.pane, 'chat-worker');
         await fixture.waitForCapture(
           (screen) => screen.includes('⏎ to message chat-worker'),
           board.pane
@@ -2192,8 +2110,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
       await fixture.waitForCapture(
         (screen) => screen.includes('⏎ to message auth-fix'),
         shell.pane
@@ -2262,7 +2179,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
 
   it('keeps a chat selection, its Copy and its Quote while the agent is busy (#4344)', async () => {
     await withE2EFixture(async (fixture) => {
-      const member = await squadWithMember(fixture);
+      await squadWithMember(fixture);
       await fixture.attachSessionClient('e2e');
       const shell = fixture.createShellPane('busy-board');
       fixture.tmux(['select-window', '-t', shell.pane]);
@@ -2278,8 +2195,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
       await fixture.waitForCapture(
         (screen) => screen.includes('⏎ to message auth-fix'),
         shell.pane
@@ -2522,8 +2438,7 @@ child.stdout.pipe(process.stdout);
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
       await fixture.waitForCapture(
         (screen) => screen.includes('TRUNCATED_ANSWER_END_120'),
         shell.pane
@@ -2618,8 +2533,7 @@ child.stdout.pipe(process.stdout);
           shell.pane
         );
         fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-        await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-        fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+        await searchMember(fixture, shell.pane, 'auth-fix');
         await fixture.waitForCapture(
           (screen) => screen.includes('⏎ to message auth-fix'),
           shell.pane
@@ -2795,8 +2709,7 @@ child.stdout.pipe(process.stdout);
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, '/', 'auth-fix', 'Enter', 'End']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
       await fixture.waitForCapture(
         (screen) => screen.includes('⏎ to message auth-fix'),
         shell.pane
@@ -2809,7 +2722,7 @@ child.stdout.pipe(process.stdout);
 
       // l on the Talk pane shows the live screen.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Tab']);
-      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'l']);
+      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'v']);
       await fixture.waitForCapture((current) => current.includes('Live screen'), shell.pane);
       await fixture.waitFor(
         () => screen().includes('red words plain'),
@@ -2832,7 +2745,7 @@ child.stdout.pipe(process.stdout);
       await fixture.waitFor(() => Number(tick()) > first, 10_000, `the screen moves:\n${screen()}`);
 
       // l again returns to the chat and the reads stop.
-      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'l']);
+      fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'v']);
       await fixture.waitForCapture((current) => !current.includes('Live screen'), shell.pane);
       expect(screen()).not.toContain('red words');
       void member;
@@ -2901,12 +2814,7 @@ child.stdout.pipe(process.stdout);
   });
   it('reloads an open board in place when its installed binary is replaced or a reload is requested', async () => {
     await withE2EFixture(async (fixture) => {
-      await squadWithMember(fixture);
-      const docs = fixture
-        .tmux(['new-window', '-d', '-t', 'crew', '-P', '-F', '#{pane_id}', 'cat'])
-        .trim();
-      expectJsonResult(await fixture.runJsonCli(['add', docs, 'docs-fix']));
-      expectJsonResult(await squadCli(fixture, ['add', 'docs-fix']));
+      await squadWithRoster(fixture, 'cat', ['docs-fix']);
 
       // UI --squad is a session scope: these launches intentionally exclude Common pool.
       // A managed-looking install: PATH link -> current -> release. Each release records
@@ -2962,7 +2870,7 @@ child.stdout.pipe(process.stdout);
         (screen) =>
           screen.includes('OPS / UI') &&
           screen.includes('1 squad · 2 agents') &&
-          /^[ \t]*[▸▾] product[ \t]+\? \?[ \t]/m.test(screen) &&
+          /^[ \t]*[▸▾] product[ \t]+! ![ \t]/m.test(screen) &&
           screen.includes('2 members'),
         shell.pane
       );

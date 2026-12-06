@@ -227,7 +227,7 @@ export function layout(next: PageView['layout']) {
  * never the owner-local computed status. `filled` matches the owner's `long` work page; `manual`
  * has only a stored state; `none` has no field at all. */
 export function status(kind: 'filled' | 'manual' | 'none') {
-  const { pageState: _state, owner: _owner, priority: _priority, ...rest } = view;
+  const { pageState: _state, owner: _owner, priority: _priority, icon: _icon, ...rest } = view;
   const { next: _next, blocked: _blocked, work: _work, ...base } = rest;
   view =
     kind === 'none'
@@ -237,6 +237,8 @@ export function status(kind: 'filled' | 'manual' | 'none') {
         : {
             ...base,
             title: 'Release plan for the hosted reader and pairing',
+            // The page's icon (#6997), which a reader sees and cannot change.
+            icon: '🧭',
             pageState: 'todo',
             owner: { id: id(88), name: 'gui-3' },
             priority: 'high',

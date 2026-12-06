@@ -27,7 +27,7 @@ const COMPONENT = {
 
 /** Shards of the real-binary acceptance run. The workflow declares one job per shard, so this is fixed. */
 export const ACCEPTANCE_SHARDS = 4;
-export const COMPONENT_SHARDS = 12;
+export const COMPONENT_SHARDS = 14;
 
 export function loadShardWeights(text = readFileSync(WEIGHTS, 'utf8')) {
   const weights = JSON.parse(text);

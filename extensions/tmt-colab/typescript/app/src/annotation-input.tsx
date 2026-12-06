@@ -3,6 +3,7 @@ import type { ComposerConnectionPresentation } from './router.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { attachmentInputHandlers, useAttachmentDropTarget } from './attachment-drop.js';
 import { BrowserAction, BrowserIconAction, type BrowserActionProps } from '@tmt/browser-ui/react';
+import { BrowserChatComposer } from '@tmt/browser-ui/chat';
 import { ArrowUp } from 'lucide-react';
 import {
   Fragment,
@@ -13,6 +14,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from 'react';
 import { useCreatorDefault } from './creator-default.js';
 import { AttachmentDraft } from './attachment-draft.js';
@@ -39,7 +41,7 @@ import {
   type MessageSendStage,
 } from './message-send-refusal.js';
 import { byteLength } from './closed.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import { CommentSendFailures } from './comment-send-failures.js';
 import { NoticeLine } from './components/notice-line.js';
 import { rememberEchoMessage } from './message-attachments.js';
@@ -56,7 +58,11 @@ import {
   type ThreadView,
 } from './thread-records.js';
 
-import { sendCommentAsks, type MessageSendFailure } from './comment-send.js';
+import {
+  sendCommentAsks,
+  ThreadSendFailureContext,
+  type MessageSendFailure,
+} from './comment-send.js';
 export type { MessageSendFailure } from './comment-send.js';
 
 const sameKey = (a: { machine?: string; agent: string }, b: { machine?: string; agent: string }) =>
@@ -80,6 +86,7 @@ export function AnnotationInput({
   title,
   creationRecipient,
   initialValue,
+  diagramReport,
   initialEdit,
   activation,
   quickChatSend,
@@ -95,6 +102,7 @@ export function AnnotationInput({
   archived = false,
   cancel,
   showCancel = false,
+  card = false,
   committed,
 }: {
   binding?: AskBinding;
@@ -107,6 +115,8 @@ export function AnnotationInput({
   creationRecipient?: CreatorTarget & { label?: string };
   /** A draft kept from an earlier close of the same selection. */
   initialValue?: string;
+  /** A diagnostic draft must resolve an agent before either send affordance is enabled. */
+  diagramReport?: string;
   initialEdit?: ComposerEdit;
   activation?: ComposerActivation;
   quickChatSend?: QuickChatSend;
@@ -128,6 +138,8 @@ export function AnnotationInput({
   archived?: boolean;
   cancel(): void;
   showCancel?: boolean;
+  /** A new thread's window (m3, #7089): Cancel and Comment end the field's row instead of Send. */
+  card?: boolean;
   committed(ref: DiscussionRef, nextDraft?: ComposerEdit): void;
 }) {
   const presentation = useContext(ConversationPresentation);
@@ -161,10 +173,11 @@ export function AnnotationInput({
         }
       : undefined;
   function freshEdit(): ComposerEdit {
-    if (!creator || !creatorPreference.enabled) return { value: '', edited: false };
+    if (!creator || (!creatorPreference.enabled && !diagramReport))
+      return { value: diagramReport ?? '', edited: false };
     const token = `@${creator.agentName}`;
     return {
-      value: `${token} `,
+      value: `${token} ${diagramReport ?? ''}`,
       edited: false,
       mentions: [
         {
@@ -180,10 +193,21 @@ export function AnnotationInput({
   );
   const value = edit.value;
   const statusId = useId();
+  // The recipient line's control renders here from inside the editor (m11, #7089).
+  const [recipientSlot, setRecipientSlot] = useState<HTMLElement | null>(null);
   const initialized = useRef(initialEdit !== undefined || !!initialValue || !!creator);
   const [failures, setFailures] = useState<MessageSendFailure[]>([]);
+  const threadFailures = useContext(ThreadSendFailureContext);
+  const failureOwner = chat || onFailure ? null : threadFailures;
+  const visibleFailures = failureOwner
+    ? failureOwner.entries.filter(({ input }) => {
+        const ref = input.context.thread;
+        return thread !== undefined && ref.writer === thread.ref.writer && ref.id === thread.ref.id;
+      })
+    : failures;
   function recordFailure(failure: MessageSendFailure) {
     if (onFailure) onFailure(failure);
+    else if (failureOwner) failureOwner.record(failure);
     else setFailures((previous) => [...previous, failure]);
   }
   const [resetKey, setResetKey] = useState(0);
@@ -292,8 +316,12 @@ export function AnnotationInput({
   useEffect(() => {
     if (initialized.current || !creator) return;
     initialized.current = true;
-    setEdit((previous) => (previous.value || previous.edited ? previous : freshEdit()));
-  }, [creationRecipient, directory, creatorPreference.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+    setEdit((previous) =>
+      previous.edited || (previous.value && previous.value !== diagramReport)
+        ? previous
+        : freshEdit(),
+    );
+  }, [creationRecipient, directory, creatorPreference.enabled, diagramReport]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = (current: ComposerEdit) =>
     messageRecipient({
       writable: !archived && !blocked && !!discussion,
@@ -325,7 +353,8 @@ export function AnnotationInput({
       ))}
     </>
   );
-  const status = decision.tooMany ? (
+  // What stops or shapes a send, said after the line's control (#7089).
+  const problem: ReactNode = decision.tooMany ? (
     text.messageRecipientLimit
   ) : decision.ambiguous.length ? (
     agentSentence(text.messageAmbiguous, decision.ambiguous[0])
@@ -339,17 +368,13 @@ export function AnnotationInput({
     ) : (
       `${text.messageUnknown(decision.unknown[0])} ${text.messageUnknownComment}`
     )
-  ) : audience ? (
-    agentsSentence(text.messageAsksSend, audience)
   ) : agents?.length === 0 ? (
     chat ? (
       text.messageComment
     ) : (
       text.messageAgentsEmpty
     )
-  ) : (
-    text.messageCommentSend
-  );
+  ) : undefined;
   const nextDraft = useRef(freshEdit);
   nextDraft.current = freshEdit;
   function clearDraft() {
@@ -405,6 +430,7 @@ export function AnnotationInput({
     let ownsSend = false;
     let origin: Awaited<ReturnType<ThreadBinding['create']>> | undefined;
     let echoed: MessageEcho | undefined;
+    let awaitingRetention: string | undefined;
     let failedReference: MessageSendReference | undefined;
     let retained: string | undefined;
     // With an echo, a failure before the record is reported once, on the failed row.
@@ -414,6 +440,7 @@ export function AnnotationInput({
     };
     try {
       const admitted = decide(current);
+      if (diagramReport && !admitted.agents.length) return;
       const refusal = messageSendRefusal(
         sendGate(current, admitted.allowed, !!admitted.agents.length),
       );
@@ -438,11 +465,33 @@ export function AnnotationInput({
       setBusy(true);
       const oversized = byteLength(captured.value) > COMMENT_BYTES;
       retained = fromUnsentRow ? unsentRef.current?.retained : undefined;
+      // Capture the echo once. A retry keeps its row's identity. Before retention, Chat only
+      // presents the recipients' status; the composer still owns and displays the draft.
+      const retried = unsentRef.current;
+      const sendEcho = echoHost
+        ? messageEcho(
+            captured.value,
+            [],
+            captured.destinations.map(({ machine, agent, agentName }) => ({
+              machine,
+              agent,
+              agentName,
+            })),
+          )
+        : undefined;
+      if (sendEcho && retried) {
+        sendEcho.local = retried.echo.local;
+        sendEcho.at = retried.echo.at;
+      }
       // After a refusal, an explicit second Send acknowledges the missing recovery copy.
       if (!oversized && pendingMessages && !retained && retention !== 'failed') {
         // The echo may replace the composer only after its text is recoverable on reload.
         window.addEventListener('beforeunload', warnBeforeLeaving);
         setRetention('pending');
+        if (chat && sendEcho?.recipients.length && !retried) {
+          awaitingRetention = sendEcho.local;
+          echoHost?.show({ ...sendEcho, awaitingRetention: true });
+        }
         retained = await pendingMessages
           .retain(
             chat ? 'chat' : 'comment',
@@ -457,17 +506,14 @@ export function AnnotationInput({
         window.removeEventListener('beforeunload', warnBeforeLeaving);
         setRetention(undefined);
       }
-      if (echoHost) {
-        const retried = unsentRef.current;
+      if (echoHost && sendEcho) {
         if (retried) {
           unsentRef.current = undefined;
           setUnsent(undefined);
         }
-        // The echo and the cleared composer appear in the same frame. A retry is the same message:
-        // it keeps its echo's ID and time, so its row stays where it is (#5911).
-        echoed = messageEcho(
-          captured.value,
-          separate
+        echoed = {
+          ...sendEcho,
+          attachments: separate
             ? []
             : files.getSnapshot().chips.map(({ id, filename, mediaType, size }) => ({
                 id,
@@ -476,10 +522,9 @@ export function AnnotationInput({
                 size,
                 preview: files.preview(id),
               })),
-          captured.destinations.map((destination) => destination.agentName),
-        );
-        if (retried) echoed = { ...echoed, local: retried.echo.local, at: retried.echo.at };
+        };
         echoHost.show(echoed);
+        awaitingRetention = undefined;
         setEchoing(true);
         if (!separate && sameComposerContent(current, latestEdit.current)) clearDraft();
       }
@@ -527,13 +572,17 @@ export function AnnotationInput({
           conversation: captured.conversation,
         },
         undefined,
-        (operationId, outcome) => {
+        (operationId, outcome, { machine, agent }) => {
           if (
             outcome.adopted === true &&
             outcome.state !== 'preview' &&
             outcome.state !== 'preparing'
           )
-            deliveries.push({ operationId, state: outcome.state });
+            deliveries.push({ operationId, state: outcome.state, recipient: { machine, agent } });
+          if (echoed) {
+            echoed = { ...echoed, deliveries: [...deliveries] };
+            echoHost?.show(echoed);
+          }
         },
       );
       if (echoed) echoed = { ...echoed, deliveries };
@@ -562,6 +611,7 @@ export function AnnotationInput({
         setBusy(false);
         setEchoing(false);
       }
+      if (awaitingRetention) echoHost?.remove(awaitingRetention);
       if (echoed && origin) echoHost?.show({ ...echoed, sending: false });
       if (echoed && !origin) {
         // Not recorded: the echo becomes the failed row, which holds this exact draft.
@@ -602,6 +652,21 @@ export function AnnotationInput({
     !archived && !!discussion?.attachments && !busy && !blocked && !recorded && !unsent;
   const drop = useAttachmentDropTarget(files, attachable);
   const fileHandlers = attachmentInputHandlers(files, attachable, !!drop);
+  const lineMessage: ReactNode | undefined =
+    retention === 'failed'
+      ? text.draftsNotSaved
+      : unsent
+        ? text.messageUnsentFirst
+        : recoveryRequired
+          ? text.sendOnHold
+          : binding && directory.state === 'loading'
+            ? text.messageAgentsChecking
+            : binding && directory.state === 'failed'
+              ? `${text.messageAgentsUnavailable} ${text.messageCommentAvailable}`
+              : diagramReport && !decision.agents.length
+                ? text.diagram.chooseRecipient
+                : problem;
+  const asking = lineMessage === undefined && !!audience;
   const recipientHint = (
     <div
       id={statusId}
@@ -610,19 +675,25 @@ export function AnnotationInput({
       data-unsent={(!connectionPresentation && unsent) || undefined}
       tabIndex={connectionPresentation?.phase === 'ended' ? 0 : undefined}
     >
-      {connectionPresentation
-        ? connectionPresentation.body
-        : retention === 'failed'
-          ? text.draftsNotSaved
-          : unsent
-            ? text.messageUnsentFirst
-            : recoveryRequired
-              ? text.sendOnHold
-              : binding && directory.state === 'loading'
-                ? text.messageAgentsChecking
-                : binding && directory.state === 'failed'
-                  ? `${text.messageAgentsUnavailable} ${text.messageCommentAvailable}`
-                  : status}
+      {connectionPresentation ? (
+        connectionPresentation.body
+      ) : (
+        // Who is asked is the line's control (m11, #7089): it leads every form of the line from one
+        // slot, so the open list never remounts as the directory resolves or a first agent is
+        // chosen. Asking reads "Send to {agents} · Enter to send"; otherwise the state follows it.
+        <>
+          {asking ? <span className="recipient-prefix">{`${text.messageSendTo} `}</span> : null}
+          <span className="recipient-slot" ref={setRecipientSlot} />
+          <span className="recipient-message">
+            {lineMessage !== undefined
+              ? ` · `
+              : asking
+                ? ` ${text.messageEnterSend}`
+                : text.messageNoAgentEnterSend}
+            {lineMessage}
+          </span>
+        </>
+      )}
       {!busy &&
         !recoveryRequired &&
         !connectionPresentation &&
@@ -651,7 +722,7 @@ export function AnnotationInput({
     >
       {!messageSendSaved(error.reference) && (
         <span className="annotation-send-mark" aria-hidden="true">
-          ✗{' '}
+          {FAILED_MARK}{' '}
         </span>
       )}
       {messageSendCopy(error.reference, decision.agents[0]?.agentName)}{' '}
@@ -675,6 +746,7 @@ export function AnnotationInput({
     variant: 'primary',
     busy: inFlight,
     disabled:
+      (!!diagramReport && !decision.agents.length) ||
       !!messageSendRefusal({
         ...sendGate(edit, decision.allowed, !!decision.agents.length),
         sending: busy && retention !== 'pending',
@@ -685,6 +757,42 @@ export function AnnotationInput({
       if (event.isTrusted) void send();
     },
   } satisfies BrowserActionProps;
+  /* Sent files leave with the echo; a failed row holds them until Edit. With nothing staged there is
+     no tray at all, so Chat's composer reserves no band above its text (Ben, 12-02). */
+  const pendingAttachments = discussion?.attachments &&
+    !echoing &&
+    !unsent &&
+    (staged.chips.length > 0 || staged.notices.length > 0) && (
+      <PendingAttachments
+        draft={files}
+        disabled={!attachable}
+        onRemoved={() => {
+          section.current
+            ?.querySelector<HTMLElement>('[role="combobox"]')
+            ?.focus({ preventScroll: true });
+        }}
+      />
+    );
+  const toolbar = (sendAction?: ReactNode) => (
+    <MessageToolbar
+      attach={discussion?.attachments && <AttachButton draft={files} disabled={!attachable} />}
+      send={sendAction}
+      asked={asked}
+      candidates={agents}
+      creator={
+        creator
+          ? {
+              name: creator.agentName,
+              enabled: creatorPreference.enabled,
+              toggle: creatorPreference.toggle,
+            }
+          : undefined
+      }
+      disabled={inFlight || inert}
+      recipientSlot={recipientSlot}
+      recipientContent={audience || undefined}
+    />
+  );
   return (
     <section
       className="annotation-compose"
@@ -738,10 +846,15 @@ export function AnnotationInput({
           <div className="annotation-notice-slot">
             {sendFailureNotice}
             <CommentSendFailures
-              failures={failures}
+              failures={visibleFailures}
+              retry={failureOwner?.retry}
               binding={binding}
               blocked={blocked || busy || !!recorded}
-              settled={(failure, outcome) =>
+              settled={(failure, outcome) => {
+                if (failureOwner) {
+                  failureOwner.settle(failure, outcome);
+                  return;
+                }
                 setFailures((previous) =>
                   outcome.adopted === true
                     ? previous.filter((value) => value !== failure)
@@ -750,8 +863,8 @@ export function AnnotationInput({
                       : previous.map((value) =>
                           value === failure ? { ...value, uncertain: true } : value,
                         ),
-                )
-              }
+                );
+              }}
             />
             {recorded && (chat || !thread) && (
               <BrowserAction
@@ -772,38 +885,50 @@ export function AnnotationInput({
           </div>
         }
         accessory={
-          <>
-            {/* Sent files leave with the echo; a failed row holds them until Edit. */}
-            {discussion?.attachments && !echoing && !unsent && (
-              <PendingAttachments
-                draft={files}
-                disabled={!attachable}
-                onRemoved={() => {
-                  section.current
-                    ?.querySelector<HTMLElement>('[role="combobox"]')
-                    ?.focus({ preventScroll: true });
-                }}
-              />
-            )}
-            <MessageToolbar
-              attach={
-                discussion?.attachments && <AttachButton draft={files} disabled={!attachable} />
-              }
-              send={<BrowserIconAction {...sendActionProps} icon={<ArrowUp />} />}
-              asked={asked}
-              candidates={agents}
-              creator={
-                creator
-                  ? {
-                      name: creator.agentName,
-                      enabled: creatorPreference.enabled,
-                      toggle: creatorPreference.toggle,
-                    }
-                  : undefined
-              }
-              disabled={inFlight || inert}
-            />
-          </>
+          !chat && (
+            <>
+              {pendingAttachments}
+              {toolbar(
+                // From the first send (its echo, or its failed row) the window is a thread: Send, as
+                // the record has.
+                card && !echoing && !unsent ? (
+                  <>
+                    <BrowserAction
+                      type="button"
+                      variant="text"
+                      label={text.commentCancel}
+                      disabled={busy}
+                      onActivate={(event) => {
+                        if (event.isTrusted && !sending.current) cancel();
+                      }}
+                    />
+                    {/* The recipient line says who is asked; the button's name stays (m3). */}
+                    <BrowserAction {...sendActionProps} label={text.annotationComment} />
+                  </>
+                ) : (
+                  <BrowserIconAction {...sendActionProps} icon={<ArrowUp />} />
+                ),
+              )}
+            </>
+          )
+        }
+        // Chat's field is the shared chat composer (#7026): the recipient line over it, files,
+        // tools and Send under the text. It renders inside the editor, so its tools edit this draft.
+        frame={
+          chat
+            ? (field) => (
+                <BrowserChatComposer
+                  label={text.messageLabel}
+                  recipientHint={recipientHint}
+                  editor={field}
+                  attachments={pendingAttachments || undefined}
+                  tools={toolbar()}
+                  sendLabel={text.askSend}
+                  sendDisabled={sendActionProps.disabled || inFlight || inert}
+                  onSend={() => void send()}
+                />
+              )
+            : undefined
         }
         describedBy={statusId}
         resetKey={resetKey}
@@ -830,7 +955,7 @@ export function AnnotationInput({
         }}
       />
       <div className="annotation-helper">
-        {recipientHint}
+        {!chat && recipientHint}
         {binding &&
           !busy &&
           !recoveryRequired &&

@@ -13,7 +13,7 @@ pub struct PaneFrameProps {
 
 /// A focus-aware pane frame.
 ///
-/// `┏━ ▸ Agents ━━━━━━━━━━━━━━┓`
+/// `┏━ Agents ━━━━━━━━━━━━━━━━┓`
 ///
 /// The hint is reserved before the title is ellipsized.
 pub struct PaneFrame;
@@ -41,10 +41,11 @@ impl Component for PaneFrame {
             (true, true) => ("=", "+", "+"),
             (false, true) => ("-", "+", "+"),
         };
+        // Focus is the heavy title line; ▸ only folds (#7256). ASCII keeps `>`, which has no
+        // heavier line to show focus with.
         let marker = match (props.focused, props.ascii) {
-            (false, _) => "",
-            (true, false) => "▸ ",
             (true, true) => "> ",
+            _ => "",
         };
         let hint = if props.focused && props.back_hint {
             " · Esc back"

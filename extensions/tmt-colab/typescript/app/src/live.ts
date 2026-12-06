@@ -34,6 +34,7 @@ import type { Bootstrap, PageInfo } from './bootstrap.js';
 import { AdmissionRefusedError, ReopenFailedError, type Registration } from './registration.js';
 import type {
   BlocksOutcome,
+  MetadataRevisionScope,
   PageBinding,
   PageSnapshot,
   PageView,
@@ -41,9 +42,9 @@ import type {
   WorkOutcome,
 } from './transport.js';
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
-import { classify, SYNC_DISCONNECTED } from './connection-state.js';
+import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
-import { blockFrameFits, Connection, SAVE_REPLY_MS } from './connection.js';
+import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { Writer, type OwnCompaction } from './writer.js';
 import {
   SAVE_REOPEN_MS,
@@ -156,6 +157,11 @@ export class Live implements PageBinding {
   #current: Promise<Connection>;
   #writer: Writer;
   #closed = false;
+  #retainedFold: RetainedFold | null = null;
+  #discardFold() {
+    this.#retainedFold?.fold.close();
+    this.#retainedFold = null;
+  }
   #opening: LiveOpen | null = null;
   #attempts = 0;
   #diagnosing: LiveOpen | null = null;
@@ -579,8 +585,10 @@ export class Live implements PageBinding {
       })
       .catch(() => {
         if (!this.#closed && !request.signal.aborted && this.#workFacts !== undefined) {
+          // Unknown for the page's own status too: an older `ownState` would outlive it (#6997).
+          const { ownState: _, ...known } = this.#workFacts;
           this.#workFacts = {
-            ...this.#workFacts,
+            ...known,
             state: 'unknown',
             activity: null,
             pulls: this.#workFacts.pulls.map(({ url }) => ({ url, fact: null })),
@@ -693,50 +701,98 @@ export class Live implements PageBinding {
         open.remote = session.remote;
         this.#replaceAsk(session.remote);
       }
-      const a = new Admission(
-        this.bootstrap.space,
-        this.page.pageId,
-        this.page.epoch,
-        this.bootstrap.owner,
-        open.registration,
-      );
-      await a.restore();
-      requireValue(this.#owns(open));
+      const admission = async () => {
+        const fresh = new Admission(
+          this.bootstrap.space,
+          this.page.pageId,
+          this.page.epoch,
+          this.bootstrap.owner,
+          open.registration,
+        );
+        await fresh.restore();
+        requireValue(this.#owns(open));
+        return fresh;
+      };
+      let syncStarted = performance.now();
+      const connect = (a: Admission, resume?: RetainedFold) => {
+        syncStarted = performance.now();
+        const c = new Connection(
+          a,
+          this.mount,
+          this.page.sharing,
+          (value) => {
+            if (!this.#owns(open)) return;
+            this.#admitted = { ...structuredClone(value), seq: ++this.#contentSeq };
+            this.#refreshWorkFacts();
+            void this.#refreshTodoNumbers(value);
+            const progressKey = canonical({ work: value.work, state: value.state });
+            if (progressKey !== this.#progressKey || value.source !== this.#progressSource) {
+              this.#progressKey = progressKey;
+              this.#progressSource = value.source;
+              this.#progress = null;
+              void this.#progressReads.refresh();
+            }
+            this.#showDocument(value);
+            this.#pendingView = { value: this.#admitted, admission: a, open };
+            if (!this.#processingViews) {
+              this.#processingViews = true;
+              this.#views = Promise.resolve().then(() => this.#publishViews());
+            }
+          },
+          (error) => {
+            if (!(error instanceof ResumeRejected) && this.#owns(open) && open.connection === c)
+              this.#failed(error);
+          },
+          ['colab-sync-v2', COMMIT_POSITION_PROTOCOL],
+          true,
+          undefined,
+          this.#diagnostics,
+          {
+            resume,
+            reuseView: (previous) => {
+              const retained = this.#threadProjection;
+              if (
+                !this.#owns(open) ||
+                this.#pendingView ||
+                this.#processingViews ||
+                !retained ||
+                retained.admission !== previous ||
+                retained.view.own !== this.#admitted.own ||
+                retained.view.ownerOnlyContent !== c.ownerOnlyContent ||
+                retained.view.ownerOnlyWorkBundle !== c.ownerOnlyWorkBundle
+              )
+                return false;
+              this.#threadProjection = { ...retained, connection: c, admission: a };
+              return true;
+            },
+            retain: (state) => {
+              if (!this.#owns(open)) return state.fold.close();
+              this.#discardFold();
+              this.#retainedFold = state;
+            },
+          },
+        );
+        this.#connection = open.connection = c;
+        return c;
+      };
+      const a = await admission();
       if (this.#diagnostics) recoveryDiagnostics.phase('auth', open.started);
-      const syncStarted = performance.now();
-      const c = new Connection(
-        a,
-        this.mount,
-        this.page.sharing,
-        (value) => {
-          if (!this.#owns(open)) return;
-          this.#admitted = { ...structuredClone(value), seq: ++this.#contentSeq };
-          this.#refreshWorkFacts();
-          void this.#refreshTodoNumbers(value);
-          const progressKey = canonical({ work: value.work, state: value.state });
-          if (progressKey !== this.#progressKey || value.source !== this.#progressSource) {
-            this.#progressKey = progressKey;
-            this.#progressSource = value.source;
-            this.#progress = null;
-            void this.#progressReads.refresh();
-          }
-          this.#showDocument(value);
-          this.#pendingView = { value: this.#admitted, admission: a, open };
-          if (!this.#processingViews) {
-            this.#processingViews = true;
-            this.#views = Promise.resolve().then(() => this.#publishViews());
-          }
-        },
-        (error) => {
-          if (this.#owns(open) && open.connection === c) this.#failed(error);
-        },
-        ['colab-sync-v2', COMMIT_POSITION_PROTOCOL],
-        true,
-        undefined,
-        this.#diagnostics,
-      );
-      this.#connection = open.connection = c;
-      await c.ready;
+      let resume: RetainedFold | undefined;
+      if (this.#retainedFold && a.retainAuthors(this.#retainedFold.objects.admission)) {
+        resume = this.#retainedFold;
+        this.#retainedFold = null;
+      } else this.#discardFold();
+      let c: Connection;
+      try {
+        c = connect(a, resume);
+        await c.ready;
+      } catch (error) {
+        if (resume && this.#retainedFold !== resume) resume.fold.close();
+        if (!resume || !(error instanceof ResumeRejected)) throw error;
+        requireValue(this.#owns(open));
+        c = connect(await admission());
+        await c.ready;
+      }
       requireValue(this.#owns(open));
       if (this.#diagnostics) recoveryDiagnostics.phase('sync', syncStarted);
       c.send('subscribe', { cursors: [] });
@@ -908,6 +964,13 @@ export class Live implements PageBinding {
     if (!open || !this.#owns(open)) return;
     const { recovery } = classify(error);
     const sessionEnded = recovery === 'session';
+    // A lost sequencing window replaces the transport session, but conveys no admission
+    // verdict. The new connection must still prove the same owner before it uses the fold.
+    if (
+      error.message !== SYNC_DISCONNECTED &&
+      !(error instanceof SessionEndedError && error.code === 'REMOTE_SEQUENCE_UNAVAILABLE')
+    )
+      this.#discardFold();
     if (
       error instanceof SessionEvictedError ||
       (sessionEnded && (!this.sessionOwner || (open.pending && open.replaceSession))) ||
@@ -938,6 +1001,13 @@ export class Live implements PageBinding {
   #block(error: Error) {
     this.#progress = null;
     const failure = error;
+    const cause = failure instanceof RecoveryRequiredError ? failure.cause : failure;
+    const offlineUnreachable =
+      cause instanceof ReopenFailedError &&
+      cause.reason === 'unreachable' &&
+      globalThis.navigator?.onLine === false;
+    if (!(cause instanceof Error && cause.message === SYNC_DISCONNECTED) && !offlineUnreachable)
+      this.#discardFold();
     // Connection's single socket.onerror/onclose handler owns this opaque
     // message; keep its normalization here while the sync socket owner evolves.
     if (
@@ -1199,7 +1269,13 @@ export class Live implements PageBinding {
     try {
       result = await c.save(operationId, base, source, change, hunks);
     } catch (error) {
-      if (!(error instanceof Error) || error instanceof SaveTooLarge || c.active) throw error;
+      if (
+        !(error instanceof Error) ||
+        error instanceof SaveTooLarge ||
+        error instanceof SaveNotApplied ||
+        c.active
+      )
+        throw error;
       result = await this.#settleLost(c, operationId);
       recovered = true;
     }
@@ -1383,7 +1459,7 @@ export class Live implements PageBinding {
     try {
       result = await c.blocks(operationId, ops, attachments);
     } catch (error) {
-      if (!(error instanceof Error) || c.active) throw error;
+      if (error instanceof SaveNotApplied || !(error instanceof Error) || c.active) throw error;
       result = await this.#settleLost(c, operationId);
     }
     settled(result);
@@ -1417,8 +1493,13 @@ export class Live implements PageBinding {
   }
   async metadataRevision(
     shown: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
-      Partial<Pick<PageView, 'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title'>>,
-    scope?: 'page-state' | 'conversion' | 'title',
+      Partial<
+        Pick<
+          PageView,
+          'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon' | 'resources'
+        >
+      >,
+    scope?: MetadataRevisionScope,
   ): Promise<string> {
     const conversion = (value: typeof shown) =>
       canonical({
@@ -1430,14 +1511,18 @@ export class Live implements PageBinding {
       shown.source !== this.#admitted.source || conversion(shown) !== conversion(this.#admitted);
     const metadata = (
       value: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
-        Partial<Pick<PageView, 'title'>>,
+        Partial<Pick<PageView, 'title' | 'icon' | 'resources'>>,
     ) =>
       canonical(
         scope === 'page-state'
           ? { pageState: value.pageState ?? 'todo' }
           : scope === 'title'
             ? { title: value.title ?? '' }
-            : { creator: value.creator, questions: value.questions },
+            : scope === 'icon'
+              ? { icon: value.icon ?? null }
+              : typeof scope === 'object'
+                ? (value.resources?.entries[scope.resourceKey] ?? null)
+                : { creator: value.creator, questions: value.questions },
       );
     const changed = () =>
       scope === 'conversion' ? conversionChanged() : metadata(shown) !== metadata(this.#admitted);
@@ -1528,7 +1613,7 @@ export class Live implements PageBinding {
     try {
       result = await c.metadata(operationId, action, body, expectedRevision);
     } catch (error) {
-      if (!(error instanceof Error) || c.active) throw error;
+      if (error instanceof SaveNotApplied || !(error instanceof Error) || c.active) throw error;
       result = await this.#settleLost(c, operationId);
     }
     if (
@@ -1544,7 +1629,8 @@ export class Live implements PageBinding {
           try {
             result = await c.metadata(retryId, action, body, revision);
           } catch (error) {
-            if (!(error instanceof Error) || c.active) throw error;
+            if (error instanceof SaveNotApplied || !(error instanceof Error) || c.active)
+              throw error;
             result = await this.#settleLost(c, retryId);
           }
         }
@@ -1686,6 +1772,7 @@ export class Live implements PageBinding {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    this.#discardFold();
     this.#workFactsRequest?.abort();
     clearTimeout(this.#workFactsTimer);
     this.#cancelTodoRetries();

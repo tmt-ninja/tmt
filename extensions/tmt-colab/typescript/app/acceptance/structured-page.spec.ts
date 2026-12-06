@@ -4,7 +4,6 @@ import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { recordBlocksResults } from './harness/blocks-results.js';
-import { captureResponsive } from './harness/captures.js';
 import {
   createPage,
   freePort,
@@ -15,12 +14,22 @@ import {
 } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
+import { OUTLINE_STRIP_WIDTH } from '../src/frame-geometry.js';
 import { text } from '../src/strings.js';
-import { commentsClose } from '../test/comments-region.js';
+import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
+import { topmostAtViewerCorner } from '../test/layer-order.js';
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
 
 test.afterEach(disposeActiveWorlds);
+
+/** A new thread's window (m3's card, #7089) shows, and its history region carries the name that
+ * assistive technology reads. That region is still empty, so it has no box of its own to be
+ * visible: the window is what shows. */
+async function expectNewWindow(window: Locator, name: string) {
+  await expect(window).toBeVisible();
+  await expect(window.getByRole('region', { name, exact: true })).toHaveCount(1);
+}
 
 /** The platform's key to the end of a block's text, past every line: a click puts the caret where
  * it lands (#6742), so a case that types at the end goes there first. */
@@ -31,6 +40,97 @@ async function selectBlockByFocus(block: Locator) {
   await expect(block).toBeFocused();
   await expect(block).toHaveAttribute('data-selected', '');
 }
+
+test('copied block deep link scrolls to and highlights the admitted block', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'block-deep-link-owner');
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli(['page', 'create', '--title', 'Block deep links', '--no-open']);
+    const insert = (type: string, value: string) =>
+      cli(['block', 'insert', created.pageId, '--type', type, '--text', value])
+        .blockIds[0] as string;
+    const first = insert('heading', 'Before the fold');
+    for (let index = 1; index <= 24; index++) insert('paragraph', `Context ${index}`);
+    const blockId = insert('heading', 'Reference target');
+    for (let index = 1; index <= 4; index++) insert('paragraph', `Closing note ${index}`);
+    const selector = (id: string) => `.structured-page-stage [data-block-id="${id}"]`;
+    let href = '';
+    for (const width of [1440, 390]) {
+      for (const theme of ['light', 'dark'] as const) {
+        const page = await browser.context.newPage();
+        await page.setViewportSize({ width, height: 800 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript(() => {
+          let link = '';
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+              writeText: async (value: string) => {
+                link = value;
+              },
+              readText: async () => link,
+            },
+          });
+        });
+        await page.goto(new URL(created.path, `${door.address}/`).href);
+        const target = page.locator(selector(blockId));
+        await expect(target).toHaveText('Reference target');
+        await expect(target).not.toBeInViewport();
+        await target.scrollIntoViewIfNeeded();
+        await target.hover();
+        await target.getByRole('button', { name: 'Block actions', exact: true }).click();
+        const copy = page.getByRole('menuitem', { name: 'Copy link to block', exact: true });
+        await expect(copy).toBeVisible();
+        await page.screenshot({ path: capturePath(`block-link-menu-${width}-${theme}.png`) });
+        await copy.click();
+        href = await page.evaluate(() => navigator.clipboard.readText());
+        const url = new URL(href);
+        expect(href).toBe(url.href);
+        expect(url.origin).toBe(new URL(door.address).origin);
+        expect(url.username + url.password).toBe('');
+        expect(url.href).not.toMatch(/[?&#](?:seed|token|cap)=/u);
+        expect(url.href).toMatch(new RegExp(`[?&#]anchor=block-${blockId}$`));
+        if (width === 1440 && theme === 'light') {
+          await openChat(page);
+          const chat = page.getByTestId('chat-panel');
+          const composer = chat.getByRole('combobox', { name: 'Message', exact: true });
+          await composer.focus();
+          await composer.evaluate(async (node) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', await navigator.clipboard.readText());
+            node.dispatchEvent(
+              new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+            );
+          });
+          const chip = composer.locator('[data-block-reference]');
+          await expect(chip).toHaveCount(1);
+          await expect(chip).toHaveAttribute('data-block-reference', blockId);
+          await expect(chip).toHaveAttribute('data-state', 'live');
+          await expect(chip).toHaveText('Reference target');
+          await expect(chip).toHaveAccessibleName('Jump to Reference target');
+          await expect(chip.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+          await expect(chat.getByTestId('comment-entry')).toHaveCount(0);
+          await page.screenshot({ path: capturePath('block-link-copy-paste-1440-light.png') });
+        }
+        await page.goto(href);
+        await expect(target).toHaveAttribute('data-arrived', '');
+        await expect(target).toBeInViewport();
+        await expect(page.locator(selector(first))).not.toBeInViewport();
+        await page.screenshot({ path: capturePath(`block-link-arrival-${width}-${theme}.png`) });
+        await expect(target).not.toHaveAttribute('data-arrived', '');
+        await page.close();
+      }
+    }
+    cli(['block', 'delete', created.pageId, blockId]);
+    const stale = await browser.context.newPage();
+    await stale.goto(href);
+    await expect(stale.locator(selector(first))).toBeInViewport();
+    await expect(stale.locator('.structured-page-stage [data-arrived]')).toHaveCount(0);
+    await stale.close();
+  });
+});
 
 test('the mounted page bar uses the shell padding and the collapsed outline shows progress', async () => {
   await withWorld(async (world) => {
@@ -65,12 +165,15 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     insert('todo', 'One left');
     const waiting = insert('heading', 'Waiting section', { level: 2 }).blockIds[0];
     insert('todo', 'Follow up');
+    // Waiting because no one has answered it (#6997): nothing in its props says so.
     insert('question', 'Approve the release?', {
       kind: 'single',
-      state: 'waiting',
       choices: ['Approve', 'Revisit'],
       other: false,
     });
+    // Room to scroll the heading past the bar at 1000×900: without it the page ends a pixel short
+    // on macOS fonts (979px, the heading's foot one pixel below the bar's), so the pill never joins.
+    for (let note = 1; note <= 6; note++) insert('paragraph', `Closing note ${note}.`);
     const page = await browser.context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -82,12 +185,20 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     for (const created of [plain, outline]) {
       await openPage(created.path);
       await expect(stage).toBeVisible();
+      // At rest the bar leaves the title and its number to the page's heading (#6997, D3); the
+      // bar's first item, the pill (#7026), still starts at the shell padding.
+      await expect(bar.locator('button.colab-work-number')).toBeHidden();
       await expect
         .poll(() =>
           bar.evaluate((node) => {
-            const start = node
-              .querySelector('button.colab-work-number')!
-              .getBoundingClientRect().left;
+            const start = Math.min(
+              ...[...node.querySelectorAll('*')]
+                // The edge meter spans the whole bar, under its items.
+                .filter((item) => !item.closest('.page-bar-edge'))
+                .map((item) => item.getBoundingClientRect())
+                .filter((box) => box.width > 0 && box.height > 0)
+                .map((box) => box.left),
+            );
             return (
               start -
               node.getBoundingClientRect().left -
@@ -96,22 +207,23 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
           }),
         )
         .toBe(0);
-      // The separate heading below the bar stays aligned with the page's block text.
+      // The title row, including its owner icon tile, starts at the block text inset.
       await expect
         .poll(() =>
           stage.evaluate((node) => {
-            const bodyTitle = document.querySelector('.page-mobile-title h1')!;
+            const bodyTitle = document.querySelector('.page-mobile-title .page-title-row')!;
             return bodyTitle.getBoundingClientRect().left - node.getBoundingClientRect().left;
           }),
         )
         .toBe(56);
     }
 
-    await rail.getByRole('button', { name: 'Collapse side menu', exact: true }).press('Enter');
-    await expect(rail.getByRole('button', { name: 'Expand side menu', exact: true })).toBeFocused();
+    // The bar's pill opens the menu; nothing is drawn beside the page (#7026).
+    await expect(bar.getByRole('button', { name: /^tmt · / })).toBeVisible();
+    await expect(rail).toBeHidden();
     const strip = page.locator('.page-outline-strip');
-    // A short bar per heading, filled to its section's share (#6953): the waiting section in its
-    // tone, a plain heading a thin rule.
+    // A short bar per heading, filled to its section's share (#6953): the waiting section keeps its
+    // real share with a "?" beside it (#6997), a plain heading a thin rule.
     const bars = strip.locator('.page-outline-bar');
     await expect(bars).toHaveCount(5);
     const share = (at: number) =>
@@ -122,11 +234,23 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await expect(bars.nth(2)).toHaveAttribute('data-plain', '');
     expect(parseFloat(await share(3))).toBeCloseTo(200 / 3, 3);
     await expect(bars.nth(3)).toHaveCSS('width', '20px');
-    await expect(bars.nth(4)).toHaveAttribute('data-tone', 'waiting');
+    await expect(bars.nth(4)).not.toHaveAttribute('data-tone');
+    expect(await share(4)).toBe('0%');
+    await expect(bars.nth(4).locator('.page-outline-ask')).toHaveText('?');
+    await expect(strip.locator('.page-outline-ask')).toHaveCount(1);
     await expect(bars.nth(4)).toBeVisible();
+    // The page's own status no longer says Needs you for a waiting question (#6997): the outline
+    // carries it, and the status names the rest of the page's work.
+    const status = page.locator('.page-mobile-title:visible .page-meta-state');
+    await expect(status).toHaveAttribute('data-state', /^(?!needs-you$|unknown$|unchecked$).+/);
+    await expect(status).not.toContainText('Needs you');
     await strip.hover();
     const list = page.locator('.page-outline-float');
     await expect(list.getByRole('button', { name: /Complete/ })).toBeVisible();
+    await expect(list.locator('.page-outline-waiting')).toHaveText(/1 question waits on you/);
+    await expect(
+      list.getByRole('button', { name: /Waiting section/ }).locator('.page-outline-questions'),
+    ).toContainText('? 1');
     await page.mouse.move(600, 500);
     await expect(list).toBeHidden();
     await strip.focus();
@@ -136,43 +260,617 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await expect(stage.locator(`[data-block-id="${waiting}"]`)).toBeFocused();
     await expect(list).toBeHidden();
 
-    await page.setViewportSize({ width: 1000, height: 900 });
-    await expect(rail.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
-    await expect(bar.getByRole('button', { name: 'Expand side menu' })).toBeHidden();
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(bar.getByRole('button', { name: 'Open navigation' })).toBeVisible();
+    const ticket = await page.locator('.page-mobile-title .colab-work-number').allTextContents();
+    const sectionState = await status.getAttribute('title');
+    const joinedName = ['TMT menu', ...ticket, 'Shell polish', sectionState, '4/8']
+      .filter(Boolean)
+      .join(' · ');
+    for (const [width, height] of [
+      [1000, 900],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const joined = bar.getByRole('button', { name: joinedName, exact: true });
+      await expect(joined).toBeVisible();
+      await expect(joined).toHaveAttribute('aria-expanded', 'false');
+    }
     await expect(bars).toHaveCount(0);
   });
 });
 
-test('the collapsed pill clears Colab columns on wide routes and keeps the phone drawer', async () => {
+test('Structured page chrome keeps the live count and title readable at desktop and phone widths', async () => {
+  await withWorld(async (world) => {
+    const author = await world.startAgent('release-board-author');
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'structured-chrome-owner');
+    const cli = (args: string[], input?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+    const title = 'GUI 工作討論板：版面、手機與發佈驗收 Structured page release checklist';
+    const created = JSON.parse(
+      run(
+        world,
+        world.binaries.colab,
+        ['page', 'create', '--title', title, '--project', 'spec', '--no-open', '--json'],
+        undefined,
+        author.pane,
+      ),
+    );
+    cli(['page', 'icon', created.pageId, '🎨']);
+    const blocks = [
+      ...['新設計（合併規格）', '預設工作頁', '發佈驗收'].flatMap((heading, section) => [
+        { op: 'insert', type: 'heading', text: heading, props: { level: 2 } },
+        ...Array.from({ length: 6 }, (_, index) => ({
+          op: 'insert',
+          type: 'todo',
+          text:
+            section === 0 && index === 0
+              ? 'Review the section heading and to-do alignment on a narrow screen, with the completed text continuing over more than one line.'
+              : `確認設計與驗收項目 ${section * 6 + index + 1}`,
+          props: { checked: section === 0 && index < 2 },
+        })),
+      ]),
+      { op: 'insert', type: 'heading', text: '補充說明', props: { level: 2 } },
+      { op: 'insert', type: 'paragraph', text: 'Keep each team’s work on its own page.' },
+    ];
+    cli(
+      ['block', 'batch', created.pageId, '--file', '-'],
+      JSON.stringify(blocks.map((block) => ({ ...block, id: crypto.randomUUID() }))),
+    );
+
+    const page = await browser.context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.goto(new URL(created.path, door.origin).href);
+    const titleRow = page.locator('.page-mobile-title:visible .page-title-row');
+    const meta = page.locator('.page-mobile-title:visible .page-meta-line');
+    const stage = page.locator('.structured-page-stage');
+    const shellBar = page.locator('.tmt-ui-shell-bar');
+    await expect(meta.locator('.page-meta-author')).toContainText(author.name);
+    await expect(meta.locator('.page-meta-count')).toHaveText('2/18');
+    await expect(meta.locator('.page-meta-state')).toBeVisible();
+    await expect(meta.locator('.page-meta-label.tmt-ui-chip')).toHaveText('#spec');
+    await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
+    // The meta row's chip names the project; the bar has no project crumb (Ben, 12-02).
+    const crumb = shellBar.locator('.colab-crumb-group, .colab-path-project');
+    await expect(crumb).toHaveCount(0);
+    const ticket = await titleRow.locator('.colab-work-number').allTextContents();
+    const state = await meta.locator('.page-meta-state').getAttribute('title');
+    // The page's author is a plain fixture agent: Remote reports its activity as unknown, and the
+    // pill names that state after the identity (#7157).
+    const joinedName = [
+      'TMT menu',
+      ...ticket,
+      title,
+      state,
+      '2/18',
+      'release-board-author is in an unknown state',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const shell = page.locator('.tmt-ui-shell').filter({ has: shellBar });
+    await expect(stage.locator('.structured-section-count')).toHaveText(['2/6', '0/6', '0/6']);
+    await expect(stage.locator('.structured-section-heading .tmt-ui-progress-bar')).toHaveCount(0);
+    await expect(
+      shellBar.locator('.page-bar-edge, .page-bar-status, .page-bar-labels'),
+    ).toHaveCount(0);
+
+    for (const width of [1440, 390]) {
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await expect(shellBar.locator('.page-icon-bar')).toHaveCount(0);
+        await expect(
+          shellBar.locator('.colab-crumb-group > .colab-title-divider:last-child'),
+        ).toBeHidden();
+        if (width === 390) {
+          await expect(shellBar.locator('.tmt-ui-topbar-title-current')).toBeHidden();
+          await expect(titleRow.getByRole('heading', { name: title })).toBeVisible();
+          const copy = titleRow.getByRole('button', { name: 'SPEC-1', exact: true });
+          await expect(copy).toBeVisible();
+          await expect(copy).toHaveAccessibleDescription('Copy work number');
+          const outline = page.locator('.structured-layout > .page-outline');
+          await expect(outline).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(outline).toHaveCSS('border-top-width', '0px');
+          await expect(outline).toHaveCSS('border-bottom-width', '0px');
+          await expect(outline.locator('.page-outline-phone')).toBeVisible();
+          await expect(outline.locator('.page-outline-count .tmt-ui-progress-bar')).toBeVisible();
+          await expect(outline.locator('.page-outline-chevron')).toBeVisible();
+        }
+        const heading = titleRow.locator('h1');
+        const titleBox = (await heading.boundingBox())!;
+        // The meta line's text starts under the tile; the line itself starts one hidden dot early
+        // (#7305), so measure its first item's content.
+        const metaBox = (await meta
+          .locator(':scope > .page-meta-item:first-child > .page-meta-separator + *')
+          .boundingBox())!;
+        const tile = (await titleRow.locator('.page-icon-tile').boundingBox())!;
+        expect(Math.abs(tile.x - metaBox.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(titleBox.x - tile.x - tile.width - 16)).toBeLessThanOrEqual(1);
+        expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(width);
+        expect(tile.width).toBe(width === 390 ? 48 : 64);
+        await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+          'none',
+        );
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        const checked = stage.locator('.tmt-block-todo[data-checked]').first();
+        const checkedText = checked.locator('.tmt-block-todo-text');
+        await expect(checkedText).toHaveCSS('text-decoration-line', 'line-through');
+        const line = await checkedText.evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rows = [...range.getClientRects()];
+          const first = rows[0]!;
+          const control = node.parentElement!.querySelector('.tmt-ui-checkbox')!;
+          const box = control.getBoundingClientRect();
+          return {
+            lines: new Set(rows.map((row) => row.top)).size,
+            centerGap: Math.abs(first.top + first.height / 2 - box.top - box.height / 2),
+          };
+        });
+        expect(line.centerGap).toBeLessThanOrEqual(3);
+        if (width === 390) expect(line.lines).toBeGreaterThan(1);
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({ path: capturePath(`structured-n1-${width}-${colorScheme}.png`) });
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        const pill = shellBar.getByRole('button', { name: joinedName, exact: true });
+        await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveText(title);
+        await expect(pill.locator('.tmt-ui-shell-pill-count')).toHaveText('2/18');
+        await expect(shellBar.locator('.tmt-ui-topbar-title')).toBeHidden();
+        // Scrolled, the bar stays bare (Ben, 12-02): content passes under it, and only the pill
+        // keeps its own opaque fill.
+        await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
+        await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(shellBar.locator('.tmt-ui-topbar')).toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)',
+        );
+        await expect(shellBar.locator('.tmt-ui-shell-open')).toHaveCSS(
+          'background-color',
+          /^rgb\(/u,
+        );
+        await expect(crumb).toHaveCount(0);
+        // Nothing else hangs from the scrolled bar either: no phone sub-row, no edge meter.
+        await expect(page.locator('.page-bar-subrow')).toBeHidden();
+        await expect(page.locator('.page-bar-edge')).toHaveCount(0);
+        // The page's More menu is the rail's last control, the phone bar's too (Ben, 12-02).
+        await expect(shellBar.getByRole('button', { name: text.more, exact: true })).toHaveCount(0);
+        await expect(
+          page
+            .getByRole('group', { name: text.pageTools, exact: true })
+            .getByRole('button', { name: text.more, exact: true }),
+        ).toBeVisible();
+        const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
+        expect(paper).toMatch(/^rgb\(/u);
+        if (width === 390)
+          await expect(page.locator('.structured-layout > .page-outline')).toHaveCSS(
+            'background-color',
+            paper,
+          );
+        expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+          'none',
+        );
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({
+            path: capturePath(`structured-n1-scrolled-${width}-${colorScheme}.png`),
+          });
+      }
+    }
+
+    // The same shell uses a bare surface on Settings and when returning to Colab.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await shellBar.evaluate((node) => node.setAttribute('data-surface-test', 'same-shell'));
+    await shellBar.locator('.tmt-ui-shell-open').click();
+    await page.getByRole('link', { name: 'TMT settings', exact: true }).click();
+    await expect(page.locator('#tmt-settings-page')).toBeVisible();
+    await expect(shellBar).toHaveAttribute('data-surface-test', 'same-shell');
+    await expect(shellBar).not.toHaveAttribute('data-flat-topbar');
+    await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(shellBar.locator('.tmt-ui-topbar')).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
+    );
+    // The shell top bar stays flat (no resting hairline) on every route (#7113).
+    expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+      'none',
+    );
+
+    await page.goBack();
+    await expect(titleRow).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(shellBar).toHaveAttribute('data-surface-test', 'same-shell');
+    await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
+  });
+});
+
+test('the collapsed desktop board uses one centered column for all block types and its heading', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'desktop-column-owner');
+    const cli = (args: string[], input?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+    const created = cli(['page', 'create', '--title', '交付流程｜設計審查', '--no-open']);
+    const page = await browser.context.newPage();
+    const png = path.join(world.root, 'release-preview.png');
+    const preview = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200;
+      canvas.height = 160;
+      const ctx = canvas.getContext('2d')!;
+      ctx.scale(canvas.width / 720, 1);
+      ctx.fillStyle = '#eeefeb';
+      ctx.fillRect(0, 0, 720, 160);
+      ['Ready', 'In review', 'Next'].forEach((label, i) => {
+        const x = 16 + i * 232;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(x, 16, 224, 128);
+        ctx.fillStyle = '#333830';
+        ctx.font = '18px system-ui';
+        ctx.fillText(label, x + 14, 53);
+        ctx.font = 'bold 32px system-ui';
+        ctx.fillText(String([8, 3, 2][i]), x + 14, 105);
+      });
+      return canvas.toDataURL('image/png').split(',')[1]!;
+    });
+    fs.writeFileSync(png, Buffer.from(preview, 'base64'));
+    const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+
+    const types = [
+      'callout',
+      'todo',
+      'heading',
+      'paragraph',
+      'list',
+      'question',
+      'table',
+      'mockup',
+      'image',
+    ] as const;
+    const ids = Object.fromEntries(types.map((type) => [type, crypto.randomUUID()]));
+    const block = (type: (typeof types)[number], text?: string, props?: object) => ({
+      op: 'insert',
+      id: ids[type],
+      type,
+      ...(text === undefined ? {} : { text }),
+      ...(props === undefined ? {} : { props }),
+    });
+    const markup =
+      '<main id="release-preview" style="font:16px system-ui;padding:16px;background:#eeefeb;color:#333830"><h2>Release overview</h2><p>Ready · 8　 In review · 3　 Next · 2</p></main>';
+    cli(
+      ['block', 'batch', created.pageId, '--file', '-'],
+      JSON.stringify([
+        block('callout', '表格列出驗收責任，預覽顯示發佈後的頁面。', {
+          tone: 'waiting',
+          heading: '發佈前確認',
+        }),
+        block('todo', '核對工作清單與負責人', { checked: true }),
+        block('heading', '設計摘要', { level: 2 }),
+        block(
+          'paragraph',
+          '本次調整希望讓使用者在同一個畫面核對工作狀態、責任分工和發佈進度。瀏覽頁面時，標題和重要資訊應先出現在閱讀起點，表格也要保有足夠寬度，讓欄名和內容可以一起辨識。',
+        ),
+        block('list', '確認手機版欄位順序'),
+        block('question', '是否核准這次發佈？', { kind: 'short' }),
+        block('table', undefined, {
+          columns: [
+            { id: 'item', name: '項目' },
+            { id: 'owner', name: '負責人' },
+            { id: 'status', name: '狀態' },
+          ],
+        }),
+        {
+          op: 'table',
+          id: ids.table,
+          action: 'add-row',
+          row: crypto.randomUUID(),
+          cells: { item: '工作清單', owner: '設計', status: '已完成' },
+        },
+        {
+          op: 'table',
+          id: ids.table,
+          action: 'add-row',
+          row: crypto.randomUUID(),
+          cells: { item: '發佈預覽', owner: '前端', status: '待驗收' },
+        },
+        block('mockup', undefined, { markup, preset: 'custom', width: 960 }),
+        block('image', undefined, {
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: '發佈預覽' }],
+        }),
+      ]),
+    );
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+    await page.goto(new URL(created.path, door.origin).href);
+    const shell = page.locator('.tmt-ui-shell');
+    const stage = page.locator('.structured-page-stage[data-shell-content-column]');
+    await expect(stage).toBeVisible();
+    // The menu is closed: nothing is drawn beside the page (#7026).
+    await expect(shell).not.toHaveAttribute('data-nav-open');
+    await expect(
+      stage.frameLocator('.tmt-block-mockup-viewport iframe').getByText('Release overview'),
+    ).toBeVisible();
+    await expect(stage.getByRole('img', { name: '發佈預覽' })).toBeVisible();
+    const previewFrame = stage.locator('.tmt-block-mockup-viewport iframe');
+    const previewSurface = previewFrame.contentFrame().locator('#release-preview');
+    const fullSize = stage.getByRole('button', { name: 'Full screen', exact: true });
+    for (const id of Object.values(ids))
+      await expect(
+        stage.locator(`[data-block-id="${id}"] > .structured-comment-action button`),
+      ).toBeAttached();
+
+    for (const width of [1440, 1280, 1512, 1920, 2560]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await expect(shell.locator('.page-outline[data-strip]')).toBeVisible();
+      const rects = await page.evaluate(async (ids) => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const edges = (element: Element) => {
+          const box = element.getBoundingClientRect();
+          return { left: box.left, right: box.right };
+        };
+        const edge = (selector: string) => edges(document.querySelector(selector)!);
+        const blocks = Object.fromEntries(
+          Object.entries(ids).map(([kind, id]) => {
+            const node = document.querySelector(`[data-block-id="${id}"]`)!;
+            const rect = edges(node);
+            const style = getComputedStyle(node);
+            return [
+              kind,
+              {
+                left: rect.left + parseFloat(style.paddingLeft),
+                right: rect.right - parseFloat(style.paddingRight),
+                commentLeft: edges(
+                  node.querySelector(':scope > .structured-comment-action button')!,
+                ).left,
+              },
+            ];
+          }),
+        );
+        return {
+          workspace: edge('.workspace:has(.structured-layout)'),
+          rail: edge('.tmt-side-rail'),
+          strip: edge('.structured-layout > .page-outline[data-strip]'),
+          stage: edge('.structured-page-stage[data-shell-content-column]'),
+          titleRow: edge('.page-mobile-title .page-title-row'),
+          title: edge('.page-mobile-title h1'),
+          tile: edge('.page-mobile-title .page-icon-tile'),
+          crumbPrefixCount: document.querySelectorAll('.tmt-ui-topbar-title-prefix').length,
+          // The image's frame, the mockup block's frame (#7310), is its visible edge.
+          image: edge('.structured-page-stage .tmt-block-images figure > button'),
+          blocks,
+        };
+      }, ids);
+      const frame = (await previewFrame.boundingBox())!;
+      const surface = (await previewSurface.boundingBox())!;
+      // Ben measured the column at 1512 (#7194).
+      if (process.env.COLAB_CAPTURE_DIR && (width === 1440 || width === 1512)) {
+        await page.screenshot({
+          path: capturePath(`column-board-${width}-light.png`),
+          fullPage: true,
+        });
+        await test.info().attach(`board-column-rects-${width}.json`, {
+          body: JSON.stringify(rects),
+          contentType: 'application/json',
+        });
+      }
+      const {
+        workspace,
+        rail,
+        stage: track,
+        strip,
+        titleRow,
+        title,
+        tile,
+        crumbPrefixCount,
+        image,
+        blocks,
+      } = rects;
+      const near = (actual: number, target: number, what: string) =>
+        expect
+          .soft(Math.abs(actual - target), `${width}px ${what}: ${actual} vs ${target}`)
+          .toBeLessThanOrEqual(1);
+      near(strip.left, workspace.left + 16, 'strip left padding');
+      near(strip.right - strip.left, OUTLINE_STRIP_WIDTH, 'strip width');
+      near(track.right - track.left, 960, 'stage width');
+      // The title keeps the full stage. Each block’s content ends before the 28 px comment lane.
+      const content = { left: track.left + 56, right: track.right - 28 };
+      // That content is centred between the screen's left edge and the side rail (Ben, #7194):
+      // its two gutters are equal.
+      expect
+        .soft(content.left, `${width}px gutter left of the content, and right of it to the rail`)
+        .toBe(rail.left - content.right);
+      for (const [type, box] of Object.entries(blocks)) {
+        near(box.left, content.left, `${type} left`);
+        near(box.right, content.right, `${type} right`);
+        near(box.commentLeft, content.right + 4, `${type} comment lane start`);
+      }
+      // The title, icon and blocks start at the same reading gutter.
+      expect(titleRow.left).toBe(content.left);
+      near(titleRow.right, track.right, 'title row end');
+      expect(tile.left).toBe(content.left);
+      near(tile.right - tile.left, 64, 'icon tile width');
+      near(title.left, tile.right + 16, 'H1 start after the icon tile');
+      near(title.right, track.right, 'H1 end');
+      // A projectless top-level page renders no crumb prefix (#7113); the exact pill-to-crumb gap
+      // (#7084) is asserted below on a page in a project.
+      expect.soft(crumbPrefixCount, `${width}px no crumb prefix`).toBe(0);
+      near(image.left, content.left, 'image frame left');
+      near(image.right, content.right, 'image frame right');
+      // The mockup's card is the column's (its block edges above); the stage sits in its well, the
+      // 1px rule and the 16px inset in from each side, and the page paints the whole stage (#7244).
+      near(frame.x, content.left + 17, 'mockup frame left');
+      near(frame.x + frame.width, content.right - 17, 'mockup frame right');
+      near(surface.x, frame.x, 'mockup paint left');
+      near(surface.x + surface.width, frame.x + frame.width, 'mockup paint right');
+      await expect.soft(fullSize).toBeVisible();
+      if (process.env.COLAB_CAPTURE_DIR) {
+        console.log('BOARD_COLUMN', width, JSON.stringify(rects));
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await fullSize.click();
+    const dialog = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+    await expect(dialog).toBeVisible();
+    await expect
+      .poll(async () =>
+        Math.round((await dialog.locator('.tmt-block-mockup-stage').boundingBox())!.width),
+      )
+      .toBe(960);
+    await expect(dialog.frameLocator('iframe').getByText('Release overview')).toBeVisible();
+    if (process.env.COLAB_CAPTURE_DIR) {
+      await page.screenshot({ path: capturePath('column-mockup-full-size-1440-light.png') });
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(fullSize).toBeFocused();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.reload();
+    await expect(shell.getByRole('button', { name: /^tmt · / })).toBeVisible();
+    await expect(stage.getByRole('img', { name: '發佈預覽' })).toBeVisible();
+    await expect(shell.locator('.page-outline[data-strip]')).toHaveCount(0);
+    await expect(
+      stage.frameLocator('.tmt-block-mockup-viewport iframe').getByText('Release overview'),
+    ).toBeVisible();
+  });
+});
+
+for (const media of ['image', 'mockup'] as const) {
+  test(`a 390px ${media} keeps its native preview width in the desktop column`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const browser = await pairBrowser(world, 'natural-size-preview-owner');
+      const cli = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created = cli(['page', 'create', '--title', 'Phone preview', '--no-open']);
+      const page = await browser.context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+      let props: object;
+      if (media === 'image') {
+        const png = path.join(world.root, 'phone-crop.png');
+        const preview = await page.evaluate(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 390;
+          canvas.height = 160;
+          const ctx = canvas.getContext('2d')!;
+          ctx.fillStyle = '#eeefeb';
+          ctx.fillRect(0, 0, 390, 160);
+          ctx.fillStyle = '#333830';
+          ctx.font = '18px system-ui';
+          ctx.fillText('Phone preview', 16, 30);
+          return canvas.toDataURL('image/png').split(',')[1]!;
+        });
+        fs.writeFileSync(png, Buffer.from(preview, 'base64'));
+        const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+        props = {
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Phone crop' }],
+        };
+      } else {
+        props = {
+          markup:
+            '<style>body{margin:0;background:#eef0ed;color:#253429;font:16px system-ui}main{padding:24px}article{background:white;border-radius:12px;padding:16px;margin-top:12px}</style>' +
+            '<main><h2>Phone mockup</h2><article>Review release notes</article><article>Publish the checklist</article></main>',
+          // A legacy height: the stage takes its content's height instead (#7244).
+          preset: '390',
+          height: 390,
+        };
+      }
+      cli(['block', 'insert', created.pageId, '--type', media, '--props', JSON.stringify(props)]);
+      await page.goto(new URL(created.path, door.origin).href);
+      const stage = page.locator('.structured-page-stage[data-shell-content-column]');
+      await expect(stage).toBeVisible();
+      await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
+      await expect(stage).toHaveCSS('width', '960px');
+      if (media === 'image') {
+        const image = stage.getByRole('img', { name: 'Phone crop' });
+        await expect(image).toBeVisible();
+        await expect
+          .poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth))
+          .toBe(390);
+        await expect(image).toHaveCSS('width', '390px');
+        await expect(image).toHaveCSS('height', '160px');
+      } else {
+        const viewport = stage.locator('.tmt-block-mockup-viewport');
+        const mockupStage = viewport.locator('.tmt-block-mockup-stage');
+        const frame = viewport.locator('iframe');
+        await expect(frame.contentFrame().getByText('Phone mockup')).toBeVisible();
+        await expect(viewport.locator('.tmt-block-mockup-frame')).not.toHaveAttribute('aria-busy');
+        await expect
+          .poll(async () => {
+            const [rendered, box, clipped] = await Promise.all([
+              frame.boundingBox(),
+              mockupStage.boundingBox(),
+              viewport.boundingBox(),
+            ]);
+            const content = await frame
+              .contentFrame()
+              .locator('main')
+              .evaluate((node) => node.getBoundingClientRect().height);
+            return {
+              width: rendered?.width,
+              fitsContent: rendered?.height === Math.ceil(content),
+              sameBox: JSON.stringify(rendered) === JSON.stringify(box),
+              noGutter: JSON.stringify(clipped) === JSON.stringify(box),
+            };
+          })
+          .toEqual({ width: 390, fitsContent: true, sameBox: true, noGutter: true });
+        // The phone stage sits in the middle of its well (#7244).
+        const well = (await stage.locator('.tmt-block-mockup-well').boundingBox())!;
+        const drawn = (await frame.boundingBox())!;
+        expect(
+          Math.abs(drawn.x - well.x - (well.x + well.width - drawn.x - drawn.width)),
+        ).toBeLessThanOrEqual(1);
+        await stage.getByRole('button', { name: 'Full screen', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+        await expect(dialog).toBeVisible();
+        await expect(dialog.locator('.tmt-block-mockup-stage')).toHaveCSS('width', '390px');
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+      }
+      if (process.env.COLAB_CAPTURE_DIR) {
+        await page.screenshot({
+          path: capturePath(`column-native-${media}-390.png`),
+          animations: 'disabled',
+        });
+      }
+    });
+  });
+}
+
+test('the closed menu leaves Colab columns the whole width on wide routes and on a phone', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const owner = await pairBrowser(world, 'collapsed-route-owner');
     const html = createPage(world, 'HTML reading column', '<h1>Column marker</h1>');
     const page = await owner.context.newPage();
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const shell = page.locator('.tmt-ui-shell[data-rail]');
+    const shell = page.locator('.tmt-ui-shell');
     const rail = shell.locator('nav.tmt-ui-rail');
     const open = shell.locator('.tmt-ui-shell-open');
     const main = shell.locator('.tmt-ui-shell-main');
-    for (const [route, column, lane] of [
-      [html.path, '.html-shell-column', 80],
-      ['/colab/work', '.work-home-body', 0],
-      ['/colab/work/list', 'section[data-page-list]', 80],
-      ['/colab/templates', '.templates-page', 80],
-      ['/colab/settings', '.colab-settings', 80],
-      ['/design/', '.design-workspace', 80],
+    for (const [route, column] of [
+      [html.path, '.html-shell-column'],
+      ['/colab/work', '.work-home-body'],
+      ['/colab/work/list', 'section[data-page-list]'],
+      ['/colab/templates', '.templates-page'],
+      ['/colab/settings', '.colab-settings'],
+      ['/design/', '.design-workspace'],
     ] as const) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(new URL(route, door.origin).href);
       const boundary = main.locator(column);
       await expect(boundary).toHaveAttribute('data-shell-content-column');
-      await expect(shell).toHaveAttribute('data-rail-pill', '');
-      await expect(open).toBeHidden();
-      await expect(rail.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
-      await expect.poll(async () => (await main.boundingBox())?.x).toBe(lane);
+      // The pill leads the bar and the menu floats, so the page starts at the window's edge (#7026).
+      await expect(open).toBeVisible();
+      await expect(rail).toBeHidden();
+      await expect.poll(async () => (await main.boundingBox())?.x).toBe(0);
       const contentStart = await boundary.evaluate(
         (element) =>
           element.getBoundingClientRect().left +
@@ -180,8 +878,28 @@ test('the collapsed pill clears Colab columns on wide routes and keeps the phone
             ? Number.parseFloat(getComputedStyle(element).paddingLeft)
             : 0),
       );
-      const pill = (await rail.boundingBox())!;
-      expect(contentStart).toBeGreaterThanOrEqual(pill.x + pill.width + 16);
+      // The closed menu reserves no lane (#7026), so each column is centred in the whole main
+      // area: its left edge is the centred column's x. An HTML page's content then starts where its
+      // padding centres the 1280px reading width beside the outline lane.
+      const layout = await boundary.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const area = element.closest('.tmt-ui-shell-main')!.getBoundingClientRect();
+        return {
+          left: box.left - area.left,
+          centred: (area.width - box.width) / 2,
+          box: box.left,
+          width: area.width,
+          lane: parseFloat(getComputedStyle(element).getPropertyValue('--colab-lane')),
+        };
+      });
+      expect(Math.abs(layout.left - layout.centred), `${route} centred`).toBeLessThanOrEqual(1);
+      if (route === html.path)
+        expect(
+          Math.abs(
+            contentStart - layout.box - Math.max(16, (layout.width - layout.lane - 1280) / 2),
+          ),
+          'HTML reading column start',
+        ).toBeLessThanOrEqual(1);
       if (route === html.path) {
         const heading = page
           .frameLocator('.frame-host iframe')
@@ -190,8 +908,8 @@ test('the collapsed pill clears Colab columns on wide routes and keeps the phone
         expect((await heading.boundingBox())!.width).toBe(1280);
       }
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(shell).not.toHaveAttribute('data-rail-pill');
-      await expect(open).toHaveAccessibleName('Open navigation');
+      // A phone has the same pill and the same closed menu.
+      await expect(open).toHaveAccessibleName(/^tmt · /);
       await expect(open).toBeVisible();
       await expect(rail).toBeHidden();
     }
@@ -272,98 +990,158 @@ test('a phone block image viewer fits the viewport and its controls can be click
   });
 });
 
-test('the Work crumb returns to the last active tab and defaults to Home', async () => {
+// Ben (#7193): a block's full-screen image viewer paints above the open side panel, not under it.
+for (const width of [1440, 390])
+  test(`a block image viewer paints above the open side panel at ${width} (#7193)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const browser = await pairBrowser(world, `viewer-layer-${width}`);
+      const cli = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created = cli(['page', 'create', '--title', 'Viewer layer', '--no-open']);
+      cli(['block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'The sketch.']);
+      const page = await browser.context.newPage();
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.goto(new URL(created.path, door.origin).href);
+      await expect(page.getByText('The sketch.')).toBeVisible();
+      const png = path.join(world.root, 'sketch.png');
+      fs.writeFileSync(
+        png,
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwnwEJMOAQBACsjQf5o4qoqgAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+      );
+      const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+      cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'image',
+        '--props',
+        JSON.stringify({
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Release sketch' }],
+        }),
+      ]);
+      await expect(page.getByRole('img', { name: 'Release sketch' })).toBeVisible();
+      await page
+        .locator('.tmt-side-rail')
+        .getByRole('button', { name: /^Comments/ })
+        .click();
+      await expect(page.locator('.tmt-side-panel')).toBeVisible();
+      await page.getByRole('button', { name: 'Image 1: open viewer' }).press('Enter');
+      const viewer = page.getByRole('dialog', { name: 'Release sketch' });
+      await expect(viewer).toBeVisible();
+      expect(await viewer.evaluate(topmostAtViewerCorner)).toBe('viewer');
+    });
+  });
+
+// Ben (12-02): a Colab page reserves no bar background and names no project in the bar, on HTML
+// pages as on block pages; scrolled, the title joins the pill; the page's More menu is the side
+// rail's last control.
+test('an HTML page in a project has a bare bar, no project crumb and More on the rail', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const browser = await pairBrowser(world, 'work-crumb-owner');
+    const browser = await pairBrowser(world, 'bare-bar-owner');
     const created = JSON.parse(
-      run(world, world.binaries.colab, [
-        'page',
-        'create',
-        '--title',
-        'Work crumb page',
-        '--no-open',
-        '--json',
-      ]),
-    ) as { pageId: string; path: string };
-    run(world, world.binaries.colab, ['project', 'add', created.pageId, 'Launch', '--json']);
-    const pageUrl = new URL(created.path, door.origin).href;
-    const homeUrl = new URL('/colab/work', door.origin).href;
-    const listUrl = new URL('/colab/work/list', door.origin).href;
+      run(
+        world,
+        world.binaries.colab,
+        [
+          'page',
+          'create',
+          '--html',
+          '--reason',
+          'Exercise the HTML page bar',
+          '--title',
+          'Bare bar page',
+          '--layout',
+          'column',
+          '--project',
+          'Launch',
+          '--file',
+          '-',
+          '--no-open',
+          '--json',
+        ],
+        `<h1>Bare bar page</h1>${'<p>A line of reading text.</p>'.repeat(120)}`,
+      ),
+    ) as { path: string };
     const page = await browser.context.newPage();
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(pageUrl);
-    const shell = page.locator('.tmt-ui-shell[data-rail]');
-    await page.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
-    await expect(shell).toHaveAttribute('data-rail', 'collapsed');
-    const key = 'tmt-colab-work-tab';
-    await page.evaluate((name) => localStorage.removeItem(name), key);
-    await page.reload();
-
-    const preference = () => page.evaluate((name) => localStorage.getItem(name), key);
-    const crumb = page.getByRole('link', { name: 'Work', exact: true });
-    const project = page.locator('.colab-scope-crumb', { hasText: /^Launch$/ });
-    const tabs = page.getByRole('tablist', { name: 'Work', exact: true });
-    const tab = (name: string) => tabs.getByRole('tab', { name, exact: true });
-    const active = async (name: 'Home' | 'List') => {
-      await expect(tab(name)).toHaveAttribute('aria-selected', 'true');
-      await expect.poll(preference).toBe(name.toLowerCase());
+    const shellBar = page.locator('.tmt-ui-shell-bar');
+    const rail = page.getByRole('group', { name: text.pageTools, exact: true });
+    const expectBare = async () => {
+      await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
+      await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(shellBar.locator('.tmt-ui-topbar')).toHaveCSS(
+        'background-color',
+        'rgba(0, 0, 0, 0)',
+      );
+      expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+        'none',
+      );
+      await expect(shellBar.locator('.tmt-ui-shell-open')).toHaveCSS('background-color', /^rgb\(/u);
+      await expect(shellBar.locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
+      await expect(shellBar.getByRole('button', { name: text.more, exact: true })).toHaveCount(0);
+      await expect(rail.getByRole('button', { name: text.more, exact: true })).toBeVisible();
     };
-    await expect(crumb).toHaveAttribute('href', '/colab/work');
-    expect(await preference()).toBeNull();
-    await crumb.click();
-    await active('Home');
-    await captureResponsive(page, 'work-crumb-first-target');
-
-    await tab('List').click();
-    await active('List');
-    await page.goto(pageUrl);
-    await page.reload();
-    await expect(crumb).toHaveAttribute('href', '/colab/work/list');
-    await crumb.click();
-    await active('List');
-
-    await tab('Home').click();
-    await active('Home');
-    await page.goto(pageUrl);
-    await expect(project).toHaveAttribute('href', '/colab/work?project=Launch');
-    await project.click();
-    await active('Home');
-    await expect(page).toHaveURL(/\/colab\/work\?project=Launch/);
-
-    await page.goto(listUrl);
-    await active('List');
-    await page.goto(pageUrl);
-    await expect(crumb).toHaveAttribute('href', '/colab/work/list');
-    await page.goto(homeUrl);
-    await active('Home');
-    await page.goto(pageUrl);
-    await expect(crumb).toHaveAttribute('href', '/colab/work');
-
-    // Simulate storage that refuses this preference without disturbing device pairing.
-    await page.goto(listUrl);
-    await active('List');
-    await page.addInitScript((key) => {
-      const read = Storage.prototype.getItem;
-      const write = Storage.prototype.setItem;
-      Storage.prototype.getItem = function (name) {
-        if (name === key) throw new DOMException('Storage blocked', 'SecurityError');
-        return read.call(this, name);
-      };
-      Storage.prototype.setItem = function (name, value) {
-        if (name === key) throw new DOMException('Storage blocked', 'SecurityError');
-        write.call(this, name, value);
-      };
-    }, key);
-    await page.goto(pageUrl);
-    await expect(crumb).toHaveAttribute('href', '/colab/work');
-    await crumb.click();
-    await expect(tab('Home')).toHaveAttribute('aria-selected', 'true');
+    for (const width of [1440, 390])
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await page.goto(new URL(created.path, door.origin).href);
+        await expect(page.frameLocator('iframe').first().locator('h1')).toHaveText('Bare bar page');
+        await expectBare();
+        const pillTitle = shellBar.locator('.tmt-ui-shell-pill-title');
+        await expect(pillTitle).toHaveCount(0);
+        // At rest the title's meta line names the #label, on a phone as on a desktop, as on a page
+        // of blocks (#7305): the bar holds no second row.
+        const subrow = page.locator('.page-bar-subrow');
+        await expect(subrow).toHaveCount(0);
+        await expect(page.locator('.page-mobile-title:visible .page-meta-labels')).toContainText(
+          '#Launch',
+        );
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({ path: capturePath(`bare-bar-html-${width}-${colorScheme}.png`) });
+        // A settled scroll, once the frame has grown to its content: a wheel's smooth scroll would
+        // still be moving at the capture.
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              window.scrollTo(0, 900);
+              return window.scrollY;
+            }),
+          )
+          .toBe(900);
+        await expectBare();
+        // Scrolled, the title joins the opaque pill as on a block page (lead, 12-02): the bar's own
+        // title row, which has no backing, leaves, so nothing unbacked sits over the page.
+        await expect(pillTitle).toHaveText('Bare bar page');
+        await expect(shellBar.locator('.tmt-ui-topbar-title')).toBeHidden();
+        // Scrolled, that row and the edge meter step away too (lead, 12-02): the pill's status dot
+        // stands for them, and the chrome ends at the bar's own foot.
+        await expect(subrow).toBeHidden();
+        await expect(page.locator('.page-bar-edge')).toHaveCount(0);
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              getComputedStyle(document.documentElement)
+                .getPropertyValue('--colab-bar-subrow')
+                .trim(),
+            ),
+          )
+          .toBe('0px');
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({
+            path: capturePath(`bare-bar-html-scrolled-${width}-${colorScheme}.png`),
+          });
+      }
   });
 });
 
-test('the outline follows the live side menu on the same mounted block page', async () => {
+test('the floating menu leaves the outline strip and the page in place', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const browser = await pairBrowser(world, 'live-outline-owner');
@@ -386,23 +1164,31 @@ test('the outline follows the live side menu on the same mounted block page', as
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(new URL(created.path, door.origin).href);
     await page.mouse.move(720, 450);
-    const shell = page.locator('.tmt-ui-shell[data-rail]');
+    const shell = page.locator('.tmt-ui-shell');
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     const strip = outline.and(page.locator('[data-strip]'));
-    const collapse = page.getByRole('button', { name: 'Collapse side menu', exact: true });
-    await expect(outline).toBeVisible();
-    const shortcut = await collapse.getAttribute('aria-keyshortcuts');
-    expect(shortcut).toMatch(/^(Meta|Control)\+Backslash$/);
-    await collapse.click();
-    await expect(shell).toHaveAttribute('data-rail', 'collapsed');
+    // The menu floats (#7026): the outline is its strip from the start.
+    await expect(shell).not.toHaveAttribute('data-nav-open');
     await expect(strip).toBeVisible();
-    await page.getByRole('button', { name: 'Expand side menu', exact: true }).click();
-    await expect(shell).toHaveAttribute('data-rail', 'expanded');
-    await expect(strip).toHaveCount(0);
-    await page.keyboard.press(shortcut!);
+    const stage = page.locator('.structured-page-stage');
+    const before = await stage.boundingBox();
+    // The bar's pill floats the whole menu, with Colab's own rows, over a page that stays put.
+    const head = shell.getByRole('button', { name: /^tmt · / });
+    await head.press('Enter');
+    await expect(shell).toHaveAttribute('data-nav-open', '');
+    const floated = shell.locator('nav.tmt-ui-rail');
+    await expect(
+      floated.locator('.tmt-ui-module-menu-label', { hasText: 'All pages' }),
+    ).toBeVisible();
+    await expect(
+      floated.locator('.tmt-ui-module-menu-label', { hasText: 'Templates' }),
+    ).toBeVisible();
+    expect(await stage.boundingBox()).toEqual(before);
     await expect(strip).toBeVisible();
-    await page.keyboard.press(shortcut!);
-    await expect(strip).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(shell).not.toHaveAttribute('data-nav-open');
+    await expect(head).toBeFocused();
+    expect(await stage.boundingBox()).toEqual(before);
     await expect(outline).toBeVisible();
   });
 });
@@ -476,17 +1262,17 @@ test('keyboard activation stays on selected mockup controls', async () => {
       '--type',
       'mockup',
       '--props',
-      JSON.stringify({ markup: '<p>Release sketch</p>', preset: '390' }),
+      // Markup that reads a theme token, so its Light, Dark and Both are on (#7244).
+      JSON.stringify({
+        markup: '<p style="color:var(--tmt-ui-color-text)">Release sketch</p>',
+        preset: '390',
+      }),
     ]);
     const page = await browser.context.newPage();
     await page.goto(new URL(created.path, door.origin).href);
     const block = page.locator(`[data-block-id="${id}"]`);
     await selectBlockByFocus(block);
-    // The width and theme sit behind one Mockup settings control (#6749): a key opens it, as a
-    // click does, and the block stays selected.
-    const settings = block.getByRole('button', { name: 'Mockup settings', exact: true });
-    await settings.press('Enter');
-    await expect(settings).toHaveAttribute('aria-expanded', 'true');
+    // The toolbar always shows (#7244): its controls answer keys, and the block stays selected.
     const dark = block.getByRole('button', { name: 'Dark', exact: true });
     await dark.press('Space');
     await expect(dark).toHaveAttribute('aria-pressed', 'true');
@@ -494,54 +1280,6 @@ test('keyboard activation stays on selected mockup controls', async () => {
     await wide.press('Enter');
     await expect(wide).toHaveAttribute('aria-pressed', 'true');
     await expect(block).toHaveAttribute('data-selected', '');
-  });
-});
-
-test('an empty mockup width field cannot delete its selected block', async () => {
-  await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
-    const browser = await pairBrowser(world, 'mockup-width-owner');
-    const cli = (args: string[]) =>
-      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Custom preview width', '--no-open']);
-    const markup = '<p>Release sketch</p>';
-    const {
-      blockIds: [id],
-    } = cli([
-      'block',
-      'insert',
-      created.pageId,
-      '--type',
-      'mockup',
-      '--props',
-      JSON.stringify({ markup, preset: 'custom', width: 500 }),
-    ]);
-    const page = await browser.context.newPage();
-    await page.goto(new URL(created.path, door.origin).href);
-    const block = page.locator(`[data-block-id="${id}"]`);
-    await selectBlockByFocus(block);
-    // The width sits behind Mockup settings (#6749), opened by key as in the case above.
-    const settings = block.getByRole('button', { name: 'Mockup settings', exact: true });
-    await settings.press('Enter');
-    await expect(settings).toHaveAttribute('aria-expanded', 'true');
-    const width = block.getByRole('spinbutton', { name: 'Stage width' });
-    await width.focus();
-    // The controlled width immediately clamps on change. Put its real input into the empty
-    // native state to exercise key ownership independently of the width validation.
-    for (const key of ['Backspace', 'Delete']) {
-      await width.evaluate((node: HTMLInputElement) => {
-        node.value = '';
-      });
-      await expect(width).toHaveValue('');
-      await page.keyboard.press(key);
-      // The controlled input may restore its width, but focus and the block must survive.
-      await expect(width).toBeFocused();
-      await expect(block).toHaveAttribute('data-selected', '');
-    }
-    expect(cli(['block', 'get', created.pageId, id]).block).toMatchObject({
-      type: 'mockup',
-      props: { markup, preset: 'custom', width: 500 },
-    });
   });
 });
 
@@ -593,6 +1331,209 @@ test('keyboard activation of a selected block mention opens its destination', as
     await expect(page).toHaveURL(sourceUrl);
     await link.press('Enter');
     await expect(page.locator(`[data-block-id="${target}"]`)).toBeInViewport();
+  });
+});
+
+const tokens = JSON.parse(
+  fs.readFileSync(new URL('../../../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
+).browser;
+const rgb = (hex: string) =>
+  `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+
+test('an agent writes inline Markdown and spans with the CLI; the page and its export draw the marks from tokens (#7218)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'inline-marks-owner');
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli(['page', 'create', '--title', 'Release board', '--no-open']);
+    const hues = ['grey', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
+    const insert = (type: string, text: string, ...extra: string[]) =>
+      cli(['block', 'insert', created.pageId, '--type', type, '--text', text, ...extra])
+        .blockIds[0];
+    insert('heading', 'Ship **Friday**', '--props', '{"level":2}');
+    const status = insert(
+      'paragraph',
+      'Ship **Friday**, _maybe_ ~~Thursday~~: see [the plan](https://example.com/plan), run `tmt colab serve`, [blocked]{.color-red .highlight-red} and [check]{.underline .highlight-yellow}. Kept: snake_case and 2 * 3.',
+    );
+    const colors = insert('paragraph', hues.map((hue) => `[${hue}]{.color-${hue}}`).join(' '));
+    const highlights = insert(
+      'paragraph',
+      hues.map((hue) => `[${hue}]{.highlight-${hue}}`).join(' '),
+    );
+    const todo = insert('todo', '[Review]{.highlight-green} the **export**');
+    const literal = insert('paragraph', 'Literal **stars** stay.', '--no-markdown');
+    // The store holds the text without delimiters and the marks on it.
+    const stored = cli(['block', 'get', created.pageId, status]).block.text;
+    expect(stored.s).toBe(
+      'Ship Friday, maybe Thursday: see the plan, run tmt colab serve, blocked and check. Kept: snake_case and 2 * 3.',
+    );
+    expect(cli(['block', 'get', created.pageId, literal]).block.text.s).toBe(
+      'Literal **stars** stay.',
+    );
+    // A colour that is not a palette name is refused with the batch.
+    expect(() =>
+      cli([
+        'block',
+        'text',
+        created.pageId,
+        status,
+        '--mark',
+        'color',
+        '--value',
+        '#ff0000',
+        '--from',
+        '0',
+        '--to',
+        '4',
+      ]),
+    ).toThrow(/COLAB_INPUT_INVALID/);
+    const page = await browser.context.newPage();
+    await page.goto(new URL(created.path, door.origin).href);
+    const block = page.locator(`[data-block-id="${status}"]`);
+    await expect(block.locator('strong')).toHaveText('Friday');
+    await expect(block.locator('em')).toHaveText('maybe');
+    await expect(block.locator('s')).toHaveText('Thursday');
+    await expect(block.getByRole('link', { name: 'the plan' })).toHaveAttribute(
+      'href',
+      'https://example.com/plan',
+    );
+    await expect(block.locator('code')).toHaveText('tmt colab serve');
+    await expect(block.locator('u')).toHaveText('check');
+    await expect(page.locator(`[data-block-id="${literal}"]`)).toHaveText(
+      'Literal **stars** stay.',
+    );
+    await expect(page.locator(`[data-block-id="${colors}"] [data-color]`)).toHaveText(hues);
+    await expect(page.locator(`[data-block-id="${highlights}"] mark`)).toHaveText(hues);
+    await expect(page.locator(`[data-block-id="${todo}"] mark`)).toHaveText('Review');
+    const blocked = block.locator('[data-color="red"]');
+    // The export writes names, never values, and Colab draws them from the same tokens.
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'inline-marks-export-'));
+    const exported = cli(['export', created.pageId, '--dir', out]);
+    const html = fs.readFileSync(path.join(exported.directory as string, 'page.html'), 'utf8');
+    expect(html).toContain(
+      '<mark data-highlight="red"><span data-color="red">blocked</span></mark>',
+    );
+    expect(html).toContain('<s>Thursday</s>');
+    expect(html).toContain('<u>check</u>');
+    expect(html).not.toMatch(/style="[^"]*color/);
+    const copy = createPage(world, 'Release board export', html);
+    const exportPage = await browser.context.newPage();
+    await exportPage.goto(new URL(copy.path, door.origin).href);
+    const frame = exportPage.frameLocator('iframe');
+    await expect(frame.locator('s')).toHaveText('Thursday');
+    for (const width of [1440, 390])
+      for (const colorScheme of ['light', 'dark'] as const) {
+        for (const view of [page, exportPage]) {
+          await view.setViewportSize({ width, height: 900 });
+          await view.emulateMedia({ colorScheme });
+        }
+        await expect(blocked).toHaveCSS('color', rgb(tokens.color['mark-red'][colorScheme]));
+        await expect(blocked.locator('xpath=ancestor::mark[1]')).toHaveCSS(
+          'background-color',
+          rgb(tokens.surface['highlight-red'][colorScheme]),
+        );
+        await expect(frame.locator('[data-color="red"]', { hasText: 'blocked' })).toHaveCSS(
+          'color',
+          rgb(tokens.color['mark-red'][colorScheme]),
+        );
+        await expect(frame.locator('mark[data-highlight="red"]', { hasText: 'blocked' })).toHaveCSS(
+          'background-color',
+          rgb(tokens.surface['highlight-red'][colorScheme]),
+        );
+        if (process.env.COLAB_CAPTURE_DIR) {
+          await page.screenshot({
+            path: capturePath(`inline-marks-page-${width}-${colorScheme}.png`),
+            fullPage: true,
+          });
+          await exportPage.screenshot({
+            path: capturePath(`inline-marks-export-${width}-${colorScheme}.png`),
+            fullPage: true,
+          });
+        }
+      }
+  });
+});
+
+test('CLI quote and divider markers and an explicit Toggle draw in the page and its export (#7104)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'document-blocks-owner');
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const { pageId, path: pagePath } = cli([
+      'page',
+      'create',
+      '--title',
+      'Document blocks',
+      '--no-open',
+    ]);
+    const insert = (kind: string, ...args: string[]) =>
+      cli(['block', 'insert', pageId, '--type', kind, ...args]).blockIds[0] as string;
+    const quote = insert('paragraph', '--text', '> **Quoted** text');
+    const divider = insert('paragraph', '--text=---');
+    const edited = insert('paragraph', '--text', 'Replace this');
+    const literal = insert('paragraph', '--text', '> Literal', '--no-markdown');
+    const toggle = insert(
+      'card',
+      '--props',
+      '{"title":"Additional context","collapsible":true,"collapsed":true}',
+    );
+    const child = insert('paragraph', '--parent', toggle, '--text', 'Nested detail');
+    const page = await owner.context.newPage();
+    await page.goto(new URL(pagePath, door.origin).href);
+    const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
+    await expect(block(quote).locator('blockquote strong')).toHaveText('Quoted');
+    await expect(block(divider).getByRole('separator')).toHaveCount(1);
+    await expect(block(literal)).toHaveText('> Literal');
+    await expect(block(edited)).toHaveText('Replace this');
+    cli(['block', 'text', pageId, edited, '--find', 'Replace this', '--replace=---']);
+    await expect(block(edited).getByRole('separator')).toHaveCount(1);
+    await page.reload();
+    await expect(block(edited).getByRole('separator')).toHaveCount(1);
+    const summary = block(toggle).locator('summary');
+    await expect(summary).toHaveText('Additional context');
+    await expect(block(child)).toBeHidden();
+    await summary.focus();
+    await summary.press('Enter');
+    await expect(block(child)).toBeVisible();
+
+    const output = fs.mkdtempSync(path.join(world.root, 'document-blocks-export-'));
+    const exported = cli(['export', pageId, '--dir', output]);
+    const html = fs.readFileSync(path.join(exported.directory as string, 'page.html'), 'utf8');
+    expect(html).toContain('<blockquote><strong>Quoted</strong> text</blockquote>');
+    expect(html.match(/<hr>/g)).toHaveLength(2);
+    expect(html).toContain(
+      '<details class="tmt-ui-disclosure"><summary>Additional context</summary>',
+    );
+    const copy = createPage(world, 'Document blocks export', html);
+    const exportPage = await owner.context.newPage();
+    await exportPage.goto(new URL(copy.path, door.origin).href);
+    const frame = exportPage.frameLocator('iframe');
+    await expect(frame.locator('blockquote')).toHaveText('Quoted text');
+    await expect(frame.locator('hr')).toHaveCount(2);
+    await expect(frame.locator('details summary')).toHaveText('Additional context');
+
+    for (const width of [1440, 390]) {
+      for (const theme of ['light', 'dark'] as const) {
+        for (const view of [page, exportPage]) {
+          await view.setViewportSize({ width, height: 900 });
+          await view.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        }
+        // Wait for the requested palette to reach the iframe before capturing it.
+        const ink = rgb(tokens.color.text[theme]);
+        await expect(block(quote).locator('blockquote')).toHaveCSS('color', ink);
+        await expect(frame.locator('blockquote')).toHaveCSS('color', ink);
+        await expect(frame.locator('body')).toHaveCSS(
+          'background-color',
+          rgb(tokens.surface.paper[theme]),
+        );
+        if (process.env.COLAB_CAPTURE_DIR) {
+          await page.screenshot({ path: capturePath(`7104-native-${width}-${theme}.png`) });
+          await exportPage.screenshot({ path: capturePath(`7104-export-${width}-${theme}.png`) });
+        }
+      }
+    }
   });
 });
 
@@ -726,13 +1667,44 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     const across = insert('Across', 'flowchart LR\n  A[Build] --> B{Green?}\n  B -->|yes| C[Ship]');
     const down = insert('Down', 'graph TD\n  A[Plan] --> B[Review]');
     const sequence = insert('Sequence', 'sequenceDiagram\n  Agent->>Colab: write');
-    const state = insert('State', 'stateDiagram-v2\n  [*] --> Draft\n  Draft --> Published');
+    const state = insert(
+      'State',
+      [
+        'stateDiagram-v2',
+        '  [*] --> 收起',
+        '  收起 --> 面板打開: 點 Chat/留言',
+        '  面板打開 --> 面板打開: 點另一顆或切分頁',
+        '  面板打開 --> 收起: 再點同一顆 / Esc / ✕',
+        '  收起 --> 留言新串: 選一段文字按 留言',
+        '  留言新串 --> 面板打開: 送出或取消',
+        '  收起 --> 已送出整理請求: 點 整理待辦',
+        '  已送出整理請求 --> 面板打開: 自動切到 Chat 看回覆',
+      ].join('\n'),
+    );
     const gantt = insert('Gantt', 'gantt\n  dateFormat YYYY-MM-DD\n  Design :a1, 2026-12-01, 3d');
     const classes = insert('Classes', 'classDiagram\n  Animal <|-- Duck');
-    const pie = insert('Pie', 'pie\n  "A": 1');
+    expect(() => insert('Pie', 'pie\n  "A": 1')).toThrow(/"code":"diagram-kind"/);
     const math = insert('Math', 'flowchart LR\n  A["$$x^2$$"] --> B[Done]');
     const page = await browser.context.newPage();
     const { link } = JSON.parse(run(world, colab, ['open', pageId, '--json'])) as { link: string };
+    const styleViolations: string[] = [];
+    page.on('console', (message) => {
+      if (/Content Security Policy/i.test(message.text()) && /style-src/.test(message.text()))
+        styleViolations.push(message.text());
+    });
+    await page.addInitScript(() => {
+      const fonts: Record<string, string> = {};
+      Object.assign(window, { diagramMeasurementFonts: fonts });
+      const prototype = SVGGraphicsElement.prototype;
+      const measure = prototype.getBBox;
+      prototype.getBBox = function (options) {
+        const drawing = this.closest('svg[id^="diagram-"]');
+        if (drawing && drawing.parentElement?.id === `d${drawing.id}`)
+          fonts[drawing.id] = getComputedStyle(drawing).fontSize;
+        return measure.call(this, options);
+      };
+    });
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(link);
     const drawing = (id: string) =>
       page.locator(`[data-block-id="${id}"] .structured-diagram-drawing svg`);
@@ -740,14 +1712,175 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     await expect(drawing(down)).toContainText('Review');
     // The four other kinds draw from the one lazy diagram chunk the build keeps.
     await expect(drawing(sequence)).toContainText('Colab', { timeout: 30_000 });
-    await expect(drawing(state)).toContainText('Published');
+    await expect(drawing(state)).toContainText('自動切到 Chat 看回覆');
     await expect(drawing(gantt)).toContainText('Design');
     await expect(drawing(classes)).toContainText('Duck');
-    // Labels are SVG text, so a math label shows as typed and never needs the KaTeX the build leaves
-    // out; another diagram type is refused before Mermaid is asked.
+    // The math label stays literal SVG text in the served bundle without KaTeX.
     await expect(drawing(math)).toContainText('$$x^2$$');
-    await expect(page.locator(`[data-block-id="${pie}"]`)).toContainText(text.diagram.kind);
-    await expect(drawing(pie)).toHaveCount(0);
+
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.reload();
+      for (const [kind, id, selector] of [
+        ['flow', across, 'path.flowchart-link'],
+        ['state', state, 'path.transition'],
+        ['sequence', sequence, '.messageLine0'],
+        ['gantt', gantt, 'rect.task'],
+        ['class', classes, 'path.relation'],
+      ] as const) {
+        const mark = drawing(id).locator(selector).first();
+        await expect(mark).toBeAttached({ timeout: 30_000 });
+        const paint = await mark.evaluate((node) => {
+          const { fill, stroke } = getComputedStyle(node);
+          return { fill, stroke };
+        });
+        const styles = await drawing(id).evaluate((node) => ({
+          stylesheet: node.querySelector('style')?.textContent?.length ?? 0,
+          measurementFont: (
+            window as typeof window & { diagramMeasurementFonts: Record<string, string> }
+          ).diagramMeasurementFonts[node.id],
+          id: node.id,
+        }));
+        expect.soft(styles.measurementFont, `${kind} ${theme} measurement font`).toBe('16px');
+        if (process.env.COLAB_CAPTURE_DIR) {
+          console.log('MERMAID_PAINT', JSON.stringify({ kind, theme, styles, paint }));
+          await drawing(id).screenshot({
+            path: capturePath(`mermaid-${kind}-1440-${theme}.png`),
+            animations: 'disabled',
+          });
+        }
+        expect.soft(paint.stroke, `${kind} ${theme} stroke`).not.toBe('none');
+        if (kind === 'gantt')
+          expect.soft(paint.fill, `Gantt ${theme} task`).not.toBe('rgb(0, 0, 0)');
+        else if (kind !== 'sequence') expect.soft(paint.fill, `${kind} ${theme} edge`).toBe('none');
+      }
+      const flowNode = drawing(across).locator('g.node').filter({ hasText: 'Build' });
+      const padding = await flowNode.evaluate((node) => {
+        const label = node.querySelector('text')!.getBoundingClientRect();
+        const shape = node.querySelector('rect.label-container')!.getBoundingClientRect();
+        return Math.min(
+          label.left - shape.left,
+          label.top - shape.top,
+          shape.right - label.right,
+          shape.bottom - label.bottom,
+        );
+      });
+      expect.soft(padding, `flow ${theme} label inside its shape`).toBeGreaterThan(0);
+      const actor = drawing(sequence).locator('text.actor').first();
+      const alignment = await actor.evaluate((node) => {
+        const label = node.getBoundingClientRect();
+        const actor = node.parentElement!.querySelector('rect.actor')!.getBoundingClientRect();
+        return {
+          anchor: getComputedStyle(node).textAnchor,
+          xOffset: Math.abs(label.left + label.width / 2 - (actor.left + actor.width / 2)),
+        };
+      });
+      expect.soft(alignment.anchor, `sequence ${theme} actor alignment`).toBe('middle');
+      expect.soft(alignment.xOffset, `sequence ${theme} actor centering`).toBeLessThan(1);
+    }
+    if (process.env.COLAB_CAPTURE_DIR)
+      console.log('MERMAID_STYLE_CSP', JSON.stringify(styleViolations.slice(0, 5)));
+  });
+});
+
+test('a diagram report shows the recipient and waits for a trusted Send (#7025)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const creator = await world.startAgent('diagram-creator');
+    const other = await world.startAgent('diagram-other');
+    const browser = await pairBrowser(world, 'diagram-report-owner', { talk: true });
+    const cli = (args: string[], pane?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], '', pane));
+
+    for (const authored of [true, false]) {
+      const created = cli(
+        [
+          'page',
+          'create',
+          '--title',
+          authored ? 'Creator report' : 'Unassigned report',
+          '--no-open',
+        ],
+        authored ? creator.pane : undefined,
+      );
+      const {
+        blockIds: [id],
+      } = cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'diagram',
+        '--text',
+        'flowchart LR\n  A[',
+      ]);
+      const page = await browser.context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.goto(new URL(created.path, `${door.address}/`).href);
+      const block = page.locator(`[data-block-id="${id}"]`);
+      const tell = block.getByRole('button', {
+        name: authored ? 'Tell diagram-creator' : 'Tell an agent',
+        exact: true,
+      });
+      await expect(tell).toBeVisible({ timeout: 30_000 });
+      const problem = block.getByRole('alert');
+      await expect(problem).toContainText('Line 2: the diagram ends before this is closed.');
+      await expect(problem.locator('.structured-diagram-message').first()).toContainText('^');
+      await expect(tell).toHaveAttribute('data-variant', 'secondary');
+      await expect(tell).toHaveAttribute('data-presentation', 'compact');
+      const leftDelta = await tell.evaluate((button) => {
+        const heading = button.closest('[role="alert"]')!.querySelector('strong')!;
+        return Math.abs(button.getBoundingClientRect().left - heading.getBoundingClientRect().left);
+      });
+      expect(leftDelta).toBeLessThanOrEqual(1);
+      if (authored && process.env.COLAB_CAPTURE_DIR) {
+        for (const theme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+          await page.reload();
+          await expect(problem).toContainText('Line 2: the diagram ends before this is closed.');
+          await block.screenshot({ path: capturePath(`diagram-report-1440-${theme}.png`) });
+        }
+      }
+      const window = page.getByRole('dialog', { name: 'Annotate selection' });
+      await tell.dispatchEvent('click');
+      await expect(window).toHaveCount(0);
+      expect(creator.received()).toHaveLength(authored ? 0 : 1);
+      expect(other.received()).toHaveLength(0);
+
+      await tell.click();
+      await expect(window).toBeVisible();
+      const input = window.getByRole('combobox', { name: 'Message' });
+      await expect(input).toContainText('This diagram could not be drawn');
+      // A new thread's window is m3's card: its primary is Comment, with or without a recipient
+      // (#7089); the recipient line says who is asked.
+      const send = window.getByRole('button', { name: 'Comment', exact: true });
+      if (authored) {
+        await expect(input).toContainText('@diagram-creator');
+        await expect(send).toBeEnabled();
+      } else {
+        await expect(send).toBeDisabled();
+        await expect(input).not.toContainText('@diagram-creator');
+        await page
+          .getByRole('option', { name: /diagram-other/ })
+          .first()
+          .click();
+        await expect(input).toContainText('@diagram-other');
+        await expect(send).toBeEnabled();
+      }
+      expect(creator.received()).toHaveLength(authored ? 0 : 1);
+      expect(other.received()).toHaveLength(0);
+      await send.click();
+      const recipient = authored ? creator : other;
+      await until(() => recipient.received().length === 1, 'the report reached the chosen agent');
+      expect(recipient.received()[0]).toMatchObject({
+        identityId: recipient.id,
+        message: expect.stringContaining('This diagram could not be drawn'),
+      });
+      await page.close();
+    }
+    expect(creator.received()).toHaveLength(1);
+    expect(other.received()).toHaveLength(1);
   });
 });
 
@@ -859,6 +1992,42 @@ test('a replacement owner pairing offers the old device’s kept typing without 
       await expect(discard).toBeEnabled();
     }
     expect(await mutations.jsonValue()).toEqual({ withdrawn: false, offers: 1 });
+
+    // A real epoch advance replaces the mounted binding while the same owner and draft persist.
+    const epoch = () =>
+      BigInt(JSON.parse(run(world, colab, ['show', create.pageId, '--json'])).page.epoch as string);
+    const temporaryLink = JSON.parse(
+      run(world, colab, ['share', 'link', 'add', create.pageId, '--yes', '--json']),
+    ) as { linkId: string };
+    const beforeEpoch = epoch();
+    run(world, colab, [
+      'share',
+      'link',
+      'remove',
+      create.pageId,
+      temporaryLink.linkId,
+      '--yes',
+      '--json',
+    ]);
+    expect(epoch()).toBe(beforeEpoch + 1n);
+    const epochMarker = 'Published after the epoch advance';
+    run(world, colab, [
+      'block',
+      'insert',
+      create.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      epochMarker,
+      '--json',
+    ]);
+    await expect(reopened.getByText(epochMarker, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(reopened.locator('.page-connection .status-label')).toHaveText('Live');
+    await expect(notice).toHaveCount(1);
+    await expect(keep).toBeEnabled();
+    await expect(discard).toBeEnabled();
+    expect(await mutations.jsonValue()).toEqual({ withdrawn: false, offers: 1 });
+    expect(savedText()).toBe('Before');
     await mutations.dispose();
     await notice.getByRole('button', { name: 'Keep and continue' }).click();
     await expect.poll(savedText, { timeout: 30_000 }).toBe('Before kept through pairing');
@@ -1002,6 +2171,18 @@ test('a structured page draws CLI blocks and keeps typing and an agent edit of t
     await expect.poll(textNow, { timeout: 30_000 }).toBe(expected);
 
     // Keep a draft while the serve is down; a concurrent CLI edit must survive its recovery.
+    // The error view also probes the serve on its own and would bring the list back before a press
+    // could (#7294). Refuse only that probe (its fetch alone asks for redirect: 'error'), so the
+    // list can come back only through Try again and this case proves the button recovers.
+    await page.evaluate(() => {
+      const original = window.fetch;
+      const held = Object.assign(window, { heldMountProbes: 0, originalFetch: original });
+      window.fetch = (input, init) =>
+        String(input instanceof Request ? input.url : input).endsWith('/api/session') &&
+        init?.redirect === 'error'
+          ? (held.heldMountProbes++, Promise.reject(new TypeError('mount probe held')))
+          : original(input, init);
+    });
     await block.click();
     await block.locator('[contenteditable="true"]').press(textEnd);
     await restartColab(world, door, async () => {
@@ -1023,8 +2204,16 @@ test('a structured page draws CLI blocks and keeps typing and an agent edit of t
         '--json',
       ]);
     });
-    await page.getByRole('button', { name: 'Try again', exact: true }).click({ timeout: 30_000 });
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as unknown as { heldMountProbes: number }).heldMountProbes),
+      )
+      .toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Try again', exact: true }).click();
     await expect(page.getByRole('tab', { name: /^All, \d+\+?$/ })).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => {
+      window.fetch = (window as unknown as { originalFetch: typeof fetch }).originalFetch;
+    });
     await showAllPages(page);
     await page.getByRole('link', { name: 'Structured', exact: true }).click();
     const restored = page.getByRole('status').filter({ hasText: 'Your unsaved text was restored' });
@@ -1925,8 +3114,8 @@ test('a comment on a structured block survives reopening', async () => {
     await expect(block).not.toHaveAttribute('data-selected');
     await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Annotate', exact: true }).click();
-    const dragged = page.locator('.annotation-popover');
-    await expect(dragged.getByText('Annotate the selection', { exact: true })).toBeVisible();
+    const dragged = page.getByRole('dialog', { name: 'Annotate selection' });
+    await expectNewWindow(dragged, 'Annotate the selection');
     expect(
       await page.evaluate(() =>
         [...(CSS.highlights.get('colab-annotating') ?? [])].map((range) => range.toString()),
@@ -1941,9 +3130,9 @@ test('a comment on a structured block survives reopening', async () => {
     await page.keyboard.press(textEnd);
     for (const _ of 'launch.') await page.keyboard.press('Shift+ArrowLeft');
     await page.getByRole('button', { name: 'Annotate', exact: true }).click();
-    const annotation = page.locator('.annotation-popover');
+    const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     // Titled and marked as an HTML page's selection: the quoted text stays marked while it is open.
-    await expect(annotation.getByText('Annotate the selection', { exact: true })).toBeVisible();
+    await expectNewWindow(annotation, 'Annotate the selection');
     expect(
       await page.evaluate(() => {
         const marked = [...(CSS.highlights.get('colab-annotating') ?? [])];
@@ -1953,7 +3142,9 @@ test('a comment on a structured block survives reopening', async () => {
     const message = 'Please check this block.';
     const composer = annotation.getByRole('combobox', { name: 'Message' });
     await composer.fill(message);
-    await annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await annotation
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     // The sent text can still be a saved draft until retention resolves. Assert that it
     // appears in the conversation itself and that it leaves the composer before reload.
     const sent = annotation.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]');
@@ -1978,8 +3169,8 @@ test('a comment on a structured block survives reopening', async () => {
     // In Selection mode the same drag quotes the dragged text at a phone width too (#6636).
     await page.setViewportSize({ width: 390, height: 844 });
     await dragAcross('release before');
-    const narrow = page.locator('.annotation-popover');
-    await expect(narrow.getByText('Annotate the selection', { exact: true })).toBeVisible();
+    const narrow = page.getByRole('dialog', { name: 'Annotate selection' });
+    await expectNewWindow(narrow, 'Annotate the selection');
     await expect(narrow.locator('.annotation-quote')).toHaveText('release before');
     await page.keyboard.press('Escape');
     await expect(narrow).toHaveCount(0);
@@ -1989,10 +3180,12 @@ test('a comment on a structured block survives reopening', async () => {
     if ((await mode.getAttribute('aria-pressed')) !== 'true') await mode.click();
     const preview = page.locator(`[data-block-id="${mockup}"]`);
     await preview.locator('.tmt-block-mockup-viewport').click();
-    const mockupComment = page.locator('.annotation-popover');
-    await expect(mockupComment.getByText('Annotate the block', { exact: true })).toBeVisible();
+    const mockupComment = page.getByRole('dialog', { name: 'Annotate selection' });
+    await expectNewWindow(mockupComment, 'Annotate the block');
     await mockupComment.getByRole('combobox', { name: 'Message' }).fill('Review this mockup.');
-    await mockupComment.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await mockupComment
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(preview.getByRole('button', { name: 'Open comment 2' })).toBeAttached();
     await page.reload();
     // The preview keeps to the text column, so its marker sits at the column's edge, where the
@@ -2017,7 +3210,8 @@ test('a comment on a structured block survives reopening', async () => {
     run(world, colab, ['page', 'convert', created.pageId, '--revert', '--yes', '--json']);
     await page.reload();
     await expect(page.locator('iframe')).toBeVisible();
-    await page.getByRole('button', { name: /^Comments/ }).click();
+    // The reload restores Comments on the thread the address names (#t=), as it did above.
+    await expect(commentsRegion(page)).toBeVisible();
     await expect(page.getByText('Review this mockup.', { exact: true })).toBeVisible();
     const after = JSON.parse(run(world, colab, ['threads', created.pageId, '--json'])) as {
       threads: { id: string; anchor: { block?: string } | null; resolved: boolean }[];
@@ -2037,148 +3231,169 @@ test('a comment on a structured block survives reopening', async () => {
 });
 
 for (const width of [1440, 1280]) {
-  for (const collapsed of [false, true]) {
-    test(`the Comment gutter accepts a real pointer crossing at ${width} with the rail ${collapsed ? 'collapsed' : 'expanded'}`, async () => {
-      await withWorld(async (world) => {
-        const door = await startDoor(world, await freePort());
-        const cli = (args: string[], input?: string) =>
-          JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-        const created = cli([
-          'page',
-          'create',
-          '--title',
-          'Comment pointer crossing',
-          '--structured',
-          '--no-open',
-        ]);
-        const id = crypto.randomUUID();
-        const sentence = 'Review the release checklist.';
-        cli(
-          ['block', 'batch', created.pageId, '--file', '-'],
-          JSON.stringify([
-            {
-              op: 'insert',
-              type: 'heading',
-              id: crypto.randomUUID(),
-              text: 'First heading',
-              props: { level: 2 },
-            },
-            { op: 'insert', type: 'todo', id, text: sentence },
-            {
-              op: 'insert',
-              type: 'todo',
-              id: crypto.randomUUID(),
-              text: 'Update the release notes.',
-            },
-          ]),
-        );
-        const owner = await pairBrowser(world, 'comment-pointer-owner');
-        const page = await owner.context.newPage();
-        // A ResizeObserver loop is reported to the window's error event, never thrown.
-        await page.addInitScript(() => {
-          const loops: string[] = [];
-          (window as unknown as { resizeLoops: string[] }).resizeLoops = loops;
-          addEventListener('error', (event) => {
-            if (/ResizeObserver/.test(event.message)) loops.push(event.message);
-          });
+  test(`the Comment gutter accepts a real pointer crossing at ${width} beside the collapsed rail`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const cli = (args: string[], input?: string) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+      const created = cli([
+        'page',
+        'create',
+        '--title',
+        'Comment pointer crossing',
+        '--structured',
+        '--no-open',
+      ]);
+      const id = crypto.randomUUID();
+      const sentence = 'Review the release checklist.';
+      cli(
+        ['block', 'batch', created.pageId, '--file', '-'],
+        JSON.stringify([
+          {
+            op: 'insert',
+            type: 'heading',
+            id: crypto.randomUUID(),
+            text: 'First heading',
+            props: { level: 2 },
+          },
+          { op: 'insert', type: 'todo', id, text: sentence },
+          {
+            op: 'insert',
+            type: 'todo',
+            id: crypto.randomUUID(),
+            text: 'Update the release notes.',
+          },
+        ]),
+      );
+      const owner = await pairBrowser(world, 'comment-pointer-owner');
+      const page = await owner.context.newPage();
+      // A ResizeObserver loop is reported to the window's error event, never thrown.
+      await page.addInitScript(() => {
+        const loops: string[] = [];
+        (window as unknown as { resizeLoops: string[] }).resizeLoops = loops;
+        addEventListener('error', (event) => {
+          if (/ResizeObserver/.test(event.message)) loops.push(event.message);
         });
-        await page.setViewportSize({ width, height: 900 });
-        await page.emulateMedia({ reducedMotion: 'reduce' });
-        if (collapsed)
-          await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
-        await page.goto(new URL(created.path, door.origin).href);
-        await expect(page.locator('.tmt-ui-shell[data-rail]')).toHaveAttribute(
-          'data-rail',
-          collapsed ? 'collapsed' : 'expanded',
-        );
-        const block = page.locator(`[data-block-id="${id}"]`);
-        const label = block.locator('.tmt-block-todo-text');
-        await expect(label).toContainText(sentence);
-        const origin = await label.evaluate((node, sentence) => {
-          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-          for (let run = walker.nextNode(); run; run = walker.nextNode()) {
-            if (run.textContent?.trim() !== sentence) continue;
-            const range = document.createRange();
-            range.selectNodeContents(run);
-            const first = range.getClientRects()[0]!;
-            return { x: first.x + Math.min(10, first.width / 2), y: first.y + first.height / 2 };
-          }
-          throw new Error('To-do text has no rendered run');
-        }, sentence);
-        await page.mouse.move(origin.x, origin.y);
-        const action = block.getByRole('button', { name: 'Comment on block', exact: true });
-        const slot = block.locator('.structured-comment-action');
-        await expect(slot).toHaveCSS('opacity', '1');
-        await expect(action).toBeVisible();
-        const target = (await action.boundingBox())!;
-        const row = (await block.boundingBox())!;
-        // Beside an open outline at 1280 the gutter cannot hold the action, so it sits inside its
-        // row's end, which the row keeps free (#6957); elsewhere it stands beside the row.
-        const inside = width === 1280 && !collapsed;
-        if (inside) await expect(slot).toHaveAttribute('data-inside', '');
-        else await expect(slot).not.toHaveAttribute('data-inside');
-        if (inside) {
-          const end = row.x + row.width - target.x - target.width;
-          expect.soft(end, 'Comment button stays inside the row').toBeGreaterThanOrEqual(0);
-          expect.soft(end, 'Comment button keeps to the row end').toBeLessThanOrEqual(16);
-          await expect(block).toHaveCSS('padding-inline-end', '32px');
-        } else {
-          const gap = target.x - row.x - row.width;
-          expect.soft(gap, 'Comment button clears the highlighted row').toBeGreaterThanOrEqual(0);
-          expect
-            .soft(gap, 'Comment button stays beside the highlighted row')
-            .toBeLessThanOrEqual(16);
-        }
-        if (process.env.COLAB_CAPTURE_DIR)
-          await page.screenshot({
-            path: capturePath(`6952-todo-${width}-${collapsed ? 'collapsed' : 'expanded'}.png`),
-          });
-        const destination = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
-        // Sample the last 55 px at pixel resolution so a narrow dead gap cannot be skipped.
-        const approach = destination.x - 55;
-        const approachY =
-          origin.y +
-          (destination.y - origin.y) * ((approach - origin.x) / (destination.x - origin.x));
-        await page.mouse.move(approach, approachY, { steps: 20 });
-        await page.mouse.move(destination.x, destination.y, { steps: 55 });
-        await page.mouse.down();
-        await page.mouse.up();
-        await expect(
-          page.locator('.annotation-popover').getByText('Annotate the block', { exact: true }),
-        ).toBeVisible();
-        if (width !== 1280 || collapsed) return;
-        // The placement never feeds back into its own decision (#6957): from 900 to 1300px the
-        // row goes inside once and back beside once, steady over three frames at every width,
-        // with no ResizeObserver loop.
-        await page.keyboard.press('Escape');
-        const placements: string[] = [];
-        for (let at = 900; at <= 1300; at += 10) {
-          await page.setViewportSize({ width: at, height: 900 });
-          const frames = await slot.evaluate(async (node) => {
-            const seen: string[] = [];
-            for (let frame = 0; frame < 4; frame += 1) {
-              await new Promise(requestAnimationFrame);
-              seen.push(
-                node.hasAttribute('data-fits')
-                  ? node.hasAttribute('data-inside')
-                    ? 'inside'
-                    : 'beside'
-                  : 'none',
-              );
-            }
-            return seen.slice(1);
-          });
-          expect(new Set(frames).size, `steady at ${at}px: ${frames}`).toBe(1);
-          placements.push(frames[0]!);
-        }
-        const runs = placements.filter((value, index) => value !== placements[index - 1]);
-        expect(runs).toEqual(['none', 'inside', 'beside']);
-        expect(
-          await page.evaluate(() => (window as unknown as { resizeLoops: string[] }).resizeLoops),
-        ).toEqual([]);
       });
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto(new URL(created.path, door.origin).href);
+      await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
+      const block = page.locator(`[data-block-id="${id}"]`);
+      const label = block.locator('.tmt-block-todo-text');
+      await expect(label).toContainText(sentence);
+      const origin = await label.evaluate((node, sentence) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let run = walker.nextNode(); run; run = walker.nextNode()) {
+          if (run.textContent?.trim() !== sentence) continue;
+          const range = document.createRange();
+          range.selectNodeContents(run);
+          const first = range.getClientRects()[0]!;
+          return { x: first.x + Math.min(10, first.width / 2), y: first.y + first.height / 2 };
+        }
+        throw new Error('To-do text has no rendered run');
+      }, sentence);
+      await page.mouse.move(origin.x, origin.y);
+      const action = block.getByRole('button', { name: 'Comment on block', exact: true });
+      const slot = block.locator('.structured-comment-action');
+      await expect(slot).toHaveCSS('opacity', '1');
+      await expect(action).toBeVisible();
+      const target = (await action.boundingBox())!;
+      const textEnd = await block.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return box.right - parseFloat(getComputedStyle(node).paddingInlineEnd);
+      });
+      expect(target.x - textEnd, 'Comment starts 4 px after the text').toBeCloseTo(4, 0);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({
+          path: capturePath(`6952-todo-${width}.png`),
+        });
+      const destination = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+      // Sample the last 55 px at pixel resolution so a narrow dead gap cannot be skipped.
+      const approach = destination.x - 55;
+      const approachY =
+        origin.y +
+        (destination.y - origin.y) * ((approach - origin.x) / (destination.x - origin.x));
+      await page.mouse.move(approach, approachY, { steps: 20 });
+      await page.mouse.move(destination.x, destination.y, { steps: 55 });
+      await page.mouse.down();
+      await page.mouse.up();
+      await expectNewWindow(
+        page.getByRole('dialog', { name: 'Annotate selection' }),
+        'Annotate the block',
+      );
+      // Escape puts the draft window away and restores focus to the block.
+      const composer = page.getByRole('dialog', { name: 'Annotate selection' });
+      const message = composer.getByRole('combobox', { name: 'Message' });
+      await message.fill('Gutter check');
+      if (width === 1440) {
+        await message.press('Escape');
+        await expect(composer).toHaveCount(0);
+        await expect(commentsRegion(page)).toBeVisible();
+        await expect(block).toBeFocused();
+        // Outside Selection mode the restored block owns its next Escape. Close the panel
+        // explicitly before exercising the gutter again; the keyboard-only case checks the ladder.
+        await commentsClose(page, 'discussion').click();
+        await expect(commentsRegion(page)).toHaveCount(0);
+        await page.mouse.move(origin.x, origin.y);
+        await action.click();
+        await expect(message).toHaveText('Gutter check');
+      }
+      // Publishing a marker keeps the text measure and moves the next action below the marker.
+      await composer
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
+      const marker = block.getByRole('button', { name: 'Open comment 1' });
+      await expect(marker).toBeAttached();
+      await expect(composer).toHaveCount(0);
+      await expect(discussionThread(page).getByTestId('comment-entry')).toContainText(
+        'Gutter check',
+      );
+      // The saved thread has already taken over from the selection. Escape closes its panel.
+      await page.keyboard.press('Escape');
+      await expect(commentsRegion(page)).toHaveCount(0);
+      await page.mouse.move(origin.x, origin.y);
+      await expect(slot).toHaveCSS('opacity', '1');
+      // The panel can leave the DOM before the lane finishes measuring the restored column.
+      await expect.poll(async () => (await marker.boundingBox())?.x).toBeCloseTo(target.x, 0);
+      const markerBox = (await marker.boundingBox())!;
+      await expect
+        .poll(async () => (await action.boundingBox())?.y)
+        .toBeCloseTo(markerBox.y + markerBox.height, 0);
+      expect((await action.boundingBox())!.x).toBeCloseTo(target.x, 0);
+      const markedTextEnd = await block.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return box.right - parseFloat(getComputedStyle(node).paddingInlineEnd);
+      });
+      expect(markedTextEnd).toBeCloseTo(textEnd, 0);
+      if (width !== 1280) return;
+      // No geometry feedback during width changes: the lane remains stable across animation frames.
+      const plain = page.locator('.tmt-block').filter({ hasText: 'Update the release notes.' });
+      await expect(plain).toBeAttached();
+      const plainAction = plain.locator('.structured-comment-action');
+      const laneOffset = (node: HTMLElement) => {
+        const row = node.parentElement!;
+        const contentEnd =
+          row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingInlineEnd);
+        return node.getBoundingClientRect().left - contentEnd;
+      };
+      for (const at of [901, 1024, 1280, 1440, 1600]) {
+        await page.setViewportSize({ width: at, height: 900 });
+        // Wait for the ResizeObserver-owned lane to apply the new measure, then check that it
+        // stays there on successive animation frames.
+        await expect.poll(() => plainAction.evaluate(laneOffset)).toBeCloseTo(4, 0);
+        const frames: number[] = [];
+        for (let frame = 0; frame < 4; frame++) {
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+          frames.push(await plainAction.evaluate(laneOffset));
+        }
+        for (const offset of frames) expect(offset, `lane at ${at}px`).toBeCloseTo(4, 0);
+      }
+      expect(
+        await page.evaluate(() => (window as unknown as { resizeLoops: string[] }).resizeLoops),
+      ).toEqual([]);
     });
-  }
+  });
 }
 
 test('whole-block comments open from the gutter and grip without selecting text', async () => {
@@ -2216,33 +3431,47 @@ test('whole-block comments open from the gutter and grip without selecting text'
       ]),
     );
     const page = await browser.context.newPage();
-    // The full-width image needs a clear gutter beside the 1280 px stage.
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
+    // The full-width image needs a clear gutter beside the desktop stage, which the
+    // always-collapsed rail (#6997) leaves.
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(new URL(created.path, door.origin).href);
     await expect(page.getByText('Review the release checklist.')).toBeVisible();
-    const png = path.join(world.root, 'sketch.png');
-    fs.writeFileSync(
-      png,
-      Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwnwEJMOAQBACsjQf5o4qoqgAAAABJRU5ErkJggg==',
-        'base64',
-      ),
-    );
-    const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
-    const image = cli([
-      'block',
-      'insert',
-      created.pageId,
-      '--type',
-      'image',
-      '--props',
-      JSON.stringify({
-        layout: 'single',
-        images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Release sketch' }],
-      }),
-    ]).blockIds[0] as string;
-    await expect(page.getByRole('img', { name: 'Release sketch' })).toBeVisible();
+    async function insertImage(alt: string, width: number, height: number) {
+      const png = path.join(world.root, `${alt}.png`);
+      const sketch = await page.evaluate(
+        ({ width, height }) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext('2d')!;
+          context.fillStyle = '#eeefeb';
+          context.fillRect(0, 0, width, height);
+          return canvas.toDataURL('image/png').split(',')[1]!;
+        },
+        { width, height },
+      );
+      fs.writeFileSync(png, Buffer.from(sketch, 'base64'));
+      const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+      return cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'image',
+        '--props',
+        JSON.stringify({
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt }],
+        }),
+      ]).blockIds[0] as string;
+    }
+
+    const image = await insertImage('Release sketch', 1200, 160);
+    const preview = page.getByRole('img', { name: 'Release sketch' });
+    await expect(preview).toBeVisible();
+    // The image's frame fills the column; the image sits inside its inset (#7310).
+    const framed = preview.locator('xpath=..');
+    await expect.poll(async () => (await framed.boundingBox())?.width).toBeCloseTo(876, 0);
 
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
     const action = (id: string) =>
@@ -2251,7 +3480,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
       block(id).getByRole('button', { name: 'Block actions', exact: true });
     const menu = page.getByRole('menu', { name: 'Block actions' });
     const comment = menu.getByRole('menuitem', { name: 'Comment', exact: true });
-    const composer = page.locator('.annotation-popover');
+    const composer = page.getByRole('dialog', { name: 'Annotate selection' });
     const shot = async (name: string) => {
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(name), animations: 'disabled' });
@@ -2281,9 +3510,14 @@ test('whole-block comments open from the gutter and grip without selecting text'
           });
           expect(quote).toBe(paragraphText);
         }
-        const [body, control] = await Promise.all([block(id).boundingBox(), button.boundingBox()]);
+        const [body, control, column] = await Promise.all([
+          block(id).boundingBox(),
+          button.boundingBox(),
+          page.locator('.tmt-block-doc[data-comment-lane]').boundingBox(),
+        ]);
         expect(body?.width).toBe(before?.width);
-        expect(control!.x - body!.x - body!.width).toBeCloseTo(10, 0);
+        // Unlike a full-width paragraph, a table or image row may end before the shared lane.
+        expect(control!.x).toBeCloseTo(column!.x + column!.width - 24, 0);
         await shot(`6917-${kind}-1440-${colorScheme}.png`);
         if (kind === 'paragraph' && colorScheme === 'light') {
           await button.hover();
@@ -2303,17 +3537,22 @@ test('whole-block comments open from the gutter and grip without selecting text'
     ]);
     const crossingY = imageAction!.y + imageAction!.height / 2;
     const crossingX = imageAction!.x + imageAction!.width / 2;
+    expect(crossingY).toBeGreaterThan(imageBox!.y);
+    expect(crossingY).toBeLessThan(imageBox!.y + imageBox!.height);
     await page.mouse.move(imageBox!.x + imageBox!.width - 20, crossingY);
     await page.mouse.move(crossingX, crossingY, { steps: 42 });
     await page.mouse.down();
     await page.mouse.up();
-    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
-    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    await expectNewWindow(composer, 'Annotate the block');
+    // A new thread's window closes by its own label (#7026).
+    await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
     await expect(composer).toHaveCount(0);
     async function send(body: string, id: string, ordinal: number) {
-      await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+      await expectNewWindow(composer, 'Annotate the block');
       await composer.getByRole('combobox', { name: 'Message' }).fill(body);
-      await composer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await composer
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       await expect(
         block(id).getByRole('button', { name: `Open comment ${ordinal}` }),
       ).toBeAttached();
@@ -2339,9 +3578,13 @@ test('whole-block comments open from the gutter and grip without selecting text'
     await page.keyboard.press('Tab');
     await expect(action(image)).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
-    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    await expectNewWindow(composer, 'Annotate the block');
+    // A new thread's window closes by its own label (#7026).
+    await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
     await expect(composer).toHaveCount(0);
+    // Comments stays open once the window goes (#7026); a phone's sheet would lie over the page.
+    await commentsClose(page, 'discussion').click();
+    await expect(commentsRegion(page)).toHaveCount(0);
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(action(image)).toHaveCount(0);
@@ -2352,12 +3595,14 @@ test('whole-block comments open from the gutter and grip without selecting text'
       await expect(comment).toBeVisible();
       await shot(`6917-menu-390-${colorScheme}.png`);
       await comment.click();
-      await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+      await expectNewWindow(composer, 'Annotate the block');
       await shot(`6917-composer-390-${colorScheme}.png`);
       if (colorScheme === 'dark') await send('Image review', image, 3);
       else {
-        await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+        await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
         await expect(composer).toHaveCount(0);
+        await commentsClose(page, 'discussion').click();
+        await expect(commentsRegion(page)).toHaveCount(0);
       }
     }
 
@@ -2382,6 +3627,20 @@ test('whole-block comments open from the gutter and grip without selecting text'
         block(id).getByRole('button', { name: `Open comment ${ordinal}` }),
       ).toBeAttached();
     }
+
+    await page.setViewportSize({ width: 1440, height: 960 });
+    const smallImage = await insertImage('Status dot', 2, 2);
+    const dot = block(smallImage).getByRole('img', { name: 'Status dot' });
+    await expect(dot).toHaveCSS('width', '2px');
+    await expect(dot).toHaveCSS('height', '2px');
+    await dot.hover();
+    const dotComment = action(smallImage);
+    await expect(dotComment.locator('xpath=../..')).toHaveCSS('opacity', '1');
+    await dotComment.click();
+    await expectNewWindow(composer, 'Annotate the block');
+    // A new thread's window closes by its own label (#7026).
+    await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
+    await expect(composer).toHaveCount(0);
   });
 });
 
@@ -2446,7 +3705,10 @@ test('an agent edit keeps focus in Chat and never moves it into the page', async
     await expect(page.locator('[data-block-id]')).toHaveText(['Second block.']);
     // Focus the person left on the empty page is not taken by the selected block either: a key
     // after the agent's next edit changes nothing on the page.
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await block.getByText('Second block.').click();
     await page.keyboard.press('Escape');
     await expect(block).toBeFocused();
@@ -2909,6 +4171,16 @@ test('a dropped image and a pasted file upload, list and come back on undo', asy
       } catch (error) {
         // #6274: say which stage the drop stopped at (ignored, tile drawn, upload failed, batch
         // not listed), bounded to one line, then fail as before.
+        const diagnostic = await page
+          .locator('[data-block-file-failure]')
+          .first()
+          .getAttribute('data-block-file-failure', { timeout: 500 })
+          .catch(() => null);
+        if (diagnostic)
+          await test.info().attach('colab-block-file-failure', {
+            body: diagnostic,
+            contentType: 'application/json',
+          });
         const view = await page.evaluate((anchor) => {
           const block = document.querySelector(`[data-block-id="${anchor}"]`);
           return {
@@ -2917,7 +4189,6 @@ test('a dropped image and a pasted file upload, list and come back on undo', asy
             tiles: document.querySelectorAll('.tmt-block-image-placeholder').length,
             failedTiles: document.querySelectorAll('.tmt-block-image-failed').length,
             images: document.querySelectorAll('[data-block-id] img').length,
-            status: document.querySelector('.tmt-block-toast-place')?.textContent?.slice(0, 160),
           };
         }, anchor);
         const blocks = listed().map((block) => ({
@@ -3099,11 +4370,16 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
       const outline = page.getByRole('navigation', { name: 'Page outline' });
       if (width === 390)
         await expect(outline.locator('.page-outline-toggle')).toContainText('Release steps');
-      else
+      else {
+        // A wide page's outline is the strip beside the always-collapsed side menu (#6997); its
+        // floated list marks the section the mention landed in.
+        await outline.locator('.page-outline-strip').hover();
         await expect(outline.getByRole('button', { name: /Release steps/ })).toHaveAttribute(
           'aria-current',
           'location',
         );
+        await page.mouse.move(width / 2, 450);
+      }
 
       const landing = await scroll();
       const destinationScroll = await page.evaluate(async () => {
@@ -3465,7 +4741,10 @@ test('a changed answer keeps what was given: a choice added after a reload, a sh
     await page.keyboard.press('Space');
     await expect(monday).toBeChecked();
     await choices.getByLabel('Friday', { exact: true }).press('Space');
-    await choices.getByRole('button', { name: 'Send' }).press('Enter');
+    // Send enables a render after the first choice; a key press, unlike a click, does not wait.
+    const sendChoices = choices.getByRole('button', { name: 'Send' });
+    await expect(sendChoices).toBeEnabled();
+    await sendChoices.press('Enter');
     await until(() => agent.received().length === 1, 'the first answer reached the agent');
     const words = card(note, 'Anything to bring?');
     await words.getByLabel('Your answer').fill('The release notes');
@@ -3495,7 +4774,8 @@ test('a changed answer keeps what was given: a choice added after a reload, a sh
     await strip(note).click();
     const text = words.getByLabel('Your answer');
     await expect(text).toHaveValue('The release notes');
-    await text.press('End');
+    // To the end of the answer on every platform: a macOS End scrolls a page that can scroll.
+    await text.press(textEnd);
     await text.pressSequentially(' and the slides');
     await words.getByRole('button', { name: 'Send' }).click();
     await until(() => agent.received().length === 4, 'the edited short answer reached the agent');
@@ -3553,6 +4833,14 @@ test('the agent picked in the question editor receives the answer, and the creat
     expect(recipient()).toBeUndefined();
 
     const page = await browser.context.newPage();
+    const sockets: import('@playwright/test').WebSocket[] = [];
+    page.on('websocket', (socket) => sockets.push(socket));
+    // Diagnostics for #7118, reported only if the creator's write does not land.
+    const pageErrors: string[] = [];
+    page.on('console', (message) => {
+      if (message.type() === 'error') pageErrors.push(message.text());
+    });
+    page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message));
     await page.goto(new URL(pagePath, `${door.address}/`).href);
     const block = page.locator(`[data-block-id="${question}"]`);
     await expect(block).toBeVisible({ timeout: 30_000 });
@@ -3564,6 +4852,7 @@ test('the agent picked in the question editor receives the answer, and the creat
       .poll(() => menu.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.id)))
       .toEqual([
         'block-action-comment',
+        'block-action-copy-link',
         'block-action-move-up',
         'block-action-move-down',
         'block-action-duplicate',
@@ -3573,9 +4862,10 @@ test('the agent picked in the question editor receives the answer, and the creat
     await page.keyboard.press('Home');
     await expect(menu).toHaveAttribute('aria-activedescendant', 'block-action-comment');
     await page.keyboard.press('Enter');
-    const composer = page.locator('.annotation-popover');
-    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
-    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    const composer = page.getByRole('dialog', { name: 'Annotate selection' });
+    await expectNewWindow(composer, 'Annotate the block');
+    // A new thread's window closes by its own label (#7026).
+    await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
     await expect(composer).toHaveCount(0);
 
     await selectBlockByFocus(block);
@@ -3626,13 +4916,121 @@ test('the agent picked in the question editor receives the answer, and the creat
     await block.getByRole('button', { name: 'Block actions' }).click();
     await page.getByRole('menuitem', { name: 'Edit question', exact: true }).click();
     await expect(pick).toHaveText(chosen.name);
+    // #7118: on CI the agent directory's refresh (#7087's change signal) lands between this pick
+    // and its write. Make that certain: a new agent makes the answer's active observation signal a
+    // refresh, whose agents.list is held until the write has gone out, as on CI.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let arrived!: () => void;
+    const refresh = new Promise<void>((resolve) => (arrived = resolve));
+    await page.route('**/append', async (route) => {
+      const request = route.request();
+      const operation = (request.headers()['content-type'] ?? '').includes('application/json')
+        ? (request.postDataJSON() as { operation?: unknown }).operation
+        : undefined;
+      if (operation === 'agents.list') {
+        arrived();
+        await held;
+      }
+      await route.continue();
+    });
+    await world.startAgent('question-late', { gated: true });
+    await refresh;
     await pick.click();
-    await page
-      .getByRole('listbox')
-      .getByRole('option', { name: `The page creator (${creator.name})`, exact: true })
-      .click();
-    await expect.poll(() => recipient(), { timeout: 30_000 }).toBeUndefined();
-    await expect(pick).toHaveText(`The page creator (${creator.name})`);
+    // A thrown 'Invalid colab-v1 value or proof' is caught and shown as a sentence; record where it
+    // was thrown, so a failure names it.
+    const thrown: string[] = [];
+    const debug = await page.context().newCDPSession(page);
+    debug.on('Debugger.paused', (event) => {
+      const data = event.data as { description?: string } | undefined;
+      if (event.reason === 'exception' && /Invalid colab-v1/.test(data?.description ?? ''))
+        thrown.push(
+          event.callFrames
+            .map(
+              (frame) =>
+                `${frame.functionName || '(anonymous)'} ${frame.url}:${frame.location.lineNumber + 1}:${(frame.location.columnNumber ?? 0) + 1}`,
+            )
+            .join('\n'),
+        );
+      void debug.send('Debugger.resume');
+    });
+    await debug.send('Debugger.enable');
+    await debug.send('Debugger.setPauseOnExceptions', { state: 'all' });
+    // Wait for the clear's own native reply before reading settled state in either surface.
+    const clears = new Map<string, Record<string, unknown>>();
+    const replies = new Map<string, Record<string, unknown>>();
+    function readFrame(payload: string | Buffer): Record<string, unknown> | undefined {
+      try {
+        const frame: unknown = JSON.parse(String(payload));
+        return typeof frame === 'object' && frame !== null && !Array.isArray(frame)
+          ? (frame as Record<string, unknown>)
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    function observeClear(socket: import('@playwright/test').WebSocket) {
+      socket.on('framesent', ({ payload }) => {
+        const frame = readFrame(payload);
+        if (
+          frame?.type !== 'metadata' ||
+          frame.action !== 'question.agent' ||
+          typeof frame.operationId !== 'string'
+        )
+          return;
+        const body = frame.body as { id?: unknown } | undefined;
+        if (body?.id === question && Object.keys(body).length === 1)
+          clears.set(frame.operationId, frame);
+      });
+      socket.on('framereceived', ({ payload }) => {
+        const frame = readFrame(payload);
+        if (
+          frame?.type === 'metadataresult' &&
+          typeof frame.operationId === 'string' &&
+          clears.has(frame.operationId)
+        )
+          replies.set(frame.operationId, frame);
+      });
+    }
+    sockets.forEach(observeClear);
+    page.on('websocket', observeClear);
+    try {
+      await page
+        .getByRole('listbox')
+        .getByRole('option', { name: `The page creator (${creator.name})`, exact: true })
+        .click();
+      await expect.poll(() => clears.size, { timeout: 30_000 }).toBeGreaterThan(0);
+      release();
+      await expect
+        .poll(() => [...replies.values()].at(-1)?.state, { timeout: 30_000 })
+        .toBe('committed');
+      await expect(pick).toHaveText(`The page creator (${creator.name})`);
+      await expect(edit.locator('.question-recipient-error')).toHaveCount(0);
+      await expect.poll(() => recipient(), { timeout: 30_000 }).toBeUndefined();
+    } catch (error: unknown) {
+      const shown = (await edit.innerText().catch(() => '')).replace(/\s+/g, ' ');
+      const diagnostic = JSON.stringify({
+        requests: [...clears.values()],
+        replies: [...replies.values()],
+      });
+      await test.info().attach('question-agent-clear', {
+        body: diagnostic,
+        contentType: 'application/json',
+      });
+      throw new Error(
+        [
+          error instanceof Error ? error.message : String(error),
+          `Editor: ${shown}`,
+          `Correlated question.agent frames: ${diagnostic}`,
+          `Thrown at:\n${thrown.join('\n---\n') || '(none)'}`,
+          `Page console errors:\n${pageErrors.join('\n') || '(none)'}`,
+        ].join('\n'),
+      );
+    } finally {
+      release();
+      await debug.send('Debugger.setPauseOnExceptions', { state: 'none' });
+      await debug.detach();
+    }
     await page.close();
   });
 });
@@ -3697,7 +5095,7 @@ test('a comment that asks an agent becomes a to-do the agent checks', async () =
     await page.setViewportSize({ width: 1440, height: 900 });
     await block.hover();
     await block.getByRole('button', { name: 'Comment on block', exact: true }).click();
-    const annotation = page.locator('.annotation-popover');
+    const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     const input = annotation.getByRole('combobox', { name: 'Message' });
     await input.fill('@');
     await page
@@ -3806,7 +5204,9 @@ for (const task of ['heading actions', 'annotation'] as const)
       await page.goto(new URL(created.path, door.address).href);
       const nav = page.getByRole('navigation', { name: 'Page outline' });
       if (task === 'heading actions') {
-        const toggle = nav.locator('.page-outline-toggle');
+        // A wide page's outline control is the strip beside the always-collapsed side menu
+        // (#6997); Enter floats its list, which keyboard focus keeps open.
+        const toggle = nav.locator('.page-outline-toggle, .page-outline-strip');
         await tabTo(page, toggle);
         if ((await toggle.getAttribute('aria-expanded')) === 'false')
           await page.keyboard.press('Enter');
@@ -3817,52 +5217,97 @@ for (const task of ['heading actions', 'annotation'] as const)
           .filter({ has: page.getByRole('heading', { name: 'Details', exact: true }) });
         await expect(heading).toBeFocused();
         await page.keyboard.press('Shift+F10');
-        await expect(page.getByRole('menuitem', { name: 'Mark as done' })).toBeVisible();
+        // Progress is counted from to-dos (#6997): a heading is never marked done by hand.
+        await expect(page.getByRole('menuitem', { name: 'Not progress' })).toBeVisible();
+        await expect(page.getByRole('menuitem', { name: 'Mark as done' })).toHaveCount(0);
         await page.keyboard.press('End');
         const menu = page.getByRole('menu', { name: 'Block actions' });
         for (
           let i = 0;
-          i < 20 && !(await menu.getAttribute('aria-activedescendant'))?.endsWith('progress-done');
+          i < 20 && !(await menu.getAttribute('aria-activedescendant'))?.endsWith('progress-off');
           i++
         )
           await page.keyboard.press('ArrowUp');
-        await expect(menu).toHaveAttribute('aria-activedescendant', /progress-done$/);
+        await expect(menu).toHaveAttribute('aria-activedescendant', /progress-off$/);
         await page.keyboard.press('Enter');
         const id = await heading.getAttribute('data-block-id');
         await expect
           .poll(() => cli(['block', 'get', created.pageId, id!]).block.props.progress)
-          .toBe('done');
+          .toBe('off');
+        // The same menu marks the H2 as a topic (#7243): it asks first, and the dialog is reached
+        // and answered from the keys alone; removing the mark asks nothing.
+        const pick = async (action: string) => {
+          await expect(heading).toBeFocused();
+          await page.keyboard.press('Shift+F10');
+          for (
+            let i = 0;
+            i < 20 && !(await menu.getAttribute('aria-activedescendant'))?.endsWith(action);
+            i++
+          )
+            await page.keyboard.press('ArrowDown');
+          await expect(menu).toHaveAttribute('aria-activedescendant', new RegExp(`${action}$`));
+          await page.keyboard.press('Enter');
+        };
+        await pick('topic-on');
+        const ask = page.getByRole('dialog', { name: 'Mark “Details” as a topic?' });
+        await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(ask.getByRole('button', { name: 'Mark as topic' })).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(ask).toHaveCount(0);
+        await expect
+          .poll(() => cli(['block', 'get', created.pageId, id!]).block.props.topic)
+          .toBe(true);
+        await pick('topic-off');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect
+          .poll(() => cli(['block', 'get', created.pageId, id!]).block.props.topic)
+          .toBeUndefined();
         // Sections follow the page's own blocks at once (#6687), here and in another tab of the
-        // owner: the heading marked done by hand says Done, never 0 of something.
+        // owner: the heading that is not progress leaves the count.
         const other = await browser.context.newPage();
         await other.goto(new URL(created.path, door.address).href);
         const row = (view: typeof page, name: string) =>
           view
             .getByRole('navigation', { name: 'Page outline' })
             .getByRole('button', { name: new RegExp(`^${name}`) });
+        // A wide page's outline is the strip (#7026): its float holds the rows and the summary. Only
+        // reading it uses the pointer, whose press opens it (never toggles it shut); the actions
+        // stay keyboard-only.
+        const showOutline = async (view: typeof page) => {
+          const strip = view.locator('.page-outline-strip');
+          if ((await strip.getAttribute('aria-expanded')) !== 'true') await strip.hover();
+          await expect(strip).toHaveAttribute('aria-expanded', 'true');
+        };
         for (const view of [page, other]) {
-          await expect(row(view, 'Details').locator('.page-outline-section-count')).toHaveText(
-            /^Done/,
+          await showOutline(view);
+          await expect(row(view, 'Details')).toBeVisible();
+          await expect(row(view, 'Details').locator('.page-outline-section-count')).toHaveCount(0);
+          // The strip drops the top total count (#7108); per-section progress stays on the row.
+          await expect(view.locator('.page-outline-strip')).toHaveAccessibleName('Outline');
+          await expect(view.locator('.page-outline-strip-total')).toHaveCount(0);
+          await expect(row(view, 'Decisions').locator('.page-outline-section-count')).toContainText(
+            '0/1',
           );
-          // Every pill is done (#6953).
-          await expect(
-            row(view, 'Details').locator('.tmt-ui-segments > span:not([data-state="done"])'),
-          ).toHaveCount(0);
-          await expect(view.locator('.page-outline-progress')).toContainText('1/2 done');
         }
         await page.getByRole('checkbox', { name: 'Send the summary' }).check();
         for (const view of [page, other]) {
+          await showOutline(view);
+          // Mechanical progress (#6997): its one to-do checked says 1/1, Done named in words.
           await expect(row(view, 'Decisions').locator('.page-outline-section-count')).toHaveText(
-            'Done',
+            '1/1, Done',
           );
-          await expect(view.locator('.page-outline-progress')).toContainText('2/2 done');
+          await expect(view.locator('.page-outline-strip')).toHaveAccessibleName('Outline');
           await expect(
-            view.locator('.structured-section-heading').filter({ hasText: 'Decisions' }),
-          ).toContainText('Done');
+            view
+              .locator('.structured-section-heading')
+              .filter({ hasText: 'Decisions' })
+              .locator('.structured-section-count'),
+          ).toHaveText('1/1');
         }
       } else {
         // A heading selected from the outline first: Selection mode does not draw it (#6675).
-        const outlineToggle = nav.locator('.page-outline-toggle');
+        const outlineToggle = nav.locator('.page-outline-toggle, .page-outline-strip');
         await tabTo(page, outlineToggle);
         if ((await outlineToggle.getAttribute('aria-expanded')) === 'false')
           await page.keyboard.press('Enter');
@@ -3872,9 +5317,15 @@ for (const task of ['heading actions', 'annotation'] as const)
         const select = page.getByRole('button', { name: 'Selection mode', exact: true });
         await tabTo(page, select);
         await page.keyboard.press('Enter');
+        await expect(select).toHaveAttribute('aria-pressed', 'true');
         await expect(page.locator('[data-selected]')).toHaveCount(0);
-        // Back from the button: the last block, then block by block, a to-do one stop (#6675).
+        // The blocks come right before the rail (Chat, Comments, Selection mode; #7026): back from
+        // its first tool is the last block, then block by block, a to-do one stop (#6675).
         await expect(select).toBeFocused();
+        const chat = page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ });
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Shift+Tab');
+        await expect(chat).toBeFocused();
         await page.keyboard.press('Shift+Tab');
         await expect(page.locator(`[data-block-id="${todo}"]`)).toBeFocused();
         await page.keyboard.press('Shift+Tab');
@@ -3882,17 +5333,23 @@ for (const task of ['heading actions', 'annotation'] as const)
         await expect(block).toBeFocused();
         await page.keyboard.press('Tab');
         await page.keyboard.press('Tab');
-        await expect(select).toBeFocused();
+        await expect(chat).toBeFocused();
         await page.keyboard.press('Shift+Tab');
         await page.keyboard.press('Shift+Tab');
         await expect(block).toBeFocused();
         await page.keyboard.press('Enter');
         const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
-        await expect(dialog.getByText('Annotate the block', { exact: true })).toBeVisible();
+        await expectNewWindow(dialog, 'Annotate the block');
         await expect(dialog.locator('.annotation-quote')).toContainText('Review the checklist.');
         await page.keyboard.press('Escape');
         await expect(block).toBeFocused();
-        // Selection mode stays on after the window closes (#6725): a second Escape leaves it.
+        // Selection mode stays on after the window closes (#6725). The window opened in Comments,
+        // which stays open (#7026): the next Escape closes it, as Escape closes an open panel first,
+        // and one more leaves the mode.
+        await expect(commentsRegion(page)).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(commentsRegion(page)).toHaveCount(0);
+        await expect(select).toHaveAttribute('aria-pressed', 'true');
         await page.keyboard.press('Escape');
         await expect(select).toHaveAttribute('aria-pressed', 'false');
         await expect(block).toBeFocused();
@@ -4188,5 +5645,74 @@ test('typing at a block or cell byte limit keeps the last allowed key after relo
         ),
       )
       .toBe(false);
+  });
+});
+
+// A page icon (#6997) on the real binaries: set by the CLI, shown on the page, in the bar and the
+// page list, changed by the owner's picker, and read back by the CLI with the page's to-dos.
+test('a page icon reaches the page, the bar and the list, and the owner changes it', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'icon-owner');
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli(['page', 'create', '--title', 'Icon page', '--no-open']);
+    for (const [label, props] of [
+      ['First', { checked: true }],
+      ['Second', {}],
+    ] as const)
+      cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'todo',
+        '--text',
+        label,
+        '--props',
+        JSON.stringify(props),
+      ]);
+    cli([
+      'block',
+      'insert',
+      created.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      Array.from({ length: 40 }, (_, index) => `Release note ${index + 1}`).join('\n'),
+    ]);
+    cli(['page', 'icon', created.pageId, '🚀']);
+    const summary = () =>
+      cli(['ls', '--work']).pages.find((row: { pageId: string }) => row.pageId === created.pageId)
+        ?.summary;
+    expect(summary()).toMatchObject({ icon: '🚀', todoCount: { done: 1, total: 2 } });
+    const page = await browser.context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(new URL(created.path, door.origin).href);
+    const tile = page.locator('.page-mobile-title .page-icon-tile');
+    await expect(tile).toHaveText('🚀');
+    await expect(page.locator('.page-mobile-title:visible .page-meta-count')).toHaveText('1/2');
+    const bar = page.locator('.tmt-ui-topbar');
+    await expect(bar.getByRole('button', { name: 'Change page icon' })).toHaveCount(0);
+    await tile.click();
+    const picker = page.locator('.page-icon-picker');
+    await picker.getByRole('searchbox', { name: 'Search emoji', exact: true }).fill('compass');
+    await picker.getByRole('button', { name: '🧭 compass', exact: true }).click();
+    await expect(tile).toHaveText('🧭');
+    await expect(tile).toBeFocused();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(bar.locator('.tmt-ui-shell-pill-icon')).toHaveText('🧭');
+    await expect(bar.getByRole('button', { name: 'Change page icon' })).toHaveCount(0);
+    await expect.poll(() => summary()?.icon, { timeout: 15_000 }).toBe('🧭');
+    await backToPageList(page);
+    await showAllPages(page);
+    await expect(page.locator('.page-list-icon').first()).toHaveText('🧭');
+    // The CLI clears it; the page follows.
+    await page.goto(new URL(created.path, door.origin).href);
+    cli(['page', 'icon', created.pageId, '--clear']);
+    await expect(tile).toHaveAccessibleName('Add page icon');
+    await expect(tile).toHaveCSS('border-top-style', 'dashed');
+    expect(summary()?.icon).toBeUndefined();
   });
 });

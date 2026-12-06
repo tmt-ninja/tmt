@@ -15,7 +15,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(super) fn fixture() -> App {
     let mut app = board();
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     app.labels = supplied(serde_json::json!(3), false);
     let snapshot = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
     snapshot.preferences.tok_range = TokRange::Day;
@@ -106,112 +106,11 @@ fn key(app: &mut App, code: KeyCode) -> Effect {
     app.key(KeyEvent::new(code, KeyModifiers::NONE))
 }
 
-fn painted_matrix(app: &mut App, width: u16) -> String {
-    use ratatui::{Terminal, backend::TestBackend};
-    let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
-    terminal
-        .draw(|frame| {
-            crate::board::view::prepare(app, frame.area());
-            crate::board::view::render(frame, app);
-        })
-        .unwrap();
-    let area = app.conversation.borrow().pane.unwrap();
-    let buffer = terminal.backend().buffer();
-    (area.y..area.bottom().min(area.y + 9))
-        .map(|y| {
-            (area.x..area.right())
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-#[test]
-fn digest_matrix_ranks_busy_low_token_agents_before_the_visible_cap() {
-    let _no_commands = crate::runner::forbid_commands();
-    let mut app = fixture();
-    app.workspace.selected = Some(OpsTarget::DigestAll);
-    let rows = app.workspace_rows();
-    let busy = &rows[rows.len() - 1];
-    let peer = &rows[rows.len() - 2];
-    assert!(
-        rows.len() > 7,
-        "both busy agents must start below the first five TOK rows"
-    );
-    let id = |row: &crate::board::workspace::OpsTreeRow| {
-        super::super::metrics::id(row).unwrap().to_owned()
-    };
-    let who = |id| Who {
-        id: Some(id),
-        name: None,
-        retired: false,
-    };
-    let mut report = super::super::metrics::report(&app).unwrap().clone();
-    report.exchange = Some(
-        Traffic::from_pairs(
-            report.window_from_ms.unwrap(),
-            report.observed_at_ms,
-            [Pair {
-                sender: who(id(busy)),
-                recipient: who(id(peer)),
-                kind: "talk".into(),
-                count: 99,
-            }],
-        )
-        .unwrap(),
-    );
-    app.usage_report.apply(Delivery {
-        since: TokRange::Day,
-        result: Ok(report),
-    });
-    app.workspace_reconcile();
-    let shown = painted_matrix(&mut app, 160);
-    assert!(
-        shown.contains(&busy.title),
-        "late busy agent missing: {shown}"
-    );
-    assert!(
-        shown.contains(&peer.title),
-        "late busy peer missing: {shown}"
-    );
-    assert!(
-        shown.contains("99"),
-        "held traffic must actually paint: {shown}"
-    );
-    assert!(!shown.contains("Common pool") && !shown.contains("product"));
-}
-
-#[test]
-fn digest_matrix_empty_flow_is_explicit_and_unavailable_is_not_zero() {
-    let _no_commands = crate::runner::forbid_commands();
-    let mut app = fixture();
-    app.workspace.selected = Some(OpsTarget::DigestAll);
-    let mut report = super::super::metrics::report(&app).unwrap().clone();
-    report.exchange =
-        Some(Traffic::from_pairs(0, report.observed_at_ms, Vec::<Pair>::new()).unwrap());
-    app.usage_report.apply(Delivery {
-        since: TokRange::Day,
-        result: Ok(report.clone()),
-    });
-    let empty = painted_matrix(&mut app, 160);
-    assert!(empty.contains("No exchanges in this range"), "{empty}");
-    report.exchange = None;
-    app.usage_report.apply(Delivery {
-        since: TokRange::Day,
-        result: Ok(report),
-    });
-    let unknown = painted_matrix(&mut app, 160);
-    assert!(!unknown.contains("No exchanges in this range"), "{unknown}");
-    assert!(
-        unknown.contains('—'),
-        "unavailable observations stay unknown: {unknown}"
-    );
-}
 #[test]
 fn table_has_read_only_all_and_stable_ranked_uuids_and_real_member_enters_agents_talk() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = fixture();
+    app.orchestration.section = crate::board::orchestration::Section::Agents;
     let rows = app.workspace_rows();
     assert_eq!(rows[0].target, OpsTarget::DigestAll);
     assert!(
@@ -224,7 +123,7 @@ fn table_has_read_only_all_and_stable_ranked_uuids_and_real_member_enters_agents
     paint(&mut app, 160, 40);
     assert!(app.workspace_message_target().is_none());
     assert!(matches!(key(&mut app, KeyCode::Enter), Effect::None));
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert!(app.input.is_none());
     app.workspace.selected = Some(rows[1].target.clone());
     app.workspace_reconcile();
@@ -245,15 +144,11 @@ fn cursor_and_viewport_changes_reuse_ranked_facts_without_freezing_live_supplier
     app.workspace.selected = Some(OpsTarget::DigestAll);
     app.workspace_reconcile();
     let before = app.workspace_rows();
-    let ranked = super::super::exchange_participants(&app);
+    app.orchestration.section = crate::board::orchestration::Section::Agents;
     key(&mut app, KeyCode::Down);
     assert_eq!(app.workspace.selected, Some(before[1].target.clone()));
     paint(&mut app, 160, 40);
     assert!(Rc::ptr_eq(&before, &app.workspace_rows()));
-    assert!(Rc::ptr_eq(
-        &ranked,
-        &super::super::exchange_participants(&app)
-    ));
     paint(&mut app, 80, 32);
     assert!(Rc::ptr_eq(&before, &app.workspace_rows()));
     app.labels = supplied(serde_json::json!(9), false);
@@ -288,14 +183,10 @@ fn a_new_usage_receipt_at_the_same_clock_reorders_rows_and_query_scope_range_rec
     app.search = "agent-1".into();
     app.workspace_reconcile();
     let searched = app.workspace_rows();
-    let ranked = super::super::exchange_participants(&app);
-    assert_eq!(ranked.len(), 1);
-    assert_eq!(ranked[0].name, "agent-1");
     assert_eq!(searched.len(), 2);
     assert_eq!(searched[1].title, "agent-1");
     app.workspace.visibility.scope = vec!["not-an-admitted-room".into()];
     assert_eq!(app.workspace_rows().len(), 1, "only read-only all remains");
-    assert!(super::super::exchange_participants(&app).is_empty());
     app.workspace.visibility.scope.clear();
     app.digest_window = crate::config::DigestWindow::Week;
     let changed_range = app.workspace_rows();
@@ -355,47 +246,16 @@ fn retained_canonical_rows_do_not_replace_an_explicit_membership_or_a_removed_ta
     assert!(!Rc::ptr_eq(&canonical, &app.workspace_rows()));
 }
 #[test]
-fn narrow_table_keeps_24_hours_and_tab_exposes_exchange_matrix_without_selection_change() {
-    let _no_commands = crate::runner::forbid_commands();
-    let mut app = fixture();
-    let selected = app.workspace.selected.clone();
-    let shown = paint(&mut app, 80, 40);
-    assert!(shown.contains("ACTIVITY"));
-    assert!(!shown.contains("SHARE"));
-    assert!(!shown.contains("≈ $ USED"));
-    assert!(shown.contains("worker · 1d"));
-    key(&mut app, KeyCode::Tab);
-    let shown = paint(&mut app, 80, 40);
-    assert!(shown.contains("from\\to"));
-    assert!(shown.contains("Exchanges"));
-    assert_eq!(app.workspace.selected, selected);
-    key(&mut app, KeyCode::Esc);
-    let shown = paint(&mut app, 60, 40);
-    assert!(shown.contains("1d "));
-    assert!(!shown.contains("ACTIVITY"));
-}
-#[test]
 fn another_window_never_relabels_supplier_savings_and_absent_digest_keeps_core_evidence() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = fixture();
     app.labels = Default::default();
     let shown = paint(&mut app, 160, 40);
     assert!(shown.contains("28.7k"), "{shown}");
-    assert!(
-        super::super::details::panel_text(&app, 121_000, app.selected_row())
-            .join(" ")
-            .contains("tmt extension install digest")
-    );
-    assert!(shown.contains("from\\to"));
+    assert!(shown.contains("Agents by TOK"));
     app.digest_window = crate::config::DigestWindow::Week;
     let shown = paint(&mut app, 160, 40);
     assert!(shown.contains("7d ▾"), "{shown}");
-    assert!(
-        super::super::details::panel_text(&app, 121_000, app.selected_row())
-            .iter()
-            .any(|line| line == "saved trend —"),
-        "{shown}"
-    );
 }
 
 #[test]
@@ -614,7 +474,7 @@ fn digest_event_draw_timing() {
     crate::status::with_now_ms(187_000_000, || {
         for count in [150, 1_000, 10_000] {
             let mut app = crate::board::app::workspace::tests::populated_board(36, count);
-            app.shell.tab = crate::board::shell::OpsTab::Digest;
+            app.shell.tab = crate::board::shell::OpsTab::Activity;
             app.view
                 .as_mut()
                 .unwrap()
@@ -703,9 +563,16 @@ fn list_price_is_kept_out_of_the_list_and_totals_name_the_estimate() {
         let shown = paint(&mut app, width, 60);
         assert!(!shown.contains("≈ $ USED"));
         assert!(shown.contains("saved"), "{shown}");
-        let hint = super::super::table::painted_width(&app).and_then(|width| {
-            super::super::table::narrow_hint(width, app.savings_unit(), usize::MAX)
-        });
+        let hint = super::super::table::painted_width(&app)
+            .filter(|_| {
+                !crate::board::activity_tab::two_columns(
+                    &app,
+                    ratatui::layout::Rect::new(0, 0, width, 60),
+                )
+            })
+            .and_then(|width| {
+                super::super::table::narrow_hint(width, app.savings_unit(), usize::MAX)
+            });
         assert_eq!(
             shown.matches("Widen to ").count(),
             usize::from(hint.is_some())
@@ -756,34 +623,11 @@ fn painted_window_chip_opens_the_window_menu_and_a_choice_needs_no_save() {
 }
 
 #[test]
-fn digest_selected_agent_takes_last_available_slot_without_reordering_cached_traffic() {
-    let mut app = fixture();
-    let ranked = super::super::exchange_participants(&app);
-    let selected = ranked.last().unwrap().id.clone();
-    let row = app
-        .workspace_rows()
-        .iter()
-        .position(|row| super::super::metrics::id(row) == Some(selected.as_str()))
-        .unwrap();
-    app.select(row);
-    for slots in [1, 2, 3, 5] {
-        let visible = crate::board::exchange_matrix::participants(&ranked, Some(&selected), slots);
-        assert_eq!(visible.len(), slots);
-        assert_eq!(visible.last().unwrap().id, selected);
-        assert_eq!(&visible[..slots - 1], &ranked[..slots - 1]);
-    }
-    assert!(std::rc::Rc::ptr_eq(
-        &ranked,
-        &super::super::exchange_participants(&app)
-    ));
-}
-
-#[test]
 fn digest_retained_pick_capture_keeps_the_selected_member() {
     use crate::board::app::workspace::tests::{MEMBER, ROOM};
 
     let app = capture_case("digest-retained-pick", crate::look::Look::default());
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert_eq!(
         app.workspace.selected,
         Some(OpsTarget::Member {

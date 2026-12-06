@@ -33,7 +33,7 @@ test('audit control: text against a filled edge', async ({ page }) => {
 
 test('audit control: inconsistent control radius', async ({ page }) => {
   await page.setContent(
-    '<style>:root{--tmt-ui-radius:8px}</style><main><button class="tmt-ui-action" style="border-radius:4px">Action</button></main>',
+    '<style>:root{--tmt-ui-radius-field:8px}</style><main><button class="tmt-ui-action" style="border-radius:4px">Action</button></main>',
   );
   expect((await controlRadii(page, 'main')).off).toHaveLength(1);
   await page.locator('button').evaluate((el) => {

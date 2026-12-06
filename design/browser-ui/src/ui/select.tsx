@@ -68,7 +68,7 @@ export function SelectContent({
         style={{ ...style, ...surface.viewportStyle }}
         className={cn(
           'tmt:box-border tmt:font-body tmt:text-(length:--tmt-foundation-command-size) tmt:relative tmt:z-(--tmt-foundation-z-layer) tmt:min-w-32 tmt:max-w-(--tmt-layer-available-width) tmt:max-h-[min(var(--radix-select-content-available-height),var(--tmt-layer-available-height))] tmt:overflow-x-hidden tmt:overflow-y-auto tmt:border-solid tmt:border-layer-boundary tmt:border-(length:--tmt-foundation-rule-width) tmt:bg-popover tmt:text-popover-foreground',
-          'tmt:rounded-control tmt:shadow-overlay',
+          'tmt:rounded-surface tmt:shadow-overlay',
           popMotion,
           className,
         )}

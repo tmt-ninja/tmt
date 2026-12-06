@@ -60,7 +60,7 @@ recovery in this same worker. Recovery backs off exponentially from one second t
 extend the failed-demand cooldown: fresh admissible demands may activate immediately,
 and success from either path clears recovery. Status and assets remain observational.
 Healthy channels have no timer; the Hub's weak sink wakes recovery without another registry
-or thread. Native project channels keep explicit activation. Healthy demand is a no-op. Each channel uses the existing
+or thread. Healthy demand is a no-op. Each channel uses the existing
 extension-private `<dataRoot>/<extension>/door.sock`, not a second socket owner.
 
 Static Mounts/HTTP workers cannot retain the lease-borrowed ObjectService. Their hook owns
@@ -68,23 +68,6 @@ only a bounded activation queue and a read-only state view; one scoped worker bo
 service for setup. Site shutdown closes the hook before joining HTTP/tunnel workers, rejects
 late candidates and wakes queued demands. Serve joins the setup worker before explicit
 ObjectService shutdown and before releasing the lease; early paths retain Drop cleanup.
-
-The [native sealed-document carrier](../../../../contracts/remote-channel-v1.md#native-sealed-document-carrier)
-adds explicit internal activation to this setup owner and v3 bus (v4 when the extension accepts
-it, adding object removal and listing; one fresh v3 offer after its typed refusal); ordinary
-Local negotiation is unchanged. `register_native` injects `sync::Registration`; [serve's native owner](door-and-discovery.md#native-firestore-sign-in-and-transport)
-supplies the production factory and project lifecycle. A failed native candidate preserves the
-previous bus, and LocalFs still opens fail-closed. Missing factory/input is typed unavailable.
-
-`object_service/sync` binds generation-scoped client contexts, validates declared paths,
-fields and query results, and exposes `query_page_bytes` for one-frame provider paging.
-`sync/factory` owns constructor inputs; `sync/bindings` owns eight bound spaces;
-`sync/interests` owns bounded awaiters and coalesced wake/terminal state. The existing
-`dispatch` queue/workers service object and sync requests, with one native notice announcer.
-Neither the carrier nor its announcer polls the provider or holds documents/cursors.
-Cancel and service shutdown join awaiters before completion. Auth cancellation, shared minute
-checkpoints and finish/writer ordering belong to [serve's project owner](door-and-discovery.md#native-firestore-sign-in-and-transport),
-not per-space factories. The carrier contract owns DTOs, byte bounds and activation.
 
 Origins (`object_service/origins.rs`, shared with `Mounts` through the `mount::OriginSink`
 trait, so mounts name neither the service nor the protocol) are the only owner of origin
@@ -255,9 +238,7 @@ from `tests/objects/conformance.rs`:
 implement `Adapter` and `Session` (backend handle, clock advance, restart, installation
 usage) and invoke `conformance!`. `tests/objects/memory.rs` is the minimal example. A
 local-profile adapter that needs a different limit changes `Quotas`, not the scenarios.
-The proposed cloud profile below retains the every-backend identity/integrity cases and
-labels reservations, durable fences and exact accounting local-only; it does not weaken
-existing LocalFs scenarios. Consumers use only the trait, without provider branches.
+Consumers use the same trait and conformance suite.
 
 ## Verify
 
@@ -273,16 +254,3 @@ From the repository root, with `CARGO_BUILD_JOBS=2`:
 The crash-window tests observe named milestones inside the real algorithms (compiled
 only for tests) and the SIGKILL probe re-executes the test binary; none uses a sleep to
 infer an effect. After changing a guard, perturb it once and confirm a test fails.
-
-## Proposed Firestore adapter
-
-The [cloud profile](../../../../contracts/remote-channel-v1.md#proposed-cloud-object-profile)
-defines the future thin adapter over `sealed_sync::SealedSyncPort`, sharing Auth and
-declared resources with the document client. No cloud backend is enabled today.
-Original-ID/digest idempotency and complete-or-absent reads apply to every profile.
-Create-only chunks and a final manifest are the cloud representation. LocalFs additionally proves its
-durable quota reservations, namespace fences and exact accounting; the smaller
-cloud profile does not claim these. Split that matrix explicitly when adding the
-adapter. Preserve original-only observational status and report cleanup honestly.
-The 32 KiB object-channel frame remains unchanged; aggregate frames for a declared
-256 KiB cloud chunk without changing identities or resealing encrypted content.

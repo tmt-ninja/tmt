@@ -118,6 +118,8 @@ struct Detail {
         rename = "attachmentSlots"
     )]
     attachment_slots: Option<crate::attachments::slots::SlotCounts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    findings: Vec<crate::blocks::diagram::ChangeFinding>,
 }
 impl WriteError {
     pub fn usage(&self) -> Option<&crate::attachments::UsageDetails> {
@@ -125,6 +127,9 @@ impl WriteError {
     }
     pub fn attachment_slots(&self) -> Option<&crate::attachments::slots::SlotCounts> {
         self.error.attachment_slots.as_ref()
+    }
+    pub fn findings(&self) -> &[crate::blocks::diagram::ChangeFinding] {
+        &self.error.findings
     }
     pub fn code(&self) -> &'static str {
         self.known_code()
@@ -161,12 +166,15 @@ impl WriteError {
         }
     }
     pub(crate) fn from_error(error: &(dyn std::error::Error + 'static)) -> Self {
+        let diagram = error.downcast_ref::<crate::blocks::diagram::Refused>();
         Self {
             error: Detail {
                 code: if error.is::<crate::attachments::slots::Full>() {
                     crate::attachments::slots::FULL_CODE.into()
                 } else if error.is::<crate::attachments::CapacityRefusal>() {
                     Fault::Capacity.code().into()
+                } else if diagram.is_some() {
+                    Fault::Invalid.code().into()
                 } else {
                     error
                         .downcast_ref::<Fault>()
@@ -181,6 +189,7 @@ impl WriteError {
                 attachment_slots: error
                     .downcast_ref::<crate::attachments::slots::Full>()
                     .map(|full| full.0),
+                findings: diagram.map(|refused| refused.0.clone()).unwrap_or_default(),
             },
         }
     }

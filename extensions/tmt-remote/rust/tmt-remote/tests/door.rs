@@ -193,6 +193,47 @@ fn exact_numeric_host_refuses_dns_rebinding_aliases() {
         400
     );
 }
+/// The Colab origin set is the door origin alone (#7353): every published outside origin whose
+/// authority differs from the door's is refused by Host admission, so a page served from it
+/// cannot be this door's page. A different scheme on the same authority never reaches this
+/// plain-HTTP door as a request.
+#[test]
+fn the_published_outside_colab_origins_are_not_this_door() {
+    let door = Running::new();
+    let vectors: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../../contracts/colab-origins-v1.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let port = door.addr.port();
+    let concrete = |origin: &str| {
+        origin
+            .replace("<port>", &port.to_string())
+            .replace("<otherPort>", &port.wrapping_add(1).max(1).to_string())
+    };
+    let own = concrete(vectors["origin"].as_str().unwrap());
+    assert_eq!(own, format!("http://{}", door.addr));
+    let valid = door.post("/append", "", "{}");
+    assert_eq!(door.status(&valid), 404);
+    let mut refused = 0;
+    for origin in vectors["outsideOrigins"].as_array().unwrap() {
+        let origin = concrete(origin.as_str().unwrap());
+        let authority = origin.split_once("://").unwrap().1;
+        if authority == door.addr.to_string() {
+            continue;
+        }
+        let request = valid.replace(
+            &format!("Host: {}", door.addr),
+            &format!("Host: {authority}"),
+        );
+        assert_eq!(door.status(&request), 400, "{origin}");
+        refused += 1;
+    }
+    assert!(refused >= 4, "{refused}");
+}
 #[test]
 fn unauthenticated_attempts_are_rate_bounded() {
     let door = Running::new();

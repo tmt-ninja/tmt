@@ -247,6 +247,7 @@ child.on('exit', (code, signal) => { if (signal) process.kill(process.pid, signa
             command: &command,
             owner: &owner,
             pane_pid: binding.pane_pid,
+            report_refusal: None,
         },
         &tmt_adapters::process::runtime::ProcessObservation::Live(launcher.clone()),
         deadline,

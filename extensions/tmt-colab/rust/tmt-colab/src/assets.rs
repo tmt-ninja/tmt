@@ -4,6 +4,7 @@ use nix::{
     fcntl::{OFlag, open, openat},
     sys::stat::Mode,
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -116,6 +117,7 @@ struct Asset {
 }
 pub struct App {
     files: BTreeMap<String, Asset>,
+    asset_version: String,
 }
 impl App {
     /// Explicit builds fail closed; embedded bytes precede local checkout output.
@@ -141,7 +143,7 @@ impl App {
     }
     fn from_embedded(files: &[(&str, &[u8])]) -> Result<Self> {
         app_inventory::validate(files)?;
-        Ok(Self {
+        let mut app = Self {
             files: files
                 .iter()
                 .map(|&(route, bytes)| {
@@ -155,7 +157,10 @@ impl App {
                     )
                 })
                 .collect(),
-        })
+            asset_version: String::new(),
+        };
+        app.set_asset_version();
+        Ok(app)
     }
     pub fn load(directory: &Path) -> Result<Self> {
         if !directory.is_absolute() || !fs::symlink_metadata(directory)?.is_dir() {
@@ -172,6 +177,7 @@ impl App {
         )?);
         let mut app = Self {
             files: BTreeMap::new(),
+            asset_version: String::new(),
         };
         let mut total = 0;
         for entry in fs::read_dir(&directory)? {
@@ -195,8 +201,51 @@ impl App {
                 .map(|(route, asset)| (route.as_str(), asset.bytes.as_slice()))
                 .collect::<Vec<_>>(),
         )?;
+        app.set_asset_version();
         Ok(app)
     }
+
+    /// Hash the full asset graph once from the exact admitted bytes. A relative
+    /// import keeps the same version as its parent, including fixed-name dependencies.
+    fn set_asset_version(&mut self) {
+        let mut digest = Sha256::new();
+        for (route, asset) in self
+            .files
+            .iter()
+            .filter(|(route, _)| route.starts_with("/assets/"))
+        {
+            digest.update((route.len() as u64).to_be_bytes());
+            digest.update(route.as_bytes());
+            digest.update((asset.bytes.len() as u64).to_be_bytes());
+            digest.update(&asset.bytes);
+        }
+        self.asset_version = digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+    }
+
+    pub(crate) fn versioned_module_location(&self) -> Option<String> {
+        self.find("/assets/colab-module.js")?;
+        Some(format!("./{}/colab-module.js", self.asset_version))
+    }
+
+    pub(crate) fn versioned_asset(&self, path: &str) -> Option<(&'static str, &[u8])> {
+        let (version, name) = path.strip_prefix("/assets/")?.split_once('/')?;
+        if version != self.asset_version || name.contains('/') {
+            return None;
+        }
+        self.find(&format!("/assets/{name}"))
+    }
+
+    pub(crate) fn version_index(&self, html: &str) -> String {
+        html.replace(
+            "\"./assets/",
+            &format!("\"./assets/{}/", self.asset_version),
+        )
+    }
+
     fn insert(
         &mut self,
         directory: &File,
