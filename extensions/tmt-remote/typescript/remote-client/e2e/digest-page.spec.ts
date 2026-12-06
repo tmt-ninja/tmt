@@ -345,7 +345,6 @@ for (const [name, size] of [
     const tabs = (await range.boundingBox())!;
     const main = (await page.locator('main.digest').boundingBox())!;
     const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
-    expect(Math.round((tabs.y + tabs.height / 2) * 64)).toBe((pill.y + pill.height / 2) * 64);
     expect(heading.x).toBe(main.x);
     const width = await page.locator('#digest-sections').evaluate((node) => node.clientWidth);
     const sectionSpacing = await page
@@ -377,8 +376,8 @@ for (const [name, size] of [
       contentType: 'application/json',
     });
     if (name === '1440') {
-      expect(heading.y).toBe(pill.y);
-      expect(tabs.y).toBe(pill.y);
+      expect(heading.y - pill.y - pill.height).toBe(24);
+      expect(tabs.y).toBe(heading.y);
       expect(tabs.height).toBe(pill.height);
       expect(tabs.x + tabs.width).toBe(main.x + main.width);
       await expect(page.locator('[data-shell-head-row] #usage-ranges')).toBeVisible();
@@ -399,6 +398,7 @@ for (const [name, size] of [
     } else {
       await expect(page.locator('[data-shell-head-row] h1')).toHaveText('Digest');
       await expect(page.locator('.tmt-ui-topbar-actions #usage-ranges')).toBeVisible();
+      expect(Math.round((tabs.y + tabs.height / 2) * 64)).toBe((pill.y + pill.height / 2) * 64);
       expect(heading.y).toBe(bar.y + bar.height);
       expect(heading.y - (pill.y + pill.height)).toBeGreaterThanOrEqual(8);
       expect(heading.width).toBe(main.width);

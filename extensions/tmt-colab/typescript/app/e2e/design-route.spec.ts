@@ -221,12 +221,12 @@ test('a Design system view with no head row of its own says so and keeps the bar
   const missing = page.getByRole('alert').filter({ hasText: 'not in the space’s Design trees' });
   await expect(missing).toHaveAttribute('data-shell-head-none');
   await expect(main).toHaveCSS('padding-block-start', await barOffset());
-  // Once the docs draw, their title is the pill's row.
+  // Once the docs draw, the desktop title starts below the pill.
   await open(page, true, base, false, { at: '/ds/tui' });
   const title = page.getByRole('heading', { level: 1, name: 'TMT TUI design system' });
   await expect(title).toHaveAttribute('data-shell-head-row');
   const pill = (await page.locator('.tmt-ui-shell-open:visible').boundingBox())!;
-  await expect(main).toHaveCSS('padding-block-start', `${pill.y}px`);
+  await expect(main).toHaveCSS('padding-block-start', `${pill.y + pill.height + 24}px`);
 });
 
 test('Design loads the TUI frame model only when a TUI page opens', async ({ page }) => {
@@ -681,13 +681,11 @@ for (const width of [1440, 390])
     expect(workspace).not.toBeNull();
     expect(heading).not.toBeNull();
     expect(workspace!.y).toBe(0);
-    // The system's head row is the pill's row (#7113): it starts at the pill's top on a wide screen
-    // and right below the bar on a phone, beside the pill. The page's own title is under the tabs.
     const pill = await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').boundingBox();
     const bar = await page.locator('.tmt-ui-shell-bar:visible').boundingBox();
     expect((await page.locator('.tmt-ui-shell-main').boundingBox())!.y).toBe(0);
-    expect(head!.y).toBe(width === 1440 ? pill!.y : bar!.y + bar!.height);
-    if (width === 1440) expect(head!.x).toBeGreaterThanOrEqual(pill!.x + pill!.width + 8);
+    expect(head!.y).toBe(width === 1440 ? pill!.y + pill!.height + 24 : bar!.y + bar!.height);
+    if (width === 1440) expect(head!.x).toBe(tabs!.x);
     expect(heading!.y).toBeGreaterThan(tabs!.y + tabs!.height);
   });
 
@@ -1032,13 +1030,12 @@ test('the Published notice sits in the header over the content, then goes away (
   await expect(page.locator('.tmt-ui-topbar').getByRole('status')).toHaveCount(0);
   await expect(page.locator('h1')).toHaveCount(1);
   await expect(page.locator('.tmt-ui-topbar-navigation h1')).toHaveAccessibleName('Design');
-  // The document header is the pill's row (#7113): it starts at the pill's top, beside the pill,
-  // and the notice sits inside it.
+  // The document header starts below the pill and contains the notice.
   const pill = (await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').boundingBox())!;
   const header = (await page.locator('.design-system-head').boundingBox())!;
   const note = (await notice.boundingBox())!;
-  expect(header.y).toBe(pill.y);
-  expect(note.x).toBeGreaterThanOrEqual(pill.x + pill.width + 8);
+  expect(header.y - pill.y - pill.height).toBe(24);
+  expect(note.x).toBeGreaterThanOrEqual(header.x);
   expect(note.y).toBeGreaterThanOrEqual(header.y);
   expect(note.y + note.height).toBeLessThanOrEqual(header.y + header.height);
   expect(note.x + note.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 1440) - 16);

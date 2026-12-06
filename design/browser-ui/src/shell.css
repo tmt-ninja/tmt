@@ -895,29 +895,21 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   background: var(--tmt-ui-color-secondary);
 }
 /* BEGIN app shell */
-/* The physical measurement is set in shell.ts. Use the token until layout is measured. Content
-   starts at the head top: in a hosted shell, the head row's top (#7113, #7305); elsewhere, and for
-   a view with no head row of its own, the bar's height. */
+/* shell.ts publishes the physical bar and pill geometry. The hosted desktop head starts
+   one space-xl below the centred pill. Phones and headless views keep the bar offset. */
 .tmt-ui-shell {
   --tmt-ui-shell-bar-height: var(--tmt-ui-header-height);
   --tmt-ui-shell-head-top: var(--tmt-ui-shell-bar-height);
-  --tmt-ui-shell-head-row-top: var(--tmt-ui-shell-pill-top, 0px);
-  --tmt-ui-shell-head-row-clear: 1;
   --tmt-ui-shell-content-height: calc(
     100dvh - var(--tmt-ui-shell-head-top) - var(--tmt-ui-shell-lead)
   );
 }
-/* Through the shell's phone width it starts below the pill: its bottom plus the inset above it. */
-@media (max-width: 900px) {
-  .tmt-ui-shell {
-    --tmt-ui-shell-head-row-top: var(--tmt-ui-shell-bar-height);
-    --tmt-ui-shell-head-row-clear: 0;
+@media (width > 900px) {
+  .tmt-ui-shell[data-hosted-topbar] {
+    --tmt-ui-shell-head-top: calc(
+      var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-pill-top, 0px) + var(--tmt-ui-space-xl)
+    );
   }
-}
-/* A hosted route's first row is the pill's row. A view with no head row, such as a centred notice
-   or a loading state, says so with `data-shell-head-none` and keeps the bar's offset. */
-.tmt-ui-shell[data-hosted-topbar] {
-  --tmt-ui-shell-head-top: var(--tmt-ui-shell-head-row-top);
 }
 .tmt-ui-shell:has(> .tmt-ui-shell-content > .tmt-ui-shell-main [data-shell-head-none]) {
   --tmt-ui-shell-head-top: var(--tmt-ui-shell-bar-height);
@@ -940,21 +932,13 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
     block-size: var(--tmt-ui-shell-head-top);
   }
 }
-/* The head row is the pill's height and clears the pill as sticky tools do; the route names its
-   column's start in `--tmt-ui-scroll-under-gutter`. */
+/* Head rows share the route's column. Only sticky tools clear the floating pill horizontally. */
 .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main [data-shell-head-row] {
   box-sizing: border-box;
   min-block-size: calc(var(--tmt-ui-shell-bar-height) - 2 * var(--tmt-ui-shell-pill-top, 0px));
   margin-block-start: 0;
   align-items: center;
-  padding-inline-start: calc(
-    var(--tmt-ui-shell-head-row-clear) *
-      max(
-        0px,
-        var(--tmt-ui-shell-pill-inline-end, 0px) + var(--tmt-ui-space-s) -
-          var(--tmt-ui-scroll-under-gutter, 0px)
-      )
-  );
+  padding-inline-start: 0;
 }
 .tmt-ui-shell [data-shell-scroll-under] .tmt-ui-shell-sticky-tools {
   top: var(--tmt-ui-shell-pill-top, 0px);

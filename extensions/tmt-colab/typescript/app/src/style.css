@@ -2898,10 +2898,7 @@ p.question-history,
 }
 .workspace:has(.structured-layout > .page-outline:is([data-strip], [data-inline-pinned]))
   > .page-mobile-title {
-  padding-inline: max(
-      calc(var(--colab-reading-start) + var(--colab-block-inset)),
-      var(--colab-title-clear, 0px)
-    )
+  padding-inline: calc(var(--colab-reading-start) + var(--colab-block-inset))
     var(--colab-reading-tail);
 }
 /* The mounted desktop page has one column for blocks and its title. The working track
@@ -2945,7 +2942,7 @@ p.question-history,
   .tmt-ui-shell
     .workspace:has(.structured-layout > .structured-page-stage[data-shell-content-column])
     > .page-mobile-title {
-    padding-inline: max(var(--colab-column-title-start), var(--colab-title-clear, 0px))
+    padding-inline: var(--colab-column-title-start)
       calc(var(--colab-track-end) + var(--colab-column-slack));
   }
   .tmt-ui-shell

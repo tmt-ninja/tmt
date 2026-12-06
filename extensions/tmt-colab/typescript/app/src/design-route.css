@@ -175,8 +175,7 @@
   border: 0;
   color-scheme: light;
 }
-/* In the shell, the head row is the pill's row (#7113). The page tree, which sits under the pill,
-   keeps its place below the bar; the column beside it, or the centred overview, clears the pill. */
+/* The shell sets the article's top. The docs tree remains sticky below the floating bar. */
 .tmt-ui-shell[data-hosted-topbar] .design-user-system {
   padding-block-start: 0;
 }

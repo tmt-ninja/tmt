@@ -173,14 +173,12 @@ A host header without the shared bar leaves the pill its measured `--tmt-ui-shel
 The shell root publishes `--tmt-ui-shell-bar-height` from its bar's border-box layout height.
 Sticky descendants can read it in CSS as the bar or its route content changes. The shell clears
 the property on disposal. In a hosted shell the main area reserves no band of its own: it starts
-under the floating bar, and its content starts at `--tmt-ui-shell-head-top`: the pill's row on a
-wide screen and right below the pill through 900px (#7113, #7305). Every view marks one of two
-things. A route marks its first row `data-shell-head-row`: the row is the pill's height with its
-items centred, and its leading edge clears the pill like sticky tools, from the column start the
-route names in `--tmt-ui-scroll-under-gutter`. A view with no head row of its own, such as a
-centred notice or a loading state, marks its root `data-shell-head-none` and keeps the bar's
-height as its offset. A view that marks neither starts in the pill's row with nothing clearing the
-pill.
+under the floating bar. Content starts at `--tmt-ui-shell-head-top`: one `--tmt-ui-space-xl`
+below the measured pill bottom on desktop and at the bar's bottom through 900px.
+A route marks its first row `data-shell-head-row`: it starts at the same column gutter as the
+body. A view with no head row of its own, such as a centred notice or a loading state, marks its
+root `data-shell-head-none` and keeps the bar's height as its offset. Sticky tools clear the pill
+using the column start the route names in `--tmt-ui-scroll-under-gutter`.
 Routes with a viewport-sized scroller use `--tmt-ui-shell-content-height` for the space available
 below the head top. Hosted route margins stay inside the shared main box.
 The shell and heading metrics follow the concept website: 232px rail, 45px module
