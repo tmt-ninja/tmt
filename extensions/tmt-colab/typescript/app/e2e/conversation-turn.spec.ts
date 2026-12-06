@@ -1291,7 +1291,9 @@ for (const [width, theme] of [
     await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
     const panel = page.getByTestId('chat-panel');
     await expect(
-      page.locator('.tmt-side-panel').getByRole('button', { name: 'Close (Esc)', exact: true }),
+      page
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
+        .getByRole('button', { name: 'Close (Esc)', exact: true }),
     ).toBeVisible();
     await expect(panel.locator('.chat-empty h3')).toHaveText(text.chatEmpty);
     await expect(panel.locator('.chat-empty p')).toHaveText(text.chatEmptyHint);

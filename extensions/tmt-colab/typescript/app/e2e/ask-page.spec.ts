@@ -50,7 +50,7 @@ test('Chat retains drafts across close and live edits; only trusted Enter freeze
   await mount(page);
   const input = await compose(page);
   await page
-    .locator('.tmt-side-panel')
+    .locator('.tmt-side-panel[aria-label="Page panel"]')
     .getByRole('button', { name: 'Close (Esc)', exact: true })
     .click();
   expect((await run(page, 'proof')).sends).toEqual([]);
@@ -108,7 +108,7 @@ test('closing a pending explicit send retains it and never dispatches again on r
   await expect(input).toHaveText('', { useInnerText: true });
   await expect(input).toHaveAttribute('contenteditable', 'true');
   await page
-    .locator('.tmt-side-panel')
+    .locator('.tmt-side-panel[aria-label="Page panel"]')
     .getByRole('button', { name: 'Close (Esc)', exact: true })
     .click();
   await run(page, 'resumePrepare');
@@ -540,7 +540,7 @@ for (const width of [1440, 390]) {
     await expect(input).toBeFocused();
     await expect.poll(events).toEqual([]);
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .press('Enter');
     await (await pageAction(page, 'Chat')).click();
@@ -590,7 +590,7 @@ test('initial admitted reply history stays silent after loading and reopening', 
   await expect(page.getByTestId('ask-reply')).toHaveText('A reply from before this page opened.');
   await expect(live).toHaveText('');
   await page
-    .locator('.tmt-side-panel')
+    .locator('.tmt-side-panel[aria-label="Page panel"]')
     .getByRole('button', { name: 'Close (Esc)', exact: true })
     .press('Enter');
   await (await pageAction(page, 'Chat')).click();
@@ -1587,7 +1587,7 @@ for (const width of [1440, 390])
     const float = outline.locator('.page-outline-float');
     await expect(float).toBeVisible();
     await expect(strip).toHaveAttribute('aria-expanded', 'true');
-    expect((await float.boundingBox())!.x).toBeCloseTo(stripBox.x, 0);
+    expect((await float.boundingBox())!.x).toBe(stripBox.x + stripBox.width + 8);
     // W3 (#6997): the panel says how many questions wait, the waiting row carries "? 1" beside a
     // continuous bar, and nothing is drawn as one segment per to-do.
     await expect(float.locator('.page-outline-waiting')).toHaveText(/1 question waits on you/);
@@ -2164,7 +2164,11 @@ for (const width of [1440, 390])
       await page.emulateMedia({ colorScheme });
       await page.goto('/');
       await page.mouse.move(width / 2, 450);
-      await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
+      await run(page, 'mount', {
+        structuredOutline: true,
+        structuredKind: 'table',
+        ...(width === 1440 && { outlineSections: 5 }),
+      });
       const outline = page.getByRole('navigation', { name: 'Page outline' });
       const desktop = width === 1440;
       const trigger = outline.locator(desktop ? '.page-outline-strip' : '.page-outline-toggle');
@@ -2172,6 +2176,7 @@ for (const width of [1440, 390])
       if (!desktop && (await trigger.getAttribute('aria-expanded')) === 'true')
         await trigger.click();
       await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      const stripBox = (await trigger.boundingBox())!;
       const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
       expect((await trigger.boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
       const capture = async (state: string) => {
@@ -2188,6 +2193,11 @@ for (const width of [1440, 390])
         const panel = outline.locator('.page-outline-float');
         await expect(panel).toBeVisible();
         const panelBox = (await panel.boundingBox())!;
+        expect(await trigger.boundingBox()).toEqual(stripBox);
+        expect(panelBox.x).toBe(stripBox.x + stripBox.width + 8);
+        const crossY = stripBox.y + stripBox.height / 2;
+        await page.mouse.move(panelBox.x + 4, crossY, { steps: 12 });
+        await expect(panel).toBeVisible();
         const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
         const readingColumn = (await page
           .locator('.structured-page-stage')
@@ -2228,9 +2238,42 @@ for (const width of [1440, 390])
         await trigger.hover();
         await expect(panel).toBeVisible();
         await capture('floating');
+        const ticks = trigger.locator('.page-outline-bar');
+        await expect(ticks).toHaveCount(5);
+        expect(
+          await ticks.evaluateAll((bars) =>
+            bars.map((tick) => {
+              const box = tick.getBoundingClientRect();
+              return tick.contains(
+                document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+              );
+            }),
+          ),
+        ).toEqual([true, true, true, true, true]);
+        const heading = page
+          .locator('.structured-page-stage [data-block-id]')
+          .filter({ has: page.getByRole('heading', { name: 'Decisions', exact: true }) });
+        const distanceFromLanding = () =>
+          heading.evaluate((node) =>
+            Math.round(
+              Math.abs(
+                node.getBoundingClientRect().top -
+                  parseFloat(getComputedStyle(node).scrollMarginTop),
+              ),
+            ),
+          );
+        expect(await distanceFromLanding()).toBeGreaterThan(0);
+        await ticks.nth(2).click();
+        await expect(panel).toBeVisible();
+        await expect.poll(distanceFromLanding).toBe(0);
+        await expect(panel.getByRole('button', { name: /^Decisions/ })).toHaveAttribute(
+          'aria-current',
+          'location',
+        );
         await panel.getByRole('button', { name: 'Pin outline', exact: true }).click();
         await expect(outline).toHaveAttribute('data-inline-pinned', '');
       } else {
+        await expect(outline.locator('.page-outline-strip, .page-outline-float')).toHaveCount(0);
         await expect(outline.getByRole('button', { name: 'Pin outline', exact: true })).toHaveCount(
           0,
         );
@@ -2295,7 +2338,7 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
     await strip.hover();
     const panel = outline.locator('.page-outline-float');
     await expect(panel).toBeVisible();
-    expect((await panel.boundingBox())!.x).toBeCloseTo(stripBox.x, 0);
+    expect((await panel.boundingBox())!.x).toBe(stripBox.x + stripBox.width + 8);
     if (width === 1440) {
       await expect(third).not.toBeInViewport();
       const row = panel.getByRole('button', { name: 'Third', exact: true });
@@ -2523,7 +2566,7 @@ test('HTML outline stays below the bar and clears the pill and crumb as the shel
   await strip.hover();
   await expect(list).toBeVisible();
   const floatingBox = (await floating.boundingBox())!;
-  expect(floatingBox.x).toBe(controlBox.x);
+  expect(floatingBox.x).toBe(controlBox.x + controlBox.width + 8);
   expect(floatingBox.y).toBeGreaterThanOrEqual(controlBox.y);
   expect(intersects(floatingBox, (await chatPanel.boundingBox())!)).toBe(false);
   await page.mouse.move(720, 450);
@@ -2573,56 +2616,81 @@ test('HTML outline stays below the bar and clears the pill and crumb as the shel
   await expect(list).toBeHidden();
 });
 
-test('a structured block opens the normal annotation and sends its quoted comment', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 900 });
-  await page.goto('/');
-  await run(page, 'mount', { structured: true, commentOnly: true });
-  const block = page.locator('[data-block-id]').filter({ hasText: 'Exact selected text' });
-  await expect(block).toBeVisible();
-  await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
-  await block.click();
-  const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
-  const input = annotation.getByRole('combobox', { name: 'Message' });
-  await expect(input).toBeFocused();
-  // The card quotes its passage, titled with it (m3, #7089).
-  await expect(annotation.locator('.annotation-quote')).toHaveAttribute(
-    'title',
-    'Exact selected text',
-  );
-  await expect(annotation.getByText('This text changed on the page', { exact: false })).toHaveCount(
-    0,
-  );
-  await input.fill('Review this block');
-  await annotation
-    .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
-    .click();
-  await expect.poll(async () => (await run(page, 'discussionProof'))?.length).toBe(1);
-  expect((await run(page, 'discussionProof'))[0].anchor).toEqual({
-    block: id(98),
-    quote: { exact: 'Exact selected text', prefix: '', suffix: '' },
+for (const theme of ['light', 'dark'] as const) {
+  test(`a comment-only reader can comment on a whole block at 390 ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.goto('/');
+    await run(page, 'mount', { structured: true, commentOnly: true });
+    const document = page.locator('.tmt-block-doc[data-comment-lane]');
+    const block = document.locator(`[data-block-id="${id(98)}"]`);
+    await expect(block).toHaveAttribute('data-readonly', '');
+    await expect(block.getByText('Exact selected text', { exact: true })).toBeVisible();
+    await expect(
+      document.locator('[data-slot="block-handle"], [contenteditable="true"]'),
+    ).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
+    const comment = block.getByRole('button', { name: 'Comment on block', exact: true });
+    await expect(comment).toBeVisible();
+    await expect(comment).toBeInViewport({ ratio: 1 });
+    await expect(block.locator('.structured-comment-action')).toHaveCSS('opacity', '1');
+    if (process.env.COLAB_CAPTURE_DIR)
+      await page.screenshot({ path: capturePath(`comment-only-block-lane-390-${theme}.png`) });
+    await comment.click();
+    const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
+    const input = annotation.getByRole('combobox', { name: 'Message' });
+    await expect(input).toBeFocused();
+    if (process.env.COLAB_CAPTURE_DIR)
+      await page.screenshot({ path: capturePath(`comment-only-block-composer-390-${theme}.png`) });
+    // The card quotes its passage, titled with it (m3, #7089).
+    await expect(annotation.locator('.annotation-quote')).toHaveAttribute(
+      'title',
+      'Exact selected text',
+    );
+    await expect(
+      annotation.getByText('This text changed on the page', { exact: false }),
+    ).toHaveCount(0);
+    await input.fill('Review this block');
+    await annotation
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
+    await expect.poll(async () => (await run(page, 'discussionProof'))?.length).toBe(1);
+    expect((await run(page, 'discussionProof'))[0].anchor).toEqual({
+      block: id(98),
+      quote: { exact: 'Exact selected text', prefix: '', suffix: '' },
+    });
+    await backToComments(page).click();
+    await expect(
+      commentsRegion(page).getByRole('button', {
+        name: 'Exact selected text You Review this block 1 message',
+        exact: true,
+      }),
+    ).toBeVisible();
+    await commentsClose(page, 'empty').click();
+    await expect(commentsRegion(page)).toBeHidden();
+    const marker = block.getByRole('button', { name: 'Open comment 1', exact: true });
+    await expect(marker).toBeInViewport();
+    const markerBox = (await marker.boundingBox())!;
+    expect(markerBox.x + markerBox.width).toBeLessThanOrEqual(390);
+    await marker.click();
+    await expect(page.getByText('Review this block', { exact: true })).toBeVisible();
   });
-  await backToComments(page).click();
-  const marker = page.getByRole('button', { name: 'Open comment 1' });
-  await expect(marker).toBeInViewport();
-  const markerBox = (await marker.boundingBox())!;
-  expect(markerBox.x + markerBox.width).toBeLessThanOrEqual(390);
-  await marker.click();
-  await expect(page.getByText('Review this block', { exact: true })).toBeVisible();
-});
+}
 
 test('a structured text selection can ask an agent with the selected quote', async ({ page }) => {
   await page.goto('/');
   await run(page, 'mount', { structured: true });
   const block = page.locator('[data-block-id]').filter({ hasText: 'Exact selected text' });
   await expect(block).toBeVisible();
-  await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
+  await page.keyboard.press('c');
+  await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
   const box = (await block.getByText('Exact selected text').boundingBox())!;
   await page.mouse.move(box.x + 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
+  await page.getByRole('button', { name: 'Annotate', exact: true }).click();
   const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
   const input = annotation.getByRole('combobox', { name: 'Message' });
   await expect(input).toBeFocused();
@@ -2684,8 +2752,8 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
     const chosen = page.locator(`[data-block-id="${id(99)}"]`);
     const other = page.locator(`[data-block-id="${id(98)}"]`);
     await expect(chosen).toBeVisible();
-    await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
-    await chosen.click({ position: { x: 4, y: 4 } });
+    await chosen.hover({ position: { x: 4, y: 4 } });
+    await chosen.getByRole('button', { name: 'Comment on block', exact: true }).click();
     const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     await annotation.getByRole('combobox', { name: 'Message' }).fill('Review this block');
     await annotation
@@ -2728,11 +2796,6 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
       await run(page, 'removeStructuredBlock', id(99));
       await expect(chosen).toHaveCount(0);
       await expect(other.getByRole('button', { name: 'Open comment 1' })).toHaveCount(0);
-      // Selection mode stayed on after the comment (#6725); Escape leaves it and brings the dock back.
-      await page.keyboard.press('Escape');
-      await expect(
-        page.getByRole('button', { name: 'Selection mode', exact: true }),
-      ).toHaveAttribute('aria-pressed', 'false');
       await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
       // Comments opens to its cards (#7089); the comment's card opens it.
       await openCard(page);
@@ -3047,7 +3110,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('option')).toHaveCount(0);
     await expect(chat).toBeVisible();
     const close = page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true });
     await close.focus();
     for (const key of ['Shift+Escape', 'Alt+Escape', 'Control+Escape', 'Meta+Escape'])
@@ -3067,7 +3130,7 @@ for (const width of [1440, 390]) {
       chat.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .focus();
     // #5870: Escape closes Chat during the send, which keeps running in its hidden composer.
@@ -3158,7 +3221,7 @@ for (const [width, theme] of [
     await input.fill('Retained Chat draft');
     await input.evaluate((node) => node.setAttribute('data-editor-lifetime', 'retained'));
     const close = page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true });
     await close.focus();
     await page.keyboard.press('Shift+@');
@@ -3252,7 +3315,7 @@ for (const closeEarly of [false, true]) {
     await expect(input).toHaveText('');
     if (closeEarly)
       await page
-        .locator('.tmt-side-panel')
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
         .getByRole('button', { name: 'Close (Esc)', exact: true })
         .click();
     await run(page, 'finishDraftRead');
@@ -3503,13 +3566,13 @@ test('Resources asks the page agent through one Chat send (#7322)', async ({ pag
     presentation: ['Board agent'],
   });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-  const chat = page.locator('.tmt-side-rail').getByRole('button', { name: 'Chat', exact: true });
-  const panel = page.locator('.tmt-side-panel');
-  const resources = panel.getByRole('tab', { name: '資源', exact: true });
-  await chat.click();
+  const resources = page
+    .locator('[data-id="resources"]')
+    .getByRole('button', { name: /^Resources/ });
   await resources.click();
-  await expect(resources).toHaveAttribute('aria-selected', 'true');
+  await expect(resources).toHaveAttribute('aria-expanded', 'true');
   expect((await run(page, 'proof')).sends).toEqual([]);
+  const panel = page.getByRole('complementary', { name: 'Resources', exact: true });
   const send = panel.getByRole('button', { name: 'Ask agent to update', exact: true });
   await expect(send).toBeEnabled();
   await send.click();
@@ -3519,6 +3582,73 @@ test('Resources asks the page agent through one Chat send (#7322)', async ({ pag
   expect(sent.agentId).toBe(destination().agent);
   expect(sent.message).toContain("Review this page's Resources using the Colab CLI.");
 });
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const) {
+  test(`Resources preserves conversation drafts and the To-dos view at ${width} ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto('/');
+    await run(page, 'mount', { structuredOutline: true, creator: true });
+    await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+    await run(page, 'seedThread', 'An existing discussion');
+    const rail = page.locator('.tmt-side-rail');
+    const chat = rail.getByRole('button', { name: /^Chat/ });
+    const comments = rail.getByRole('button', { name: /^Comments/ });
+    const resources = rail.getByRole('button', { name: /^Resources/ });
+    const tidy = rail.getByRole('button', { name: 'Tidy to-dos', exact: true });
+    const resourcePanel = page.getByRole('complementary', { name: 'Resources', exact: true });
+    await expect(rail.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
+    if (process.env.COLAB_CAPTURE_DIR)
+      await page.screenshot({ path: capturePath(`resources-block-rail-${width}-${theme}.png`) });
+    await chat.click();
+    const chatInput = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
+    await chatInput.fill('Keep this Chat draft');
+    if (width === 390) {
+      const sheet = (await page
+        .getByRole('complementary', { name: 'Page panel', exact: true })
+        .boundingBox())!;
+      const bar = (await rail.boundingBox())!;
+      expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`resources-switch-chat-390-${theme}.png`) });
+    }
+    await resources.click();
+    await expect(resourcePanel).toBeVisible();
+    if (process.env.COLAB_CAPTURE_DIR)
+      await page.screenshot({ path: capturePath(`resources-block-open-${width}-${theme}.png`) });
+    await expect(chatInput).toBeHidden();
+    await chat.click();
+    await expect(chatInput).toHaveText('Keep this Chat draft');
+    await comments.click();
+    await openCard(page);
+    const commentInput = page
+      .getByTestId('comments-panel')
+      .getByRole('combobox', { name: 'Message' });
+    await commentInput.fill('Keep this Comments draft');
+    await resources.click();
+    await expect(resourcePanel).toBeVisible();
+    await expect(commentInput).toBeHidden();
+    await comments.click();
+    await expect(commentInput).toHaveText('Keep this Comments draft');
+    await tidy.click();
+    const todoTab = page.getByRole('tabpanel', { name: 'To-dos', exact: true });
+    await expect(todoTab).toBeVisible();
+    const todoView = await todoTab.elementHandle();
+    await resources.click();
+    await expect(resourcePanel).toBeVisible();
+    await tidy.click();
+    await expect(todoTab).toBeVisible();
+    expect(await todoTab.evaluate((node, prior) => node === prior, todoView)).toBe(true);
+    expect((await run(page, 'proof')).sends).toEqual([]);
+  });
+}
 
 test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator agent works (#7157)', async ({
   page,
@@ -3556,7 +3686,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   const tidy = page
     .locator('.tmt-side-rail')
     .getByRole('button', { name: 'Tidy to-dos', exact: true });
-  const panel = page.locator('.tmt-side-panel');
+  const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
   const overview = panel.getByRole('region', { name: 'Overview', exact: true });
   // The rail opens and closes the tab; pressing it again and again sends nothing.
   for (let press = 0; press < 3; press += 1) {
@@ -3673,7 +3803,7 @@ test('the To-dos tab of a page without to-dos shows its empty state and still se
     .locator('.tmt-side-rail')
     .getByRole('button', { name: 'Tidy to-dos', exact: true })
     .click();
-  const panel = page.locator('.tmt-side-panel');
+  const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
   const empty = panel.getByTestId('tidy-empty');
   await expect(empty).toBeVisible();
   await expect(empty).toContainText('No to-dos on this page');
@@ -3724,7 +3854,7 @@ for (const width of [1440, 390])
         .locator('.tmt-side-rail')
         .getByRole('button', { name: 'Tidy to-dos', exact: true });
       await tidy.click();
-      const panel = page.locator('.tmt-side-panel');
+      const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
       await expect(panel.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
       await page.screenshot({ path: shot('panel-idle'), animations: 'disabled' });
       await run(page, 'setCreatorActivity', 'working');

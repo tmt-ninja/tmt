@@ -452,7 +452,8 @@ export const text = {
   tidyChecklistsPrompt:
     "Tidy this page's checklists by the Colab rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.",
   resources: {
-    tab: '資源',
+    tab: 'Resources',
+    close: 'Close Resources',
     search: 'Search resources',
     showRemoved: 'Show removed',
     askAgent: 'Ask agent to update',
@@ -696,6 +697,7 @@ export const text = {
   commentsResolvedHint: 'Resolved threads are under Resolved in the thread filter.',
   commentsEmptyNone: 'No comments yet.',
   commentsEmptyNoneHint: 'Select text on the page, or turn on Selection mode, to start a thread.',
+  commentsEmptyBlocksHint: 'Select text or use Comment on a block to start a thread.',
   commentsEmptyTitle: 'Nothing waiting here.',
   commentsEmptyCaughtUp: 'You are caught up in this view.',
   /** The Comments panel's pressed toggle: resolved threads are hidden until it is on. */

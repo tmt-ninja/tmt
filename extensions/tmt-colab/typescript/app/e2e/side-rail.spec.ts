@@ -13,7 +13,7 @@ const run = (page: Page, method: string, argument?: unknown) =>
     { fixture, method, argument },
   );
 const rail = (page: Page) => page.locator('.tmt-side-rail');
-const sidePanel = (page: Page) => page.locator('.tmt-side-panel');
+const sidePanel = (page: Page) => page.locator('.tmt-side-panel[aria-label="Page panel"]');
 const shell = (page: Page) => page.locator('#ask-page-fixture .tmt-ui-shell');
 
 async function mount(page: Page, width: number, theme: 'light' | 'dark' = 'light') {
@@ -47,6 +47,7 @@ for (const theme of ['light', 'dark'] as const) {
       'Chat',
       'Comments',
       'Selection mode',
+      'Resources',
       'More',
     ]);
     const column = (await rail(page).boundingBox())!;
@@ -142,6 +143,7 @@ for (const theme of ['light', 'dark'] as const) {
       'Chat',
       'Comments',
       'Select',
+      'Resources',
       'More',
     ]);
     for (const label of await rail(page).locator('.tmt-side-rail-label').all()) {
@@ -154,9 +156,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(chatRegion(page)).toBeVisible();
     const sheet = (await sidePanel(page).boundingBox())!;
     expect(sheet).toMatchObject({ x: 0, width: 390 });
-    expect(sheet.y + sheet.height).toBeCloseTo(900, 0);
+    expect(sheet.y + sheet.height).toBe(900 - 72);
+    expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
     expect(sheet.height).toBeCloseTo(900 * 0.85, 0);
-    await expect(page.locator('.tmt-side-panel-grip')).toBeVisible();
+    await expect(sidePanel(page).locator('.tmt-side-panel-grip')).toBeVisible();
     await page.screenshot({ path: capturePath(`side-rail-sheet-390-${theme}.png`) });
     // Escape puts the sheet away and focus returns to the bar's Chat button.
     await page.keyboard.press('Escape');
@@ -166,7 +169,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const width of [1440, 390])
-  for (const name of ['Selection mode', 'Chat', 'Comments'] as const)
+  for (const name of ['Selection mode', 'Chat', 'Comments', 'Resources'] as const)
     test(`the ${name} tooltip opens toward the page with the token gap at ${width}`, async ({
       page,
     }) => {

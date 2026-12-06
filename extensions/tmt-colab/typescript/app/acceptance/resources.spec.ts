@@ -23,12 +23,29 @@ const discussionThread = (page: Page) =>
     .locator('[data-testid="comments-panel"][data-view="discussion"]:not([hidden])')
     .getByTestId('comment-thread');
 
+const resourceButton = (page: Page) =>
+  page
+    .locator('.tmt-side-rail [data-id="resources"]')
+    .getByRole('button', { name: /^Resources(?: \(\d+\))?$/ });
+
 async function openResources(page: Page) {
-  const tab = page.getByRole('tab', { name: text.resources.tab, exact: true });
-  if (!(await tab.isVisible())) await openChat(page);
-  await tab.click();
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
-  return page.getByRole('region', { name: text.resources.tab, exact: true });
+  const button = resourceButton(page);
+  await expect(page.getByRole('tab', { name: text.resources.tab, exact: true })).toHaveCount(0);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  const panel = page.getByRole('complementary', { name: text.resources.tab, exact: true });
+  await expect(panel).toHaveAttribute('id', (await button.getAttribute('aria-controls'))!);
+  await expect(panel.getByRole('tab')).toHaveCount(0);
+  return panel.getByRole('region', { name: text.resources.tab, exact: true });
+}
+
+async function expectResourceCount(resources: ReturnType<Page['locator']>, count: number) {
+  await expect(resources.locator('[data-resource-key]')).toHaveCount(count);
+  const page = resources.page();
+  await expect(resourceButton(page)).toHaveAccessibleName(`${text.resources.tab} (${count})`);
+  const badge = page.locator('[data-id="resources"] .tmt-side-rail-count');
+  if (count) await expect(badge).toHaveText(String(count));
+  else await expect(badge).toHaveCount(0);
 }
 
 async function postChat(page: Page, body: string) {
@@ -99,7 +116,7 @@ test('Resources indexes admitted messages and retains owner removals across devi
         .getByRole('listitem')
         .filter({ has: resources.page().getByRole('button', { name: title, exact: true }) });
     for (const resources of [panel, peer]) {
-      await expect(resources.locator('[data-resource-key]')).toHaveCount(2);
+      await expectResourceCount(resources, 2);
       await expect(
         resources.getByRole('searchbox', { name: 'Search resources', exact: true }),
       ).toHaveAttribute('placeholder', 'Search resources');
@@ -121,7 +138,8 @@ test('Resources indexes admitted messages and retains owner removals across devi
       latest: { chat: false, recordKey: expect.stringMatching(/^comment:/u) },
     });
 
-    const agentTitle = 'Release issue';
+    const agentTitle =
+      'Release issue: verify the deployment checklist, reviewer handoff, and fallback instructions';
     const change = JSON.parse(
       run(
         world,
@@ -170,7 +188,12 @@ test('Resources indexes admitted messages and retains owner removals across devi
     ] as const) {
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-        await page.screenshot({ path: capturePath(`resources-${width}-${theme}.png`) });
+        await page.screenshot({ path: capturePath(`resources-open-${width}-${theme}.png`) });
+        await page.getByRole('button', { name: text.resources.close, exact: true }).click();
+        await expect(resourceButton(page)).toHaveAttribute('aria-expanded', 'false');
+        await expect(resourceButton(page)).toBeFocused();
+        await page.screenshot({ path: capturePath(`resources-rail-${width}-${theme}.png`) });
+        await openResources(page);
       }
     }
     await peer.getByRole('searchbox', { name: text.resources.search }).fill('review-guide');
@@ -215,6 +238,8 @@ test('Resources indexes admitted messages and retains owner removals across devi
 
     await resourceAction(desktop, 'Delivery issue', text.resources.remove);
     await expect(peer.locator(`[data-resource-key="${key}"]`)).toHaveCount(0);
+    await expectResourceCount(panel, 1);
+    await expectResourceCount(peer, 1);
     const removedRevision = list().revision;
     expect(() =>
       run(
@@ -236,7 +261,7 @@ test('Resources indexes admitted messages and retains owner removals across devi
       ),
     ).toThrow('Resource key is not in the current index');
     expect(list().revision).toBe(removedRevision);
-    await phone.getByRole('button', { name: text.discussionClose, exact: true }).click();
+    await phone.getByRole('button', { name: text.resources.close, exact: true }).click();
     await postChat(phone, `Reposted ${issue}`);
     await openResources(phone);
     await expect(peer.getByRole('checkbox', { name: text.resources.showRemoved })).toBeVisible();
@@ -256,8 +281,9 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await phone.reload();
     const reopened = await openResources(phone);
     await expect(reopened.getByText(text.resources.empty, { exact: true })).toBeVisible();
+    await expectResourceCount(reopened, 0);
     expect(list().resources).toEqual([]);
-    await phone.getByRole('button', { name: text.discussionClose, exact: true }).click();
+    await phone.getByRole('button', { name: text.resources.close, exact: true }).click();
     // Discussion records are scoped to their epoch. Repost into the new epoch to witness
     // whether the persisted removal still suppresses an admitted occurrence.
     await postChat(phone, `Reposted after rotation: ${issue}`);
@@ -276,6 +302,7 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await expect(
       pinned.getByText(text.resources.statusBy(agent.name), { exact: true }),
     ).toHaveCount(0);
+    await expectResourceCount(reopened, 1);
     expect(list().resources).toHaveLength(1);
     expect(list().resources[0]).toHaveProperty('metadata', {
       pinned: true,

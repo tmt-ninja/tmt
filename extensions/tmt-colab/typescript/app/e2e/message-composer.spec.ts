@@ -135,13 +135,10 @@ for (const width of [1440, 390]) {
       };
       await checkDraft(chat);
       await page
-        .locator('.tmt-side-panel')
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
         .getByRole('button', { name: 'Close (Esc)', exact: true })
         .click();
       if (width === 390) {
-        const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
-        await mode.click();
-        await expect(mode).toHaveAttribute('aria-pressed', 'true');
         const heading = target.getByRole('heading', { name: 'Overview', exact: true });
         await heading.scrollIntoViewIfNeeded();
         const range = await heading.evaluate((node) => {
@@ -154,6 +151,7 @@ for (const width of [1440, 390]) {
         await page.mouse.down();
         await page.mouse.move(range.right - 1, range.y, { steps: 12 });
         await page.mouse.up();
+        await page.getByRole('button', { name: 'Annotate', exact: true }).click();
       } else {
         await target.hover();
         await target.getByRole('button', { name: 'Comment on block', exact: true }).click();
@@ -531,7 +529,7 @@ for (const width of [1440, 390]) {
       await run('resumePrepare');
       await expect(chatInput).toHaveAttribute('contenteditable', 'true');
       const close = page
-        .locator('.tmt-side-panel')
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
         .getByRole('button', { name: 'Close (Esc)', exact: true });
       await close.focus();
       await close.press('Shift+Tab');

@@ -88,6 +88,7 @@ import {
   MessageSquarePlus,
   MessagesSquare,
   MousePointer2,
+  Library,
   X,
 } from 'lucide-react';
 import { moreButtonRect, PageHeaderActions, type PageHeaderAction } from './page-header-actions.js';
@@ -182,7 +183,7 @@ import {
   type ReplyReveal,
 } from './reply-notification-context.js';
 import type { ResourceOccurrence } from './page-resources.js';
-import { ResourcesPanel } from './resources-panel.js';
+import { ResourcesPanel, usePageResources } from './resources-panel.js';
 import { AnchorGoneContext, ThreadPanel, ThreadWindow } from './thread-panel.js';
 import { ResolveAllThreads } from './resolve-all-threads.js';
 import { isOpenThread, isStatusThread, openThreadCount } from './thread-status-view.js';
@@ -266,11 +267,11 @@ function PageFloatingActions({
   unseen,
   commentsButton,
   toggleComments,
+  resources,
   tidy,
   canSelect,
   selectPending,
   selectQueued,
-  backToPage,
   usable,
   scope,
   end,
@@ -296,6 +297,12 @@ function PageFloatingActions({
   unseen: boolean;
   commentsButton: Ref<HTMLButtonElement>;
   toggleComments(): void;
+  resources: {
+    panelId: string;
+    count?: number;
+    button: Ref<HTMLButtonElement>;
+    toggle(): void;
+  };
   /** The To-dos tab's opener (#7157): it opens and closes the tab and never sends. */
   tidy?: { toggle(): void; button: Ref<HTMLButtonElement> };
   canSelect: boolean;
@@ -303,8 +310,6 @@ function PageFloatingActions({
   selectPending: boolean;
   /** A press already requested Selection mode and is waiting for verification. */
   selectQueued: boolean;
-  /** Shift+Tab from the Selection mode button: focus the page's last block; false when none. */
-  backToPage?(): boolean;
 }) {
   // Chat and Comments each open in one action, and opening either leaves Selection mode (#6725).
   // A selection's thread window opens in Comments (#7026), so both stay on the rail throughout.
@@ -319,12 +324,6 @@ function PageFloatingActions({
       expanded: panel === 'chat',
       disabled: !usable,
       buttonRef: chatButton,
-      // In Selection mode the page's blocks come right before the rail (#6675, #7026): back from
-      // its first tool is the last block.
-      onKeyDown: (event) => {
-        if (enabled && event.key === 'Tab' && event.shiftKey && backToPage?.())
-          event.preventDefault();
-      },
       onActivate: (event) => {
         if (event.isTrusted) toggleChat();
       },
@@ -374,6 +373,20 @@ function PageFloatingActions({
         if (event.isTrusted) tidy.toggle();
       },
     });
+  items.push({
+    id: 'resources',
+    label: `${text.resources.tab}${resources.count === undefined ? '' : ` (${resources.count})`}`,
+    shortLabel: text.resources.tab,
+    icon: <Library />,
+    count: resources.count,
+    controls: resources.panelId,
+    expanded: panel === 'resources',
+    disabled: !usable,
+    buttonRef: resources.button,
+    onActivate: (event) => {
+      if (event.isTrusted) resources.toggle();
+    },
+  });
   return (
     <BrowserSideRail
       label={text.pageTools}
@@ -497,7 +510,7 @@ function SelectionAnnotation({
           variant="primary"
           label={text.annotationTitle}
           icon={<MessageSquarePlus aria-hidden />}
-          ariaKeyShortcuts="c Alt+Enter"
+          ariaKeyShortcuts={structured ? undefined : 'c Alt+Enter'}
           onActivate={(event) => {
             if (event.isTrusted) open();
           }}
@@ -1602,6 +1615,7 @@ function OpenPage({
   const needsYouMenuFocus = useRef(false);
   const panels = usePagePanels(snapshot.id, snapshot.binding);
   const sidePanelId = useId();
+  const resourcesPanelId = useId();
   // While Comments is open, a selection's new thread and its window sit at the top of the tab
   // instead of floating over the page (#7026, m3).
   const [annotationSlot, setAnnotationSlot] = useState<HTMLDivElement | null>(null);
@@ -1632,6 +1646,7 @@ function OpenPage({
   }, [panel]);
   const floatingComments = useRef<HTMLButtonElement>(null);
   const floatingTidy = useRef<HTMLButtonElement>(null);
+  const floatingResources = useRef<HTMLButtonElement>(null);
   const discussionMarkerOpener = useRef<string | null>(null);
   useEffect(() => {
     if (panel !== 'comments') discussionMarkerOpener.current = null;
@@ -1995,18 +2010,13 @@ function OpenPage({
   const renderer = useRef<Awaited<ReturnType<typeof mountRenderer>> | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const structuredStage = useRef<HTMLDivElement>(null);
-  const mountedBlockPage = !design && !embedded && view.pageType === 'blocks';
+  const blockPage = view.pageType === 'blocks';
+  const mountedBlockPage = !design && !embedded && blockPage;
   // A mounted page of either kind draws one page head (n1, #7305): its title row is the head row,
   // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
   // until the heading scrolls away.
   const pageHead = !design && !embedded && view.pageType !== 'shell';
   const selectionLayer = useRef<HTMLDivElement>(null);
-  /** The blocks Selection mode reaches by Tab, in page order. */
-  const annotationBlocks = () => [
-    ...(structuredStage.current?.querySelectorAll<HTMLElement>(
-      '[data-slot="block"][tabindex="0"]',
-    ) ?? []),
-  ];
   useLayoutEffect(() => {
     if (!design) return;
     const bar = host.current
@@ -2302,7 +2312,11 @@ function OpenPage({
     (!!snapshot.binding?.discussion || !!ensureDiscussion) &&
     state === 'ready';
   const canSelect = selectable && !discussionBlocked;
-  const selectionMode = canSelect && selectionRequested;
+  const canPickElement = !blockPage && canSelect;
+  const selectionMode = canPickElement && selectionRequested;
+  useEffect(() => {
+    if (blockPage) setSelectionMode(false);
+  }, [blockPage, setSelectionMode]);
   // The Annotate control shows for a selection when no window is open.
   const annotationControl =
     !annotation && !!snapshot.binding?.ask && !selectionMode && !liveError && state === 'ready';
@@ -2400,7 +2414,7 @@ function OpenPage({
     openChat();
   };
   // Selecting is offered once the threads are verified; until then its button holds its place.
-  const selectPending = selectable && discussionPending && !archived && !liveError;
+  const selectPending = !blockPage && selectable && discussionPending && !archived && !liveError;
   activateChat.current = () => {
     // Chat and Comments are one panel's tabs (#7026): from Comments, @ moves to Chat.
     if (
@@ -2430,6 +2444,7 @@ function OpenPage({
     // Chat closes during a send like an anchored window: its composer stays mounted and keeps the
     // send (#5870).
     if (panel === 'chat') closeChat();
+    else if (panel === 'resources') close();
     // A selection's window leads Comments (#7026): Escape anywhere in it puts it away and returns to
     // the page first; the next one closes the panel.
     else if (annotationRef.current) closeRef.current(true);
@@ -2441,7 +2456,7 @@ function OpenPage({
     } else if (selectionRequested) setSelectionMode(false);
   };
   toggleSelectionMode.current = () => {
-    if (!canSelect) return;
+    if (!canPickElement) return;
     // A Design page with no discussion page yet makes it first; select again once it opens.
     if (ensureDiscussion && !snapshot.binding?.discussion) void ensureDiscussion();
     else setSelectionMode((enabled) => !enabled);
@@ -2469,16 +2484,15 @@ function OpenPage({
   };
   const selectBlockRef = useRef(selectBlock);
   selectBlockRef.current = selectBlock;
-  // The text a block selection quotes, and the whole-block annotations from Selection mode, which
+  // The text a block selection quotes, and the whole-block annotations from Comment actions, which
   // title their window "Annotate the block"; a text selection's says "Annotate the selection".
   const blockQuote = useRef<Range | null>(null);
   const wholeBlocks = useRef(new Set<string>());
   // A block page's text is its editor, in the parent document: a text selection in one block
   // offers the same Annotate control an HTML page's selection does, without Selection mode (#6611).
-  const blockPage = view.pageType === 'blocks';
   const workspace = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!blockPage || !canSelect || selectionMode) return;
+    if (!blockPage || !canSelect) return;
     let reported = false;
     blockQuote.current = null;
     const change = () => {
@@ -2509,7 +2523,7 @@ function OpenPage({
       if (reported) onSelection(null, null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onSelection only sets state
-  }, [blockPage, canSelect, selectionMode, annotationRef]);
+  }, [blockPage, canSelect, annotationRef]);
   // A block page's window closing (sent, or dismissed) leaves no text selected: the Annotate control
   // leaves with it instead of staying over the page where the selection was (#6636).
   const annotating = !!annotation;
@@ -2552,7 +2566,7 @@ function OpenPage({
         event.ctrlKey ||
         event.metaKey ||
         (event.shiftKey && event.key !== '@') ||
-        (event.code === 'KeyC' && !canSelect)
+        (event.code === 'KeyC' && !canPickElement)
       )
         return;
       if (event.key === '@') {
@@ -2574,7 +2588,7 @@ function OpenPage({
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [
-    canSelect,
+    canPickElement,
     selectionMode,
     selectionRequested,
     annotate,
@@ -3334,6 +3348,7 @@ function OpenPage({
     }),
     [space, snapshot.id, replyBlockScope, routing],
   );
+  const pageResources = usePageResources(view, resourceContext);
   const openResourceSource = (source: ResourceOccurrence) => {
     if (statusBusy.current) return;
     let destination: string;
@@ -3515,6 +3530,10 @@ function OpenPage({
     />
   );
   // The rail's Chat and Comments buttons, and the panel's tabs, open the same way (#7026).
+  const toggleResources = () => {
+    if (selectionRequested) setSelectionMode(false);
+    toggle('resources');
+  };
   const toggleTidy = () => {
     if (selectionRequested) setSelectionMode(false);
     toggle('tidy');
@@ -3545,7 +3564,8 @@ function OpenPage({
     // Switching from Chat, or back to a new thread's window, keeps what Comments holds: every tab
     // stays mounted (#7064). Otherwise the rail opens Comments on its list (m3, #7089); a marker, a
     // notification or a kept draft's Open goes to a thread instead.
-    if (panel === 'chat' || (panel !== 'comments' && annotation)) showComments(!!annotation);
+    if (panel === 'chat' || panel === 'resources' || (panel !== 'comments' && annotation))
+      showComments(!!annotation);
     else if (panel === 'comments') toggle('comments');
     else showList();
   };
@@ -4154,33 +4174,6 @@ function OpenPage({
                   data-shell-content-column={!embedded || undefined}
                   ref={structuredStage}
                   onKeyDownCapture={(event) => {
-                    // Selection mode: Tab moves from block to block, never into a block's own
-                    // controls (a to-do's checkbox), and past the last block to the rail's first
-                    // tool (#6675, #7026).
-                    const target = event.target as HTMLElement;
-                    if (
-                      event.key === 'Tab' &&
-                      canSelect &&
-                      selectionMode &&
-                      target.matches('[data-slot="block"]')
-                    ) {
-                      const blocks = annotationBlocks();
-                      const next = blocks[blocks.indexOf(target) + (event.shiftKey ? -1 : 1)] as
-                        | HTMLElement
-                        | undefined;
-                      const to =
-                        next ??
-                        (event.shiftKey
-                          ? undefined
-                          : document.querySelector<HTMLElement>(
-                              '.tmt-side-rail button:not(:disabled)',
-                            ));
-                      if (to) {
-                        event.preventDefault();
-                        to.focus();
-                      }
-                      return;
-                    }
                     if (
                       event.key !== 'Tab' ||
                       event.shiftKey ||
@@ -4196,7 +4189,6 @@ function OpenPage({
                       button.focus();
                     }
                   }}
-                  data-annotation-mode={selectionMode || undefined}
                 >
                   <LazyStructuredPage
                     key={snapshot.id}
@@ -4207,7 +4199,6 @@ function OpenPage({
                     blocks={view.blocks}
                     todoNumbers={view.todoNumbers}
                     seq={view.seq}
-                    annotationMode={selectionMode}
                     sections={sectionsById}
                     annotations={blockAnchors}
                     onOpenAnnotation={(id) => {
@@ -4436,11 +4427,6 @@ function OpenPage({
         scope={environment.toolsScope}
         usable={canSelect || (state === 'ready' && !liveError)}
         enabled={selectionMode}
-        backToPage={() => {
-          const last = annotationBlocks().at(-1);
-          last?.focus();
-          return !!last;
-        }}
         panel={panel === 'reference' ? null : panel}
         toggle={() => {
           if (selectPending) setSelectionMode(true);
@@ -4453,8 +4439,14 @@ function OpenPage({
         unseen={unseenThreads}
         commentsButton={floatingComments}
         toggleComments={toggleComments}
+        resources={{
+          panelId: resourcesPanelId,
+          count: pageResources?.active?.length,
+          button: floatingResources,
+          toggle: toggleResources,
+        }}
         tidy={tidyOffered ? { toggle: toggleTidy, button: floatingTidy } : undefined}
-        canSelect={canSelect}
+        canSelect={canPickElement}
         selectPending={selectPending}
         selectQueued={selectPending && selectionRequested}
       />
@@ -4621,7 +4613,8 @@ function OpenPage({
       )}
       <BrowserSidePanel
         id={sidePanelId}
-        open={sidePanelOpen}
+        aboveRail
+        open={sidePanelOpen && panel !== 'resources'}
         label={text.tidy.panel}
         tabs={[
           {
@@ -4647,19 +4640,12 @@ function OpenPage({
                 },
               ]
             : []),
-          {
-            id: 'resources',
-            label: text.resources.tab,
-            tabId: `${sidePanelId}-resources`,
-            panelId: `${sidePanelId}-resources-panel`,
-          },
         ]}
-        current={panel === 'comments' || panel === 'tidy' || panel === 'resources' ? panel : 'chat'}
+        current={panel === 'comments' || panel === 'tidy' ? panel : 'chat'}
         onTab={(next) => {
           if (next === panel) return;
           if (next === 'chat') toggleChat();
           else if (next === 'tidy') toggleTidy();
-          else if (next === 'resources') show('resources');
           else toggleComments();
         }}
         closeLabel={text.discussionClose}
@@ -4672,49 +4658,13 @@ function OpenPage({
               : floatingChat.current) ?? environment.focusFallback()
         }
         onDismiss={(reason) => {
-          if (panel === 'tidy' || panel === 'resources') close();
+          if (panel === 'tidy') close();
           else if (reason === 'escape') escapeAnnotation.current();
           else if (panel === 'comments') closeComments();
           else closeChat();
         }}
       >
         {(tab) => {
-          if (tab.id === 'resources')
-            return {
-              body:
-                panel === 'resources' ? (
-                  <ResourcesPanel
-                    key={snapshot.id}
-                    context={resourceContext}
-                    view={view}
-                    binding={pageBinding}
-                    blocked={archived || !!liveError}
-                    openLink={(href) =>
-                      requestPageLink(
-                        {
-                          type: 'colab.render.link',
-                          renderId: crypto.randomUUID(),
-                          href,
-                          newTab: false,
-                        },
-                        true,
-                      )
-                    }
-                    openOriginal={openResourceSource}
-                  />
-                ) : null,
-              footer:
-                pageCreator && !archived ? (
-                  <PageAgentSend
-                    label={text.resources.askAgent}
-                    disabled={pageAgentSendBlocked !== undefined}
-                    reason={pageAgentSendBlocked}
-                    send={(button) =>
-                      sendPageAgent(text.resources.updatePrompt, floatingChat.current ?? button)
-                    }
-                  />
-                ) : undefined,
-            };
           return tab.id === 'tidy'
             ? {
                 body: <TidyTodos groups={todoGroups} counts={todoCounts} />,
@@ -4937,6 +4887,7 @@ function OpenPage({
                               archived={archived}
                               creationRecipient={creatorTarget(view)}
                               hideHeader
+                              blockPage={blockPage}
                               numbers={numbers}
                               key={`discussion:${snapshot.id}:${draftsReady}:${commentRecoveryRevision}`}
                               threads={(view.threads ?? []).filter(
@@ -5031,6 +4982,51 @@ function OpenPage({
                 };
         }}
       </BrowserSidePanel>
+      <BrowserSidePanel
+        id={resourcesPanelId}
+        aboveRail
+        open={panel === 'resources'}
+        label={text.resources.tab}
+        closeLabel={text.resources.close}
+        scope={environment.toolsScope}
+        focusFallback={() => floatingResources.current ?? environment.focusFallback()}
+        onDismiss={close}
+        region={{
+          body:
+            panel === 'resources' ? (
+              <ResourcesPanel
+                key={snapshot.id}
+                result={pageResources}
+                view={view}
+                binding={pageBinding}
+                blocked={archived || !!liveError}
+                openLink={(href) =>
+                  requestPageLink(
+                    {
+                      type: 'colab.render.link',
+                      renderId: crypto.randomUUID(),
+                      href,
+                      newTab: false,
+                    },
+                    true,
+                  )
+                }
+                openOriginal={openResourceSource}
+              />
+            ) : null,
+          footer:
+            panel === 'resources' && pageCreator && !archived ? (
+              <PageAgentSend
+                label={text.resources.askAgent}
+                disabled={pageAgentSendBlocked !== undefined}
+                reason={pageAgentSendBlocked}
+                send={(button) =>
+                  sendPageAgent(text.resources.updatePrompt, floatingChat.current ?? button)
+                }
+              />
+            ) : undefined,
+        }}
+      />
     </section>
   );
   const creatorScope = JSON.stringify([

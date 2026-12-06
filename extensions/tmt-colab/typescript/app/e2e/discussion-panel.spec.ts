@@ -16,7 +16,8 @@ async function run(page: Page, method: string, argument?: unknown) {
   );
 }
 
-const sidePanel = (page: Page) => page.locator('#ask-page-fixture .tmt-side-panel');
+const sidePanel = (page: Page) =>
+  page.locator('#ask-page-fixture .tmt-side-panel[aria-label="Page panel"]');
 
 /** Five numbered threads; the fifth is resolved. A marker opens the first one's Discussion view. */
 async function openFirst(page: Page, width = 1440) {
