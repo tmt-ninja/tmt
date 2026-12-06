@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,6 +89,10 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	}
 }
 
+// launchCoordinates matches the per-run values in the Digest hook's
+// --launch JSON, as quoted inside the settings argument.
+var launchCoordinates = regexp.MustCompile(`(\\?"(identity_id|binding_id|owner_pid|owner_start)\\?":)(\\?"[^"\\]*\\?"|[0-9]+)`)
+
 func independentResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, command, mode string) string {
 	t.Helper()
 	const session = "01234567-89ab-7cde-8fab-0123456789ab"
@@ -167,10 +172,12 @@ IFS= read -r keep
 	status, _ := os.ReadFile(steps + ".final")
 	stderr, _ := os.ReadFile(steps + ".err")
 	argv, _ := os.ReadFile(args)
-	// Each arm has its own executable (in the hook settings) and private
-	// tmux socket (in the border hint).
+	// Each arm has its own executable (in the hook settings), private tmux
+	// socket (in the border hint) and identity, binding and owner process
+	// (in the Digest hook's launch coordinates).
 	private := strings.NewReplacer(executable, "<tmt>", server.Socket, "<socket>")
-	outcome := "status=" + strings.TrimSpace(string(status)) + " argv=" + private.Replace(strings.TrimSpace(string(argv))) +
+	launched := launchCoordinates.ReplaceAllString(private.Replace(strings.TrimSpace(string(argv))), `$1<$2>`)
+	outcome := "status=" + strings.TrimSpace(string(status)) + " argv=" + launched +
 		" stderr=" + strings.ReplaceAll(private.Replace(strings.TrimSpace(string(stderr))), "\n", "\\n")
 	if command == "run" && mode == "unknown" {
 		// Native admit_foreground records nothing for the launched child when
