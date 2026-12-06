@@ -2258,6 +2258,9 @@ p.question-history,
   border-left: 2px solid var(--tmt-ui-surface-rule);
   padding: 0 0 0 8px;
 }
+.question-answer-record .tmt-ui-icon-action-tooltip {
+  translate: 0 calc(-1 * var(--tmt-ui-space-xs));
+}
 .question-answer-record header > .tmt-ui-avatar,
 .question-answer-record .conversation-time-separator,
 .question-answer-record time {

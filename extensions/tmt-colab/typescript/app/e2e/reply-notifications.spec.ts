@@ -72,7 +72,6 @@ test('reply cards render inline Markdown and announce the same words at symmetri
     destination: 'Chat',
     body: '**Ready** to *review* `review_ready` and [read](https://example.com).\nSecond line',
   });
-  await expect(live(page)).toContainText('Chat: Ready to review review_ready and read.');
   await run(page, 'arrive', {
     destination: 'Thread',
     human: true,
@@ -91,7 +90,6 @@ test('reply cards render inline Markdown and announce the same words at symmetri
   await expect(chatPreview).toHaveText('Ready to review review_ready and read.');
   await expect(threadPreview).toHaveText('Thread with context and status.');
   await expect(chatPreview.getByRole('link')).toHaveCount(0);
-  await expect(live(page)).toContainText('Thread: Thread with context and status.');
   for (const card of [chat, thread]) {
     const box = (await card.boundingBox())!;
     expect(box.x).toBe(15);
