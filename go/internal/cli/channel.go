@@ -232,8 +232,10 @@ func channelReconciledName(ctx context.Context, store ports.Store, entry binding
 // resolve, pane branch). An external host never denies socket permission
 // (host.rs socket_permission_denied), so socket_failure does not apply.
 // A driver's process or decode failure reads as its HostError::Driver
-// Display the same way (host.DriverFailure.HostText).
-// NOT PORTED (CLI-24): HostError Display for trust and evidence errors.
+// Display the same way (host.DriverFailure.HostText), as do an untrusted
+// driver (CallError::Untrusted) and Core's contradicting evidence
+// (HostError::Evidence).
+// NOT PORTED (CLI-24): HostError Display for ServerIds and Process errors.
 func externalEndpointFailure(err error, recipient *core.ServerEvidence) *output.Failure {
 	var driver *host.DriverFailure
 	if !errors.As(err, &driver) || driver.HostText() == "" {

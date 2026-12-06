@@ -459,9 +459,10 @@ func captureExternalCheck(ctx context.Context, root home.Root, target string, se
 
 // externalCaptureFailure is native check_command.rs capture_failure for an
 // external host: a driver refusal names the driver and its answer; another
-// error shows its HostError Display.
-// NOT PORTED (CLI-14): HostError Display for trust errors, which fall back
-// to the Go error text.
+// error shows its HostError Display (host.DriverFailure.HostText, which
+// covers untrusted drivers and Core's evidence).
+// NOT PORTED (CLI-14): HostError Display for ServerIds and Process errors,
+// which fall back to the Go error text.
 func externalCaptureFailure(hostName, paneID string, err error) *output.Failure {
 	prefix := fmt.Sprintf("Failed to capture pane %s on host %s: ", paneID, hostName)
 	var driver *host.DriverFailure

@@ -388,7 +388,9 @@ func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.Ser
 	}
 	observed := starts[int(server.PID)]
 	if !observed.Valid() || observed.Start != server.StartTime {
-		return result, ErrExternalFocusChanged
+		// Native external/session.rs snapshot: HostError::Evidence.
+		return result, &DriverFailure{Driver: d.record.Name, Kind: DriverEvidence,
+			Reason: "the server is no longer the one this command resolved", cause: ErrExternalFocusChanged}
 	}
 	for _, pane := range snapshot.Panes {
 		start := starts[int(pane.PanePID)]
