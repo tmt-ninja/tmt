@@ -337,6 +337,19 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 		if !exists(statusFile) {
 			lines := strings.Split(strings.TrimSpace(server.Run("capture-pane", "-p", "-J", "-t", pane, "-S", "-5")), "\n")
 			t.Logf("%s %s never returned after exit\n%s", filepath.Base(executable), argv, diagnose())
+			// The hung launch leaks unless the private server's end takes
+			// it: pin its exact process tree now, end the server, and prove
+			// every pinned process gone or replaced.
+			var panePID int
+			if _, err := fmt.Sscan(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_pid}")), &panePID); err != nil {
+				t.Fatal(err)
+			}
+			psHome := filepath.Join(world, "home")
+			tree := exactProcessTree(t, psHome, panePID)
+			t.Cleanup(func() {
+				server.Run("kill-server")
+				proveProcessTreeGone(t, psHome, tree, 10*time.Second)
+			})
 			return "hung after exit: " + strings.TrimSpace(lines[len(lines)-1]), resumed, statusFile
 		}
 		data, _ := os.ReadFile(statusFile)
@@ -427,4 +440,85 @@ func TestResumeMoveIntoHerdrPaneMatchesNative(t *testing.T) {
 	if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
 		t.Fatalf("move into herdr\nGo:     %q\nnative: %q", results["go"], native)
 	}
+}
+
+// exactProcessTree pins root and its descendants by pid and start identity
+// (ps lstart), read once from ps; no name pattern is used.
+func exactProcessTree(t *testing.T, home string, root int) map[int]string {
+	t.Helper()
+	out, err := psOutput(home, "-A", "-o", "pid=,ppid=,lstart=")
+	if err != nil {
+		t.Fatalf("ps: %v", err)
+	}
+	parent, start := map[int]int{}, map[int]string{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		var pid, ppid int
+		if _, err := fmt.Sscan(fields[0], &pid); err != nil {
+			continue
+		}
+		if _, err := fmt.Sscan(fields[1], &ppid); err != nil {
+			continue
+		}
+		parent[pid], start[pid] = ppid, strings.Join(fields[2:], " ")
+	}
+	tree := map[int]string{}
+	if s, ok := start[root]; ok {
+		tree[root] = s
+	}
+	for grew := true; grew; {
+		grew = false
+		for pid, ppid := range parent {
+			if _, in := tree[ppid]; in {
+				if _, seen := tree[pid]; !seen {
+					tree[pid], grew = start[pid], true
+				}
+			}
+		}
+	}
+	if len(tree) == 0 {
+		t.Fatalf("pane process %d is not running", root)
+	}
+	return tree
+}
+
+// proveProcessTreeGone polls until every pinned process has exited or its
+// pid now names another process (a different start identity).
+func proveProcessTreeGone(t *testing.T, home string, tree map[int]string, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		var alive []string
+		for pid, started := range tree {
+			out, err := psOutput(home, "-o", "lstart=", "-p", fmt.Sprint(pid))
+			if err == nil && strings.Join(strings.Fields(string(out)), " ") == started {
+				alive = append(alive, fmt.Sprintf("%d (%s)", pid, started))
+			}
+		}
+		if len(alive) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("hung launch leaked processes after its private tmux server ended: %v", alive)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// psOutput reads ps through the bounded test runner, with the fixture's
+// private HOME.
+func psOutput(home string, args ...string) (string, error) {
+	res, err := clitest.RunSpec(context.Background(), ports.ProcessSpec{Path: "/bin/ps", Args: args, Env: []string{"HOME=" + home},
+		Timeout: 5 * time.Second, MaxOut: 4 << 20})
+	if err != nil {
+		return "", err
+	}
+	if res.ExitCode != 0 {
+		return "", fmt.Errorf("ps exited %d", res.ExitCode)
+	}
+	return string(res.Stdout), nil
 }
