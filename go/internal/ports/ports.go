@@ -104,10 +104,8 @@ type CaptureOpts struct {
 
 // Screen is one bounded capture.
 type Screen struct {
-	Pane  PaneRef
-	Text  string
-	Lines int
-	Cols  int
+	Pane PaneRef
+	Text string
 }
 
 // DeliveryInput is the text a request delivers, with the driver's submit plan.

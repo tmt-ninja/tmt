@@ -154,7 +154,7 @@ func configFiles(root home.Root) (config.Files, error) {
 	return config.Resolve(root, workspace)
 }
 
-func readSettings(files config.Files) (resolvedConfig, config.Document, error) {
+func readSettings(files config.Files) (resolvedConfig, *config.Document, error) {
 	global, err := files.Read(config.Global)
 	if err != nil {
 		return nil, nil, err
@@ -210,11 +210,23 @@ func loadNotificationSettings(root home.Root) (window, quiet uint64, err error) 
 	return settings[windowKey].value.(uint64), settings[quietKey].value.(uint64), nil
 }
 
-func projectSettings(global, local config.Document, files config.Files) (resolvedConfig, error) {
+func projectSettings(global, local *config.Document, files config.Files) (resolvedConfig, error) {
 	return projectSettingFields(global, local, files, settingFields)
 }
 
-func projectSettingFields(global, local config.Document, files config.Files, fields []settingField) (resolvedConfig, error) {
+// Validate only the edited scope after applying the targeted repair.
+func validateConfigEdit(files config.Files, scope config.Scope, doc *config.Document) error {
+	var global, local *config.Document
+	if scope == config.Global {
+		global = doc
+	} else {
+		local = doc
+	}
+	_, err := projectSettings(global, local, files)
+	return err
+}
+
+func projectSettingFields(global, local *config.Document, files config.Files, fields []settingField) (resolvedConfig, error) {
 	settings := make(resolvedConfig, len(fields))
 	for _, field := range fields {
 		setting := settingValue{value: field.fallback, source: "default"}
@@ -228,12 +240,12 @@ func projectSettingFields(global, local config.Document, files config.Files, fie
 				doc, path, source = local, "$config."+field.key, "local"
 			}
 			container, property := splitSettingPath(path)
-			target, err := settingsContainer(doc, container)
+			target, err := settingsContainer(doc, files.Path(scope), container)
 			if err != nil {
 				return nil, err
 			}
-			raw, ok := target[property]
-			if !ok {
+			raw := target.Get(property)
+			if raw == nil {
 				continue
 			}
 			var value any
@@ -243,7 +255,7 @@ func projectSettingFields(global, local config.Document, files config.Files, fie
 					continue
 				}
 			}
-			return nil, fmt.Errorf("Invalid configuration in %s (%s): must be %s.", files.Path(scope), path, field.expected)
+			return nil, config.InvalidSetting(files.Path(scope), path, field.expected)
 		}
 		settings[field.key] = setting
 	}
@@ -258,14 +270,14 @@ func splitSettingPath(path string) (container, key string) {
 	return before, after
 }
 
-func settingsContainer(doc config.Document, name string) (config.Document, error) {
+func settingsContainer(doc *config.Document, path, name string) (*config.Document, error) {
 	if name == "" {
 		return doc, nil
 	}
-	values := make(config.Document)
-	if raw, ok := doc[name]; ok {
-		if err := json.Unmarshal(raw, &values); err != nil || values == nil {
-			return nil, fmt.Errorf("Invalid %s configuration: must be a non-null object.", name)
+	values := new(config.Document)
+	if raw := doc.Get(name); raw != nil {
+		if err := json.Unmarshal(raw, values); err != nil {
+			return nil, config.InvalidSetting(path, name, "a non-null object")
 		}
 	}
 	return values, nil

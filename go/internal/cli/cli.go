@@ -14,10 +14,13 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -29,9 +32,23 @@ import (
 // Version is injected at build time with -ldflags "-X .../cli.Version=...".
 var Version = "0.0.0-go-dev"
 
-// Main runs one invocation and returns the process exit status.
+// ProcessMain is the executable's one invocation: it also registers the
+// approved host grammars for the process (core.RegisterExternalHosts, written
+// once per process) and may start this executable as the built-in host.
+// Only cmd/tmt-go calls it.
+func ProcessMain(args []string, stdout, stderr io.Writer) int {
+	return runMain(args, stdout, stderr, true)
+}
+
+// Main runs one invocation and returns the process exit status. In-process
+// callers (tests) may call it repeatedly, so it registers no host grammars.
 func Main(args []string, stdout, stderr io.Writer) int {
+	return runMain(args, stdout, stderr, false)
+}
+
+func runMain(args []string, stdout, stderr io.Writer, processEntry bool) int {
 	app := systemApplication()
+	app.processEntry = processEntry
 	if executable, err := os.Executable(); err == nil {
 		app.hookFlusherExecutable = executable
 		app.launch = app.launchForeground
@@ -53,9 +70,11 @@ func systemApplication() application {
 }
 
 type application struct {
-	stdin    *os.File
-	requests ports.RequestService
-	store    ports.Store
+	// providers is the providers.toml a run or resume read once at entry.
+	providers providerconfig.Config
+	stdin     *os.File
+	requests  ports.RequestService
+	store     ports.Store
 	// hookStarted replaces a provider callback's budget start in tests.
 	hookStarted           time.Time
 	caller                callerSelector
@@ -72,6 +91,11 @@ type application struct {
 	upgradeSource         coreUpgradeSource
 	upgradeRunner         ports.Process
 	upgradeTerminal       *upgradeTerminal
+	// processEntry is set only by ProcessMain, the executable's one
+	// invocation: core's host registry is written once per process, and only
+	// this executable may start itself as the built-in host for a run outside
+	// any host (an in-process caller's os.Executable is not tmt).
+	processEntry bool
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -225,12 +249,35 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		failure := &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
-	root, err := home.Resolve(invoke.LookupEnv, userHome)
-	if err != nil {
-		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
-		return publish(stdout, stderr, failure, invocation.json)
+	var root home.Root
+	if nativeWorkerCutover && !plainNativeRoot(invocation.path) {
+		var failure *output.Failure
+		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
+		if failure != nil {
+			// Native identity_command.rs:153 wraps discovery failures in the
+			// same bounded error as storage. Rename is a binding command.
+			if invocation.path[0] == "identity" && invocation.path[1] != "mv" {
+				failure = identityOperationFailure()
+			}
+			return publish(stdout, stderr, failure, invocation.json)
+		}
+	} else {
+		root, err = home.Resolve(invoke.LookupEnv, userHome)
+		if err != nil {
+			failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
+			return publish(stdout, stderr, failure, invocation.json)
+		}
+	}
+	if invocation.path[0] == "providers" {
+		// Native main.rs dispatches ProvidersShow before every optional effect.
+		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
 	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
+	if app.processEntry && registersExternalHosts(invocation) {
+		// Native main.rs:173 register_approved: approved hosts' pane IDs and
+		// targets are known to every name check and identity lookup.
+		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())
+	}
 	if workspaceRefreshEligible(invocation) {
 		defer func() {
 			if buffered, ok := stdout.(interface{ Flush() error }); ok && buffered.Flush() != nil {
@@ -278,15 +325,14 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if orchJobSendCommand(invocation) {
 			return app.runOrchJobSend(ctx, root, invocation, stdout, stderr)
 		}
-		if orchJobImportCommand(invocation) {
-			return app.runOrchJobImport(ctx, root, invocation, stdout, stderr)
-		}
 		if orchJobWriteCommand(invocation) {
 			return app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
 		}
 		return publish(stdout, stderr, runOrch(ctx, root, invocation), invocation.json)
 	case "storage":
 		return publish(stdout, stderr, runStorage(ctx, root), invocation.json)
+	case "terminal":
+		return publish(stdout, stderr, app.runTerminal(ctx, root, invocation), invocation.json)
 	case "__native-compact-database":
 		return publish(stdout, stderr, runStorageCompaction(ctx, root), invocation.json)
 	case "room":
@@ -320,7 +366,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "config":
 		return publish(stdout, stderr, runConfig(ctx, root, invocation), invocation.json)
 	case "identity":
-		return app.presentBinding(ctx, root, stdout, stderr, app.runIdentity(ctx, root, invocation), invocation.json)
+		return app.presentIdentity(ctx, root, stdout, stderr, invocation)
 	case "notes":
 		return publish(stdout, stderr, app.runNotes(ctx, root, invocation), invocation.json)
 	case "role", "preamble":
@@ -385,6 +431,33 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		Code: "NOT_PORTED", Message: fmt.Sprintf("Command '%s' is not yet ported.", strings.Join(invocation.path, " ")), Status: 2,
 	}
 	return publish(stdout, stderr, failure, invocation.json)
+}
+
+// plainNativeRoot identifies entry points that handle or skip managed discovery.
+func plainNativeRoot(path []string) bool {
+	// Native provider_config_command::show explicitly uses discover_read_only.
+	if slices.Equal(path, []string{"providers", "show"}) {
+		return true
+	}
+	switch path[0] {
+	case "completion":
+		// Native completion_command::run only inspects the selected shell startup file.
+		return true
+	case "__channel-server", "__pty-serve":
+		// Native passes these workers their private directory explicitly (main::dispatch).
+		return true
+	case "__hook", "__digest-hook":
+		// These callbacks own their provider-facing discovery failure output.
+		return true
+	}
+	return false
+}
+
+func (app application) callbackRoot(root home.Root) (home.Root, *output.Failure) {
+	if explicit, _ := invoke.LookupEnv(home.EnvHome); !nativeWorkerCutover || explicit != "" {
+		return root, nil
+	}
+	return app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 }
 
 // workspaceRefreshEligible mirrors native workspace_command.rs. Pure reads

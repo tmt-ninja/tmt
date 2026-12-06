@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
@@ -34,6 +35,8 @@ import (
 type foregroundLaunch func(context.Context, home.Root, ports.Store, bindingEntry, runPlan, io.Writer, io.Writer) int
 
 type runPlan struct {
+	// builtin: the caller is in no host, so the built-in host runs it.
+	builtin       bool
 	binding       bindingSelection
 	provider      string
 	command       ports.ProcessSpec
@@ -60,11 +63,23 @@ type runPlan struct {
 	// plainProgram is its admitted plain_program, nil for a basic driver.
 	plain        bool
 	plainProgram *string
+	// fileSettings: providers.toml supplied the command or child environment
+	// (native run.rs file_settings), so no launch preset is captured.
+	fileSettings bool
 }
 
-func prepareRun(ctx context.Context, root home.Root, inv invocation, herdrCaller func() bool) (runPlan, *output.Failure) {
-	plan, failure := prepareAgentRun(ctx, root, inv, herdrCaller)
-	if failure == nil {
+// runCallerHosts are run's lazy caller-host checks: herdr reports a
+// verified herdr caller pane, outside a caller in no host at all. Either may
+// be nil (no such caller).
+type runCallerHosts struct {
+	herdr   func() bool
+	outside func() bool
+}
+
+func prepareRun(ctx context.Context, root home.Root, inv invocation, hosts runCallerHosts,
+	providers providerconfig.Config) (runPlan, *output.Failure) {
+	plan, failure := prepareAgentRun(ctx, root, inv, hosts, providers)
+	if failure == nil && !plan.builtin {
 		plan.launcher = inv.operands[1]
 	}
 	return plan, failure
@@ -133,11 +148,9 @@ func (app application) runIdentityPreference(ctx context.Context, root home.Root
 	}
 	var found runIdentity
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		// Native run.rs:58 resolve_identity: a name no identity holds is
+		// not found, and the run's own validation refuses it later.
 		identity, err := core.ResolveIdentity(tx.Identities(), name)
-		if errors.Is(err, core.ErrNameEmptyOrControl) || errors.Is(err, core.ErrNamePaneTarget) || errors.Is(err, core.ErrNameTooLong) {
-			// A name no identity can hold: the run's own validation refuses it.
-			return nil
-		}
 		if err != nil || identity == nil {
 			return err
 		}
@@ -181,6 +194,25 @@ func (app application) herdrCaller(ctx context.Context, root home.Root) *host.Ex
 	return selection.Caller
 }
 
+// callerOutsideAnyHost is native run_observed's built-in fallback test:
+// no TMUX, no TMUX_PANE, and no non-empty caller variable of an approved
+// external driver or the built-in host (host.rs CallerEnvironment
+// declared).
+func (app application) callerOutsideAnyHost(root home.Root) bool {
+	if _, set := app.caller.lookup("TMUX"); set {
+		return false
+	}
+	if _, set := app.caller.lookup("TMUX_PANE"); set {
+		return false
+	}
+	for _, name := range append(host.ExternalCallerVariables(root), "TMT_PTY_PANE", "TMT_PTY_SOCKET") {
+		if value, _ := app.caller.lookup(name); value != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // launchCallerUnverified is native run_command.rs execute when a run or
 // resume names no built-in member and the caller pane cannot be resolved.
 func launchCallerUnverified() *output.Failure {
@@ -218,7 +250,7 @@ func admitLaunchSettings(provider, model, effort string) bool {
 // program, or a basic driver (opencode, muse, cursor-agent) that runs without
 // a driver session. It runs verbatim; admitLaunchSettings already refused
 // --model and --effort, and --channel is refused here (channel.rs prepare).
-func preparePlainRun(root home.Root, name core.ValidatedName, executable string, inv invocation) (runPlan, *output.Failure) {
+func preparePlainRun(root home.Root, name core.ValidatedName, executable string, args []string, inv invocation) (runPlan, *output.Failure) {
 	if inv.has("channel") {
 		return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
 	}
@@ -227,7 +259,7 @@ func preparePlainRun(root home.Root, name core.ValidatedName, executable string,
 		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not resolve the working directory. No agent was launched.", 1)
 	}
 	plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, plain: true,
-		command: ports.ProcessSpec{Path: executable, Args: inv.operands[2:], Dir: dir,
+		command: ports.ProcessSpec{Path: executable, Args: args, Dir: dir,
 			Env: invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir, "TMT_AGENT=1"})}}
 	// Native admission keeps plain_program only when no descriptor names the
 	// executable's basename.
@@ -238,23 +270,36 @@ func preparePlainRun(root home.Root, name core.ValidatedName, executable string,
 	return plan, nil
 }
 
+func requireLaunchChannel(root home.Root, inv invocation) *output.Failure {
+	if !inv.has("channel") {
+		return nil
+	}
+	settings, err := loadSettings(root)
+	if err != nil {
+		return talkConfigFailure()
+	}
+	if settings["experimental.channel"].value != true {
+		return bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
+	}
+	return nil
+}
+
 // prepareAgentRun prepares a run. herdrCaller reports whether the caller is in
 // a herdr pane (native Host::for_caller); nil means it is not.
-func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrCaller func() bool) (runPlan, *output.Failure) {
-	if inv.has("channel") {
-		settings, err := loadSettings(root)
-		if err != nil {
-			return runPlan{}, talkConfigFailure()
-		}
-		if settings["experimental.channel"].value != true {
-			return runPlan{}, bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
-		}
+func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts runCallerHosts,
+	providers providerconfig.Config) (prepared runPlan, refused *output.Failure) {
+	if failure := requireLaunchChannel(root, inv); failure != nil {
+		return runPlan{}, failure
 	}
 	if len(inv.operands) < 2 {
 		// selectRunCommand always names the command a run launches.
 		return runPlan{}, runCommandRequired()
 	}
-	name, err := core.ValidateName(inv.operands[0])
+	// Native parses run's name without validating it (parser.rs:345-353)
+	// and validates it when binding, after host startup. This early check
+	// keeps only the built-in target rules; the approved hosts' targets
+	// refuse at the bind (bindingCLI.targets).
+	name, err := (core.HostTargets{}).ValidateName(inv.operands[0])
 	if err != nil {
 		return runPlan{}, bindingRejected(err)
 	}
@@ -263,6 +308,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	}
 	// Native run_observed: with no --host, Host::for_caller may elect the
 	// caller's herdr pane, which then launches as an explicit herdr run.
+	herdrCaller := hosts.herdr
 	if inv.options["host"] == "" && herdrCaller != nil && herdrCaller() {
 		inv.options["host"] = "herdr"
 	}
@@ -274,12 +320,34 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	if inv.options["host"] == "tmux" && herdrCaller != nil && herdrCaller() {
 		return runPlan{}, externalHostRefused("tmux")
 	}
-	executable, err := exec.LookPath(inv.operands[1])
+	// Native run_observed (run_command.rs:270-279): a caller in no host at
+	// all, with no --host, starts the built-in host before the command is
+	// resolved.
+	if inv.options["host"] == "" && hosts.outside != nil && hosts.outside() {
+		return runPlan{builtin: true}, nil
+	}
+	// Native run.rs: a new launch of a known provider takes its command and
+	// child environment from providers.toml; the driver stays the one the
+	// typed command selected.
+	provider := filepath.Base(inv.operands[1])
+	command, args, fileCommand := providers.ApplyCommand(provider, inv.operands[1], inv.operands[2:])
+	fileEnv := providers.ChildEnvironment(provider)
+	if inv.has("channel") && providerEnvChangesChild(fileEnv, invoke.LookupEnv) {
+		return runPlan{}, providerEnvChannelRefused()
+	}
+	if fileCommand || len(fileEnv) > 0 {
+		defer func() {
+			if refused == nil {
+				prepared.command.Env = invoke.OverlayEnv(prepared.command.Env, fileEnv)
+				prepared.fileSettings = true
+			}
+		}()
+	}
+	executable, err := exec.LookPath(command)
 	if err != nil {
 		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not find the requested executable. No agent was launched.", 1)
 	}
 	var driver ports.Driver
-	provider := filepath.Base(inv.operands[1])
 	switch provider {
 	case "claude":
 		driver = claude.Driver{Executable: executable}
@@ -290,7 +358,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	case "pi", "agy":
 		// These explicit commands are composed below.
 	default:
-		return preparePlainRun(root, name, executable, inv)
+		return preparePlainRun(root, name, executable, args, inv)
 	}
 	dir, err := os.Getwd()
 	if err != nil {
@@ -298,7 +366,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 	}
 	launch := ports.AgentLaunch{
 		Name: name.DisplayName(), Dir: dir, HomeDir: root.Dir,
-		Model: inv.options["model"], Effort: inv.options["effort"], Extra: inv.operands[2:],
+		Model: inv.options["model"], Effort: inv.options["effort"], Extra: args,
 	}
 	if provider == "agy" {
 		if inv.has("channel") {
@@ -366,6 +434,11 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
+	providers, failure := readLaunchProviders(root)
+	if failure != nil {
+		return publish(stdout, stderr, failure, false)
+	}
+	app.providers = providers
 	var member *pty.MemberCallerEvidence
 	if inv.options["host"] == "pty" && len(inv.operands) >= 1 {
 		var failure *output.Failure
@@ -388,13 +461,16 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		herdr = app.herdrCaller(ctx, root)
 		return herdr != nil
 	}
-	plan, failure := prepareRun(ctx, root, inv, herdrCaller)
+	hosts := runCallerHosts{herdr: herdrCaller}
+	if app.processEntry {
+		hosts.outside = func() bool { return app.callerOutsideAnyHost(root) }
+	}
+	plan, failure := prepareRun(ctx, root, inv, hosts, app.providers)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
-	if herdr != nil && plan.plain {
-		// NOT PORTED (CLI-25): A plain program in the caller's herdr pane.
-		return publish(stdout, stderr, bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3), false)
+	if plan.builtin {
+		return app.startPTYLaunch(ctx, root, inv, false, inv.operands[0], stdout, stderr)
 	}
 	plan.binding.autoNamed = autoNamed
 	if plan.channelNote != "" {

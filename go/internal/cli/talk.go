@@ -26,20 +26,23 @@ import (
 )
 
 type talkPlan struct {
-	root        home.Root
-	target      string
-	message     string
-	room        *string
-	sender      *string
-	detach      bool
-	passthrough bool
-	delay       time.Duration
-	timeout     time.Duration
-	poll        time.Duration
-	pasteDelay  time.Duration
-	retention   uint64
-	digestKind  core.DigestKind
-	urgent      bool
+	root          home.Root
+	target        string
+	message       string
+	room          *string
+	sender        *string
+	detach        bool
+	warnOverlap   bool
+	passthrough   bool
+	delay         time.Duration
+	timeout       time.Duration
+	poll          time.Duration
+	pasteDelay    time.Duration
+	preambleEvery uint64
+	preamble      string
+	retention     uint64
+	digestKind    core.DigestKind
+	urgent        bool
 	// piRequest is the receipt window reserved for an enrolled Pi
 	// recipient before the claim (native talk_command.rs receipt_window).
 	piRequest *channel.PiRequest
@@ -56,6 +59,7 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 		root:   root,
 		target: inv.operands[0], message: inv.operands[1], detach: inv.has("detach"), urgent: inv.has("urgent"),
 		digestKind: core.DigestKind(inv.options["kind"]), passthrough: inv.has("passthrough"),
+		warnOverlap: !inv.json && !inv.has("force"),
 	}
 	if sender, present := inv.options["identity"]; present {
 		plan.sender = &sender
@@ -90,6 +94,9 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	}
 	if !inv.has("timeout") {
 		plan.timeout = timerSeconds(settings["timeout"].value.(float64))
+	}
+	if !inv.has("no-preamble") && settings["preambleMode"].value != "disabled" {
+		plan.preambleEvery = settings["preambleEvery"].value.(uint64)
 	}
 	plan.retention = settings["exchange.retentionDays"].value.(uint64)
 	plan.pasteDelay = timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
@@ -348,6 +355,12 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if !waitForTalkTimer(ctx, plan.delay) {
 		return &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before preparing the request. No message was sent.", Status: 1}
 	}
+	if !directPane && !plan.passthrough && binding != nil {
+		binding, err = app.recoverTalkClaude(ctx, plan.root, *recipient, binding)
+		if err != nil {
+			return bindingFailure("DELIVERY_PREPARATION_FAILED", "Could not read recipient state.", 1)
+		}
+	}
 	kind := plan.digestKind
 	if kind == "" {
 		kind = core.DigestKindFyi
@@ -377,6 +390,21 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if offline {
 		req.Wait = false
 	}
+	if binding != nil && !offline && plan.preambleEvery > 0 {
+		var profile *core.TextProfile
+		err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			profile, err = tx.Profiles().Get(core.ProfilePreamble, recipient.ID)
+			return err
+		})
+		if err != nil {
+			return bindingFailure("PREAMBLE_ERROR", "Could not read recipient preamble.", 1)
+		}
+		if profile != nil && profile.Content != "" {
+			plan.preamble = profile.Content
+			req.PreambleEvery = plan.preambleEvery
+		}
+	}
 	var prepared core.PreparedRequest
 	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil {
 		prepared, err = notices.EnqueueWithNotifications(ctx, req, talkNoticePolicy(ctx, plan.timeout, req.Wait))
@@ -386,6 +414,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if err != nil {
 		return talkFailure(err)
 	}
+	app.warnTalkOverlap(plan, prepared)
 	report := talkReport{
 		RequestID: prepared.RequestID, Target: plan.target, RecipientIdentityID: recipient.ID,
 		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName},
@@ -417,6 +446,14 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		return report
 	}
 	return app.waitForTalk(ctx, plan, prepared, report)
+}
+
+// warnTalkOverlap matches the native human warning after preparation and before delivery.
+func (app application) warnTalkOverlap(plan talkPlan, prepared core.PreparedRequest) {
+	if plan.warnOverlap && !plan.detach && prepared.PreviousRequestID != nil && app.requestDiagnostics != nil {
+		_ = warn(app.requestDiagnostics, fmt.Sprintf("Another recent request exists for '%s' (id: %s). Input processing is not serialized; durable results remain associated by request ID",
+			plan.target, *prepared.PreviousRequestID))
+	}
 }
 
 func (app application) talkOriginator(ctx context.Context, explicit *string, directPane bool) (core.Originator, string, *output.Failure) {
@@ -535,6 +572,11 @@ func talkObserverState(ctx context.Context, plan talkPlan, report talkReport, de
 			message = fmt.Sprintf("%s has not responded within %gs; the request is still queued for inbox pull", report.Target, plan.timeout.Seconds())
 		}
 		failure := report.observerFailure("TIMEOUT", message, 4)
+		if report.Pane != "" {
+			// Native talk_command.rs Correlation::inspection for a live pane.
+			failure.Suggestion = fmt.Sprintf("Inspect with '%s result %s' and '%s check %s' before deciding whether to retry.",
+				flavor.Binary, report.RequestID, flavor.Binary, report.Target)
+		}
 		failure.Request.Status = "timeout"
 		return failure
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -21,10 +22,10 @@ import (
 // request metadata as its first input. It never moves or stops the old agent:
 // preflight_attached refuses while the remembered session's agent may live.
 func (app application) runResumeFresh(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
-	store ports.Store, selection identitySelection, claim callerClaim, closeStore func() error, stdout, stderr io.Writer,
+	store ports.Store, selection identitySelection, destination resumeDestination, closeStore func() error, stdout, stderr io.Writer,
 ) int {
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
-	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, claim, stderr)
+	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, destination, stderr)
 	if failure = freshSnapshotFailure(snapshot, failure); failure != nil {
 		return fail(failure)
 	}
@@ -37,7 +38,7 @@ func (app application) runResumeFresh(ctx context.Context, root home.Root, inv i
 		if failure != nil {
 			return bindingEntry{}, failure
 		}
-		return bindings.bind(ctx, claim.pane, claim, plan.binding)
+		return destination.bind(ctx, plan.binding)
 	}
 	return app.launchHandoff(ctx, root, store, snapshot.Identity, driver, plan, closeStore, fail, bind, nil, stdout, stderr)
 }
@@ -146,7 +147,7 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 	if value, ok := inv.options["channel"]; ok {
 		fresh.options["channel"] = value
 	}
-	plan, failure := prepareAgentRun(ctx, root, fresh, nil)
+	plan, failure := prepareAgentRun(ctx, root, fresh, runCallerHosts{}, app.providers)
 	if failure != nil {
 		return runPlan{}, "", failure
 	}
@@ -166,7 +167,8 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 		return runPlan{}, "", bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1)
 	}
 	plan.command.Path = executable
-	plan.command.Env = resumeEnvironment(plan.command.Env, replay.Env)
+	// Native run.rs: the preset environment first, then providers.toml's.
+	plan.command.Env = invoke.OverlayEnv(resumeEnvironment(plan.command.Env, replay.Env), app.providers.ChildEnvironment(string(*driver)))
 	preset := *replay
 	plan.rebound = func(binding core.BindingID, owner core.ProcessIncarnation) *ports.LaunchPresetCapture {
 		return reboundPreset(preset, binding, owner, nil, request.model, request.effort, app.caller.lookup)

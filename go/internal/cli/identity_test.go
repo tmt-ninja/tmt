@@ -4,17 +4,60 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
+
+func TestSavedIdentityCreationHint(t *testing.T) {
+	world := t.TempDir()
+	t.Chdir(world)
+	t.Setenv("HOME", world)
+	t.Setenv(home.EnvHome, filepath.Join(world, "data"))
+	t.Setenv("TMT_HINTS", "")
+	app := application{}
+
+	create := func(name string, asJSON bool, wantHint string) {
+		t.Helper()
+		args := []string{"identity", "create", name}
+		if asJSON {
+			args = append(args, "--json")
+		}
+		var stdout, stderr bytes.Buffer
+		if status := app.run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.String() != wantHint {
+			t.Fatalf("%q: exit %d, stdout %q, stderr %q", args, status, &stdout, &stderr)
+		}
+		if asJSON && !json.Valid(stdout.Bytes()) {
+			t.Fatalf("expected a JSON receipt, got %q", &stdout)
+		}
+	}
+	create("O'Neil team", false, "hint: receive work for this saved identity with "+flavor.Binary+" x listen --identity='O'\\''Neil team'\n")
+	create("o'neil team", false, "")
+	create("JSON only", true, "")
+
+	t.Setenv("TMT_HINTS", "OfF")
+	create("No hint", false, "")
+	t.Setenv("TMT_HINTS", "")
+
+	reader, writer := io.Pipe()
+	_ = reader.Close()
+	defer writer.Close()
+	var stdout bytes.Buffer
+	if status := app.run(t.Context(), []string{"identity", "create", "Closed stderr"}, &stdout, writer); status != 0 ||
+		!strings.Contains(stdout.String(), "Created saved identity") {
+		t.Fatalf("closed stderr changed receipt: exit %d, stdout %q", status, &stdout)
+	}
+}
 
 func TestIdentityAndNotesUseTheSavedUUID(t *testing.T) {
 	world := t.TempDir()

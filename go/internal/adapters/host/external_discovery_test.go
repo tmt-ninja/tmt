@@ -156,9 +156,17 @@ func TestExternalDiscoveryRefusesForeignAnswersAndExecutableDrift(t *testing.T) 
 				wantCalls = append(wantCalls, "snapshot")
 			}
 			got, err := DiscoverExternal(t.Context(), root, runner, "fixture", discoverySocket, "fixture_1")
-			if err == nil || len(got.Candidates) != 0 || !slices.Equal(calls, wantCalls) ||
-				mode == "changed executable" && !errors.Is(err, ErrDriverUnavailable) {
+			if err == nil || len(got.Candidates) != 0 || !slices.Equal(calls, wantCalls) {
 				t.Fatalf("scan = %+v, calls %v, %v", got, calls, err)
+			}
+			// Native driver_protocol/process.rs run and
+			// host/external/tests.rs a_changed_executable_is_not_run_until_approved_again:
+			// a change after the driver opened is CallError::Untrusted, and
+			// the next call never runs.
+			var failure *DriverFailure
+			if mode == "changed executable" && (!errors.As(err, &failure) || failure.Kind != DriverUntrusted ||
+				failure.HostText() != "Driver fixture is not trusted until it is approved again: the executable changed or is no longer private") {
+				t.Fatalf("changed executable = %v", err)
 			}
 		})
 	}
@@ -346,5 +354,21 @@ func TestDiscoveryReportsApprovalGapBesideTmuxWithoutRunningDriver(t *testing.T)
 	result, err := approvals.Discover(t.Context(), runner, "fixture", discoverySocket, "")
 	if err != nil || result.Source != "unsupported" || result.Reason != want.Reason || result.Socket != discoverySocket {
 		t.Fatalf("explicit caller = %+v, %v", result, err)
+	}
+}
+
+// TestContextIgnoresAnEmptyExternalCallerLocator is native host.rs
+// CallerEnvironment::declared: an approved host's locator that is set but
+// empty is not declared, so the context asks no driver and keeps tmux.
+func TestContextIgnoresAnEmptyExternalCallerLocator(t *testing.T) {
+	root, _ := fixtureDriverApproval(t)
+	runner := externalRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatalf("ran %s %v for an empty locator", spec.Path, spec.Args)
+		return ports.Bounded{}, nil
+	})
+	wins, err := ReadExternalApprovals(root).ContextExternalCallerWins(t.Context(), runner, os.Getpid(),
+		core.ProcessIncarnation{}, func(key string) (string, bool) { return "", key == "FIXTURE_PANE" })
+	if wins || err != nil {
+		t.Fatalf("empty locator = %v, %v", wins, err)
 	}
 }

@@ -26,7 +26,6 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 	command := inv.path[0]
 	flow := command == "x" && len(inv.path) == 2 && inv.path[1] == "flow"
 	var talk talkPlan
-	var remote *remoteTalkPlan
 	var sendDelay time.Duration
 	var listenStarted time.Time
 	switch command {
@@ -34,11 +33,7 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
 		defer stop()
-		if inv.has("remote") {
-			remote, failure = prepareRemoteTalk(root, inv)
-		} else {
-			talk, failure = prepareTalk(root, inv)
-		}
+		talk, failure = prepareTalk(root, inv)
 		if failure != nil {
 			return failure
 		}
@@ -98,9 +93,6 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 			if flow {
 				return exchangeFlowFailure(err)
 			}
-			if remote != nil {
-				return remoteStorageFailure(root, err)
-			}
 			return requestOpenFailure(root, command, err)
 		}
 		app.store = store
@@ -123,9 +115,6 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 
 	switch command {
 	case "talk":
-		if remote != nil {
-			return app.talkRemote(ctx, *remote)
-		}
 		return app.talk(ctx, talk)
 	case "send-now":
 		return app.sendNow(ctx, root, selected, inv.operands[0], sendDelay)

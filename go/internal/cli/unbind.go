@@ -4,7 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -39,6 +44,28 @@ func (r unbindReport) Human(w io.Writer) error {
 
 func (app application) runUnbind(ctx context.Context, root home.Root) output.Report {
 	cli := newBindingCLI(app.store, app.caller.lookup)
+	// Native binding_command.rs run_with: unbind takes the caller's host
+	// (caller_host with CallerNeed::Pane): the built-in member's pane, else
+	// an approved external host's verified pane, before tmux.
+	// A built-in member's own shell names the pty host (native
+	// select_caller: TMT_PTY_PANE without tmux locators selects the pty
+	// caller), whose supervisor proves the pane and clears the marker.
+	member, failure := selectPTYCaller(ctx, root, cli.lookup)
+	if failure != nil {
+		return failure
+	}
+	if member != nil {
+		return unbindPTYCaller(ctx, root, cli, app.store, member)
+	}
+	if approvals := host.ReadExternalApprovals(root); approvals.NamesExternalCaller(cli.lookup) {
+		selected, failure := app.selectExternalFocus(ctx, approvals)
+		if failure != nil {
+			return failure
+		}
+		if caller := selected.Caller; caller != nil {
+			return unbindExternalCaller(ctx, root, cli, app.store, caller)
+		}
+	}
 	claim, failure := cli.callerClaim(ctx)
 	if failure != nil {
 		return failure
@@ -55,6 +82,8 @@ func (app application) runUnbind(ctx context.Context, root home.Root) output.Rep
 func (b bindingCLI) unbind(ctx context.Context, claim callerClaim) output.Report {
 	pane := claim.pane
 	unbound := bindingFailure("UNBOUND_PANE", "Pane has no active global name.", 1)
+	// Native unbind proves the pane without initializing a server's TMT
+	// identity (TestUnbindDetachesSavedAndRetiresTemporaryOnPrivateTmux).
 	probe, err := b.host.ProbeBinding(ctx, pane)
 	if err != nil {
 		return callerPaneMissing()
@@ -84,10 +113,117 @@ func (b bindingCLI) unbind(ctx context.Context, claim callerClaim) output.Report
 	if !claim.matchesProbe(probe) || bindingPane(probe, pane) == nil {
 		return callerPaneMissing()
 	}
+	return b.unbindProbed(ctx, pane, probe, b.clearMarker)
+}
 
+// unbindExternalCaller is native unbind on the caller's approved external
+// host: that host observes the pane, and its driver clears the marker.
+func unbindExternalCaller(ctx context.Context, root home.Root, cli bindingCLI, store ports.Store, caller *host.ExternalFocusCaller) output.Report {
+	server, observed, err := observeExternalCaller(ctx, root, caller)
+	if err != nil || observed == nil {
+		return callerPaneMissing()
+	}
+	pane := ports.PaneRef{Server: server.Socket, PaneID: caller.PaneID}
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{*observed}}
+	clear := func(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		endpoint, err := host.ReadExternalApprovals(root).OpenAdoption(cleanup, process.Runner{}, binding.PaneID)
+		if err != nil {
+			return false, err
+		}
+		if endpoint == nil || endpoint.Name() != binding.Server.Host {
+			return false, errExternalHostUnavailable
+		}
+		return endpoint.ClearBinding(cleanup, binding, identity)
+	}
+	return withIdentityStore(ctx, root, store, identityOperationFailure(), func(store ports.Store) output.Report {
+		cli.store = store
+		report := cli.unbindProbed(ctx, pane, probe, clear)
+		if unbound, ok := report.(unbindReport); ok {
+			// An external host has no tmux pane badge to end.
+			unbound.badge = nil
+			return unbound
+		}
+		return report
+	})
+}
+
+// selectPTYCaller is the caller host selection for the binding commands
+// that need the caller's pane (name, whoami, unbind): native select_caller
+// gives a caller with TMT_PTY_PANE or TMT_PTY_SOCKET and no tmux locator the
+// built-in host, whose supervisor authenticates this process as its
+// program's descendant. It is nil when no such locator is set.
+func selectPTYCaller(ctx context.Context, root home.Root, lookup func(string) (string, bool)) (*pty.MemberCallerEvidence, *output.Failure) {
+	id, _ := lookup("TMT_PTY_PANE")
+	socket, _ := lookup("TMT_PTY_SOCKET")
+	tmuxSocket, _ := lookup("TMUX")
+	tmuxPane, _ := lookup("TMUX_PANE")
+	if id == "" && socket == "" || tmuxSocket != "" || tmuxPane != "" {
+		return nil, nil
+	}
+	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
+	if err != nil || member == nil || member.Relaunching {
+		return nil, callerPaneMissing()
+	}
+	return member, nil
+}
+
+// ptyCallerProbe is the pty host's observation of the caller's own pane:
+// its program and the marker its supervisor reports. An unmarked pane has
+// no server identity to name and no binding.
+func ptyCallerProbe(member pty.MemberCallerEvidence) (ports.PaneRef, core.EndpointProbe, *output.Failure) {
+	pane := ports.PaneRef{Server: member.Socket, PaneID: member.PaneID}
+	server := core.ServerEvidence{Host: "pty", Socket: member.Socket, PID: member.Supervisor.PID, StartTime: member.Supervisor.StartIdentity}
+	if marker := member.Marker; marker != nil {
+		if marker.PanePID != member.Program.PID || !core.ValidUUID(marker.ServerID) {
+			return pane, core.EndpointProbe{}, callerPaneMissing()
+		}
+		server.ID = marker.ServerID
+	}
+	return pane, core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: member.PaneID, PID: member.Program.PID, Incarnation: &member.Program.StartIdentity, Marker: member.Marker,
+	}}}, nil
+}
+
+// unbindPTYCaller is native unbind on the pty host: the member's supervisor
+// authenticates this process as its program's descendant and reports the
+// pane's marker; the binding it names is detached or retired, then only that
+// marker is cleared through the supervisor.
+func unbindPTYCaller(ctx context.Context, root home.Root, cli bindingCLI, store ports.Store, member *pty.MemberCallerEvidence) output.Report {
+	if member.Marker == nil {
+		return bindingFailure("UNBOUND_PANE", "Pane has no active global name.", 1)
+	}
+	pane, probe, failure := ptyCallerProbe(*member)
+	if failure != nil {
+		return failure
+	}
+	clear := func(ctx context.Context, binding core.Binding, _ core.Identity) (bool, error) {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		return member.ClearBinding(cleanup, root, binding)
+	}
+	return withIdentityStore(ctx, root, store, identityOperationFailure(), func(store ports.Store) output.Report {
+		cli.store = store
+		report := cli.unbindProbed(ctx, pane, probe, clear)
+		if unbound, ok := report.(unbindReport); ok {
+			// The built-in host has no tmux pane badge to end.
+			unbound.badge = nil
+			return unbound
+		}
+		return report
+	})
+}
+
+// unbindProbed detaches or retires the identity bound to the probed caller
+// pane, then clears only that binding's marker through clear.
+func (b bindingCLI) unbindProbed(ctx context.Context, pane ports.PaneRef, probe core.EndpointProbe,
+	clear func(context.Context, core.Binding, core.Identity) (bool, error),
+) output.Report {
+	unbound := bindingFailure("UNBOUND_PANE", "Pane has no active global name.", 1)
 	var entry bindingEntry
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: pane.PaneID}
-	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
+	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
 		var err error
 		entry.binding, err = tx.Bindings().FindByEndpoint(key)
 		if err != nil {
@@ -120,7 +256,7 @@ func (b bindingCLI) unbind(ctx context.Context, claim callerClaim) output.Report
 	}
 	// Compare and clear only the exact Go marker. A newer marker may have
 	// appeared after the commit and belongs to the newer binding.
-	if _, err := b.clearMarker(ctx, *entry.binding, *entry.identity); err != nil {
+	if _, err := clear(ctx, *entry.binding, *entry.identity); err != nil {
 		return bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
 	}
 	member := entry.identity

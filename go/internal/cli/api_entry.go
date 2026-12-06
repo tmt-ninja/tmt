@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -44,6 +46,11 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 	root, failure := adapterRoot()
 	if failure != nil {
 		return publish(stdout, stderr, failure, true)
+	}
+	if app.processEntry {
+		// Native Invocation::Api reaches main.rs:173 register_approved too:
+		// a session registers once, before it serves any request.
+		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())
 	}
 	server := api.Server{
 		Root: root, ExecuteJob: app.jobAPIExecution(root),

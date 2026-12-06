@@ -429,14 +429,14 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 	if err != nil {
 		return bindingEntry{}, checkIdentityFailure(err)
 	}
-	if len(candidates) == 0 {
-		return bindingEntry{}, nil
-	}
-	probe, err := client.ProbeBinding(ctx, pane)
+	// Native check of a direct pane reads its presence through the
+	// endpoint snapshot (pane_presence -> current_snapshot) whether or not a
+	// record names the pane.
+	probe, err := client.SnapshotPane(ctx, pane)
 	if err != nil {
 		return bindingEntry{}, checkEndpointFailure()
 	}
-	if probe.State != core.EndpointProbeLive {
+	if len(candidates) == 0 || probe.State != core.EndpointProbeLive {
 		return bindingEntry{}, nil
 	}
 	for _, candidate := range candidates {
@@ -579,9 +579,10 @@ func captureExternalCheck(ctx context.Context, root home.Root, target string, se
 
 // externalCaptureFailure is native check_command.rs capture_failure for an
 // external host: a driver refusal names the driver and its answer; another
-// error shows its HostError Display.
-// NOT PORTED (CLI-14): HostError Display for trust errors, which fall back
-// to the Go error text.
+// error shows its HostError Display (host.DriverFailure.HostText, which
+// covers untrusted drivers and Core's evidence).
+// NOT PORTED (CLI-14): HostError Display for ServerIds and Process errors,
+// which fall back to the Go error text.
 func externalCaptureFailure(hostName, paneID string, err error) *output.Failure {
 	prefix := fmt.Sprintf("Failed to capture pane %s on host %s: ", paneID, hostName)
 	var driver *host.DriverFailure
@@ -654,9 +655,8 @@ func capturePTYCheck(ctx context.Context, target, socket, paneID string, lines u
 		if errors.Is(err, pty.ErrCaptureRefused) {
 			message += "Host driver pty: the supervisor refused capture."
 		} else {
-			// NOT PORTED (CLI-14): HostError::Pty Display ("Built-in host:
-			// <io error>") with Rust's io error text.
-			message += "Built-in host: " + err.Error()
+			// HostError::Pty Display: "Built-in host: " and Rust's io error.
+			message += pty.HostErrorText(err)
 		}
 		return &output.Failure{Code: "ERROR", Message: message, Status: 1}
 	}

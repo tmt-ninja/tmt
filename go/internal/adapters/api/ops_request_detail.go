@@ -26,7 +26,11 @@ func (s *requestSession) respondOpsRequestDetail(ctx context.Context, request Re
 	if detail == nil {
 		return nil, &Fault{Code: "REQUEST_NOT_FOUND", Message: "Request was not found."}
 	}
-	return opsRequestDetailDocument(*detail), nil
+	sends, fault := s.terminalSendsFor(ctx, []core.RequestID{detail.Attempt.RequestID})
+	if fault != nil {
+		return nil, fault
+	}
+	return opsRequestDetailDocument(*detail, sends[detail.Attempt.RequestID], now), nil
 }
 
 // opsRequestSender is native item_document's sender object.
@@ -49,7 +53,8 @@ type opsMessageState struct {
 
 // opsRequestSummaryDocument is native request_history.rs item_document, in
 // its json! order; passthrough is appended as native does.
-func opsRequestSummaryDocument(detail core.OrchJobRequest, passthrough *core.RequestHistoryPassthrough) orderedObject {
+func opsRequestSummaryDocument(detail core.OrchJobRequest, send *core.TerminalSend, now uint64,
+	passthrough *core.RequestHistoryPassthrough) orderedObject {
 	attempt, view := detail.Attempt, detail.DeliveryView
 	var acknowledged any
 	if attempt.Route.Kind == core.RequestRouteInbox {
@@ -65,6 +70,9 @@ func opsRequestSummaryDocument(detail core.OrchJobRequest, passthrough *core.Req
 		{"mode", detail.Mode}, {"preparedAtMs", attempt.PreparedAtMs}, {"delivery", attempt.Status},
 		{"messageState", state}, {"recipientAcknowledged", acknowledged}, {"final", opsRequestFinal(detail.Final)},
 	}
+	if send != nil {
+		value.set("terminalSend", opsRequestTerminalSend(*send, now))
+	}
 	if passthrough != nil {
 		value.set("passthrough", opsRequestPassthrough(*passthrough))
 	}
@@ -73,8 +81,8 @@ func opsRequestSummaryDocument(detail core.OrchJobRequest, passthrough *core.Req
 
 // opsRequestDetailDocument is native encode_history_detail: keepReply, then
 // prompt, appended after the item.
-func opsRequestDetailDocument(detail core.RequestHistoryDetail) orderedObject {
-	value := opsRequestSummaryDocument(detail.OrchJobRequest, detail.Passthrough)
+func opsRequestDetailDocument(detail core.RequestHistoryDetail, send *core.TerminalSend, now uint64) orderedObject {
+	value := opsRequestSummaryDocument(detail.OrchJobRequest, send, now, detail.Passthrough)
 	if detail.KeepReply {
 		value.set("keepReply", true)
 	}

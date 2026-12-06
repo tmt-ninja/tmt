@@ -206,7 +206,7 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		var candidate *core.ResumeSnapshot
 		if err := store.Read(ctx, func(tx ports.StoreTx) error {
 			var err error
-			candidate, err = tx.Bindings().ReadAgyRememberedStart(session)
+			candidate, err = tx.Bindings().ReadRememberedStart(core.DriverAgy, session)
 			return err
 		}); err != nil || candidate == nil {
 			t.Fatalf("candidate = %+v, %v", candidate, err)
@@ -215,7 +215,7 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		paneProcess := probe.Panes[0]
 		claim := callerClaim{pane: pane, serverPID: probe.Server.PID, server: probe.Server,
 			process: core.ProcessIncarnation{PID: paneProcess.PID, StartIdentity: *paneProcess.Incarnation}}
-		selection := bindingSelection{id: owner.ID, agyStart: candidate}
+		selection := bindingSelection{id: owner.ID, rememberedStart: candidate}
 		drift := func() {
 			execSQL("UPDATE identity_session_preferences SET provider_session_id='drift' WHERE identity_id=?", owner.ID)
 		}
@@ -263,7 +263,7 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		var candidate *core.ResumeSnapshot
 		if err := store.Read(ctx, func(tx ports.StoreTx) error {
 			var err error
-			candidate, err = tx.Bindings().ReadAgyRememberedStart(session)
+			candidate, err = tx.Bindings().ReadRememberedStart(core.DriverAgy, session)
 			return err
 		}); err != nil || candidate == nil || candidate.PriorBinding == nil {
 			t.Fatalf("prior candidate = %+v: %v", candidate, err)
@@ -272,7 +272,7 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		// after the remembered-session selection.
 		execSQL("UPDATE bindings SET pane_incarnation='replacement-start',last_verified_at='2101' WHERE id=?", old.ID)
 		binder := newBindingCLI(store, nil)
-		if _, err := binder.reconcilePriorBinding(ctx, bindingSelection{id: owner.ID, agyStart: candidate}, candidate, core.EndpointProbe{State: core.EndpointProbeDead}); err == nil {
+		if _, err := binder.reconcilePriorBinding(ctx, bindingSelection{id: owner.ID, rememberedStart: candidate}, candidate, core.EndpointProbe{State: core.EndpointProbeDead}); err == nil {
 			t.Fatal("stale observation detached a changed binding")
 		}
 		exactCount("SELECT count(*) FROM bindings WHERE pane_incarnation='replacement-start' AND last_verified_at='2101'", 1)
@@ -358,7 +358,7 @@ func TestAgyExternalRememberedRebindCompensation(t *testing.T) {
 			var candidate *core.ResumeSnapshot
 			if err := store.Read(ctx, func(tx ports.StoreTx) error {
 				var err error
-				candidate, err = tx.Bindings().ReadAgyRememberedStart("exact-session")
+				candidate, err = tx.Bindings().ReadRememberedStart(core.DriverAgy, "exact-session")
 				return err
 			}); err != nil || candidate == nil {
 				t.Fatalf("candidate = %+v: %v", candidate, err)
@@ -403,7 +403,7 @@ func TestAgyExternalRememberedRebindCompensation(t *testing.T) {
 				},
 			}
 			binder := newBindingCLI(store, nil)
-			if probe := binder.bindAgyRememberedPane(ctx, root, claim, candidate, endpoint); probe != nil {
+			if probe := binder.bindRememberedPane(ctx, root, claim, candidate, endpoint); probe != nil {
 				t.Fatalf("failed publication activated: %+v", probe)
 			}
 			var bindings, reservations int

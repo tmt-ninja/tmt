@@ -27,18 +27,20 @@ import (
 var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
 
 type liveTalkHost struct {
-	launchChild func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
-	driver      func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
-	capture     func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
-	checkPaste  func(context.Context, home.Root, delivery.PasteTarget) error
-	deliver     func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
-	codexSend   func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
-	claudeSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeReplacement func(context.Context, uint64, core.ProcessIncarnation) (core.ProcessIncarnation, error)
+	launchChild       func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
+	driver            func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
+	capture           func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	checkPaste        func(context.Context, home.Root, delivery.PasteTarget) error
+	deliver           func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	codexSend         func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeSend        func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
 
 func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 	drivers := []ports.Driver{claude.Driver{}, codex.Driver{}, gemini.Driver{}}
 	return liveTalkHost{
+		claudeReplacement: (runtime.Observer{Process: process.Runner{}}).ObserveClaudeReplacement,
 		launchChild: func(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (bool, error) {
 			client, err := acquire()
 			if err != nil {
@@ -108,7 +110,7 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			if err != nil {
 				return err
 			}
-			_, err = delivery.CheckPasteTarget(ctx, client, client.Process, root, target)
+			_, err = delivery.CheckPasteTarget(ctx, snapshotPasteHost{client}, client.Process, root, target)
 			return err
 		},
 		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
@@ -116,10 +118,19 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			if err != nil {
 				return ports.DeliveryNotStarted, err
 			}
-			outcome, _, err := delivery.GuardedPaste(ctx, client, client.Process, root, target, input)
+			outcome, _, err := delivery.GuardedPaste(ctx, snapshotPasteHost{client}, client.Process, root, target, input)
 			return outcome, err
 		},
 	}
+}
+
+// snapshotPasteHost is talk's paste boundary: native host::driver::send
+// observes the recipient's pane through the endpoint snapshot (server
+// identity, one scoped list-panes) right before input.
+type snapshotPasteHost struct{ tmux.Client }
+
+func (h snapshotPasteHost) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+	return h.SnapshotPane(ctx, pane)
 }
 
 // tryCodexChannel uses only fresh endpoint and enrollment evidence for a
@@ -161,7 +172,13 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	if app.caller.probe == nil || app.live.driver == nil || classify && app.live.capture == nil || app.live.deliver == nil {
 		return nil, unready
 	}
-	probe, err := app.caller.probe(ctx, pane)
+	// Native host::driver::send observes the recipient's pane through the
+	// endpoint snapshot (show-options, one scoped list-panes) before input.
+	observe := app.caller.snapshot
+	if observe == nil {
+		observe = app.caller.probe
+	}
+	probe, err := observe(ctx, pane)
 	if err != nil || probe.State != core.EndpointProbeLive {
 		return nil, &output.Failure{Code: "RECONCILIATION_FAILED", Message: "Could not verify the recipient's tmux endpoint.", Status: 1}
 	}
@@ -244,6 +261,7 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 	if err != nil {
 		return talkFailure(err)
 	}
+	app.warnTalkOverlap(plan, prepared)
 	report := talkReport{RequestID: prepared.RequestID, Target: plan.target, Pane: target.Pane.PaneID}
 	if target.Binding != nil {
 		recipient := target.Identity
@@ -428,7 +446,10 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 	}
 	frame := payload.Message
 	if !plan.passthrough {
-		frame = output.RequestFrame(payload.Message, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
+		if prepared.InjectPreamble {
+			frame = "[SYSTEM: " + plan.preamble + "]\n\n" + frame
+		}
+		frame = output.RequestFrame(frame, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
 	}
 	return app.sendTalkFrame(ctx, plan, target, report, frame, deadline)
 }

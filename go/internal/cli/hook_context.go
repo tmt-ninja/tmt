@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -362,11 +363,15 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	return hookReport{context: text}
 }
 
+func canAdmitInitialHookKey(snapshot *core.ResumeSnapshot) bool {
+	return snapshot.PriorBinding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && snapshot.Selected == nil
+}
+
 func admitIndependentHookKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
 	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
 ) *core.ResumeSnapshot {
 	initial := *current.PriorBinding
-	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
+	if canAdmitInitialHookKey(current) {
 		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
 			Driver: driver, ProviderSession: session, ObservedAtMs: hookNowMs()}
 		var adopted bool
@@ -400,9 +405,23 @@ func admitIndependentHookKey(ctx context.Context, store ports.Store, current *co
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
 	lifecycle claude.Lifecycle, model *string,
 ) (output.Report, bool) {
-	return app.withIndependentClaude(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
-		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
+	return app.withIndependentClaude(ctx, root, nil, app.independentClaudeLifecycle(ctx, root, body, lifecycle, model))
+}
+
+func (app application) independentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
+	lifecycle claude.Lifecycle, model *string,
+) independentHookUse {
+	return func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, runtime core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		// Native provider_hook_command.rs:299–334 admits the first proved
+		// key before running the normal independent startup observation.
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && canAdmitInitialHookKey(current) {
+			current = admitIndependentHookKey(ctx, store, current, runtime, core.DriverClaude, lifecycle.Session, read)
+			if current == nil {
+				return hookReport{}
+			}
+		}
 		binding := *current.PriorBinding
 		state := binding.Session
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
@@ -450,7 +469,7 @@ func (app application) runIndependentClaudeLifecycle(ctx context.Context, root h
 		app.refreshHookPaneBadge(ctx, root, binding)
 		noteHookWorkspace(ctx, binding.Server)
 		return hookReport{context: context}
-	})
+	}
 }
 
 // Native Claude host evidence: a present CLAUDE_PID must name the proved main process.
@@ -574,7 +593,7 @@ func unboundHookContext() string {
 // pane's single main process, the pane carries no marker and storage has no
 // binding for it. Only the fixed naming hint is printed, never identity data.
 // Native first rebinds a saved identity that remembers this exact session
-// (bind_remembered); Go has not ported that rebind (GO2-22).
+// (bind_remembered, see session below).
 //
 // The second result is native's Err: once a caller pane is claimed, a failed
 // probe, process proof or storage read, or a marked pane with no binding
@@ -582,49 +601,72 @@ func unboundHookContext() string {
 // with no pane to observe, or no store, is Caller::Unobserved and silent.
 // observed, when set, is the callback's own earlier caller observation, so
 // the pane is resolved once (native resolves its caller once per callback).
-func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation) (string, bool) {
+//
+// session is the starting event's provider session, or empty for any other
+// event. A start in an unmarked pane with no binding first tries native
+// bind_remembered; rebound, its fresh pane probe, continues the callback as
+// Bound.
+func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation,
+	session string,
+) (text string, failed bool, rebound *core.EndpointProbe) {
 	// Without storage there is no binding evidence; observe nothing more.
 	if info, err := os.Lstat(root.Database); err != nil || !info.Mode().IsRegular() {
-		return "", false
+		return "", false, nil
 	}
 	var current hookCallerObservation
 	if observed != nil {
 		current = *observed
+	} else if app.startingHookOffTmux(root) {
+		// Native observed_hook_pane resolves a built-in member or an
+		// approved external pane through Host::for_verified_caller.
+		var failure *output.Failure
+		current, failure = app.observeStartingHookCaller(ctx, root)
+		if failure != nil {
+			// Unobserved, as the tmux-only observation left it before.
+			return "", false, nil
+		}
 	} else {
 		var failure *output.Failure
 		var claimed bool
 		current.claim, current.probe, failure, claimed = app.caller.observeHookCaller(ctx)
 		if failure != nil {
-			return "", claimed
+			return "", claimed, nil
 		}
 	}
 	claim, probe := current.claim, current.probe
 	if len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID {
-		return "", true
+		return "", true, nil
 	}
 	main, err := runtime.Observer{Process: process.Runner{}}.MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
 	if err != nil || !main.Valid() {
-		return "", true
+		return "", true, nil
 	}
 	if provider == "claude" && !claudeHookPIDMatches(app.caller.lookup, main.PID) {
-		return "", true
+		return "", true, nil
 	}
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	snapshot, err := storage.ReadCallerContext(ctx, root, key, uint64(wallClock{}.NowMs()))
 	switch {
 	case err != nil:
-		return "", true
+		return "", true, nil
 	case snapshot != nil:
 		// A stored binding is Caller::Bound; that unscoped branch is not ported (CLI-29).
-		return "", false
+		return "", false, nil
 	case probe.Panes[0].Marker != nil:
-		return "", true
+		return "", true, nil
 	}
-	return unboundHookContext(), false
+	if fresh := app.rebindRememberedHookCaller(ctx, root, current, core.DriverName(provider), session); fresh != nil {
+		return "", false, fresh
+	}
+	return unboundHookContext(), false, nil
 }
 
 // hookCallerObservation is one callback's caller claim and pane probe.
 type hookCallerObservation struct {
 	claim callerClaim
 	probe core.EndpointProbe
+	// member or external is the built-in or external caller's evidence,
+	// when the observation came from observeStartingHookCaller.
+	member   *pty.MemberCallerEvidence
+	external *host.ExternalHookCaller
 }

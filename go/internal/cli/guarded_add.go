@@ -239,7 +239,9 @@ func (b bindingCLI) guardedOwner(ctx context.Context, target discoveryCandidate,
 	if fence.marker != nil && (selected.orphan == nil || selected.orphan.marker != *fence.marker) {
 		return bindingEntry{}, false, bindingUnverified()
 	}
-	if existing.binding != nil {
+	// The binding a move stopped is not a competitor: native move_binding
+	// binds the destination over it, as the tmux bind skips it.
+	if existing.binding != nil && !movedBinding(existing.binding, selected.moving) {
 		state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.guardedRecordedProbe(ctx, *existing.binding))
 		switch state {
 		case core.BindingActive:

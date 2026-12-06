@@ -38,7 +38,7 @@ type bindingSelection struct {
 	savedNameEntry     *bindingEntry
 	resume             *core.ResumeSnapshot
 	freshResume        *core.ResumeSnapshot
-	agyStart           *core.ResumeSnapshot
+	rememberedStart    *core.ResumeSnapshot
 	resumePlan         core.ResumePlan
 	frozen             *tmux.PaneSnapshot
 	guardedName        bool
@@ -62,9 +62,12 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	var ref ports.PaneRef
 	var caller callerClaim
 	var rawName string
-	var externalTarget, externalHost string
+	var externalTarget host.ResolvedExternalTarget
+	var externalHost string
 	approvals := host.ReadExternalApprovals(b.root)
-	if selection.renameAuto {
+	if selection.renameAuto && (b.externalCaller != nil || b.ptyCaller != nil) {
+		rawName = inv.operands[0]
+	} else if selection.renameAuto {
 		claim, failure := b.callerClaim(ctx)
 		if failure != nil {
 			return failure
@@ -83,7 +86,12 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		}
 		if name := approvals.TargetHost(core.TargetText(target)); name != "" {
 			// Native preflight: Host::for_target(pane).resolve_target.
-			externalTarget, externalHost = target, name
+			var failure *output.Failure
+			externalHost = name
+			externalTarget, failure = resolveExternalBindingTarget(ctx, approvals, name, target)
+			if failure != nil {
+				return failure
+			}
 		} else {
 			var failure *output.Failure
 			ref, failure = b.resolve(ctx, inv.options["socket"], target)
@@ -91,6 +99,10 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 				return failure
 			}
 		}
+	}
+	enabled, failure := bindingBadgeSetting(b.root)
+	if failure != nil {
+		return failure
 	}
 	name, err := b.targets.ValidateName(rawName)
 	if err != nil {
@@ -103,59 +115,97 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	selection.reconcileSavedName = inv.path[0] == "add" && !inv.has("expect")
 	selection.reconcileTemporaryName = selection.reconcileSavedName
 	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
-	if externalHost != "" {
-		entry, endpoint, failure := b.bindExternalTarget(ctx, approvals, externalHost, externalTarget, selection)
+	return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
+		b.store = store
+		if selection.renameAuto && b.ptyCaller != nil {
+			// Native name on the built-in host: the caller's member pane
+			// binds through its supervisor's publication.
+			entry, failure := b.bindPTY(ctx, b.root, *b.ptyCaller, selection)
+			if failure != nil {
+				return failure
+			}
+			// Native name_bound_agent asks every non-tmux host to name the
+			// agent; the built-in host has no agent names (not_linked).
+			report := bindingSuccess(entry)
+			report.badge = nil
+			report.document = struct {
+				boundIdentityDocument
+				AgentName map[string]string    `json:"agentName"`
+				Session   bindingCallerSession `json:"session"`
+			}{boundIdentityJSON(entry.identity, entry.binding.PaneID), map[string]string{"status": "not_linked"}, bindingCallerSession{}}
+			return report
+		}
+		if selection.renameAuto && b.externalCaller != nil {
+			entry, failure := b.bindExternalCaller(ctx, b.root, b.externalCaller, selection)
+			if failure != nil {
+				return failure
+			}
+			endpoint, err := approvals.OpenAdoption(ctx, process.Runner{}, entry.binding.PaneID)
+			if err != nil || endpoint == nil {
+				return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+			}
+			return b.externalBoundReport(ctx, entry, endpoint)
+		}
+		if externalTarget.PaneID != "" {
+			entry, endpoint, failure := b.bindExternalTarget(ctx, approvals, externalHost, externalTarget, selection)
+			if failure != nil {
+				return failure
+			}
+			return b.externalBoundReport(ctx, entry, endpoint)
+		}
+		entry, failure := b.bind(ctx, ref, caller, selection)
 		if failure != nil {
 			return failure
 		}
-		// Native applies Bound cosmetics before naming the agent.
-		if _, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *entry.identity); err != nil {
-			return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
-		}
-		names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *entry.identity)
-		if failure != nil {
-			return failure
-		}
-		report := bindingSuccess(entry).(bindingReport)
-		report.badge = nil
-		report.document = struct {
-			boundIdentityDocument
-			AgentName map[string]string    `json:"agentName,omitempty"`
-			Warnings  []map[string]string  `json:"warnings,omitempty"`
-			Session   bindingCallerSession `json:"session"`
-		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
-		return guardedAddSuccess{report, names.diagnostic, names.hint}
+		report := bindingSuccess(entry)
+		report.badge.enabled = &enabled
+		return report
+	})
+}
+
+// externalBoundReport is native's Bound presentation on an approved
+// external host, for an explicit target or the caller's own pane.
+func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry, endpoint *host.ExternalAdoption) output.Report {
+	// Native applies Bound cosmetics before naming the agent.
+	if _, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *entry.identity); err != nil {
+		return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
 	}
-	entry, failure := b.bind(ctx, ref, caller, selection)
+	names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *entry.identity)
 	if failure != nil {
 		return failure
 	}
-	return bindingSuccess(entry)
+	report := bindingSuccess(entry)
+	report.badge = nil
+	report.document = struct {
+		boundIdentityDocument
+		AgentName map[string]string    `json:"agentName,omitempty"`
+		Warnings  []map[string]string  `json:"warnings,omitempty"`
+		Session   bindingCallerSession `json:"session"`
+	}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
+	return guardedAddSuccess{report, names.diagnostic, names.hint}
 }
 
-// bindExternalTarget is native add for a target in an approved external
-// host's syntax: preflight resolve_target, then core
-// bind_identity_with_creation through the host's session, here the shared
-// bindExternal with a recheck that the observed pane is unchanged.
-// The caller names the agent afterwards like guarded add.
-// NOT PORTED (GO1-03): name_auto_identity reuse, claiming a stale marker on
-// the pane, rebinding a lost temporary identity (native retires it first)
-// and the pane badge; guardedOwner refuses each rather than binding.
-func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.ExternalApprovals, name, target string,
-	selection bindingSelection,
-) (bindingEntry, *host.ExternalAdoption, *output.Failure) {
-	runner := process.Runner{}
-	resolved, err := approvals.ResolveTarget(ctx, runner, name, core.TargetText(target))
+// Resolve the external pane in preflight before reading binding settings.
+func resolveExternalBindingTarget(ctx context.Context, approvals host.ExternalApprovals, name, target string) (host.ResolvedExternalTarget, *output.Failure) {
+	resolved, err := approvals.ResolveTarget(ctx, process.Runner{}, name, core.TargetText(target))
 	if errors.Is(err, host.ErrDriverUnavailable) {
-		return bindingEntry{}, nil, bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
+		return resolved, bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
 	}
 	if err != nil {
-		return bindingEntry{}, nil, externalEndpointFailure(err, nil)
+		return resolved, externalEndpointFailure(err, nil)
 	}
 	if resolved.PaneID == "" {
-		return bindingEntry{}, nil, bindingPaneMissing(target)
+		return resolved, bindingPaneMissing(target)
 	}
-	endpoint, err := approvals.OpenAdoption(ctx, runner, resolved.PaneID)
+	return resolved, nil
+}
+
+// bindExternalTarget rechecks the resolved external pane through the shared
+// publication path before binding and subsequent agent naming.
+func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.ExternalApprovals, name string, resolved host.ResolvedExternalTarget,
+	selection bindingSelection,
+) (bindingEntry, *host.ExternalAdoption, *output.Failure) {
+	endpoint, err := approvals.OpenAdoption(ctx, process.Runner{}, resolved.PaneID)
 	if err != nil {
 		return bindingEntry{}, nil, guardedDriverFailure(err)
 	}
@@ -174,7 +224,7 @@ func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.Exter
 	return entry, endpoint, failure
 }
 
-func bindingSuccess(entry bindingEntry) output.Report {
+func bindingSuccess(entry bindingEntry) bindingReport {
 	return bindingReport{
 		server: workspaceBindingServer(entry.binding),
 		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
@@ -190,7 +240,9 @@ func bindingSuccess(entry bindingEntry) output.Report {
 
 func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, caller callerClaim) bool {
 	if caller.process.PID == 0 {
-		return b.paneDetails(ctx, ref) != nil
+		// One read of the exact pane, never the whole inventory.
+		listed, err := b.host.PaneListed(ctx, ref)
+		return err == nil && listed
 	}
 	host, ok := b.host.(markedHost)
 	if !ok {
@@ -206,8 +258,17 @@ func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, cal
 
 // bind is shared by add/name and the run composition. The supplied reference
 // is an exact pane on an explicit socket. caller pins the server and any ancestry evidence.
-func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (bindingEntry, *output.Failure) {
-	if selected.agyStart != nil && (selected.id != selected.agyStart.Identity.ID || selected.id == "" ||
+func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (entry bindingEntry, failure *output.Failure) {
+	// Native bind_with_origin creates or resolves the named identity after
+	// the pane preflight and before observe_for_binding, so a failure past
+	// the preflight leaves what native's creation left (settleCreation).
+	created, original := false, selected
+	defer func() {
+		if failure != nil && created {
+			failure = b.settleCreation(ctx, original, failure)
+		}
+	}()
+	if selected.rememberedStart != nil && (selected.id != selected.rememberedStart.Identity.ID || selected.id == "" ||
 		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||
 		caller.process.PID == 0 || caller.server.ID == "") {
 		return bindingEntry{}, bindingUnverified()
@@ -221,8 +282,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 		return bindingEntry{}, bindingPaneMissing(ref.PaneID)
 	}
+	created = true
 	serverID := caller.server.ID
-	if selected.agyStart == nil {
+	if selected.rememberedStart == nil {
 		var err error
 		serverID, err = b.host.EnsureServerID(ctx, ref.Server)
 		if err != nil {
@@ -238,11 +300,13 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if selected.frozen != nil && !b.stillFrozen(ctx, *selected.frozen, probe.Server, pane) {
 		return bindingEntry{}, bindingUnverified()
 	}
-	if selected.agyStart != nil && (serverID == "" || pane.Marker != nil) {
+	if selected.rememberedStart != nil && (serverID == "" || pane.Marker != nil) {
 		return bindingEntry{}, bindingUnverified()
 	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
 	if entry, found, failure := b.reuseAutomatic(ctx, key, probe, selected); failure != nil || found {
+		// Native name_auto_identity is its own path, with no creation.
+		created = false
 		return entry, failure
 	}
 	if selected.renameAuto {
@@ -253,15 +317,17 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if pane.Marker == nil {
 		legacy, err = b.host.LegacyBindingMarker(ctx, ref)
 		if err != nil || legacy != "" && !selected.explicitLegacy {
+			// Native refuse_automatic_legacy is part of the preflight.
+			created = false
 			return bindingEntry{}, bindingUnverified()
 		}
 	}
-	if snapshot := selected.agyStart; snapshot != nil && snapshot.PriorBinding != nil {
-		selected.agyStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
+	if snapshot := selected.rememberedStart; snapshot != nil && snapshot.PriorBinding != nil {
+		selected.rememberedStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
-		if selected.agyStart.PriorBinding != nil {
+		if selected.rememberedStart.PriorBinding != nil {
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
 		}
 	}
@@ -782,12 +848,12 @@ func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) e
 			return bindingUnverified()
 		}
 	}
-	if selected.agyStart != nil {
-		expected := selected.agyStart
+	if selected.rememberedStart != nil {
+		expected := selected.rememberedStart
 		if selected.id != expected.Identity.ID || expected.Selected == nil {
 			return bindingUnverified()
 		}
-		current, err := tx.Bindings().ReadAgyRememberedStart(expected.Selected.ProviderSession)
+		current, err := tx.Bindings().ReadRememberedStart(expected.Selected.Driver, expected.Selected.ProviderSession)
 		if err != nil {
 			return err
 		}
@@ -969,6 +1035,52 @@ func (b bindingCLI) compensatePublication(ctx context.Context, reservation core.
 	})
 }
 
+// settleCreation gives a failed ordinary bind (add, name, run) native's
+// durable outcome. Native bind_with_origin commits the named identity's
+// creation (identity::create_or_resolve) before observe_for_binding; Go
+// checks first and creates with the reservation. When the name had no
+// identity, the failure is therefore preceded by that creation here: kept
+// for an uncertain outcome (a later retry binds it), and retired at once
+// for a deterministic refusal when temporary, in abandon_creation's own
+// transaction (native operations.rs:1025-1060). A failed creation is the
+// command's error instead, as native creates before binding. An identity chosen by id, a
+// resume, a remembered start and guarded add create nothing, as in native.
+// The refusal is what the user acts on: native CleanupFailed renders as
+// binding_failure(error).with_secondary_error(cleanup) (binding_error.rs),
+// and tmt-command-output keeps secondary errors out of the human and JSON
+// output, so a failed settle returns the refusal unchanged.
+func (b bindingCLI) settleCreation(ctx context.Context, selected bindingSelection, failure *output.Failure) *output.Failure {
+	if selected.id != "" || selected.guardedName || selected.resume != nil || selected.freshResume != nil ||
+		selected.rememberedStart != nil || selected.name.CanonicalName() == "" {
+		return failure
+	}
+	refused := failure.Code == "PANE_ALREADY_BOUND" || failure.Code == "NAME_ALREADY_ACTIVE" ||
+		failure.Code == "PANE_NOT_FOUND" || failure.Code == "PANE_CHANGED"
+	// Native commits the creation in its own transaction first; its
+	// failure is the command's error (BindingError::Repository).
+	var created *core.Identity
+	if err := b.store.Write(ctx, func(tx ports.StoreTx) error {
+		current, err := readBindingSelection(tx, selected)
+		if err != nil || current.identity != nil {
+			return err
+		}
+		created, err = insertBindingIdentity(tx, selected, b.now())
+		return err
+	}); err != nil {
+		return bindingRejected(err)
+	}
+	if created == nil || !refused || created.Lifetime != core.LifetimeTemporary {
+		return failure
+	}
+	// abandon_creation's own transaction; a failed retire is only native's
+	// secondary error.
+	_ = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		_, err := tx.Identities().Retire(*created, nil, true, b.now())
+		return err
+	})
+	return failure
+}
+
 func insertBindingIdentity(tx ports.StoreTx, selected bindingSelection, now uint64) (*core.Identity, error) {
 	id := core.IdentityID(talkUUID())
 	lifetime := core.LifetimeTemporary
@@ -1062,7 +1174,7 @@ func renameBindingIdentity(tx ports.StoreTx, current core.Identity, name core.Va
 	return renamed, err
 }
 
-func (b bindingCLI) rename(ctx context.Context, selector, change string) output.Report {
+func (b bindingCLI) rename(ctx context.Context, selector, change string, enabled bool) output.Report {
 	name, err := b.targets.ValidateName(change)
 	if err != nil {
 		return bindingRejected(err)
@@ -1134,7 +1246,7 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 			ok, _ := b.host.PublishBinding(ctx, *entry.binding, *renamed)
 			pane = &refresh{ID: entry.binding.PaneID, Updated: ok}
 			if ok {
-				badge = &paneBadgeUpdate{binding: entry.binding, identity: *renamed, explicit: true}
+				badge = &paneBadgeUpdate{binding: entry.binding, identity: *renamed, explicit: true, enabled: &enabled}
 			}
 		}
 	}

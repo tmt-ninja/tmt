@@ -60,8 +60,14 @@ func (s *requestSession) respondOpsAuxiliaryRun(ctx context.Context, request Req
 	if !ok {
 		return nil, invalid()
 	}
-	input.Command = script
-	binding, fault := s.opsAuxiliaryMember(ctx, input.IdentityID)
+	return s.runOpsAuxiliary(ctx, input.IdentityID, input.TerminalID, script)
+}
+
+// runOpsAuxiliary is native api/terminal.rs run after decoding: the one
+// admission that types into a member's extra terminal (terminal.run and an
+// allowed terminal send).
+func (s *requestSession) runOpsAuxiliary(ctx context.Context, identity core.IdentityID, terminal, command string) (any, *Fault) {
+	binding, fault := s.opsAuxiliaryMember(ctx, identity)
 	if fault != nil {
 		return nil, fault
 	}
@@ -69,9 +75,9 @@ func (s *requestSession) respondOpsAuxiliaryRun(ctx context.Context, request Req
 	if fault != nil {
 		return nil, noOpsAuxiliaryMember()
 	}
-	result, err := pty.RunAuxiliary(ctx, s.root, input.TerminalID, pty.AuxiliaryOwner{
-		Identity: input.IdentityID, Member: member,
-	}, input.Command)
+	result, err := pty.RunAuxiliary(ctx, s.root, terminal, pty.AuxiliaryOwner{
+		Identity: identity, Member: member,
+	}, command)
 	if err != nil {
 		return nil, opsAuxiliaryRunFault(err)
 	}
@@ -82,7 +88,7 @@ func (s *requestSession) respondOpsAuxiliaryRun(ctx context.Context, request Req
 			IdentityID core.IdentityID `json:"identityId"`
 			TerminalID string          `json:"terminalId"`
 			Submitted  bool            `json:"submitted"`
-		}{input.IdentityID, input.TerminalID, true}, nil
+		}{identity, terminal, true}, nil
 	case ptyprotocol.TerminalRunBusy:
 		return nil, &Fault{Code: "TERMINAL_BUSY", Message: "The terminal's shell is not idle; nothing was submitted."}
 	case ptyprotocol.TerminalRunEnded:

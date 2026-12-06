@@ -18,8 +18,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -39,6 +41,15 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
+	// Native run_observed requires channel opt-in before resolving the launch host.
+	if failure := requireLaunchChannel(root, inv); failure != nil {
+		return fail(failure)
+	}
+	providers, failure := readLaunchProviders(root)
+	if failure != nil {
+		return fail(failure)
+	}
+	app.providers = providers
 	builtin := inv.options["host"] == "pty"
 	var member *pty.MemberCallerEvidence
 	if builtin {
@@ -54,26 +65,46 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 		}
 	}
-	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
-		if app.callerInHerdr(ctx, root) {
-			// NOT PORTED (CLI-25 slice 2): A resume in the caller's herdr pane.
-			return fail(bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3))
+	// Native run_observed: Host::for_caller elects the caller's herdr pane
+	// for an explicit --host herdr or no host; any other explicit host the
+	// caller is not in is refused before any state is read.
+	var herdr *host.ExternalFocusCaller
+	if selected := inv.options["host"]; !builtin && selected != "tmux" {
+		herdr = app.herdrCaller(ctx, root)
+		if selected != "" && herdr == nil {
+			return fail(externalHostRefused(selected))
 		}
-		return fail(externalHostRefused(host))
+	} else if selected == "tmux" && app.callerInHerdr(ctx, root) {
+		return fail(externalHostRefused("tmux"))
 	}
 	for _, option := range []string{"model", "effort"} {
 		if inv.has(option) && !validResumeSetting(inv.options[option]) {
 			return fail(bindingFailure("RESUME_SETTINGS_INVALID", "Model and effort must be bounded, non-option tokens.", 1))
 		}
 	}
+	// Native resume_command.rs execute: a named resume goes straight to
+	// run_observed, which starts the built-in host for a caller in no host
+	// with no --host (run_command.rs:270-279). Only the executable itself
+	// may start the built-in host (processEntry).
+	if !builtin && herdr == nil && inv.options["host"] == "" && len(inv.operands) > 0 &&
+		app.processEntry && app.callerOutsideAnyHost(root) {
+		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
+	}
 
 	bindings := newBindingCLI(app.store, app.caller.lookup)
-	selection, failure := app.selectResumeIdentity(ctx, inv)
+	var selection identitySelection
+	if herdr != nil {
+		// Native resume_command.rs prepare: no name selects the identity
+		// bound to the caller's pane, then resumes it by name.
+		selection.explicit, failure = app.resumeOperandOrExternalCaller(ctx, root, inv, herdr)
+	} else {
+		selection, failure = app.selectResumeIdentity(ctx, inv)
+	}
 	if failure != nil {
 		return fail(failure)
 	}
 	var claim callerClaim
-	if member == nil && (selection.explicit != nil || selection.claim != (callerClaim{})) {
+	if member == nil && herdr == nil && (selection.explicit != nil || selection.claim != (callerClaim{})) {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
 			return fail(launchCallerUnverified())
@@ -93,14 +124,29 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		closeStore = sync.OnceValue(opened.Close)
 		store = opened
 	}
-	defer app.finishObservedRun(ctx, root, member == nil, closeStore, stderr, "could not close remembered session state")
+	defer app.finishObservedRun(ctx, root, member == nil && herdr == nil, closeStore, stderr, "could not close remembered session state")
 	bindings.store = store
+	// The caller's pane a resume binds: its tmux pane, read through the
+	// bindings as they are when the bind runs, or its external pane.
+	destination := resumeDestination{
+		verified: func(ctx context.Context) bool { return bindings.tmuxDestinationVerified(ctx, claim) },
+		bind: func(ctx context.Context, selected bindingSelection) (bindingEntry, *output.Failure) {
+			return bindings.bind(ctx, claim.pane, claim, selected)
+		},
+	}
+	if herdr != nil {
+		bindings.root = root
+		destination = app.externalResumeDestination(root, bindings, herdr)
+	}
 	// Native parser.rs: --driver always moves (move_running), so --move
 	// with --driver is the switch; in a built-in member the member is the
 	// destination (run_command/pty.rs re-entry, then move_session).
 	target := bindings.tmuxMoveTarget(claim)
-	if member != nil {
+	switch {
+	case member != nil:
 		target = bindings.memberMoveTarget(root, *member)
+	case herdr != nil:
+		target = bindings.externalMoveTarget(root, herdr)
 	}
 	if inv.has("driver") {
 		return app.runResumeSwitch(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
@@ -112,11 +158,11 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return app.runFreshPTYResume(ctx, root, inv, bindings, selection, *member, closeStore, stdout, stderr)
 	}
 	if inv.has("new") {
-		return app.runResumeFresh(ctx, root, inv, bindings, store, selection, claim, closeStore, stdout, stderr)
+		return app.runResumeFresh(ctx, root, inv, bindings, store, selection, destination, closeStore, stdout, stderr)
 	}
 	var snapshot *core.ResumeSnapshot
 	if member == nil {
-		snapshot, failure = bindings.reconcileResumeSnapshot(ctx, selection, claim, stderr)
+		snapshot, failure = bindings.reconcileResumeSnapshot(ctx, selection, destination, stderr)
 	} else {
 		snapshot, failure = bindings.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, func() bool {
 			fresh, err := pty.ObserveMemberCaller(ctx, root, member.PaneID, member.Socket, os.Getpid())
@@ -126,7 +172,12 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if failure != nil {
 		return fail(failure)
 	}
-	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), app.caller.lookup); failure != nil {
+	probe := app.caller.lookup
+	if snapshot.Selected != nil {
+		// Native resume.rs probes the provider tree the exact launch would use.
+		probe = providerProbeLookup(probe, app.providers.ChildEnvironment(string(snapshot.Selected.Driver)))
+	}
+	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), probe); failure != nil {
 		return fail(failure)
 	}
 	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
@@ -141,7 +192,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if app.launch == nil {
 		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
 	}
-	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr)
+	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr, app.providers)
 	if failure != nil {
 		return fail(failure)
 	}
@@ -149,7 +200,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	bindings.root = root
 	var entry bindingEntry
 	if member == nil {
-		entry, failure = bindings.bindExactResume(ctx, claim, plan)
+		entry, failure = bindings.bindExactResume(ctx, destination, plan)
 	} else {
 		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
 	}
@@ -159,11 +210,31 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
 }
 
-func (b bindingCLI) bindExactResume(ctx context.Context, claim callerClaim, plan runPlan) (bindingEntry, *output.Failure) {
+func (b bindingCLI) bindExactResume(ctx context.Context, destination resumeDestination, plan runPlan) (bindingEntry, *output.Failure) {
 	if plan.binding.resume == nil || plan.resume == nil || !sameResumePlan(plan.binding.resumePlan, plan.resume.ResumePlan) {
 		return bindingEntry{}, resumeConflict()
 	}
-	return b.bind(ctx, claim.pane, claim, plan.binding)
+	return destination.bind(ctx, plan.binding)
+}
+
+// resumeDestination is the caller's pane a resume reconciles against and
+// binds: verified rechecks it before any reconciliation writes; bind is
+// that host's bind.
+type resumeDestination struct {
+	verified func(context.Context) bool
+	bind     func(context.Context, bindingSelection) (bindingEntry, *output.Failure)
+}
+
+// resumeOperandOrExternalCaller is the resume name in an external pane:
+// the operand, else the identity bound to the caller's pane (nil when it
+// is unbound, which resolveResumeIdentity refuses like the tmux caller).
+func (app application) resumeOperandOrExternalCaller(ctx context.Context, root home.Root, inv invocation,
+	caller *host.ExternalFocusCaller,
+) (*string, *output.Failure) {
+	if len(inv.operands) > 0 {
+		return &inv.operands[0], nil
+	}
+	return externalCallerIdentity(ctx, root, caller)
 }
 
 func sameResumePlan(a, b core.ResumePlan) bool {
@@ -328,15 +399,17 @@ func resolveResumeIdentity(tx ports.StoreTx, selection identitySelection) (*core
 
 // Reconciliation is its own transaction. Its diagnostics and effects survive
 // a later eligibility failure, and only the returned successor can launch.
-func (b bindingCLI) reconcileResumeSnapshot(ctx context.Context, selection identitySelection, claim callerClaim, stderr io.Writer) (*core.ResumeSnapshot, *output.Failure) {
-	return b.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, func() bool {
-		if b.discover == nil {
-			return false
-		}
-		caller, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
-		return err == nil && caller.Pane == claim.pane && caller.Server.PID == claim.serverPID &&
-			(claim.process.PID == 0 || caller.Process == claim.process && claim.matchesServer(caller.Server))
-	})
+func (b bindingCLI) reconcileResumeSnapshot(ctx context.Context, selection identitySelection, destination resumeDestination, stderr io.Writer) (*core.ResumeSnapshot, *output.Failure) {
+	return b.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, func() bool { return destination.verified(ctx) })
+}
+
+func (b bindingCLI) tmuxDestinationVerified(ctx context.Context, claim callerClaim) bool {
+	if b.discover == nil {
+		return false
+	}
+	caller, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+	return err == nil && caller.Pane == claim.pane && caller.Server.PID == claim.serverPID &&
+		(claim.process.PID == 0 || caller.Process == claim.process && claim.matchesServer(caller.Server))
 }
 
 func (b bindingCLI) reconcileResumeAfterDestinationCheck(ctx context.Context, selection identitySelection,
@@ -521,7 +594,10 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 	}
 	pid := binding.Session.Runtime.PID
 	var observed runtime.Observation
-	if observe != nil && pid > 0 && pid <= math.MaxInt32 && (binding.Server.Host == "tmux" || binding.Server.Host == "pty") {
+	// Native preflight_attached (run_command/resume.rs:26-64) observes the
+	// recorded process on every host: the agent is a local process whether
+	// its pane is tmux, the built-in host or an approved external host.
+	if observe != nil && pid > 0 && pid <= math.MaxInt32 {
 		expected := runtime.Incarnation{PID: int(pid), Start: binding.Session.Runtime.StartIdentity}
 		var err error
 		observed, err = observe(ctx, expected.PID)
@@ -566,7 +642,28 @@ func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnap
 	return failure
 }
 
-func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan, stderr io.Writer) (runPlan, *output.Failure) {
+// prepareExactResume resumes the selected session. Native run.rs applies
+// the session driver's providers.toml environment to a resumed child (never
+// its command) and refuses a message channel when that changes the child.
+func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan,
+	stderr io.Writer, providers providerconfig.Config) (runPlan, *output.Failure) {
+	plan, failure := exactResumePlan(ctx, root, inv, snapshot, selected, stderr)
+	if failure != nil || snapshot.Selected == nil {
+		return plan, failure
+	}
+	fileEnv := providers.ChildEnvironment(string(snapshot.Selected.Driver))
+	if len(fileEnv) == 0 {
+		return plan, nil
+	}
+	if (plan.claudeChannel || plan.piChannel || plan.codexChannel != nil) && providerEnvChangesChild(fileEnv, invoke.LookupEnv) {
+		return runPlan{}, resumeChannelFailure(inv, snapshot.Identity.Name, providerEnvChannelRefused())
+	}
+	plan.command.Env = invoke.OverlayEnv(plan.command.Env, fileEnv)
+	plan.fileSettings = true
+	return plan, nil
+}
+
+func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan, stderr io.Writer) (runPlan, *output.Failure) {
 	session := snapshot.Selected
 	if session == nil {
 		return runPlan{}, resumeConflict()

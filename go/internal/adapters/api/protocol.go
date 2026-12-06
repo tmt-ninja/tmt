@@ -367,6 +367,24 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 			return encodeFault(fault)
 		}
 		value = result
+	case opsTerminalSendsList, opsTerminalSendsAnswer:
+		var result any
+		var fault *Fault
+		if request.Operation == opsTerminalSendsList {
+			result, fault = s.respondTerminalSendsList(ctx, request)
+		} else {
+			result, fault = s.respondTerminalSendsAnswer(ctx, request)
+		}
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
+	case opsTerminalRead:
+		result, fault := s.respondOpsTerminalRead(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsTerminalOpen, opsTerminalList:
 		result, fault := s.respondOpsAuxiliary(ctx, request)
 		if fault != nil {
@@ -678,7 +696,7 @@ var nativeOperationOrder = []string{
 	"requests.show", "keptReplies.list", "keptReplies.show", "keptReplies.remove", "keptReplies.add",
 	"requests.sendNow",
 	"requests.ack", "responses.recent", "responses.timeline", "pane.screen", "terminal.stream",
-	"terminal.resume", "terminal.relaunch", "terminal.open", "terminal.run", "terminal.list", "terminal.close",
+	"terminal.resume", "terminal.relaunch", "terminal.open", "terminal.run", "terminal.list", "terminal.read", "terminal.close", "terminalSends.list", "terminalSends.answer",
 	"terminal.command.target", "terminal.command.run", "terminal.command.keep", "terminal.saved.list",
 	"terminal.saved.get", "terminal.saved.move", "terminal.saved.remove", "terminal.saved.openShell",
 	"shell.run", "forms.list", "forms.answer", "dispatch.show", "dispatch.create", "rooms.write",

@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -28,6 +29,9 @@ import (
 
 type bindingHost interface {
 	ProbeBinding(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	// SnapshotPane is native current_snapshot of the caller's own pane.
+	SnapshotPane(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	PaneListed(context.Context, ports.PaneRef) (bool, error)
 	ProbeBindings(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, error)
 	EnsureServerID(context.Context, string) (string, error)
 	PublishBinding(context.Context, core.Binding, core.Identity) (bool, error)
@@ -49,9 +53,18 @@ type bindingCLI struct {
 	process  func(context.Context, int) (runtime.Observation, error)
 	ancestry func(context.Context, int, int, int) (bool, error)
 	here     *tmux.PaneSnapshot
+	// hereExternal is ls --here's caller session on an approved external
+	// host: its pane target before ':', empty when the target has none.
+	hereExternal *string
 	// caller is the caller pane a command resolved before opening storage.
 	caller *callerClaim
-	now    func() uint64
+	// externalCaller is instead the caller's verified pane on an approved
+	// external host, resolved at the same point.
+	externalCaller *host.ExternalFocusCaller
+	// ptyCaller is instead the caller's built-in member pane, authenticated
+	// by its supervisor (selectPTYCaller).
+	ptyCaller *pty.MemberCallerEvidence
+	now       func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -76,19 +89,60 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	}
 	if inv.path[0] == "ls" && inv.has("here") {
 		var failure *output.Failure
-		cli.here, failure = cli.listHere(ctx)
-		if failure != nil {
-			return failure
+		// Native labeled_caller_pane on the caller's host: an approved
+		// external host's verified pane before tmux.
+		if approvals := host.ReadExternalApprovals(root); approvals.NamesExternalCaller(cli.lookup) {
+			selected, failure := app.selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
+			}
+			if selected.Caller != nil {
+				session, failure := listHereExternal(ctx, root, selected.Caller)
+				if failure != nil {
+					return failure
+				}
+				cli.hereExternal = &session
+			}
+		}
+		if cli.hereExternal == nil {
+			cli.here, failure = cli.listHere(ctx)
+			if failure != nil {
+				return failure
+			}
 		}
 	}
 	if inv.path[0] == "name" || inv.path[0] == "whoami" {
 		// Native binding preflight resolves the caller pane before storage,
-		// so an outside or stale caller leaves no database behind.
-		claim, failure := cli.callerClaim(ctx)
+		// so an outside or stale caller leaves no database behind. Its host
+		// is the caller's (binding_command.rs run_with, caller_host with
+		// CallerNeed::Pane): a verified pane of an approved external host the
+		// caller's locators name, after tmux precedence, else tmux.
+		member, failure := selectPTYCaller(ctx, root, cli.lookup)
 		if failure != nil {
 			return failure
 		}
-		cli.caller = &claim
+		cli.ptyCaller = member
+		approvals := host.ReadExternalApprovals(root)
+		if member == nil && approvals.NamesExternalCaller(cli.lookup) {
+			selected, failure := app.selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
+			}
+			cli.externalCaller = selected.Caller
+		}
+		if cli.externalCaller == nil && cli.ptyCaller == nil {
+			claim, failure := cli.callerClaim(ctx)
+			if failure != nil {
+				return failure
+			}
+			cli.caller = &claim
+		}
+	}
+	// Bind and rename own the storage open so configuration can fail after
+	// host preflight and before migration or any binding mutation.
+	switch inv.path[0] {
+	case "add", "name", "mv":
+		return cli.run(ctx, inv)
 	}
 	if cli.store == nil {
 		opened, err := storage.Open(ctx, root)
@@ -126,7 +180,14 @@ func (b bindingCLI) run(ctx context.Context, inv invocation) output.Report {
 	case "add", "name":
 		return b.bindCommand(ctx, inv)
 	case "mv":
-		return b.rename(ctx, inv.operands[0], inv.operands[1])
+		enabled, failure := bindingBadgeSetting(b.root)
+		if failure != nil {
+			return failure
+		}
+		return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
+			b.store = store
+			return b.rename(ctx, inv.operands[0], inv.operands[1], enabled)
+		})
 	case "rm":
 		return b.remove(ctx, inv.operands[0], inv.has("force"))
 	case "whoami":
@@ -193,6 +254,7 @@ type paneBadgeUpdate struct {
 	identity core.Identity
 	ended    bool
 	hint     bool
+	enabled  *bool // nil lets a runtime refresh load the current setting
 	// explicit allows post-bind, rename and foreground-start cosmetics
 	// to refresh an external host's marker name.
 	explicit bool
@@ -215,11 +277,22 @@ func (app application) updatePaneBadge(ctx context.Context, root home.Root, upda
 	if update.ended {
 		return false, client.ClearBindingBadge(ctx, *update.binding, update.identity)
 	}
-	settings, err := loadSettings(root)
-	if err != nil {
+	if update.enabled != nil {
+		return client.RefreshBindingBadge(ctx, *update.binding, update.identity, *update.enabled, update.hint)
+	}
+	enabled, failure := bindingBadgeSetting(root)
+	if failure != nil {
 		return false, nil
 	}
-	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, settings["ui.paneBadge"].value == "on", update.hint)
+	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, enabled, update.hint)
+}
+
+func bindingBadgeSetting(root home.Root) (bool, *output.Failure) {
+	settings, err := loadSettings(root)
+	if err != nil {
+		return false, bindingFailure("CONFIG_ERROR", err.Error(), 1)
+	}
+	return settings["ui.paneBadge"].value == "on", nil
 }
 
 func writePaneBorderHint(stderr io.Writer, binding *core.Binding) {
@@ -266,8 +339,13 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 
 // Native pane_badge::refresh rereads the same binding after its runtime
 // transition commits. A lost or replaced binding cannot repaint the pane.
-func (app application) refreshRuntimePaneBadge(ctx context.Context, root home.Root, expected core.Binding) {
-	if expected.Server.Host != "tmux" || app.tmux == nil {
+// external also refreshes an approved external host's marker name (host.rs
+// update_binding_cosmetics); a hook passes false, since native
+// provider_hook_command.rs refresh_pane_badge starts no driver for it.
+func (app application) refreshRuntimePaneBadge(ctx context.Context, root home.Root, expected core.Binding, external bool) {
+	tmux := expected.Server.Host == "tmux" && app.tmux != nil
+	approved := external && expected.Server.Host != "tmux" && expected.Server.Host != "pty"
+	if !tmux && !approved {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
@@ -277,7 +355,7 @@ func (app application) refreshRuntimePaneBadge(ctx context.Context, root home.Ro
 		snapshot.Binding.Server != expected.Server || snapshot.Identity.ID != expected.IdentityID {
 		return
 	}
-	_, _ = app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: &snapshot.Binding, identity: snapshot.Identity})
+	_, _ = app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: &snapshot.Binding, identity: snapshot.Identity, explicit: approved})
 }
 
 func (app application) refreshBoundWorkspace(ctx context.Context, root home.Root, server core.ServerEvidence) {
@@ -314,6 +392,15 @@ func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failu
 		return *b.caller, nil
 	}
 	claim, failure := resolveCallerClaim(ctx, b.lookup, b.discover)
+	if failure == nil && claim.process.PID == 0 && b.discover != nil {
+		// Native caller.rs resolve checks supplied TMUX and TMUX_PANE with
+		// one display-message on the claimed pane: its ID, socket and server
+		// PID must be the claimed ones (claims_pane).
+		seen, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		if err != nil || seen.Pane != claim.pane || seen.Server.PID != claim.serverPID {
+			failure = callerPaneMissing()
+		}
+	}
 	if failure != nil {
 		return callerClaim{}, bindingFailure("PANE_NOT_FOUND", "Not running inside a resolvable tmux pane.", 3)
 	}

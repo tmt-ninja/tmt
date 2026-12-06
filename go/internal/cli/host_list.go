@@ -151,6 +151,23 @@ func refreshShippedHostApproval(ctx context.Context, root home.Root, inv invocat
 	}
 }
 
+// registersExternalHosts is native main.rs's order: every command reaching
+// main.rs:173 registers the approved hosts; discover (discovery_command.rs
+// :147) and guarded add (binding_command.rs:1217) register the drivers they
+// admitted themselves, and providers show returns first.
+func registersExternalHosts(inv invocation) bool {
+	if len(inv.path) == 0 {
+		return false
+	}
+	switch inv.path[0] {
+	case "discover", "providers":
+		return false
+	case "add":
+		return !inv.has("expect")
+	}
+	return true
+}
+
 func shippedHostApprovalEligible(inv invocation) bool {
 	if inv.help || inv.version || len(inv.path) == 0 || strings.HasPrefix(inv.path[0], "__") {
 		return false

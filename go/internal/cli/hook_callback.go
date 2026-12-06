@@ -165,6 +165,16 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	if ctx.Err() != nil {
 		return hookRun{report: app.hookFailed(provider, nil, true), failed: true}
 	}
+	if err == nil {
+		var failure *output.Failure
+		root, failure = app.callbackRoot(root)
+		if failure != nil {
+			// Native provider_hook_command.rs:184–215 keeps discovery failure
+			// provider-facing and reports failure only from the internal worker.
+			return hookRun{report: app.hookFailed(provider, body, ctx.Err() != nil), failed: true,
+				turnEnd: hookTurnEnd(provider, body), publication: publication}
+		}
+	}
 	report := app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
 		turnEnd: hookTurnEnd(provider, body), publication: publication}
@@ -257,16 +267,29 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		}
 	}
 	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
-		context, failed := app.unboundStartContext(ctx, root, "claude", nil)
+		var session string
+		if decoded && lifecycle.Starting {
+			session = lifecycle.Session
+		}
+		context, failed, rebound := app.unboundStartContext(ctx, root, "claude", nil, session)
 		if failed {
 			return app.hookFailed("claude", body, false)
+		}
+		if rebound != nil {
+			// Native continues the rebound caller as Bound: the ordinary
+			// independent start admission now finds the binding.
+			_, model := claude.IndependentStartup(body)
+			if report, handled := app.runIndependentClaudeLifecycle(ctx, root, body, lifecycle, model); handled {
+				return report
+			}
+			return hookReport{}
 		}
 		return hookReport{context: context}
 	}
 	if !ok || inv.has("activity-only") || !prompt && !ending && !claude.IsStartupHook(body) {
 		return hookReport{}
 	}
-	claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root)
+	claim, probe, failure, builtin := app.observeVerifiedHookCaller(ctx, root)
 	if !builtin {
 		claim, probe, failure = app.caller.observeHook(ctx)
 	}
@@ -369,7 +392,7 @@ func (app application) refreshHookPaneBadge(ctx context.Context, root home.Root,
 	}
 	cosmetic, cancel := context.WithDeadline(ctx, deadline.Add(-100*time.Millisecond))
 	defer cancel()
-	app.refreshRuntimePaneBadge(cosmetic, root, binding)
+	app.refreshRuntimePaneBadge(cosmetic, root, binding, false)
 }
 
 func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,

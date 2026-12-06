@@ -129,6 +129,7 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	now := attempt.PreparedAtMs
 	if hold != nil {
 		attempt.WaitActive = false
+		in.PreambleEvery = 0
 	}
 	existing, err := r.Responses().FindByRequest(in.RequestID)
 	if err != nil {
@@ -137,7 +138,20 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	if existing != nil {
 		return core.PreparedRequest{}, false, requestFailure("REQUEST_STATE_ERROR", "Request ID already has a retained final.", 1)
 	}
-	if err := r.Requests().Insert(attempt, in.Message); err != nil {
+	previous, err := findActiveRequest(r, in.Route)
+	if err != nil {
+		return core.PreparedRequest{}, false, err
+	}
+	requests := requestRows{r}
+	injectPreamble := false
+	if in.PreambleEvery > 0 {
+		injectPreamble, err = requests.reservePreamble(*in.Recipient, in.PreambleEvery, now)
+		if err != nil {
+			return core.PreparedRequest{}, false, err
+		}
+		attempt.CadenceReserved = true
+	}
+	if err := requests.insert(attempt, in.Message, in.PreambleEvery, injectPreamble); err != nil {
 		return core.PreparedRequest{}, false, err
 	}
 	if hold == nil && notifications != nil {
@@ -164,7 +178,9 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 			return core.PreparedRequest{}, status == core.AttemptDefinitelyFailed, err
 		}
 	}
-	prepared := core.PreparedRequest{RequestID: in.RequestID, AttemptID: in.AttemptID}
+	prepared := core.PreparedRequest{
+		RequestID: in.RequestID, AttemptID: in.AttemptID, PreviousRequestID: previous, InjectPreamble: injectPreamble,
+	}
 	if hold != nil {
 		if err := recordIncomingDigestHold(r, in, *hold, now); err != nil {
 			return core.PreparedRequest{}, false, err
@@ -176,6 +192,31 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 		prepared.Receipt = core.EncodeReceipt(in.RequestID, in.AttemptID, in.Route)
 	}
 	return prepared, false, nil
+}
+
+// findActiveRequest mirrors native requests.rs::find_active_request. Only an
+// active observer of this exact route qualifies, and ties use attempt order.
+func findActiveRequest(r records, route core.RequestRoute) (*core.RequestID, error) {
+	var id core.RequestID
+	switch route.Kind {
+	case core.RequestRoutePane:
+		pane := route.Pane
+		err := r.one(`SELECT request_id FROM request_attempts WHERE route_kind = 'pane'
+			AND server_id = ? AND socket_path = ? AND server_pid = ?
+			AND server_start_time = ? AND pane_id = ? AND pane_pid = ?
+			AND COALESCE(host, 'tmux') = ? AND wait_active = 1
+			ORDER BY prepared_at_ms, attempt_id LIMIT 1`, pane.Server.ID, pane.Server.Socket,
+			pane.Server.PID, pane.Server.StartTime, pane.PaneID, pane.PanePID, pane.Server.Host).Scan(&id)
+		return optional(&id, err)
+	case core.RequestRouteInbox:
+		err := r.one(`SELECT request_id FROM request_attempts WHERE route_kind = 'inbox'
+			AND recipient_identity_id = ? AND wait_active = 1
+			ORDER BY prepared_at_ms, attempt_id LIMIT 1`, *route.Recipient).Scan(&id)
+		return optional(&id, err)
+	default:
+		// Remote requests do not have a local observer.
+		return nil, nil
+	}
 }
 
 func validatePrepared(in core.PrepareRequest, enqueue bool) error {
@@ -211,6 +252,11 @@ func validatePrepared(in core.PrepareRequest, enqueue bool) error {
 			return requestState()
 		}
 	default:
+		return requestState()
+	}
+	if in.PreambleEvery > 0 && (in.PreambleEvery > core.MaxJSSafeInteger ||
+		in.Kind != core.RequestKindRequest || in.Route.Kind != core.RequestRouteInbox ||
+		in.Recipient == nil || isPassthroughInput(in)) {
 		return requestState()
 	}
 	if in.Recipient != nil && *in.Recipient == "" {

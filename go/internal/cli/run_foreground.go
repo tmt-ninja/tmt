@@ -339,7 +339,15 @@ observeLaunch:
 		_ = warn(stderr, "could not close launch state before waiting; the command will not be restarted")
 	}
 	if admitted != nil {
-		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+		app.refreshRuntimePaneBadge(ctx, root, *admitted, true)
+	}
+	// Native run.rs: only after this exact child was admitted Running, with
+	// launch storage closed, the agent naming starts beside the wait.
+	var naming *agentNaming
+	if !waitDone && launchStoreClosed && closeErr == nil && admitted != nil &&
+		admitted.Session.RuntimeState == "running" && admitted.Session.Runtime != nil && *admitted.Session.Runtime == foreground {
+		naming = startAgentNaming(ctx, root, agentNameLaunch{identity: admitted.IdentityID, binding: *admitted,
+			owner: intent.Owner, child: foreground})
 	}
 	if !waitDone {
 		if admitted == nil && admissionFailure == nil {
@@ -354,6 +362,13 @@ observeLaunch:
 				OwnerPID: intent.Owner.PID, OwnerStart: intent.Owner.StartIdentity}
 		}
 		waited = waitForegroundUsage(ctx, exited, root, app.hookFlusherExecutable, request, stderr)
+	}
+	// The child has ended and given the terminal back, so a cleanup failure
+	// can be said; any other naming outcome is silent.
+	if naming != nil {
+		if cleanupFailed, _ := naming.finish(agentNameFinishWithin); cleanupFailed {
+			_ = warn(stderr, flavor.Binary+": could not clean up the process that named this agent; it may still be running.")
+		}
 	}
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
 	if plainDirect && admitted == nil && verified {
@@ -384,7 +399,7 @@ observeLaunch:
 		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
 	return process.ForegroundExit(waited)
 }
@@ -727,7 +742,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		_ = warn(stderr, flavor.Binary+": command started, but runtime ownership could not be recorded; automatic delivery is not established.")
 	}
 	if admitted != nil {
-		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+		app.refreshRuntimePaneBadge(ctx, root, *admitted, true)
 	}
 	// Native host.notify_launch_ready: a live built-in member becomes ready,
 	// then recoverable through the built-in workspace event.
@@ -756,12 +771,12 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		if err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	} else if admitted != nil && outcome == ports.PlainRunning && child.ProcessState != nil {
 		if err := settleForeground(ctx, store, *admitted, ""); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
 	return process.ForegroundExit(waited)
 }

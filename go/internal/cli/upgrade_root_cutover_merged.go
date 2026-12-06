@@ -13,8 +13,7 @@ import (
 
 const nativeWorkerCutover = true
 
-// Only the activated upgrade protocols discover and silently prepare the native
-// default root here. Ordinary commands keep their existing root resolver.
+// activatedWorkerRoot prepares the native default root for managed discovery.
 func (app application) activatedWorkerRoot(managed bool, failureCode string) (home.Root, *output.Failure) {
 	if !managed {
 		return adapterRoot()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -47,6 +48,17 @@ func identityStorageNotWritable(root home.Root, effect string) *output.Failure {
 
 func identityOperationFailure() *output.Failure {
 	return bindingFailure("IDENTITY_ERROR", "Could not complete the identity operation.", 1)
+}
+
+func (app application) presentIdentity(ctx context.Context, root home.Root, stdout, stderr io.Writer, inv invocation) int {
+	report := app.runIdentity(ctx, root, inv)
+	status := app.presentBinding(ctx, root, stdout, stderr, report, inv.json)
+	created, ok := report.(identityCreatedReport)
+	if status == 0 && !inv.json && ok && created.created && !strings.EqualFold(os.Getenv("TMT_HINTS"), "off") {
+		command := flavor.Binary + " x listen --identity=" + core.CommandWord(string(created.identity.Name))
+		_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "receive work for this saved identity with "+command)
+	}
+	return status
 }
 
 func (app application) runIdentity(ctx context.Context, root home.Root, inv invocation) output.Report {

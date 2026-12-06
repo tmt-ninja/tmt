@@ -113,13 +113,16 @@ type PrepareRequest struct {
 	ExpiresAtMs    uint64
 	RetentionDays  uint64
 	DeliveryPolicy *RequestDeliveryPolicy
+	PreambleEvery  uint64 // zero skips cadence reservation
 }
 
 type PreparedRequest struct {
-	RequestID     RequestID
-	AttemptID     AttemptID
-	Receipt       Receipt
-	DigestUntilMs *uint64
+	RequestID         RequestID
+	AttemptID         AttemptID
+	Receipt           Receipt
+	DigestUntilMs     *uint64
+	PreviousRequestID *RequestID
+	InjectPreamble    bool
 }
 
 type RequestAttempt struct {
