@@ -47,20 +47,31 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	results := map[string]string{}
-	for _, rt := range runtimes {
-		results[rt.name] = independentResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin)
-		t.Logf("%s: %s", rt.name, results[rt.name])
+	// Native resume answers the recorded process first in preflight_attached
+	// (run_command/resume.rs:26-64, check_process :66-89), then rechecks it
+	// at launch in can_admit (run.rs:548-566): gone resumes, live refuses as
+	// still attached, unknown refuses as unconfirmed. Stopped is the unit's.
+	want := map[string]string{
+		"gone":    "status=0 ",
+		"live":    "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
+		"unknown": "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
 	}
-	if !strings.HasPrefix(results["go"], "status=0 ") {
-		t.Errorf("Go resume after an independently recorded session = %s", results["go"])
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("resume after an independently recorded session\nGo:     %s\nnative: %s", results["go"], native)
+	for _, mode := range []string{"gone", "live", "unknown"} {
+		results := map[string]string{}
+		for _, rt := range runtimes {
+			results[rt.name] = independentResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, mode)
+			t.Logf("%s %s: %s", rt.name, mode, results[rt.name])
+		}
+		if got := strings.ReplaceAll(results["go"], "warning: "+flavor.Binary+": no launch preset is associated with this session; using its registered driver command\\n", ""); !strings.HasPrefix(got, want[mode]) {
+			t.Errorf("Go %s = %s, want prefix %s", mode, results["go"], want[mode])
+		}
+		if native, ok := results["native"]; ok && native != results["go"] {
+			t.Errorf("%s\nGo:     %s\nnative: %s", mode, results["go"], native)
+		}
 	}
 }
 
-func independentResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string) string {
+func independentResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, mode string) string {
 	t.Helper()
 	const session = "01234567-89ab-7cde-8fab-0123456789ab"
 	server := tmuxtest.Start(t)
@@ -122,7 +133,7 @@ IFS= read -r keep
 		added, _ := os.ReadFile(steps + ".add")
 		t.Fatalf("add = %s %s", status, added)
 	}
-	recordIndependentSession(t, ctx, root, session)
+	recordIndependentSession(t, ctx, root, session, mode)
 	if err := os.WriteFile(steps+".go", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -137,19 +148,35 @@ IFS= read -r keep
 // recordIndependentSession commits what an independently started Claude
 // leaves after it exited: the first-key admission and the Started commit of
 // a process that is now gone.
-func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root, session string) {
+func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root, session, mode string) {
 	t.Helper()
-	child := exec.Command("/bin/sleep", "60")
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
+	var incarnation core.ProcessIncarnation
+	if mode == "unknown" {
+		// A PID no process observation can read: neither live nor gone.
+		incarnation = core.ProcessIncarnation{PID: 1 << 31, StartIdentity: "ps-v1:unobservable"}
+	} else {
+		child := exec.Command("/bin/sleep", "60")
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, child.Process.Pid)
+		if err != nil || observed.State != runtime.Alive {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+			t.Fatalf("observe runtime = %+v, %v", observed, err)
+		}
+		incarnation = core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
+		switch mode {
+		case "gone":
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		default:
+			t.Cleanup(func() {
+				_ = child.Process.Kill()
+				_ = child.Wait()
+			})
+		}
 	}
-	observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, child.Process.Pid)
-	_ = child.Process.Kill()
-	_ = child.Wait()
-	if err != nil || observed.State != runtime.Alive {
-		t.Fatalf("observe runtime = %+v, %v", observed, err)
-	}
-	incarnation := core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)

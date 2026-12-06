@@ -76,6 +76,13 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return refuse(bindingUnverified())
 	}
 
+	// Native can_admit (run_command/run.rs:548-566) is the liveness gate
+	// before the resume intent; storage keeps only the exact-row fence.
+	if plan.resume != nil {
+		if failure := resumeLaunchAdmission(ctx, *entry.identity, *entry.binding); failure != nil {
+			return refuse(failure)
+		}
+	}
 	if plan.plain {
 		return app.launchPlainForeground(ctx, root, store, entry, plan, refuse, stdout, stderr)
 	}

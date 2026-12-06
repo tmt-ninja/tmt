@@ -520,7 +520,10 @@ func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.Launch
 		return nil, nil
 	}
 	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
-	if err != nil || !matchBinding(binding, &intent.Expected, false) || binding.Session.RuntimeState == "running" {
+	// Native begin_launch_observation fences only the exact binding; the
+	// recorded process's liveness is the CLI's can_admit gate before this
+	// call (cli/launch_admission.go, run_command/run.rs:548-566).
+	if err != nil || !matchBinding(binding, &intent.Expected, false) {
 		return nil, err
 	}
 	current, err := r.exactResumePreferences(intent)
