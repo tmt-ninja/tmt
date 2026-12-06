@@ -532,7 +532,8 @@ rules still apply.
   on a built-in member, `tmt terminal`, or a workspace restore.
 - `setup`: before `tmt setup`, a provider hook change, or reading usage and
   consumption fields.
-- `config`: before `tmt config set|rm`, or pane badge and border work.
+- `config`: before `tmt config set|rm`, `tmt providers show` / `providers.toml`,
+  or pane badge and border work.
 - `install`: before `tmt install`, `tmt upgrade`, `tmt extension install`,
   `tmt storage` or shell completion setup.
 - `identities`: before `tmt discover`, a guarded `tmt add --expect`,
