@@ -106,7 +106,10 @@ const showAll = (page: Page) =>
 test('opening the page list shows owner activity for a page without a PR', async ({ page }) => {
   await mount(page, 'owner-activity');
   const row = rows(page).filter({ hasText: 'Owner activity page' });
-  await expect(row.getByText('In progress', { exact: true })).toBeVisible();
+  // The stage is a fact in the row menu (#7113).
+  await row.getByRole('button', { name: /^More for/ }).click();
+  await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('In progress');
+  await page.keyboard.press('Escape');
   expect(await page.evaluate(() => window.__activityReads)).toBe(1);
 });
 
@@ -396,22 +399,30 @@ test('a row shows the real creator and waiting count without a repeated comments
 }) => {
   await mount(page);
   const metadata = (title: string) => rows(page).filter({ hasText: title });
-  await expect(metadata('Alpha plan')).toContainText('Studio agent');
   await expect(rows(page).locator('.page-comments')).toHaveCount(0);
-  // Updated and Author are distinct cells at every width; compact rows keep the same values.
   await expect(metadata('Alpha plan').locator('time')).toHaveAttribute('dateTime', /T/);
-  await expect(metadata('Alpha plan').locator('[data-role=person]')).toHaveText('Studio agent');
-  // The dot accompanies the readable word; only the page with a proposal awaiting the owner has it.
-  await expect(app(page).locator('.tmt-page-list-stage[data-stage=needs]')).toHaveCount(1);
-  await expect(
-    rows(page).filter({ hasText: 'Alpha plan' }).locator('.tmt-page-list-stage[data-stage=needs]'),
-  ).toHaveText('Needs you · 1');
+  // Needs you is a column (#7113): only the page with a proposal awaiting the owner counts one,
+  // and the others show a dash.
+  await expect(app(page).locator('.tmt-page-list-waiting')).toHaveCount(1);
+  await expect(metadata('Alpha plan').locator('.tmt-page-list-waiting')).toHaveAccessibleName(
+    '1 waiting on you',
+  );
+  await expect(metadata('Beta review').locator('[data-role=status]')).toContainText('—');
+  // Stage and Author are facts in the row menu, not columns (#7113).
+  await expect(metadata('Alpha plan').locator('[data-role=person]')).toHaveCount(0);
+  await metadata('Alpha plan').getByRole('button', { name: 'More for Alpha plan' }).click();
+  await expect(page.getByRole('menu').getByText('Author: Studio agent')).toBeVisible();
+  await expect(page.getByRole('menu').locator('.tmt-page-list-stage[data-stage=needs]')).toHaveText(
+    'Needs you · 1',
+  );
+  await page.keyboard.press('Escape');
   // Its icon before the title, and its to-dos as one continuous bar and a count (#6997).
   await expect(metadata('Alpha plan').locator('.page-list-icon')).toHaveText('🚀');
   const todos = metadata('Alpha plan').locator('.page-list-todos');
-  await expect(todos).toContainText('3/5');
+  await expect(todos).toContainText('3/5 to-dos');
   await expect(todos.getByRole('img', { name: '3 of 5 to-dos done' })).toHaveCount(1);
   await expect(metadata('Beta review').locator('.page-list-icon, .page-list-todos')).toHaveCount(0);
+  await expect(metadata('Beta review').locator('[data-role=text]')).toContainText('—');
   // A page the owner has not summarized yet shows what the list already knows, with no placeholder.
   const gamma = metadata('Gamma notes');
   await expect(gamma).not.toContainText('comment');
@@ -619,20 +630,23 @@ const operations = (page: Page) => page.evaluate(() => window.__pageOperations);
 const confirmDialog = (page: Page, name: string) => page.getByRole('dialog', { name });
 const status = (page: Page) => app(page).locator('.page-list-status');
 
-test('a page waiting on the viewer shows a dot in the waiting colour with the word and its count', async ({
+test('a page waiting on the viewer shows its count in Needs you, and the waiting dot with the word in its menu', async ({
   page,
 }) => {
   await mount(page);
-  const waiting = rows(page)
-    .filter({ hasText: 'Alpha plan' })
-    .locator('.tmt-page-list-stage[data-stage=needs]');
+  const alpha = rows(page).filter({ hasText: 'Alpha plan' });
+  await expect(alpha.locator('.tmt-page-list-waiting')).toHaveText('1');
+  // A row that waits is not otherwise marked: no rule, nothing that reads as a selection.
+  await expect(alpha).not.toHaveAttribute('data-needs-you');
+  await expect(
+    rows(page).filter({ hasText: 'Beta review' }).locator('.tmt-page-list-waiting'),
+  ).toHaveCount(0);
+  // Its stage, in the row menu (#7113), keeps the dot in the waiting colour, the word and the count.
+  await alpha.getByRole('button', { name: 'More for Alpha plan' }).click();
+  const waiting = page.getByRole('menu').locator('.tmt-page-list-stage[data-stage=needs]');
   await expect(waiting).toHaveText('Needs you · 1');
   await expect(waiting.locator('.tmt-page-list-stage-dot')).toBeVisible();
-  // A row that waits is not otherwise marked: no rule, nothing that reads as a selection.
-  await expect(rows(page).filter({ hasText: 'Alpha plan' })).not.toHaveAttribute('data-needs-you');
-  await expect(
-    rows(page).filter({ hasText: 'Beta review' }).locator('.tmt-page-list-stage[data-stage=needs]'),
-  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
 });
 
 test('row actions show on hover and focus; a row opens in a new tab without leaving the list', async ({
@@ -1061,9 +1075,9 @@ test('a reader gets search, filters and the scope, but no project writes or arch
   await mount(page, 'unmanaged');
   const readonlyRow = rows(page).filter({ hasText: 'Alpha plan' });
   await expect(readonlyRow.getByRole('checkbox', { name: 'Select Alpha plan' })).toBeDisabled();
-  await expect(readonlyRow).toContainText('Read-only');
   await expect(readonlyRow.getByRole('button', { name: /Archive Alpha plan/ })).toHaveCount(0);
   await readonlyRow.getByRole('button', { name: 'More for Alpha plan' }).click();
+  await expect(page.getByRole('menu').getByText('Access: Read-only')).toBeVisible();
   for (const action of ['Manage…', 'Projects…', 'Archive', 'Delete'])
     await expect(
       page.getByRole('menuitem', { name: `${action} — Read-only access` }),
@@ -1735,6 +1749,17 @@ for (const width of [1440, 390])
       await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
       expect(await flat()).toBe(true);
       await page.screenshot({ path: await capturePath(`2588-search-${width}-${theme}.png`) });
+      // Typed text after the token keeps the field's inset from its end edge: a word that would
+      // reach the edge starts the next line.
+      expect(
+        await page.evaluate(() => {
+          const text = document.activeElement!;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const end = Math.max(...[...range.getClientRects()].map((rect) => rect.right));
+          return text.closest('.page-list-search-box')!.getBoundingClientRect().right - end;
+        }),
+      ).toBeGreaterThanOrEqual(12);
       await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
       expect(await flat()).toBe(true);
       await page.screenshot({ path: await capturePath(`2588-search-by-${width}-${theme}.png`) });
@@ -2086,7 +2111,7 @@ test('viewer project tags keep filtering without a picker or empty labelled list
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
-    test(`a long creator is one ellipsized line and no taller row at ${width}px ${theme}`, async ({
+    test(`a long creator is a whole fact in the row menu at ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -2096,39 +2121,13 @@ for (const width of [1440, 390, 320])
         document.documentElement.dataset.theme = theme;
       }, theme);
       const long = rows(page).filter({ hasText: 'Long names' });
-      if (width < 760) {
-        await long.getByRole('button', { name: /^More for/ }).click();
-        await expect(page.getByText(`Author: ${'W'.repeat(120)}`)).toBeVisible();
-        await page.keyboard.press('Escape');
-        await insideViewport(page);
-        return;
-      }
-      const author = long.locator('[data-role=person] .tmt-data-table-text');
-      // The full label is the tooltip; the text on the row is one line, cut with an ellipsis.
-      await expect(author).toHaveAttribute('title', 'W'.repeat(120));
-      const shown = await author.evaluate((node) => {
-        const range = document.createRange();
-        range.selectNodeContents(node.firstChild!);
-        const style = getComputedStyle(node);
-        return {
-          // The text's own box is as tall as one line.
-          lines: Math.round(range.getBoundingClientRect().height / parseFloat(style.lineHeight)),
-          cut: node.scrollWidth > node.clientWidth,
-          ellipsis: style.textOverflow,
-          inside: node.getBoundingClientRect().right <= document.documentElement.clientWidth,
-        };
-      });
-      expect(shown).toEqual({ lines: 1, cut: true, ellipsis: 'ellipsis', inside: true });
+      // The creator is looked up for one page, so it is in the row menu at every width (#7113).
+      await expect(long.locator('[data-role=person]')).toHaveCount(0);
+      await long.getByRole('button', { name: /^More for/ }).click();
+      await expect(page.getByText(`Author: ${'W'.repeat(120)}`)).toBeVisible();
       await insideViewport(page);
-      // The label's length moves nothing: a label ten times shorter that still passes the cut is the
-      // same height, and so is an ordinary creator that fits whole.
-      const height = () => long.evaluate((node) => node.getBoundingClientRect().height);
-      const withLong = await height();
-      await author.evaluate((node) => (node.textContent = 'W'.repeat(40)));
-      expect(await height()).toBe(withLong);
-      await author.evaluate((node) => (node.textContent = 'Studio agent'));
-      expect(await height()).toBe(withLong);
       await page.screenshot({ path: await capturePath(`5144-author-${width}-${theme}.png`) });
+      await page.keyboard.press('Escape');
     });
 
 for (const width of [1440, 390, 320])
@@ -2294,4 +2293,71 @@ test('a project prefix is a design-system field that names its rule (#6688)', as
   expect(await manageRequests(page)).toEqual([
     { action: 'prefix', name: 'Design', prefix: 'DSGN' },
   ]);
+});
+
+test('a row checkbox shows on hover or focus, and on every row once one is chosen', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page);
+  const opacity = (title: string) =>
+    selectRow(page, title).evaluate((node) => getComputedStyle(node).opacity);
+  // At rest the boxes keep their column but are not drawn (#7113).
+  await page.mouse.move(0, 0);
+  expect(await opacity('Gamma notes')).toBe('0');
+  await rows(page).filter({ hasText: 'Gamma notes' }).hover();
+  expect(await opacity('Gamma notes')).toBe('1');
+  expect(await opacity('Beta review')).toBe('0');
+  // Keyboard: the focused row shows its box, and Space chooses it.
+  await page.mouse.move(0, 0);
+  await rows(page).filter({ hasText: 'Beta review' }).focus();
+  expect(await opacity('Beta review')).toBe('1');
+  await page.keyboard.press(' ');
+  await expect(selectRow(page, 'Beta review')).toBeChecked();
+  await rows(page).filter({ hasText: 'Beta review' }).blur();
+  for (const title of ['Gamma notes', 'Beta review', 'Alpha plan'])
+    expect(await opacity(title)).toBe('1');
+});
+
+// The checkbox has no column of its own (#7113): the page icon starts at the card's padding, the
+// checkbox sits over it, and the icon steps aside only while the checkbox shows.
+for (const width of [1440, 390])
+  test(`a row's checkbox takes the page icon's place at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page);
+    await page.mouse.move(0, 0);
+    const row = rows(page).filter({ hasText: 'Gamma notes' });
+    const place = () =>
+      row.evaluate((node) => {
+        const primary = node.querySelector<HTMLElement>("[data-role='primary']")!;
+        const lead = primary.querySelector<HTMLElement>('.tmt-data-table-lead')!;
+        const box = node.querySelector<HTMLElement>("[data-role='select'] [data-slot='checkbox']")!;
+        const start = node.getBoundingClientRect().left;
+        const icon = lead.getBoundingClientRect();
+        const check = box.getBoundingClientRect();
+        return {
+          iconStart: Math.round(icon.left - start),
+          pad: Math.round(parseFloat(getComputedStyle(primary).paddingInlineStart)),
+          over: check.left >= icon.left - 1 && check.right <= icon.right + 1,
+          icon: getComputedStyle(lead).visibility,
+        };
+      });
+    const rest = await place();
+    expect(rest.iconStart).toBe(rest.pad);
+    expect(rest.over).toBe(true);
+    expect(rest.icon).toBe('visible');
+    await row.hover();
+    expect((await place()).icon).toBe('hidden');
+  });
+
+test('a phone card leaves out a value with nothing to report', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await mount(page);
+  // Nothing waits on Gamma notes: its Needs you dash is not on the meta line.
+  const gamma = rows(page).filter({ hasText: 'Gamma notes' });
+  await expect(gamma.getByText('Nothing waiting on you')).toHaveCount(1);
+  await expect(gamma.getByText('Nothing waiting on you')).toBeHidden();
+  await expect(
+    rows(page).filter({ hasText: 'Alpha plan' }).locator('.tmt-page-list-waiting'),
+  ).toBeVisible();
 });

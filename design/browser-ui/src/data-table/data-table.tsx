@@ -69,6 +69,9 @@ export interface DataTableColumn<Row> {
   sub?: (row: Row) => ReactNode;
   /** Under 760px: `meta` puts the value on the card's second line, `menu` in the row menu. */
   phone?: 'meta' | 'menu';
+  /** At every width the value is a fact in the row menu, never a grid column: a detail a person
+   * looks up for one row rather than compares down the list (#7113). */
+  menuOnly?: boolean;
   sortable?: boolean;
 }
 
@@ -210,6 +213,20 @@ function SortIcon({ direction }: { direction?: DataTableSort['direction'] }) {
 }
 
 /**
+ * The grid's columns and the row menu's facts: `menuOnly` columns are facts at every width, and
+ * under 760px the `phone: 'menu'` ones join them, in their declared order.
+ */
+export function tableColumns<Row>(
+  declared: readonly DataTableColumn<Row>[],
+  narrow: boolean,
+): { columns: DataTableColumn<Row>[]; facts: DataTableColumn<Row>[] } {
+  return {
+    columns: declared.filter((column) => !column.menuOnly),
+    facts: declared.filter((column) => column.menuOnly || (narrow && column.phone === 'menu')),
+  };
+}
+
+/**
  * The dense data table (#5821 A6): declared columns with roles and widths, a reserved actions
  * column so hover actions never cover a cell, first-line alignment, sticky header with sort,
  * selection with a bulk bar, loading/empty/error rows, row keyboard, and two-line cards under 760px.
@@ -220,7 +237,7 @@ export function DataTable<Row>({
   rows,
   rowKey,
   rowLabel,
-  columns,
+  columns: declared,
   rowGroup,
   collapsedGroups,
   onGroupToggle,
@@ -250,9 +267,9 @@ export function DataTable<Row>({
   const [active, setActive] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const selectable = !!onSelectedChange;
-  // A phone card moves `phone: 'menu'` columns into the row menu, so they need one even with no
-  // actions or menu of their own.
-  const menuFacts = narrow && columns.some((column) => column.phone === 'menu');
+  const { columns, facts } = tableColumns(declared, narrow);
+  // Menu facts need a row menu even with no actions or menu of their own.
+  const menuFacts = facts.length > 0;
   const trailing = !!(actions || menu || menuFacts);
   const slots = actions ? Math.max(0, ...rows.map((row) => actions(row).length)) : 0;
   const shown =
@@ -444,6 +461,7 @@ export function DataTable<Row>({
               type="button"
               variant="ghost"
               size="sm"
+              className="tmt-data-table-bulk-clear"
               aria-label="Clear selection"
               onClick={() => setAll(false)}
             >
@@ -522,9 +540,7 @@ export function DataTable<Row>({
                       const visibleIndex = keys.indexOf(key);
                       const name = rowLabel(row);
                       const rowActions = actions?.(row) ?? [];
-                      const menuColumns = narrow
-                        ? columns.filter((column) => column.phone === 'menu')
-                        : [];
+                      const menuColumns = facts;
                       return (
                         <Fragment key={key}>
                           {first && (

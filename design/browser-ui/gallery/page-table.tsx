@@ -228,6 +228,15 @@ export const pageColumns: DataTableColumn<SamplePage>[] = [
   accessColumn(false),
 ];
 
+/** A menu-only column: a fact in the row menu at every width, never a grid column. */
+const pageIdColumn: DataTableColumn<SamplePage> = {
+  id: 'page-id',
+  header: 'Page ID',
+  role: 'text',
+  menuOnly: true,
+  text: (page) => page.id,
+};
+
 const compare = (sort: DataTableSort) => (a: SamplePage, b: SamplePage) => {
   const order =
     sort.column === 'title' ? a.title.localeCompare(b.title) : a.updatedRank - b.updatedRank;
@@ -239,6 +248,7 @@ export function PageTable({
   rows = samplePages,
   initialSelected = [],
   readOnly = false,
+  facts = false,
   onOpen,
   ...props
 }: Partial<Omit<DataTableProps<SamplePage>, 'rows'>> & {
@@ -246,13 +256,18 @@ export function PageTable({
   initialSelected?: string[];
   /** The list opened without a paired machine: no selection, and the menu explains each refusal. */
   readOnly?: boolean;
+  /** Adds a menu-only Page ID column. */
+  facts?: boolean;
 }) {
   const [sort, setSort] = useState<DataTableSort>({ column: 'updated', direction: 'ascending' });
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(initialSelected));
   const sorted = useMemo(() => [...rows].sort(compare(sort)), [rows, sort]);
   const columns = useMemo(
-    () => (readOnly ? [...pageColumns.slice(0, -1), accessColumn(true)] : pageColumns),
-    [readOnly],
+    () => [
+      ...(readOnly ? [...pageColumns.slice(0, -1), accessColumn(true)] : pageColumns),
+      ...(facts ? [pageIdColumn] : []),
+    ],
+    [readOnly, facts],
   );
   const chosen = rows.filter((page) => selected.has(page.id));
   const none = () => {};

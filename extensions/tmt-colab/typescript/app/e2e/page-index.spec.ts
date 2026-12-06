@@ -37,7 +37,8 @@ for (const width of [1440, 390])
       await expect(first.locator('time')).toHaveText('1 hour ago');
       await expect(first.locator('time')).toHaveAttribute('datetime', '2026-10-08T23:00:00.000Z');
       await expect(first.locator('time')).toHaveAttribute('title', /2026/);
-      if (width > 760) await expect(first.locator('[data-role=access]')).toContainText('Shared');
+      // Access is a fact in the row menu at every width (#7113), checked below.
+      await expect(first.locator('[data-role=access]')).toHaveCount(0);
       // The shared grid uses roving row focus; keyboard movement and the menu retain focus.
       await first.focus();
       await page.keyboard.press('ArrowDown');
@@ -50,7 +51,7 @@ for (const width of [1440, 390])
       await actions.click();
       await expect(page.getByRole('menuitem', { name: 'Manage…' })).toBeVisible();
       await expect(page.getByRole('menu').locator('.retention-hint')).toBeVisible();
-      if (width <= 760) await expect(page.getByRole('menu')).toContainText('Access: Shared');
+      await expect(page.getByRole('menu')).toContainText('Access: Shared');
       await page.evaluate(() => {
         Object.defineProperty(navigator, 'clipboard', {
           configurable: true,
@@ -77,13 +78,22 @@ for (const width of [1440, 390])
       await page.screenshot({ path: await capturePath(`2168-few-${width}-${theme}.png`) });
       await fixture.getByRole('tab', { name: /^Archived/ }).click();
       await expect(rows).toHaveCount(2);
-      await expect(rows.locator('.tmt-page-list-stage')).toHaveText(['Archived', 'Archived']);
+      // Each row's stage is a fact in its menu (#7113).
+      await expect(rows.locator('.tmt-page-list-stage')).toHaveCount(0);
+      for (const row of [rows.first(), rows.last()]) {
+        await row.getByRole('button', { name: /^More for/ }).click();
+        await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('Archived');
+        await page.keyboard.press('Escape');
+      }
       await expect(rows.getByRole('link')).toHaveCount(2);
       await expect(
         rows.first().getByRole('link', { name: 'Archived notes', exact: true }),
       ).toHaveAttribute('href', '/#/pages/c0000004-1111-4111-8111-000000000001');
       await expect(rows.last().locator('time')).toHaveCount(0);
       await expect(rows.last().locator('[data-role=time] time')).toHaveCount(0);
+      // The last row rounds with the card, so its focus ring and fill stay inside the corners.
+      await expect(rows.last()).not.toHaveCSS('border-bottom-left-radius', '0px');
+      await expect(rows.last()).not.toHaveCSS('border-bottom-right-radius', '0px');
       await page.screenshot({ path: await capturePath(`2168-archived-${width}-${theme}.png`) });
     });
 
@@ -109,6 +119,17 @@ for (const width of [1440, 390])
       await expect(rows.first().getByRole('link')).toHaveText('Page 001');
       await expect(rows.first()).toHaveCSS('box-shadow', 'none');
       await expect(rows.nth(1)).toHaveCSS('border-top-width', '1px');
+      // Updated keeps its value on one line ("16 minutes ago").
+      if (width === 1440)
+        expect(
+          await rows.locator('[data-role=time] time').evaluateAll((times) =>
+            times.map((time) => {
+              const range = document.createRange();
+              range.selectNodeContents(time);
+              return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+            }),
+          ),
+        ).toEqual(Array(50).fill(1));
       await page.screenshot({ path: await capturePath(`2168-many-${width}-${theme}.png`) });
       const searchTop = (await search.boundingBox())!.y;
       // Each time the list's end comes near, it draws the next 50, until every row is drawn.
@@ -195,8 +216,9 @@ test('website rows keep symmetric insets and control size while columns stack at
   await writeFile(capturePath('2168-row-geometry.json'), JSON.stringify(measures, null, 2));
   // Each shared cell keeps equal start/end insets, with the same row rule at both widths.
   expect(measures[0].padding).toEqual(['8px', '8px']);
-  // The phone selection track supplies the start inset; the action cell retains the end inset.
-  expect(measures[1].padding).toEqual(['0px', '8px']);
+  // The checkbox has no track of its own (#7113), so on the phone card too the title cell keeps its
+  // start inset and the action cell its end inset.
+  expect(measures[1].padding).toEqual(['8px', '8px']);
   for (const measure of measures) expect(measure.rule).toBe('1px');
   expect(measures[0].action).toEqual(measures[1].action);
   for (const measure of measures) {
