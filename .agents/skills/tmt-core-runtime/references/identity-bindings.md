@@ -462,8 +462,11 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
 - Codex's lifecycle recognizes the selected `@openai/codex` npm entry point and
   proves its unique immediate native child, including exact native, Node launcher and
   original launch-owner incarnations and parent edges. It shares the foreground's
-  existing three-second observation deadline; uncertainty never substitutes ancestry
-  or weakens session admission. The native incarnation owns session/channel evidence,
+  existing three-second observation deadline. An `env` or exact selected shim process
+  name can be pending within that deadline when the launcher incarnation, interpreter
+  argv and interpreter executable agree. A transition observed across separate reads
+  requires a fresh Node process name and the original native-child proof before admission.
+  The native incarnation owns session/channel evidence,
   while the original child handle owns signals, terminal control, wait and exit status.
   Launcher exit alone never ends a separately selected native foreground: exit/resume
   settlement first observes that exact native incarnation outside the writer, then

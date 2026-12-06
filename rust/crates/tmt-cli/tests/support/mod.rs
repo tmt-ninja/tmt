@@ -83,6 +83,15 @@ pub fn with_launch_failure_packet<T>(
     owned: &[u64],
     action: impl FnOnce() -> T,
 ) -> T {
+    with_launch_failure_context(database, owned, action, || {})
+}
+
+pub fn with_launch_failure_context<T>(
+    database: &Path,
+    owned: &[u64],
+    action: impl FnOnce() -> T,
+    details: impl FnOnce(),
+) -> T {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(action)) {
         Ok(value) => value,
         Err(panic) => {
@@ -105,7 +114,7 @@ pub fn with_launch_failure_packet<T>(
                     ),
                     (
                         "launches",
-                        "SELECT binding_id,owner_pid,owner_start,driver,status,provider_pid,provider_start,provider_session,step,reason FROM launch_observations ORDER BY created_at_ms DESC LIMIT 4",
+                        "SELECT binding_id,owner_pid,owner_start,driver,status,provider_pid,provider_start,provider_session,step,reason,detail FROM launch_observations ORDER BY created_at_ms DESC LIMIT 4",
                     ),
                 ] {
                     let mut statement = db.prepare(sql)?;
@@ -226,6 +235,7 @@ pub fn with_launch_failure_packet<T>(
                 packet.push_str(" [launch packet truncated]");
             }
             eprintln!("launch failure packet: {packet}");
+            details();
             std::panic::resume_unwind(panic)
         }
     }
