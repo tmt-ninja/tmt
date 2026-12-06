@@ -1974,6 +1974,18 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Explicit bind and launch emit the native border-status hint only with
   badges enabled and the pane's effective border status off. The private
   foreground fixture pins one exact hint while callback refresh remains quiet.
+  Ordinary bind and rename load badge settings after host preflight and before
+  opening the writable store, matching native `binding_command.rs:357–385`.
+  Unbind uses the ended badge effect without loading those settings.
+  - [ ] Divergence for the final gap review (Ben decides): the unchanged
+    `pane-badge.e2e.test.ts:137` and `:497` cases inject denial by matching
+    separate tmux option-write argv. Native `tmux/binding/border.rs:106–125`
+    writes the border option directly, and `tmux/binding.rs:520–535` writes
+    the badge directly and treats cosmetic failures as best-effort. Go
+    `adapters/tmux/badge.go:40–75,101–109,125–129` keeps the server-side
+    `if-shell` guard for the exact binding and option evidence. Its action
+    string does not expose those argv tokens to the fixture. Both rows stay
+    unselected pending the final gap decision.
 - [x] `CLI-07` Attach by name or UUID and support native `-d` on one authenticated built-in connection. Native `pty_host/attach.rs` refusal and end-state assertions → `TestAttachRefusesPipesAndJSONBeforeOpeningStorage` and `TestAttachEndMessagesAndStatuses`; resize notice bytes and restored input modes → `TestAttachResizeNoticeUsesNativeLineEndings`, `TestAttachReportsChangedLocalClamps` and `TestAttachScreenRestoresNativeModesAfterPartialEnter`. Private main Rust and nativecompat Go runs verify live ANSI bytes, detach and reattach, sole-viewer eviction, signal 143 without stopping the member, exit 7, initial and in-stream clamps, terminal size and mode restoration.
 - [x] `CLI-08` Discover the caller pane from bounded native tmux ancestry when coordinates are missing. Keep complete and malformed claims separate from discovery, and prove the returned server and pane incarnations before using it. `TestCallerAncestryCompletesOnlyMissingEvidence` covers product routing and reused-pane refusal. Four unchanged `caller-context.e2e.test.ts` cases passed on pinned native Rust and nativecompat Go in private sockets: both missing-coordinate name variants, the `this` alias, and human `whoami`.
   - `talk` returns a name miss before caller discovery or any endpoint read. `TestTalkUnknownTargetReturnsBeforeCallerDiscovery` pins ordering, and unchanged `talk.test.ts` lookup-miss parity verifies the empty tmux tripwire and exchange tables.
@@ -5349,9 +5361,9 @@ both runtimes after receiving sync was added.
       session-routing:254, :301, :364, :412; transport-safety:62, :122, :225,
       :263; preamble-lifecycle:108, :258; grouped-session:302, :339;
       nested-host-hooks:101, :119; direct-session:146.
-    - Allowlist candidates that need a check first (30): pane-badge (15:
-      Go has the tmux badge, the settings and the border hint, but the
-      user-override and owner-option protocol is not paired), run-harness:144,
+    - Pane-badge parity selects 12 unchanged rows. The denial cases are
+      recorded under CLI-06, and `:184` awaits a talk runtime-recovery scope.
+    - Other allowlist candidates that need a check first (15): run-harness:144,
       :300, :416, :620, :658, :841, :1201 (job control, wrapper resume and
       preset; :658's collision message is paired by
       `TestRunCommandSelectionMatchesNative`, not its launch), hand-resume

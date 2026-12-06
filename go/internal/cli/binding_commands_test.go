@@ -20,11 +20,71 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
+
+type badgePreflightHost struct {
+	bindingHost
+	resolved int
+}
+
+func (h *badgePreflightHost) ResolvePane(_ context.Context, _, target string) (ports.PaneRef, error) {
+	h.resolved++
+	if target == "%9" {
+		return ports.PaneRef{}, tmux.ErrPaneNotFound
+	}
+	return ports.PaneRef{Server: "/private/badge-fixture", PaneID: target}, nil
+}
+
+func TestBindingBadgeSettingsPreflight(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	root := home.Root{Dir: dir, Database: home.DatabaseIn(dir), Config: filepath.Join(dir, "config.json")}
+	if err := os.WriteFile(root.Config, []byte(`{"ui":{"paneBadge":"invalid"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := &badgePreflightHost{}
+	b := bindingCLI{root: root, host: host, lookup: func(string) (string, bool) { return "", false }}
+	cases := []struct {
+		args    []string
+		code    string
+		lookups int
+	}{
+		{[]string{"mv", "Old", "New"}, "CONFIG_ERROR", 0},
+		{[]string{"name", "New"}, "PANE_NOT_FOUND", 0},
+		{[]string{"add", "%9", "New"}, "PANE_NOT_FOUND", 1},
+		{[]string{"add", "%1", "New"}, "CONFIG_ERROR", 1},
+	}
+	for _, test := range cases {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			inv, failure := parse(test.args)
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			before := host.resolved
+			var report output.Report
+			if inv.path[0] == "mv" {
+				report = (application{}).runBinding(t.Context(), root, inv)
+			} else {
+				report = b.run(t.Context(), inv)
+			}
+			failure, ok := report.(*output.Failure)
+			if !ok || failure.Code != test.code {
+				t.Fatalf("want %s, got %#v", test.code, report)
+			}
+			if host.resolved-before != test.lookups {
+				t.Fatalf("host lookups: got %d, want %d", host.resolved-before, test.lookups)
+			}
+			if _, err := os.Lstat(root.Database); !os.IsNotExist(err) {
+				t.Fatalf("refusal touched database: %v", err)
+			}
+		})
+	}
+}
 
 // Native verified_stop::agent_ended removes a hand-bound pane without
 // stopping its foreground program.

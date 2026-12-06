@@ -90,6 +90,12 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		}
 		cli.caller = &claim
 	}
+	// Bind and rename own the storage open so configuration can fail after
+	// host preflight and before migration or any binding mutation.
+	switch inv.path[0] {
+	case "add", "name", "mv":
+		return cli.run(ctx, inv)
+	}
 	if cli.store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
@@ -126,7 +132,14 @@ func (b bindingCLI) run(ctx context.Context, inv invocation) output.Report {
 	case "add", "name":
 		return b.bindCommand(ctx, inv)
 	case "mv":
-		return b.rename(ctx, inv.operands[0], inv.operands[1])
+		enabled, failure := bindingBadgeSetting(b.root)
+		if failure != nil {
+			return failure
+		}
+		return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
+			b.store = store
+			return b.rename(ctx, inv.operands[0], inv.operands[1], enabled)
+		})
 	case "rm":
 		return b.remove(ctx, inv.operands[0], inv.has("force"))
 	case "whoami":
@@ -193,6 +206,7 @@ type paneBadgeUpdate struct {
 	identity core.Identity
 	ended    bool
 	hint     bool
+	enabled  *bool // nil lets a runtime refresh load the current setting
 	// explicit allows post-bind, rename and foreground-start cosmetics
 	// to refresh an external host's marker name.
 	explicit bool
@@ -215,11 +229,22 @@ func (app application) updatePaneBadge(ctx context.Context, root home.Root, upda
 	if update.ended {
 		return false, client.ClearBindingBadge(ctx, *update.binding, update.identity)
 	}
-	settings, err := loadSettings(root)
-	if err != nil {
+	if update.enabled != nil {
+		return client.RefreshBindingBadge(ctx, *update.binding, update.identity, *update.enabled, update.hint)
+	}
+	enabled, failure := bindingBadgeSetting(root)
+	if failure != nil {
 		return false, nil
 	}
-	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, settings["ui.paneBadge"].value == "on", update.hint)
+	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, enabled, update.hint)
+}
+
+func bindingBadgeSetting(root home.Root) (bool, *output.Failure) {
+	settings, err := loadSettings(root)
+	if err != nil {
+		return false, bindingFailure("CONFIG_ERROR", err.Error(), 1)
+	}
+	return settings["ui.paneBadge"].value == "on", nil
 }
 
 func writePaneBorderHint(stderr io.Writer, binding *core.Binding) {
