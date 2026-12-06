@@ -2,7 +2,7 @@
 
 use super::app::{App, Effect};
 use crate::{
-    config::{DriverKey, DriverKeys, KeyAction, KeyDriver},
+    config::{DriverKey, DriverKeys, HOST_ACTION_KEY, KeyAction, KeyDriver},
     hotkeys::{KeyObservation, SaveKey},
 };
 use ratatui::{
@@ -92,7 +92,7 @@ impl Form {
                     .join(" ")
             })
             .unwrap_or_default();
-        Self {
+        let mut form = Self {
             guide,
             driver: keys.driver,
             before: keys.settings.clone(),
@@ -113,7 +113,13 @@ impl Form {
                 focus: Focus::Field(0),
             },
             hits: Default::default(),
+        };
+        // A first-run guide opens on its primary button when its first field takes typing, so
+        // keys pressed before the person picks a field are not typed into it (#7365).
+        if guide && form.owns_typing() {
+            form.state.focus = Focus::Buttons(0);
         }
+        form
     }
 
     fn driver_name(&self) -> &'static str {
@@ -169,8 +175,9 @@ impl Form {
         }
     }
 
-    fn choices(&self) -> &'static [&'static str] {
-        if self.driver == KeyDriver::Hosted {
+    fn choices(&self) -> Vec<String> {
+        let back = format!("Back to where I was before {HOST_ACTION_KEY}");
+        let choices: &[&str] = if self.driver == KeyDriver::Hosted {
             &[
                 "Go to the Ops board",
                 "Back to the board",
@@ -180,7 +187,7 @@ impl Form {
         } else if self.driver == KeyDriver::Herdr {
             &[
                 "Go to the Ops board",
-                "Back to where I was before z",
+                &back,
                 "Open a zoomed board split",
                 "Run my command",
                 "Open a board split",
@@ -189,13 +196,14 @@ impl Form {
         } else {
             &[
                 "Go to the Ops board",
-                "Back to where I was before z",
+                &back,
                 "Open the board as a popup",
                 "Run my command",
                 "Open a board split",
                 "Go to the squad lead",
             ]
-        }
+        };
+        choices.iter().map(|choice| (*choice).to_owned()).collect()
     }
 
     fn fields(&self) -> Vec<(FieldKind, String)> {
@@ -262,7 +270,7 @@ impl Form {
                 "Action          ‹ {} ›",
                 self.choices()
                     .get(self.action)
-                    .unwrap_or(&"Go to the Ops board")
+                    .map_or("Go to the Ops board", String::as_str)
             ),
         ));
         if self.action == 3 {
@@ -278,15 +286,15 @@ impl Form {
         let dialog = self.dialog();
         let fields = self.fields();
         let intro = match (self.page, self.driver) {
-            (Page::Instructions, _) => self.instructions.as_str(),
-            (Page::Jump, _) => "What should J do on an agent?",
-            (Page::Return, KeyDriver::Hosted) => {
-                "Press J to open an agent’s terminal. Use this key to come back."
-            }
+            (Page::Instructions, _) => self.instructions.clone(),
+            (Page::Jump, _) => format!("What should {HOST_ACTION_KEY} do on an agent?"),
+            (Page::Return, KeyDriver::Hosted) => format!(
+                "Press {HOST_ACTION_KEY} to open an agent’s terminal. Use this key to come back."
+            ),
             (Page::Return, _) if self.return_picker() => {
-                "From an agent pane, how do you come back here?"
+                "From an agent pane, how do you come back here?".into()
             }
-            (Page::Return, _) => "Clear the key to stop using it.",
+            (Page::Return, _) => "Clear the key to stop using it.".into(),
         };
         let tail = if self.return_picker() {
             match self.driver {
@@ -339,7 +347,7 @@ impl Form {
             None
         };
         let width = usize::from(dialog.areas(body, [72, 4], false).content.width).max(1);
-        let intro = super::notes::wrap(intro, width);
+        let intro = super::notes::wrap(&intro, width);
         let tail = tail.map_or_else(Vec::new, |text| super::notes::wrap(&text, width));
         // The shared modal reserves two borders, the footer and its position row.
         let demand = u16::try_from(intro.len() + fields.len() + tail.len() + 4).unwrap_or(u16::MAX);
@@ -986,5 +994,26 @@ pub(in crate::board) mod tests {
                 );
             }
         }
+    }
+
+    /// #7365: keys pressed before the person picks a field never land in the first-run Key field.
+    #[test]
+    fn first_run_hosted_welcome_ignores_typing_until_a_field_is_picked() {
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        let mut form = Form::new(&observation(KeyDriver::Hosted), "back", true);
+        let chord = form.chord.as_str().to_owned();
+        assert_eq!(form.state.focus, Focus::Buttons(0));
+        assert!(!form.owns_typing());
+        for code in [KeyCode::Char('1'), KeyCode::Char('z'), KeyCode::Backspace] {
+            assert_eq!(form.event(&key(code)).unwrap(), Effect::None);
+        }
+        assert_eq!(form.chord.as_str(), chord);
+        assert_eq!(form.event(&key(KeyCode::Up)).unwrap(), Effect::None);
+        assert_eq!(form.event(&key(KeyCode::Up)).unwrap(), Effect::None);
+        assert_eq!(form.state.focus, Focus::Field(0));
+        assert!(form.owns_typing());
+        // The explicit Change-key dialog still opens ready to type.
+        let change = Form::new(&observation(KeyDriver::Hosted), "back", false);
+        assert_eq!(change.state.focus, Focus::Field(0));
     }
 }
