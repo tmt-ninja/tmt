@@ -27,6 +27,8 @@ const (
 	ctrlTerminal       byte = 0x2e
 	ctrlTerminalDetail byte = 0x2f
 	ctrlTerminalRun    byte = 0x30
+	ctrlStopKey        byte = 0x33
+	ctrlFeatures       byte = 0x34
 
 	replyState           byte = 0xa0
 	replyApplied         byte = 0xa1
@@ -37,6 +39,8 @@ const (
 	replyTerminalOwner   byte = 0xa6
 	replyTerminalDetails byte = 0xa7
 	replyTerminalRan     byte = 0xa8
+	replyStopKeyed       byte = 0xaa
+	replyFeatureBits     byte = 0xab
 
 	flagResume         byte = 0x01
 	flagRelaunch       byte = 0x02
@@ -44,6 +48,12 @@ const (
 	flagTerminal       byte = 0x08
 	flagTerminalDetail byte = 0x10
 	flagTerminalRun    byte = 0x20
+
+	// FeatureStopKeys is bit 0 of a Features reply: a member supervisor
+	// answers StopKey (native control.rs FEATURE_STOP_KEYS, #7252).
+	FeatureStopKeys uint32 = 0x1
+	// StopCommandLimit is the longest driver quit command StopKey types.
+	StopCommandLimit = 16
 
 	// CommandLimit is the maximum bytes in a human-confirmed, single-line terminal command.
 	CommandLimit = 4096
@@ -107,6 +117,44 @@ func DisplayName(raw string) (string, bool) {
 	return name, true
 }
 
+// StopKey is one key of a driver's quit sequence (native control.rs StopKey).
+type StopKey uint8
+
+const (
+	StopKeyEscape  StopKey = 0
+	StopKeyEnter   StopKey = 1
+	StopKeyCommand StopKey = 2
+)
+
+// StopCommand reports whether text is a quit command StopKey may type: "/"
+// and 1-15 lowercase ASCII letters.
+func StopCommand(text string) bool {
+	name, ok := strings.CutPrefix(text, "/")
+	if !ok || name == "" || len(text) > StopCommandLimit {
+		return false
+	}
+	for _, b := range []byte(name) {
+		if b < 'a' || b > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// StopKeyResult is the closed result of StopKey: typed, or refused with
+// nothing typed.
+type StopKeyResult uint8
+
+const (
+	StopKeyTyped StopKeyResult = 0
+	// StopKeyNotForeground: another process group holds the foreground.
+	StopKeyNotForeground StopKeyResult = 1
+	// StopKeyReplaced: the process is gone or not the recorded incarnation.
+	StopKeyReplaced StopKeyResult = 2
+	// StopKeyBusy: input is pending, the member is paused or closing.
+	StopKeyBusy StopKeyResult = 3
+)
+
 // TerminalRunResult is the closed result of an atomic ownership/foreground check and submission.
 type TerminalRunResult uint8
 
@@ -147,6 +195,12 @@ const (
 	ControlTerminal
 	ControlTerminalDetail
 	ControlTerminalRun
+	// ControlFeatures asks for the features beyond the capability byte.
+	ControlFeatures
+	// ControlStopKey types one quit key only while MemberPID/MemberStart
+	// leads the terminal's foreground group (Key is the StopKey, Command the
+	// slash command).
+	ControlStopKey
 )
 
 // Control is a Core-internal control frame on the supervisor socket.
@@ -163,6 +217,7 @@ type Control struct {
 	MemberPID    uint64
 	MemberStart  string
 	Command      string
+	StopKey      StopKey
 }
 
 // Kind returns the wire kind byte of the control frame.
@@ -202,6 +257,10 @@ func (c Control) Kind() byte {
 		return ctrlTerminalDetail
 	case ControlTerminalRun:
 		return ctrlTerminalRun
+	case ControlFeatures:
+		return ctrlFeatures
+	case ControlStopKey:
+		return ctrlStopKey
 	default:
 		return 0
 	}
@@ -228,6 +287,13 @@ func (c Control) WritePayload(out *[]byte) {
 		*out = binary.BigEndian.AppendUint64(*out, c.MemberPID)
 		putString(out, c.MemberStart)
 		putString(out, c.Command)
+	case ControlStopKey:
+		*out = binary.BigEndian.AppendUint64(*out, c.MemberPID)
+		putString(out, c.MemberStart)
+		*out = append(*out, byte(c.StopKey))
+		if c.StopKey == StopKeyCommand {
+			putString(out, c.Command)
+		}
 	case ControlClear:
 		putString(out, c.Key)
 	case ControlPaste:
@@ -273,6 +339,39 @@ func ReadControl(kind byte, payload []byte) (Control, error) {
 		c = Control{Tag: ControlTerminal}
 	case ctrlTerminalDetail:
 		c = Control{Tag: ControlTerminalDetail}
+	case ctrlFeatures:
+		c = Control{Tag: ControlFeatures}
+	case ctrlStopKey:
+		pidBytes, err := takeBytes(&b, 8)
+		if err != nil {
+			return Control{}, err
+		}
+		start, err := readNonEmptyString(&b, ownerLimit)
+		if err != nil {
+			return Control{}, err
+		}
+		kb, err := takeBytes(&b, 1)
+		if err != nil {
+			return Control{}, err
+		}
+		c = Control{Tag: ControlStopKey, MemberPID: binary.BigEndian.Uint64(pidBytes), MemberStart: start, StopKey: StopKey(kb[0])}
+		switch c.StopKey {
+		case StopKeyEscape, StopKeyEnter:
+		case StopKeyCommand:
+			text, err := readString(&b, StopCommandLimit)
+			if err != nil {
+				return Control{}, err
+			}
+			if !StopCommand(text) {
+				return Control{}, malformedControl()
+			}
+			c.Command = text
+		default:
+			return Control{}, malformedControl()
+		}
+		if c.MemberPID == 0 {
+			return Control{}, malformedControl()
+		}
 	case ctrlTerminalRun:
 		owner, err := readNonEmptyString(&b, ownerLimit)
 		if err != nil {
@@ -403,6 +502,8 @@ const (
 	ReplyCapabilities
 	ReplyTerminal
 	ReplyTerminalDetail
+	ReplyStopKeyed
+	ReplyFeatures
 )
 
 // ControlReply is the supervisor's reply to a Core-internal control frame.
@@ -430,6 +531,8 @@ type ControlReply struct {
 	Busy          bool
 	ShellName     *string
 	ProgramName   *string
+	StopKeyed     StopKeyResult
+	Features      uint32
 }
 
 // Kind returns the wire kind byte of the control reply.
@@ -453,6 +556,10 @@ func (r ControlReply) Kind() byte {
 		return replyTerminalOwner
 	case ReplyTerminalDetail:
 		return replyTerminalDetails
+	case ReplyStopKeyed:
+		return replyStopKeyed
+	case ReplyFeatures:
+		return replyFeatureBits
 	default:
 		return 0
 	}
@@ -490,6 +597,10 @@ func (r ControlReply) WritePayload(out *[]byte) {
 		*out = append(*out, boolByte(r.Shell), boolByte(r.Relaunching))
 	case ReplyTerminalRan:
 		*out = append(*out, byte(r.TerminalRan))
+	case ReplyStopKeyed:
+		*out = append(*out, byte(r.StopKeyed))
+	case ReplyFeatures:
+		*out = binary.BigEndian.AppendUint32(*out, r.Features)
 	case ReplyApplied:
 		*out = append(*out, boolByte(r.Applied))
 	case ReplyCapabilities:
@@ -641,6 +752,21 @@ func ReadControlReply(kind byte, payload []byte) (ControlReply, error) {
 			return ControlReply{}, malformedControl()
 		}
 		r = ControlReply{Tag: ReplyTerminalRan, TerminalRan: TerminalRunResult(tb[0])}
+	case replyStopKeyed:
+		kb, err := takeBytes(&b, 1)
+		if err != nil {
+			return ControlReply{}, err
+		}
+		if kb[0] > 3 {
+			return ControlReply{}, malformedControl()
+		}
+		r = ControlReply{Tag: ReplyStopKeyed, StopKeyed: StopKeyResult(kb[0])}
+	case replyFeatureBits:
+		fb, err := takeBytes(&b, 4)
+		if err != nil {
+			return ControlReply{}, err
+		}
+		r = ControlReply{Tag: ReplyFeatures, Features: binary.BigEndian.Uint32(fb)}
 	case replyApplied:
 		ab, err := takeBytes(&b, 1)
 		if err != nil {

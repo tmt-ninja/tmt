@@ -24,6 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
 const stopNoRememberedSession = "The member has no recorded agent session, so its process cannot be proven; no agent was stopped."
@@ -349,8 +350,11 @@ const (
 	// the wait after KILL.
 	stopAllowance = 3 * time.Second
 	// stopKeyGap is native host/delivery.rs KEY_INPUT_GAP.
-	stopKeyGap  = 50 * time.Millisecond
-	stopChanged = "The member's ownership changed before the stop action."
+	stopKeyGap = 50 * time.Millisecond
+	// stopKeyProbe is native explicit.rs STOP_KEY_PROBE: the built-in host's
+	// stop-key feature probe.
+	stopKeyProbe = time.Second
+	stopChanged  = "The member's ownership changed before the stop action."
 )
 
 // stopGracefulQuit is the driver's bounded interactive quit (native
@@ -434,11 +438,24 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 		return stopRefusal("RUNTIME_CONFLICT", "The recorded agent could not be proven in the pane foreground.")
 	}
 
-	// tmux proves the pane's foreground itself; other hosts start at TERM.
-	if keys := stopGracefulQuit(fence.resume.Selected.Driver); keys != nil && binding.Server.Host == "tmux" && app.tmux != nil {
-		client, err := app.tmux()
-		if err != nil {
-			return stopAtPhase(foregroundChanged(), "graceful quit")
+	// tmux proves the pane's foreground itself; the built-in host's
+	// supervisor proves it for each key (#7252). Other hosts, and an older
+	// supervisor, start at TERM.
+	keys := stopGracefulQuit(fence.resume.Selected.Driver)
+	tmuxQuit := keys != nil && binding.Server.Host == "tmux" && app.tmux != nil
+	builtinQuit := false
+	if keys != nil && binding.Server.Host == "pty" {
+		probe, cancel := context.WithTimeout(ctx, stopKeyProbe)
+		builtinQuit = pty.StopKeys(probe, fence.root, identity, binding)
+		cancel()
+	}
+	if tmuxQuit || builtinQuit {
+		var client tmux.Client
+		if tmuxQuit {
+			var err error
+			if client, err = app.tmux(); err != nil {
+				return stopAtPhase(foregroundChanged(), "graceful quit")
+			}
 		}
 		pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 		for i, key := range keys {
@@ -450,6 +467,9 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 				}
 			}
 			sent, refusal := verified(func(ctx context.Context) (bool, *output.Failure) {
+				if builtinQuit {
+					return app.builtinStopKey(ctx, identity, binding, fence, expected, key, exited, private, foregroundChanged)
+				}
 				tty, err := client.WorkspacePaneTTY(ctx, pane)
 				if err != nil {
 					return false, foregroundChanged()
@@ -546,4 +566,40 @@ func stopAtPhase(failure *output.Failure, phase string) *output.Failure {
 // stop_identity reports at its verification phase.
 func stopVerification(code, reason string) *output.Failure {
 	return stopAtPhase(stopRefusal(code, reason), "verification")
+}
+
+// builtinStopKey is native explicit.rs builtin_key: one quit key on the
+// built-in host after the same exact-process recheck as tmux. The supervisor
+// types it only while that process leads the terminal's foreground group.
+func (app application) builtinStopKey(ctx context.Context, identity core.Identity, binding core.Binding,
+	fence *stopAPIFence, expected runtime.Incarnation, key ports.KeyStep,
+	exited func(context.Context) (bool, *output.Failure), private func(context.Context) *output.Failure,
+	foregroundChanged func() *output.Failure,
+) (bool, *output.Failure) {
+	if gone, refusal := exited(ctx); refusal != nil || gone {
+		return false, refusal
+	}
+	if refusal := private(ctx); refusal != nil {
+		return false, refusal
+	}
+	stopKey, command := ptyprotocol.StopKeyCommand, key.Literal
+	switch key.Key {
+	case "Escape":
+		stopKey, command = ptyprotocol.StopKeyEscape, ""
+	case "Enter":
+		stopKey, command = ptyprotocol.StopKeyEnter, ""
+	}
+	result, err := pty.StopKey(ctx, fence.root, identity, binding, expected, stopKey, command)
+	if err != nil {
+		return false, bindingFailure("RECONCILIATION_FAILED", err.Error(), 1)
+	}
+	switch result {
+	case ptyprotocol.StopKeyTyped:
+		return true, nil
+	case ptyprotocol.StopKeyReplaced:
+		if gone, refusal := exited(ctx); refusal == nil && gone {
+			return false, nil
+		}
+	}
+	return false, foregroundChanged()
 }

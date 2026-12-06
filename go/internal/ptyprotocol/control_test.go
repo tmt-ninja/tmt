@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -328,5 +329,71 @@ func TestRelaunchCloseTerminalDetailAndTerminalRunStrictness(t *testing.T) {
 	}
 	if _, err := ReadControlReply(0xa8, []byte{0, 0}); err == nil {
 		t.Errorf("2-byte TerminalRan accepted")
+	}
+}
+
+// Native control_tests.rs stop_keys_type_only_escape_enter_or_a_short_slash_command.
+func TestStopKeysTypeOnlyEscapeEnterOrAShortSlashCommand(t *testing.T) {
+	decode := func(c Control) (Control, error) {
+		var payload []byte
+		c.WritePayload(&payload)
+		return ReadControl(c.Kind(), payload)
+	}
+	for _, c := range []Control{
+		{Tag: ControlStopKey, MemberPID: 7, MemberStart: "start", StopKey: StopKeyEscape},
+		{Tag: ControlStopKey, MemberPID: 7, MemberStart: "start", StopKey: StopKeyEnter},
+		{Tag: ControlStopKey, MemberPID: 7, MemberStart: "start", StopKey: StopKeyCommand, Command: "/exit"},
+		{Tag: ControlStopKey, MemberPID: 7, MemberStart: "start", StopKey: StopKeyCommand, Command: "/quit"},
+	} {
+		if got, err := decode(c); err != nil || !reflect.DeepEqual(got, c) || c.Kind() != 0x33 {
+			t.Fatalf("stop key %+v decoded as %+v, %v", c, got, err)
+		}
+	}
+	if !StopCommand("/" + strings.Repeat("a", StopCommandLimit-1)) {
+		t.Fatal("the longest quit command is refused")
+	}
+	for _, text := range []string{"", "/", "exit", "/Exit", "/exit now", "/exit\n", "/e-x", "rm -rf /", "/" + strings.Repeat("a", StopCommandLimit)} {
+		if StopCommand(text) {
+			t.Fatalf("%q is a quit command", text)
+		}
+		if _, err := decode(Control{Tag: ControlStopKey, MemberPID: 7, MemberStart: "start", StopKey: StopKeyCommand, Command: text}); err == nil {
+			t.Fatalf("%q must be refused at decode", text)
+		}
+	}
+	if _, err := decode(Control{Tag: ControlStopKey, MemberStart: "start", StopKey: StopKeyEnter}); err == nil {
+		t.Fatal("a stop key without a pid decoded")
+	}
+	var payload []byte
+	Control{Tag: ControlStopKey, MemberPID: 7, MemberStart: "start", StopKey: StopKeyEnter}.WritePayload(&payload)
+	payload[len(payload)-1] = 3
+	if _, err := ReadControl(0x33, payload); err == nil {
+		t.Fatal("an unknown stop key tag decoded")
+	}
+}
+
+// Native control_tests.rs features_and_stop_key_replies_round_trip.
+func TestFeaturesAndStopKeyRepliesRoundTrip(t *testing.T) {
+	if got, err := ReadControl(Control{Tag: ControlFeatures}.Kind(), nil); err != nil || got.Tag != ControlFeatures {
+		t.Fatalf("features probe = %+v, %v", got, err)
+	}
+	for _, r := range []ControlReply{
+		{Tag: ReplyFeatures, Features: FeatureStopKeys},
+		{Tag: ReplyFeatures, Features: math.MaxUint32},
+		{Tag: ReplyStopKeyed, StopKeyed: StopKeyTyped},
+		{Tag: ReplyStopKeyed, StopKeyed: StopKeyNotForeground},
+		{Tag: ReplyStopKeyed, StopKeyed: StopKeyReplaced},
+		{Tag: ReplyStopKeyed, StopKeyed: StopKeyBusy},
+	} {
+		var payload []byte
+		r.WritePayload(&payload)
+		if got, err := ReadControlReply(r.Kind(), payload); err != nil || !reflect.DeepEqual(got, r) {
+			t.Fatalf("reply %+v decoded as %+v, %v", r, got, err)
+		}
+	}
+	if _, err := ReadControlReply(0xaa, []byte{4}); err == nil {
+		t.Fatal("an unknown stop key result decoded")
+	}
+	if _, err := ReadControlReply(0xab, []byte{0, 0, 1}); err == nil {
+		t.Fatal("a short features reply decoded")
 	}
 }

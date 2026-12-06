@@ -3,10 +3,20 @@
 package pty
 
 import (
+	"context"
+	"math"
 	"slices"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
+
+// stopKeyObservation is native supervisor.rs STOP_KEY_OBSERVATION: the most
+// a stop key waits to prove its process while the serve loop waits.
+const stopKeyObservation = 500 * time.Millisecond
 
 func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) ptyprotocol.ControlReply {
 	terminal := s.member.terminal
@@ -32,6 +42,17 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "this supervisor serves a member, not a terminal"}
 	case ptyprotocol.ControlTerminalRun:
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyTerminalRan, TerminalRan: s.runTerminal(request, pending)}
+	case ptyprotocol.ControlFeatures:
+		var features uint32
+		if terminal == nil {
+			features = ptyprotocol.FeatureStopKeys
+		}
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyFeatures, Features: features}
+	case ptyprotocol.ControlStopKey:
+		if terminal != nil {
+			return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "this supervisor serves a terminal, not a member"}
+		}
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyStopKeyed, StopKeyed: s.stopKey(request, pending)}
 	case ptyprotocol.ControlResume:
 		return s.resume()
 	case ptyprotocol.ControlRelaunch:
@@ -97,4 +118,37 @@ func (s *memberService) snapshot(client *memberClient) {
 		queue(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerSnapshotData, Data: chunk})
 	}
 	queue(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerSnapshotEnd, Size: s.size})
+}
+
+// stopKey is native supervisor.rs stop_key (#7252): one key of the agent's
+// own quit, typed only while the exact process leads the terminal's
+// foreground group. Anything uncertain refuses with nothing typed.
+func (s *memberService) stopKey(request ptyprotocol.Control, pending *[]byte) ptyprotocol.StopKeyResult {
+	if s.state.ended != nil || s.closing || s.paused() || len(*pending) > 0 || s.inputInFlight {
+		return ptyprotocol.StopKeyBusy
+	}
+	if request.MemberPID > math.MaxInt32 {
+		return ptyprotocol.StopKeyReplaced
+	}
+	pid := int(request.MemberPID)
+	expected := runtime.Incarnation{PID: pid, Start: request.MemberStart}
+	ctx, cancel := context.WithTimeout(s.ctx, stopKeyObservation)
+	seen, err := runtime.Observer{Process: process.Runner{}}.Observe(ctx, pid)
+	cancel()
+	if !expected.Valid() || err != nil || seen.Match(expected) != runtime.Alive {
+		return ptyprotocol.StopKeyReplaced
+	}
+	if !sys.PTYLeadsForeground(s.member.master, pid) {
+		return ptyprotocol.StopKeyNotForeground
+	}
+	// Typed, never pasted: the agent must read a slash command as typed input.
+	switch request.StopKey {
+	case ptyprotocol.StopKeyEscape:
+		*pending = append(*pending, 0x1b)
+	case ptyprotocol.StopKeyEnter:
+		*pending = append(*pending, '\r')
+	case ptyprotocol.StopKeyCommand:
+		*pending = append(*pending, request.Command...)
+	}
+	return ptyprotocol.StopKeyTyped
 }
