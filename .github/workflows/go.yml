@@ -446,6 +446,20 @@ jobs:
           # One list selects the suite cases and defines the expected counts.
           cases = {
               "native": [
+                  ("test/native/cli.test.ts", "rejects misplaced run options before binding, configuration or storage effects"),
+                  ("test/native/cli.test.ts", "queries completion without configuration, tmux probing or storage initialization"),
+                  ("test/native/cli.test.ts", "prints scoped help without loading configuration, touching tmux or creating state"),
+                  ("test/native/cli.test.ts", "generates valid shells without offering rejected or unrelated options"),
+                  ("test/native/cli.test.ts", "prints version and grammar-backed help without bootstrapping storage"),
+                  ("test/native/cli.test.ts", "rejects invalid options before root help or version with JSON diagnostics"),
+                  ("test/native/cli.test.ts", "runs no command for a host driver, only help and the version"),
+                  ("test/native/cli.test.ts", "rejects ignored options in every placement before storage or tmux effects"),
+                  ("test/native/cli.test.ts", "gives scoped corrective usage for a rejected placement option in both output modes"),
+                  ("test/native/cli.test.ts", "rejects former no-op output flags before effects without confusing version or literal values"),
+                  ("test/native/cli.test.ts", "rejects JSON mode for text-only commands before side effects"),
+                  ("test/native/cli.test.ts", "rejects unmanaged upgrades before effects and supports structured alias failures"),
+                  ("test/native/cli.test.ts", "keeps diagnostic mode out of literal values and honors later real flags"),
+                  ("test/native/cli.test.ts", "runs the selected native executable from a path containing spaces and quotes"),
                   ("test/native/storage.test.ts", "upgrades closed TypeScript schema 0 to the current native schema without changing durable data"),
                   ("test/native/storage.test.ts", "upgrades closed TypeScript schema 1 to the current native schema without changing durable data"),
                   ("test/native/storage.test.ts", "upgrades closed TypeScript schema 2 to the current native schema without changing durable data"),

@@ -134,6 +134,10 @@ func (s *argumentScan) markUsed(opt *optionSpec) {
 func (s *argumentScan) addOperands(chain []*commandSpec, values ...string) {
 	command := chain[len(chain)-1]
 	for _, value := range values {
+		// Clap refuses excess operands even after the option terminator.
+		if command.summary != "" && !command.trailing && !command.variadic && len(s.operands) >= len(command.operands) {
+			s.unknownArgument(chain, value, clapValue, nil)
+		}
 		if index := min(len(s.operands), len(command.operands)-1); index >= 0 {
 			name := command.operands[index].name
 			if !slices.Contains(s.present, name) {
@@ -241,10 +245,6 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 			if command.name == "focus" && len(scan.operands) == 0 {
 				scan.focusArgs = append(scan.focusArgs, "target")
 			}
-			// Clap refuses a value past the last operand where it meets it.
-			if command.summary != "" && !command.trailing && !command.variadic && len(scan.operands) >= len(command.operands) {
-				scan.unknownArgument(chain, token, clapValue, nil)
-			}
 			scan.addOperands(chain, token)
 			if command.trailing && command.name != "help" && command.name != "__pty-serve" {
 				scan.addOperands(chain, args[i+1:]...)
@@ -291,7 +291,13 @@ func parse(args []string) (invocation, *output.Failure) {
 	// Keep diagnostics deterministic even when several options are invalid.
 	for _, opt := range options {
 		if parsed.has(opt.name) && !command.accepts(opt.name) {
-			return fail("USAGE_ERROR", fmt.Sprintf("Unknown option or argument '%s' for %s.", opt.name, command.name))
+			message := fmt.Sprintf("Unknown option or argument '%s' for %s.", opt.name, command.name)
+			if !clapHiddenPath(scan.chain) {
+				path, usage := clapHelpUsage(scan.chain)
+				help := strings.Join(append([]string{flavor.Binary, "help"}, chainNames(scan.chain)...), " ")
+				message += fmt.Sprintf("\nUsage: %s\nTry `%s` for supported options.", strings.TrimSpace(path+" "+usage), help)
+			}
+			return fail("USAGE_ERROR", message)
 		}
 	}
 	if command.name == "team" || parsed.has("team") && command.accepts("team") {
@@ -527,6 +533,10 @@ func validateOperands(parsed invocation) string {
 	switch parsed.path[0] {
 	case "channel":
 		return channelUsage(parsed)
+	case "role":
+		if len(parsed.path) == 2 && parsed.path[1] == "set" {
+			return validateContent(parsed, len(parsed.operands) != 0)
+		}
 	case "identity":
 		if parsed.has("expect-name") && (len(parsed.operands) != 1 || !core.IsCanonicalIdentityID(parsed.operands[0])) {
 			return "--expect-name needs the identity's UUID."
