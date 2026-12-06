@@ -26,8 +26,8 @@ export async function remoteApp(
   settingsStyles: () => Promise<void>,
   pages: () => Promise<RemotePages>,
 ): Promise<void> {
-  await settingsStyles();
   if (shell.signal.aborted) return;
+  const styled = settingsStyles();
   const models = [...main.querySelectorAll<HTMLElement>(':scope > [data-page]')];
   const registry = remoteRegistryPage(undefined, shell);
   const listActions = main.querySelector<HTMLElement>('.remote-head-actions');
@@ -90,6 +90,14 @@ export async function remoteApp(
   }
   frame.append(overviewHead, ...subheaders.values(), contextIdentity, designation, needsYou);
   main.prepend(frame, globalPanel, ...panels.values());
+  shell.signal.addEventListener(
+    'abort',
+    () => {
+      delete main.dataset.remoteView;
+      delete main.dataset.remoteStyled;
+    },
+    { once: true },
+  );
 
   function layout(): void {
     if (!shown) return;
@@ -140,6 +148,14 @@ export async function remoteApp(
     for (const part of main.querySelectorAll<HTMLElement>('[data-view]'))
       part.hidden = !part.dataset.view!.split(' ').includes(shown.id);
   }
+  // The shown route's head row draws now, before the settings sheet has loaded: without it the
+  // landing's notice would start in the pill's row with nothing clearing the pill (#7343).
+  shown = remoteItem(location.pathname);
+  layout();
+  await styled;
+  if (shell.signal.aborted) return;
+  // The settings views draw once their sheet has loaded or failed (pages.css).
+  main.dataset.remoteStyled = '';
   const localRename = document.getElementById('remote-local-rename');
   localRename?.addEventListener('click', () => registry.renameCurrent(localRename), {
     signal: shell.signal,
@@ -226,12 +242,5 @@ export async function remoteApp(
     if (!shell.signal.aborted) await start('settings');
   }
   window.addEventListener('popstate', () => void show().catch(() => {}), { signal: shell.signal });
-  shell.signal.addEventListener(
-    'abort',
-    () => {
-      delete main.dataset.remoteView;
-    },
-    { once: true },
-  );
   await show();
 }
