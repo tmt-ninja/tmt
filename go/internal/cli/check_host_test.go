@@ -471,11 +471,15 @@ func verifyNamedExternalDigestChannel(t *testing.T, ctx context.Context, root ho
 	if err != nil || self.State != runtime.Alive {
 		t.Fatalf("observe fixture process: %+v, %v", self, err)
 	}
+	rememberedDriver := driver
 	if driver == "pi" {
-		// Pi checks the Unix peer PID against the exact foreground.
+		// Pi checks the Unix peer PID against the exact foreground. Seed
+		// Claude readiness so this case isolates enrollment routing: the
+		// Pi record must win over both remembered Claude and preferred Agy.
 		child = self.Incarnation
+		rememberedDriver = "claude"
 	}
-	seedCheckIdleActivity(t, ctx, db, string(binding.IdentityID), driver, child, owner)
+	seedCheckIdleActivity(t, ctx, db, string(binding.IdentityID), rememberedDriver, child, owner)
 	processRow := func(key runtime.Incarnation) map[string]any {
 		return map[string]any{"pid": key.PID, "start": key.Start}
 	}
