@@ -6,14 +6,12 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -56,13 +54,9 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 			shellWord(record)+".partial "+shellWord(record)+"\nexec sleep 30\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
+		// No provider setup: the invocation override then carries every observer,
+		// so the pair also pins native's event order.
 		env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), tc.rootKey + "=" + root}
-
-		setup := exec.CommandContext(ctx, tmt, "setup", "codex", "--yes", "--no-usage")
-		setup.Env = append(tmuxtest.GuardEnv(), append(env, "PATH="+clitest.ToolPath)...)
-		if out, err := clitest.CombinedOutput(setup); err != nil {
-			t.Fatalf("%s setup codex: %v %s", tc.flavor, err, out)
-		}
 		launch := "exec env " + strings.Join(shellWords(env), " ") + " " + shellWord(tmt) + " run codex-recipient " +
 			shellWord(fake) + " /h/recipient.mjs /b/tmt /r/log - codex - >" + shellWord(filepath.Join(private, "launch.log")) + " 2>&1"
 		server.Run("respawn-pane", "-k", "-t", pane, launch)
@@ -84,8 +78,13 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 	}
 
 	// Native's order, checked on the Go arm even when no native oracle is present.
-	want := strings.Join([]string{"--no-daemon", "--add-dir", "<private>/state", "/h/recipient.mjs", "/b/tmt", "/r/log", "-", "codex", "-", "-c",
-		`hooks={"Stop"=[{"hooks"=[{"type"="command","command"="'<private>/bin/tmt' __digest-hook codex --discover-launch","timeout"=3}]}]}`}, "\n") + "\n"
+	observer := func(args string) string {
+		return `{"hooks"=[{"type"="command","command"="'<private>/bin/tmt' ` + args + `","timeout"=3}]}`
+	}
+	hooks := `hooks={"SessionStart"=[` + observer("__hook codex") + `],"SessionEnd"=[` + observer("__hook codex") +
+		`],"UserPromptSubmit"=[` + observer("__hook codex") + `],"Stop"=[` + observer("__hook codex --activity-only") + `,` +
+		observer("__digest-hook codex --discover-launch") + `],"Interrupt"=[` + observer("__hook codex") + `]}`
+	want := strings.Join([]string{"--no-daemon", "--add-dir", "<private>/state", "/h/recipient.mjs", "/b/tmt", "/r/log", "-", "codex", "-", "-c", hooks}, "\n") + "\n"
 	if results["go"] != want {
 		t.Fatalf("Go fresh managed Codex argv:\n%s\nwant native order:\n%s", results["go"], want)
 	}
