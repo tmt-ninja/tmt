@@ -33,6 +33,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			report = hookReport{context: "{}"}
 		}
 	}()
+	if launch != nil {
+		recordAgyInputStage(ctx, root, *launch, body)
+	}
 	stop, isStop := agy.DecodeStopCapture(body)
 	var prompt agy.PreInvocation
 	var tool agy.ToolActivity
@@ -45,7 +48,21 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			if !isTool {
 				var ok bool
 				startup, ok = agy.DecodeStartup(body)
-				if !ok || startup.Transition != agy.StartupStarted {
+				if !ok {
+					// Native observe: an activity event without decodable
+					// activity stops quietly; any other payload no decoder
+					// accepts is the hook's Err.
+					name := agy.HookEventName(body)
+					activity := name == "PreToolUse" || name == "PostToolUse"
+					if launch != nil {
+						recordUndecodedAgyEvent(ctx, root, *launch, name, activity)
+					}
+					if !activity {
+						return app.hookFailed("agy", body, false)
+					}
+					return hookReport{}
+				}
+				if startup.Transition != agy.StartupStarted {
 					return hookReport{}
 				}
 			}
@@ -228,7 +245,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		} else if isStop {
 			eventSession = stop.Session
 		}
-		if session.RuntimeState != "running" || session.LaunchOwner != nil || session.PlainProgram != nil ||
+		// Native observe_bound_main_event_with never compares launch_owner:
+		// an unscoped callback is admitted on the exact runtime and session
+		// whether or not the launch owner is retained (CLI-29g).
+		if session.RuntimeState != "running" || session.PlainProgram != nil ||
 			session.Runtime == nil || *session.Runtime != incarnation ||
 			session.ProviderSessionID == nil || *session.ProviderSessionID != eventSession {
 			return hookReport{}
@@ -859,6 +879,94 @@ func recordAgyToolNotWaiting(ctx context.Context, root home.Root, launch hookCoo
 	}, session)
 }
 
+// recordUndecodedAgyEvent is native provider_hook_command.rs observe for an
+// event no Agy decoder accepted. An activity event (PreToolUse, PostToolUse)
+// without decodable activity stops with activity_missing (Run::stopped).
+// Anything else notes refused:<event>, by name only, and the failed worker
+// records worker_error. Only the live launch owner's existing row changes.
+func recordUndecodedAgyEvent(ctx context.Context, root home.Root, launch hookCoordinates, name string, activity bool) {
+	if !proveHookLearningOwner(ctx, launch.Owner) {
+		return
+	}
+	event := core.HookLearningEvent(name)
+	coordinates := core.HookCaptureLaunch{
+		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+	}
+	writer, err := openExistingHookStore(ctx, root)
+	if err != nil || writer == nil {
+		return
+	}
+	if activity {
+		_, _ = writer.RecordHookNote(ctx, coordinates, core.DriverAgy, "stopped:"+event+":activity_missing")
+		_ = writer.Close()
+		return
+	}
+	_, _ = writer.RecordHookNote(ctx, coordinates, core.DriverAgy, "refused:"+event)
+	_ = writer.Close()
+}
+
+// recordAgyInputStage is native execute's learning.stage(Input) before any
+// observation. A turn end defers its diagnostics to the Stop capture, so it
+// stages nothing. Only the live launch owner's existing row changes.
+func recordAgyInputStage(ctx context.Context, root home.Root, launch hookCoordinates, body []byte) {
+	name := agy.HookEventName(body)
+	if hookTurnEnd("agy", body) || name == "Stop" || name == "Interrupt" || !proveHookLearningOwner(ctx, launch.Owner) {
+		return
+	}
+	writer, err := openExistingHookStore(ctx, root)
+	if err != nil || writer == nil {
+		return
+	}
+	defer writer.Close()
+	_, _ = writer.RecordHookInputStage(ctx, core.HookCaptureLaunch{
+		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+	}, core.DriverAgy, agyBindingRole(body))
+}
+
+// recordAgyHookFailure is native execute's learning.fail for a failed Agy
+// callback: budget_timeout once the work deadline passed, else worker_error.
+// A turn end defers its diagnostics to the Stop capture, so it records
+// nothing here. Only the live launch owner's existing row changes.
+func recordAgyHookFailure(ctx context.Context, root home.Root, launch hookCoordinates, body []byte, spent bool) {
+	name := agy.HookEventName(body)
+	if hookTurnEnd("agy", body) || name == "Stop" || name == "Interrupt" || !proveHookLearningOwner(ctx, launch.Owner) {
+		return
+	}
+	reason := "worker_error"
+	if spent {
+		reason = "budget_timeout"
+	}
+	// Native Learning::fail tries once within the remaining budget.
+	writer, err := storage.OpenExistingCapture(ctx, root, 0)
+	if err != nil || writer == nil {
+		return
+	}
+	defer writer.Close()
+	_, _ = writer.RecordHookFailure(ctx, core.HookCaptureLaunch{
+		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+	}, core.DriverAgy, reason, agyBindingRole(body))
+}
+
+// agyBindingRole is native hook_role: only a lifecycle event that no
+// observer decoder claims (a SessionStart, or a resumed first invocation)
+// can bind the launch.
+func agyBindingRole(body []byte) bool {
+	switch name := agy.HookEventName(body); name {
+	case "Stop", "Interrupt", "UserPromptSubmit", "Notification", "PostToolUse", "PostToolUseFailure", "PreToolUse":
+		return false
+	case "SessionStart", "SessionEnd":
+		return true
+	}
+	if _, ok := agy.DecodeStopCapture(body); ok {
+		return false
+	}
+	_, starting := agy.DecodeStartup(body)
+	if _, ok := agy.DecodePreInvocation(body); ok && !starting {
+		return false
+	}
+	return starting
+}
+
 // Native observe_main_event and observe_bound_main_event_with note Unbound or
 // NotCurrent directly. Prompt diagnostics use the ordinary hook wait.
 func recordAgyPromptNote(ctx context.Context, root home.Root, launch hookCoordinates, unbound bool) {
@@ -1081,7 +1189,9 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 ) hookReport {
 	binding := target.Binding
 	state := binding.Session
-	if state.RuntimeState != "running" || !reflect.DeepEqual(state.LaunchOwner, owner) || state.PlainProgram != nil ||
+	// An owner-scoped prompt needs its exact owner; an unscoped one is
+	// admitted with a retained owner, as native (CLI-29g).
+	if state.RuntimeState != "running" || owner != nil && !reflect.DeepEqual(state.LaunchOwner, owner) || state.PlainProgram != nil ||
 		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 		return hookReport{}
 	}

@@ -2808,25 +2808,38 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     the sole Working session, binding, owner and runtime in the direct
     writer transaction. Forged owners and launch or activity drift refuse.
   Other prompt refusals, budget expiry and broader supervision remain open.
-- [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
+- [x] `CLI-29f`. Agy stale pane-start fences (go-3, closed 12-07).
   Independent Stop adoption has a separate recorded divergence pinned by
-  the paired test. For ordinary PreInvocation after nested tmux wins external
-  caller selection, `provider_hook_command.rs::observe_bound_main_event_with`
-  can render read-only context when the fixture changes only the stored
-  `pane_incarnation` and the runtime/session, endpoint PID and marker remain
-  exact. Native emits an `ephemeralMessage` with the incoming count. Go
-  emits `{}` because its hook requires the exact pane start. Neither writes.
-  Keep Go's hook-time fence for now. Evidence:
-  `TestIndependentAgyExternalPromptAndToolsMatchNative`, nested tmux case.
-- [ ] `CLI-29g`. Agy plain-exec prompts and unscoped owned activity.
+  the paired test. Divergence for the final gap review (Ben decides): Go's
+  tmux hook probe carries the pane start and refuses on a stored-start
+  drift (`hook_agy.go` PreInvocation: `EvaluateBinding` plus the exact
+  `PaneIncarnation` match); native's hook snapshot has none
+  (`tmux/mod.rs:543` sets `pane_incarnation: None`; `tmux/binding.rs`
+  fills starts only under a discovery fence), so `evaluate_binding`'s
+  `incarnations_differ` (`observation.rs:63-66`, two known starts) never
+  fires and native proceeds through `observe_bound_main_event_with`
+  (ephemeralMessage with the incoming count). This is not a read-only mode
+  in native. Go returns `{}`. `TestIndependentAgyExternalPromptAndToolsMatchNative`
+  (nested tmux, `pane_incarnation` drift) records both outcomes.
+- [x] `CLI-29g`. Agy plain-exec prompts and unscoped owned activity (go-3, closed 12-07).
   First PreInvocation from the exact running sessionless plain tmux pane
   records `admission_refused` and emits the native lifecycle warning when
   the remembered Agy thread matches. It leaves the runtime, preferences,
   turns and captures unchanged. `TestPrivateAgyInitialPromptAdoptionMatchesNative`
   pairs that refusal with absent, wrong-thread and later-invocation controls
   (native evidence from hosted run 47322860514).
-  Handoff. Later independent callbacks that match a retained owner after
-  SessionStart still need exact binding and runtime proof without inferred scope.
+  Unscoped callbacks on a retained launch owner: native
+  `observe_bound_main_event_with` (`provider_hook_command.rs:2553-2760`)
+  never compares `launch_owner`, so a prompt, tool or Stop from the exact
+  running runtime and session is admitted while the binding retains its
+  owner. Go admits them on tmux and external hosts (`hook_agy.go`, storage
+  `readAgyActivity` and `readCapturePreparation`); the exact row, runtime,
+  session and fingerprint fences are unchanged, an owner-scoped callback
+  still needs its exact owner, and the built-in host keeps its exact-owner
+  scope (unpaired). The retained-owner blocks in
+  `TestIndependentAgyExternalPromptAndToolsMatchNative` (tmux and external
+  routes) and `TestIndependentAgyExternalStopMatchesNative` pass on both
+  arms (run 47673362563 at b06fac1488).
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations (go-3 from 12-03).
   All 60 operations of native `api.rs` are registered in Go. Batch A (12-03):
   the ten `typescript/test/native/api.test.ts` cases that the TS-parity
@@ -3244,8 +3257,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Open: Codex hook paths do not name their server yet (rebase onto go-2's
   codex-cb first); Agy tool activity names none (its storage reports only
-  waitingSince); `--caller-session` stays NOT_PORTED (caller_session_command
-  worker). In both runtimes the parent captures after the session commit
+  waitingSince); `--caller-session` (caller_session_command: post-output
+  discovery, its worker and caller-session-refusals.json) is open, owner
+  go-3 (lead 12-06; 14 direct-session rows wait on it). In both runtimes the parent captures after the session commit
   and Pi runs its hook synchronously, so the Pi channel listens only after
   that capture: channel readiness trails session admission, and the
   pi-channel reentry case waits for the channel socket first.

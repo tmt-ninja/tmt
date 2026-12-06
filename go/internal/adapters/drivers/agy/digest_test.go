@@ -296,3 +296,22 @@ func TestAgyToolActivityMatchesNativeFormShape(t *testing.T) {
 		}
 	}
 }
+
+// Native agy.rs hook_event_name and launch.rs from_hook_name: the learning
+// event of a payload is named without admitting it.
+func TestAgyHookEventNameNamesTheLearningEventOnly(t *testing.T) {
+	for _, tc := range []struct{ input, name, event string }{
+		{`{"hookEventName":"PostToolUse","conversationId":""}`, "PostToolUse", "activity_session:PostToolUse"},
+		{`{"hookEventName":"Stop"}`, "Stop", "turn:Stop"},
+		{`{"hookEventName":"PreToolUse"}`, "PreToolUse", "unknown"},
+		{`{"hookEventName":"Mystery","conversationId":"thread"}`, "Mystery", "unknown"},
+		{`{"hookEventName":1}`, "", "unknown"},
+		{`not json`, "", "unknown"},
+		{`{"hookEventName":"` + strings.Repeat("x", digestHookInputLimit) + `"}`, "", "unknown"},
+	} {
+		name := HookEventName([]byte(tc.input))
+		if name != tc.name || core.HookLearningEvent(name) != tc.event {
+			t.Fatalf("%.40s: name %q event %q, want %q %q", tc.input, name, core.HookLearningEvent(name), tc.name, tc.event)
+		}
+	}
+}

@@ -189,6 +189,23 @@ func decodeMainStop(input []byte) *mainHookPayload {
 	return event
 }
 
+// HookEventName is native agy.rs hook_event_name: the bounded payload's
+// hookEventName, read from any JSON object without admitting the event.
+func HookEventName(input []byte) string {
+	if len(input) > digestHookInputLimit {
+		return ""
+	}
+	var envelope struct {
+		Event jsontext.Value `json:"hookEventName"`
+	}
+	var name string
+	if json.Unmarshal(input, &envelope, jsontext.AllowDuplicateNames(true)) != nil ||
+		json.Unmarshal(envelope.Event, &name) != nil {
+		return ""
+	}
+	return name
+}
+
 func decodeMainPayload(input []byte) *mainHookPayload {
 	if len(input) > digestHookInputLimit || !utf8.Valid(input) {
 		return nil

@@ -99,7 +99,90 @@ func (s *Storage) RecordAgyToolNotWaiting(ctx context.Context, launch core.HookC
 	}, session)
 }
 
+// RecordHookNote applies one native Run::stopped or Refused note (a
+// non-deferred learning.note) to the exact launch row. Only a detail native
+// can store is written.
+func (s *Storage) RecordHookNote(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName, detail string) (bool, error) {
+	if !core.ValidHookLearningDetail(detail) {
+		return false, nil
+	}
+	return s.recordDirectHookLearning(ctx, core.HookCaptureLearning{
+		Provider: string(driver), Launch: launch, Detail: &detail,
+	}, "")
+}
+
+// RecordHookFailure is native execute's learning.fail for a failed hook:
+// worker_error, or budget_timeout once the work deadline passed. A binding
+// event (native Role::Binding) also replaces what an earlier run stored for a
+// launch that is not admitted yet; an observer never does.
+func (s *Storage) RecordHookFailure(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName,
+	reason string, binding bool,
+) (bool, error) {
+	if reason != "worker_error" && reason != "budget_timeout" {
+		return false, nil
+	}
+	return s.recordDirectHookLearningAs(ctx, core.HookCaptureLearning{
+		Provider: string(driver), Launch: launch, Failure: &reason,
+	}, "", binding)
+}
+
+// RecordHookInputStage is native Learning::stage(Input) for a callback that
+// is not a turn end (provider_hook_command.rs execute). A cleanly admitted or
+// settled launch keeps its row; an admitted launch with a diagnostic returns
+// to input/in_progress (a no-admitted-start note is cleared instead); a
+// launch not admitted yet records input/not_admitted unless an observer
+// would overwrite what an earlier run stored there.
+func (s *Storage) RecordHookInputStage(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName, bindingRole bool) (bool, error) {
+	if !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
+		launch.OwnerPID == 0 || !safeTime(launch.OwnerPID) || !validStart(launch.OwnerStart) {
+		return false, nil
+	}
+	var changed bool
+	err := s.transact(ctx, false, func(r records) error {
+		var status string
+		var old storedHookDiagnostic
+		err := r.one(`SELECT status,step,reason,detail FROM launch_observations
+			WHERE binding_id=? AND owner_pid=? AND owner_start=? AND driver=?`,
+			launch.BindingID, launch.OwnerPID, launch.OwnerStart, driver).
+			Scan(&status, &old.step, &old.reason, &old.detail)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var detail string
+		if old.detail != nil {
+			detail = *old.detail
+		}
+		admitted := status == "admitted"
+		digestOwned := strings.HasPrefix(detail, "digest_stop:") || strings.HasPrefix(detail, "digest_empty:")
+		if status == "settled" || admitted && (digestOwned || old.step == nil) ||
+			!bindingRole && !admitted && old.step != nil {
+			return nil
+		}
+		var step, reason *string
+		switch {
+		case admitted && detail == core.HookLearningNoAdmittedStart:
+		case admitted:
+			step, reason = new("input"), new("in_progress")
+		default:
+			step, reason = new("input"), new("not_admitted")
+		}
+		changed, err = affectedOne(r.exec(`UPDATE launch_observations SET step=?1,reason=?2,detail=NULL
+			WHERE binding_id=?3 AND owner_pid=?4 AND owner_start=?5 AND driver=?6
+			AND (step IS NOT ?1 OR reason IS NOT ?2 OR detail IS NOT NULL)`,
+			step, reason, launch.BindingID, launch.OwnerPID, launch.OwnerStart, driver))
+		return err
+	})
+	return changed && err == nil, err
+}
+
 func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.HookCaptureLearning, workingSession string) (bool, error) {
+	return s.recordDirectHookLearningAs(ctx, learning, workingSession, false)
+}
+
+func (s *Storage) recordDirectHookLearningAs(ctx context.Context, learning core.HookCaptureLearning, workingSession string, binding bool) (bool, error) {
 	launch := learning.Launch
 	if learning.Provider == "" || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
 		launch.OwnerPID == 0 || !safeTime(launch.OwnerPID) || !validStart(launch.OwnerStart) {
@@ -124,7 +207,7 @@ func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.Ho
 			}
 		}
 		var err error
-		changed, err = writeHookLearning(r, learning, owner, core.HookCaptureNotApplicable)
+		changed, err = writeHookLearningAs(r, learning, owner, core.HookCaptureNotApplicable, binding)
 		return err
 	})
 	return changed && err == nil, err
@@ -296,6 +379,12 @@ type storedHookDiagnostic struct {
 }
 
 func writeHookLearning(r records, learning core.HookCaptureLearning, owner core.ProcessIncarnation, outcome core.HookCaptureOutcome) (bool, error) {
+	return writeHookLearningAs(r, learning, owner, outcome, false)
+}
+
+func writeHookLearningAs(r records, learning core.HookCaptureLearning, owner core.ProcessIncarnation,
+	outcome core.HookCaptureOutcome, bindingRole bool,
+) (bool, error) {
 	binding := learning.Launch.BindingID
 	var status string
 	var diagnostic storedHookDiagnostic
@@ -308,7 +397,7 @@ func writeHookLearning(r records, learning core.HookCaptureLearning, owner core.
 	if err != nil {
 		return false, err
 	}
-	next, apply := nextHookDiagnostic(status, diagnostic, core.ResolveHookLearningUpdate(learning, outcome))
+	next, apply := nextHookDiagnostic(status, diagnostic, core.ResolveHookLearningUpdate(learning, outcome), bindingRole)
 	if !apply {
 		return false, nil
 	}
@@ -318,7 +407,9 @@ func writeHookLearning(r records, learning core.HookCaptureLearning, owner core.
 		next.step, next.reason, next.detail, binding, owner.PID, owner.StartIdentity, learning.Provider))
 }
 
-func nextHookDiagnostic(status string, old storedHookDiagnostic, update core.HookLearningUpdate) (storedHookDiagnostic, bool) {
+// binding is native Role::Binding: only an observer keeps what an earlier run
+// stored for a launch that is not admitted yet (session_learning.rs `keeps`).
+func nextHookDiagnostic(status string, old storedHookDiagnostic, update core.HookLearningUpdate, binding bool) (storedHookDiagnostic, bool) {
 	admitted := status == "admitted"
 	var detail string
 	if old.detail != nil {
@@ -331,7 +422,7 @@ func nextHookDiagnostic(status string, old storedHookDiagnostic, update core.Hoo
 	if update.Kind == core.HookLearningClear {
 		return storedHookDiagnostic{}, admitted && old.step != nil && detail != core.HookLearningNoAdmittedStart
 	}
-	if !admitted && old.step != nil && (update.Kind != core.HookLearningNote || old.detail != nil) {
+	if !binding && !admitted && old.step != nil && (update.Kind != core.HookLearningNote || old.detail != nil) {
 		return old, false
 	}
 	if old.step == nil {

@@ -57,6 +57,13 @@ func TestManagedAgyPostToolUseNotWaitingMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"tool not waiting"})
 }
 
+// Native provider_hook_command.rs observe (CLI-29e): an activity event with
+// no decodable activity notes activity_missing; a payload no decoder accepts
+// notes refused:<event> and fails with worker_error.
+func TestManagedAgyUndecodedEventsMatchNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"undecoded events"})
+}
+
 func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
 }
@@ -540,10 +547,6 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 				}
 			}
 			if !native {
-				write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
-				refuse("adopt-first")
-				refuse("tool-pre")
-				write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
 				write("UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,observed_provider_session_id=NULL WHERE id=?", binding.ID)
 				refuse("adopt-first")
 				write("UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?",
@@ -603,6 +606,17 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 				all.WriteString(out + "\n" + facts() + "\n")
 			}
 			all.WriteString(agyToolEvidence(t, ctx, db, native, false, run, write))
+			// CLI-29g: an unscoped callback from the exact runtime and session
+			// while the binding retains a launch owner. Native's
+			// observe_bound_main_event_with never compares launch_owner; both
+			// arms record their outcome and the caller compares them.
+			write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
+			for _, event := range []string{"adopt-later", "tool-pre"} {
+				before := state()
+				out := run(event)
+				fmt.Fprintf(&all, "retained owner %s %s: %s changed=%t\n", route, event, out, state() != before)
+			}
+			write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
 		})
 	}
 	return all.String()
@@ -935,11 +949,6 @@ func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, bin
 		refuse()
 		writeFile("snapshot", marked)
 	}
-	if !native {
-		write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
-		refuse()
-		write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
-	}
 
 	var evidence strings.Builder
 	for i, scenario := range []struct{ stage, want string }{
@@ -957,6 +966,15 @@ func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, bin
 		}
 		evidence.WriteString(got + "\n")
 	}
+	// CLI-29g: an unscoped Stop from the exact runtime and session while the
+	// binding retains a launch owner. Both arms record their outcome.
+	begin()
+	write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
+	before, cursor := read(), row("SELECT value FROM change_cursor")
+	stop("adopt-stop")
+	fmt.Fprintf(&evidence, "retained owner adopt-stop changed=%t cursor=%t %s\n",
+		read() != before, row("SELECT value FROM change_cursor") != cursor, read())
+	write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
 	return evidence.String()
 }
 
@@ -3414,6 +3432,36 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				got, want, state, after, snapshot())
 		}
 		evidence += "\n" + want
+	}
+	if scenario == "undecoded events" {
+		diagnostic := func() string {
+			t.Helper()
+			var row string
+			err := db.QueryRowContext(ctx, `SELECT json_array(l.status,l.step,l.reason,l.detail)
+				FROM launch_observations l JOIN bindings b ON b.id=l.binding_id WHERE b.identity_id=?`, member).Scan(&row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		if got := diagnostic(); got != `["admitted",null,null,null]` {
+			t.Fatalf("undecoded events fixture starts with diagnostic=%s", got)
+		}
+		for _, step := range []struct{ stage, want string }{
+			{"tool-invalid", `["admitted","input","not_admitted","stopped:unknown:activity_missing"]`},
+			// Native stages Input first: an admitted launch with a diagnostic
+			// returns to input/in_progress before the note (session_learning.rs).
+			{"tool-post-no-call", `["admitted","input","in_progress","stopped:activity_session:PostToolUse:activity_missing"]`},
+			{"undecoded-event", `["admitted","input","worker_error","refused:unknown"]`},
+		} {
+			if got := callback(step.stage); got != "{}" {
+				t.Fatalf("%s returned %q", step.stage, got)
+			}
+			if got := diagnostic(); got != step.want || snapshot() != running {
+				t.Fatalf("%s: diagnostic=%s, want %s; launch=%s", step.stage, got, step.want, snapshot())
+			}
+			evidence += "\n" + step.stage + " " + step.want
+		}
 	}
 	if scenario == "stop" {
 		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
