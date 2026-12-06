@@ -5,6 +5,7 @@ import {
   useState,
   useSyncExternalStore,
   type MouseEvent,
+  type ReactNode,
 } from 'react';
 import { X } from 'lucide-react';
 import { BrowserAction } from './action.js';
@@ -19,6 +20,8 @@ interface Closing {
 }
 
 export interface BrowserNotification extends BrowserNotificationData {
+  /** Optional visual phrasing. The live region announces firstLine as text. */
+  preview?: ReactNode;
   onActivate(event: MouseEvent<HTMLButtonElement>): void;
 }
 
@@ -212,7 +215,7 @@ function NotificationSurface({ events, suspended, isEligible }: BrowserNotificat
                 }}
               />
             </div>
-            <p className="tmt-ui-notification-line">{event.firstLine}</p>
+            <p className="tmt-ui-notification-line">{event.preview ?? event.firstLine}</p>
             {event.destination === 'Thread' && event.quote && (
               <blockquote className="tmt-ui-notification-quote">{event.quote}</blockquote>
             )}

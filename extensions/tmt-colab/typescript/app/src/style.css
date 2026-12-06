@@ -2119,6 +2119,18 @@ button.discussion-quote:focus-visible {
   min-width: 0;
   pointer-events: none;
 }
+@media (max-width: 480px) {
+  .page .tmt-ui-notifications {
+    inset-inline: max(
+      var(--tmt-ui-space-xs),
+      env(safe-area-inset-left),
+      env(safe-area-inset-right)
+    );
+    width: auto;
+    max-width: var(--tmt-ui-dock-width);
+    margin-inline: auto;
+  }
+}
 .question-group-card {
   background: transparent;
   border: 0;

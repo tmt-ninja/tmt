@@ -205,6 +205,24 @@ test('the answered strip keeps inline Markdown in a single button', async ({ pag
   await expect(strip).toHaveAttribute('aria-expanded', 'true');
 });
 
+for (const width of [1440, 390])
+  test(`the collapsed answer keeps its keyboard focus ring inside the rounded strip at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const card = await mount(page, { kind: 'long' });
+    await card.getByLabel('Your answer', { exact: true }).fill('Keep the current heading.');
+    await card.getByRole('button', { name: /^Send answer/ }).press('Enter');
+    const strip = card.locator('.answered-strip');
+    await expect(strip).toHaveAttribute('aria-expanded', 'false');
+    await strip.focus();
+    await expect(strip).toBeFocused();
+    await expect(strip).toHaveCSS('outline-style', 'solid');
+    await expect(strip).toHaveCSS('outline-width', '1px');
+    await expect(strip).toHaveCSS('outline-offset', '-2px');
+    await expect(strip).toHaveCSS('border-radius', '14px');
+  });
+
 test('question/choice mentions never add destinations; unknown asking agent uses the recipient field', async ({
   page,
 }) => {

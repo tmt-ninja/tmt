@@ -63,6 +63,42 @@ test('own replies notify once; foreign conversations and re-delivery do not noti
   expect(proof.sends).toEqual([]);
 });
 
+test('reply cards render inline Markdown and announce the same words at symmetric phone insets', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await mount(page);
+  await run(page, 'arrive', {
+    destination: 'Chat',
+    body: '**Ready** to *review* `review_ready` and [read](https://example.com).\nSecond line',
+  });
+  await expect(live(page)).toContainText('Chat: Ready to review review_ready and read.');
+  await run(page, 'arrive', {
+    destination: 'Thread',
+    human: true,
+    body: '**Thread** with *context* and `status`.\nHidden detail',
+  });
+  const chat = page.getByRole('article', { name: 'Chat reply', exact: true });
+  const thread = page.getByRole('article', { name: 'Thread reply', exact: true });
+  const chatPreview = chat.locator('.tmt-ui-notification-line');
+  const threadPreview = thread.locator('.tmt-ui-notification-line');
+  await expect(chatPreview.locator('strong')).toHaveText('Ready');
+  await expect(chatPreview.locator('em')).toHaveText('review');
+  await expect(chatPreview.locator('code')).toHaveText('review_ready');
+  await expect(threadPreview.locator('strong')).toHaveText('Thread');
+  await expect(threadPreview.locator('em')).toHaveText('context');
+  await expect(threadPreview.locator('code')).toHaveText('status');
+  await expect(chatPreview).toHaveText('Ready to review review_ready and read.');
+  await expect(threadPreview).toHaveText('Thread with context and status.');
+  await expect(chatPreview.getByRole('link')).toHaveCount(0);
+  await expect(live(page)).toContainText('Thread: Thread with context and status.');
+  for (const card of [chat, thread]) {
+    const box = (await card.boundingBox())!;
+    expect(box.x).toBe(15);
+    expect(box.x + box.width).toBe(375);
+  }
+});
+
 test('Chat activation opens Chat and reveals the exact reply rather than the latest turn', async ({
   page,
 }) => {
