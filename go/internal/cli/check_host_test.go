@@ -139,6 +139,8 @@ esac
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "codex"},
 		{"go", launcher, flavor.EnvHome, "pi"},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "pi"},
+		{"go", launcher, flavor.EnvHome, "remembered-pi"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "remembered-pi"},
 	} {
 		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
 			continue
@@ -488,7 +490,7 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 }
 
 func verifyNamedExternalDigestChannel(t *testing.T, ctx context.Context, root home.Root, binding core.Binding,
-	child, owner runtime.Incarnation, driver, trace string, run func(...string) string,
+	child, owner runtime.Incarnation, mode, trace string, run func(...string) string,
 ) {
 	t.Helper()
 	const message = "private idle advisory"
@@ -498,13 +500,16 @@ func verifyNamedExternalDigestChannel(t *testing.T, ctx context.Context, root ho
 	if err != nil || self.State != runtime.Alive {
 		t.Fatalf("observe fixture process: %+v, %v", self, err)
 	}
-	rememberedDriver := driver
-	if driver == "pi" {
-		// Pi checks the Unix peer PID against the exact foreground. Seed
-		// Claude readiness so this case isolates enrollment routing: the
-		// Pi record must win over both remembered Claude and preferred Agy.
-		child = self.Incarnation
+	driver, rememberedDriver := mode, mode
+	if mode == "pi" {
+		// Pi enrollment wins over remembered Claude and preferred Agy.
 		rememberedDriver = "claude"
+	} else if mode == "remembered-pi" {
+		driver, rememberedDriver = "pi", "pi"
+	}
+	if driver == "pi" {
+		// Pi requires the Unix peer to be the exact foreground process.
+		child = self.Incarnation
 	}
 	seedCheckIdleActivity(t, ctx, db, string(binding.IdentityID), rememberedDriver, child, owner)
 	processRow := func(key runtime.Incarnation) map[string]any {

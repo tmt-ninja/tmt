@@ -63,10 +63,13 @@ func (g LaunchGuard) verified(ctx context.Context, id core.IdentityID) (*core.Di
 	}
 	b := launch.Expected
 	session := b.Session
+	// Non-tmux readiness can prove Pi's remembered lifecycle activity without
+	// admitting Pi through the tmux launch proof.
+	piNonTmux := launch.Driver == "pi" && b.Server.Host != "" && b.Server.Host != "tmux"
 	if b.IdentityID != id || b.Server.Socket == "" ||
 		session.Runtime == nil ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != launch.ProviderSession || launch.ProviderSession == "" ||
-		(launch.Driver != core.DriverAgy && !launch.Driver.Valid()) || session.PlainProgram != nil {
+		(launch.Driver != core.DriverAgy && !launch.Driver.Valid() && !piNonTmux) || session.PlainProgram != nil {
 		return nil, nil
 	}
 	ready, err := g.prove(ctx, *launch)
