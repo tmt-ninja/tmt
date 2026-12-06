@@ -694,7 +694,7 @@ func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
 // answers that find nothing open. Only ids, the state root and times are
 // normalized.
 func TestTerminalSendRefusalsAndAnswersMatchNativeBytes(t *testing.T) {
-	unknown := randomUUID(t)
+	unknown := "req_" + randomUUID(t)
 	answers := map[string][]string{}
 	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
 		t.Cleanup(w.closeAll)
@@ -709,7 +709,7 @@ func TestTerminalSendRefusalsAndAnswersMatchNativeBytes(t *testing.T) {
 				text = strings.ReplaceAll(text, id, fmt.Sprintf("<terminal-%d>", i+1))
 			}
 			return strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>",
-				unknown, "<id>", filepath.Base(w.rt.executable)+" ", "<tmt> ").Replace(text)
+				unknown, "<id>", strings.TrimPrefix(unknown, "req_"), "<uuid>", filepath.Base(w.rt.executable)+" ", "<tmt> ").Replace(text)
 		}
 		var got []string
 		call := func(operation, input string) string {
@@ -744,6 +744,7 @@ func TestTerminalSendRefusalsAndAnswersMatchNativeBytes(t *testing.T) {
 		call("terminalSends.answer", `{"sendId":"`+unknown+`","allow":false,"via":"phone"}`)
 		call("terminalSends.answer", `{"sendId":"`+unknown+`","allow":true,"via":"`+strings.Repeat("v", 65)+`"}`)
 		call("terminalSends.answer", `{"sendId":"not-a-request","allow":true}`)
+		call("terminalSends.answer", `{"sendId":"`+strings.TrimPrefix(unknown, "req_")+`","allow":true}`)
 		call("terminalSends.answer", `{"sendId":"`+unknown+`"}`)
 		call("terminal.close", `{"terminalId":"`+terminal+`","force":true}`)
 		answers[w.rt.name] = got

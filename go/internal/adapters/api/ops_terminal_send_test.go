@@ -36,7 +36,9 @@ func TestTerminalSendsListAndAnswerWithNothingOpen(t *testing.T) {
 	if body, fault := server.Execute(t.Context(), "terminalSends.list", map[string]any{}); fault != nil || string(body) != `{"sends":[]}` {
 		t.Fatalf("list = %s, %+v", body, fault)
 	}
-	const unknown = "11111111-1111-4111-8111-111111111111"
+	// A send is its request (native request_runtime.rs valid_request_id):
+	// req_<uuid>; a bare UUID is not one.
+	const unknown = "req_11111111-1111-4111-8111-111111111111"
 	for _, row := range []struct {
 		operation string
 		input     map[string]any
@@ -47,6 +49,7 @@ func TestTerminalSendsListAndAnswerWithNothingOpen(t *testing.T) {
 		{"terminalSends.answer", map[string]any{"sendId": unknown, "allow": false, "via": "phone"}, "TERMINAL_SEND_NOT_OPEN"},
 		{"terminalSends.answer", map[string]any{"sendId": unknown, "allow": true, "via": strings.Repeat("v", 65)}, "TERMINAL_SEND_NOT_OPEN"},
 		{"terminalSends.answer", map[string]any{"sendId": "not-a-request", "allow": true}, "API_INPUT_INVALID"},
+		{"terminalSends.answer", map[string]any{"sendId": "11111111-1111-4111-8111-111111111111", "allow": true}, "API_INPUT_INVALID"},
 		{"terminalSends.answer", map[string]any{"sendId": unknown}, "API_INPUT_INVALID"},
 	} {
 		if _, fault := server.Execute(t.Context(), row.operation, row.input); fault == nil || fault.Code != row.code {

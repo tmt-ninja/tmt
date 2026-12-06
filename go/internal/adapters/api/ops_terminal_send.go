@@ -223,7 +223,7 @@ func (s *requestSession) respondTerminalSendsAnswer(ctx context.Context, request
 		Allow  *bool          `json:"allow"`
 		Via    *string        `json:"via"`
 	}
-	if !decodeObject(request.Input, &input) || input.Allow == nil || !core.ValidUUID(string(input.SendID)) {
+	if !decodeObject(request.Input, &input) || input.Allow == nil || !validOpsRequestID(input.SendID) {
 		return nil, invalid()
 	}
 	if input.Via != nil {
