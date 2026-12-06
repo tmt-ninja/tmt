@@ -419,8 +419,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runProvider(ctx, root, invocation, stdout, stderr)
 	case "__hook":
 		if invocation.has("caller-session") {
-			// NOT PORTED: native caller_session_command::worker (post-output session discovery).
-			return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Command '__hook --caller-session' is not yet ported.", 2), invocation.json)
+			return app.runCallerSessionWorker(ctx, root, invocation, stderr)
 		}
 		if invocation.has("worker") {
 			return app.runHookWorker(ctx, root, invocation, stdout, stderr)

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -158,12 +159,19 @@ func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry,
 	}
 	report := bindingSuccess(entry)
 	report.badge = nil
-	report.document = struct {
-		boundIdentityDocument
-		AgentName map[string]string    `json:"agentName,omitempty"`
-		Warnings  []map[string]string  `json:"warnings,omitempty"`
-		Session   bindingCallerSession `json:"session"`
-	}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
+	report.complete = func(completion bindCompletion) any {
+		warnings := names.warnings
+		if warning := completion.jsonWarning(); warning != nil {
+			warnings = append(slices.Clone(warnings), warning)
+		}
+		return struct {
+			boundIdentityDocument
+			AgentName map[string]string    `json:"agentName,omitempty"`
+			Warnings  []map[string]string  `json:"warnings,omitempty"`
+			Session   bindingCallerSession `json:"session"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, warnings, completion.document()}
+	}
+	report.document = report.complete(bindCompletion{})
 	return guardedAddSuccess{report, names.diagnostic, names.hint}
 }
 
@@ -207,13 +215,22 @@ func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.Exter
 }
 
 func bindingSuccess(entry bindingEntry) bindingReport {
-	return bindingReport{
-		server: workspaceBindingServer(entry.binding),
-		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
-		document: struct {
+	document := func(completion bindCompletion) any {
+		var warnings []map[string]string
+		if warning := completion.jsonWarning(); warning != nil {
+			warnings = append(warnings, warning)
+		}
+		return struct {
 			boundIdentityDocument
-			Session bindingCallerSession `json:"session"`
-		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), bindingCallerSession{}},
+			Session  bindingCallerSession `json:"session"`
+			Warnings []map[string]string  `json:"warnings,omitempty"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), completion.document(), warnings}
+	}
+	return bindingReport{
+		bound: entry.binding, completion: &bindCompletion{}, complete: document,
+		server:   workspaceBindingServer(entry.binding),
+		badge:    &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
+		document: document(bindCompletion{}),
 		render: func(w io.Writer) error {
 			return success(w, fmt.Sprintf("Bound %s identity '%s' on pane %s", entry.identity.Lifetime, entry.identity.Name, entry.binding.PaneID))
 		},

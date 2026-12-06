@@ -3240,8 +3240,17 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Open: Codex hook paths do not name their server yet (rebase onto go-2's
   codex-cb first); Agy tool activity names none (its storage reports only
-  waitingSince); `--caller-session` stays NOT_PORTED (caller_session_command
-  worker). In both runtimes the parent captures after the session commit
+  waitingSince). `__hook --caller-session` is native
+  caller_session_command::worker on the tmux independent path
+  (`caller_session_worker.go`, go-3 12-07), and `add`/`name` run native
+  complete_binding plus the Bound session completion
+  (`caller_session_completion.go`). Handoff, open: the Codex same-runtime
+  turnover native proposes as Resumed (`codex/caller_session.rs:56-83`)
+  needs a fenced storage writer and refuses as `replacement`; external
+  hosts refuse as `native-admission`; Agy and Pi commit the first-key
+  admission only; native refused_start/record_start_refusal is not
+  recorded. direct-session flush and the 3 Codex resume-address rows stay
+  parked on those. In both runtimes the parent captures after the session commit
   and Pi runs its hook synchronously, so the Pi channel listens only after
   that capture: channel readiness trails session admission, and the
   pi-channel reentry case waits for the channel socket first.
