@@ -128,10 +128,6 @@ func (app application) runProfile(ctx context.Context, root home.Root, inv invoc
 	var selected identitySelection
 	if kind == core.ProfilePreamble {
 		selected.explicit = &inv.operands[0]
-	} else {
-		if action == "set" && inv.has("file") == (len(inv.operands) != 0) {
-			return talkUsage("Usage: select exactly one inline content, --file, or supported --stdin source.")
-		}
 	}
 	var content string
 	if action == "set" {

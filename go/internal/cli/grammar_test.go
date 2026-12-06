@@ -122,6 +122,28 @@ func TestHiddenNamesAreReservedButAbsentFromHelp(t *testing.T) {
 }
 
 func TestParseFailureOutputStreams(t *testing.T) {
+	for _, args := range [][]string{
+		{"role", "set", "body", "--file=--json"},
+		{"list", "--", "--json", "extra"},
+		{"learn", "--config", "--json"},
+	} {
+		parsed, failure := parse(args)
+		if failure == nil || failure.Status != 1 || failure.Code != "USAGE_ERROR" || parsed.json {
+			t.Errorf("%q: parsed JSON=%t, failure %+v", args, parsed.json, failure)
+		}
+	}
+	for _, args := range [][]string{
+		{"list", "--identity", "caller", "--json"},
+		{"--identity", "caller", "talk", "peer", "hello", "--json"},
+		{"talk", "peer", "--identity", "--json", "hello"},
+		{"talk", "peer", "--identity", "--json", "hello", "--nope"},
+		{"no-command", "talk", "peer", "--identity", "--json", "--nope"},
+	} {
+		parsed, failure := parse(args)
+		if failure == nil || failure.Status != 1 || failure.Code != "USAGE_ERROR" || !parsed.json {
+			t.Errorf("%q: parsed JSON=%t, failure %+v", args, parsed.json, failure)
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	if status := Main([]string{"name", "--json"}, &stdout, &stderr); status != 1 || stderr.Len() != 0 {
 		t.Fatalf("exit %d, stderr %q", status, &stderr)
