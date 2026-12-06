@@ -25,16 +25,14 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 	world := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	launcher := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "-t", "t:", "#{pane_id}"))
 
 	results := map[string]string{}
 	for _, tc := range []struct{ flavor, executable, rootKey string }{
-		{"go", launcher, flavor.EnvHome},
+		{"go", "", flavor.EnvHome},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
+		if tc.flavor == "native" && (tc.executable == "" || !flavor.NativeCompatible) {
 			continue
 		}
 		private := filepath.Join(world, tc.flavor)
@@ -44,8 +42,15 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// A real file, not a symlink, at the same place in both arms: the hooks
+		// name the launcher, and a symlink would leave that path to how each
+		// runtime resolves its own executable.
 		tmt := filepath.Join(bin, "tmt")
-		if err := os.Symlink(tc.executable, tmt); err != nil {
+		if tc.flavor == "go" {
+			buildPrivateFixture(t, ctx, tmt, "../../cmd/tmt-go")
+		} else if data, err := os.ReadFile(tc.executable); err != nil {
+			t.Fatal(err)
+		} else if err := os.WriteFile(tmt, data, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		record := filepath.Join(private, "argv")
