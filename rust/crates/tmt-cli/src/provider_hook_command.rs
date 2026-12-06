@@ -2704,7 +2704,9 @@ fn observe_bound_main_event_with(
         .zip(bound)
         .and_then(|(bytes, bound)| Some((lifecycle.decode_prompt_text(bytes)?, bound)))
         .and_then(|(prompt, bound)| {
-            let mut storage = Storage::open(&paths.database).ok()?;
+            // A hook opens existing storage only, within its own deadline: an ordinary open
+            // would initialize a missing hook queue (#7382).
+            let mut storage = Storage::open_hook(&paths.database, deadline).ok()?;
             tmt_adapters::digest::prompt_handoff(
                 &mut storage,
                 &stored.entry.identity.id,
@@ -2772,7 +2774,7 @@ fn observe_bound_main_event_with(
     // Confirmed only once its hook output exists: until then the checklist stays unconfirmed
     // and the next turn boundary offers its items again, so a missed handoff loses nothing.
     if let Some((batch, _)) = &handoff
-        && let Ok(mut storage) = Storage::open(&paths.database)
+        && let Ok(mut storage) = Storage::open_hook(&paths.database, deadline)
     {
         let _ = tmt_adapters::digest::confirm_prompt_handoff(&mut storage, batch);
     }
