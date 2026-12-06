@@ -67,7 +67,10 @@ exit 7
     let settings = world.root.join("home/.codex/hooks.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(settings, serde_json::json!({"hooks":{"Stop":[tmt_adapters::runtime::hook_protocol::command_entry("codex", env!("CARGO_BIN_EXE_tmt"))]}}).to_string()).unwrap();
-    let output = world.run(&["run", "--no-channel", "--save", "alpha", "codex"]);
+    let mut command = world.command(&["run", "--no-channel", "--save", "alpha", "codex"]);
+    command.env("TMT_NPM_LAUNCH_DEBUG", "1");
+    let launch = world.start_command(command);
+    let output = world.finish(launch);
     assert!(output.status.success(), "{output:?}");
     let database = support::state_dir(&world.root).join("tmt.db");
     let state = || {
@@ -93,7 +96,7 @@ exit 7
                 state().0.as_deref() == Some(session)
             });
         },
-        || startup_failure_details(&world.root),
+        || startup_failure_details(&world.root, &output.stderr),
     );
     let admitted = state();
     assert_eq!(
@@ -187,7 +190,7 @@ exit 7
 
 /// The fixture owns these files. Read only a prefix, on failure, and keep the
 /// stage evidence out of successful runs.
-fn startup_failure_details(root: &Path) {
+fn startup_failure_details(root: &Path, launch_stderr: &[u8]) {
     let bounded = |name: &str, limit: u64| {
         let mut bytes = Vec::new();
         match fs::File::open(root.join(name))
@@ -197,10 +200,27 @@ fn startup_failure_details(root: &Path) {
             Err(error) => format!("unavailable: {error}"),
         }
     };
+    let hook_stderr = bounded("start.err", 2048);
+    let hook_failure = if hook_stderr
+        .lines()
+        .any(|line| line == "tmt: hook budget spent.")
+    {
+        "hook budget spent"
+    } else if hook_stderr
+        .lines()
+        .any(|line| line == "tmt: lifecycle context unavailable; continuing without context.")
+    {
+        "lifecycle context unavailable (budget not reported)"
+    } else {
+        "no hook failure marker"
+    };
+    let launch_stderr = String::from_utf8_lossy(&launch_stderr[..launch_stderr.len().min(4096)]);
+    let foreground_refusal = launch_stderr
+        .lines()
+        .find(|line| line.contains("Codex npm foreground refused:"));
     eprintln!(
-        "npm Codex startup: hook status={:?}, hook stderr={:?}, Node PID={:?}, native PID={:?}, interpreter PID={:?}",
+        "npm Codex startup: hook class={hook_failure}, hook status={:?}, hook stderr={hook_stderr:?}, foreground refusal={foreground_refusal:?}, Node PID={:?}, native PID={:?}, interpreter PID={:?}",
         bounded("start.status", 32),
-        bounded("start.err", 2048),
         bounded("beta.pid", 32),
         bounded("alpha.pid", 32),
         bounded("alpha-peer.pid", 32),
