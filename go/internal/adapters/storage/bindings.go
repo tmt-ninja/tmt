@@ -76,18 +76,19 @@ func (r bindingRows) BindingExists(id core.BindingID) (bool, error) {
 }
 
 func (r bindingRows) List() ([]core.Binding, error) {
-	rows, err := r.query("SELECT " + bindingColumns + activeBindings + " ORDER BY i.canonical_name COLLATE BINARY")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	bindings := []core.Binding{}
-	for rows.Next() {
-		binding, err := readBinding(rows)
+	return r.listBindings(" ORDER BY i.canonical_name COLLATE BINARY")
+}
+
+func (r bindingRows) ListByPane(host, paneID string) ([]core.Binding, error) {
+	return r.listBindings(" AND b.transport = ? AND b.pane_id = ?", host, paneID)
+}
+
+func (r bindingRows) listBindings(where string, args ...any) ([]core.Binding, error) {
+	return scanRows(r.records, "SELECT "+bindingColumns+activeBindings+where, func(row scanner) (core.Binding, error) {
+		binding, err := readBinding(row)
 		if err != nil {
-			return nil, err
+			return core.Binding{}, err
 		}
-		bindings = append(bindings, *binding)
-	}
-	return bindings, rows.Err()
+		return *binding, nil
+	}, args...)
 }

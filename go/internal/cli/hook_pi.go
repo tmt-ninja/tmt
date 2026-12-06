@@ -44,9 +44,14 @@ func (app application) runPiHook(ctx context.Context, root home.Root, body []byt
 	context, err := app.observePiHook(ctx, root, store, observer, claim, probe, event, activity, activityOnly, os.Getpid(), launch)
 	if err == nil && context == "" && launch == nil && event.Transition != "" && core.PiHookKind(event.Transition) != core.PiHookEnded {
 		var failed bool
-		context, failed = app.unboundStartContext(ctx, root, "pi", &hookCallerObservation{claim: claim, probe: probe})
+		var rebound *core.EndpointProbe
+		context, failed, rebound = app.unboundStartContext(ctx, root, "pi", &hookCallerObservation{claim: claim, probe: probe}, event.Session)
 		if failed {
 			return piHookReport{unavailable: true}
+		}
+		if rebound != nil {
+			// Native continues as Bound with the ordinary start admission.
+			context, err = app.observePiHook(ctx, root, store, observer, claim, *rebound, event, activity, activityOnly, os.Getpid(), launch)
 		}
 	}
 	return piHookReport{hookReport: hookReport{context: context}, unavailable: err != nil}
@@ -57,7 +62,7 @@ var errPiContextUnavailable = errors.New("pi lifecycle context unavailable")
 // observePiCaller observes a Pi callback on its built-in member or, without
 // one, on tmux.
 func (app application) observePiCaller(ctx context.Context, root home.Root) (callerClaim, core.EndpointProbe, *output.Failure) {
-	if claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root); builtin {
+	if claim, probe, failure, builtin := app.observeVerifiedHookCaller(ctx, root); builtin {
 		return claim, probe, failure
 	}
 	return app.caller.observeHook(ctx)

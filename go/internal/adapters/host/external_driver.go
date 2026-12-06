@@ -663,17 +663,24 @@ const (
 	DriverProcess
 	// DriverDecode is CallError::Decode: the answer broke the protocol.
 	DriverDecode
+	// DriverUntrusted is CallError::Untrusted: the approved executable
+	// changed after the driver opened, so the call never ran.
+	DriverUntrusted
+	// DriverEvidence is HostError::Evidence: Core's own evidence about the
+	// external host contradicts the request; Reason names it.
+	DriverEvidence
 )
 
 // DriverFailure is one failed driver call, with the driver that failed.
 // Error keeps the Go text existing matchers read; HostText is native
 // host.rs HostError Display. errors.As still reaches a refusal's
 // *DriverError and a decode's *DecodeError.
-// NOT PORTED (CLI-24): CallError::Untrusted (Go folds a changed executable
-// into ErrDriverUnavailable at call time), Evidence, ServerIds and Process.
+// NOT PORTED (CLI-24): ServerIds and Process.
 type DriverFailure struct {
 	Driver string
 	Kind   DriverFailureKind
+	// Reason is an Evidence failure's native reason.
+	Reason string
 	*driverprotocol.DriverError
 	Decode *driverprotocol.DecodeError
 	// Command is native CommandFailure's Debug text, empty when Go cannot
@@ -713,6 +720,10 @@ func (f *DriverFailure) HostText() string {
 		return "Host driver " + f.Driver + ": " + f.Message
 	case DriverDecode:
 		return "Driver " + f.Driver + ": " + f.Decode.Error()
+	case DriverEvidence:
+		return "Host driver " + f.Driver + ": " + f.Reason + "."
+	case DriverUntrusted:
+		return "Driver " + f.Driver + " is not trusted until it is approved again: the executable changed or is no longer private"
 	default:
 		if f.Command == "" {
 			return ""
@@ -746,8 +757,11 @@ func (d *externalDriver) run(ctx context.Context, op driverprotocol.Op, body any
 	if err := ctx.Err(); err != nil {
 		return nil, errors.Join(errDriverCallNotStarted, err)
 	}
+	// Native driver_protocol/process.rs run: an executable that changed
+	// since the driver opened is CallError::Untrusted, and nothing runs.
 	if !d.unchanged() {
-		return nil, ErrDriverUnavailable
+		return nil, &DriverFailure{Driver: d.record.Name, Kind: DriverUntrusted,
+			cause: fmt.Errorf("%w: driver %s executable changed", errDriverCallNotStarted, d.record.Name)}
 	}
 	bounds := op.Bounds()
 	ctx, cancel := context.WithTimeout(ctx, bounds.Deadline)

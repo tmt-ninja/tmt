@@ -59,6 +59,7 @@ func TestAddExternalHostTargetMatchesNative(t *testing.T) {
 [ "$1/$2" = '__tmt-driver/1' ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 92
 request=$(cat)
 state="$FIXTURE_STATE"
+printf '%%s\n' "$3" >> "$state/calls"
 [ -f "$state/marker" ] || printf null > "$state/marker"
 case "$3" in
 capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","publish","clear"],"paneId":{"prefix":"fixture_"},"target":"fx{n}","conditionalPublish":true}}' ;;
@@ -69,12 +70,16 @@ resolve-target)
   *) printf '%%s\n' '{"error":{"code":"not_found","message":"no such pane"}}' ;;
   esac ;;
 snapshot)
+  [ ! -f "$state/probe-unavailable" ] || exit 95
   case "$request" in
   *'"fixture_8"'*) exit 95 ;; # an unreachable pane: native probe Unknown
   *'"panes":['*'"fixture_2"'*|*'"panes":null'*|*'"socket"'*'}') printf '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"claude","panePid":%d,"agentName":null,"suggestedName":null,"marker":%%s}]}}\n' "$(cat "$state/marker")" ;;
   *) printf '%%s\n' '{"ok":{"panes":[]}}' ;;
   esac ;;
 publish)
+  if [ -f "$state/refuse-publish" ]; then
+    printf '%%s\n' '{"error":{"code":"refused","message":"fixture cosmetic publication refused"}}'; exit 0
+  fi
   # Driver protocol wire.rs PublishRequest: expectedBindingId compares the
   # marker with this ID, empty meaning no marker, and the binding's own ID
   # also permits an idempotent retry.
@@ -90,7 +95,14 @@ publish)
     exit 0
   fi
   printf '%%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p' > "$state/marker"
+  if [ -f "$state/stage-stale" ]; then
+    rm "$state/stage-stale"
+    sed 's/"name":"Fresh"/"name":"Stale"/; s/"canonicalName":"fresh"/"canonicalName":"stale"/' "$state/marker" > "$state/stale-marker"
+    mv "$state/stale-marker" "$state/marker"
+  fi
   test -s "$state/marker" || { printf null > "$state/marker"; exit 94; }
+  printf '%%s\n' '{"ok":{}}' ;;
+name-agent)
   printf '%%s\n' '{"ok":{}}' ;;
 clear) printf null > "$state/marker"; printf '%%s\n' '{"ok":{"cleared":true}}' ;;
 *) exit 93 ;;
@@ -99,16 +111,32 @@ esac
 	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	namingDriver := filepath.Join(world, "fixture-naming-driver")
+	namingScript := strings.Replace(script, `"publish","clear"]`, `"publish","clear","name-agent"]`, 1)
+	if err := os.WriteFile(namingDriver, []byte(namingScript), 0700); err != nil {
+		t.Fatal(err)
+	}
+
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	results := map[string]string{}
-	for _, tc := range []struct{ flavor, executable, rootKey string }{
-		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	for _, tc := range []struct {
+		flavor, executable, rootKey string
+		naming                      bool
+	}{
+		{"go", launcher, flavor.EnvHome, false},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", false},
+		{"go", launcher, flavor.EnvHome, true},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", true},
 	} {
 		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
 			continue
 		}
 		private := filepath.Join(world, tc.flavor)
+		install := driver
+		if tc.naming {
+			private += "-naming"
+			install = namingDriver
+		}
 		home, state := filepath.Join(private, "home"), filepath.Join(private, "driver-state")
 		for _, dir := range []string{home, state} {
 			if err := os.MkdirAll(dir, 0700); err != nil {
@@ -133,9 +161,40 @@ esac
 			}
 			return fmt.Sprintf("status=%d %s", status, uuid.ReplaceAllString(strings.TrimSpace(string(out)), "<uuid>"))
 		}
-		if out := run("driver", "install", driver, "--yes", "--json"); !strings.HasPrefix(out, "status=0 ") {
+		if out := run("driver", "install", install, "--yes", "--json"); !strings.HasPrefix(out, "status=0 ") {
 			t.Fatalf("%s driver install: %s", tc.flavor, out)
 		}
+		if tc.naming {
+			if err := os.WriteFile(filepath.Join(state, "stage-stale"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			out := run("add", "fx2", "Fresh", "--json")
+			if !strings.HasPrefix(out, "status=0 ") || !strings.Contains(out, `"agentName":{"status":"set","name":"Fresh"}`) &&
+				!strings.Contains(out, `"agentName":{"name":"Fresh","status":"set"}`) {
+				t.Fatalf("%s external add with naming: %s", tc.flavor, out)
+			}
+			data, err := os.ReadFile(filepath.Join(state, "calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := strings.Fields(string(data))
+			first := slices.Index(calls, "publish")
+			last := slices.Index(calls, "name-agent")
+			if first < 0 || last != len(calls)-1 {
+				t.Fatalf("%s add did not end with one name-agent call: %v", tc.flavor, calls)
+			}
+			rest := calls[first+1 : last]
+			second := slices.Index(rest, "publish")
+			if second < 1 || !slices.Contains(rest[:second], "snapshot") || slices.Contains(rest[second+1:], "publish") {
+				t.Fatalf("%s add did not refresh its stale marker before naming: %v", tc.flavor, calls)
+			}
+			marker, err := os.ReadFile(filepath.Join(state, "marker"))
+			if err != nil || !strings.Contains(string(marker), `"name":"Fresh"`) {
+				t.Fatalf("%s add left marker %q: %v", tc.flavor, marker, err)
+			}
+			continue
+		}
+
 		var lines []string
 		for _, step := range []struct{ label, target, name string }{
 			{"add fresh", "fx2", "Fresh"}, {"ls", "fx2", ""}, {"add other", "fx2", "Other"},
@@ -234,6 +293,8 @@ esac
 		}
 		lines = append(lines, "add orphan: "+run("add", "fx2", "Claimed", "--json"), "ls orphan: "+run("ls", "fx2", "--json"),
 			"marker orphan names Claimed: "+markerNames("Claimed"))
+		lines = append(lines, externalCosmeticRenameRows(t, ctx, db, state, run)...)
+
 		_ = db.Close()
 		results[tc.flavor] = strings.Join(lines, "\n")
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
@@ -245,15 +306,15 @@ esac
 		`add other: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`add auto: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`mv: status=0 {"renamed":true,"previousName":"Fresh","identity":{"id":"<uuid>","name":"Renamed","canonicalName":"renamed","lifetime":"temporary"},"pane":{"id":"fixture_2","updated":true},"agentName":{"status":"not_linked"}}`,
-		"identities: renamed(retired=false,bound=true)",
+		"identities: other(retired=true,bound=false),renamed(retired=false,bound=true),renamed(retired=true,bound=false)\n",
 		`add unmarked: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
 		"unmarked identity kept: true",
 		`add lost: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
-		"identities lost: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
+		"identities lost: other(retired=true,bound=false),renamed(retired=false,bound=true),renamed(retired=true,bound=false),renamed(retired=true,bound=false)\n",
 		"lost identity replaced: true",
 		"marker lost names Renamed: true",
 		`add unknown: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
-		"identities unknown: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
+		"identities unknown: other(retired=true,bound=false),renamed(retired=false,bound=true),renamed(retired=true,bound=false),renamed(retired=true,bound=false)\n",
 		`add owned marker: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
 		`add orphan: status=0 {"bound":true,"id":"<uuid>","name":"Claimed","pane":"fixture_2","lifetime":"temporary"`,
 		`ls orphan: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Claimed"`,
@@ -265,35 +326,69 @@ esac
 			t.Fatalf("Go add of an external target, missing %s:\n%s", want, got)
 		}
 	}
-	if native, ok := results["native"]; ok {
-		// Known difference, go/PORTING.md GO1-03 "NOT PORTED: native
-		// abandon_creation": native created Other ('add other') and Renamed
-		// ('add auto') before refusing PANE_ALREADY_BOUND and retired them;
-		// Go refuses before creating. Each identities line of native must
-		// hold exactly those two extra retired rows.
-		lines := strings.Split(native, "\n")
-		for i, line := range lines {
-			label, rows, ok := strings.Cut(line, ": ")
-			if !ok || !strings.HasPrefix(label, "identities") {
-				continue
-			}
-			// Each row is name(retired=…,bound=…); split between rows only.
-			kept := strings.Split(rows, "),")
-			for k := range kept[:len(kept)-1] {
-				kept[k] += ")"
-			}
-			for _, abandoned := range []string{"other(retired=true,bound=false)", "renamed(retired=true,bound=false)"} {
-				at := slices.Index(kept, abandoned)
-				if at < 0 {
-					t.Fatalf("native %s lacks the abandoned row %s: %s", label, abandoned, rows)
-				}
-				kept = slices.Delete(kept, at, at+1)
-			}
-			lines[i] = label + ": " + strings.Join(kept, ",")
-		}
-		results["native"] = strings.Join(lines, "\n")
-	}
+	// Native abandon_creation (operations.rs:1025): 'add other' and 'add
+	// auto' created Other and Renamed before refusing PANE_ALREADY_BOUND and
+	// retired them; both arms keep those retired rows.
 	if native, ok := results["native"]; ok && native != got {
 		t.Fatalf("add external target\nGo:\n%s\nnative:\n%s", got, native)
 	}
+}
+
+func externalCosmeticRenameRows(t *testing.T, ctx context.Context, db *sql.DB, state string, run func(...string) string) []string {
+	t.Helper()
+	markerPath := filepath.Join(state, "marker")
+	marker, err := os.ReadFile(markerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := regexp.MustCompile(`"bindingId":"[^"]+"`).ReplaceAllString(string(marker), `"bindingId":"44444444-4444-4444-8444-444444444444"`)
+	current := strings.ReplaceAll(strings.ReplaceAll(string(marker), `"name":"Claimed"`, `"name":"Current"`),
+		`"canonicalName":"claimed"`, `"canonicalName":"current"`)
+	baseline := "Claimed"
+	var rows []string
+	for _, tc := range []struct{ name, marker, flag, pane string }{
+		{"Current", current, "", `"pane":{"id":"fixture_2","updated":true}`},
+		{"Foreign", foreign, "", `"pane":null`},
+		{"Missing Marker", "null", "", `"pane":null`},
+		{"Unavailable", string(marker), "probe-unavailable", `"pane":null`},
+		{"Refused", string(marker), "refuse-publish", `"pane":{"id":"fixture_2","updated":false}`},
+	} {
+		if err := os.WriteFile(markerPath, []byte(tc.marker), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(state, "calls"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		flag := filepath.Join(state, tc.flag)
+		if tc.flag != "" {
+			if err := os.WriteFile(flag, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := run("mv", baseline, tc.name, "--json")
+		if tc.flag != "" {
+			if err := os.Remove(flag); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !strings.HasPrefix(out, "status=0 ") || !strings.Contains(out, tc.pane) {
+			t.Fatalf("%s cosmetic rename: %s, want %s", tc.name, out, tc.pane)
+		}
+		var name string
+		if err := db.QueryRowContext(ctx, `SELECT i.name FROM bindings b JOIN identities i ON i.id=b.identity_id WHERE b.pane_id='fixture_2'`).Scan(&name); err != nil ||
+			name != tc.name {
+			t.Fatalf("%s cosmetic rename changed the bound result: %q, %v", tc.name, name, err)
+		}
+		data, err := os.ReadFile(markerPath)
+		if err != nil || string(data) != tc.marker {
+			t.Fatalf("%s cosmetic rename changed marker %q: %v", tc.name, data, err)
+		}
+		calls, err := os.ReadFile(filepath.Join(state, "calls"))
+		if err != nil || strings.Contains(string(calls), "publish\n") != (tc.flag == "refuse-publish") {
+			t.Fatalf("%s cosmetic rename publication trace: %q, %v", tc.name, calls, err)
+		}
+		rows = append(rows, tc.name+": "+out)
+		baseline = tc.name
+	}
+	return rows
 }

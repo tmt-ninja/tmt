@@ -724,7 +724,7 @@ func TestReadAgyRememberedStartSelectsOnlyOneCurrentSavedIdentity(t *testing.T) 
 		t.Helper()
 		before := noticeChanges(t, store)
 		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
-			got, err := tx.Bindings().ReadAgyRememberedStart(thread)
+			got, err := tx.Bindings().ReadRememberedStart(core.DriverAgy, thread)
 			if err != nil {
 				return err
 			}

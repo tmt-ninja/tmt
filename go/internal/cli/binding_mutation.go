@@ -38,7 +38,7 @@ type bindingSelection struct {
 	savedNameEntry     *bindingEntry
 	resume             *core.ResumeSnapshot
 	freshResume        *core.ResumeSnapshot
-	agyStart           *core.ResumeSnapshot
+	rememberedStart    *core.ResumeSnapshot
 	resumePlan         core.ResumePlan
 	frozen             *tmux.PaneSnapshot
 	guardedName        bool
@@ -108,12 +108,16 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		if failure != nil {
 			return failure
 		}
-		// Native names the agent after an external bind, as guarded add does.
+		// Native applies Bound cosmetics before naming the agent.
+		if _, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *entry.identity); err != nil {
+			return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+		}
 		names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *entry.identity)
 		if failure != nil {
 			return failure
 		}
 		report := bindingSuccess(entry).(bindingReport)
+		report.badge = nil
 		report.document = struct {
 			boundIdentityDocument
 			AgentName map[string]string    `json:"agentName,omitempty"`
@@ -202,8 +206,17 @@ func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, cal
 
 // bind is shared by add/name and the run composition. The supplied reference
 // is an exact pane on an explicit socket. caller pins the server and any ancestry evidence.
-func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (bindingEntry, *output.Failure) {
-	if selected.agyStart != nil && (selected.id != selected.agyStart.Identity.ID || selected.id == "" ||
+func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (entry bindingEntry, failure *output.Failure) {
+	// Native bind_with_origin creates or resolves the named identity after
+	// the pane preflight and before observe_for_binding, so a failure past
+	// the preflight leaves what native's creation left (settleCreation).
+	created, original := false, selected
+	defer func() {
+		if failure != nil && created {
+			failure = b.settleCreation(ctx, original, failure)
+		}
+	}()
+	if selected.rememberedStart != nil && (selected.id != selected.rememberedStart.Identity.ID || selected.id == "" ||
 		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||
 		caller.process.PID == 0 || caller.server.ID == "") {
 		return bindingEntry{}, bindingUnverified()
@@ -217,8 +230,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 		return bindingEntry{}, bindingPaneMissing(ref.PaneID)
 	}
+	created = true
 	serverID := caller.server.ID
-	if selected.agyStart == nil {
+	if selected.rememberedStart == nil {
 		var err error
 		serverID, err = b.host.EnsureServerID(ctx, ref.Server)
 		if err != nil {
@@ -234,11 +248,13 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if selected.frozen != nil && !b.stillFrozen(ctx, *selected.frozen, probe.Server, pane) {
 		return bindingEntry{}, bindingUnverified()
 	}
-	if selected.agyStart != nil && (serverID == "" || pane.Marker != nil) {
+	if selected.rememberedStart != nil && (serverID == "" || pane.Marker != nil) {
 		return bindingEntry{}, bindingUnverified()
 	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
 	if entry, found, failure := b.reuseAutomatic(ctx, key, probe, selected); failure != nil || found {
+		// Native name_auto_identity is its own path, with no creation.
+		created = false
 		return entry, failure
 	}
 	if selected.renameAuto {
@@ -249,15 +265,17 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if pane.Marker == nil {
 		legacy, err = b.host.LegacyBindingMarker(ctx, ref)
 		if err != nil || legacy != "" && !selected.explicitLegacy {
+			// Native refuse_automatic_legacy is part of the preflight.
+			created = false
 			return bindingEntry{}, bindingUnverified()
 		}
 	}
-	if snapshot := selected.agyStart; snapshot != nil && snapshot.PriorBinding != nil {
-		selected.agyStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
+	if snapshot := selected.rememberedStart; snapshot != nil && snapshot.PriorBinding != nil {
+		selected.rememberedStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
-		if selected.agyStart.PriorBinding != nil {
+		if selected.rememberedStart.PriorBinding != nil {
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
 		}
 	}
@@ -778,12 +796,12 @@ func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) e
 			return bindingUnverified()
 		}
 	}
-	if selected.agyStart != nil {
-		expected := selected.agyStart
+	if selected.rememberedStart != nil {
+		expected := selected.rememberedStart
 		if selected.id != expected.Identity.ID || expected.Selected == nil {
 			return bindingUnverified()
 		}
-		current, err := tx.Bindings().ReadAgyRememberedStart(expected.Selected.ProviderSession)
+		current, err := tx.Bindings().ReadRememberedStart(expected.Selected.Driver, expected.Selected.ProviderSession)
 		if err != nil {
 			return err
 		}
@@ -963,6 +981,52 @@ func (b bindingCLI) compensatePublication(ctx context.Context, reservation core.
 		_, err := tx.Bindings().ReleaseReservation(reservation)
 		return err
 	})
+}
+
+// settleCreation gives a failed ordinary bind (add, name, run) native's
+// durable outcome. Native bind_with_origin commits the named identity's
+// creation (identity::create_or_resolve) before observe_for_binding; Go
+// checks first and creates with the reservation. When the name had no
+// identity, the failure is therefore preceded by that creation here: kept
+// for an uncertain outcome (a later retry binds it), and retired at once
+// for a deterministic refusal when temporary, in abandon_creation's own
+// transaction (native operations.rs:1025-1060). A failed creation is the
+// command's error instead, as native creates before binding. An identity chosen by id, a
+// resume, a remembered start and guarded add create nothing, as in native.
+// The refusal is what the user acts on: native CleanupFailed renders as
+// binding_failure(error).with_secondary_error(cleanup) (binding_error.rs),
+// and tmt-command-output keeps secondary errors out of the human and JSON
+// output, so a failed settle returns the refusal unchanged.
+func (b bindingCLI) settleCreation(ctx context.Context, selected bindingSelection, failure *output.Failure) *output.Failure {
+	if selected.id != "" || selected.guardedName || selected.resume != nil || selected.freshResume != nil ||
+		selected.rememberedStart != nil || selected.name.CanonicalName() == "" {
+		return failure
+	}
+	refused := failure.Code == "PANE_ALREADY_BOUND" || failure.Code == "NAME_ALREADY_ACTIVE" ||
+		failure.Code == "PANE_NOT_FOUND" || failure.Code == "PANE_CHANGED"
+	// Native commits the creation in its own transaction first; its
+	// failure is the command's error (BindingError::Repository).
+	var created *core.Identity
+	if err := b.store.Write(ctx, func(tx ports.StoreTx) error {
+		current, err := readBindingSelection(tx, selected)
+		if err != nil || current.identity != nil {
+			return err
+		}
+		created, err = insertBindingIdentity(tx, selected, b.now())
+		return err
+	}); err != nil {
+		return bindingRejected(err)
+	}
+	if created == nil || !refused || created.Lifetime != core.LifetimeTemporary {
+		return failure
+	}
+	// abandon_creation's own transaction; a failed retire is only native's
+	// secondary error.
+	_ = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		_, err := tx.Identities().Retire(*created, nil, true, b.now())
+		return err
+	})
+	return failure
 }
 
 func insertBindingIdentity(tx ports.StoreTx, selected bindingSelection, now uint64) (*core.Identity, error) {

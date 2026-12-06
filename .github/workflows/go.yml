@@ -522,6 +522,8 @@ jobs:
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "uses global names, promotes the same UUID, and keeps saved identities offline"),
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "does not publish success when the pane disappears during publication"),
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "routes foreign removal by its recorded socket without touching an equal local pane ID"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "retires the identity a refused bind created on an occupied pane and lets the name be reused"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "fails closed on a copied server UUID instead of confusing equal pane IDs across sockets"),
                   ("test/e2e/multi-server.e2e.test.ts", "cleans both private servers and their shared storage when a scenario throws"),
                   ("test/e2e/multi-server.e2e.test.ts", "preserves grouped foreign bindings and refuses a live name collision despite identical pane IDs"),
                   ("test/e2e/multi-server.e2e.test.ts", "reclaims a proven-dead foreign endpoint without replacing the identity or profile"),

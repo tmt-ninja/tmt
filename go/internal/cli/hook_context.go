@@ -11,10 +11,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -156,10 +159,25 @@ func renderManagedPrompt(ctx context.Context, root home.Root, target managedProm
 	return boundedPromptContext(*snapshot, contributions), nil
 }
 
+func renderPromptBoundary(ctx context.Context, root home.Root, store ports.Store, target managedPromptTarget,
+	prompt *string, keepOwner **core.IdentityID,
+) (string, error) {
+	text, err := renderManagedPrompt(ctx, root, target)
+	if err != nil || prompt == nil || !core.HasKeepPromptPrefix(*prompt) {
+		return text, err
+	}
+	if setting, err := configuredUserNameResolver(root)(); err == nil {
+		if person, err := api.ReadConfiguredPerson(ctx, store, setting); err == nil && person != nil {
+			*keepOwner = &person.ID
+		}
+	}
+	return text, nil
+}
+
 // commitManagedPrompt holds no transaction while an extension runs. The
 // second snapshot and writer check both fence the exact binding and stored
 // preference rows, including retained sessions.
-func commitManagedPrompt(ctx context.Context, store ports.Store, target managedPromptTarget,
+func commitManagedPrompt(ctx context.Context, store ports.Store, target managedPromptTarget, prompt *string,
 	render func() (string, error), apply func(ports.BindingRepo) (bool, error),
 ) (string, bool, error) {
 	read := func(repo ports.BindingRepo) (*core.ResumeSnapshot, error) {
@@ -190,6 +208,10 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	if err != nil {
 		return "", false, err
 	}
+	var handoff core.DigestChecklistID
+	if prompt != nil {
+		text, handoff = digest.PromptContext(ctx, store, target.binding.IdentityID, target.driver, *prompt, text, hookNowMs())
+	}
 	recheck := func(repo ports.BindingRepo) error {
 		current, err := read(repo)
 		if err != nil {
@@ -219,14 +241,30 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	if err != nil || !committed {
 		return "", false, err
 	}
-	return encodeHookEventContext("UserPromptSubmit", text), true, nil
+	encoded := encodeHookEventContext("UserPromptSubmit", text)
+	if handoff != "" && encoded != "" {
+		if writer, ok := store.(interface {
+			ConfirmDigestPromptHandoff(context.Context, core.IdentityID, core.DigestChecklistID, uint64) error
+		}); ok {
+			_ = writer.ConfirmDigestPromptHandoff(ctx, target.binding.IdentityID, handoff, hookNowMs())
+		}
+	}
+	return encoded, true, nil
 }
 
-// withIndependentClaude observes one exact ownerless tmux caller and keeps
+type independentHookUse func(ports.Store, *core.ResumeSnapshot, core.EndpointProbe, core.ProcessIncarnation,
+	func() (*core.ResumeSnapshot, error)) output.Report
+
+func (app application) withIndependentClaude(ctx context.Context, root home.Root, selection *string, use independentHookUse) (output.Report, bool) {
+	return app.withIndependentTmuxHook(ctx, root, "claude", selection,
+		func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) }, use)
+}
+
+// withIndependentTmuxHook observes one exact ownerless tmux caller and keeps
 // its bounded store open for the callback. The handled flag distinguishes a
 // matched binding with an unproved process from a caller with no such binding.
-func (app application) withIndependentClaude(ctx context.Context, root home.Root, selection *string,
-	use func(ports.Store, *core.ResumeSnapshot, core.EndpointProbe, core.ProcessIncarnation, func() (*core.ResumeSnapshot, error)) output.Report,
+func (app application) withIndependentTmuxHook(ctx context.Context, root home.Root, provider string, selection *string,
+	matchesPID func(int) bool, use independentHookUse,
 ) (output.Report, bool) {
 	tmuxEnv, _ := app.caller.lookup("TMUX")
 	paneEnv, _ := app.caller.lookup("TMUX_PANE")
@@ -282,8 +320,8 @@ func (app application) withIndependentClaude(ctx context.Context, root home.Root
 	if err != nil || current == nil {
 		return hookReport{}, false
 	}
-	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), "claude")
-	if err != nil || !main.Valid() || !claudeHookPIDMatches(app.caller.lookup, main.PID) {
+	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
+	if err != nil || !main.Valid() || !matchesPID(main.PID) {
 		return hookReport{}, true
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
@@ -305,15 +343,18 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe, incarnation core.ProcessIncarnation,
 	read func() (*core.ResumeSnapshot, error),
 ) output.Report {
-	current = admitIndependentClaudeKey(ctx, store, current, incarnation, session, read)
+	current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverClaude, session, read)
 	if current == nil {
 		return hookReport{}
 	}
 	binding := *current.PriorBinding
 	target := managedPromptTarget{binding: binding, probe: probe, driver: core.DriverClaude, session: session}
 	event := ports.DigestPromptObservation{Expected: binding, Runtime: incarnation, ProviderSession: session, ObservedAtMs: hookNowMs()}
-	text, committed, err := commitManagedPrompt(ctx, store, target,
-		func() (string, error) { return renderManagedPrompt(ctx, root, target) },
+	event.Prompt = claude.PromptText(body)
+	text, committed, err := commitManagedPrompt(ctx, store, target, event.Prompt,
+		func() (string, error) {
+			return renderPromptBoundary(ctx, root, store, target, event.Prompt, &event.KeepOwner)
+		},
 		func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(event) })
 	if err != nil {
 		return app.hookFailed("claude", body, false)
@@ -324,13 +365,13 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	return hookReport{context: text}
 }
 
-func admitIndependentClaudeKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
-	incarnation core.ProcessIncarnation, session string, read func() (*core.ResumeSnapshot, error),
+func admitIndependentHookKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
 ) *core.ResumeSnapshot {
 	initial := *current.PriorBinding
 	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
 		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
-			Driver: core.DriverClaude, ProviderSession: session, ObservedAtMs: hookNowMs()}
+			Driver: driver, ProviderSession: session, ObservedAtMs: hookNowMs()}
 		var adopted bool
 		if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 			var err error
@@ -536,7 +577,7 @@ func unboundHookContext() string {
 // pane's single main process, the pane carries no marker and storage has no
 // binding for it. Only the fixed naming hint is printed, never identity data.
 // Native first rebinds a saved identity that remembers this exact session
-// (bind_remembered); Go has not ported that rebind (GO2-22).
+// (bind_remembered, see session below).
 //
 // The second result is native's Err: once a caller pane is claimed, a failed
 // probe, process proof or storage read, or a marked pane with no binding
@@ -544,49 +585,72 @@ func unboundHookContext() string {
 // with no pane to observe, or no store, is Caller::Unobserved and silent.
 // observed, when set, is the callback's own earlier caller observation, so
 // the pane is resolved once (native resolves its caller once per callback).
-func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation) (string, bool) {
+//
+// session is the starting event's provider session, or empty for any other
+// event. A start in an unmarked pane with no binding first tries native
+// bind_remembered; rebound, its fresh pane probe, continues the callback as
+// Bound.
+func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation,
+	session string,
+) (text string, failed bool, rebound *core.EndpointProbe) {
 	// Without storage there is no binding evidence; observe nothing more.
 	if info, err := os.Lstat(root.Database); err != nil || !info.Mode().IsRegular() {
-		return "", false
+		return "", false, nil
 	}
 	var current hookCallerObservation
 	if observed != nil {
 		current = *observed
+	} else if app.startingHookOffTmux(root) {
+		// Native observed_hook_pane resolves a built-in member or an
+		// approved external pane through Host::for_verified_caller.
+		var failure *output.Failure
+		current, failure = app.observeStartingHookCaller(ctx, root)
+		if failure != nil {
+			// Unobserved, as the tmux-only observation left it before.
+			return "", false, nil
+		}
 	} else {
 		var failure *output.Failure
 		var claimed bool
 		current.claim, current.probe, failure, claimed = app.caller.observeHookCaller(ctx)
 		if failure != nil {
-			return "", claimed
+			return "", claimed, nil
 		}
 	}
 	claim, probe := current.claim, current.probe
 	if len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID {
-		return "", true
+		return "", true, nil
 	}
 	main, err := runtime.Observer{Process: process.Runner{}}.MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
 	if err != nil || !main.Valid() {
-		return "", true
+		return "", true, nil
 	}
 	if provider == "claude" && !claudeHookPIDMatches(app.caller.lookup, main.PID) {
-		return "", true
+		return "", true, nil
 	}
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	snapshot, err := storage.ReadCallerContext(ctx, root, key, uint64(wallClock{}.NowMs()))
 	switch {
 	case err != nil:
-		return "", true
+		return "", true, nil
 	case snapshot != nil:
 		// A stored binding is Caller::Bound; that unscoped branch is not ported (CLI-29).
-		return "", false
+		return "", false, nil
 	case probe.Panes[0].Marker != nil:
-		return "", true
+		return "", true, nil
 	}
-	return unboundHookContext(), false
+	if fresh := app.rebindRememberedHookCaller(ctx, root, current, core.DriverName(provider), session); fresh != nil {
+		return "", false, fresh
+	}
+	return unboundHookContext(), false, nil
 }
 
 // hookCallerObservation is one callback's caller claim and pane probe.
 type hookCallerObservation struct {
 	claim callerClaim
 	probe core.EndpointProbe
+	// member or external is the built-in or external caller's evidence,
+	// when the observation came from observeStartingHookCaller.
+	member   *pty.MemberCallerEvidence
+	external *host.ExternalHookCaller
 }

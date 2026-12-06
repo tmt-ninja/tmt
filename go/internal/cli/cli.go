@@ -14,10 +14,13 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -32,6 +35,7 @@ var Version = "0.0.0-go-dev"
 // Main runs one invocation and returns the process exit status.
 func Main(args []string, stdout, stderr io.Writer) int {
 	app := systemApplication()
+	app.registerHosts = true
 	if executable, err := os.Executable(); err == nil {
 		app.hookFlusherExecutable = executable
 		app.launch = app.launchForeground
@@ -53,9 +57,11 @@ func systemApplication() application {
 }
 
 type application struct {
-	stdin    *os.File
-	requests ports.RequestService
-	store    ports.Store
+	// providers is the providers.toml a run or resume read once at entry.
+	providers providerconfig.Config
+	stdin     *os.File
+	requests  ports.RequestService
+	store     ports.Store
 	// hookStarted replaces a provider callback's budget start in tests.
 	hookStarted           time.Time
 	caller                callerSelector
@@ -72,6 +78,9 @@ type application struct {
 	upgradeSource         coreUpgradeSource
 	upgradeRunner         ports.Process
 	upgradeTerminal       *upgradeTerminal
+	// registerHosts is set only by Main, the one invocation of a process:
+	// core's host registry is written once per process.
+	registerHosts bool
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -230,7 +239,16 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
+	if invocation.path[0] == "providers" {
+		// Native main.rs dispatches ProvidersShow before every optional effect.
+		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
+	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
+	if app.registerHosts && registersExternalHosts(invocation) {
+		// Native main.rs:173 register_approved: approved hosts' pane IDs and
+		// targets are known to every name check and identity lookup.
+		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())
+	}
 	if workspaceRefreshEligible(invocation) {
 		defer func() {
 			if buffered, ok := stdout.(interface{ Flush() error }); ok && buffered.Flush() != nil {
@@ -278,15 +296,14 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if orchJobSendCommand(invocation) {
 			return app.runOrchJobSend(ctx, root, invocation, stdout, stderr)
 		}
-		if orchJobImportCommand(invocation) {
-			return app.runOrchJobImport(ctx, root, invocation, stdout, stderr)
-		}
 		if orchJobWriteCommand(invocation) {
 			return app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
 		}
 		return publish(stdout, stderr, runOrch(ctx, root, invocation), invocation.json)
 	case "storage":
 		return publish(stdout, stderr, runStorage(ctx, root), invocation.json)
+	case "terminal":
+		return publish(stdout, stderr, app.runTerminal(ctx, root, invocation), invocation.json)
 	case "__native-compact-database":
 		return publish(stdout, stderr, runStorageCompaction(ctx, root), invocation.json)
 	case "room":

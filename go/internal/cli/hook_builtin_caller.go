@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -11,21 +12,35 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// observeBuiltinHookCaller is the built-in half of native
-// host/external/caller.rs: when TMT_PTY_PANE or TMT_PTY_SOCKET is set, a
-// provider callback's caller is the built-in member (host::pty::caller),
+// observeVerifiedHookCaller is native host.rs for_verified_caller for a
+// provider callback, by environment.named_host. When TMT_PTY_PANE or
+// TMT_PTY_SOCKET is set the caller is the built-in member (host::pty::caller),
 // authenticated through its supervisor and the callback's ancestry before its
-// marker is trusted. A failed PTY claim grants no tmux fallback. builtin is
-// false when neither is set; the callback then observes tmux exactly as before.
-func (app application) observeBuiltinHookCaller(ctx context.Context, root home.Root) (claim callerClaim, probe core.EndpointProbe,
-	failure *output.Failure, builtin bool,
+// marker is trusted; a locator of an approved external host as well is
+// ambiguous. When only an approved external host's locator is set, the
+// caller is that host's pane, or the nested tmux pane when it is nearer
+// (observeExternalHookCaller). A failed claim grants no tmux fallback.
+// handled is false when no such locator is set; the callback then observes
+// tmux exactly as before.
+func (app application) observeVerifiedHookCaller(ctx context.Context, root home.Root) (claim callerClaim, probe core.EndpointProbe,
+	failure *output.Failure, handled bool,
 ) {
 	if app.caller.lookup == nil {
 		return callerClaim{}, core.EndpointProbe{}, nil, false
 	}
 	id, _ := app.caller.lookup("TMT_PTY_PANE")
 	socket, _ := app.caller.lookup("TMT_PTY_SOCKET")
-	if id == "" && socket == "" {
+	approvals := host.ReadExternalApprovals(root)
+	name, unambiguous := approvals.HookCallerName(app.caller.lookup)
+	switch {
+	case !unambiguous || name != "" && (id != "" || socket != ""):
+		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
+	case name != "":
+		tmuxSocket, _ := app.caller.lookup("TMUX")
+		tmuxPane, _ := app.caller.lookup("TMUX_PANE")
+		claim, _, probe, failure := app.observeExternalHookCaller(ctx, root, approvals, name, tmuxSocket, tmuxPane)
+		return claim, probe, failure, true
+	case id == "" && socket == "":
 		return callerClaim{}, core.EndpointProbe{}, nil, false
 	}
 	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())

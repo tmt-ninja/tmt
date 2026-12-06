@@ -207,11 +207,22 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return app.runPiHook(ctx, root, body, scope, inv.has("activity-only"))
 	}
 	if provider == "codex" {
+		if !ok && !inv.has("activity-only") {
+			if prompt, decoded := codex.DecodeIndependentPrompt(body); decoded {
+				if report, handled := app.runIndependentCodexPrompt(ctx, root, prompt); handled {
+					return report
+				}
+			}
+		}
 		var scope *hookCoordinates
 		if ok {
 			scope = &launch
 		}
 		if activity, decoded := codex.DecodeActivityHook(body); decoded {
+			if scope == nil && !inv.has("activity-only") && activity.Kind != codex.HookTurnStarted &&
+				!activity.Interrupted && app.observeIndependentCodexStop(ctx, root, activity) {
+				return hookReport{}
+			}
 			return app.runCodexActivity(ctx, root, scope, activity, inv.has("activity-only"))
 		}
 		return app.runCodexLifecycle(ctx, root, body, scope)
@@ -246,16 +257,29 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		}
 	}
 	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
-		context, failed := app.unboundStartContext(ctx, root, "claude", nil)
+		var session string
+		if decoded && lifecycle.Starting {
+			session = lifecycle.Session
+		}
+		context, failed, rebound := app.unboundStartContext(ctx, root, "claude", nil, session)
 		if failed {
 			return app.hookFailed("claude", body, false)
+		}
+		if rebound != nil {
+			// Native continues the rebound caller as Bound: the ordinary
+			// independent start admission now finds the binding.
+			_, model := claude.IndependentStartup(body)
+			if report, handled := app.runIndependentClaudeLifecycle(ctx, root, body, lifecycle, model); handled {
+				return report
+			}
+			return hookReport{}
 		}
 		return hookReport{context: context}
 	}
 	if !ok || inv.has("activity-only") || !prompt && !ending && !claude.IsStartupHook(body) {
 		return hookReport{}
 	}
-	claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root)
+	claim, probe, failure, builtin := app.observeVerifiedHookCaller(ctx, root)
 	if !builtin {
 		claim, probe, failure = app.caller.observeHook(ctx)
 	}
@@ -310,8 +334,11 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 				return hookReport{}
 			}
 		}
-		text, admitted, err := commitManagedPrompt(ctx, store, target,
-			func() (string, error) { return renderManagedPrompt(ctx, root, target) },
+		observation.Prompt = claude.PromptText(body)
+		text, admitted, err := commitManagedPrompt(ctx, store, target, observation.Prompt,
+			func() (string, error) {
+				return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+			},
 			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(*observation) })
 		if err != nil {
 			return app.hookFailed("claude", body, false)
@@ -355,7 +382,7 @@ func (app application) refreshHookPaneBadge(ctx context.Context, root home.Root,
 	}
 	cosmetic, cancel := context.WithDeadline(ctx, deadline.Add(-100*time.Millisecond))
 	defer cancel()
-	app.refreshRuntimePaneBadge(cosmetic, root, binding)
+	app.refreshRuntimePaneBadge(cosmetic, root, binding, false)
 }
 
 func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,

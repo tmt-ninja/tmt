@@ -5,6 +5,7 @@ package pty
 import (
 	"context"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"path/filepath"
 	"strings"
 
@@ -120,4 +121,10 @@ func rustLines(text string) []string {
 		parts = parts[:last]
 	}
 	return parts
+}
+
+// HostErrorText is native host.rs HostError::Pty Display for a built-in
+// supervisor transport failure: "Built-in host: " and Rust's io::Error text.
+func HostErrorText(err error) string {
+	return "Built-in host: " + sys.IOErrorText(err)
 }

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,7 +41,7 @@ func TestPiChannelPreflightRefusesBeforeLaunchingAnything(t *testing.T) {
 		if failure != nil {
 			t.Fatal(failure)
 		}
-		plan, failure := prepareRun(t.Context(), root, inv, nil)
+		plan, failure := prepareRun(t.Context(), root, inv, nil, providerconfig.Config{})
 		if failure != nil {
 			return plan, failure.Code, failure.Message
 		}

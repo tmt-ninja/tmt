@@ -98,10 +98,14 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 			return doc, err
 		}
 	}
-	outcome, err := digest.DeliverChecklist(ctx, s.store, digest.ClaimInput{
+	input := digest.ClaimInput{
 		IdentityID: in.IdentityID, Opportunity: core.DigestOpportunityIdle, AllowSummary: allowSummary,
 		Launch: &target.Launch, NowMs: now,
-	}, target.Send)
+	}
+	if allowSummary {
+		input.PromptWake = digest.PromptWakeDriver(s.root, target.Launch)
+	}
+	outcome, err := digest.DeliverChecklist(ctx, s.store, input, target.Send)
 	if outcome == nil {
 		return doc, err
 	}

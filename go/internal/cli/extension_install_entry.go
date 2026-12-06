@@ -74,7 +74,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 			return fail("USAGE_ERROR", "Local extension installation requires the stable or alpha channel.", 1)
 		}
 	}
-	prefix, failure := standaloneExtensionPrefix(inv, remoteInstallPrefix)
+	prefix, failure := standaloneExtensionPrefix(inv, defaultInstallPrefix)
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}
@@ -360,7 +360,7 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	var prefix string
 	if !flavor.NativeCompatible {
 		var failure *output.Failure
-		prefix, failure = standaloneExtensionPrefix(inv, remoteInstallPrefix)
+		prefix, failure = standaloneExtensionPrefix(inv, defaultInstallPrefix)
 		if failure != nil {
 			return publish(stdout, stderr, failure, inv.json)
 		}
@@ -372,7 +372,7 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 		prefix = inv.options["prefix"]
 		if !inv.has("prefix") {
 			var err error
-			prefix, err = remoteInstallPrefix()
+			prefix, err = defaultInstallPrefix()
 			if err != nil {
 				return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
 			}
@@ -493,7 +493,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if inv.has("to") && exact == "" {
 		return fail("USAGE_ERROR", "Select a valid exact version or unpin, not both.", 1)
 	}
-	prefix, failure := standaloneExtensionPrefix(inv, remoteInstallPrefix)
+	prefix, failure := standaloneExtensionPrefix(inv, defaultInstallPrefix)
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}

@@ -71,7 +71,7 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 		// GO1-03: native Bind renames an automatic identity only without a
 		// pane selector (binding_command.rs:584-590), so an explicit add of
 		// the running automatic member's pane refuses.
-		"bare-add": {"run=0 ", "identities=claude-<auto> pane=A", "launched=true", `add={"error":{"code":"PANE_ALREADY_BOUND"`},
+		"bare-add": {"run=0 ", "identities=claude-<auto>,renamed pane=A", "launched=true", `add={"error":{"code":"PANE_ALREADY_BOUND"`},
 	}
 	for mode, parts := range want {
 		for _, part := range parts {
@@ -82,16 +82,6 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 	}
 	if native, ok := results["native"]; ok {
 		for _, mode := range modes {
-			if mode == "bare-add" {
-				// Known difference, go/PORTING.md GO1-03 "NOT PORTED: native
-				// abandon_creation": native created 'renamed' before the
-				// refusal and retired it; Go refuses before creating.
-				known := " identities=claude-<auto>,renamed "
-				if !strings.Contains(native[mode], known) {
-					t.Fatalf("native bare-add lacks the retired 'renamed' row: %s", native[mode])
-				}
-				native[mode] = strings.Replace(native[mode], known, " identities=claude-<auto> ", 1)
-			}
 			if native[mode] != results["go"][mode] {
 				t.Fatalf("run %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
 			}

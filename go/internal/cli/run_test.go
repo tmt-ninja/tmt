@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"io"
 	"os"
 	"path/filepath"
@@ -522,7 +523,7 @@ func TestPrepareExplicitPiPreservesNativeLaunchOrder(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	plan, failure := prepareRun(t.Context(), home.Root{Dir: world}, inv, nil)
+	plan, failure := prepareRun(t.Context(), home.Root{Dir: world}, inv, nil, providerconfig.Config{})
 	if failure != nil {
 		t.Fatal(failure)
 	}

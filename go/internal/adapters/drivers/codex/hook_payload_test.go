@@ -39,6 +39,25 @@ func TestCodexLifecycleHookDecodesNativeTransitions(t *testing.T) {
 	}
 }
 
+func TestCodexPromptTextIsOptionalAndTurnScoped(t *testing.T) {
+	for _, tc := range []struct {
+		event, field string
+		want         *string
+	}{
+		{"UserPromptSubmit", `"typed prompt"`, new("typed prompt")},
+		{"UserPromptSubmit", `""`, nil},
+		{"UserPromptSubmit", `null`, nil},
+		{"UserPromptSubmit", `123`, nil},
+		{"Stop", `"ignored"`, nil},
+	} {
+		input := []byte(`{"hook_event_name":"` + tc.event + `","session_id":"session","turn_id":"turn","prompt":` + tc.field + `}`)
+		event, ok := DecodeActivityHook(input)
+		if !ok || (event.Prompt == nil) != (tc.want == nil) || tc.want != nil && *event.Prompt != *tc.want {
+			t.Fatalf("%s: decoded %v, prompt %v", input, ok, event.Prompt)
+		}
+	}
+}
+
 func TestCodexActivityHookRequiresTurnCorrelation(t *testing.T) {
 	for _, test := range []struct {
 		event, extra string

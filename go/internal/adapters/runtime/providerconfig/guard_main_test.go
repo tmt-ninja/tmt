@@ -1,4 +1,4 @@
-package remotemsg
+package providerconfig
 
 import (
 	"os"

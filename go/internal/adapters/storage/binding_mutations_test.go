@@ -75,6 +75,44 @@ func publishBindingFixture(t *testing.T, store *Storage, reservation core.Bindin
 	return *binding
 }
 
+func TestListActiveBindingsByPaneAcrossServers(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	first := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	otherReservation := reservationFixture(bindingID2, bindingOtherID, first.PaneID)
+	otherReservation.Target.Server.ID = "other-server"
+	otherReservation.Target.Server.Socket = "/tmp/go-fixture-other.sock"
+	second := publishBindingFixture(t, store, otherReservation)
+
+	read := func(t *testing.T, host, pane string, want ...core.BindingID) {
+		t.Helper()
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			rows, err := tx.Bindings().ListByPane(host, pane)
+			if err != nil {
+				return err
+			}
+			got := make(map[core.BindingID]bool, len(rows))
+			for _, row := range rows {
+				got[row.ID] = true
+			}
+			if len(rows) != len(want) {
+				t.Fatalf("bindings for %s:%s = %v, want %v", host, pane, got, want)
+			}
+			for _, id := range want {
+				if !got[id] {
+					t.Fatalf("bindings for %s:%s = %v, missing %s", host, pane, got, id)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(t, "tmux", first.PaneID, first.ID, second.ID)
+	read(t, "pty", first.PaneID)
+	read(t, "tmux", "%2")
+}
+
 func TestBindingReservationAndMoveFence(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)

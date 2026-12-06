@@ -74,7 +74,7 @@ func conversationHistoryDocument(viewer core.IdentityID, in requestConversationI
 	tag := conversationTag(viewer, in.member)
 	items := make([]orderedObject, 0, len(page.Items))
 	for _, item := range page.Items {
-		full := historyRowDocument(item.RequestHistoryItem, true)
+		full := historyRowDocument(item.RequestHistoryItem, nil, 0, true)
 		row := make(orderedObject, 0, len(conversationItemKeys)+8)
 		for _, key := range conversationItemKeys {
 			row = append(row, orderedField{key, full.get(key)})

@@ -161,15 +161,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer signal.Stop(interrupts)
 	// Native run_command/run.rs refreshes the committed server before
 	// spawning the foreground. Built-in capture follows member confirmation.
-	if entry.binding.Server.Host == "tmux" {
-		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true}
-		if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
-			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
-		} else if hint {
-			writePaneBorderHint(stderr, entry.binding)
-		}
-		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
-	}
+	app.refreshForegroundPane(ctx, root, entry, stderr)
 	if plan.autoNameNotice != "" {
 		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
 	}
@@ -340,7 +332,15 @@ observeLaunch:
 		_ = warn(stderr, "could not close launch state before waiting; the command will not be restarted")
 	}
 	if admitted != nil {
-		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+		app.refreshRuntimePaneBadge(ctx, root, *admitted, true)
+	}
+	// Native run.rs: only after this exact child was admitted Running, with
+	// launch storage closed, the agent naming starts beside the wait.
+	var naming *agentNaming
+	if !waitDone && launchStoreClosed && closeErr == nil && admitted != nil &&
+		admitted.Session.RuntimeState == "running" && admitted.Session.Runtime != nil && *admitted.Session.Runtime == foreground {
+		naming = startAgentNaming(ctx, root, agentNameLaunch{identity: admitted.IdentityID, binding: *admitted,
+			owner: intent.Owner, child: foreground})
 	}
 	if !waitDone {
 		if admitted == nil && admissionFailure == nil {
@@ -355,6 +355,13 @@ observeLaunch:
 				OwnerPID: intent.Owner.PID, OwnerStart: intent.Owner.StartIdentity}
 		}
 		waited = waitForegroundUsage(ctx, exited, root, app.hookFlusherExecutable, request, stderr)
+	}
+	// The child has ended and given the terminal back, so a cleanup failure
+	// can be said; any other naming outcome is silent.
+	if naming != nil {
+		if cleanupFailed, _ := naming.finish(agentNameFinishWithin); cleanupFailed {
+			_ = warn(stderr, flavor.Binary+": could not clean up the process that named this agent; it may still be running.")
+		}
 	}
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
 	if plainDirect && admitted == nil && verified {
@@ -385,7 +392,7 @@ observeLaunch:
 		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
 	return process.ForegroundExit(waited)
 }
@@ -607,6 +614,23 @@ func (app application) observeForeground(ctx context.Context, observer runtime.O
 	return launcher
 }
 
+// Native run.rs refreshes the committed marker before spawning. Only tmux
+// also refreshes workspace state and can display a border hint.
+func (app application) refreshForegroundPane(ctx context.Context, root home.Root, entry bindingEntry, stderr io.Writer) {
+	if entry.binding.Server.Host == "pty" {
+		return
+	}
+	update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true}
+	if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
+		_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
+	} else if hint {
+		writePaneBorderHint(stderr, entry.binding)
+	}
+	if entry.binding.Server.Host == "tmux" {
+		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
+	}
+}
+
 // launchPlainForeground is native run.rs for a command no driver claims
 // (claim None, NoLifecycle): no launch observation, hook coordinates or
 // channel; the exact owned child is admitted with its plain_program
@@ -624,15 +648,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	if entry.binding.Server.Host == "tmux" {
-		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true}
-		if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
-			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
-		} else if hint {
-			writePaneBorderHint(stderr, entry.binding)
-		}
-		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
-	}
+	app.refreshForegroundPane(ctx, root, entry, stderr)
 	if plan.autoNameNotice != "" {
 		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
 	}
@@ -707,7 +723,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		_ = warn(stderr, flavor.Binary+": command started, but runtime ownership could not be recorded; automatic delivery is not established.")
 	}
 	if admitted != nil {
-		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+		app.refreshRuntimePaneBadge(ctx, root, *admitted, true)
 	}
 	// Native host.notify_launch_ready: a live built-in member becomes ready,
 	// then recoverable through the built-in workspace event.
@@ -736,12 +752,12 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		if err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	} else if admitted != nil && outcome == ports.PlainRunning && child.ProcessState != nil {
 		if err := settleForeground(ctx, store, *admitted, ""); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
 	return process.ForegroundExit(waited)
 }

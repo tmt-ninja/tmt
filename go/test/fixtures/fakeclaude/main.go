@@ -97,9 +97,11 @@ func run() error {
 			case "context-ended":
 				event = "SessionEnd"
 			}
-			status, output := probe(binary, map[string]any{
-				"hook_event_name": event, "session_id": key, "reason": "other", "prompt": "private prompt",
-			})
+			payload := map[string]any{"hook_event_name": event, "session_id": key, "reason": "other"}
+			if step != "context-after-end" {
+				payload["prompt"] = "private prompt"
+			}
+			status, output := probe(binary, payload)
 			if status != 0 {
 				return fmt.Errorf("context fixture hook exited %d: %s", status, output)
 			}

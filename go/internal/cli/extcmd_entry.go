@@ -3,10 +3,13 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
+	"os/user"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -92,7 +96,7 @@ func missingOfficialExtension(name string) *output.Failure {
 func (app application) runMissingExtension(ctx context.Context, stdout, stderr io.Writer, name string, args []string, help bool, searchPath string) int {
 	for _, product := range officialExtensions {
 		if product.name == name {
-			return app.runMissingOfficialExtension(ctx, name, args, help, stdout, stderr, remoteInstallPrefix)
+			return app.runMissingOfficialExtension(ctx, name, args, help, stdout, stderr, defaultInstallPrefix)
 		}
 	}
 	scan, _ := scanArguments(args)
@@ -218,4 +222,17 @@ func (app application) prepareExtensionWorkspaceMarker(ctx context.Context, root
 		return nil
 	}
 	return workspace.PrepareDispatchMarker(ctx, root, claim.pane, os.Getpid(), name, args, client)
+}
+
+// defaultInstallPrefix is native native_install::default_install_prefix.
+func defaultInstallPrefix() (string, error) {
+	dir, present := invoke.LookupEnv("HOME")
+	if !present {
+		account, err := user.Current()
+		if err != nil || account.HomeDir == "" {
+			return "", errors.New("cannot determine the native installation home directory")
+		}
+		dir = account.HomeDir
+	}
+	return filepath.Abs(filepath.Join(dir, ".local"))
 }

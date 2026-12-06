@@ -525,6 +525,137 @@ func TestCodexHookSharedLeaseKeepsForegroundAndThread(t *testing.T) {
 	}
 }
 
+func TestIndependentCodexLifecycleFencesStartAndClosesTheExactBatch(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverCodex)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	observeCodexFixture(t, store, ports.CodexHookObservation{Expected: binding, Runtime: adoption.Runtime,
+		Session: adoption.ProviderSession, Mode: core.ResumeRuntimeEmbedded, Kind: core.CodexHookTurnStarted,
+		Turn: "exact-turn", ObservedAtMs: 2600}, true)
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	event := ports.IndependentCodexLifecycle{Expected: *before.PriorBinding, Fence: before.Fence, Runtime: adoption.Runtime,
+		ProviderSession: adoption.ProviderSession, Transition: core.LaunchTransitionStarted, Model: new("codex-test"), ObservedAtMs: 2700}
+	observe := func(event ports.IndependentCodexLifecycle, want bool) {
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().ObserveIndependentCodexLifecycle(event)
+			requireBindingChange(t, ok, err, want)
+			return nil
+		})
+	}
+	stale := event
+	stale.Fence.Digest[0]++
+	observe(stale, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(before, after) {
+		t.Fatal("stale startup changed the recorded binding or preferences")
+	}
+	observe(event, true)
+	started := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	state := readDriverState(started.Selected.State)
+	if state == nil || state.activity != nil || started.PreferredDriver == nil || *started.PreferredDriver != core.DriverCodex ||
+		started.ResumeModel == nil || *started.ResumeModel != "codex-test" {
+		t.Fatalf("independent started state = %+v", started)
+	}
+	var closed *uint64
+	if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE provider_turn='exact-turn'").Scan(&closed); err != nil || closed != nil {
+		t.Fatalf("same-key startup closed the batch: %v (%v)", closed, err)
+	}
+	event.Expected, event.Transition, event.ObservedAtMs = *started.PriorBinding, core.LaunchTransitionEnded, 2800
+	observe(event, true)
+	ended := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if ended.PriorBinding.Session.RuntimeState != "unknown" || ended.PriorBinding.Session.LastTransition == nil ||
+		*ended.PriorBinding.Session.LastTransition != "ended" || !reflect.DeepEqual(ended.Selected, started.Selected) {
+		t.Fatalf("independent ended state = %+v", ended)
+	}
+	if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE provider_turn='exact-turn'").Scan(&closed); err != nil ||
+		closed == nil || *closed != event.ObservedAtMs {
+		t.Fatalf("same-key end failed to close the batch: %v (%v)", closed, err)
+	}
+}
+
+func TestIndependentCodexPromptWriterKeepsRepeatAndTurnlessReadOnly(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverCodex)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	event := ports.CodexHookObservation{Expected: binding, Runtime: adoption.Runtime, Session: adoption.ProviderSession,
+		Mode: core.ResumeRuntimeEmbedded, Kind: core.CodexHookTurnStarted, Turn: "turn", ObservedAtMs: 2600}
+	observeCodexFixture(t, store, event, true)
+	cursor := roomFixtureCursor(t, store)
+	event.ObservedAtMs++
+	observeCodexFixture(t, store, event, true)
+	event.Turn = ""
+	observeCodexFixture(t, store, event, true)
+	event.Session = "foreign"
+	observeCodexFixture(t, store, event, false)
+	if roomFixtureCursor(t, store) != cursor {
+		t.Fatal("repeat, turnless or foreign prompt changed durable state")
+	}
+}
+
+func TestCorrelatedPromptReleasesOvertakenCapturesAndDoesNotRebind(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	const session = "current-thread"
+	now := uint64(core.DeliveryTurnWindowMs + 12_000)
+	for index, id := range []string{"older", "other-session", "expired", "current", "answered", "no-answer", "typed-first", "typed-second"} {
+		seedPiPromptRequest(t, store, id, "Ship it!\r\nkeep going", 10_000+uint64(index))
+	}
+	editResumeFixture(t, store, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state,bound_session,bound_turn,bound_at_ms)
+		VALUES ('older',10000,'bound',?,'earlier',?),('other-session',10000,'bound','foreign','earlier',?),
+			('expired',10000,'bound',?,'expired-turn',10000),('current',10000,'bound',?,'current-turn',?)`,
+		session, now-100, now-100, session, session, now-100)
+	editResumeFixture(t, store, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state,bound_session,bound_turn,bound_at_ms,
+		answer_text,answer_truncated,answer_provider,answer_ended_ms,settled_at_ms)
+		VALUES ('answered',10000,'answered',?,'answered-turn',10000,'answer',0,'codex',10100,10100)`, session)
+	editResumeFixture(t, store, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state,bound_session,bound_turn,bound_at_ms,settled_at_ms)
+		VALUES ('no-answer',10000,'no_answer',?,'closed-turn',10000,10100)`, session)
+	editResumeFixture(t, store, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state)
+		VALUES ('typed-first',?,'pending'),('typed-second',?,'pending')`, now-2, now-1)
+	bind := func(turn string, want bool) {
+		t.Helper()
+		if err := store.transact(t.Context(), false, func(r records) error {
+			bound, err := bindPassthroughPrompt(r, bindingOwnerID, session, &turn, "Ship it！\nkeep going", now)
+			requireBindingChange(t, bound, err, want)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind("current-turn", false)
+	var earlier, current int
+	if err := store.db.QueryRowContext(t.Context(), `SELECT
+		(SELECT count(*) FROM request_passthrough WHERE request_id IN ('older','other-session','expired')
+			AND state='no_answer' AND settled_at_ms=?),
+		(SELECT count(*) FROM request_passthrough WHERE request_id='current' AND state='bound')`, now).Scan(&earlier, &current); err != nil ||
+		earlier != 3 || current != 1 {
+		t.Fatalf("released %d earlier captures, retained %d matching live turns (%v)", earlier, current, err)
+	}
+	bind("answered-turn", false)
+	bind("closed-turn", false)
+	bind("new-turn", true)
+	bind("new-turn", false)
+	var got string
+	if err := store.db.QueryRowContext(t.Context(), `SELECT json_group_array(json_array(state,bound_turn))
+		FROM (SELECT state,bound_turn FROM request_passthrough WHERE request_id LIKE 'typed-%' ORDER BY request_id)`).Scan(&got); err != nil ||
+		got != `[["bound","new-turn"],["pending",null]]` {
+		t.Fatalf("matching captures = %s (%v)", got, err)
+	}
+}
+
 func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 	for _, mode := range []core.ResumeRuntimeMode{core.ResumeRuntimeEmbedded, core.ResumeRuntimeShared} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -554,6 +685,10 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 			observeCodexFixture(t, store, event, true)
 			started := resumeFixtureSnapshot(t, store, bindingOwnerID)
 			turn.Expected, turn.ObservedAtMs, turn.Model = *started.PriorBinding, 2860, "turn-model"
+			turn.Prompt = new("private typed input")
+			seedPiPromptRequest(t, store, "typed-codex", *turn.Prompt, 2855)
+			editResumeFixture(t, store, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state)
+				VALUES ('typed-codex',2855,'pending')`)
 
 			for _, mutate := range []func(*ports.CodexHookObservation){
 				func(o *ports.CodexHookObservation) { o.Turn = "" },
@@ -565,7 +700,30 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 				mutate(&drifted)
 				observeCodexFixture(t, store, drifted, false)
 			}
+			editResumeFixture(t, store, `CREATE TRIGGER fail_codex_input BEFORE INSERT ON capture_entries
+				BEGIN SELECT RAISE(ABORT,'fixture input error'); END`)
+			err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveCodexHook(turn)
+				if ok {
+					t.Fatal("faulted correlated prompt reported a commit")
+				}
+				return err
+			})
+			if err == nil || !strings.Contains(err.Error(), "fixture input error") {
+				t.Fatalf("faulted correlated prompt = %v", err)
+			}
+			if rolledBack := resumeFixtureSnapshot(t, store, bindingOwnerID); !reflect.DeepEqual(rolledBack, started) {
+				t.Fatalf("faulted correlated prompt changed activity: %+v", rolledBack)
+			}
+			editResumeFixture(t, store, "DROP TRIGGER fail_codex_input")
 			observeCodexFixture(t, store, turn, true)
+			var attached int
+			if err := store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM capture_entries e
+				JOIN capture_batches b ON b.id=e.batch_id JOIN request_passthrough p ON p.request_id=e.request_id
+				WHERE e.kind='input' AND p.request_id='typed-codex' AND p.state='bound'
+					AND p.bound_turn=? AND b.provider_turn=p.bound_turn AND b.closed_ms IS NULL`, turn.Turn).Scan(&attached); err != nil || attached != 1 {
+				t.Fatalf("correlated input attachment = %d (%v)", attached, err)
+			}
 			working := resumeFixtureSnapshot(t, store, bindingOwnerID)
 			workingState := readDriverState(working.Selected.State)
 			if workingState == nil || workingState.activity == nil || workingState.activity.State != "working" ||

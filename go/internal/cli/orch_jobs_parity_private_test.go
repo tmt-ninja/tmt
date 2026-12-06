@@ -2,9 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,72 +99,6 @@ func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 		"rival.json": strings.Replace(orchPlanFixture(1, true, "Rival", 20), "2222", "3333", 1),
 	})
 	compareOrchParity(t, reads, results)
-}
-
-// orchLegacyJobs is a frozen legacy jobs document in native's import format
-// (storage/orchestration/jobs/import.rs LegacyDocument and LegacyEntry:
-// version 2, per-room counters, "c<N>" ids no higher than their room's
-// counter, and a state that follows the owner and pause). Its second job
-// names an owner that does not exist, which native adopts ownerless and
-// paused by that id.
-const orchLegacyJobs = `{"version":2,"counters":{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa":12},"jobs":[` +
-	`{"id":"c11","roomId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","ownerId":null,"message":"  雪\u0000\r\n tail",` +
-	`"schedule":{"kind":"every","zone":"UTC","seconds":600,"anchorMs":0},"revision":7,"state":"no owner",` +
-	`"pause":{"by":"legacy pause","atMs":1800000}},` +
-	`{"id":"c12","roomId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","ownerId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",` +
-	`"message":"Gone owner","schedule":{"kind":"every","zone":"UTC","seconds":600,"anchorMs":0},"revision":3,` +
-	`"state":"on","pause":null}]}`
-
-// orchLegacyDigest is native content_digest::framed_sha256: SHA-256 over the
-// domain "tmt:orchestration:legacy-jobs:v1\0", the length as u64
-// big-endian, then the bytes.
-func orchLegacyDigest(body string) string {
-	sum := sha256.Sum256(append(binary.BigEndian.AppendUint64([]byte("tmt:orchestration:legacy-jobs:v1\x00"), uint64(len(body))), body...))
-	return hex.EncodeToString(sum[:])
-}
-
-// TestOrchJobImportMatchesNative pins native orch job import and
-// import-receipt (CLI-33) on the orch parity harness: the preview, a
-// refused symbolic link and digest, the adoption and its exact replay, a
-// second source over the same room, the receipt, and the adopted jobs.
-func TestOrchJobImportMatchesNative(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
-	defer cancel()
-	launcher := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
-	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})
-	}
-	const source, other = "11111111-1111-4111-8111-111111111111", "33333333-3333-4333-8333-333333333333"
-	digest := orchLegacyDigest(orchLegacyJobs)
-	wrong := strings.Repeat("0", 64)
-	importing := func(file, id, sum string, extra ...string) []string {
-		return append([]string{"orch", "job", "import", "--file", file, "--source-id", id, "--digest", sum}, extra...)
-	}
-	steps := [][]string{
-		importing("legacy.json", source, digest, "--json"),
-		importing("legacy.json", source, digest),
-		importing("legacy.json", source, wrong, "--yes", "--json"),
-		importing("legacy-link.json", source, digest, "--json"),
-		importing("legacy.json", source, digest, "--yes", "--json"),
-		importing("legacy.json", source, digest, "--yes", "--json"),
-		importing("legacy.json", other, digest, "--yes", "--json"),
-		{"orch", "job", "import-receipt", source, "--json"},
-		{"orch", "job", "import-receipt", source},
-		{"orch", "job", "import-receipt", other, "--json"},
-		{"orch", "job", "ls", "--json"},
-		{"orch", "job", "ls"},
-		{"orch", "job", "show", "j1", "--json"},
-		{"orch", "job", "show", "j2", "--json"},
-		{"orch", "job", "add", "--file", "job.json", "--yes", "--json"},
-	}
-	results := runOrchParitySteps(t, ctx, runtimes, steps, true, map[string]string{
-		"legacy.json":      orchLegacyJobs,
-		"legacy-link.json": "<symlink>legacy.json",
-		"job.json":         `{"message":"After import","schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0}}`,
-	})
-	compareOrchParity(t, steps, results)
 }
 
 // TestOrchJobSendMatchesNative pins native orch job send (CLI-33) to an

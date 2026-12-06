@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,15 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+func TestReadOnlyOracleDSNPreservesPathAndBusyTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private state #1?.db")
+	dsn, err := url.Parse(ReadOnlyOracleDSN(path))
+	if err != nil || dsn.Scheme != "file" || dsn.Path != path ||
+		dsn.Query().Get("mode") != "ro" || dsn.Query().Get("_pragma") != "busy_timeout(5000)" {
+		t.Fatalf("oracle DSN = %v (%v)", dsn, err)
+	}
+}
 
 func TestFixtureImageCopiesAreCurrentAndIndependent(t *testing.T) {
 	world := t.TempDir()
