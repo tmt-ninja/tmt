@@ -37,6 +37,45 @@ func (s *RequestService) ClaimPassthroughWake(ctx context.Context, requestID cor
 	})
 }
 
+// StartReplyCapture records the exact text before a claimed wake types it.
+func (s *RequestService) StartReplyCapture(ctx context.Context, id core.RequestID, prompt string) (bool, error) {
+	return s.startCaptureFor(ctx, id, prompt, true)
+}
+
+// StartChecklistReplyCapture is the same capture after a checklist, rather
+// than the individual wake, was claimed.
+func (s *RequestService) StartChecklistReplyCapture(ctx context.Context, id core.RequestID, prompt string) (bool, error) {
+	return s.startCaptureFor(ctx, id, prompt, false)
+}
+
+func (s *RequestService) startCaptureFor(ctx context.Context, id core.RequestID, prompt string, wakeClaimed bool) (bool, error) {
+	if id == "" || prompt == "" {
+		return false, requestState()
+	}
+	started := false
+	err := s.transact(ctx, false, func(r records, now uint64) error {
+		attempt, err := r.Requests().FindByID(id)
+		if err != nil || attempt == nil || attempt.Kind != core.RequestKindRequest || attempt.ResponseSubmittedAtMs != nil {
+			return err
+		}
+		if wakeClaimed {
+			wake, err := readRequestWake(r, id)
+			if err != nil || wake.observed(now) != core.WakeClaimed {
+				return err
+			}
+		}
+		policy, err := deliveryPolicy(r, id)
+		if err != nil || policy.mode != string(core.RequestDeliveryRequest) {
+			return err
+		}
+		_, err = r.exec(`INSERT INTO request_passthrough(request_id,delivered_at_ms,state,prompt_text,records_reply)
+			VALUES(?,?,'pending',?,1) ON CONFLICT(request_id) DO NOTHING`, id, now, prompt)
+		started = err == nil
+		return err
+	})
+	return started && err == nil, err
+}
+
 func startPassthroughCapture(r records, id core.RequestID, now uint64) error {
 	// A prompt hook may observe the pasted text before delivery settles.
 	_, err := r.exec(`INSERT INTO request_passthrough(request_id,delivered_at_ms,state)

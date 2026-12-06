@@ -70,19 +70,27 @@ func settleHookPassthrough(r records, c *core.HookPendingCapture, sequence, now 
 		return err
 	}
 	type boundRequest struct {
-		id     core.RequestID
-		sender *core.IdentityID
+		id           core.RequestID
+		sender       *core.IdentityID
+		recordsReply bool
 	}
-	answered, err := scanRows(r, `SELECT p.request_id,a.originator_identity_id FROM request_passthrough p
+	answered, err := scanRows(r, `SELECT p.request_id,a.originator_identity_id,p.records_reply FROM request_passthrough p
 		JOIN request_attempts a ON a.request_id=p.request_id WHERE p.state='bound' AND p.bound_session=?2
 		AND (?3 IS NULL OR p.bound_turn IS NULL OR p.bound_turn=?3) AND a.recipient_identity_id=?1`,
 		func(row scanner) (boundRequest, error) {
 			var b boundRequest
-			err := row.Scan(&b.id, &b.sender)
+			err := row.Scan(&b.id, &b.sender, &b.recordsReply)
 			return b, err
 		}, c.Identity, c.Session, c.Turn)
 	if err != nil {
 		return err
+	}
+	for _, request := range answered {
+		if request.recordsReply {
+			if err := settleCapturedReply(r, request.id, c.Response.Text, c.NowMs); err != nil {
+				return err
+			}
+		}
 	}
 	if len(answered) == 1 {
 		if err := pinHookPassthrough(r, answered[0].id, sequence, now); err != nil {
@@ -104,7 +112,7 @@ func settleHookPassthrough(r records, c *core.HookPendingCapture, sequence, now 
 		return err
 	}
 	for _, request := range answered {
-		if request.sender != nil {
+		if request.sender != nil && !request.recordsReply {
 			if err := raiseAttention(r, request.id, *request.sender, false); err != nil {
 				return err
 			}
@@ -114,9 +122,60 @@ func settleHookPassthrough(r records, c *core.HookPendingCapture, sequence, now 
 		SELECT e.sequence,a.request_id,a.originator_identity_id,a.attention_revision
 		FROM request_passthrough p JOIN request_attempts a ON p.request_id=a.request_id
 		JOIN capture_entries e ON e.identity_id=a.recipient_identity_id AND e.response_sequence=p.answer_response AND e.kind='final'
-		WHERE p.answer_response=? AND a.originator_identity_id IS NOT NULL AND a.response_submitted_at_ms IS NULL
+		WHERE p.answer_response=? AND p.records_reply=0 AND a.originator_identity_id IS NOT NULL AND a.response_submitted_at_ms IS NULL
 		ON CONFLICT DO NOTHING`, sequence)
 	return err
+}
+
+// settleCapturedReply gives the first final the same retention, flow and
+// attention as an explicit reply. A failed final must not undo the capture.
+func settleCapturedReply(r records, id core.RequestID, body string, now uint64) error {
+	if _, err := r.exec("SAVEPOINT captured_reply"); err != nil {
+		return err
+	}
+	refusal, err := recordCapturedFinal(r, id, body, now)
+	if err != nil {
+		refusal = "error"
+	}
+	if refusal != "" {
+		if _, err := r.exec("ROLLBACK TO captured_reply"); err != nil {
+			return err
+		}
+	}
+	if _, err := r.exec("RELEASE captured_reply"); err != nil {
+		return err
+	}
+	if refusal == "" {
+		return nil
+	}
+	_, err = r.exec("UPDATE request_passthrough SET reply_refusal=?2 WHERE request_id=?1 AND records_reply=1", id, refusal)
+	return err
+}
+
+func recordCapturedFinal(r records, id core.RequestID, body string, now uint64) (string, error) {
+	existing, err := r.Responses().FindByRequest(id)
+	if err != nil || existing != nil {
+		return "", err
+	}
+	attempt, err := r.Requests().FindByID(id)
+	if err != nil {
+		return "", err
+	}
+	if attempt == nil {
+		return "closed", nil
+	}
+	if !core.ValidExchangeText(body) {
+		return "too_large", nil
+	}
+	policy, err := deliveryPolicy(r, id)
+	if err != nil {
+		return "", err
+	}
+	if firstFinalRefusal(*attempt, policy.mode, now) != nil {
+		return "closed", nil
+	}
+	_, err = storeFinal(r, *attempt, body, now)
+	return "", err
 }
 
 func pinHookPassthrough(r records, id core.RequestID, sequence, now uint64) error {

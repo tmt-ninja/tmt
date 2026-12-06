@@ -45,6 +45,8 @@ func TestDeliveryProjectionPrecedence(t *testing.T) {
 			"batched", "held_at_talk_limit", false, false},
 		{"captured fold", func(f *DeliveryFacts) { f.Answer = DeliveryFoldedAnswer },
 			"answered", "answered_by_folded_turn", false, false},
+		{"captured reply not recorded", func(f *DeliveryFacts) { f.Answer = DeliveryReplyNotRecorded },
+			"unconfirmed", "reply_not_recorded", false, false},
 		{"first-party start refusal", func(f *DeliveryFacts) {
 			f.Wake, f.Activity, f.RecipientStartRefusal = WakeSent, &working, "previous_session_live"
 			f.RecipientName = "two words"
@@ -67,6 +69,10 @@ func TestDeliveryProjectionPrecedence(t *testing.T) {
 				}
 			} else if view.LatestMs != nil || view.RemainingMs != nil {
 				t.Fatalf("unexpected countdown = %+v", view)
+			}
+			if view.Reason == "reply_not_recorded" &&
+				view.ReasonText != "no reply recorded: the agent's turn ended, but its final could not be kept as the reply" {
+				t.Fatalf("capture refusal text = %q", view.ReasonText)
 			}
 			if view.Reason == "session_not_bound" &&
 				view.ReasonText != "session not bound · the old session is still running; move it with: tmt resume --move -- 'two words'" {
