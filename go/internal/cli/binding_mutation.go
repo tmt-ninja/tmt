@@ -124,8 +124,15 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 			if failure != nil {
 				return failure
 			}
+			// Native name_bound_agent asks every non-tmux host to name the
+			// agent; the built-in host has no agent names (not_linked).
 			report := bindingSuccess(entry)
 			report.badge = nil
+			report.document = struct {
+				boundIdentityDocument
+				AgentName map[string]string    `json:"agentName"`
+				Session   bindingCallerSession `json:"session"`
+			}{boundIdentityJSON(entry.identity, entry.binding.PaneID), map[string]string{"status": "not_linked"}, bindingCallerSession{}}
 			return report
 		}
 		if selection.renameAuto && b.externalCaller != nil {
