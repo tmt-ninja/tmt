@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,13 +51,14 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	// Native resume answers the recorded process first in preflight_attached
 	// (run_command/resume.rs:26-64, check_process :66-89), then rechecks it
 	// at launch in can_admit (run.rs:548-566): gone resumes, live refuses as
-	// still attached, unknown refuses as unconfirmed. Stopped is the unit's.
+	// still attached, unknown refuses as unconfirmed.
 	want := map[string]string{
 		"gone":    "status=0 ",
 		"live":    "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
+		"stopped": "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
 		"unknown": "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
 	}
-	for _, mode := range []string{"gone", "live", "unknown"} {
+	for _, mode := range []string{"gone", "live", "stopped", "unknown"} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
 			results[rt.name] = independentResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, mode)
@@ -133,7 +135,16 @@ IFS= read -r keep
 		added, _ := os.ReadFile(steps + ".add")
 		t.Fatalf("add = %s %s", status, added)
 	}
-	recordIndependentSession(t, ctx, root, session, mode)
+	if pid := recordIndependentSession(t, ctx, root, session, mode); mode == "stopped" {
+		// Stop the recorded agent from the test's own private tmux server;
+		// continue it before its cleanup kill.
+		server.Run("run-shell", "/bin/kill -STOP "+strconv.Itoa(pid))
+		t.Cleanup(func() { server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid)) })
+		observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+		if err != nil || observed.State != runtime.Suspended {
+			t.Fatalf("stopped runtime = %+v, %v", observed, err)
+		}
+	}
 	if err := os.WriteFile(steps+".go", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -148,9 +159,10 @@ IFS= read -r keep
 // recordIndependentSession commits what an independently started Claude
 // leaves after it exited: the first-key admission and the Started commit of
 // a process that is now gone.
-func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root, session, mode string) {
+func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root, session, mode string) int {
 	t.Helper()
 	var incarnation core.ProcessIncarnation
+	pid := 0
 	if mode == "unknown" {
 		// A PID no process observation can read: neither live nor gone.
 		incarnation = core.ProcessIncarnation{PID: 1 << 31, StartIdentity: "ps-v1:unobservable"}
@@ -166,6 +178,7 @@ func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root,
 			t.Fatalf("observe runtime = %+v, %v", observed, err)
 		}
 		incarnation = core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
+		pid = child.Process.Pid
 		switch mode {
 		case "gone":
 			_ = child.Process.Kill()
@@ -220,4 +233,5 @@ func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root,
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return pid
 }
