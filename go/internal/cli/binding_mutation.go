@@ -65,7 +65,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	var externalTarget host.ResolvedExternalTarget
 	var externalHost string
 	approvals := host.ReadExternalApprovals(b.root)
-	if selection.renameAuto && b.externalCaller != nil {
+	if selection.renameAuto && (b.externalCaller != nil || b.ptyCaller != nil) {
 		rawName = inv.operands[0]
 	} else if selection.renameAuto {
 		claim, failure := b.callerClaim(ctx)
@@ -117,6 +117,17 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
 	return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
 		b.store = store
+		if selection.renameAuto && b.ptyCaller != nil {
+			// Native name on the built-in host: the caller's member pane
+			// binds through its supervisor's publication.
+			entry, failure := b.bindPTY(ctx, b.root, *b.ptyCaller, selection)
+			if failure != nil {
+				return failure
+			}
+			report := bindingSuccess(entry)
+			report.badge = nil
+			return report
+		}
 		if selection.renameAuto && b.externalCaller != nil {
 			entry, failure := b.bindExternalCaller(ctx, b.root, b.externalCaller, selection)
 			if failure != nil {
