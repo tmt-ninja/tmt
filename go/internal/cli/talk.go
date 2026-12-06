@@ -535,6 +535,11 @@ func talkObserverState(ctx context.Context, plan talkPlan, report talkReport, de
 			message = fmt.Sprintf("%s has not responded within %gs; the request is still queued for inbox pull", report.Target, plan.timeout.Seconds())
 		}
 		failure := report.observerFailure("TIMEOUT", message, 4)
+		if report.Pane != "" {
+			// Native talk_command.rs Correlation::inspection for a live pane.
+			failure.Suggestion = fmt.Sprintf("Inspect with '%s result %s' and '%s check %s' before deciding whether to retry.",
+				flavor.Binary, report.RequestID, flavor.Binary, report.Target)
+		}
 		failure.Request.Status = "timeout"
 		return failure
 	}
