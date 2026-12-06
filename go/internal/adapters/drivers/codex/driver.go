@@ -54,7 +54,11 @@ func (d Driver) launchCommand(launch ports.AgentLaunch, embedded bool) (ports.Pr
 	if launch.Resume != "" {
 		args = append(args, launch.Resume)
 	}
-	if embedded && embeddedByDefault(launch.Extra) {
+	// Only an exact resume names its embedded mode here, after the session
+	// (native CodexRuntime::resume). A fresh managed launch gets --no-daemon and
+	// then the state root from the managed launch step (native
+	// prepare_managed_launch, PrepareManagedLaunch), in that order.
+	if embedded && launch.Resume != "" && embeddedByDefault(launch.Extra) {
 		args = append(args, "--no-daemon")
 	}
 	// Codex discovers skills in its own roots. Approved setup owns publication.

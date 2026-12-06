@@ -358,6 +358,17 @@ func settleReleasedWakeRows(r records, q releasedWakeIntent, outcome core.WakeSt
 	if q.mode == core.RequestDeliveryPassthrough {
 		return settlePassthroughCapture(r, q, outcome, now)
 	}
+	if outcome == core.WakeUnavailable {
+		// Only proved-unsent wake settlement returns this invocation's
+		// reserved cadence. Clearing the bit prevents a later double refund.
+		var cadenceOwner *core.IdentityID
+		err := r.one(`UPDATE request_attempts SET cadence_reserved = 0
+			WHERE request_id = ? AND cadence_reserved = 1 RETURNING identity_id`, q.RequestID).Scan(&cadenceOwner)
+		if err != nil && !isNoRows(err) {
+			return err
+		}
+		return (requestRows{r}).refundPreamble(cadenceOwner, now)
+	}
 	if outcome != core.WakeSent {
 		return nil
 	}

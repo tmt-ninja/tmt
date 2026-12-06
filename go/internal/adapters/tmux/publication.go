@@ -284,7 +284,10 @@ func andFormats(first string, rest ...string) string {
 	return first
 }
 
-var formatLiteral = strings.NewReplacer("#", "##", ",", "#,", "}", "#}")
+// tmux retains doubled hashes immediately before '[' for style rendering.
+// Expand the hash as a character so a guard compares the literal bytes of
+// style-bearing options and JSON markers instead.
+var formatLiteral = strings.NewReplacer("#", "#{a:35}", ",", "#,", "}", "#}")
 
 func formatEqual(key, value string) string {
 	return "#{==:#{" + key + "}," + formatLiteral.Replace(value) + "}"

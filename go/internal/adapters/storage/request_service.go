@@ -129,6 +129,7 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	now := attempt.PreparedAtMs
 	if hold != nil {
 		attempt.WaitActive = false
+		in.PreambleEvery = 0
 	}
 	existing, err := r.Responses().FindByRequest(in.RequestID)
 	if err != nil {
@@ -141,7 +142,16 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	if err != nil {
 		return core.PreparedRequest{}, false, err
 	}
-	if err := r.Requests().Insert(attempt, in.Message); err != nil {
+	requests := requestRows{r}
+	injectPreamble := false
+	if in.PreambleEvery > 0 {
+		injectPreamble, err = requests.reservePreamble(*in.Recipient, in.PreambleEvery, now)
+		if err != nil {
+			return core.PreparedRequest{}, false, err
+		}
+		attempt.CadenceReserved = true
+	}
+	if err := requests.insert(attempt, in.Message, in.PreambleEvery, injectPreamble); err != nil {
 		return core.PreparedRequest{}, false, err
 	}
 	if hold == nil && notifications != nil {
@@ -168,7 +178,9 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 			return core.PreparedRequest{}, status == core.AttemptDefinitelyFailed, err
 		}
 	}
-	prepared := core.PreparedRequest{RequestID: in.RequestID, AttemptID: in.AttemptID, PreviousRequestID: previous}
+	prepared := core.PreparedRequest{
+		RequestID: in.RequestID, AttemptID: in.AttemptID, PreviousRequestID: previous, InjectPreamble: injectPreamble,
+	}
 	if hold != nil {
 		if err := recordIncomingDigestHold(r, in, *hold, now); err != nil {
 			return core.PreparedRequest{}, false, err
@@ -240,6 +252,11 @@ func validatePrepared(in core.PrepareRequest, enqueue bool) error {
 			return requestState()
 		}
 	default:
+		return requestState()
+	}
+	if in.PreambleEvery > 0 && (in.PreambleEvery > core.MaxJSSafeInteger ||
+		in.Kind != core.RequestKindRequest || in.Route.Kind != core.RequestRouteInbox ||
+		in.Recipient == nil || isPassthroughInput(in)) {
 		return requestState()
 	}
 	if in.Recipient != nil && *in.Recipient == "" {

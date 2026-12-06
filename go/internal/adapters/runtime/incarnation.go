@@ -85,6 +85,15 @@ type nativeProcessReader interface {
 	NativeProcessStarts(ctx context.Context, pids []int) ([]sys.ProcessStart, bool)
 }
 
+// nativeTextReader is native CommandRunner::process_name and process_argv
+// (process.rs, whose defaults return None and keep the ps read). A runner
+// without it, such as a scripted test runner, keeps ps; the production
+// process.Runner always implements it (#7366, #7368).
+type nativeTextReader interface {
+	NativeProcessName(ctx context.Context, pid int) (string, sys.ArgsStatus)
+	NativeProcessArgv(ctx context.Context, pid int) ([]string, sys.ArgsStatus)
+}
+
 func (o Observer) nativeStarts(ctx context.Context, pids []int, owned bool) ([]Observation, bool) {
 	reader, ok := o.Process.(nativeProcessReader)
 	if !ok {

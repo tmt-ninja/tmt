@@ -39,9 +39,30 @@ type extensionReceiptDamage struct {
 	detail          string
 	requiresArchive bool
 	repairPrefix    string
+	product         string
+	version         string
 }
 
 func (d *extensionReceiptDamage) Error() string { return d.detail }
+
+// RepairRequired is native native_install::repair.rs RepairRequired: a
+// managed extension release that failed verification and that one exact
+// repair may replace. Detail is the verification failure.
+type RepairRequired struct {
+	Product, Version, Prefix, Detail string
+	RequiresArchive                  bool
+}
+
+// RepairRequiredFrom reports the repair a failure names, if any. Damage
+// without repair authority (an unsafe layout or foreign link) names none.
+func RepairRequiredFrom(err error) *RepairRequired {
+	var damage *extensionReceiptDamage
+	if !errors.As(err, &damage) || damage.repairPrefix == "" || damage.version == "" {
+		return nil
+	}
+	return &RepairRequired{Product: damage.product, Version: damage.version, Prefix: damage.repairPrefix,
+		Detail: damage.detail, RequiresArchive: damage.requiresArchive}
+}
 
 type installedExtensionReceipt struct {
 	versionText                        string
@@ -194,7 +215,7 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 		var damage *extensionReceiptDamage
 		if errors.As(err, &damage) {
 			if ownedLink && extensionRepairLayoutSafe(canonical, binary, id) {
-				damage.repairPrefix = canonical
+				damage.repairPrefix, damage.product, damage.version = canonical, product, result.versionText
 			}
 			return result, damage
 		}

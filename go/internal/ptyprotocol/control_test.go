@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -422,5 +423,104 @@ func TestScriptKeepsLinesAndTabsNormalizesCRLFAndRefusesTheRest(t *testing.T) {
 	run := Control{Tag: ControlTerminalRun, Owner: "owner", MemberPID: 1, MemberStart: "start", Command: "cd /tmp\n\tpwd"}
 	if got, err := ReadClientMessage(run.Kind(), run.Encode()[5:]); err != nil || got.Control == nil || !reflect.DeepEqual(*got.Control, run) {
 		t.Fatalf("multi-line terminal run = %+v, %v", got, err)
+	}
+}
+
+// Native control.rs TERMINAL_RENAME (0x31), TERMINAL_NAMED_DETAIL (0x32),
+// TERMINAL_RENAME_FLAG (0x40) and TERMINAL_NAMED_DETAILS (0xa9), byte for
+// byte: an empty name clears, a name is cleaned on read, and only a reply
+// carrying a custom name uses the named kind.
+func TestTerminalRenameAndNamedDetailsMatchNativeBytes(t *testing.T) {
+	name := "Build shell"
+	for _, tc := range []struct {
+		control Control
+		kind    byte
+		payload []byte
+	}{
+		{Control{Tag: ControlTerminalNamedDetail}, 0x32, nil},
+		{Control{Tag: ControlTerminalRename}, 0x31, []byte{0, 0}},
+		{Control{Tag: ControlTerminalRename, Name: &name}, 0x31, append([]byte{0, 11}, name...)},
+	} {
+		var payload []byte
+		tc.control.WritePayload(&payload)
+		if tc.control.Kind() != tc.kind || !bytes.Equal(payload, tc.payload) {
+			t.Fatalf("%+v encoded %#x %v, want %#x %v", tc.control, tc.control.Kind(), payload, tc.kind, tc.payload)
+		}
+		if got, err := ReadControl(tc.kind, tc.payload); err != nil || !reflect.DeepEqual(got, tc.control) {
+			t.Fatalf("%#x %v decoded as %+v, %v", tc.kind, tc.payload, got, err)
+		}
+	}
+	// A name that cleans to nothing is malformed; surrounding space is trimmed.
+	if _, err := ReadControl(0x31, []byte{0, 1, 0x1b}); err == nil {
+		t.Fatal("a control-character-only name decoded")
+	}
+	if got, err := ReadControl(0x31, append([]byte{0, 3}, " a "...)); err != nil || got.Name == nil || *got.Name != "a" {
+		t.Fatalf("a padded name decoded as %+v, %v", got, err)
+	}
+
+	// Capability bit 6, alone and among every bit.
+	if got, err := ReadControlReply(0xa5, []byte{0x40}); err != nil || !reflect.DeepEqual(got, ControlReply{Tag: ReplyCapabilities, CapTermRename: true}) {
+		t.Fatalf("rename flag decoded as %+v, %v", got, err)
+	}
+	all, err := ReadControlReply(0xa5, []byte{0xff})
+	if err != nil || !all.CapTermRename || !all.CapTermScript || !all.CapResume {
+		t.Fatalf("every flag decoded as %+v, %v", all, err)
+	}
+	var flags []byte
+	all.WritePayload(&flags)
+	if !bytes.Equal(flags, []byte{0xff}) {
+		t.Fatalf("every flag re-encoded as %v", flags)
+	}
+
+	shell := "zsh"
+	plain := ControlReply{Tag: ReplyTerminalDetail, Owner: "o", CreatedMs: 7, ShellName: &shell}
+	named := plain
+	named.CustomName = &name
+	wantPlain := append(append([]byte{0, 1, 'o', 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 3}, shell...), 0, 0)
+	for _, tc := range []struct {
+		reply   ControlReply
+		kind    byte
+		payload []byte
+	}{
+		{plain, 0xa7, wantPlain},
+		{named, 0xa9, append(append(slices.Clone(wantPlain), 0, 11), name...)},
+	} {
+		var payload []byte
+		tc.reply.WritePayload(&payload)
+		if tc.reply.Kind() != tc.kind || !bytes.Equal(payload, tc.payload) {
+			t.Fatalf("%+v encoded %#x %v, want %#x %v", tc.reply, tc.reply.Kind(), payload, tc.kind, tc.payload)
+		}
+		if got, err := ReadControlReply(tc.kind, tc.payload); err != nil || !reflect.DeepEqual(got, tc.reply) {
+			t.Fatalf("%#x decoded as %+v, %v", tc.kind, got, err)
+		}
+	}
+	// A named reply whose name is empty reads as no custom name.
+	if got, err := ReadControlReply(0xa9, append(slices.Clone(wantPlain), 0, 0)); err != nil || got.CustomName != nil {
+		t.Fatalf("an empty custom name decoded as %+v, %v", got, err)
+	}
+	if _, err := ReadControlReply(0xa9, wantPlain); err == nil {
+		t.Fatal("a named reply without its name decoded")
+	}
+}
+
+// Native lib.rs routes every control kind 0x20..=0x34 to Control::read: a
+// rename, a named-detail request, a stop key and a features probe reach the
+// supervisor as controls, not as unknown frames.
+func TestClientFramesRouteEveryControlKindLikeNative(t *testing.T) {
+	name := "x"
+	for _, control := range []Control{
+		{Tag: ControlTerminalRename, Name: &name},
+		{Tag: ControlTerminalNamedDetail},
+		{Tag: ControlFeatures},
+	} {
+		var payload []byte
+		control.WritePayload(&payload)
+		got, err := ReadClientMessage(control.Kind(), payload)
+		if err != nil || got.Tag != ClientControl || got.Control == nil || !reflect.DeepEqual(*got.Control, control) {
+			t.Fatalf("client frame %#x = %+v, %v", control.Kind(), got, err)
+		}
+	}
+	if _, err := ReadClientMessage(0x35, nil); err == nil {
+		t.Fatal("kind 0x35 routed as a control")
 	}
 }

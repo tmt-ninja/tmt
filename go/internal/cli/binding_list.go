@@ -382,7 +382,15 @@ func (b bindingCLI) whoami(ctx context.Context) output.Report {
 	var claim callerClaim
 	var probe core.EndpointProbe
 	var err error
-	if b.externalCaller != nil {
+	if b.ptyCaller != nil {
+		// Native whoami on the built-in host: its supervisor's report of the
+		// caller's own pane.
+		var failure *output.Failure
+		claim.pane, probe, failure = ptyCallerProbe(*b.ptyCaller)
+		if failure != nil {
+			return failure
+		}
+	} else if b.externalCaller != nil {
 		// Native whoami on the caller's approved external host: the same
 		// pane_presence through that host's own observation of the pane.
 		server, observed, err := observeExternalCaller(ctx, b.root, b.externalCaller)

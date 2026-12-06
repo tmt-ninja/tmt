@@ -24,8 +24,8 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 		switch request.Tag {
 		case ptyprotocol.ControlPublish, ptyprotocol.ControlPublishIf, ptyprotocol.ControlRelaunch:
 			return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "an extra terminal has no binding"}
-		case ptyprotocol.ControlTerminal, ptyprotocol.ControlTerminalDetail:
-			return s.terminalDetails(request.Tag == ptyprotocol.ControlTerminalDetail)
+		case ptyprotocol.ControlTerminal, ptyprotocol.ControlTerminalDetail, ptyprotocol.ControlTerminalNamedDetail:
+			return s.terminalDetails(request.Tag != ptyprotocol.ControlTerminal, request.Tag == ptyprotocol.ControlTerminalNamedDetail)
 		}
 	}
 	if reply, handled := s.state.bindingControl(request); handled {
@@ -38,9 +38,17 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 	case ptyprotocol.ControlCapabilities:
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true, CapResume: true,
 			CapRelaunch: terminal == nil, CapTerminal: terminal != nil, CapTermDetail: terminal != nil, CapTermRun: terminal != nil,
-			CapTermScript: terminal != nil && terminal.posixShell()}
-	case ptyprotocol.ControlTerminal, ptyprotocol.ControlTerminalDetail:
+			CapTermRename: terminal.memberTerminal(), CapTermScript: terminal != nil && terminal.posixShell()}
+	case ptyprotocol.ControlTerminal, ptyprotocol.ControlTerminalDetail, ptyprotocol.ControlTerminalNamedDetail:
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "this supervisor serves a member, not a terminal"}
+	case ptyprotocol.ControlTerminalRename:
+		// Native supervisor.rs: only a live member's extra terminal takes a
+		// name; a saved shell or an ending terminal answers false.
+		live := terminal.memberTerminal() && s.state.ended == nil && !s.closing
+		if live {
+			terminal.name = request.Name
+		}
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyApplied, Applied: live}
 	case ptyprotocol.ControlTerminalRun:
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyTerminalRan, TerminalRan: s.runTerminal(request, pending)}
 	case ptyprotocol.ControlFeatures:
