@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -19,6 +20,7 @@ const (
 	usageRollupRetention = 32 * core.RetentionDayMs
 	usageMaxBuckets      = 720
 	usageMaxWakeTurns    = 1000
+	wakeTurnRetention    = 30 * core.RetentionDayMs
 )
 
 var _ ports.UsageStore = (*Storage)(nil)
@@ -381,6 +383,11 @@ func closeWakeTurn(r records, identity core.IdentityID, stopMs uint64, readAt *u
 		covered-baselineCovered >= max(*readAt, baselineReadAt)-baselineReadAt
 	_, err = r.exec(`UPDATE wake_turns SET ended_ms=?3,input_tokens=?4,output_tokens=?5,cached_input_tokens=?6,models=?7,measured=?8
 		WHERE identity_id=?1 AND started_ms=?2`, identity, started, stopMs, input, output, cached, document, measured)
+	if err != nil || !flavor.NativeCompatible || flavor.Trial {
+		return err
+	}
+	_, err = r.exec(`DELETE FROM wake_turns WHERE rowid IN (SELECT rowid FROM wake_turns WHERE ended_ms<? ORDER BY ended_ms LIMIT 256)`,
+		stopMs-min(stopMs, wakeTurnRetention))
 	return err
 }
 
