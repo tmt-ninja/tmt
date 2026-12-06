@@ -213,7 +213,7 @@ jobs:
   typescript-parity:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CGO_ENABLED: '0'
     steps:
@@ -345,9 +345,14 @@ jobs:
             --mount "type=bind,source=$fixtures,target=/fixtures" \
             "$image" sh -eu -c '
               cargo build --locked -p tmt-colab -p tmt-digest -p tmt-driver-herdr --bins
+              cargo build --locked -p tmt-test-support --example recording-cli-fixture
               cp target/debug/tmt-colab target/debug/tmt-digest /fixtures/
               cp target/debug/tmt-driver-herdr /fixtures/native-release-fixture/
+              cp target/debug/examples/recording-cli-fixture /fixtures/
             '
+          # createArtifact copies the CLI release's Herdr companion from the
+          # selected CLI's directory, so the Go arm gets it beside /parity-bin/tmt.
+          cp "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
@@ -1073,6 +1078,10 @@ jobs:
                           "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
                           "--mount", f"type=bind,source={reports},target=/parity-reports",
                           "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
+                          # The native arm's CLI release companion (createArtifact reads it beside
+                          # target/debug/tmt) and extension-upgrade-proof's recording delegate.
+                          "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture' / 'tmt-driver-herdr'},target=/workspace/rust/target/debug/tmt-driver-herdr,readonly",
+                          "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/rust/target/debug/examples/recording-cli-fixture,readonly",
                           "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
                           # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
                           "--env", "TMT_PERFORMANCE_BASELINE=1",
