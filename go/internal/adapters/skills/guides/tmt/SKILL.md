@@ -242,7 +242,11 @@ or that tick the checklist remains pending. A checklist pastes every item whole,
 framed like one live message: a request with its full text and its own original
 receipt-bound `{{binary}} reply` line, a final with its full reply body and `{{binary}} result`
 line. Treat each item as an ordinary message; no follow-up read is needed. A paste is
-capped at 32 KiB at an item boundary and the rest waits for the next one. An
+capped at 32 KiB at an item boundary and the rest waits for the next one. On Claude
+Code or Codex without a channel, an idle checklist arrives as one typed line,
+`▚ TMT Digest · <n> items waiting · <id>`, and your prompt hook adds the checklist
+itself as context for that turn: read and act on it there. Never type or forward
+that line yourself; it only works in your own seat, once. An
 uncertain handoff is never replay permission. A checklist typed while you were mid-turn may
 never have become a prompt: its requests, with the same receipts, come again in your next
 Stop-hook checklist unless a prompt already carried them or you answered them. Reads and delivery do not acknowledge X.
@@ -316,17 +320,6 @@ accepted by that observer; it may still be retrieved with result afterward.
 
 Craft clear, specific requests. After receiving a durable response, summarize
 the result for the user without treating submission alone as task success.
-
-### Talk to a Remote peer
-
-`{{binary}} talk <target> "message" --remote <peer> --identity <you> --json` sends one request through
-the Remote extension to an agent on a paired peer and returns at once: `sent` (stored in the
-peer's inbox) or `queued` (held for the peer owner's approval). A UUID target needs `--expect-name <name>`. It needs a confirmed sender and an
-installed Remote that supports it (`REMOTE_SENDER_REQUIRED`, `REMOTE_UNAVAILABLE`; nothing sent),
-and takes no `--passthrough`, `--urgent`, `--no-preamble`, `--timeout`, `--delay`, `--room` or
-`--kind`. `REMOTE_UNCONFIRMED` means the peer may have it: never resend. The peer's final arrives
-by the request's own receipt and shows in `{{binary}} result`, `{{binary}} x` and the answers view
-([contract](https://github.com/pj-tmt/tmt/blob/main/contracts/remote-message-v1.md)).
 
 ### Durable replies and results
 
@@ -536,10 +529,11 @@ rules still apply.
 
 - `run`: before `{{binary}} run`, `{{binary}} resume` (also `--move`, `--driver`, `--new`,
   `--retry`, `--forget` and `--channel`), `{{binary}} stop`, `{{binary}} attach`, `{{binary}} focus`
-  on a built-in member, or a workspace restore.
+  on a built-in member, `{{binary}} terminal`, or a workspace restore.
 - `setup`: before `{{binary}} setup`, a provider hook change, or reading usage and
   consumption fields.
-- `config`: before `{{binary}} config set|rm`, or pane badge and border work.
+- `config`: before `{{binary}} config set|rm`, `{{binary}} providers show` / `providers.toml`,
+  or pane badge and border work.
 - `install`: before `{{binary}} install`, `{{binary}} upgrade`, `{{binary}} extension install`,
   `{{binary}} storage` or shell completion setup.
 - `identities`: before `{{binary}} discover`, a guarded `{{binary}} add --expect`,
