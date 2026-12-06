@@ -518,6 +518,19 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     } else {
         (group, args)
     };
+    let resource_base = if resource && matches!(name, "ls" | "update") {
+        match crate::door::Door::lookup() {
+            crate::door::Lookup::Running(door) => Some(door.url("x/colab/")),
+            _ => {
+                return Err(fail(
+                    "COLAB_UNAVAILABLE",
+                    "Start tmt colab serve before listing or updating resources.",
+                ));
+            }
+        }
+    } else {
+        None
+    };
     let layout = Layout::existing(root)?.ok_or(Fault::Missing)?;
     let key = Keyring::read(&layout)?;
     let lock = if name == "ls" {
@@ -529,13 +542,12 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     store.require_current_schema()?;
     let page_id = resolve_page(&store, &key, args.get_one::<String>("page").expect("page"))?;
     let mut decoder = Decoder::new(std::env::current_exe()?)?;
+    let resource_listing = resource_base
+        .as_deref()
+        .map(|base| tmt_colab::resources::read(&store, &key, &page_id, &mut decoder, base))
+        .transpose()?;
     if resource && name == "ls" {
-        let door = crate::door::Door::lookup();
-        let origin = match &door {
-            crate::door::Lookup::Running(door) => Some(door.origin()),
-            _ => None,
-        };
-        let listing = tmt_colab::resources::read(&store, &key, &page_id, &mut decoder, origin)?;
+        let listing = resource_listing.expect("required Resources listing");
         store.close()?;
         let mut output = tmt_cli_style::stream::stdout(args.get_flag("json"));
         if args.get_flag("json") {
@@ -554,7 +566,22 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
         return Ok(());
     }
     // A rename needs only the revision, so it reaches a dashboard too, which has no metadata read.
-    let (current, current_revision) = if resource || matches!(name, "title" | "icon") {
+    let (current, current_revision) = if let Some(listing) = resource_listing {
+        if args
+            .get_one::<String>("expected-revision")
+            .is_some_and(|expected| *expected != listing.revision)
+        {
+            return Err(Fault::StaleBase.into());
+        }
+        let key = args.get_one::<String>("key").expect("resource key");
+        if !listing.resources.iter().any(|row| &row.key == key) {
+            return Err(fail(
+                "COLAB_INPUT_INVALID",
+                "Resource key is not in the current index. Run tmt colab resource ls again.",
+            ));
+        }
+        (None, listing.revision)
+    } else if resource || matches!(name, "title" | "icon") {
         (None, page::revision(&store, &key, &page_id)?)
     } else {
         let read = page::read_metadata(&store, &key, &page_id, &mut decoder)?;
@@ -603,15 +630,15 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
         } else {
             name
         });
-        if matches!(name, "rename" | "update") {
-            if let Some(title) = args.get_one::<String>("title") {
-                body["title"] = json!(title);
-            }
+        if matches!(name, "rename" | "update")
+            && let Some(title) = args.get_one::<String>("title")
+        {
+            body["title"] = json!(title);
         }
-        if name == "update" {
-            if let Some(status) = args.get_one::<String>("status") {
-                body["status"] = json!(status);
-            }
+        if name == "update"
+            && let Some(status) = args.get_one::<String>("status")
+        {
+            body["status"] = json!(status);
         }
         (StructuredKind::Resources, "page.resource")
     } else if name == "set" {

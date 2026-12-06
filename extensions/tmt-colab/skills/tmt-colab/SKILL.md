@@ -130,14 +130,16 @@ templates and layouts blocks cannot express. Its lookup topics:
 ## Find and update resources
 
 Read this page's admitted Chat and Comments links and files with
-`tmt colab resource ls PAGE --json`. The listing includes the key, first and latest
-occurrence, and the revision for a conditional write. Use the returned key as-is.
+`tmt colab resource ls PAGE --json` while the Colab door is running. The listing includes
+the key, first and latest occurrence, and the revision for a conditional write. Use a key
+from that listing as-is. If the door is stopped, ask the owner to start `tmt colab serve`.
 
 Use `tmt colab resource update PAGE KEY --title TITLE --status STATUS --expected-revision REVISION --json`
 to record verified information. Either field can be omitted. Status is one of
 `open`, `in-progress`, `ci-running`, `merged`, or `closed`. Owner titles take precedence.
-The owner can `rename`, `pin`, `remove`, or explicitly `restore` a resource with the
-same revision option. Removed links stay hidden even if they are posted again.
+Rename, pin, remove and restore are the owner's decisions. Use those verbs only when
+the owner asks. Record agent-supplied information with `resource update`. Removal clears
+agent metadata, and a removed link stays hidden even if it is posted again.
 Share a new link in an admitted Chat reply or Comment on this page to add it.
 
 ## Answer annotations and Chat

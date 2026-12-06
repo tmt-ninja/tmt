@@ -215,6 +215,27 @@ test('Resources indexes admitted messages and retains owner removals across devi
 
     await resourceAction(desktop, 'Delivery issue', text.resources.remove);
     await expect(peer.locator(`[data-resource-key="${key}"]`)).toHaveCount(0);
+    const removedRevision = list().revision;
+    expect(() =>
+      run(
+        world,
+        world.binaries.colab,
+        [
+          'resource',
+          'update',
+          created.pageId,
+          key!,
+          '--status',
+          'closed',
+          '--expected-revision',
+          removedRevision,
+          '--json',
+        ],
+        undefined,
+        agent.pane,
+      ),
+    ).toThrow('Resource key is not in the current index');
+    expect(list().revision).toBe(removedRevision);
     await phone.getByRole('button', { name: text.discussionClose, exact: true }).click();
     await postChat(phone, `Reposted ${issue}`);
     await openResources(phone);
@@ -251,16 +272,21 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await resourceAction(phone, 'Delivery issue', text.resources.restore);
     const pinned = reopened.getByRole('list', { name: text.resources.groups.pinned });
     await expect(pinned.locator(`[data-resource-key="${key}"]`)).toContainText('Delivery issue');
-    await expect(pinned.getByText('CI running', { exact: true })).toBeVisible();
+    await expect(pinned.getByText('CI running', { exact: true })).toHaveCount(0);
     await expect(
       pinned.getByText(text.resources.statusBy(agent.name), { exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    expect(list().resources).toHaveLength(1);
+    expect(list().resources[0]).toHaveProperty('metadata', {
+      pinned: true,
+      title: 'Delivery issue',
+    });
     expect(list().resources).toMatchObject([
       {
         key,
         group: 'pinned',
         title: 'Delivery issue',
-        metadata: { status: { value: 'ci-running', agent: attribution } },
+        metadata: { pinned: true, title: 'Delivery issue' },
       },
     ]);
   });

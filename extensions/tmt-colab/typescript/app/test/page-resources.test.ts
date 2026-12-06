@@ -104,3 +104,8 @@ it.each(keyVectors.cases)(
     expect(rows[0]).toMatchObject({ key: vector.key, title: 'Resource label' });
   },
 );
+
+it.each(keyVectors.refused)('refuses the shared resource URL spelling %s', async (authored) => {
+  const chat = thread('Ada', true, `[Resource label](${authored})`, 100);
+  expect(await projectPageResources({ threads: [chat] }, context)).toEqual([]);
+});

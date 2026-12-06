@@ -3768,10 +3768,15 @@ The owner device changes one entry through the expected-revision metadata action
 `pin`, `unpin`, `remove`, and `restore` (each forbids `title`). A stale revision or a capacity
 refusal leaves the existing value intact. Only explicit restore clears the removal flag. Pinning,
 renaming, and the appearance of another occurrence leave a removal in place. The existing page
-publication receipts and admissions apply.
+publication receipts and admissions apply. The CLI verbs `rename`, `pin`, `remove` and
+`restore` follow the owner-device trust model: any caller with access to that device's
+local Colab CLI can run them. Removing a resource clears its agent title and status while
+retaining owner overrides and the removal flag.
+
 An identified local agent with the existing CLI write access can use
 `tmt colab resource update PAGE KEY --title TITLE --status STATUS` with either or both flags.
-It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
+It requires a running Colab door and a key present in the visible resource index at the
+revision it checks. It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
 with the caller's Core ID and observed display name. The fixed statuses are `open`, `in-progress`,
 `ci-running`, `merged`, and `closed`. The native action derives provenance from the admitted
 write's display attribution. The action body cannot supply it, and the browser owner metadata
@@ -3782,8 +3787,9 @@ title, pin and removal intact. Only an admitted occurrence can add a destination
 The visible index derives from admitted Chat and Comments in the current epoch.
 `tmt colab resource ls PAGE --json` returns the page ID, the revision of that same snapshot,
 and resources with their keys, effective titles, groups, destinations, and first and latest
-provenance. It omits removed resources. The native and browser readers use the same key
-vectors. A removal
+provenance. It requires a running Colab door so native classification can use the same
+origin and mount path as the browser, and omits removed resources. The native and browser
+readers use the same key vectors. A removal
 survives a rotation even when its older occurrence is no longer in the index. A new
 occurrence in the new epoch is still hidden until explicit restore.
 

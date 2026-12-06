@@ -3122,7 +3122,7 @@ fn resource_removal_survives_a_new_baseline_and_only_the_restore_update_clears_i
     let agent = json!({"id": "50000000-0000-1000-8000-000000000001", "name": "Agent"});
     let agent_title = json!({"value": "Agent title", "agent": agent});
     let status = json!({"value": "ci-running", "agent": agent});
-    for op in ["remove", "pin", "agentUpdate", "restore"] {
+    for op in ["pin", "agentUpdate", "remove", "restore"] {
         let batch = || UpdateBatch {
             namespace: Namespace::Content,
             baseline: &baseline.update,
@@ -3166,12 +3166,10 @@ fn resource_removal_survives_a_new_baseline_and_only_the_restore_update_clears_i
             .unwrap();
         gone(after.child_pid);
         let entry = match op {
-            "remove" => json!({"removed": true}),
-            "pin" => json!({"removed": true, "pinned": true}),
-            "agentUpdate" => {
-                json!({"removed": true, "pinned": true, "agentTitle": agent_title, "status": status})
-            }
-            "restore" => json!({"pinned": true, "agentTitle": agent_title, "status": status}),
+            "pin" => json!({"pinned": true}),
+            "agentUpdate" => json!({"pinned": true, "agentTitle": agent_title, "status": status}),
+            "remove" => json!({"removed": true, "pinned": true}),
+            "restore" => json!({"pinned": true}),
             _ => unreachable!(),
         };
         let mut expected = before.projection;

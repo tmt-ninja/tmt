@@ -203,6 +203,8 @@ pub(crate) fn apply(
             entry.remove("pinned");
         }
         Action::Remove => {
+            entry.remove("agentTitle");
+            entry.remove("status");
             entry.insert("removed".into(), json!(true));
         }
         Action::Restore => {
@@ -508,7 +510,7 @@ fn destination(
     if raw.len() > 8192
         || raw
             .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\u{feff}' | '\\'))
     {
         return None;
     }
@@ -522,33 +524,44 @@ fn destination(
         tmt_colab_model::values::generated_id(block).ok()?;
         return colab_destination(space, page, id, &format!("block-{block}"));
     }
+    let shell = origin.is_some_and(|base| {
+        crate::short_links::mounted_root(Some(&base.path)).is_some()
+            || base
+                .path
+                .strip_prefix("/colab/pages/")
+                .is_some_and(|id| tmt_colab_model::values::generated_id(id).is_ok())
+    });
     let short = |raw: &str| {
         raw.strip_prefix("/p/")
-            .or_else(|| raw.strip_prefix("/colab/p/"))
+            .or_else(|| shell.then(|| raw.strip_prefix("/colab/p/")).flatten())
             .map(str::to_owned)
     };
-    let anchor_value = |raw: &str| raw.strip_prefix("anchor=").unwrap_or(raw).to_owned();
-    if let Some(relative) = short(raw) {
-        let (prefix, anchor) = relative.split_once('#').unwrap_or((&relative, ""));
-        return colab_destination(
-            space,
-            page,
-            &prefix.to_ascii_lowercase(),
-            &anchor_value(anchor),
-        );
-    }
-    let url = WebUrl::parse(raw)?;
-    if origin.is_some_and(|base| base.origin() == url.origin()) {
-        if url.query.is_some() {
+    let short_destination = |prefix: &str, fragment: &str| {
+        let anchor = decode_url_part(fragment)?;
+        let anchor = anchor.strip_prefix("anchor=").unwrap_or(&anchor);
+        if !fragment.is_empty() && anchor.is_empty() {
             return None;
         }
-        if let Some(prefix) =
-            short(&url.path).or_else(|| url.path.strip_prefix("/colab/pages/").map(str::to_owned))
-        {
-            let fragment = decode_url_part(url.fragment.unwrap_or_default())?;
-            return colab_destination(space, page, &prefix, &anchor_value(&fragment));
+        colab_destination(space, page, prefix, anchor)
+    };
+    if let Some(relative) = short(raw) {
+        let (prefix, fragment) = relative.split_once('#').unwrap_or((&relative, ""));
+        return short_destination(prefix, fragment);
+    }
+    let url = WebUrl::parse(raw)?;
+    if let Some(base) = origin.filter(|base| base.origin() == url.origin()) {
+        if url.query.is_some_and(|query| !query.is_empty()) {
+            return None;
         }
-        if url.path.ends_with("/x/colab/") {
+        if let Some(prefix) = short(&url.path) {
+            return short_destination(&prefix, url.fragment.unwrap_or_default());
+        }
+        if shell && let Some(id) = url.path.strip_prefix("/colab/pages/") {
+            tmt_colab_model::values::generated_id(id).ok()?;
+            let anchor = decode_url_part(url.fragment.unwrap_or_default())?;
+            return colab_destination(space, page, id, &anchor);
+        }
+        if url.path == base.path {
             let mut fields = std::collections::BTreeMap::new();
             for field in url.fragment?.split('&') {
                 let (key, value) = field.split_once('=')?;
@@ -565,7 +578,10 @@ fn destination(
                 return None;
             }
             let (kind, prefix) = fields.get("path")?.strip_prefix('/')?.split_once('/')?;
-            if !matches!(kind, "pages" | "short") {
+            if !matches!(kind, "pages" | "short")
+                || (kind == "pages" && tmt_colab_model::values::generated_id(prefix).is_err())
+                || fields.get("anchor").is_some_and(String::is_empty)
+            {
                 return None;
             }
             return colab_destination(
@@ -704,8 +720,11 @@ pub fn read(
     key: &crate::keyring::Keyring,
     page: &str,
     decoder: &mut crate::decoder::Decoder,
-    origin: Option<&str>,
+    base: &str,
 ) -> crate::Result<Listing> {
+    let origin = WebUrl::parse(base)
+        .filter(|url| crate::short_links::mounted_root(Some(&url.path)).is_some())
+        .ok_or(crate::page::Fault::Unavailable)?;
     let snapshot = crate::page::snapshot(store, key, page, false)?;
     let revision = crate::page::token(
         &key.space_id,
@@ -717,7 +736,6 @@ pub fn read(
     let folded = snapshot.materialize(key, page, decoder)?;
     let view = crate::discussion::project(key, page, &snapshot, &folded);
     let overrides = &folded.meta["resources"]["entries"];
-    let origin = origin.and_then(WebUrl::parse);
     let mut rows = std::collections::BTreeMap::<String, Resource>::new();
     let mut add = |destination: Destination, occurrence: &Occurrence| {
         let key = &destination.key;
@@ -763,7 +781,7 @@ pub fn read(
     };
     let scope =
         |body: &str, occurrence: &Occurrence, add: &mut dyn FnMut(Destination, &Occurrence)| {
-            message_links(&key.space_id, page, origin.as_ref(), body, |link| {
+            message_links(&key.space_id, page, Some(&origin), body, |link| {
                 add(link, occurrence)
             });
         };
@@ -869,6 +887,13 @@ mod tests {
             assert_eq!(observed.len(), 1, "{vector}");
             assert_eq!(observed[0].key, vector["key"].as_str().unwrap(), "{vector}");
             assert_eq!(observed[0].title, "Resource label", "{vector}");
+        }
+        for raw in vectors["refused"].as_array().unwrap() {
+            let raw = raw.as_str().unwrap();
+            assert!(
+                destination(space, page, Some(&origin), raw).is_none(),
+                "{raw:?}"
+            );
         }
     }
 
@@ -1011,6 +1036,34 @@ https://fence.example
             json!({"title": "A title", "pinned": true})
         );
         assert_eq!(apply(Some(&removed), &body("restore")), Ok(None));
+    }
+
+    #[test]
+    fn removing_a_resource_discards_agent_fields_without_losing_owner_overrides() {
+        let key = key(1);
+        let agent = json!({"id": "50000000-0000-1000-8000-000000000001", "name": "Agent"});
+        let base = json!({"version": 1, "entries": {(&key): {
+            "title": "Owner title", "pinned": true,
+            "agentTitle": {"value": "Agent title", "agent": agent},
+            "status": {"value": "merged", "agent": agent}
+        }}});
+        let removed = apply(Some(&base), &json!({"key": key, "op": "remove"}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            removed["entries"][&key],
+            json!({"title": "Owner title", "pinned": true, "removed": true})
+        );
+        assert!(
+            closed::canonical(&removed).unwrap().len() < closed::canonical(&base).unwrap().len()
+        );
+        let restored = apply(Some(&removed), &json!({"key": key, "op": "restore"}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            restored["entries"][&key],
+            json!({"title": "Owner title", "pinned": true})
+        );
     }
 
     #[test]
