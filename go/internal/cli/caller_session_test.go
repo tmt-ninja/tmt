@@ -131,6 +131,12 @@ func TestCallerSessionWorkerRefusalsAreHintedAndSuppressed(t *testing.T) {
 			callerSessionDiscovery{root: root, executable: "/fixture/tmt-go", deadline: time.Now().Add(callerSessionBudget), nowMs: 5000},
 			caller)
 	}
+	// Open the private store once before any timed call, so each 500 ms
+	// production budget below measures the refusal path, not a cold open
+	// (slow under -race).
+	if observed, err := storage.ObservesProviderSession(t.Context(), root, core.DriverCodex, callerSessionThread); err != nil || observed {
+		t.Fatalf("warm read = %t, %v", observed, err)
+	}
 	refused := &callerSessionRunner{result: ports.Bounded{ExitCode: 1, Stderr: []byte("warning: caller session not recorded: main-provider\n")}}
 	if layer := observe(refused, callerSessionThread, caller); layer != "main-provider" || refused.runs != 1 {
 		t.Fatalf("worker refusal = %q after %d runs", layer, refused.runs)
