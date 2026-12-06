@@ -168,7 +168,10 @@ function teamPages(): PageSummary[] {
         needsYou: 1,
         fields: { team: 'tmt-gui' },
         todoCount: { done: 4, total: 6 },
-        todos: [todo(1, 'gui-6', true), todo(2, 'gui-6', false)],
+        todos: [
+          todo(1, 'accessibility-and-interaction-review-coordinator', true),
+          todo(2, 'accessibility-and-interaction-review-coordinator', false),
+        ],
       },
     }),
     page(102, 'Side panel and Chat', [], {

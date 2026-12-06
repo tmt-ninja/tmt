@@ -145,6 +145,12 @@
     grid-template-columns: 24px minmax(0, 1fr) 48px 92px;
     padding-inline-start: calc(var(--tmt-ui-space-s) + var(--team-work-depth, 0) * 16px);
   }
+  .team-work-name a {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .team-work-mark,
   .team-work-age,
   .team-work-detail,

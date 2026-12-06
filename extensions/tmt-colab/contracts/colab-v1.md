@@ -3724,6 +3724,10 @@ and hyphens, starting and ending with a letter or digit (`vectors/team-name-v1.j
 admits one page per team: naming a team that another readable page holds refuses the write with
 `COLAB_TEAM_TAKEN` (reason `team-taken`) and names that page; clearing a team needs no admission.
 It is display and grouping data, not authority.
+On a team Work page made of blocks, the header's Needs you menu lists live registered
+question blocks with a verified open state. Choosing an item goes to that question block.
+The menu uses the existing per-reader acknowledgement, versioned against the admitted
+question form and state.
 `tmt colab page set PAGE` accepts `--owner`, `--priority`, `--next`, `--blocked` and `--team`; the
 `--clear-owner`, `--clear-next`, `--clear-blocked` and `--clear-team` flags remove those optional
 fields. The owner's `ls --json` and `show --json` include the available fields and `workNumber`.

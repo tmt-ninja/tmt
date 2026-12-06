@@ -107,6 +107,7 @@ function MemberRow({
           to="/pages/$pageId"
           params={{ pageId: member.pageId }}
           search={member.kind === 'assignee' ? { anchor: `block-${member.blockId}` } : {}}
+          title={member.name}
           aria-label={member.kind === 'assignee' ? t.openTodos(member.name) : t.open(member.name)}
         >
           {member.name}
@@ -159,6 +160,7 @@ function NodeRows({
           <Link
             to="/pages/$pageId"
             params={{ pageId: node.page.id }}
+            title={node.team}
             aria-label={t.open(node.team)}
           >
             {node.team}

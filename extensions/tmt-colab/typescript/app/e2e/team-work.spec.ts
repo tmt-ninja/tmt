@@ -5,6 +5,7 @@ import { capturePath } from './captures.js';
 // everyone below, and the open rows are part of the address.
 const lead = 'c0000101-1111-4111-8111-000000000001';
 const sub = 'c0000102-1111-4111-8111-000000000001';
+const longMember = 'accessibility-and-interaction-review-coordinator';
 
 async function mount(page: Page, width: number, theme: 'light' | 'dark', hash = '/work') {
   await page.setViewportSize({ width, height: 900 });
@@ -54,7 +55,7 @@ for (const width of [1440, 390])
       await expect(rows.locator('.team-work-name > a')).toHaveText([
         'tmt-gui',
         'gui-4',
-        'gui-6',
+        longMember,
         'tmt-core',
       ]);
       await rows
@@ -66,14 +67,19 @@ for (const width of [1440, 390])
         'gui-4',
         'gui-4a',
         'gui-4b',
-        'gui-6',
+        longMember,
         'tmt-core',
       ]);
       // A member's row opens their to-dos on the lead's page.
-      await expect(rows.filter({ hasText: 'gui-6' }).getByRole('link')).toHaveAttribute(
-        'href',
-        /anchor=block-d0000001/,
-      );
+      const member = rows.getByRole('link', { name: `Open ${longMember}'s to-dos`, exact: true });
+      await expect(member).toHaveAttribute('href', /anchor=block-d0000001/);
+      await expect(member).toHaveAttribute('title', longMember);
+      if (width === 390) {
+        await expect(member).toHaveCSS('white-space', 'nowrap');
+        await expect(member).toHaveCSS('text-overflow', 'ellipsis');
+        await expect(member).toHaveCSS('overflow-x', 'hidden');
+        expect(await member.evaluate((link) => link.scrollWidth > link.clientWidth)).toBe(true);
+      }
       await expect(rows.filter({ hasText: 'gui-4b' }).locator('.team-work-needs')).toHaveText(
         'Needs you 1',
       );
@@ -107,7 +113,7 @@ test('Work keeps its existing addresses and opens the rows a link names', async 
     `/work?period=month&open=${encodeURIComponent(JSON.stringify([sub, lead, 'not-an-id']))}`,
   );
   const names = page.locator('[data-team-tree] .team-work-name > a');
-  await expect(names).toHaveText(['tmt-gui', 'gui-4', 'gui-4a', 'gui-4b', 'gui-6', 'tmt-core']);
+  await expect(names).toHaveText(['tmt-gui', 'gui-4', 'gui-4a', 'gui-4b', longMember, 'tmt-core']);
   // The pages and To-dos views are still there, chosen explicitly.
   await page.getByRole('button', { name: 'Pages only' }).click();
   await expect(page.locator('[data-team-tree]')).toHaveCount(0);

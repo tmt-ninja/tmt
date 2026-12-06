@@ -37,6 +37,18 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
     const captures = process.env.COLAB_7314_CAPTURE_DIR ?? path.join(world.root, 'captures');
     fs.mkdirSync(captures, { recursive: true });
     const { lead, subId } = teamPages(world);
+    const prompt = 'Should the team capture both themes?';
+    colabJson(world, [
+      'block',
+      'insert',
+      lead.pageId,
+      '--type',
+      'question',
+      '--text',
+      prompt,
+      '--props',
+      '{"kind":"short","state":"waiting"}',
+    ]);
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'team-owner');
     const page = await openPage(door, browser, lead);
@@ -45,6 +57,15 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
     await expect(mine.getByRole('heading')).toContainText('My team');
     await expect(mine.locator('.team-work-name > a')).toHaveText(['gui-4']);
     await expect(mine.locator('.team-work-up')).toHaveCount(0);
+    const pending = page.getByRole('button', { name: 'Needs you: 1', exact: true });
+    await expect(pending).toBeVisible();
+    await pending.click();
+    const waiting = page.getByRole('menuitem').filter({ hasText: prompt });
+    await expect(waiting).toHaveAttribute('href', /anchor=block-[0-9a-f-]+$/);
+    await waiting.click();
+    const form = page.getByRole('group', { name: prompt, exact: true });
+    await expect(form).toBeInViewport();
+    await expect(form.getByRole('textbox', { name: 'Your answer' })).toBeFocused();
     for (const width of [1440, 390])
       for (const theme of ['light', 'dark'] as const) {
         await page.setViewportSize({ width, height: 900 });
