@@ -2484,14 +2484,18 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `bind_remembered` is covered here. The unchecked entries below track
   the other eligible provider hooks, the run caller, and the separate
   non-automatic named callers of `binding/operations.rs::bind_with_origin`.
-- [ ] `CLI-29b2` follow-up: Claude starting hook (`bind_remembered`).
-  Go still gives the unbound hint. Port exact saved-session selection and
-  pre-reservation reconciliation before remembered rebind.
-- [ ] `CLI-29b2` follow-up: Codex starting hook (`bind_remembered`).
-  Go still gives the unbound hint. Port the same boundary for native start
-  events that can reach it.
-- [ ] `CLI-29b2` follow-up: Pi starting hook (`bind_remembered`).
-  Go still gives the unbound hint. Port the same boundary before rebind.
+- [x] `CLI-29b2` follow-up: Claude, Codex and Pi starting hooks
+  (`bind_remembered`) on tmux. A SessionStart (Pi session_start) in an
+  unmarked tmux pane with no binding binds the sole saved, unretired
+  identity that remembers that session for the harness
+  (`ReadRememberedStart`, native storage/context.rs
+  context_by_remembered_session), through the Agy binder now shared in
+  hook_remembered_bind.go, then continues as Bound; any refusal keeps the
+  unbound hint. `TestRememberedProviderSessionStartRebindsMatchesNative`
+  pins the binding, marker and absent hint for all three.
+- [ ] `CLI-29b2` follow-up: the same starting-hook rebind for Claude, Codex
+  and Pi callers in a built-in member or an approved external pane. Go
+  keeps the unbound hint there.
 - [x] `CLI-29b2` follow-up: ordinary `resume` and `--retry` on tmux and
   PTY (`run_bound` → `bind_existing_identity`). Reconcile after the
   existing preflights and before reservation. The writer verifies the

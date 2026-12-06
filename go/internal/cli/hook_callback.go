@@ -257,9 +257,22 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		}
 	}
 	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
-		context, failed := app.unboundStartContext(ctx, root, "claude", nil)
+		var session string
+		if decoded && lifecycle.Starting {
+			session = lifecycle.Session
+		}
+		context, failed, rebound := app.unboundStartContext(ctx, root, "claude", nil, session)
 		if failed {
 			return app.hookFailed("claude", body, false)
+		}
+		if rebound != nil {
+			// Native continues the rebound caller as Bound: the ordinary
+			// independent start admission now finds the binding.
+			_, model := claude.IndependentStartup(body)
+			if report, handled := app.runIndependentClaudeLifecycle(ctx, root, body, lifecycle, model); handled {
+				return report
+			}
+			return hookReport{}
 		}
 		return hookReport{context: context}
 	}

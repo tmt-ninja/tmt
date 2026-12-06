@@ -571,10 +571,17 @@ func unboundHookContext() string {
 // with no pane to observe, or no store, is Caller::Unobserved and silent.
 // observed, when set, is the callback's own earlier caller observation, so
 // the pane is resolved once (native resolves its caller once per callback).
-func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation) (string, bool) {
+//
+// session is the starting event's provider session, or empty for any other
+// event. A start in an unmarked pane with no binding first tries native
+// bind_remembered; rebound, its fresh pane probe, continues the callback as
+// Bound.
+func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation,
+	session string,
+) (text string, failed bool, rebound *core.EndpointProbe) {
 	// Without storage there is no binding evidence; observe nothing more.
 	if info, err := os.Lstat(root.Database); err != nil || !info.Mode().IsRegular() {
-		return "", false
+		return "", false, nil
 	}
 	var current hookCallerObservation
 	if observed != nil {
@@ -584,32 +591,35 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 		var claimed bool
 		current.claim, current.probe, failure, claimed = app.caller.observeHookCaller(ctx)
 		if failure != nil {
-			return "", claimed
+			return "", claimed, nil
 		}
 	}
 	claim, probe := current.claim, current.probe
 	if len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID {
-		return "", true
+		return "", true, nil
 	}
 	main, err := runtime.Observer{Process: process.Runner{}}.MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
 	if err != nil || !main.Valid() {
-		return "", true
+		return "", true, nil
 	}
 	if provider == "claude" && !claudeHookPIDMatches(app.caller.lookup, main.PID) {
-		return "", true
+		return "", true, nil
 	}
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	snapshot, err := storage.ReadCallerContext(ctx, root, key, uint64(wallClock{}.NowMs()))
 	switch {
 	case err != nil:
-		return "", true
+		return "", true, nil
 	case snapshot != nil:
 		// A stored binding is Caller::Bound; that unscoped branch is not ported (CLI-29).
-		return "", false
+		return "", false, nil
 	case probe.Panes[0].Marker != nil:
-		return "", true
+		return "", true, nil
 	}
-	return unboundHookContext(), false
+	if fresh := app.rebindRememberedHookCaller(ctx, root, current, core.DriverName(provider), session); fresh != nil {
+		return "", false, fresh
+	}
+	return unboundHookContext(), false, nil
 }
 
 // hookCallerObservation is one callback's caller claim and pane probe.

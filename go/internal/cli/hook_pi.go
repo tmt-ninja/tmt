@@ -44,9 +44,14 @@ func (app application) runPiHook(ctx context.Context, root home.Root, body []byt
 	context, err := app.observePiHook(ctx, root, store, observer, claim, probe, event, activity, activityOnly, os.Getpid(), launch)
 	if err == nil && context == "" && launch == nil && event.Transition != "" && core.PiHookKind(event.Transition) != core.PiHookEnded {
 		var failed bool
-		context, failed = app.unboundStartContext(ctx, root, "pi", &hookCallerObservation{claim: claim, probe: probe})
+		var rebound *core.EndpointProbe
+		context, failed, rebound = app.unboundStartContext(ctx, root, "pi", &hookCallerObservation{claim: claim, probe: probe}, event.Session)
 		if failed {
 			return piHookReport{unavailable: true}
+		}
+		if rebound != nil {
+			// Native continues as Bound with the ordinary start admission.
+			context, err = app.observePiHook(ctx, root, store, observer, claim, *rebound, event, activity, activityOnly, os.Getpid(), launch)
 		}
 	}
 	return piHookReport{hookReport: hookReport{context: context}, unavailable: err != nil}

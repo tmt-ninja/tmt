@@ -29,21 +29,23 @@ func (r bindingRows) ReadAgyHookTarget(endpoint core.EndpointKey) (*ports.AgyHoo
 	return &ports.AgyHookTarget{Binding: *binding, PreferencesFingerprint: fingerprint, CaptureSelectionFingerprint: selection}, nil
 }
 
-// ReadAgyRememberedStart returns a snapshot only for the sole active saved
-// owner of the current remembered session. A retained session grants no bind.
-func (r bindingRows) ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error) {
+// ReadRememberedStart is native storage/context.rs
+// context_by_remembered_session: a snapshot only for the sole unretired saved
+// identity whose remembered session for harness is session, bound or not. A
+// retained session grants no bind.
+func (r bindingRows) ReadRememberedStart(harness core.DriverName, session string) (*core.ResumeSnapshot, error) {
 	if !validStart(session) {
 		return nil, nil
 	}
 	ids, err := scanRows(r.records, `SELECT p.identity_id FROM identity_session_preferences p
 		JOIN identities i ON i.id=p.identity_id
 		WHERE i.retired_at_ms IS NULL AND i.lifetime='saved'
-		  AND p.provider_session_id=? AND p.remembered_harness='agy' LIMIT 2`,
+		  AND p.provider_session_id=? AND p.remembered_harness=? LIMIT 2`,
 		func(row scanner) (core.IdentityID, error) {
 			var id core.IdentityID
 			err := row.Scan(&id)
 			return id, err
-		}, session)
+		}, session, harness)
 	if err != nil || len(ids) != 1 {
 		return nil, err
 	}

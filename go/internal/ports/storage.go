@@ -91,7 +91,7 @@ type BindingRepo interface {
 	ReadCaptureSelectionFingerprint(core.BindingID) (string, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
-	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)
+	ReadRememberedStart(harness core.DriverName, session string) (*core.ResumeSnapshot, error)
 	ObserveAgyStartup(AgyStartupObservation) (bool, error)
 	ContinueAgySession(AgySessionContinuation) (bool, error)
 	ContinueClaudeSession(OwnedSessionContinuation) (bool, error)

@@ -38,7 +38,7 @@ type bindingSelection struct {
 	savedNameEntry     *bindingEntry
 	resume             *core.ResumeSnapshot
 	freshResume        *core.ResumeSnapshot
-	agyStart           *core.ResumeSnapshot
+	rememberedStart    *core.ResumeSnapshot
 	resumePlan         core.ResumePlan
 	frozen             *tmux.PaneSnapshot
 	guardedName        bool
@@ -207,7 +207,7 @@ func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, cal
 // bind is shared by add/name and the run composition. The supplied reference
 // is an exact pane on an explicit socket. caller pins the server and any ancestry evidence.
 func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (bindingEntry, *output.Failure) {
-	if selected.agyStart != nil && (selected.id != selected.agyStart.Identity.ID || selected.id == "" ||
+	if selected.rememberedStart != nil && (selected.id != selected.rememberedStart.Identity.ID || selected.id == "" ||
 		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||
 		caller.process.PID == 0 || caller.server.ID == "") {
 		return bindingEntry{}, bindingUnverified()
@@ -222,7 +222,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		return bindingEntry{}, bindingPaneMissing(ref.PaneID)
 	}
 	serverID := caller.server.ID
-	if selected.agyStart == nil {
+	if selected.rememberedStart == nil {
 		var err error
 		serverID, err = b.host.EnsureServerID(ctx, ref.Server)
 		if err != nil {
@@ -238,7 +238,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if selected.frozen != nil && !b.stillFrozen(ctx, *selected.frozen, probe.Server, pane) {
 		return bindingEntry{}, bindingUnverified()
 	}
-	if selected.agyStart != nil && (serverID == "" || pane.Marker != nil) {
+	if selected.rememberedStart != nil && (serverID == "" || pane.Marker != nil) {
 		return bindingEntry{}, bindingUnverified()
 	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
@@ -256,12 +256,12 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return bindingEntry{}, bindingUnverified()
 		}
 	}
-	if snapshot := selected.agyStart; snapshot != nil && snapshot.PriorBinding != nil {
-		selected.agyStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
+	if snapshot := selected.rememberedStart; snapshot != nil && snapshot.PriorBinding != nil {
+		selected.rememberedStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
 		if err != nil {
 			return bindingEntry{}, bindingRejected(err)
 		}
-		if selected.agyStart.PriorBinding != nil {
+		if selected.rememberedStart.PriorBinding != nil {
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
 		}
 	}
@@ -782,12 +782,12 @@ func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) e
 			return bindingUnverified()
 		}
 	}
-	if selected.agyStart != nil {
-		expected := selected.agyStart
+	if selected.rememberedStart != nil {
+		expected := selected.rememberedStart
 		if selected.id != expected.Identity.ID || expected.Selected == nil {
 			return bindingUnverified()
 		}
-		current, err := tx.Bindings().ReadAgyRememberedStart(expected.Selected.ProviderSession)
+		current, err := tx.Bindings().ReadRememberedStart(expected.Selected.Driver, expected.Selected.ProviderSession)
 		if err != nil {
 			return err
 		}

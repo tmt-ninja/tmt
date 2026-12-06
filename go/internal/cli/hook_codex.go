@@ -146,9 +146,14 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	}
 	if refresh == nil {
 		if launch == nil && event.Transition != codex.HookEnded {
-			context, failed := app.unboundStartContext(ctx, root, "codex", nil)
+			context, failed, rebound := app.unboundStartContext(ctx, root, "codex", nil, event.Session)
 			if failed {
 				return app.hookFailed("codex", body, false)
+			}
+			if rebound != nil {
+				// Native continues as Bound; the pane is bound now, so this
+				// second pass cannot rebind again.
+				return app.runCodexLifecycle(ctx, root, body, launch)
 			}
 			return hookReport{context: context}
 		}

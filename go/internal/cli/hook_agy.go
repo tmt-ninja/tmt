@@ -136,7 +136,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		if err != nil || !original.Valid() {
 			return hookReport{}
 		}
-		bound := app.bindAgyRememberedStart(ctx, root, store, caller, probe, *pane, startup.Session)
+		bound := app.bindRememberedStart(ctx, root, store, rememberedHookCaller{caller.callerClaim, caller.member, caller.external}, probe, *pane, core.DriverAgy, startup.Session)
 		if bound == nil {
 			text := unboundContextHint + "\n"
 			return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
@@ -1047,106 +1047,6 @@ func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.
 		BindingID: binding.ID, IdentityID: binding.IdentityID, Session: event.Session,
 		Form: *event.Form, ToolUseID: event.ToolUseID, WaitingSinceMs: *waitingSince, OpenedAtMs: hookNowMs(),
 	})
-}
-
-// bindAgyRememberedStart supplies only the exact identity choice and frozen
-// pane to the existing reservation/publish/activate binder. It cannot
-// provision a root or replace a marker found after the initial proof.
-func (app application) bindAgyRememberedStart(ctx context.Context, root home.Root, store ports.Store, caller agyCaller,
-	probe core.EndpointProbe, pane core.PaneObservation, session string,
-) *core.EndpointProbe {
-	var candidate *core.ResumeSnapshot
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
-		var err error
-		candidate, err = tx.Bindings().ReadAgyRememberedStart(session)
-		return err
-	})
-	if err != nil || candidate == nil || candidate.Selected == nil || candidate.Selected.Mode != "default" ||
-		pane.Incarnation == nil || !commitWindowOpen(ctx, time.Now()) {
-		return nil
-	}
-	// Freeze the verified server and pane incarnation for every binder probe.
-	claim := caller.callerClaim
-	claim.server = probe.Server
-	claim.process = core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}
-	binder := newBindingCLI(store, app.caller.lookup)
-	binder.root = root
-	if caller.external != nil {
-		adoption, err := caller.external.OpenAdoption()
-		if err != nil {
-			return nil
-		}
-		return binder.bindAgyRememberedPane(ctx, root, claim, candidate,
-			bindingPublication{adoption.PublishBinding, adoption.ProbeBinding, adoption.ClearBinding})
-	}
-	if member := caller.member; member != nil {
-		return binder.bindAgyRememberedPane(ctx, root, claim, candidate, bindingPublication{
-			publish: func(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
-				return member.PublishBinding(ctx, root, binding, identity, nil)
-			},
-			probe: func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
-				return observePTYBinding(ctx, root, binding)
-			},
-			clear: func(ctx context.Context, binding core.Binding, _ core.Identity) (bool, error) {
-				return member.ClearBinding(ctx, root, binding)
-			},
-		})
-	}
-	entry, failure := binder.bind(ctx, claim.pane, claim, bindingSelection{id: candidate.Identity.ID, agyStart: candidate})
-	if failure != nil || entry.identity == nil || entry.binding == nil || entry.identity.ID != candidate.Identity.ID {
-		return nil
-	}
-	fresh, err := binder.host.ProbeBinding(ctx, claim.pane)
-	state, _ := core.EvaluateBinding(*entry.identity, entry.binding, fresh)
-	if err != nil || !claim.matchesProbe(fresh) || state != core.BindingActive {
-		return nil
-	}
-	return &fresh
-}
-
-// bindAgyRememberedPane reuses reserve/publish/activate with frozen PTY
-// or external pane coordinates. Compensation uses the same exact pane.
-func (b bindingCLI) bindAgyRememberedPane(ctx context.Context, root home.Root, claim callerClaim,
-	candidate *core.ResumeSnapshot, endpoint bindingPublication,
-) *core.EndpointProbe {
-	if old := candidate.PriorBinding; old != nil {
-		var err error
-		selection := bindingSelection{id: candidate.Identity.ID, agyStart: candidate}
-		candidate, err = b.reconcilePriorBinding(ctx, selection, candidate, b.probePriorBinding(ctx, root, *old))
-		if err != nil || candidate.PriorBinding != nil {
-			return nil
-		}
-	}
-
-	selected := bindingSelection{id: candidate.Identity.ID, agyStart: candidate}
-	existing := bindingEntry{identity: &candidate.Identity}
-	target := core.Binding{ID: core.BindingID(talkUUID()), Server: claim.server, PaneID: claim.pane.PaneID,
-		PanePID: claim.process.PID, PaneIncarnation: &claim.process.StartIdentity}
-	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
-	if failure != nil {
-		return nil
-	}
-	probe := endpoint.probe
-	endpoint.probe = func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
-		current, err := probe(ctx, binding)
-		if err != nil {
-			return core.EndpointProbe{}, err
-		}
-		if current.State != core.EndpointProbeLive || len(current.Panes) != 1 ||
-			current.Panes[0].ID != claim.pane.PaneID || !claim.matchesEndpoint(current.Server, &current.Panes[0]) {
-			return core.EndpointProbe{}, pty.ErrTerminalUnverified
-		}
-		return current, nil
-	}
-	entry, failure := b.publishReservedBinding(ctx, *identity, reservation, nil, selected, endpoint)
-	if failure != nil || entry.identity == nil || entry.binding == nil || entry.identity.ID != candidate.Identity.ID {
-		return nil
-	}
-	fresh, err := endpoint.probe(ctx, *entry.binding)
-	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, fresh); err != nil || state != core.BindingActive {
-		return nil
-	}
-	return &fresh
 }
 
 func readAgyHookTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.Identity, error) {
