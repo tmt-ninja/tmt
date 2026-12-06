@@ -349,19 +349,22 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"sub typo tick timer":         {"tick", "timer", "instalx"},
 		"sub bogus workspace":         {"workspace", "bogus"},
 		"sub typo workspace":          {"workspace", "restorx"},
-		"repeat value":                {"inbox", "--limit", "1", "--limit", "2"},
-		"repeat flag":                 {"talk", "--detach", "--detach", "Worker", "hello"},
-		"missing schema opts":         {"__native-schema"},
-		"flag with value":             {"inbox", "--json=1"},
-		"flag with value talk":        {"talk", "--detach=yes", "Worker", "hello"},
-		"unknown sub":                 {"identity", "bogus"},
-		"typo sub":                    {"identty"},
-		"typo nested sub":             {"identity", "shw"},
-		"missing sub":                 {"identity"},
-		"missing x sub":               {"x", "bogus"},
-		"focus no target":             {"focus"},
-		"limit not number":            {"inbox", "--limit", "abc"},
-		"repeat json":                 {"inbox", "--limit", "1", "--limit", "2", "--json"},
+		// Native requires a workspace subcommand since #7153 (workspace.rs
+		// subcommand_required), like every parent.
+		"sub missing workspace": {"workspace"},
+		"repeat value":          {"inbox", "--limit", "1", "--limit", "2"},
+		"repeat flag":           {"talk", "--detach", "--detach", "Worker", "hello"},
+		"missing schema opts":   {"__native-schema"},
+		"flag with value":       {"inbox", "--json=1"},
+		"flag with value talk":  {"talk", "--detach=yes", "Worker", "hello"},
+		"unknown sub":           {"identity", "bogus"},
+		"typo sub":              {"identty"},
+		"typo nested sub":       {"identity", "shw"},
+		"missing sub":           {"identity"},
+		"missing x sub":         {"x", "bogus"},
+		"focus no target":       {"focus"},
+		"limit not number":      {"inbox", "--limit", "abc"},
+		"repeat json":           {"inbox", "--limit", "1", "--limit", "2", "--json"},
 		// Native execute(worker=true) fails a spent budget with exit 1 and the
 		// lifecycle line; the budget parser caps at MAXIMUM_HOOK_WORK_BUDGET_MS.
 		"hook worker spent budget": {"__hook", "pi", "--worker", "--work-budget-ms", "0"},
@@ -370,15 +373,12 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"hook worker over budget": {"__hook", "claude", "--worker", "--work-budget-ms", "2001"},
 		"hook worker budget text": {"__hook", "claude", "--worker", "--work-budget-ms", "+5"},
 	}
-	// Go-only rows run only in Go: native panics on a bare `tmt workspace`
-	// (status 101, parser.rs:997, #7153), and a valid caller-session line that
-	// reaches Go's unported marker would run native's real discovery worker.
+	// Go-only rows run only in Go: a valid caller-session line that reaches
+	// Go's unported marker would run native's real discovery worker.
 	goOnlyCases := map[string][]string{
-		"workspace bare":               {"workspace"},
 		"unported hook caller session": {"__hook", "claude", "--caller-session", "--worker"},
 	}
 	goOnly := map[string]string{
-		"workspace bare":               "status=1 error: '<tmt> workspace' requires a subcommand but one was not provided\\n  [subcommands: show, restore, save, ls, list, rm]\\n\\nUsage: <tmt> workspace [OPTIONS] [COMMAND]",
 		"unported hook caller session": "status=2 error: Command '__hook --caller-session' is not yet ported",
 	}
 	results := map[string]map[string]string{}
