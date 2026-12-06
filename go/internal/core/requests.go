@@ -116,10 +116,11 @@ type PrepareRequest struct {
 }
 
 type PreparedRequest struct {
-	RequestID     RequestID
-	AttemptID     AttemptID
-	Receipt       Receipt
-	DigestUntilMs *uint64
+	RequestID         RequestID
+	AttemptID         AttemptID
+	Receipt           Receipt
+	DigestUntilMs     *uint64
+	PreviousRequestID *RequestID
 }
 
 type RequestAttempt struct {

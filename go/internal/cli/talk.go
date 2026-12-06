@@ -32,6 +32,7 @@ type talkPlan struct {
 	room        *string
 	sender      *string
 	detach      bool
+	warnOverlap bool
 	passthrough bool
 	delay       time.Duration
 	timeout     time.Duration
@@ -56,6 +57,7 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 		root:   root,
 		target: inv.operands[0], message: inv.operands[1], detach: inv.has("detach"), urgent: inv.has("urgent"),
 		digestKind: core.DigestKind(inv.options["kind"]), passthrough: inv.has("passthrough"),
+		warnOverlap: !inv.json && !inv.has("force"),
 	}
 	if sender, present := inv.options["identity"]; present {
 		plan.sender = &sender
@@ -386,6 +388,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if err != nil {
 		return talkFailure(err)
 	}
+	app.warnTalkOverlap(plan, prepared)
 	report := talkReport{
 		RequestID: prepared.RequestID, Target: plan.target, RecipientIdentityID: recipient.ID,
 		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName},
@@ -417,6 +420,14 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		return report
 	}
 	return app.waitForTalk(ctx, plan, prepared, report)
+}
+
+// warnTalkOverlap matches the native human warning after preparation and before delivery.
+func (app application) warnTalkOverlap(plan talkPlan, prepared core.PreparedRequest) {
+	if plan.warnOverlap && !plan.detach && prepared.PreviousRequestID != nil && app.requestDiagnostics != nil {
+		_ = warn(app.requestDiagnostics, fmt.Sprintf("Another recent request exists for '%s' (id: %s). Input processing is not serialized; durable results remain associated by request ID",
+			plan.target, *prepared.PreviousRequestID))
+	}
 }
 
 func (app application) talkOriginator(ctx context.Context, explicit *string, directPane bool) (core.Originator, string, *output.Failure) {
