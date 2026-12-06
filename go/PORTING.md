@@ -2986,9 +2986,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   (#3536), driver-switch 2 and run-harness 3 (move, auto-name, exact
   remembered resume). Parked, owners named, until their port lands (they
   run on go-3/agy-hooks, which merges go-2/remembered-bind):
-  - hand-resume 32 (tmux and external, Claude and Codex): hook-time
-    adoption of an ended or remembered session, CLI-29b2 (go-2) and R4
-    (go-1). All 32 failed on Go.
+  - hand-resume 32 (tmux and external, Claude and Codex): unselected
+    after run 47657078428. go-3 owns native complete_binding and
+    caller-session discovery needed by this/name/add before the first
+    hook; independent hook startup admission is already ported.
   - direct-session 4 failed (Codex fresh/remembered/hook-switch resume
     addresses; the output-first flush) and 14 whose titles never matched
     the parameterized test names (corrected, not yet run).
