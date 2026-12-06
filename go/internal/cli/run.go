@@ -419,10 +419,6 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
-	if herdr != nil && plan.plain {
-		// NOT PORTED (CLI-25): A plain program in the caller's herdr pane.
-		return publish(stdout, stderr, bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3), false)
-	}
 	plan.binding.autoNamed = autoNamed
 	if plan.channelNote != "" {
 		_ = warn(stderr, flavor.Binary+": "+plan.channelNote)

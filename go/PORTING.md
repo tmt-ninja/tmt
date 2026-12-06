@@ -565,9 +565,16 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
       TestRunInHerdrPaneMatchesNative). Outside herdr Go answers native's
       "The caller is not in the requested herdr host; ..." with its
       suggestion, after the settings (TestRunLaunchSettingsAdmissionMatchesNative).
+    - [x] A plain program in a herdr pane (CLI-25 L1) runs like an agent
+      run: the same external bind and probe, then native's plain admission
+      (TestRunPlainProgramInHerdrPaneMatchesNative: long-lived and startup
+      exit). Launch cosmetics follow native run.rs update_binding_cosmetics
+      for every host (launchCosmetics): tmux badge, external marker-name
+      refresh (host.rs -> driver.rs refresh_marker_name), none on pty.
+      Open: native refresh_server's external workspace capture, and
+      pane_badge::refresh after admission and exit on external hosts.
     - [ ] Still HOST_NOT_AVAILABLE "not available in tmt-go" 3 inside a herdr
-      pane: `tmt resume --host herdr` (resume.go) and a plain program
-      (run.go). A run with no --host in a herdr pane follows native
+      pane: `tmt resume --host herdr` (resume.go). A run with no --host in a herdr pane follows native
       Host::for_caller: prepareAgentRun asks the herdr caller once and
       launches as the explicit herdr run (TestRunInHerdrPaneMatchesNative
       'elected' outcome, CI-only). Open without a refusal: native

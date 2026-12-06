@@ -80,7 +80,7 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 		host := map[string]string{"explicit": "--host herdr", "elected": ""}[mode]
 		results := map[string]string{}
 		for _, rt := range runtimes {
-			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host)
+			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host, herdrClaudeLaunch)
 			t.Logf("%s %s: %s", rt.name, mode, results[rt.name])
 		}
 		for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
@@ -95,7 +95,65 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 	}
 }
 
-func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string) string {
+// herdrLaunch is what the herdr pane runs after 'run [--host] --save --':
+// argv is a shell word list; started names the file that proves the
+// foreground started (relative to the world, or "claude" for the fake's
+// ready file); running is false for a program that ends during startup.
+type herdrLaunch struct {
+	argv    string
+	started string
+	running bool
+}
+
+var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", running: true}
+
+// TestRunPlainProgramInHerdrPaneMatchesNative pins native run_observed for a
+// plain program in an approved herdr pane (CLI-25 L1): the same bind and
+// foreground as an agent, with a plain admission (run.rs). A long-lived
+// program runs until it reads a line; one that exits during startup keeps
+// its status and ends the binding.
+func TestRunPlainProgramInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g2-hp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	for _, row := range []struct {
+		name   string
+		launch herdrLaunch
+		want   []string
+	}{
+		{"long-lived", herdrLaunch{argv: `Shell sh -c 'printf x > started; read line'`, started: "started", running: true},
+			[]string{"run=0 ", "during=herdr/herdr-1/Shell/running", "marker=Shell", "final=herdr/herdr-1/Shell/ended"}},
+		{"startup exit", herdrLaunch{argv: `Quick sh -c 'printf x > started; exit 7'`, started: "started"},
+			[]string{"run=7 ", "marker=Quick"}},
+	} {
+		results := map[string]string{}
+		for _, rt := range runtimes {
+			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--host herdr", row.launch)
+			t.Logf("%s %s: %s", rt.name, row.name, results[rt.name])
+		}
+		for _, part := range row.want {
+			if !strings.Contains(results["go"], part) {
+				t.Fatalf("Go plain run in herdr (%s) = %s; missing %q", row.name, results["go"], part)
+			}
+		}
+		if native, ok := results["native"]; ok && native != results["go"] {
+			t.Fatalf("plain run in herdr (%s)\nGo:     %s\nnative: %s", row.name, results["go"], native)
+		}
+	}
+}
+
+func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string, launch herdrLaunch) string {
 	t.Helper()
 	world, err := os.MkdirTemp("/tmp", "g2-hr-")
 	if err != nil {
@@ -167,14 +225,17 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 	// launch in the foreground with no tmux caller, and keeps its status.
 	server := tmuxtest.Start(t)
 	script := `while [ ! -f go ]; do sleep 0.05; done
-env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$1" run $2 --save -- Member claude
+eval "set -- \"\$1\" \"\$2\" $3"
+exe=$1 host=$2
+shift 2
+env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$exe" run $host --save -- "$@"
 printf '%s' "$?" > status
 while [ ! -f done ]; do sleep 0.05; done`
 	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
 		"env", "-i", "PATH="+bin+":"+clitest.ToolPath, "HOME="+filepath.Join(world, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
 		"TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE="+claudeDir, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"),
-		"/bin/sh", "-c", script, "herdr-pane", executable, host))
+		"/bin/sh", "-c", script, "herdr-pane", executable, host, launch.argv))
 	t.Cleanup(func() {
 		_ = os.WriteFile(filepath.Join(world, "done"), nil, 0o600)
 		if !exists("status") {
@@ -202,20 +263,30 @@ while [ ! -f done ]; do sleep 0.05; done`
 	}
 	writeFile("go", "")
 
-	waitFor("Claude start", func() bool { _, err := os.Stat(filepath.Join(claudeDir, "ready")); return err == nil })
-	// The fake reports ready as it starts; the launcher admits the running
-	// session only after it observes that foreground (native run_observed
-	// polls the same way), so wait for the admission instead of sampling.
-	running := "herdr/herdr-1/Member/running"
-	waitFor("running admission", func() bool { return herdrBindingRow(t, ctx, root) == running })
-	during := herdrBindingRow(t, ctx, root)
+	started := filepath.Join(world, launch.started)
+	if launch.started == "claude" {
+		started = filepath.Join(claudeDir, "ready")
+	}
+	waitFor("foreground start", func() bool { _, err := os.Stat(started); return err == nil })
+	name := strings.Fields(launch.argv)[0]
+	during := "-"
+	if launch.running {
+		// The foreground reports it started; the launcher admits it only
+		// after it observes that foreground (native run_observed polls the
+		// same way), so wait for the admission instead of sampling.
+		running := "herdr/herdr-1/" + name + "/running"
+		waitFor("running admission", func() bool { return herdrBindingRow(t, ctx, root) == running })
+		during = herdrBindingRow(t, ctx, root)
+	}
 	marker, _ := os.ReadFile(filepath.Join(world, "marker"))
 	markerName := "none"
-	if strings.Contains(string(marker), `"name":"Member"`) {
-		markerName = "Member"
+	if strings.Contains(string(marker), `"name":"`+name+`"`) {
+		markerName = name
 	}
-	server.Run("send-keys", "-t", pane, "-l", "exit")
-	server.Run("send-keys", "-t", pane, "Enter")
+	if launch.running {
+		server.Run("send-keys", "-t", pane, "-l", "exit")
+		server.Run("send-keys", "-t", pane, "Enter")
+	}
 	waitFor("run exit", func() bool { return exists("status") })
 	status, _ := os.ReadFile(filepath.Join(world, "status"))
 	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root)

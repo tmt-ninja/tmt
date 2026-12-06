@@ -161,15 +161,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer signal.Stop(interrupts)
 	// Native run_command/run.rs refreshes the committed server before
 	// spawning the foreground. Built-in capture follows member confirmation.
-	if entry.binding.Server.Host == "tmux" {
-		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true}
-		if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
-			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
-		} else if hint {
-			writePaneBorderHint(stderr, entry.binding)
-		}
-		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
-	}
+	app.launchCosmetics(ctx, root, entry, stderr)
 	if plan.autoNameNotice != "" {
 		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
 	}
@@ -624,15 +616,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	if entry.binding.Server.Host == "tmux" {
-		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true}
-		if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
-			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
-		} else if hint {
-			writePaneBorderHint(stderr, entry.binding)
-		}
-		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
-	}
+	app.launchCosmetics(ctx, root, entry, stderr)
 	if plan.autoNameNotice != "" {
 		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
 	}
@@ -744,4 +728,29 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
 	}
 	return process.ForegroundExit(waited)
+}
+
+// launchCosmetics is native run.rs update_binding_cosmetics(Bound) before the
+// foreground spawns, then the tmux server refresh. On tmux it repaints the
+// badge (with the border hint); an approved external host has no badge and
+// only republishes a stale marker name (host.rs update_binding_cosmetics ->
+// driver.rs refresh_marker_name); the built-in host has neither here.
+func (app application) launchCosmetics(ctx context.Context, root home.Root, entry bindingEntry, stderr io.Writer) {
+	switch entry.binding.Server.Host {
+	case "pty":
+		return
+	case "tmux":
+		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true}
+		if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
+			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
+		} else if hint {
+			writePaneBorderHint(stderr, entry.binding)
+		}
+		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
+	default:
+		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, explicit: true}
+		if _, err := app.updatePaneBadge(ctx, root, &update); err != nil {
+			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
+		}
+	}
 }
