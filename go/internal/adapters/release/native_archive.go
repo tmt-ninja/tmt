@@ -74,7 +74,27 @@ func (c NativeCandidate) TransferFiles() (archive, manifest []byte) {
 	return slices.Clone(c.archive), slices.Clone(c.metadata.manifest)
 }
 
+// RetiredTarget is Intel Mac, built until 12-05 (#7273). Release indexes and
+// PR catalogs published before then may still list it; readers check such an
+// entry and never select it (native native_install.rs RETIRED_TARGET).
+const RetiredTarget = "x86_64-apple-darwin"
+
+// UnsupportedPlatformMessage is what an install or upgrade on a platform
+// without a native artifact says (native unsupported_platform_message). It
+// is refused before anything is fetched or changed.
+func UnsupportedPlatformMessage(goos, goarch string) string {
+	if goos == "darwin" && goarch == "amd64" {
+		return "Intel Mac (x86_64) is not supported. Nothing was changed."
+	}
+	return "No native artifact is supported for this platform. Nothing was changed."
+}
+
+// NativeTarget is native native_target: the native artifact for this
+// platform. Intel Mac has none since 12-05 (#7273).
 func NativeTarget(goos, goarch string) (string, bool) {
+	if goos == "darwin" && goarch == "amd64" {
+		return "", false
+	}
 	var cpu, platform string
 	switch goarch {
 	case "arm64":

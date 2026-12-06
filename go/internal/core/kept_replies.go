@@ -51,3 +51,21 @@ type KeptReplyDetail struct {
 	Text      string
 	Truncated bool
 }
+
+// KeptReplyAddOutcome is native storage/requests/kept.rs KeptAdd.
+type KeptReplyAddOutcome string
+
+const (
+	KeptReplyAdded       KeptReplyAddOutcome = "kept"
+	KeptReplyAddNotFound KeptReplyAddOutcome = "not_found"
+	KeptReplyAddNotYours KeptReplyAddOutcome = "not_yours"
+	KeptReplyAddNoAnswer KeptReplyAddOutcome = "no_answer"
+	KeptReplyAddFull     KeptReplyAddOutcome = "full"
+)
+
+// KeptReplyAdd is the outcome of keeping an answer already received; Item is set only
+// for KeptReplyAdded (the existing item unchanged, or the newly pinned one).
+type KeptReplyAdd struct {
+	Outcome KeptReplyAddOutcome
+	Item    *KeptReplyItem
+}

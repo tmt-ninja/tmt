@@ -480,9 +480,10 @@ func sameNativePRMetadata(a, b jsontext.Value) bool {
 	return a.Canonicalize(ints, floats) == nil && b.Canonicalize(ints, floats) == nil && bytes.Equal(a, b)
 }
 
+// nativePRTargets are native pr_catalog.rs TARGETS; an older catalog may
+// also list release.RetiredTarget, which is checked and never selected.
 var nativePRTargets = [...]string{
-	"aarch64-apple-darwin", "aarch64-unknown-linux-musl",
-	"x86_64-apple-darwin", "x86_64-unknown-linux-musl",
+	"aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
 }
 
 type nativePRCatalog struct {
@@ -694,7 +695,13 @@ func parseNativePRCatalog(raw []byte, pr uint32, head string, millis uint64) (na
 	}
 	for _, group := range groups {
 		first := group[0]
-		if len(group) != len(nativePRTargets) || slices.ContainsFunc(group, func(candidate nativePRCandidate) bool {
+		supported := 0
+		for _, candidate := range group {
+			if candidate.Target != release.RetiredTarget {
+				supported++
+			}
+		}
+		if supported != len(nativePRTargets) || len(group) > len(nativePRTargets)+1 || slices.ContainsFunc(group, func(candidate nativePRCandidate) bool {
 			return candidate.Version != first.Version || !candidate.ApplicationSchema.equal(first.ApplicationSchema) ||
 				candidate.Verification != first.Verification
 		}) {

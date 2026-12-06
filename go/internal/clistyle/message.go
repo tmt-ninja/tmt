@@ -6,7 +6,7 @@ import (
 )
 
 func WriteSuccess(output io.Writer, term Terminal, text string) error {
-	return writeMessageLine(output, term, MarkDone.Token(), MarkDone.Symbol(), text)
+	return writeMessageLine(output, term, MarkDone.Token(), MarkDone.Glyph(CurrentGlyphs()), text)
 }
 
 func WriteError(output io.Writer, term Terminal, text, hint string) error {

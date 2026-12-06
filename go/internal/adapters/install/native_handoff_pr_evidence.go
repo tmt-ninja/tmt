@@ -171,7 +171,7 @@ func decodeNativePRHandoffEvidence(input []byte, protocol uint32) (nativePRHando
 	}
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	if !ok {
-		return nativePRHandoffEvidence{}, errors.New("Unsupported native installer target.")
+		return nativePRHandoffEvidence{}, errors.New(release.UnsupportedPlatformMessage(runtime.GOOS, runtime.GOARCH))
 	}
 	if transfer.Target != target {
 		return nativePRHandoffEvidence{}, errors.New("Installer handoff target mismatch.")
@@ -454,7 +454,7 @@ func (c nativePRCandidate) validate(pr uint32, head string, producer nativePRPro
 	payload := c.PayloadArtifact
 	verification := c.Verification
 	_, validVersion := parseExtensionVersion(c.Version)
-	if !slices.Contains(nativePRTargets[:], c.Target) ||
+	if !(slices.Contains(nativePRTargets[:], c.Target) || c.Target == release.RetiredTarget) ||
 		len(c.Version) > 128 || !validVersion ||
 		!positiveNativePR(payload.ID) || !lowerHexNativePR(payload.ZipSHA256, 64) ||
 		payload.ZipBytes == 0 || payload.ZipBytes > nativePRPayloadZIPMax ||

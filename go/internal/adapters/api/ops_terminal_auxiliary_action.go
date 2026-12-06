@@ -53,10 +53,14 @@ func (s *requestSession) respondOpsAuxiliaryRun(ctx context.Context, request Req
 		Command    string          `json:"command"`
 	}
 	if !decodeObject(request.Input, &input) || !validOpsReferenceID(string(input.IdentityID)) ||
-		!pty.IsAuxiliaryID(input.TerminalID) || !ptyprotocol.ValidCommand(input.Command) {
+		!pty.IsAuxiliaryID(input.TerminalID) {
 		return nil, invalid()
 	}
-	return s.runOpsAuxiliary(ctx, input.IdentityID, input.TerminalID, input.Command)
+	script, ok := ptyprotocol.Script(input.Command)
+	if !ok {
+		return nil, invalid()
+	}
+	return s.runOpsAuxiliary(ctx, input.IdentityID, input.TerminalID, script)
 }
 
 // runOpsAuxiliary is native api/terminal.rs run after decoding: the one
@@ -100,7 +104,7 @@ func opsAuxiliaryRunFault(err error) *Fault {
 	case errors.Is(err, pty.ErrAuxiliaryNotFound):
 		return &Fault{Code: "TERMINAL_NOT_FOUND", Message: "No running terminal has this id; nothing was submitted."}
 	case errors.Is(err, pty.ErrAuxiliaryRunUnsupported):
-		return &Fault{Code: "TERMINAL_RUN_UNSUPPORTED", Message: "This terminal cannot confirm command submission; nothing was submitted."}
+		return &Fault{Code: "TERMINAL_RUN_UNSUPPORTED", Message: "This terminal cannot confirm command submission or run a multi-line script; nothing was submitted."}
 	case errors.As(err, &unconfirmed):
 		return &Fault{Code: "TERMINAL_RUN_UNCONFIRMED",
 			Message: "The command may have been submitted; do not retry automatically: " + unconfirmed.Cause.Error()}
