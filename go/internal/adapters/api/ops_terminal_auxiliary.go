@@ -36,6 +36,7 @@ type opsAuxiliaryTerminal struct {
 	CreatedMs  uint64  `json:"createdMs"`
 	Shell      *string `json:"shell,omitempty"`
 	Program    *string `json:"program,omitempty"`
+	Name       *string `json:"name,omitempty"`
 }
 
 type opsAuxiliaryList struct {
@@ -231,7 +232,7 @@ func projectAuxiliaryList(id core.IdentityID, terminals []pty.AuxiliaryTerminal)
 	for _, terminal := range terminals {
 		out.Terminals = append(out.Terminals, opsAuxiliaryTerminal{
 			TerminalID: terminal.ID, Socket: terminal.Socket, Pane: terminal.ID, Busy: terminal.Busy,
-			CreatedMs: terminal.CreatedMs, Shell: terminal.Shell, Program: terminal.Program,
+			CreatedMs: terminal.CreatedMs, Shell: terminal.Shell, Program: terminal.Program, Name: terminal.Name,
 		})
 	}
 	return out
