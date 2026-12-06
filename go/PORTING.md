@@ -2600,6 +2600,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   provider response, activity and finals. The consented fake transcript's
   calibrated access timestamp pins refusal before provider reads. A forged
   owner grants no note.
+  Known red, native regression #7382: `TestIndependentClaudeStopMatchesNative/missing-queue`
+  fails on the native arm only. Since #7010 (digest wake, #6985), native's Claude
+  prompt hook (`observe_bound_main_event_with` prompt_handoff) uses an ordinary
+  `Storage::open`, whose `HookQueue::initialize_missing` recreates a deleted
+  `hook-writes.db`, against native's own rule that hooks never initialize the
+  queue. Go keeps the rule, and the test stays unchanged.
   For a managed first PreInvocation, a storage error in the separate turn
   write records native `input/worker_error` on the exact live owner's
   existing launch. Native `provider_hook_command.rs::execute` and
