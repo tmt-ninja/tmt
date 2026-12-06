@@ -31,11 +31,19 @@ import (
 // for the test, then exits 3.
 const plainWaiter = "#!/bin/sh\n: > \"$1.ready\"\nuntil [ -e \"$1.go\" ]; do /bin/sleep 0.02; done\nexit 3\n"
 
+// plainTrapper is plainWaiter that records its parent, the run process. A
+// TERM or HUP it receives is recorded, then it exits 0 once the test allows.
+const plainTrapper = "#!/bin/sh\n" +
+	"trap ': > \"$1.signal\"; until [ -e \"$1.go\" ]; do /bin/sleep 0.02; done; exit 0' TERM HUP\n" +
+	"printf '%s\\n' \"$PPID\" > \"$1.tmp\" && /bin/mv \"$1.tmp\" \"$1.run\"\n" +
+	": > \"$1.ready\"\nuntil [ -e \"$1.go\" ]; do /bin/sleep 0.02; done\nexit 3\n"
+
 // TestRunPlainProgramMatchesNative pins native run.rs and admission.rs for a
 // command no driver claims (CLI-27) in a private tmux pane: the admitted
 // session and plain_program, the basic-driver basename rule, the exited and
 // stopped admissions, the preset capture and replacement, the settings
-// refusal, and the exit status.
+// refusal, and the exit status. A TERM or HUP sent to run reaches only its
+// direct child, and run waits for that child's own status (interactive.rs).
 func TestRunPlainProgramMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
 	defer cancel()
@@ -60,7 +68,7 @@ func TestRunPlainProgramMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"plain", "basic-path", "basic-abs", "replace", "exited", "stopped", "model", "recorded-ended"}
+	modes := []string{"plain", "basic-path", "basic-abs", "replace", "exited", "stopped", "model", "recorded-ended", "term", "hup"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -81,6 +89,8 @@ func TestRunPlainProgramMatchesNative(t *testing.T) {
 		"model": {"run=1 ", "--model and --effort need a known agent whose driver can apply them; pass other flags after the command instead. No agent was launched",
 			"final=none"},
 		"recorded-ended": {"stop=already_ended"},
+		"term":           {"run=0 ", fmt.Sprintf(running, "trapper"), `"executable":"<world>/trapper"`},
+		"hup":            {"run=0 ", fmt.Sprintf(running, "trapper"), `"executable":"<world>/trapper"`},
 	}
 	for mode, parts := range want {
 		for _, part := range parts {
@@ -114,6 +124,9 @@ func runPlainOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(world, "trapper"), []byte(plainTrapper), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
 		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
 		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
@@ -134,6 +147,7 @@ PATH="$3"; export PATH
 W="$5"
 case "$4" in
 plain) "$1" run Worker "$W/waiter" "$2.p" 2> "$2.err" ;;
+term|hup) "$1" run Worker "$W/trapper" "$2.p" 2> "$2.err" ;;
 basic-path) "$1" run Worker opencode "$2.p" 2> "$2.err" ;;
 basic-abs) "$1" run Worker "$W/alt/opencode" "$2.p" 2> "$2.err" ;;
 replace)
@@ -211,6 +225,35 @@ IFS= read -r keep
 				t.Fatalf("create unbound control: %d %q %q", out.ExitCode, out.Stdout, out.Stderr)
 			}
 			assertPlainStopOutcome(t, run("stop", "Detached", "--close", "--json"), "not_running", "none")
+		}
+		if err := os.WriteFile(waiter+".go", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	case "term", "hup":
+		poll("program ready", func() bool { return exists(waiter+".ready") && exists(waiter+".run") })
+		poll("program admitted", func() bool {
+			during = plainSessionRow(t, ctx, root)
+			return strings.HasPrefix(during, "running/")
+		})
+		raw, err := os.ReadFile(waiter + ".run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		runPID, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || runPID <= 1 {
+			t.Fatalf("run PID %q: %v", raw, err)
+		}
+		// Signalled from inside the private tmux server, like the stopped case.
+		sig := strings.ToUpper(mode)
+		server.Run("new-window", "-d", "/bin/kill -"+sig+" "+strconv.Itoa(runPID))
+		poll("signal reaches the child or run exits", func() bool { return exists(waiter+".signal") || exists(steps+".out") })
+		if !exists(waiter + ".signal") {
+			status, _ := os.ReadFile(steps + ".out")
+			t.Fatalf("%s %s: run exited %q before forwarding %s to its child", filepath.Base(executable), mode,
+				strings.TrimSpace(string(status)), sig)
+		}
+		if exists(steps + ".out") {
+			t.Fatalf("%s %s: run exited before its child", filepath.Base(executable), mode)
 		}
 		if err := os.WriteFile(waiter+".go", nil, 0o600); err != nil {
 			t.Fatal(err)
