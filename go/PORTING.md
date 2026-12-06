@@ -21,6 +21,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-1 (core, storage)
 
+- [ ] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
+  - Go embeds the exact native DDL and migration names. The 101-to-103 fixture
+    preserves legacy capture defaults and checks the new constraints, cursor
+    changes, terminal indexes, and request cascades. The trial opener remains
+    exact-schema and provision-free.
+  - Capture-only reply storage and terminal-send readers and writers follow
+    the DDL. go-2 owns terminal-send CLI/API and terminal I/O.
+
 - [x] Trial-switch storage. Only the `nativecompat,trial` build selects
   strict native-root storage. Open uses the existing regular database in
   read/write mode with exact current native migration history and WAL.
