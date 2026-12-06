@@ -23,9 +23,10 @@ import (
 // launch. The installed channel can prevent pane input at the last boundary.
 func TmuxLaunchGuard(root home.Root, client tmux.Client, readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error), delay time.Duration) LaunchGuard {
 	send := guardedDigestSend(root, client, client.Process, delay)
+	observer := runtime.Observer{Process: client.Process}
 	return LaunchGuard{
 		ReadLaunch: readLaunch,
-		prove:      tmuxIdleProof(client.ProbeBinding, (runtime.Observer{Process: client.Process}).ProveBoundMain),
+		prove:      tmuxIdleProof(client.ProbeBinding, observer.ProveBoundMain, observer),
 		send: func(ctx context.Context, launch core.DigestLaunchFence, text string, _ idleRecheck) (ports.DeliveryOutcome, bool, error) {
 			return send(ctx, launch, text)
 		},
@@ -33,18 +34,28 @@ func TmuxLaunchGuard(root home.Root, client tmux.Client, readLaunch func(context
 }
 
 func tmuxIdleProof(probeBinding func(context.Context, ports.PaneRef) (core.EndpointProbe, error),
-	proveMain func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (runtime.BoundProvider, error),
+	proveMain func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (runtime.BoundProvider, error), observer digestRuntimeObserver,
 ) idleProof {
 	return func(ctx context.Context, launch core.DigestLaunchFence) (bool, error) {
 		binding := launch.Expected
-		if binding.Server.Host != "tmux" || binding.Session.RuntimeState != "running" || binding.Session.LaunchOwner == nil {
+		agy := launch.Driver == core.DriverAgy
+		if binding.Server.Host != "tmux" || binding.Session.RuntimeState != "running" || (!agy && binding.Session.LaunchOwner == nil) {
 			return false, nil
 		}
 		probe, err := probeBinding(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
 		if err != nil {
 			return false, err
 		}
-		provider, err := proveMain(ctx, core.Identity{ID: binding.IdentityID}, binding, probe)
+		identity := core.Identity{ID: binding.IdentityID}
+		if agy {
+			// Native idle_entry reaches tmux binding_runtime through host::driver::status.
+			active, _ := core.EvaluateBinding(identity, &binding, probe)
+			if active != core.BindingActive {
+				return false, nil
+			}
+			return agyDigestRuntimeLive(ctx, observer, binding.Session)
+		}
+		provider, err := proveMain(ctx, identity, binding, probe)
 		key := binding.Session.Runtime
 		return provider.Name == string(launch.Driver) && uint64(provider.Incarnation.PID) == key.PID &&
 			provider.Incarnation.Start == key.StartIdentity, err
@@ -236,6 +247,19 @@ func guardedDigestSend(root home.Root, host delivery.PasteHost, runner ports.Pro
 			Identity: core.Identity{ID: b.IdentityID},
 		}
 		input := ports.DeliveryInput{Text: text, Submit: drivers.Enter(), BeforeSubmit: delay}
+		if launch.Driver == core.DriverAgy {
+			// Native host::driver::send verifies runtime status again after
+			// the capture writer, before it submits the prompt.
+			if _, err := delivery.CheckPasteTarget(ctx, host, runner, root, target); err != nil {
+				return ports.DeliveryNotStarted, false, err
+			}
+			live, err := agyDigestRuntimeLive(ctx, runtime.Observer{Process: runner}, b.Session)
+			if err != nil || !live {
+				return ports.DeliveryNotStarted, false, err
+			}
+			outcome, err := host.Deliver(ctx, target.Pane, input)
+			return outcome, false, err
+		}
 		outcome, _, err := delivery.GuardedPaste(ctx, host, runner, root, target, input)
 		// A successful pane submit alone does not confirm a provider turn.
 		return outcome, false, err

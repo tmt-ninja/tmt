@@ -37,7 +37,7 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 	}
 	session := binding.Session
 	if binding.Server.Host == "tmux" {
-		if session.RuntimeState != "running" || session.LaunchOwner == nil {
+		if session.RuntimeState != "running" {
 			return nil, nil
 		}
 	} else if session.RuntimeState != "running" && session.RuntimeState != "ended" &&
@@ -45,7 +45,7 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 		return nil, nil
 	}
 	driver, activity := recipient.savedIdleActivity()
-	if activity == nil {
+	if activity == nil || (binding.Server.Host == "tmux" && driver != core.DriverAgy && session.LaunchOwner == nil) {
 		return nil, nil
 	}
 	var open bool

@@ -29,8 +29,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Schema 102 starts the capture with the exact typed prompt and uses the
     legacy message fallback for old rows. Settlement records the first
     full final under a savepoint, keeps a bounded captured copy, and
-    projects the native reply-not-recorded state on refusal. Routing
-    callers still need to invoke the capture start methods.
+    projects the native reply-not-recorded state on refusal. The Agy Stop
+    worker captures without handing off pending work. Named check and API
+    verified idle Digest start a capture after the fresh launch proof for
+    the exact paste, limited to one replyable request and five notes.
+    `TestManagedAgyIdleDigestCaptureMatchesNative` pairs the typed text,
+    captured final, and next held request. Individual request delivery routes
+    still need to invoke the capture start method.
   - Schema 103 stores terminal sends with their request, applies the native
     rate and pending limits, and records the first final on Deny, expiry or
     typing result. Ordinary replies cannot settle terminal sends. go-2 owns
@@ -2338,12 +2343,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   and changed keys, interrupt, installed-observer refusal and publication
   failure after continuation, including the definite-unpublished failure
   entry and receipt described in CLI-29e.
-  BeforeDigest capture runs before launch continuation and never captures a
-  Stop retroactively. The worker and parent require the exact proved owner,
-  child and reread session, including the handed-off runtime in the parent.
-  `TestManagedAgyAwaitingDigestMatchesNative` compares scoped and discovered
-  continuation, claim settlement, Running capture and capture before a
-  later scope refusal. A drifted claimed runtime settles unsent.
+  For capture-only replies (#7128), the Agy Stop worker ends after
+  BeforeDigest capture, ahead of launch continuation or checklist claim.
+  `TestManagedAgyAwaitingDigestMatchesNative` verifies scoped and discovered
+  Stop leave awaiting sessions and pending items in place and that a Running
+  Stop still records its final.
   Independent SessionStart also admits a recorded sessionless plain runtime
   that execs Agy in place. Native `refused_start` and
   `AgyObservation::propose` admit the pane process only for this exact
@@ -2627,8 +2631,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   BeforeDigest reuses the fallback under its independent launch proof,
   with no usage follow-up, matching native `capture_before_digest`.
   `TestManagedAgyBeforeDigestTranscriptMatchesNative` checks final and
-  tool-only captures before handoff, capture before a later scope refusal,
-  and no capture after retained-session drift. Ordinary Stop reads setup
+  tool-only captures without a handoff, including an unrelated supplied
+  scope and retained-session drift. Ordinary Stop reads setup
   usage consent after read-only preparation and passes the bounded
   transcript coordinate to GO1-43's receipt- and batch-fenced worker.
   Native's incompatible-queue path runs the same follow-up after the
@@ -4525,14 +4529,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   with the exact proved binding, owner, runtime and session, without
   transcript follow-up. The BeforeDigest capture helper requires the
   setup-owned Stop observer and uses the existing prepared-event queue.
-  Only an unavailable queue permits direct capture. The hidden worker and
-  parent now deliver for independently verified tmux callers. The worker
-  captures before the identity-scoped drain and claims only the fitted
-  turn-boundary prefix. The parent reproves the launch, runtime, session
-  and active attempt before its single output attempt. It emits the native
-  `{}` only when no provider write was attempted.
-  `TestPrivateAgyStopPublishesExactDigestOnce` pins exact continue bytes,
-  a mismatched session with no claim, and no delivery on repeat.
+  Only an unavailable queue permits direct capture. With capture-only
+  replies (#7128), Agy stops after capture. `TestPrivateAgyStopLeavesDigestPending`
+  pins exact `{}` on mismatched, valid and repeated Stops, with the pending
+  item retained and no checklist claim.
   Ordinary managed and independent tmux Stop dispatch is covered under
   CLI-29. PTY evidence and consented follow-up are tracked below.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
@@ -4976,11 +4976,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     PTY and unscoped capture paths retain their existing behavior.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
-  after exact launch proof on the empty path and after the active-attempt
-  recheck on a claimed handoff. A winning marker suppresses the empty
-  fallback even if the notice write fails. The private
-  `TestManagedAgyLegacyDigestNoticeMatchesNative` pairs the exact empty and
-  merged continue bytes, marker name/mode and checklist settlement. Current
+  after exact launch proof. A winning marker suppresses the empty fallback
+  even if the notice write fails. The private
+  `TestManagedAgyLegacyDigestNoticeMatchesNative` pairs the exact notice bytes,
+  marker name/mode and claimant state with or without pending work. Current
   spelling, wrong session and a changed launch owner leave no marker.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
