@@ -995,6 +995,7 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for CodexLifecycle {
 
     fn host_evidence(
         &self,
+        deadline: std::time::Instant,
     ) -> Result<
         crate::runtime::lifecycle::HostEvidence,
         crate::runtime::lifecycle::LifecycleUnavailable,
@@ -1007,7 +1008,7 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for CodexLifecycle {
                 &crate::process::SupervisedProbeRunner,
                 CallerEnvironment::current(),
             )
-            .observe_host()
+            .observe_host_until(deadline)
             .map_err(|_| LifecycleUnavailable)?
             {
                 Some((HostAttribution::Independent, pid)) => HostEvidence::Independent {

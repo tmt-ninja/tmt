@@ -494,6 +494,7 @@ fn tool_completions_probe_only_when_storage_reports_waiting_and_never_write_the_
     impl RuntimeLifecycle for Probe {
         fn host_evidence(
             &self,
+            _deadline: std::time::Instant,
         ) -> Result<HostEvidence, tmt_adapters::runtime::lifecycle::LifecycleUnavailable> {
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(HostEvidence::Unsupported)
@@ -582,6 +583,7 @@ fn tool_completions_probe_only_when_storage_reports_waiting_and_never_write_the_
                 Run {
                     deadline: Instant::now() + Duration::from_secs(2),
                     learning: None,
+                    host: None,
                     event: SessionLearningEvent::from_hook_name(Some(event)),
                 },
                 || Ok(paths.clone()),
@@ -830,6 +832,7 @@ fn detaching_during_prompt_context_callback_refuses_context_and_emits_notice() {
             Run {
                 deadline: Instant::now() + Duration::from_secs(2),
                 learning: None,
+                host: None,
                 event: SessionLearningEvent::UserPromptSubmit,
             },
             |_stored, cb_paths, _| {

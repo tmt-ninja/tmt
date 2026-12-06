@@ -169,6 +169,12 @@ pub trait CommandRunner {
         None
     }
 
+    /// The process's command name exactly as `ps -o comm=` prints it, or None to retain the
+    /// ps read. Only Linux answers natively: there both read `/proc/<pid>/comm` (#7362).
+    fn process_name(&self, _pid: u64, _deadline: Instant) -> Option<String> {
+        None
+    }
+
     fn execute(&self, request: CommandRequest<'_>) -> Result<CommandOutput, CommandError>;
 
     /// One program that never forks, such as `ps`. The Unix runner keeps it in
@@ -256,6 +262,10 @@ impl<R: CommandRunner + ?Sized> CommandRunner for &R {
         (**self).process_link(pid, deadline)
     }
 
+    fn process_name(&self, pid: u64, deadline: Instant) -> Option<String> {
+        (**self).process_name(pid, deadline)
+    }
+
     fn process_observation(
         &self,
         pid: u64,
@@ -328,6 +338,10 @@ impl CommandRunner for SupervisedProbeRunner {
         process_info::link(pid, deadline)
     }
 
+    fn process_name(&self, pid: u64, deadline: Instant) -> Option<String> {
+        process_info::name(pid, deadline)
+    }
+
     fn process_observation(
         &self,
         pid: u64,
@@ -390,6 +404,10 @@ impl CommandRunner for UnixCommandRunner {
 
     fn process_link(&self, pid: u64, deadline: Instant) -> Option<ancestry::ProcessLink> {
         process_info::link(pid, deadline)
+    }
+
+    fn process_name(&self, pid: u64, deadline: Instant) -> Option<String> {
+        process_info::name(pid, deadline)
     }
 
     fn process_observation(

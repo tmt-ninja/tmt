@@ -154,6 +154,24 @@ pub fn command_chain<R: CommandRunner>(
     deadline: Instant,
 ) -> Result<Vec<(u32, String)>, AncestryError> {
     use std::collections::{HashMap, HashSet};
+    // A runner that reads links and `ps`-exact names natively walks with no subprocess
+    // (#7362); only one without both keeps the single ps read below.
+    if first > 1
+        && let Some(link) = runner.process_link(u64::from(first), deadline)
+        && let Some(name) = runner.process_name(u64::from(first), deadline)
+    {
+        let (walked, _) =
+            verified_native_walk(runner, u64::from(first), (link, Some(name)), deadline)?;
+        return walked
+            .into_iter()
+            .map(|(pid, name)| {
+                Ok((
+                    u32::try_from(pid).map_err(|_| AncestryError::Unavailable)?,
+                    name.ok_or(AncestryError::Unavailable)?,
+                ))
+            })
+            .collect();
+    }
     /// What the snapshot holds for one PID, before any of its fields are read.
     enum Rows<'a> {
         One(&'a str),
@@ -215,18 +233,55 @@ pub fn command_chain<R: CommandRunner>(
     Err(AncestryError::Unavailable)
 }
 
-/// The chain from native link reads alone: each link's pid, parent and start from one read,
-/// a parent never started after its child (a reused pid), and a second read of every link
-/// agreeing on all three. A read that fails, disagrees or sees a process that is not live
-/// fails closed; it is never completed with ps. PID 1 ends the chain unread.
+/// The chain from native link reads alone (#6705): pids nearest first, ending with PID 1
+/// when init parents it. See [`verified_native_walk`].
 fn native_link_chain<R: CommandRunner>(
     runner: &R,
     first: u64,
     first_link: ProcessLink,
     deadline: Instant,
 ) -> Result<Vec<u64>, AncestryError> {
-    let mut links: Vec<(u64, ProcessLink)> = Vec::new();
-    let (mut pid, mut link) = (first, first_link);
+    let (walked, init) = verified_native_walk(runner, first, (first_link, None), deadline)?;
+    let mut chain: Vec<u64> = walked.into_iter().map(|(pid, _)| pid).collect();
+    if init {
+        chain.push(1);
+    }
+    Ok(chain)
+}
+
+/// A verified native walk: each link's pid and (when asked for) name, nearest first, and
+/// whether PID 1 ends it.
+type NativeWalk = (Vec<(u64, Option<String>)>, bool);
+
+/// One verified native walk: each link's pid, parent and start (and, when `first` came
+/// with a name, its command name) from one read; a parent never started after its child
+/// (a reused pid); and a second read of every link agreeing on all of them. A read that
+/// fails, disagrees or sees a process that is not live fails closed; it is never
+/// completed with ps. Returns the links nearest first, and whether PID 1 (unread) ends it.
+fn verified_native_walk<R: CommandRunner>(
+    runner: &R,
+    first: u64,
+    first_read: (ProcessLink, Option<String>),
+    deadline: Instant,
+) -> Result<NativeWalk, AncestryError> {
+    let named = first_read.1.is_some();
+    let read = |pid: u64| -> Result<(ProcessLink, Option<String>), AncestryError> {
+        let link = runner
+            .process_link(pid, deadline)
+            .ok_or(AncestryError::Unavailable)?;
+        let name = if named {
+            Some(
+                runner
+                    .process_name(pid, deadline)
+                    .ok_or(AncestryError::Unavailable)?,
+            )
+        } else {
+            None
+        };
+        Ok((link, name))
+    };
+    let mut links: Vec<(u64, (ProcessLink, Option<String>))> = Vec::new();
+    let (mut pid, mut current) = (first, first_read);
     let mut init = false;
     for _ in 0..MAX_DEPTH {
         if pid <= 1 || pid > MAX_JS_SAFE_INTEGER || links.iter().any(|(seen, _)| *seen == pid) {
@@ -236,18 +291,18 @@ fn native_link_chain<R: CommandRunner>(
             return Err(timeout());
         }
         if !matches!(
-            link.observation,
+            current.0.observation,
             ProcessObservation::Live(_) | ProcessObservation::Stopped(_)
         ) {
             return Err(AncestryError::Unavailable);
         }
-        if let Some((_, child)) = links.last()
-            && link.start.later_than(child.start)
+        if let Some((_, (child, _))) = links.last()
+            && current.0.start.later_than(child.start)
         {
             return Err(AncestryError::Unavailable);
         }
-        let parent = link.parent;
-        links.push((pid, link));
+        let parent = current.0.parent;
+        links.push((pid, current));
         match parent {
             0 => break,
             1 => {
@@ -257,23 +312,23 @@ fn native_link_chain<R: CommandRunner>(
             _ => {}
         }
         pid = parent;
-        link = runner
-            .process_link(pid, deadline)
-            .ok_or(AncestryError::Unavailable)?;
+        current = read(pid)?;
     }
-    if !init && links.last().is_none_or(|(_, link)| link.parent != 0) {
+    if !init && links.last().is_none_or(|(_, (link, _))| link.parent != 0) {
         return Err(AncestryError::Unavailable);
     }
-    for (pid, link) in &links {
-        if runner.process_link(*pid, deadline).as_ref() != Some(link) {
+    for (pid, first_read) in &links {
+        if read(*pid)? != *first_read {
             return Err(AncestryError::Unavailable);
         }
     }
-    let mut chain: Vec<u64> = links.into_iter().map(|(pid, _)| pid).collect();
-    if init {
-        chain.push(1);
-    }
-    Ok(chain)
+    Ok((
+        links
+            .into_iter()
+            .map(|(pid, (_, name))| (pid, name))
+            .collect(),
+        init,
+    ))
 }
 
 fn native_chain_pids<R: CommandRunner>(
@@ -1426,5 +1481,121 @@ mod tests {
                 .native(700, 1, 2_000, 0),
         );
         assert!(unavailable(&zombie));
+    }
+
+    /// #7362: with native links and names, the named caller chain reads no `ps`. `names`
+    /// answers `process_name`; `renamed` answers a pid's second and later name reads.
+    struct NamedNative {
+        links: NativeOnly,
+        names: HashMap<u64, &'static str>,
+        renamed: HashMap<u64, &'static str>,
+        name_reads: RefCell<HashMap<u64, usize>>,
+    }
+    impl NamedNative {
+        fn new(links: NativeOnly) -> Self {
+            Self {
+                links,
+                names: HashMap::from([(1000, "codex"), (900, "zsh"), (700, "tmux: server")]),
+                renamed: HashMap::new(),
+                name_reads: RefCell::default(),
+            }
+        }
+    }
+    impl CommandRunner for NamedNative {
+        fn process_link(&self, pid: u64, deadline: Instant) -> Option<ProcessLink> {
+            self.links.process_link(pid, deadline)
+        }
+        fn process_name(&self, pid: u64, _: Instant) -> Option<String> {
+            let mut reads = self.name_reads.borrow_mut();
+            let count = reads.entry(pid).or_default();
+            *count += 1;
+            if *count > 1
+                && let Some(name) = self.renamed.get(&pid)
+            {
+                return Some((*name).to_owned());
+            }
+            self.names.get(&pid).map(|name| (*name).to_owned())
+        }
+        fn execute(&self, request: CommandRequest<'_>) -> Result<CommandOutput, CommandError> {
+            self.links.execute(request)
+        }
+    }
+
+    #[test]
+    fn native_links_and_names_build_the_named_chain_without_a_subprocess() {
+        let runner = NamedNative::new(NativeOnly::new(native_chain()));
+        assert_eq!(
+            command_chain(&runner, 1000, soon()).unwrap(),
+            [
+                (1000, "codex".to_owned()),
+                (900, "zsh".to_owned()),
+                (700, "tmux: server".to_owned())
+            ]
+        );
+        assert!(runner.name_reads.borrow().values().all(|reads| *reads == 2));
+    }
+
+    #[test]
+    fn a_named_native_chain_that_cannot_be_verified_fails_closed_without_ps() {
+        let unavailable = |runner: &NamedNative| {
+            matches!(
+                command_chain(runner, 1000, soon()),
+                Err(AncestryError::Unavailable)
+            )
+        };
+        // A name that changed between the reads: another program now holds the pid.
+        let mut renamed = NamedNative::new(NativeOnly::new(native_chain()));
+        renamed.renamed.insert(900, "sh");
+        assert!(unavailable(&renamed));
+        // A name missing mid-chain is never read from ps instead.
+        let mut nameless = NamedNative::new(NativeOnly::new(native_chain()));
+        nameless.names.remove(&900);
+        assert!(unavailable(&nameless));
+        // The link rules hold too: a reparent between reads, and a reused parent pid.
+        assert!(unavailable(&NamedNative::new(
+            NativeOnly::new(native_chain()).then(900, Some((500, 3_000, 0)))
+        )));
+        let reused = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 0)
+                .native(900, 700, 4_000, 1)
+                .native(700, 1, 2_000, 0),
+        );
+        assert!(unavailable(&NamedNative::new(reused)));
+    }
+
+    /// On Linux the native name is what `ps -o comm=` prints for the same process, the
+    /// 15-character kernel truncation included: both read `/proc/<pid>/comm`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_native_names_match_ps_comm_on_a_live_chain() {
+        let runner = crate::process::UnixCommandRunner;
+        let first = std::process::id();
+        let native = command_chain(&runner, first, soon()).unwrap();
+        assert!(!native.is_empty());
+        let pids = native
+            .iter()
+            .map(|(pid, _)| pid.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let output = std::process::Command::new("ps")
+            .args(["-o", "pid=,comm=", "-p", &pids])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        for (pid, name) in &native {
+            let row = text
+                .lines()
+                .find(|line| line.split_whitespace().next() == Some(&pid.to_string()))
+                .unwrap_or_else(|| panic!("{pid} not in ps"));
+            let comm = row
+                .trim_start()
+                .split_once(char::is_whitespace)
+                .unwrap()
+                .1
+                .trim();
+            assert_eq!(comm, name, "{pid}");
+            assert!(name.chars().count() <= 15, "{name}");
+        }
     }
 }

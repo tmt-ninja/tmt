@@ -93,6 +93,25 @@ pub(super) fn link(pid: u64, deadline: Instant) -> Option<ProcessLink> {
     })
 }
 
+/// The command name as `ps -o comm=` prints it; Linux only, where both read
+/// `/proc/<pid>/comm`. Elsewhere ps prints argv[0], which no native read here gives.
+pub(super) fn name(pid: u64, deadline: Instant) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let raw = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
+        let name = tmt_sys::process_name(raw)?;
+        (Instant::now() < deadline).then_some(name)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, deadline);
+        None
+    }
+}
+
 pub(super) fn parent(pid: u64, deadline: Instant) -> Option<u64> {
     if Instant::now() >= deadline {
         return None;
