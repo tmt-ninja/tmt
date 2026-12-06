@@ -161,14 +161,16 @@ func lowercaseName(target string) string {
 	return lower.String(result.String())
 }
 
+// IsPaneTarget uses this process's registered hosts (native is_pane_target).
 func IsPaneTarget(value string) bool {
-	return (HostTargets{}).IsPaneTarget(value)
+	return RegisteredHostTargets().IsPaneTarget(value)
 }
 
-// ValidateName checks a new name against the built-in target grammars and
-// applies the length limit. Existing identities may retain older names.
+// ValidateName checks a new name against this process's registered target
+// grammars (native validate_name) and applies the length limit. Existing
+// identities may retain older names.
 func ValidateName(value string) (ValidatedName, error) {
-	return (HostTargets{}).ValidateName(value)
+	return RegisteredHostTargets().ValidateName(value)
 }
 
 func ValidateExistingName(value string) (ValidatedName, error) {

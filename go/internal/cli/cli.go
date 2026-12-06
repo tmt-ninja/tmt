@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -33,6 +35,7 @@ var Version = "0.0.0-go-dev"
 // Main runs one invocation and returns the process exit status.
 func Main(args []string, stdout, stderr io.Writer) int {
 	app := systemApplication()
+	app.registerHosts = true
 	if executable, err := os.Executable(); err == nil {
 		app.hookFlusherExecutable = executable
 		app.launch = app.launchForeground
@@ -75,6 +78,9 @@ type application struct {
 	upgradeSource         coreUpgradeSource
 	upgradeRunner         ports.Process
 	upgradeTerminal       *upgradeTerminal
+	// registerHosts is set only by Main, the one invocation of a process:
+	// core's host registry is written once per process.
+	registerHosts bool
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -238,6 +244,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
 	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
+	if app.registerHosts && registersExternalHosts(invocation) {
+		// Native main.rs:173 register_approved: approved hosts' pane IDs and
+		// targets are known to every name check and identity lookup.
+		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())
+	}
 	if workspaceRefreshEligible(invocation) {
 		defer func() {
 			if buffered, ok := stdout.(interface{ Flush() error }); ok && buffered.Flush() != nil {

@@ -3683,7 +3683,19 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   row where native registration and listing can each probe. Go keeps
   detected listings, workspace recovery, explicit driver management and
   paths that bypass ordinary dispatch on their existing approval policy.
-  The remaining non-tmux caller and target routing gaps stay open.
+  Approved host grammars are registered once per process like native
+  main.rs:173 register_approved (tmt-core host.rs register_external_hosts):
+  core.RegisterExternalHosts runs at CLI dispatch for every invocation but
+  discover, guarded add (each registers its own admitted drivers) and
+  providers show, and at `api` entry, since native's api also reaches
+  main.rs:173. The package-level name and identity helpers (ValidateName,
+  IsPaneTarget, ResolveIdentity, FindIdentityByName, AddressesPane) consult
+  it, so every command and api operation reads approved targets as native.
+  Only Main registers; in-process tests never do.
+  `TestRegisteredHostsReserveTargetsOncePerProcess`,
+  `TestRegistersExternalHostsLikeNativeMain` and the pair
+  `TestApprovedHostTargetIsNoNameMatchesNative` ('run h1 claude', 'stop h1',
+  'identity create h1' with an approved h{n} herdr driver) pin it.
 - [x] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
   Installed extension help uses the native opaque tail plus `--help`, keeps
   core precedence, and skips workspace dispatch markers. The unchanged
