@@ -1414,7 +1414,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   expect(f.entries).toHaveLength(6);
   // The anchored composer shares draft editing but cannot publish Ask or Post.
   await page
-    .locator('.tmt-side-panel')
+    .locator('.tmt-side-panel[aria-label="Page panel"]')
     .getByRole('button', { name: 'Close (Esc)', exact: true })
     .click();
   async function annotate() {
@@ -1819,7 +1819,7 @@ for (const width of [1440, 390])
         await expect(page.getByTestId('ask-reply')).toHaveText('Draft recovery reply');
         if (surface === 'Chat')
           await page
-            .locator('.tmt-side-panel')
+            .locator('.tmt-side-panel[aria-label="Page panel"]')
             .getByRole('button', { name: 'Close (Esc)', exact: true })
             .click();
         await backToList(page);
@@ -2161,7 +2161,7 @@ test('an upgraded server shows the update row in the shell bar without covering 
       await page.screenshot({ path: testInfo.outputPath(`update-chat-${theme}-${width}.png`) });
     }
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     // The annotate window opens in Comments, beside the row as well.

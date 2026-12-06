@@ -142,7 +142,7 @@ test('a document file still downloads and previews after another browser combine
       await sendChat(other, await composeChat(other, agent, `Question ${question}`));
     await expect(other.getByTestId('chat-panel').getByTestId('ask-entry')).toHaveCount(3);
     await other
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     await (await pageAction(other, 'About this page')).click();

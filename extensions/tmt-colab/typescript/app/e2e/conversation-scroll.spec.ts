@@ -249,7 +249,7 @@ for (const surface of ['chat'] as const) {
     await expect(jump).toBeVisible();
     await scroll(history, 0);
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     await expect(window).not.toBeVisible();

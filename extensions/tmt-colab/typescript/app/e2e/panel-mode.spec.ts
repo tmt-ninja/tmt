@@ -24,14 +24,16 @@ async function open(page: Page, width: number, height = 900) {
 }
 
 /** How the side panel meets the page at a window width (#7026): from 1280px it pushes the page and
- * its bar, narrower it lies over the page, and on a phone it is a sheet along the bottom. */
+ * its bar, narrower it lies over the page, and on a phone the sheet sits above the rail. */
 async function expectPlacement(page: Page, width: number) {
-  const side = page.locator('#ask-page-fixture .tmt-side-panel');
+  const side = page.locator('#ask-page-fixture .tmt-side-panel[aria-label="Page panel"]');
   const shell = page.locator('#ask-page-fixture .tmt-ui-shell');
   const box = (await side.boundingBox())!;
   if (width <= 760) {
     expect(box).toMatchObject({ x: 0, width });
-    expect(box.y + box.height).toBeCloseTo(900, 0);
+    const rail = (await page.locator('#ask-page-fixture .tmt-side-rail').boundingBox())!;
+    expect(box.y + box.height).toBe(900 - 72);
+    expect(box.y + box.height).toBeLessThanOrEqual(rail.y);
     return;
   }
   expect(box).toMatchObject({ x: width - 56 - 384, y: 0, width: 384, height: 900 });

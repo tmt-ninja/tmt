@@ -177,45 +177,53 @@ export interface BrowserSidePanelRegion {
   footer?: ReactNode;
 }
 
-export interface BrowserSidePanelProps {
+interface BrowserSidePanelChrome {
   /** The id the rail's openers name in `controls`. */
   id: string;
   open: boolean;
-  /** The tab list's name, such as "Discussion". */
   label: string;
-  tabs: readonly BrowserTab[];
-  current: string;
-  onTab(
-    id: string,
-    reason: BrowserTabSelectReason,
-    event: KeyboardEvent<HTMLButtonElement> | MouseEvent<HTMLButtonElement>,
-  ): void;
   closeLabel: string;
+  /** In the phone layout, leave the rail available to switch panels. */
+  aboveRail?: boolean;
   onDismiss(reason: BrowserSidePanelDismissReason, event: SyntheticEvent): void;
   /** Where focus goes on close when the control that opened the panel is gone. */
   focusFallback?(): HTMLElement | null;
-  /** The rail's scope (see `BrowserSideRailProps.scope`): a hosted page's panel lies over it. */
+  /** The rail's scope: a hosted page's panel lies over it. */
   scope?(): HTMLElement | null;
-  /** Each tab's region. Every tab stays mounted, so a draft or a scroll position survives a switch. */
-  children(tab: BrowserTab): BrowserSidePanelRegion;
+}
+
+export type BrowserSidePanelProps = BrowserSidePanelChrome &
+  (
+    | {
+        tabs: readonly BrowserTab[];
+        current: string;
+        onTab(
+          id: string,
+          reason: BrowserTabSelectReason,
+          event: KeyboardEvent<HTMLButtonElement> | MouseEvent<HTMLButtonElement>,
+        ): void;
+        /** Every tab stays mounted so drafts and scroll position survive switching. */
+        children(tab: BrowserTab): BrowserSidePanelRegion;
+        region?: never;
+      }
+    | { region: BrowserSidePanelRegion; tabs?: never }
+  );
+
+function SidePanelRegion({ caption, body, footer }: BrowserSidePanelRegion) {
+  return (
+    <div className="tmt-side-panel-region">
+      {caption && <div className="tmt-side-panel-caption">{caption}</div>}
+      <div className="tmt-side-panel-body">{body}</div>
+      {footer && <div className="tmt-side-panel-footer">{footer}</div>}
+    </div>
+  );
 }
 
 /** The rail's panel (#7026): Chat and comments as tabs in one 384px region. From 1280px it pushes
  * the page and its bar; narrower it lies over the page; on a phone it is a sheet over the bottom
- * bar. Non-modal: no trap, no inert page; Escape and Close end it and focus returns to its opener. */
-export function BrowserSidePanel({
-  id,
-  open,
-  label,
-  tabs,
-  current,
-  onTab,
-  closeLabel,
-  onDismiss,
-  focusFallback,
-  scope,
-  children,
-}: BrowserSidePanelProps) {
+ * bar unless the host keeps that bar available. Non-modal: no trap, no inert page; Escape and Close end it and focus returns to its opener. */
+export function BrowserSidePanel(props: BrowserSidePanelProps) {
+  const { id, open, label, closeLabel, aboveRail, onDismiss, focusFallback, scope } = props;
   const [node, setNode] = useState<HTMLElement | null>(null);
   const latest = useRef({ focusFallback });
   latest.current = { focusFallback };
@@ -227,9 +235,11 @@ export function BrowserSidePanel({
     // Focus starts on the selected tab, the panel's first control, unless the host already moved it
     // into the panel, as a new thread's field does.
     if (!node.contains(document.activeElement))
-      node.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({
-        preventScroll: true,
-      });
+      node
+        .querySelector<HTMLElement>('[role="tab"][aria-selected="true"], .tmt-side-panel-title')
+        ?.focus({
+          preventScroll: true,
+        });
     return () => {
       const active = document.activeElement;
       // A non-modal region never reclaims focus the person already moved into the page.
@@ -237,11 +247,21 @@ export function BrowserSidePanel({
         restoreOverlayFocus(origin, latest.current.focusFallback);
     };
   }, [open, node]);
+  const close = (
+    <BrowserIconAction
+      type="button"
+      variant="text"
+      label={closeLabel}
+      icon={<X />}
+      onActivate={(event) => onDismiss('close', event)}
+    />
+  );
   return (
     <aside
       ref={setNode}
       id={id}
       className="tmt-side-panel"
+      data-above-rail={aboveRail || undefined}
       hidden={!open}
       aria-label={label}
       onKeyDown={(event) => {
@@ -258,33 +278,28 @@ export function BrowserSidePanel({
       }}
     >
       <span className="tmt-side-panel-grip" aria-hidden="true" />
-      <BrowserTabs
-        label={label}
-        tabs={tabs}
-        selected={current}
-        onSelect={onTab}
-        variant="flat"
-        status={
-          <BrowserIconAction
-            type="button"
-            variant="text"
-            label={closeLabel}
-            icon={<X />}
-            onActivate={(event) => onDismiss('close', event)}
-          />
-        }
-      >
-        {(tab) => {
-          const region = children(tab);
-          return (
-            <div className="tmt-side-panel-region">
-              {region.caption && <div className="tmt-side-panel-caption">{region.caption}</div>}
-              <div className="tmt-side-panel-body">{region.body}</div>
-              {region.footer && <div className="tmt-side-panel-footer">{region.footer}</div>}
-            </div>
-          );
-        }}
-      </BrowserTabs>
+      {props.tabs ? (
+        <BrowserTabs
+          label={label}
+          tabs={props.tabs}
+          selected={props.current}
+          onSelect={props.onTab}
+          variant="flat"
+          status={close}
+        >
+          {(tab) => <SidePanelRegion {...props.children(tab)} />}
+        </BrowserTabs>
+      ) : (
+        <>
+          <header className="tmt-side-panel-header">
+            <h2 className="tmt-side-panel-title" tabIndex={-1}>
+              {label}
+            </h2>
+            {close}
+          </header>
+          <SidePanelRegion {...props.region} />
+        </>
+      )}
     </aside>
   );
 }

@@ -67,22 +67,10 @@ function FileAction({
   );
 }
 
-export function ResourcesPanel({
-  view,
-  context,
-  binding,
-  blocked,
-  openLink,
-  openOriginal,
-}: {
-  view: PageView;
-  context: Parameters<typeof projectPageResources>[1];
-  binding?: PageBinding;
-  blocked?: boolean;
-  openLink: (href: string) => void;
-  openOriginal: (source: ResourceOccurrence) => void;
-}) {
-  const [search, setSearch] = useState('');
+export function usePageResources(
+  view: PageView,
+  context: Parameters<typeof projectPageResources>[1],
+) {
   const [projected, setProjected] = useState<{
     context: typeof context;
     threads: PageView['threads'];
@@ -90,17 +78,9 @@ export function ResourcesPanel({
     resources?: PageResource[];
     failed?: true;
   }>();
-  const [showRemoved, setShowRemoved] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-  const [rename, setRename] = useState<{
-    row: PageResource;
-    title: string;
-    revision: Promise<string>;
-  }>();
-  const id = useId();
-  const { threads, asks } = view;
+  const { threads, asks, discussionPending } = view;
   useEffect(() => {
+    if (discussionPending) return;
     let current = true;
     void projectPageResources({ threads, asks }, context).then(
       (resources) => {
@@ -113,12 +93,48 @@ export function ResourcesPanel({
     return () => {
       current = false;
     };
-  }, [threads, asks, context]);
+  }, [threads, asks, context, discussionPending]);
 
   const result =
-    projected?.context === context && projected.threads === threads && projected.asks === asks
+    !discussionPending &&
+    projected?.context === context &&
+    projected.threads === threads &&
+    projected.asks === asks
       ? projected
       : undefined;
+  if (!result) return;
+  return {
+    resources: result.resources,
+    active: result.resources?.filter((row) => !view.resources?.entries[row.key]?.removed),
+    failed: result.failed,
+  };
+}
+
+export function ResourcesPanel({
+  view,
+  result,
+  binding,
+  blocked,
+  openLink,
+  openOriginal,
+}: {
+  view: PageView;
+  result: ReturnType<typeof usePageResources>;
+  binding?: PageBinding;
+  blocked?: boolean;
+  openLink: (href: string) => void;
+  openOriginal: (source: ResourceOccurrence) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [showRemoved, setShowRemoved] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [rename, setRename] = useState<{
+    row: PageResource;
+    title: string;
+    revision: Promise<string>;
+  }>();
+  const id = useId();
   const owner =
     !blocked && binding?.canMetadata?.() && binding.metadata && binding.metadataRevision;
   const overrides = view.resources?.entries;
@@ -150,9 +166,8 @@ export function ResourcesPanel({
   };
 
   const query = search.trim().toLocaleLowerCase();
-  const rows = (result?.resources ?? []).filter((resource) => {
+  const rows = ((showRemoved ? result?.resources : result?.active) ?? []).filter((resource) => {
     const override = overrides?.[resource.key];
-    if (override?.removed && !showRemoved) return false;
     const terms = [
       override?.title ?? override?.agentTitle?.value ?? resource.title,
       resource.target.kind === 'attachment'
@@ -213,7 +228,7 @@ export function ResourcesPanel({
       {error && !rename && <p role="alert">{error}</p>}
       {result?.failed ? (
         <p role="alert">{labels.readFailed}</p>
-      ) : !result || view.discussionPending ? (
+      ) : !result ? (
         <p role="status">{labels.loading}</p>
       ) : rows.length === 0 ? (
         <p>{query ? labels.noMatch : labels.empty}</p>

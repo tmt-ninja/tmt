@@ -646,12 +646,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   background: color-mix(in srgb, var(--tmt-ui-color-text) 16%, transparent);
   color: inherit;
 }
-.structured-page-stage[data-annotation-mode] .tmt-block {
-  cursor: crosshair;
-}
-.structured-page-stage[data-annotation-mode] .tmt-block iframe {
-  pointer-events: none;
-}
 .tmt-block-doc[data-comment-lane] {
   /* Keep the narrow editing handle inside the text edge. */
   --tmt-block-handle-end: 8px;
@@ -697,6 +691,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 @media (max-width: 900px) {
   .structured-comment-action {
     display: none;
+  }
+  .tmt-block[data-readonly] > .structured-comment-action {
+    display: flex;
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 @media (max-width: 640px) {
@@ -2996,7 +2995,6 @@ p.question-history,
     );
   }
   .structured-layout > .page-outline[data-strip] .page-outline-float {
-    inset-inline-start: 0;
     inline-size: calc(var(--colab-outline-pinned-width) + var(--tmt-ui-space-l));
   }
 
@@ -3030,9 +3028,6 @@ p.question-history,
   }
   .html-outline:has(> .page-outline:is([data-strip], [data-inline-pinned])) {
     inset-inline: var(--tmt-ui-shell-bar-padding) auto;
-  }
-  .html-outline .page-outline-float {
-    inset-inline-start: 0;
   }
   .canvas[data-layout='column']:has(
       > .html-outline > .page-outline:is([data-strip], [data-inline-pinned])

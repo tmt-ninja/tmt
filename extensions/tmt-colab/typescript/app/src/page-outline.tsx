@@ -344,6 +344,22 @@ export function PageOutline({
         aria-hidden="true"
       />
     );
+  function scrollToHeading(index: number, keyboard: boolean) {
+    const { id } = headings[index]!;
+    const target = locate(id);
+    setCurrent(index);
+    if (!target) return;
+    window.clearTimeout(jump.current?.timer);
+    jump.current = {
+      id,
+      headingTop: target.top(),
+      // A jump to the current position may produce no scrollend.
+      timer: window.setTimeout(() => {
+        if (jump.current) jump.current.settledAt = scrollY;
+      }, 500),
+    };
+    target.scrollTo(keyboard);
+  }
   // One list of headings: in the column, the phone bar, the compact menu and the strip's float.
   function rows() {
     return (
@@ -366,29 +382,14 @@ export function PageOutline({
               aria-current={index === current ? 'location' : undefined}
               onClick={(event) => {
                 const keyboard = event.detail === 0;
-                const target = locate(heading.id);
-                const scrollToHeading = () => {
-                  setCurrent(index);
-                  if (!target) return;
-                  window.clearTimeout(jump.current?.timer);
-                  jump.current = {
-                    id: heading.id,
-                    headingTop: target.top(),
-                    // A jump to the current position may produce no scrollend.
-                    timer: window.setTimeout(() => {
-                      if (jump.current) jump.current.settledAt = scrollY;
-                    }, 500),
-                  };
-                  target.scrollTo(keyboard);
-                };
                 if (strip) {
                   if (!inlinePinned && !keyboard)
                     pickedAt.current = { x: event.clientX, y: event.clientY };
-                  scrollToHeading();
+                  scrollToHeading(index, keyboard);
                 } else if (menu) {
                   setMenuOpen(false);
                   toggle.current?.focus();
-                  scrollToHeading();
+                  scrollToHeading(index, keyboard);
                 } else if (innerWidth <= 640) {
                   setPreference(false);
                   try {
@@ -397,8 +398,8 @@ export function PageOutline({
                     /* Optional preference. */
                   }
                   // Let the phone list close before starting the jump and tracking its scroll.
-                  requestAnimationFrame(scrollToHeading);
-                } else scrollToHeading();
+                  requestAnimationFrame(() => scrollToHeading(index, keyboard));
+                } else scrollToHeading(index, keyboard);
               }}
             >
               <OutlineRow
@@ -481,8 +482,17 @@ export function PageOutline({
           className="page-outline-strip"
           aria-expanded={open}
           aria-label={text.outline}
-          // A pointer's hover has opened it already; a key toggles it.
-          onClick={(event) => setFloating(event.detail === 0 ? !floating : true)}
+          onClick={(event) => {
+            if (event.detail === 0) {
+              setFloating(!floating);
+              return;
+            }
+            setFloating(true);
+            const tick = (event.target as Element).closest<HTMLElement>('[data-outline-index]');
+            if (!tick) return;
+            pickedAt.current = { x: event.clientX, y: event.clientY };
+            scrollToHeading(Number(tick.dataset.outlineIndex), false);
+          }}
         >
           <span
             ref={stripTicks}
@@ -496,6 +506,7 @@ export function PageOutline({
               const bars = group.items.map(({ heading, index }) => (
                 <OutlineBar
                   key={heading.id}
+                  index={index}
                   level={heading.level}
                   topic={heading.topic}
                   section={bySection.get(heading.id)}
@@ -717,12 +728,14 @@ function OutlineRow({
 /** The strip's mark for one heading (#6953): a short bar filled to the section's share, in its tone
  * when it waits or is blocked; a plain heading is a thin rule. A level-3 heading's bar is shorter. */
 function OutlineBar({
+  index,
   level,
   topic,
   section,
   count,
   current,
 }: {
+  index: number;
   level: number;
   /** A topic H2's tick is thick and long (#7243). */
   topic?: boolean;
@@ -735,6 +748,7 @@ function OutlineBar({
   return (
     <span
       className="page-outline-bar"
+      data-outline-index={index}
       data-level={level}
       data-topic={topic ? '' : undefined}
       data-plain={share === undefined ? '' : undefined}

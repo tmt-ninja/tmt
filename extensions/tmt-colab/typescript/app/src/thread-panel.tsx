@@ -901,6 +901,7 @@ export function ThreadPanel({
   numbers: suppliedNumbers,
   creationRecipient,
   hideHeader = false,
+  blockPage = false,
   threads,
   resolved,
   anchorsChecked,
@@ -930,6 +931,7 @@ export function ThreadPanel({
 }: {
   creationRecipient?: CreatorTarget;
   hideHeader?: boolean;
+  blockPage?: boolean;
   threads: readonly ThreadView[];
   numbers?: ReadonlyMap<string, number>;
   resolved: readonly string[];
@@ -976,7 +978,9 @@ export function ThreadPanel({
       <h3>{threads.length ? text.commentsEmptyTitle : text.commentsEmptyNone}</h3>
       <p>
         {!threads.length
-          ? text.commentsEmptyNoneHint
+          ? blockPage
+            ? text.commentsEmptyBlocksHint
+            : text.commentsEmptyNoneHint
           : threads.some((thread) => !thread.deleted && !isOpenThread(thread))
             ? text.commentsResolvedHint
             : text.commentsEmptyCaughtUp}

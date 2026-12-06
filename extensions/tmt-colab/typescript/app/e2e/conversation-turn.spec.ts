@@ -699,14 +699,15 @@ for (const width of [1440, 390])
       expect(resized.history.height).toBeLessThan(long.history.height);
       expect(resized.historyOverflow).toBeGreaterThan(0);
       if (width === 390) {
-        // With room for only the stationary controls, history yields all its height.
-        // The phone's panel is a sheet of 85% of the window (#7026): the window that leaves it just
-        // its tab row and composer.
+        // At the original minimum, the sheet still fits the stationary controls and history yields.
         await page.setViewportSize({
           width,
           height: Math.ceil((resized.drawer.height - resized.history.height) / 0.85),
         });
         const minimum = await chatGeometry(window);
+        const rail = (await page.locator('#ask-page-fixture .tmt-side-rail').boundingBox())!;
+        expect(rail.y + rail.height).toBe(minimum.viewport.height);
+        expect(minimum.drawer.bottom).toBeLessThanOrEqual(rail.y);
         visibleChatComposer(minimum);
         expect(minimum.composer.height).toBeCloseTo(long.composer.height, 1);
         expect(minimum.history.height).toBeLessThanOrEqual(1);
@@ -1291,7 +1292,9 @@ for (const [width, theme] of [
     await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
     const panel = page.getByTestId('chat-panel');
     await expect(
-      page.locator('.tmt-side-panel').getByRole('button', { name: 'Close (Esc)', exact: true }),
+      page
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
+        .getByRole('button', { name: 'Close (Esc)', exact: true }),
     ).toBeVisible();
     await expect(panel.locator('.chat-empty h3')).toHaveText(text.chatEmpty);
     await expect(panel.locator('.chat-empty p')).toHaveText(text.chatEmptyHint);

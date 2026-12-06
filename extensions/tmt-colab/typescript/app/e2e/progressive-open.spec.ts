@@ -88,50 +88,6 @@ for (const width of [1440, 390])
     await capture(page, 'verified', width);
   });
 
-test('Enter on Selection mode waits for verification and clears the selected heading', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-  await run(page, 'mount', {
-    structuredOutline: true,
-    selectOutlineBlocks: true,
-    discussionPending: true,
-  });
-
-  const outline = page.getByRole('navigation', { name: 'Page outline' });
-  const strip = outline.locator('.page-outline-strip');
-  await strip.focus();
-  if ((await strip.getAttribute('aria-expanded')) === 'false') await page.keyboard.press('Enter');
-  await expect(strip).toHaveAttribute('aria-expanded', 'true');
-  await outline.getByRole('button', { name: /^Details/ }).press('Enter');
-  const heading = page.locator('[data-block-id]').filter({
-    has: page.getByRole('heading', { name: 'Details', exact: true }),
-  });
-  const selected = page.locator('.structured-page-stage [data-selected]');
-  await expect(heading).toHaveAttribute('data-selected', '');
-  await expect(selected).toHaveCount(1);
-  const select = page.getByRole('button', { name: 'Selection mode', exact: true });
-  await expect(select).toHaveAttribute('aria-pressed', 'false');
-  for (
-    let i = 0;
-    i < 100 && !(await select.evaluate((node) => node === document.activeElement));
-    i++
-  )
-    await page.keyboard.press('Tab');
-  await expect(select).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(select).toBeFocused();
-  await expect(select).toHaveAttribute('aria-pressed', 'false');
-  await expect(heading).toHaveAttribute('data-selected', '');
-  await expect(page.locator('.tmt-side-rail').getByRole('status')).toHaveText('Loading comments…');
-
-  await run(page, 'verifyDiscussion');
-  await expect(select).toHaveAttribute('aria-pressed', 'true');
-  await expect(selected).toHaveCount(0);
-  await expect(select).toBeFocused();
-});
-
 for (const drawer of ['Comments', 'Chat'] as const)
   test(`the ${drawer} drawer says comments are loading, offers no composer, then fills in`, async ({
     page,

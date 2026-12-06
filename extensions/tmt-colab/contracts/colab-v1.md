@@ -2974,9 +2974,9 @@ An HTML page refuses creating block anchors but reads existing ones as orphaned 
 after a structured page is reverted. A block reference is cosmetic placement, never authority. The decoder admits only
 these exact fields; an explicit null quote is invalid. `vectors/discussion-v1.json`
 (`blockAnchorCases`) pins browser/native admission.
-The structured editor opens the same whole-block composer from the grip menu or, when
-there is room outside the block, the desktop Comment button. These actions require the
-same discussion admission as Selection mode.
+The structured editor opens the whole-block composer from the grip menu or the Comment
+button. Selecting text offers Annotate. Block pages have no Selection mode or C shortcut.
+These comment actions require an admitted discussion binding.
 
 Quote anchors use the W3C Web Annotation TextQuoteSelector fields
 [`exact`, `prefix`, `suffix`](https://www.w3.org/TR/annotation-model/#text-quote-selector).
@@ -2999,8 +2999,8 @@ The bootstrap hides the affordance while a pointer drag or keyboard selection is
 progress and captures after release (coalescing other selection changes at the next
 animation frame). Its rectangle follows the selection's focus end, including backward
 selections; layout updates refresh only completed selections. Legacy text-only messages
-supply no anchor. Unmodified, non-repeating C annotates an existing completed selection while mode is
-off; otherwise it toggles parent-owned selection mode. It stays outside
+supply no anchor. In a rendered HTML page, unmodified, non-repeating C annotates an existing
+completed selection while mode is off; otherwise it toggles parent-owned selection mode. It stays outside
 input/textarea/select/contenteditable/textbox targets, with all modifiers, handled-event,
 IME and keyCode 229 guards. The frame requests only `type:"colab.render.toggle-selection",renderId`;
 the parent enables it only for the admitted comment surface. Its bound port projection is
@@ -3019,7 +3019,7 @@ same text on one page would quote alike, so Design writes each example's `<compo
 visible label line inside its root. Textless clicks
 show a temporary polite hint and create nothing. Starting a comment keeps selection mode as it
 was (#6725): Escape closes the comment's window first and leaves the mode only on a later press,
-so annotating block after block needs no toggle each time. Each mode projection clears the
+so picking another HTML element needs no toggle each time. Each mode projection clears the
 renderer's completed-selection gesture marker; the parent remains the sole mode owner.
 Source replacement reprojects mode; page changes reset it. Readers have no toggle. Toggling never prepares or sends an Ask.
 Escape consumes one level: a nested menu or mention list, then the active window or drawer (Chat closes even during a send, keeping its draft and the send, and a failure before recording after closing is named in the page alert row whose Open action reopens Chat with its failed row, draft and files; Discussion closes without losing its draft, while an in-flight send or status change holds the panel), then the anchored window (draft retained; a pending send keeps running; a failure before recording after closing, whether a first comment or reply, is named in a page alert row whose Open action restores that same window with its failed row, draft and files), then selection mode. A failed first comment also reopens on the same quote. Editing a failed row, deliberately clearing its text and closing releases the retained failure and alert; Send's automatically cleared field never discards it. The frame sends only `type:"colab.render.key",renderId,key` with the closed key set `Escape|@`, a current-render cosmetic notification to the same parent ladder; it grants no write authority. A separate seven-key `K` branch carries only `type`, `renderId`, `key`, and boolean `ctrlKey`, `metaKey`, `altKey`, `shiftKey`; the parent requires the current ready frame, exact keys and platform modifier with Alt/Shift false, and may only open its inert quick switcher. This key request cannot choose a page, navigate, close another overlay or send; selection requires a trusted parent action. Page-link requests have only the bounded activation/confirmation exception above. Outside the composer, the C editing/IME/repeat/modifier guards apply to Escape too. The bottom-right toggle stays at its content inset; horizontally overlapping anchored windows fit above its reserved strip instead of moving it into the header.
@@ -3116,7 +3116,8 @@ Structured documents reserve one 28 px comment lane at their inline end from fir
 leave every row's text measure unchanged. A structured marker follows the first rendered line
 of its exact quote within the anchored block. Whole-block comments and missing or ambiguous quote
 matches use the block start. Targets that would overlap are spaced down the lane, and the desktop
-Comment action uses the first available target position.
+Comment action uses the first available target position. On phones, readers with comment
+permission and no edit permission can use the block Comment action directly in the lane.
 
 ### Structured pages (#6004)
 
@@ -3729,6 +3730,10 @@ Page progress is derived at read time and never stored in the page or used to ch
 `tmt colab page state PAGE todo|in-progress|done [--json]` writes a manual state; `tmt colab show PAGE --json` returns state and progress; `tmt colab ls --json` returns state. Owner page-list rows likewise carry state, not the progress buckets, to stay within the bounded discovery response. The existing owner-only per-page summary-details read carries the state and progress pair when its projection is fresh; pending, unreadable, or shell projections yield no progress. Mounted page reads return this bounded projection when available. A share reader gets its state from the encrypted fold and progress `null`. `ls --state` selects known pages in an explicit state and never matches shells. It succeeds when a page is unreadable and reports those page IDs in the top-level `stateUnavailable` array (and in text output), so callers know the filtered result may be incomplete. The list's stage (below) is derived from the same direct sub-pages.
 
 ### Page resources (#7322)
+
+The page rail opens Resources directly in its own panel. Its count is the admitted,
+non-removed resource inventory shown by the default list. Search narrows the view.
+The owner's Show removed filter reveals retained tombstones.
 
 An HTML page or a page of blocks may carry `meta.resources` in its encrypted content document.
 It is a closed value `{version:1,entries}`. An entry key is `url:`, `colab:` or `attachment:`
@@ -4809,16 +4814,14 @@ authority.
 
 ### Page Chat (#1645)
 
-The Chat action in the page's dock opens the retained non-modal Chat window without resizing or
-reflowing the page. The dock holds selection-mode, Chat and Comments actions in that order,
-with the Comments count and unread attention retained. Comments and Chat actions hide while an
-annotation window is open; in selection mode they stay beside the pressed mode, and opening either
-leaves the mode (#6725). The dock remains visible while either window is open; the
-window clips to the dock during its motion, with no animation under reduced motion. Chat and Discussion share the same position and size; the page remains
-clickable, selectable and scrollable. Close or Escape retains the draft and returns focus to
-the opener when appropriate; a Discussion opened by a marker returns to that marker when available.
-No close action sends a message. Chat keeps its audience caption.
-Messages scroll inside it; one shared plaintext message input remains at the bottom.
+Chat and Comments open in the page rail's non-modal conversation panel. The rail also offers
+To-dos when available and a separate Resources panel. HTML pages retain Selection mode
+for picking rendered elements. Block pages use text selection or a block's Comment action.
+A panel pushes the page at desktop width when there is room and otherwise lies over it.
+Switching panels preserves Chat and Comments drafts and the mounted To-dos view. Close or
+Escape retains the draft and returns focus to the opener when appropriate. A Discussion
+opened by a marker returns to that marker when available. No close action sends a message.
+Chat keeps its audience caption, scrollable history and shared message input.
 Chat uses the same shared history owner and scroll policy as inline annotation
 conversations: it opens at the bottom and follows new record identities within
 24px of the bottom. Above that threshold, arrivals preserve the reading position
