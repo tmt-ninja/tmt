@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestGrammarRecognizesAliasesAndDataBoundaries(t *testing.T) {
@@ -105,6 +108,77 @@ func TestHelpAndVersionUseNoDataRoot(t *testing.T) {
 	if status := Main([]string{"-V"}, &stdout, &stderr); status != 0 || stdout.String() != Version+"\n" || stderr.Len() != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q", status, &stdout, &stderr)
 	}
+}
+
+func TestBareRootHelpSharesExtensionInventory(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	env["TMT_GO_HOME"] = filepath.Join(world, "unused-go")
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	fakeOps := filepath.Join(env["PATH"], "tmt-ops")
+	if err := os.WriteFile(fakeOps, []byte("#!/bin/sh\n: > \"$HOME/extension-executed\"\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotInstallFixture(t, world)
+	check := func(t *testing.T, binary string, run func(...string) string) string {
+		t.Helper()
+		var inventory extensionListReport
+		if err := json.Unmarshal([]byte(run("extension", "ls", "--json")), &inventory); err != nil {
+			t.Fatal(err)
+		}
+		lines := []string{"Start here:"}
+		exploresOps := false
+		for _, action := range inventory.Guidance.Actions {
+			lines = append(lines, "  "+extensionCommand(action.Args)+"  — "+action.Description)
+			exploresOps = exploresOps || slices.Equal(action.Args, []string{binary, "ops", "--help"})
+		}
+		bare := run()
+		block, _, found := strings.Cut(bare, "\n\n")
+		if !found || block != strings.Join(lines, "\n") || !exploresOps ||
+			!strings.Contains(bare, "Usage:") || strings.Contains(block, "tmt ops ui") {
+			t.Fatalf("bare guidance differs from the local inventory: %q / %v", bare, lines)
+		}
+		for _, args := range [][]string{{"--help"}, {"help"}, {"help", "setup"}} {
+			if stdout := run(args...); strings.Contains(stdout, "Start here:") {
+				t.Fatalf("explicit help %v included bare guidance: %q", args, stdout)
+			}
+		}
+		if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
+			t.Fatal("inventory or help changed the private namespace")
+		}
+		return block
+	}
+	goBlock := check(t, flavor.Binary, func(args ...string) string {
+		var stdout, stderr bytes.Buffer
+		if status := (application{}).run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("Go %v exit=%d stderr=%q", args, status, &stderr)
+		}
+		return stdout.String()
+	})
+	t.Run("native", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if native == "" {
+			t.Skip("native guidance oracle unavailable")
+		}
+		var environment []string
+		for name, value := range env {
+			environment = append(environment, name+"="+value)
+		}
+		nativeBlock := check(t, "tmt", func(args ...string) string {
+			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				Path: native, Args: args, Dir: world, Env: environment, Timeout: 5 * time.Second, MaxOut: 32 << 10,
+			})
+			if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+				t.Fatalf("native %v exit=%d stderr=%q (%v)", args, result.ExitCode, result.Stderr, err)
+			}
+			return string(result.Stdout)
+		})
+		if expected := strings.ReplaceAll(nativeBlock, "  tmt ", "  "+flavor.Binary+" "); goBlock != expected {
+			t.Fatalf("Go guidance differs from native:\nGo: %s\nNative: %s", goBlock, nativeBlock)
+		}
+	})
 }
 
 func TestHiddenNamesAreReservedButAbsentFromHelp(t *testing.T) {
