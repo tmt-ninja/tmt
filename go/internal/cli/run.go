@@ -502,9 +502,10 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	defer app.finishObservedRun(ctx, root, member == nil && herdr == nil, plan.closeStore, stderr,
 		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store, bindings.root = store, root
-	// Native bind_runtime_identity_with_creation validates the registered
-	// target grammar after host preflight. PTY supervisor re-entry arrives here too.
-	if _, err := core.ValidateName(inv.operands[0]); err != nil {
+	// Native create_or_resolve and create_auto_named both validate the
+	// binding name after host preflight. Automatic runs use the generated
+	// name selected above, and PTY supervisor re-entry reaches this check.
+	if _, err := core.ValidateName(string(plan.binding.name.DisplayName())); err != nil {
 		return publish(stdout, stderr, bindingRejected(err), false)
 	}
 	plan.binding.reconcileSavedName = true
