@@ -154,10 +154,10 @@ func (r requestRows) FindByAttemptID(id core.AttemptID) (*core.RequestAttempt, e
 }
 
 func (r requestRows) Insert(a core.RequestAttempt, prompt string) error {
-	return r.insert(a, prompt, 0, false)
+	return r.insert(a, prompt, 0, false, 0)
 }
 
-func (r requestRows) insert(a core.RequestAttempt, prompt string, every uint64, injectPreamble bool) error {
+func (r requestRows) insert(a core.RequestAttempt, prompt string, every uint64, injectPreamble bool, originatorRevision uint64) error {
 	values, err := routeValues(a.Route)
 	if err != nil {
 		return err
@@ -180,7 +180,7 @@ func (r requestRows) insert(a core.RequestAttempt, prompt string, every uint64, 
 	}
 	metadata := []any{a.AttemptID, a.RequestID, a.Kind, origin, a.Originator.Kind, a.Originator.IdentityID, a.Recipient, a.RoomID,
 		a.WaitActive, a.Status, a.CadenceReserved, a.PreparedAtMs, a.ExpiresAtMs, a.RetentionDays,
-		a.RetentionExpiresAtMs, prompt, len(prompt), promptExpires, cadenceOwner, cadenceEvery, injectPreamble}
+		a.RetentionExpiresAtMs, prompt, len(prompt), promptExpires, cadenceOwner, cadenceEvery, injectPreamble, originatorRevision}
 	remote := []any{nil, nil, nil, nil}
 	if peer := a.Route.Remote; peer != nil {
 		remote = []any{peer.Remote, peer.TargetID, peer.TargetName, peer.SenderName}
@@ -189,8 +189,8 @@ func (r requestRows) insert(a core.RequestAttempt, prompt string, every uint64, 
 		attempt_id, request_id, request_kind, origin, originator_kind, originator_identity_id, recipient_identity_id, room_id,
 		wait_active, status, cadence_reserved, prepared_at_ms, expires_at_ms, retention_days,
 		retention_expires_at_ms, message_text, message_bytes, message_expires_at_ms, identity_id,
-		preamble_every, inject_preamble, `+routeColumns+`, `+attemptRemoteColumns+`
-	) VALUES (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?)`, slices.Concat(metadata, values, remote)...)
+		preamble_every, inject_preamble, attention_revision, `+routeColumns+`, `+attemptRemoteColumns+`
+	) VALUES (?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?)`, slices.Concat(metadata, values, remote)...)
 	return err
 }
 
