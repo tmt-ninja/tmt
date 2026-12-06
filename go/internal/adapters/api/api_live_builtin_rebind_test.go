@@ -19,8 +19,10 @@ import (
 // terminal (CLI-29b2): a Claude started by hand in the terminal's shell
 // sends SessionStart. A session nobody remembers gets the unbound hint
 // (Caller::Unbound{marked: false}); the session saved Worker remembers
-// binds Worker to the terminal's pane on the pty host. Rows: each start's
-// hint and Worker's listing, on both runtimes.
+// binds Worker to the terminal's pane on the pty host. A third row starts
+// Worker with run --host pty, unbinds it from inside its own pane and
+// hands that pane to a Claude with Worker's remembered session. Rows: each
+// start's hint and Worker's listing, on both runtimes.
 func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 	const remembered = "22222222-2222-4222-8222-222222222222"
 	const other = "33333333-3333-4333-8333-333333333333"
@@ -117,14 +119,67 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 				strings.Contains(string(stdout), "this pane has no identity"), len(stderr) != 0, worker))
 			t.Logf("%s %s: stdout=%q stderr=%q ls=%s", w.rt.name, event, stdout, stderr, listed.Stdout)
 		}
+		_ = os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600)
+
+		// A member pane on the built-in host, unbound from inside: Worker
+		// starts with run --host pty, its shell runs tmt unbind in that pane,
+		// then hands the pane to a Claude started by hand with Worker's
+		// remembered session (native bind_remembered on the pty host).
+		memberDir := filepath.Join(w.sandbox, "member-caller")
+		if err := os.Mkdir(memberDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		unbound := filepath.Join(w.sandbox, "member-unbind")
+		script := fmt.Sprintf("%q unbind --json > %q 2>&1; printf '%%s' \"$?\" > %q.status; TMT_HOOK_CALLER_DIR=%q TMT_EXECUTABLE=%q exec %q",
+			w.rt.executable, unbound, unbound, memberDir, w.rt.executable, fixture)
+		if started := w.run(w.outside, nil, "run", "--host", "pty", "Worker", "sh", "-c", script); started.ExitCode != 0 {
+			t.Fatalf("%s run --host pty Worker = %d %s %s", w.rt.name, started.ExitCode, started.Stdout, started.Stderr)
+		}
+		defer func() { _ = os.WriteFile(filepath.Join(memberDir, "stop"), nil, 0o600) }()
+		memberExists := func(name string) bool { _, err := os.Stat(filepath.Join(memberDir, name)); return err == nil }
+		waitFor("member-pane claude", func() bool { return memberExists("ready") })
+		unbindStatus, _ := os.ReadFile(unbound + ".status")
+		unbindOut, _ := os.ReadFile(unbound)
+		payload := `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + remembered + `"}`
+		if err := os.WriteFile(filepath.Join(memberDir, "event-1.tmp"), []byte(payload), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(memberDir, "event-1.tmp"), filepath.Join(memberDir, "event-1")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor("member-pane event", func() bool { return memberExists("event-1.done") })
+		stdout, _ := os.ReadFile(filepath.Join(memberDir, "event-1.out"))
+		stderr, _ := os.ReadFile(filepath.Join(memberDir, "event-1.err"))
+		listed := w.run(w.outside, nil, "ls", "Worker", "--json")
+		var listing struct {
+			Identities []struct {
+				Name, Presence string
+				Pane           *struct{ Location struct{ Host string } }
+			}
+		}
+		_ = json.Unmarshal(listed.Stdout, &listing)
+		presence := "none"
+		for _, row := range listing.Identities {
+			if row.Name == "Worker" {
+				presence = row.Presence
+				if row.Pane != nil {
+					presence += "@" + row.Pane.Location.Host
+				}
+			}
+		}
+		unbindLine := regexp.MustCompile(`"id":"[^"]*"`).ReplaceAllString(strings.TrimSpace(string(unbindOut)), `"id":"<id>"`)
+		got = append(got, fmt.Sprintf("member pane unbind=%s %s", unbindStatus, unbindLine),
+			fmt.Sprintf("member pane remembered hint=%t stderr=%t worker=%s",
+				strings.Contains(string(stdout), "this pane has no identity"), len(stderr) != 0, presence))
+		t.Logf("%s member pane: unbind=%s %s stdout=%q stderr=%q ls=%s", w.rt.name, unbindStatus, unbindOut, stdout, stderr, listed.Stdout)
 		answers[w.rt.name] = got
 	})
 	t.Logf("go: %q", answers["go"])
 	// Run 47657265044: native gives an auxiliary terminal's hand-started
 	// Claude neither the hint nor a rebind (the terminal is not a caller
 	// pane native resolves); native's rows are the oracle.
-	if rows := answers["go"]; len(rows) != 2 {
-		t.Errorf("Go remembered start in a built-in terminal = %q; want two rows", rows)
+	if rows := answers["go"]; len(rows) != 4 || !strings.HasPrefix(rows[2], "member pane unbind=0 ") {
+		t.Errorf("Go remembered start in a built-in terminal = %q; want four rows and a member pane unbind that succeeds", rows)
 	}
 	if native, ok := answers["native"]; ok && strings.Join(native, "\n") != strings.Join(answers["go"], "\n") {
 		t.Fatalf("remembered start in a built-in terminal\n    go: %q\nnative: %q", answers["go"], native)
