@@ -241,8 +241,9 @@ func readDeliveryAnswer(r records, attempt core.RequestAttempt, now uint64) (cor
 	var delivered uint64
 	var bound *uint64
 	var folded bool
-	err := r.one("SELECT state,delivered_at_ms,bound_at_ms,folded FROM request_passthrough WHERE request_id=?", attempt.RequestID).
-		Scan(&state, &delivered, &bound, &folded)
+	var refusal *string
+	err := r.one("SELECT state,delivered_at_ms,bound_at_ms,folded,reply_refusal FROM request_passthrough WHERE request_id=?", attempt.RequestID).
+		Scan(&state, &delivered, &bound, &folded, &refusal)
 	if isNoRows(err) {
 		return core.DeliveryNoAnswer, nil
 	}
@@ -251,6 +252,9 @@ func readDeliveryAnswer(r records, attempt core.RequestAttempt, now uint64) (cor
 	}
 	switch state {
 	case "answered":
+		if refusal != nil {
+			return core.DeliveryReplyNotRecorded, nil
+		}
 		if folded {
 			return core.DeliveryFoldedAnswer, nil
 		}

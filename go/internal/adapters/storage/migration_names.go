@@ -103,6 +103,8 @@ var migrationNames = [...]string{
 	"widen driver_state cap from 1024 to 4096 bytes",
 	"retain person-marked reply intent and pins",
 	"mark confirmation-only replies quiet",
+	"record capture-only replies by their typed text",
+	"hold lines agents ask to type into another member's terminal",
 }
 
 const SchemaVersion = len(migrationNames)
