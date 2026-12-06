@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,7 +51,14 @@ func main() {
 	if err != nil {
 		status = 1
 		failure := probeError{Code: "unknown", Message: err.Error()}
-		if storage.IsBusy(err) {
+		var migration *storage.MigrationError
+		switch {
+		case errors.As(err, &migration):
+			failure.Code = "migration"
+			failure.Message = fmt.Sprintf("Migration %d failed", migration.Version)
+			failure.MigrationVersion = &migration.Version
+			failure.Retryable = migration.Retryable()
+		case storage.IsBusy(err):
 			failure.Code = "busy"
 			failure.Retryable = true
 		}

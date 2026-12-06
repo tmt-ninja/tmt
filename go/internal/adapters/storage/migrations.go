@@ -35,11 +35,25 @@ func migrateThrough(ctx context.Context, conn *sql.Conn, last int) error {
 	}
 	for version := current + 1; version <= last; version++ {
 		if err := applyMigration(ctx, conn, version); err != nil {
-			return fmt.Errorf("migration %d: %w", version, err)
+			return err
 		}
 	}
 	return nil
 }
+
+// MigrationError identifies a failure while applying one numbered migration.
+type MigrationError struct {
+	Version int
+	cause   error
+}
+
+func (e *MigrationError) Error() string {
+	return fmt.Sprintf("migration %d: %v", e.Version, e.cause)
+}
+
+func (e *MigrationError) Unwrap() error { return e.cause }
+
+func (e *MigrationError) Retryable() bool { return IsBusy(e.cause) }
 
 func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error) {
 	var hostReference []schemaObject
@@ -63,7 +77,14 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 			return err
 		}
 	}
-	return migrationWrite(ctx, conn, version, func(tx *sql.Tx) error {
+	return migrationWrite(ctx, conn, version, func(tx *sql.Tx) (err error) {
+		// Writer acquisition and commit have their own outcomes. Only a failure
+		// inside the admitted migration body carries its version.
+		defer func() {
+			if err != nil {
+				err = &MigrationError{Version: version, cause: err}
+			}
+		}()
 		current, err := validateHistory(ctx, tx)
 		if err != nil || current >= version {
 			return err
