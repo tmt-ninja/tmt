@@ -2498,7 +2498,7 @@ func shCommandName() string {
 
 func TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
-		w.requireOK(w.runJSON(restoreRun{}, nil, "name", "Before Dispatch"), "name")
+		w.nameCaptured(restoreRun{}, nil, "Before Dispatch")
 		directory := filepath.Join(w.root, "extension-bin")
 		if err := os.Mkdir(directory, 0700); err != nil {
 			t.Fatal(err)
