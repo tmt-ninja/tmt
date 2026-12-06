@@ -48,14 +48,30 @@ async function resourceAction(page: Page, title: string, action: string) {
 test('Resources indexes admitted messages and retains owner removals across devices and epoch change', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('resource-agent');
     const desktop = (await pairBrowser(world, 'resources-desktop')).page;
     const phone = (await pairBrowser(world, 'resources-phone')).page;
     const created = createPage(
       world,
       'Resource review',
       '<h1>Resource review</h1><p id="quote">Review the recorded issue.</p><a href="https://body.example/">Page body only</a>',
+      agent.pane,
     );
     const url = new URL(created.path, door.origin).href;
+    const list = () =>
+      JSON.parse(
+        run(world, world.binaries.colab, ['resource', 'ls', created.pageId, '--json']),
+      ) as {
+        pageId: string;
+        revision: string;
+        resources: Array<{
+          key: string;
+          title: string;
+          group: string;
+          first: { chat: boolean; recordKey: string };
+          latest: { chat: boolean; recordKey: string };
+        }>;
+      };
     await desktop.setViewportSize({ width: 1440, height: 900 });
     await phone.setViewportSize({ width: 390, height: 900 });
     for (const page of [desktop, phone]) await page.goto(url);
@@ -94,6 +110,59 @@ test('Resources indexes admitted messages and retains owner removals across devi
     expect(key).toMatch(/^url:[0-9a-f]{64}$/);
     await expect(row(peer, 'Acceptance issue')).toHaveAttribute('data-resource-key', key!);
     await expect(panel.getByText(/body\.example/u)).toHaveCount(0);
+    const initial = list();
+    expect(initial.pageId).toBe(created.pageId);
+    expect(initial.revision).toMatch(/^v1:[0-9a-f]{64}$/u);
+    expect(initial.resources.map(({ title }) => title)).toEqual(['Acceptance issue', guide]);
+    expect(initial.resources.find((item) => item.key === key)).toMatchObject({
+      title: 'Acceptance issue',
+      group: 'github',
+      first: { chat: true, recordKey: expect.stringMatching(/^comment:/u) },
+      latest: { chat: false, recordKey: expect.stringMatching(/^comment:/u) },
+    });
+
+    const agentTitle = 'Release issue';
+    const change = JSON.parse(
+      run(
+        world,
+        world.binaries.colab,
+        [
+          'resource',
+          'update',
+          created.pageId,
+          key!,
+          '--title',
+          agentTitle,
+          '--status',
+          'ci-running',
+          '--expected-revision',
+          initial.revision,
+          '--json',
+        ],
+        undefined,
+        agent.pane,
+      ),
+    );
+    expect(change.changed).toBe(true);
+    const attribution = { id: agent.id, name: agent.name };
+    expect(list().resources.find((item) => item.key === key)).toMatchObject({
+      title: agentTitle,
+      metadata: {
+        agentTitle: { value: agentTitle, agent: attribution },
+        status: { value: 'ci-running', agent: attribution },
+      },
+    });
+    for (const resources of [panel, peer]) {
+      const edited = row(resources, agentTitle);
+      await expect(edited).toHaveAttribute('data-resource-key', key!);
+      await expect(edited.locator('.tmt-ui-chip')).toHaveText('CI running');
+      await expect(
+        edited.getByText(text.resources.titleAndStatusBy(agent.name), { exact: true }),
+      ).toBeVisible();
+      await expect(
+        resources.page().getByRole('button', { name: text.resources.askAgent, exact: true }),
+      ).toBeVisible();
+    }
 
     for (const [page, width] of [
       [desktop, 1440],
@@ -109,22 +178,22 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await expect(row(peer, guide)).toBeVisible();
     await peer.getByRole('searchbox', { name: text.resources.search }).clear();
 
-    await resource.getByRole('button', { name: 'Acceptance issue', exact: true }).click();
+    await row(panel, agentTitle).getByRole('button', { name: agentTitle, exact: true }).click();
     const confirm = desktop.getByRole('dialog', { name: text.pageLink.external });
     await expect(confirm).toContainText(issue);
     await confirm.press('Escape');
     await expect(confirm).toHaveCount(0);
 
-    await resourceAction(desktop, 'Acceptance issue', text.resources.original);
+    await resourceAction(desktop, agentTitle, text.resources.original);
     await expect(discussionThread(desktop)).toHaveAttribute('data-thread-id', discussionId);
     const original = discussionThread(desktop).getByTestId('comment-entry');
     await expect(original).toHaveCount(1);
     await expect(original).toBeInViewport();
     await openResources(desktop);
-    await resourceAction(desktop, 'Acceptance issue', text.resources.rename);
+    await resourceAction(desktop, agentTitle, text.resources.rename);
     const rename = desktop.getByRole('dialog', { name: text.resources.rename });
     await rename.getByRole('textbox', { name: text.resources.title }).fill('Stale device title');
-    await resourceAction(phone, 'Acceptance issue', text.resources.rename);
+    await resourceAction(phone, agentTitle, text.resources.rename);
     const peerRename = phone.getByRole('dialog', { name: text.resources.rename });
     await peerRename.getByRole('textbox', { name: text.resources.title }).fill('Peer title');
     await peerRename.getByRole('button', { name: text.resources.save, exact: true }).click();
@@ -146,11 +215,33 @@ test('Resources indexes admitted messages and retains owner removals across devi
 
     await resourceAction(desktop, 'Delivery issue', text.resources.remove);
     await expect(peer.locator(`[data-resource-key="${key}"]`)).toHaveCount(0);
+    const removedRevision = list().revision;
+    expect(() =>
+      run(
+        world,
+        world.binaries.colab,
+        [
+          'resource',
+          'update',
+          created.pageId,
+          key!,
+          '--status',
+          'closed',
+          '--expected-revision',
+          removedRevision,
+          '--json',
+        ],
+        undefined,
+        agent.pane,
+      ),
+    ).toThrow('Resource key is not in the current index');
+    expect(list().revision).toBe(removedRevision);
     await phone.getByRole('button', { name: text.discussionClose, exact: true }).click();
     await postChat(phone, `Reposted ${issue}`);
     await openResources(phone);
     await expect(peer.getByRole('checkbox', { name: text.resources.showRemoved })).toBeVisible();
     await expect(peer.locator(`[data-resource-key="${key}"]`)).toHaveCount(0);
+    expect(list().resources.map(({ title }) => title)).toEqual([guide]);
 
     const epoch = () =>
       BigInt(
@@ -165,6 +256,7 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await phone.reload();
     const reopened = await openResources(phone);
     await expect(reopened.getByText(text.resources.empty, { exact: true })).toBeVisible();
+    expect(list().resources).toEqual([]);
     await phone.getByRole('button', { name: text.discussionClose, exact: true }).click();
     // Discussion records are scoped to their epoch. Repost into the new epoch to witness
     // whether the persisted removal still suppresses an admitted occurrence.
@@ -172,6 +264,7 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await openResources(phone);
     const showRemoved = reopened.getByRole('checkbox', { name: text.resources.showRemoved });
     await expect(showRemoved).toBeVisible();
+    expect(list().resources).toEqual([]);
     await expect(reopened.locator(`[data-resource-key="${key}"]`)).toHaveCount(0);
     await showRemoved.check();
     const removed = reopened.getByRole('list', { name: text.resources.groups.removed });
@@ -179,5 +272,22 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await resourceAction(phone, 'Delivery issue', text.resources.restore);
     const pinned = reopened.getByRole('list', { name: text.resources.groups.pinned });
     await expect(pinned.locator(`[data-resource-key="${key}"]`)).toContainText('Delivery issue');
+    await expect(pinned.getByText('CI running', { exact: true })).toHaveCount(0);
+    await expect(
+      pinned.getByText(text.resources.statusBy(agent.name), { exact: true }),
+    ).toHaveCount(0);
+    expect(list().resources).toHaveLength(1);
+    expect(list().resources[0]).toHaveProperty('metadata', {
+      pinned: true,
+      title: 'Delivery issue',
+    });
+    expect(list().resources).toMatchObject([
+      {
+        key,
+        group: 'pinned',
+        title: 'Delivery issue',
+        metadata: { pinned: true, title: 'Delivery issue' },
+      },
+    ]);
   });
 });

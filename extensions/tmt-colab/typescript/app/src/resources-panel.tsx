@@ -154,7 +154,7 @@ export function ResourcesPanel({
     const override = overrides?.[resource.key];
     if (override?.removed && !showRemoved) return false;
     const terms = [
-      override?.title ?? resource.title,
+      override?.title ?? override?.agentTitle?.value ?? resource.title,
       resource.target.kind === 'attachment'
         ? resource.target.descriptor.filename
         : resource.target.href,
@@ -228,7 +228,11 @@ export function ResourcesPanel({
               <BrowserList label={heading}>
                 {items.map((row) => {
                   const saved = overrides?.[row.key];
-                  const title = saved?.title ?? row.title;
+                  const title = saved?.title ?? saved?.agentTitle?.value ?? row.title;
+                  const titleAgent = saved?.title ? undefined : saved?.agentTitle?.agent;
+                  const status = saved?.status;
+                  const sameAgent =
+                    titleAgent?.id === status?.agent.id && titleAgent?.name === status?.agent.name;
                   const Icon = saved?.pinned
                     ? Pin
                     : row.group === 'github'
@@ -245,17 +249,36 @@ export function ResourcesPanel({
                       leading={<Icon aria-hidden />}
                       title={renderAction(row, title, saved)}
                       description={
-                        <span
-                          title={labels.first(
-                            provenance(row.first),
-                            new Date(row.first.at).toLocaleString(),
+                        <>
+                          <span
+                            title={labels.first(
+                              provenance(row.first),
+                              new Date(row.first.at).toLocaleString(),
+                            )}
+                          >
+                            {provenance(row.latest)} ·{' '}
+                            <time dateTime={new Date(row.latest.at).toISOString()}>
+                              {new Date(row.latest.at).toLocaleDateString()}
+                            </time>
+                            {titleAgent && (!status || !sameAgent) && (
+                              <> · {labels.titleBy(titleAgent.name)}</>
+                            )}
+                          </span>
+                          {status && (
+                            <span className="resources-status">
+                              <span className="tmt-ui-chip">
+                                <span className="tmt-ui-chip-label">
+                                  {labels.status[status.value]}
+                                </span>
+                              </span>
+                              <span>
+                                {sameAgent
+                                  ? labels.titleAndStatusBy(status.agent.name)
+                                  : labels.statusBy(status.agent.name)}
+                              </span>
+                            </span>
                           )}
-                        >
-                          {provenance(row.latest)} ·{' '}
-                          <time dateTime={new Date(row.latest.at).toISOString()}>
-                            {new Date(row.latest.at).toLocaleDateString()}
-                          </time>
-                        </span>
+                        </>
                       }
                       state={null}
                       actions={

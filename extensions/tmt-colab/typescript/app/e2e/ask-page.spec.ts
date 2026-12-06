@@ -10,7 +10,7 @@ import { pageAction, chatAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { text } from '../src/strings.js';
-import { id } from '../test/ask-fixtures.js';
+import { destination, id } from '../test/ask-fixtures.js';
 import { topmostAtViewerCorner } from '../test/layer-order.js';
 const fixture = '/test/ask-page-browser.tsx';
 test.beforeEach(async ({ page }) => {
@@ -3493,6 +3493,32 @@ for (const width of [1440, 390])
         animations: 'disabled',
       });
     });
+
+test('Resources asks the page agent through one Chat send (#7322)', async ({ page }) => {
+  await page.goto('/');
+  await run(page, 'mount', {
+    structuredOutline: true,
+    structuredKind: 'diagram',
+    creator: true,
+    presentation: ['Board agent'],
+  });
+  await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+  const chat = page.locator('.tmt-side-rail').getByRole('button', { name: 'Chat', exact: true });
+  const panel = page.locator('.tmt-side-panel');
+  const resources = panel.getByRole('tab', { name: '資源', exact: true });
+  await chat.click();
+  await resources.click();
+  await expect(resources).toHaveAttribute('aria-selected', 'true');
+  expect((await run(page, 'proof')).sends).toEqual([]);
+  const send = panel.getByRole('button', { name: 'Ask agent to update', exact: true });
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
+  await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+  const [sent] = (await run(page, 'proof')).sends;
+  expect(sent.agentId).toBe(destination().agent);
+  expect(sent.message).toContain("Review this page's Resources using the Colab CLI.");
+});
 
 test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator agent works (#7157)', async ({
   page,

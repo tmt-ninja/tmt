@@ -18107,3 +18107,73 @@ fn space_design_checker_reads_the_current_component_page_only_while_serving() {
     pilot.stop();
     assert_eq!(skipped(&pilot.call(&check)), 1);
 }
+
+#[test]
+fn resource_cli_requires_a_door_and_rejects_an_unindexed_key() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&[
+        "page",
+        "create",
+        "--html",
+        "--reason",
+        "Exercise resource CLI admission",
+        "--title",
+        "Resource CLI fixture",
+        "--layout",
+        "column",
+        "--json",
+        "--no-open",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let key = format!("url:{}", "0".repeat(64));
+    let list = ["resource", "ls", page, "--json"];
+    let update = [
+        "resource", "update", page, &key, "--status", "merged", "--json",
+    ];
+    let stopped = r#"{"running":false,"lastPort":null}"#;
+    let mounted =
+        r#"{"running":true,"origin":"http://127.0.0.1:53253","path":"/r/abcdefghijklmnop"}"#;
+    for args in [&list[..], &update[..]] {
+        let output = pilot
+            .command_with_door(stopped)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.contains("COLAB_UNAVAILABLE") && text.contains("Start tmt colab serve"),
+            "{text}"
+        );
+    }
+    let before = pilot
+        .command_with_door(mounted)
+        .args(list)
+        .output()
+        .unwrap();
+    assert!(before.status.success(), "{before:?}");
+    let before_body: Value = serde_json::from_slice(&before.stdout).unwrap();
+    assert_eq!(before_body["resources"], json!([]));
+    let denied = pilot
+        .command_with_door(mounted)
+        .args(update)
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    let text = String::from_utf8(denied.stdout).unwrap();
+    assert!(
+        text.contains("COLAB_INPUT_INVALID")
+            && text.contains("Resource key is not in the current index"),
+        "{text}"
+    );
+    let after = pilot
+        .command_with_door(mounted)
+        .args(list)
+        .output()
+        .unwrap();
+    assert!(after.status.success(), "{after:?}");
+    assert_eq!(
+        before_body,
+        serde_json::from_slice::<Value>(&after.stdout).unwrap()
+    );
+}

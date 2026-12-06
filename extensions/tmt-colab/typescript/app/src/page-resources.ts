@@ -98,8 +98,13 @@ function webResourceIdentity(authoredHref: string): string {
 
 function links(body: string, context: ResourceContext): Candidate[] {
   const found: Candidate[] = [];
+  const classify = (raw: string) => {
+    if (/[\s\p{Cc}\\]/u.test(raw) || !/^(?:https?:\/\/|\/(?:colab\/)?p\/)/iu.test(raw))
+      return { kind: 'refused' } as const;
+    return classifyPageLink(raw, context.base, context.space, context.shell);
+  };
   const add = (raw: string, title?: string, authoredHref = raw) => {
-    const target = classifyPageLink(raw, context.base, context.space, context.shell);
+    const target = classify(raw);
     if (target.kind === 'refused') return;
     if (target.kind === 'internal') {
       const prefix = target.route.split('/').at(-1)!;
@@ -156,7 +161,16 @@ function links(body: string, context: ResourceContext): Candidate[] {
     }
   };
   blocks(
-    parseMarkdown(body, new URL(context.base).origin, { outsideLinks: true, shell: context.shell }),
+    parseMarkdown(body, new URL(context.base).origin, {
+      outsideLinks: true,
+      shell: context.shell,
+      classifyLink: (href) => {
+        if (href.length > 2048) return { kind: 'none' };
+        const target = classify(href);
+        if (target.kind === 'refused') return { kind: 'none' };
+        return { kind: target.kind === 'internal' ? 'page' : 'outside', href };
+      },
+    }),
   );
   return found;
 }

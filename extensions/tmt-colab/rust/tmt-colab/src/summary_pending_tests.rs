@@ -57,6 +57,7 @@ pub(crate) fn view(case: &Value) -> Conversations {
             state: row["state"].as_str().unwrap_or("accepted").into(),
             reason: None,
             request_id: None,
+            intent_only: false,
             reply: (row["replied"] == true).then(|| Reply {
                 request_id: "fixture".into(),
                 agent_id: "fixture".into(),

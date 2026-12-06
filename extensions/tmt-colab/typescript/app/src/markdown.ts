@@ -30,6 +30,8 @@ class Overflow extends Error {}
 interface MarkdownOptions {
   /** Indexing may keep outside-link labels. Message rendering stays inert for those URLs. */
   outsideLinks?: boolean;
+  /** An index can admit targets against its current page and mount context. */
+  classifyLink?: (href: string) => HrefKind;
   shell?: boolean;
 }
 interface Budget extends MarkdownOptions {
@@ -332,7 +334,7 @@ function inline(source: string, depth: number, budget: Budget, origin: string, l
         const reach = source.slice(end + 1, end + 2 + MAX_HREF);
         const length = reach.indexOf(')');
         const target = length >= 0 ? reach.slice(0, length) : '';
-        const kind = classifyHref(target, origin, budget.shell);
+        const kind = budget.classifyLink?.(target) ?? classifyHref(target, origin, budget.shell);
         if (length >= 0 && kind.kind !== 'none') {
           const label = inline(source.slice(i + 1, end - 1), depth + 1, budget, origin, true);
           flush();

@@ -60,6 +60,35 @@
       "valid": true
     },
     {
+      "name": "resource agent metadata keeps independent provenance",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "agentTitle": {
+                "value": "Build report",
+                "agent": {
+                  "id": "50000000-0000-1000-8000-000000000001",
+                  "name": "Agent"
+                }
+              },
+              "status": {
+                "value": "ci-running",
+                "agent": {
+                  "id": "50000000-0000-1000-8000-000000000001",
+                  "name": "Agent"
+                }
+              },
+              "removed": true
+            }
+          }
+        }
+      },
+      "valid": true
+    },
+    {
       "name": "a dashboard cannot carry resources",
       "meta": {
         "pageType": "shell",
@@ -177,6 +206,47 @@
             "url:0000000000000000000000000000000000000000000000000000000000000000": {
               "removed": true,
               "extra": 1
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "unknown resource status",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "status": {
+                "value": "not-a-status",
+                "agent": {
+                  "id": "50000000-0000-1000-8000-000000000001",
+                  "name": "Agent"
+                }
+              }
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "resource agent title without an identity",
+      "meta": {
+        "pageType": "blocks",
+        "resources": {
+          "version": 1,
+          "entries": {
+            "url:0000000000000000000000000000000000000000000000000000000000000000": {
+              "agentTitle": {
+                "value": "Build report",
+                "agent": {
+                  "name": "Agent"
+                }
+              }
             }
           }
         }
