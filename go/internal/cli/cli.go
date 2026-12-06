@@ -287,6 +287,12 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, runOrch(ctx, root, invocation), invocation.json)
 	case "storage":
 		return publish(stdout, stderr, runStorage(ctx, root), invocation.json)
+	case "terminal":
+		if invocation.path[1] == "send" {
+			// NOT PORTED (#7302): native terminal send.
+			return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Command 'terminal send' is not yet ported.", 2), invocation.json)
+		}
+		return publish(stdout, stderr, app.runTerminal(ctx, root, invocation), invocation.json)
 	case "__native-compact-database":
 		return publish(stdout, stderr, runStorageCompaction(ctx, root), invocation.json)
 	case "room":

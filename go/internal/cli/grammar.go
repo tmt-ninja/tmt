@@ -268,6 +268,11 @@ var grammar = commandSpec{
 			{name: "broadcast", summary: "Queue a no-reply announcement per room member",
 				operands: []operandSpec{required("room"), required("message")}, options: []string{"identity", "operation-id"}},
 		}},
+		{name: "terminal", summary: "List, read and type into a member's extra terminals", children: []commandSpec{
+			{name: "ls", aliases: []string{"list"}, summary: "List a member's extra terminals, oldest first", operands: []operandSpec{required("member")}},
+			{name: "read", summary: "Print an extra terminal's current screen as text", operands: []operandSpec{required("terminal")}},
+			{name: "send", summary: "Type one line, then Enter, into an extra terminal", operands: []operandSpec{required("terminal"), required("line")}},
+		}},
 		{name: "inbox", summary: "List requests waiting on you for a final response", options: []string{"identity", "limit", "from"}},
 		{name: "answer", summary: "Answer the request an identity is waiting on you for",
 			operands: []operandSpec{optional("from"), optional("content")}, options: []string{"identity", "request", "file", "stdin"}},

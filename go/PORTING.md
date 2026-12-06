@@ -4882,6 +4882,27 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   replacement and recovery case passed on both main-derived Rust and
   nativecompat Go in private fixtures and is in the parity manifest.
 
+- [ ] `CLI-55` #7185 `tmt terminal ls|read` and the API's `terminal.read`
+  (go-2, Phase 2; native afc79fafb1).
+  - Done: `pty.ReadTerminalScreen` follows native pty/terminal.rs read: an
+    id whose socket path exceeds 100 bytes is not found; Hello, one Snapshot,
+    Detach and nothing else; a 1 s budget; a 1 MiB snapshot cap that fails
+    whole; the snapshot applied to an empty vt100 of its size
+    (`vt100.Screen.Rows` is native `rows(0, cols)`), each row sanitized and
+    trimmed. `terminal.read` keeps native's faults and resource order.
+    `tmt terminal ls|read` resolves a member from storage and calls the API
+    in process (`api.Server.Execute`, native `api::execute`); help pages and
+    the `terminal ls` completion follow native. Pairs:
+    `TestAPITerminalReadMatchesNativeBytes` (live screen, refused inputs,
+    unknown and closed terminals), `TestTerminalCommandRefusalsMatchNative`;
+    native unit tests → `TestReadTerminalScreenOnlyHelloSnapshotDetach`
+    (frames sent, oversize, exit), `TestTerminalListShowsWhatRunsAndTheReference`.
+  - Open: `terminal send` is #7302 (refuses NOT_PORTED). Go's `terminal.list`
+    rows carry no `name` (a later native field), so `ls` shows "-" until the
+    list op is aligned. Go's dial also requires a private socket entry
+    (0600), which native does not check; an Unavailable text from a Go
+    network error may differ from Rust's io::Error text.
+
 ### Native test mappings from merged main
 
 - `typescript/test/native/room.test.ts` scopes direct Talk to one member and rejects outsiders without fan-out. Its historical leave/retire cases verify scoped listening, reply, result and acknowledgement without consuming another room. All run unchanged in the parity manifest. `TestRoomTalkRefusesAnUnidentifiedPaneWithoutPreparing` checks the private tmux fallback leaves no request or server marker.

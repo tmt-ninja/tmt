@@ -611,3 +611,79 @@ func uuidRevision(answer, id string) int {
 	}
 	return 0
 }
+
+// TestAPITerminalReadMatchesNativeBytes pairs #7185 terminal.read on a live
+// member's extra terminal: its settled screen after a marker line, refused
+// input shapes, an unknown terminal and the read after close. Only ids, the
+// state root and times are normalized.
+func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		t.Cleanup(w.closeAll)
+		var terminals []string
+		normalize := func(text string) string {
+			for _, id := range liveTerminalID.FindAllString(text, -1) {
+				if !slices.Contains(terminals, id) {
+					terminals = append(terminals, id)
+				}
+			}
+			for i, id := range terminals {
+				text = strings.ReplaceAll(text, id, fmt.Sprintf("<terminal-%d>", i+1))
+			}
+			return strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>").Replace(text)
+		}
+		var got []string
+		record := func(operation, input string, status int, answer string) {
+			got = append(got, fmt.Sprintf("%s %s -> %d %s", operation, normalize(input), status, normalize(answer)))
+		}
+		call := func(operation, input string) string {
+			status, answer := w.api(operation, input)
+			record(operation, input, status, answer)
+			return answer
+		}
+		opened := call("terminal.open", `{"identityId":"`+w.memberID+`"}`)
+		terminal := liveTerminalID.FindString(opened)
+		if terminal == "" {
+			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
+		}
+		run := `{"identityId":"` + w.memberID + `","terminalId":"` + terminal + `","command":"printf 'tmt-read-%s\\n' marker"}`
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			status, answer := w.api("terminal.run", run)
+			if !strings.Contains(answer, `"TERMINAL_BUSY"`) || time.Now().After(deadline) {
+				record("terminal.run", run, status, answer)
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		read := `{"terminalId":"` + terminal + `"}`
+		for {
+			status, answer := w.api("terminal.read", read)
+			// The marker's output line, not the typed command, settles the screen.
+			if strings.Contains(answer, `tmt-read-marker\n`) || time.Now().After(deadline) {
+				record("terminal.read", read, status, answer)
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		call("terminal.read", `{"terminalId":"tmt/terminal/`+terminal+`"}`)
+		call("terminal.read", `{"terminalId":"`+terminal+`","extra":1}`)
+		call("terminal.read", `{}`)
+		call("terminal.read", `{"terminalId":"term_`+strings.Repeat("0", 32)+`"}`)
+		call("terminal.close", `{"terminalId":"`+terminal+`","force":true}`)
+		call("terminal.read", read)
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	native, ok := answers["native"]
+	if !ok {
+		return
+	}
+	for i, goAnswer := range answers["go"] {
+		if goAnswer != native[i] {
+			t.Errorf("terminal.read answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
+		}
+	}
+}

@@ -319,3 +319,29 @@ func (s *Screen) escape(intermediate []byte, b byte) {
 		s.grid().reverseIndex()
 	}
 }
+
+// Rows is native vt100 Screen::rows(0, cols): each row of the active screen
+// as text, a gap before later contents as spaces, no trailing blank cells.
+func (s *Screen) Rows() []string {
+	g := s.grid()
+	rows := make([]string, 0, len(g.rows))
+	for _, row := range g.rows {
+		var out strings.Builder
+		next := 0
+		for col, cell := range row.cells {
+			if cell.Text == "" || col < next {
+				continue
+			}
+			for ; next < col; next++ {
+				out.WriteByte(' ')
+			}
+			out.WriteString(cell.Text)
+			next++
+			if cell.Wide {
+				next++
+			}
+		}
+		rows = append(rows, out.String())
+	}
+	return rows
+}
