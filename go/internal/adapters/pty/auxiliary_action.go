@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const auxiliaryActionBudget = 5 * time.Second
@@ -153,6 +154,52 @@ func RunAuxiliary(ctx context.Context, root home.Root, id string, owner Auxiliar
 		return 0, &AuxiliaryRunUnconfirmed{Cause: errors.New("unexpected terminal run reply")}
 	}
 	return result.TerminalRan, nil
+}
+
+// ErrAuxiliaryRenameUnsupported is native RenameError::Unsupported: the
+// terminal's supervisor does not grant the rename capability.
+var ErrAuxiliaryRenameUnsupported = errors.New("the terminal does not support renaming")
+
+// RenameAuxiliary is native pty/terminal.rs rename: it sets (name) or clears
+// (nil) live extra terminal id's display name. A terminal that is gone or
+// refuses (Applied false) is ErrAuxiliaryNotFound; any other failure leaves
+// the name unconfirmed.
+func RenameAuxiliary(ctx context.Context, root home.Root, id string, name *string) error {
+	socket, err := validAuxiliarySocket(root, id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, auxiliaryListBudget)
+	defer cancel()
+	client, err := connectAuxiliary(ctx, socket, 0)
+	if errors.Is(err, os.ErrNotExist) || sys.SocketConnectionRefused(err) {
+		return ErrAuxiliaryNotFound
+	}
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	var reply ptyprotocol.ControlReply
+	err = client.withDeadline(ctx, func() error {
+		caps, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlCapabilities})
+		if err != nil {
+			return err
+		}
+		if caps.Tag != ptyprotocol.ReplyCapabilities || !caps.CapTermRename {
+			return ErrAuxiliaryRenameUnsupported
+		}
+		reply, err = client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlTerminalRename, Name: name})
+		return err
+	})
+	switch {
+	case err != nil:
+		return err
+	case reply.Tag != ptyprotocol.ReplyApplied:
+		return errors.New("unexpected terminal rename reply")
+	case !reply.Applied:
+		return ErrAuxiliaryNotFound
+	}
+	return nil
 }
 
 func auxiliaryControl(ctx context.Context, client *TerminalConnection, control ptyprotocol.Control) (ptyprotocol.ControlReply, error) {
