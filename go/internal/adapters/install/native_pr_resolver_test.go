@@ -305,6 +305,10 @@ func TestNativePRCatalogInventoryBoundsAndMetadataEquality(t *testing.T) {
 	}
 }
 
+// fixturePRLinuxCLIPayload is the payload artifact ID fixturePRCatalogDocument
+// gives the CLI's x86_64-unknown-linux-musl candidate, its last CLI target.
+const fixturePRLinuxCLIPayload = uint64(1000 + len(nativePRTargets) - 1)
+
 func fixturePRCatalogDocument() nativePRCatalog {
 	evidence, _ := testHistoricalActionsEvidence()
 	evidence.Producer.WorkflowID = nativePRWorkflowID
@@ -464,7 +468,7 @@ func TestPRCatalogNeedsTheSupportedTargetsAndToleratesAnOlderIntelCandidate(t *t
 func TestSelectNativePRPayloadMetadataDoesNotDownloadPayload(t *testing.T) {
 	const catalogZIPRoute = "actions/artifacts/8201/zip"
 	catalog := fixturePRCatalogDocument()
-	candidate := catalog.Candidates[3]
+	candidate := catalog.Candidates[len(nativePRTargets)-1]
 	raw, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
@@ -596,14 +600,14 @@ func TestNativePRPayloadZIPRequiresDisjointExactMembers(t *testing.T) {
 }
 
 func TestNativePRAdmissionDownloadsOnlyForApplyAndRereadsOnce(t *testing.T) {
-	const payloadRoute = "actions/artifacts/1003"
+	payloadRoute := fmt.Sprintf("actions/artifacts/%d", fixturePRLinuxCLIPayload)
 	const timelineRoute = "issues/234/timeline?per_page=100&page=1"
 	const runRoute = "actions/runs/9001"
 	const catalogRoute = "actions/artifacts/8201"
 	const pullRoute = "pulls/234"
-	const zipRoute = payloadRoute + "/zip"
+	zipRoute := payloadRoute + "/zip"
 	base := fixturePRCatalogDocument()
-	candidate := base.Candidates[3]
+	candidate := base.Candidates[len(nativePRTargets)-1]
 	archiveBytes := []byte("private archive bytes")
 	digest := nativePRDigest(archiveBytes)
 	manifest, err := json.Marshal(map[string]any{
@@ -630,7 +634,7 @@ func TestNativePRAdmissionDownloadsOnlyForApplyAndRereadsOnce(t *testing.T) {
 	catalog := fixturePRArtifact(8201, 9001, fixturePRCatalogName, 19, digest)
 	oldInventory := fixturePRInventory(catalog)
 	oldRun := fixturePRRun(9001, nativePRWorkflowID)
-	payloadMetadata := fixturePRArtifact(1003, 9001, candidate.PayloadArtifact.Name, uint64(len(zipBytes)), nativePRDigest(zipBytes))
+	payloadMetadata := fixturePRArtifact(fixturePRLinuxCLIPayload, 9001, candidate.PayloadArtifact.Name, uint64(len(zipBytes)), nativePRDigest(zipBytes))
 	frozen := nativePRCatalogSelection{inventoryRoute: fixturePRInventoryRoute, runRoute: runRoute, catalogRoute: catalogRoute,
 		inventory: []byte(oldInventory), run: []byte(oldRun), metadata: []byte(catalog)}
 	selected := nativePRPayloadSelection{candidate: candidate, payloadRoute: payloadRoute, payloadMetadata: []byte(payloadMetadata)}
@@ -738,8 +742,8 @@ func TestResolveNativePRAdmissionCapturesOrderedSchemaEvidence(t *testing.T) {
 	const inventoryRoute = "actions/artifacts?name=tmt-pr-rc-catalog-v2-pr42&per_page=100&page=1"
 	const runRoute = "actions/runs/9001"
 	const catalogRoute = "actions/artifacts/8201"
-	const payloadRoute = "actions/artifacts/1003"
-	const zipRoute = payloadRoute + "/zip"
+	payloadRoute := fmt.Sprintf("actions/artifacts/%d", fixturePRLinuxCLIPayload)
+	zipRoute := payloadRoute + "/zip"
 	digest := strings.Repeat("c", 64)
 	artifact := fixturePRArtifact(8201, 9001, "tmt-pr-rc-catalog-v2-pr42", 19, digest)
 	frozen := nativePRCatalogSelection{catalogID: 8201, inventoryRoute: inventoryRoute, runRoute: runRoute, catalogRoute: catalogRoute,
@@ -762,7 +766,7 @@ func TestResolveNativePRAdmissionCapturesOrderedSchemaEvidence(t *testing.T) {
 			want: "PR manifest application-schema evidence does not match its provenance."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			candidate := catalog.Candidates[3]
+			candidate := catalog.Candidates[len(nativePRTargets)-1]
 			schema := candidate.ApplicationSchema
 			if test.badManifestSchema {
 				schema.SourceSHA = strings.Repeat("e", 40)
@@ -772,7 +776,7 @@ func TestResolveNativePRAdmissionCapturesOrderedSchemaEvidence(t *testing.T) {
 			candidate.DistManifest.Bytes, candidate.DistManifest.SHA256 = uint64(len(manifest)), nativePRDigest(manifest)
 			zipped := fixtureNativePRPayloadZIP(t, candidate.DistManifest, candidate.Archive, manifest, archiveBytes)
 			candidate.PayloadArtifact.ZipBytes, candidate.PayloadArtifact.ZipSHA256 = uint64(len(zipped)), nativePRDigest(zipped)
-			payload := fixturePRArtifact(1003, 9001, candidate.PayloadArtifact.Name, uint64(len(zipped)), nativePRDigest(zipped))
+			payload := fixturePRArtifact(fixturePRLinuxCLIPayload, 9001, candidate.PayloadArtifact.Name, uint64(len(zipped)), nativePRDigest(zipped))
 			selected := nativePRPayloadSelection{
 				catalog: catalog, candidate: candidate, payloadRoute: payloadRoute, payloadMetadata: []byte(payload),
 				catalogZIPDigest: digest, catalogDigest: digest,
@@ -881,7 +885,7 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 	const inventoryRoute = "actions/artifacts?name=tmt-pr-rc-catalog-v2-pr42&per_page=100&page=1"
 	const runRoute = "actions/runs/9001"
 	const catalogRoute = "actions/artifacts/8201"
-	const payloadRoute = "actions/artifacts/1003"
+	payloadRoute := fmt.Sprintf("actions/artifacts/%d", fixturePRLinuxCLIPayload)
 	const catalogBlob = "https://fixture.blob.core.windows.net/container/catalog.zip?signature=synthetic"
 	const payloadBlob = "https://fixture.blob.core.windows.net/container/payload.zip?signature=synthetic"
 	catalog := fixturePRCatalogDocument()
@@ -893,10 +897,16 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 	}
 	catalog.Eligibility = epoch
 	catalog.PublishedAtMS, catalog.ExpiresAtMS = epoch.EnabledAtMS, epoch.EnabledAtMS+60000
-	candidate := &catalog.Candidates[3]
+	candidate := &catalog.Candidates[len(nativePRTargets)-1]
 	archive := []byte("synthetic archive")
 	candidate.Archive.Bytes, candidate.Archive.SHA256 = uint64(len(archive)), nativePRDigest(archive)
 	candidate.ApplicationSchema.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: uint32(storage.SchemaVersion)}}
+	// A product's candidates share one verified application schema.
+	for i := range catalog.Candidates {
+		if catalog.Candidates[i].Product == candidate.Product {
+			catalog.Candidates[i].ApplicationSchema = candidate.ApplicationSchema
+		}
+	}
 	manifest := fixturePRAdmissionManifest(t, *candidate, candidate.Version, candidate.ApplicationSchema)
 	candidate.DistManifest.Bytes, candidate.DistManifest.SHA256 = uint64(len(manifest)), nativePRDigest(manifest)
 	payloadZIP := fixtureNativePRPayloadZIP(t, candidate.DistManifest, candidate.Archive, manifest, archive)
