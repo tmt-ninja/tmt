@@ -265,7 +265,16 @@ while [ ! -f done ]; do sleep 0.05; done`
 	socket := filepath.Join(world, "herdr.sock")
 	writeFile("caller", fmt.Sprintf(`{"ok":{"pane":{"id":"herdr-1","socket":%q,"shellPid":%d}}}`, socket, shellPID))
 	writeFile("server", fmt.Sprintf(`{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"opaque"}}}`, socket, os.Getpid()))
-	writeFile("snapshot", fmt.Sprintf(`{"ok":{"panes":[{"id":"herdr-1","panePid":%d,"command":"sh","target":"h1","cwd":null,"agentName":null,"suggestedName":null,"marker":__MARKER__}]}}`, shellPID))
+	// With name-agent declared (the stale mode), native run.rs starts its
+	// agent naming after admission, first due 1 s later. The pane already
+	// reports an agent name, so on both runtimes every naming probe ends the
+	// naming without a name-agent call (agent_name.rs: an agent with any
+	// name keeps it), however long the run lasts.
+	agentName := "null"
+	if staleMarker {
+		agentName = `"Member"`
+	}
+	writeFile("snapshot", fmt.Sprintf(`{"ok":{"panes":[{"id":"herdr-1","panePid":%d,"command":"sh","target":"h1","cwd":null,"agentName":%s,"suggestedName":null,"marker":__MARKER__}]}}`, shellPID, agentName))
 	diagnose = func() string {
 		var b strings.Builder
 		b.WriteString("pane:\n" + server.Run("capture-pane", "-p", "-J", "-t", pane, "-S", "-60"))
