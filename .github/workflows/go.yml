@@ -315,6 +315,13 @@ jobs:
           docker cp "$container:/usr/local/rustup" "$toolchain/rustup"
           docker rm "$container" >/dev/null
           test -x "$toolchain/cargo/bin/cargo"
+          # The image built only some packages; cargo metadata resolves every workspace
+          # member's dependencies (some outside rust/), so the copied cache fetches the rest
+          # of the lockfile once, from the whole read-only checkout.
+          docker run --rm \
+            --mount "type=bind,source=$toolchain/cargo,target=/usr/local/cargo" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/fetch,readonly" \
+            "$image" cargo fetch --locked --manifest-path /fetch/rust/Cargo.toml
       - name: Run unchanged TypeScript cases on both executables
         working-directory: .
         run: |
