@@ -122,14 +122,23 @@ func catMemberPane(t *testing.T, w *liveAPIWorld) string {
 	return delivered
 }
 
-// digestLiveWorld seeds a held, due Digest request for the live world's
-// member Peer through the public API only: Lead sets Peer's policy and
-// Sender dispatches to Peer, then Peer's checklist is marked due. Peer's
-// pane keeps every delivered byte in a file (exec cat), so nothing typed
-// is run. It returns the file and a call that records one API answer.
+// digestLiveWorld holds the request while Peer is unbound, then returns the
+// same saved identity to its private pane. Both runtimes bypass incoming
+// holds for a bound unmanaged pane, even when a policy has been set.
 func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, func(label, operation, input, identity string) (int, string)) {
 	t.Helper()
-	delivered := catMemberPane(t, w)
+	bindPeer := func() {
+		t.Helper()
+		res := w.run(w.inPane, nil, "name", "Peer", "--save", "--json")
+		var bound struct{ ID string }
+		if err := json.Unmarshal(res.Stdout, &bound); res.ExitCode != 0 || err != nil || bound.ID != w.memberID {
+			t.Fatalf("bind saved Peer without replacing its identity: %d %s %s (%v)", res.ExitCode, res.Stdout, res.Stderr, err)
+		}
+	}
+	bindPeer()
+	if res := w.run(w.inPane, nil, "unbind", "--json"); res.ExitCode != 0 {
+		t.Fatalf("unbind saved Peer: %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
+	}
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	ids := map[string]string{}
 	for _, name := range []string{"Sender", "Lead"} {
@@ -151,13 +160,19 @@ func digestLiveWorld(t *testing.T, w *liveAPIWorld, message string) (string, fun
 			w.memberID, ids["Lead"], ids["Lead"], time.Now().UnixMilli()+3_600_000), ""},
 		{"dispatch.create", fmt.Sprintf(`{"operationId":"77777777-7777-4777-8777-777777777777","recipientIds":[%q],"message":%q}`,
 			w.memberID, message), "Sender"},
-		{"digest.checklist.dueNow", fmt.Sprintf(`{"identityId":%q}`, w.memberID), ""},
 	} {
 		if status, answer := call("", step.operation, step.input, step.identity); status != 0 {
 			t.Fatalf("%s %s = %d %s", w.rt.name, step.operation, status, answer)
 		}
 	}
-	return delivered, call
+	status, dueAnswer := call("", "digest.checklist.dueNow", fmt.Sprintf(`{"identityId":%q}`, w.memberID), "")
+	body, stderr, _ := strings.Cut(dueAnswer, "|")
+	var due struct{ HeldCount, ThroughSequence uint64 }
+	if err := json.Unmarshal([]byte(body), &due); status != 0 || err != nil || stderr != "" || due.HeldCount != 1 || due.ThroughSequence == 0 {
+		t.Fatalf("%s expected one held request made due: %d %s (%v)", w.rt.name, status, dueAnswer, err)
+	}
+	bindPeer()
+	return catMemberPane(t, w), call
 }
 
 // deliveredText waits, bounded, for the pane's file to hold text when the

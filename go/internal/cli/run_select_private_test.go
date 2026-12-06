@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -67,7 +68,7 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 		"none":       {"run=1 ", "Specify a command, e.g. <tmt> run opus claude; no usable harness is remembered", "launched=false"},
 		"collision": {"run=5 ", "'claude' is both an identity and a registered command. Use `<tmt> run claude claude` to launch that identity",
 			"launched=false"},
-		"reserved-name": {"run=1 ", "Identity name must not look like a pane target.", "identities= pane=none", "launched=false"},
+		"reserved-name": {"run=1 error: " + strings.TrimSuffix(core.ErrNamePaneTarget.Error(), ".") + " identities= pane=none launched=false"},
 		"dash":          {"run=1 ", "The command must not start with '-'. TMT options go before the name", "launched=false"},
 		// GO1-03: native Bind renames an automatic identity only without a
 		// pane selector (binding_command.rs:584-590), so an explicit add of
