@@ -526,3 +526,22 @@ func TestFocusUsageMatchesNativeDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestFocusCallerKeepsTmuxSessionWithOrWithoutPane(t *testing.T) {
+	for _, pane := range []string{"%2", ""} {
+		caller, ok := focusCaller(func(key string) (string, bool) {
+			switch key {
+			case "TMUX":
+				return "/private/fixture.sock,123,7", true
+			case "TMUX_PANE":
+				return pane, pane != ""
+			default:
+				return "", false
+			}
+		})
+		if !ok || caller.Socket != "/private/fixture.sock" || caller.ServerPID != 123 ||
+			caller.PaneID != pane || caller.SessionID != "$7" {
+			t.Fatalf("pane %q: caller = %+v, verified claim = %t", pane, caller, ok)
+		}
+	}
+}

@@ -94,7 +94,7 @@ func TestBoardFocusFromAPaneMatchesNative(t *testing.T) {
 					if scenario == "left_swap" {
 						words = append(words, "--into", "left")
 					}
-					command := fmt.Sprintf("cd %s; %s > %s 2>&1; printf '%%s\\n' \"$?\" > %s",
+					command := fmt.Sprintf("cd %s && %s > %s 2>&1; printf '%%s\\n' \"$?\" > %s",
 						focusShellWord(world), strings.Join(words, " "), focusShellWord(output), focusShellWord(status))
 					if scenario == "left_swap" {
 						server.Run("respawn-pane", "-k", "-t", board, command+"; exec cat")
