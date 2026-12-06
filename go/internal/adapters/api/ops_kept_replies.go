@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -13,6 +14,7 @@ const (
 	opsKeptList   = "keptReplies.list"
 	opsKeptShow   = "keptReplies.show"
 	opsKeptRemove = "keptReplies.remove"
+	opsKeptAdd    = "keptReplies.add"
 )
 
 type opsKeptInput struct {
@@ -60,6 +62,24 @@ func (s *requestSession) respondOpsKept(ctx context.Context, request Request) (a
 				Text      string `json:"text"`
 				Truncated bool   `json:"truncated"`
 			}{detail.Key, detail.MemberID, detail.Source, detail.AtMs, detail.Text, detail.Truncated}, nil
+		}
+	case opsKeptAdd:
+		// Native api/requests.rs KeptOperation::Add (#7071).
+		added, err := s.store.AddKeptReply(ctx, person.ID, input.key, uint64(time.Now().UnixMilli()))
+		if err != nil {
+			return nil, unavailable()
+		}
+		switch added.Outcome {
+		case core.KeptReplyAdded:
+			item := added.Item
+			return opsKeptItem{item.Key, item.MemberID, item.Source, item.AtMs, item.Excerpt}, nil
+		case core.KeptReplyAddNotYours:
+			return nil, &Fault{Code: "KEPT_REPLY_NOT_YOURS", Message: "This reply answers a message someone else sent."}
+		case core.KeptReplyAddNoAnswer:
+			return nil, &Fault{Code: "KEPT_REPLY_NO_ANSWER", Message: "This message has no answer to keep yet."}
+		case core.KeptReplyAddFull:
+			return nil, &Fault{Code: "KEEP_REPLY_LIMIT",
+				Message: "Kept replies are full. Remove a kept reply before marking another."}
 		}
 	case opsKeptRemove:
 		removed, err := s.store.RemoveKeptReply(ctx, person.ID, input.key)
@@ -122,7 +142,7 @@ func decodeOpsKept(operation string, raw jsontext.Value) (opsKeptInput, bool) {
 			result.before = &core.KeptReplyCursor{AtMs: wire.Before.AtMs, Key: wire.Before.Key}
 		}
 		return result, true
-	case opsKeptShow, opsKeptRemove:
+	case opsKeptShow, opsKeptRemove, opsKeptAdd:
 		var wire struct {
 			Key string `json:"key"`
 		}

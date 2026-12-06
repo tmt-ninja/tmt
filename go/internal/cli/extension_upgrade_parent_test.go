@@ -293,7 +293,7 @@ func TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker(t *testing.T) {
   · Activate
   Upgrading ops 1.2.3
   ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
-  ✗ Verify       stopped; inspect the reported installation outcome
+  ✕ Verify       stopped; inspect the reported installation outcome
   · Activate
 `
 		const beginning = `{"version":1,"product":"ops","event":{"kind":"selected","version":"1.2.3","archive_bytes":4}}
