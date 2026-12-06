@@ -172,7 +172,7 @@ func (app application) withCodexHookEvidence(ctx context.Context, root home.Root
 	// Native observed_hook_pane resolves every provider callback through
 	// Host::for_verified_caller, so inside a built-in member the caller is the
 	// member, as for Claude and Pi.
-	claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root)
+	claim, probe, failure, builtin := app.observeVerifiedHookCaller(ctx, root)
 	if !builtin {
 		claim, probe, failure = app.caller.observeHook(ctx)
 	}

@@ -325,7 +325,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 			reportedPID = uint32(pid)
 		}
 	}
-	claim, probe, failure, probed := app.observeBuiltinHookCaller(ctx, root)
+	claim, probe, failure, probed := app.observeVerifiedHookCaller(ctx, root)
 	if !probed {
 		var observationErr error
 		claim, probe, failure, probed, observationErr = app.caller.observeCallerWithError(ctx, forDigest)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -43,15 +44,21 @@ func TestResumeInHerdrPaneMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
+	plan := []herdrStep{
+		{"tmux", "run --save -- Member claude", []string{"startup"}},
+		{"herdr", "resume --host herdr Member", nil},
+		{"herdr", "resume", nil},
+		{"herdr", "resume --new Member", nil},
+	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = herdrResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin)
+		results[rt.name] = herdrResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, plan)
 		for _, line := range results[rt.name] {
 			t.Logf("%s: %s", rt.name, line)
 		}
 	}
 	for _, want := range []string{
-		"tmux run=0 bound=tmux/Member/",
+		"run --save -- Member claude -> 0 resumed=false bound=tmux/Member/",
 		"resume --host herdr Member -> 0 resumed=true bound=herdr/Member/",
 		"resume -> 0 resumed=true bound=herdr/Member/",
 		"resume --new Member -> 0 resumed=false bound=herdr/Member/",
@@ -81,7 +88,59 @@ while :; do
   n=$((n+1))
 done`
 
-func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string) []string {
+// TestClaudeCallbacksInHerdrPaneMatchNative pins native for_verified_caller
+// for Claude callbacks in an approved external pane: the startup callback
+// of a Claude run in the herdr pane reaches its binding through the herdr
+// caller, so its session is remembered there, and a resume with no name in
+// the same pane resumes it.
+func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g2-hc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	plan := []herdrStep{
+		{"herdr", "run --host herdr --save -- Member claude", []string{"startup"}},
+		{"herdr", "resume", nil},
+	}
+	results := map[string][]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = herdrResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, plan)
+		for _, line := range results[rt.name] {
+			t.Logf("%s: %s", rt.name, line)
+		}
+	}
+	got := strings.Join(results["go"], "\n")
+	for _, want := range []string{"startup: {\"hookSpecificOutput\"", "resume -> 0 resumed=true bound=herdr/Member/"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("Go Claude callbacks in herdr = %q; missing %q", results["go"], want)
+		}
+	}
+	if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
+		t.Fatalf("Claude callbacks in herdr\nGo:     %q\nnative: %q", results["go"], native)
+	}
+}
+
+// herdrStep is one command in a pane ("tmux" or "herdr") and the fake
+// Claude steps typed before exit; each step's callback output is recorded.
+type herdrStep struct {
+	tag, argv string
+	steps     []string
+}
+
+var herdrOpaque = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{10,}`)
+
+func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string, plan []herdrStep) []string {
 	t.Helper()
 	world, err := os.MkdirTemp("/tmp", "g2-hw-")
 	if err != nil {
@@ -179,6 +238,7 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 	// launch runs one command in a pane and drives the fake Claude through
 	// the given steps, then exit, and reports what the launch resumed.
 	counts := map[string]int{}
+	var got []string
 	launch := func(tag, pane, argv string, steps ...string) (status, resumed string) {
 		for _, name := range []string{"ready", "argv"} {
 			_ = os.Remove(filepath.Join(claudeDir, name))
@@ -191,6 +251,8 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 			_ = os.Remove(filepath.Join(claudeDir, step))
 			typeLine(pane, step)
 			waitFor(argv+" "+step, func() bool { return exists(filepath.Join(claudeDir, step)) })
+			output, _ := os.ReadFile(filepath.Join(claudeDir, step))
+			got = append(got, step+": "+herdrOpaque.ReplaceAllString(strings.TrimSpace(string(output)), "<id>"))
 		}
 		args, _ := os.ReadFile(filepath.Join(claudeDir, "argv"))
 		resumed = fmt.Sprint(strings.Contains(string(args), "--resume\x00"))
@@ -200,12 +262,10 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 		data, _ := os.ReadFile(statusFile)
 		return string(data), resumed
 	}
-	var got []string
-	status, _ := launch("tmux", tmuxPane, "run --save -- Member claude", "startup")
-	got = append(got, "tmux run="+status+" bound="+herdrActiveBinding(t, ctx, root))
-	for _, argv := range []string{"resume --host herdr Member", "resume", "resume --new Member"} {
-		status, resumed := launch("herdr", herdrPane, argv)
-		got = append(got, fmt.Sprintf("%s -> %s resumed=%s bound=%s", argv, status, resumed, herdrActiveBinding(t, ctx, root)))
+	for _, step := range plan {
+		pane := map[string]string{"tmux": tmuxPane, "herdr": herdrPane}[step.tag]
+		status, resumed := launch(step.tag, pane, step.argv, step.steps...)
+		got = append(got, fmt.Sprintf("%s -> %s resumed=%s bound=%s", step.argv, status, resumed, herdrActiveBinding(t, ctx, root)))
 	}
 	return got
 }

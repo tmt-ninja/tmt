@@ -57,7 +57,7 @@ var errPiContextUnavailable = errors.New("pi lifecycle context unavailable")
 // observePiCaller observes a Pi callback on its built-in member or, without
 // one, on tmux.
 func (app application) observePiCaller(ctx context.Context, root home.Root) (callerClaim, core.EndpointProbe, *output.Failure) {
-	if claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root); builtin {
+	if claim, probe, failure, builtin := app.observeVerifiedHookCaller(ctx, root); builtin {
 		return claim, probe, failure
 	}
 	return app.caller.observeHook(ctx)
