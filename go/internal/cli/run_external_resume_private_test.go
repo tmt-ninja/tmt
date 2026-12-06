@@ -327,7 +327,18 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 			return "running", resumed, statusFile
 		}
 		typeLine(pane, "exit")
-		waitFor(argv+" exit", func() bool { return exists(statusFile) })
+		// A launch that never returns after its agent exits is an outcome
+		// too: record it, with the pane's last line and the binding state,
+		// so the other runtime still runs and the rows compare.
+		deadline := time.Now().Add(20 * time.Second)
+		for !exists(statusFile) && time.Now().Before(deadline) && ctx.Err() == nil {
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !exists(statusFile) {
+			lines := strings.Split(strings.TrimSpace(server.Run("capture-pane", "-p", "-J", "-t", pane, "-S", "-5")), "\n")
+			t.Logf("%s %s never returned after exit\n%s", filepath.Base(executable), argv, diagnose())
+			return "hung after exit: " + strings.TrimSpace(lines[len(lines)-1]), resumed, statusFile
+		}
 		data, _ := os.ReadFile(statusFile)
 		return string(data), resumed, statusFile
 	}
