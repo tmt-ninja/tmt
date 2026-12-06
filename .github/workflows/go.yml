@@ -764,6 +764,8 @@ jobs:
                   ("test/native/ops.test.ts", "quits the owned board when a post-launch assertion fails"),
                   ("test/native/ops.test.ts", "paints a placeholder before configuration and switches tabs and panes off the input thread"),
                   ("test/native/ops.test.ts", "is offered for a message Core says can go now, and Ctrl-S reaches the raw-mode board"),
+                  ("test/native/ops.test.ts", "clears leadership without removing members, and explains leaderless recovery"),
+                  ("test/native/ops.test.ts", "reports lead, add, set and remove as text without --json"),
               ],
               "e2e": [
                   ("test/e2e/performance-baseline.e2e.test.ts", "measures fresh CLI processes against observable output, state, and tmux fan-out"),
@@ -951,6 +953,7 @@ jobs:
                   ("test/e2e/ops.e2e.test.ts", "pages retained pane answers and names truncation, loss and disabled capture (#4938)"),
                   ("test/e2e/ops.e2e.test.ts", "shows the full chat link and copies it from the same popover (#4377)"),
                   ("test/e2e/ops.e2e.test.ts", "reloads an open board in place when its installed binary is replaced or a reload is requested"),
+                  ("test/e2e/ops.e2e.test.ts", "creates from the empty workspace only after exact review and keeps section keys out of fields"),
               ],
           }
           project = "/workspace/typescript"
