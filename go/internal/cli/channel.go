@@ -235,7 +235,9 @@ func channelReconciledName(ctx context.Context, store ports.Store, entry binding
 // Display the same way (host.DriverFailure.HostText), as do an untrusted
 // driver (CallError::Untrusted) and Core's contradicting evidence
 // (HostError::Evidence).
-// NOT PORTED (CLI-24): HostError Display for ServerIds and Process errors.
+// HostError::ServerIds is rendered where the server is recorded
+// (recordExternalServer); HostError::Process is raised only by native
+// host/nested.rs caller ancestry and host/pty.rs, never on this path.
 func externalEndpointFailure(err error, recipient *core.ServerEvidence) *output.Failure {
 	var driver *host.DriverFailure
 	if !errors.As(err, &driver) || driver.HostText() == "" {

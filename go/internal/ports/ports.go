@@ -64,7 +64,10 @@ type ProcessSpec struct {
 
 // Bounded is a finished process with capped output.
 type Bounded struct {
-	ExitCode  int
+	ExitCode int
+	// Signal is the number of the signal that ended the process, 0 for an
+	// exit; ExitCode is then -1, as WaitStatus.ExitStatus reports it.
+	Signal    int
 	Stdout    []byte
 	Stderr    []byte
 	Truncated bool
