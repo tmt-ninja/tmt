@@ -128,3 +128,20 @@ func TestProposeCallerSessionMatchesNativeDrivers(t *testing.T) {
 		}
 	}
 }
+
+// Native name in a built-in member pane (eb41d40f64): agentName
+// {status:not_linked} before session, and the completion's warning after
+// session, with or without a recorded-session warning.
+func TestBuiltInNameKeepsNotLinkedWithTheCompletion(t *testing.T) {
+	identity := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Helper", Lifetime: core.LifetimeSaved}
+	document := builtInNameDocument(bindingEntry{identity: &identity, binding: &core.Binding{PaneID: "pty_1"}})
+	body, err := json.Marshal(document(bindCompletion{}))
+	if err != nil || !strings.HasSuffix(string(body), `"agentName":{"status":"not_linked"},"session":{"unbound":null}}`) {
+		t.Fatalf("plain = %s %v", body, err)
+	}
+	body, err = json.Marshal(document(bindCompletion{unbound: new(true), warning: &bindCompletionWarning{reason: "r", fix: "f"}}))
+	if err != nil || !strings.HasSuffix(string(body),
+		`"agentName":{"status":"not_linked"},"session":{"unbound":true},"warnings":[{"code":"SESSION_NOT_RECORDED","reason":"r","fix":"f"}]}`) {
+		t.Fatalf("warned = %s %v", body, err)
+	}
+}

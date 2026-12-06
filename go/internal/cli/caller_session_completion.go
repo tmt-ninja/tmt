@@ -158,11 +158,18 @@ func (c bindCompletion) document() bindingCallerSession {
 	return bindingCallerSession{Unbound: unbound}
 }
 
-func (c bindCompletion) jsonWarning() map[string]string {
+// sessionWarningJSON keeps native's member order (binding_command.rs:968).
+type sessionWarningJSON struct {
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+	Fix    string `json:"fix"`
+}
+
+func (c bindCompletion) jsonWarning() *sessionWarningJSON {
 	if c.warning == nil {
 		return nil
 	}
-	return map[string]string{"code": "SESSION_NOT_RECORDED", "reason": c.warning.reason, "fix": c.warning.fix}
+	return &sessionWarningJSON{Code: "SESSION_NOT_RECORDED", Reason: c.warning.reason, Fix: c.warning.fix}
 }
 
 func (c bindCompletion) writeWarning(stderr io.Writer) {
