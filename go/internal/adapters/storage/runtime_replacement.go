@@ -2,13 +2,17 @@ package storage
 
 import "github.com/tmt-ninja/tmt/go/internal/core"
 
-// RecoverClaudeRuntime applies the named talk recovery transition under the
-// same writer that compares the old binding and closes its capture batch.
-// Process and pane evidence are gathered before opening this transaction.
-func (r bindingRows) RecoverClaudeRuntime(identity core.Identity, expected core.Binding, replacement core.ProcessIncarnation, observedAtMs uint64) (*core.Binding, error) {
+// RecoverRuntime applies the named talk recovery transition (native
+// delivery.rs recover: session.admit Started for the preferred harness's
+// replacement) under the same writer that compares the old binding and closes
+// its capture batch. Process and pane evidence are gathered before opening
+// this transaction.
+func (r bindingRows) RecoverRuntime(identity core.Identity, expected core.Binding, driver core.DriverName, replacement core.ProcessIncarnation, observedAtMs uint64) (*core.Binding, error) {
 	old := expected.Session
+	// Native session.admit(Started, Alive) admits over no key or a plain
+	// program (clearing it), never the recorded incarnation itself.
 	if expected.Server.Host != "tmux" || identity.ID != expected.IdentityID || expected.PaneIncarnation == nil ||
-		old.Runtime == nil || old.PlainProgram != nil || replacement == *old.Runtime ||
+		old.Runtime != nil && replacement == *old.Runtime ||
 		replacement.PID == 0 || !safeTime(replacement.PID) || !validStart(replacement.StartIdentity) || !safeTime(observedAtMs) ||
 		replacement.PID == expected.PanePID && replacement.StartIdentity != *expected.PaneIncarnation {
 		return nil, nil
@@ -22,7 +26,7 @@ func (r bindingRows) RecoverClaudeRuntime(identity core.Identity, expected core.
 		return nil, err
 	}
 	preferred, err := r.ReadPreferredDriver(identity.ID)
-	if err != nil || preferred == nil || *preferred != core.DriverClaude {
+	if err != nil || preferred == nil || *preferred != driver {
 		return nil, err
 	}
 
