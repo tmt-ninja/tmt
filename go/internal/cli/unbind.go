@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -53,6 +55,12 @@ func (app application) runUnbind(ctx context.Context, root home.Root) output.Rep
 		if caller := selected.Caller; caller != nil {
 			return unbindExternalCaller(ctx, root, cli, app.store, caller)
 		}
+	}
+	// A built-in member's own shell names the pty host (native
+	// select_caller: TMT_PTY_PANE without tmux locators selects the pty
+	// caller), whose supervisor proves the pane and clears the marker.
+	if id, socket, ok := ptyMemberCallerLocators(cli.lookup); ok {
+		return unbindPTYCaller(ctx, root, cli, app.store, id, socket)
 	}
 	claim, failure := cli.callerClaim(ctx)
 	if failure != nil {
@@ -130,6 +138,54 @@ func unbindExternalCaller(ctx context.Context, root home.Root, cli bindingCLI, s
 		report := cli.unbindProbed(ctx, pane, probe, clear)
 		if unbound, ok := report.(unbindReport); ok {
 			// An external host has no tmux pane badge to end.
+			unbound.badge = nil
+			return unbound
+		}
+		return report
+	})
+}
+
+// ptyMemberCallerLocators reports a built-in member caller: a pty pane or
+// socket locator and no tmux locator.
+func ptyMemberCallerLocators(lookup func(string) (string, bool)) (id, socket string, ok bool) {
+	id, _ = lookup("TMT_PTY_PANE")
+	socket, _ = lookup("TMT_PTY_SOCKET")
+	tmuxSocket, _ := lookup("TMUX")
+	tmuxPane, _ := lookup("TMUX_PANE")
+	return id, socket, (id != "" || socket != "") && tmuxSocket == "" && tmuxPane == ""
+}
+
+// unbindPTYCaller is native unbind on the pty host: the member's supervisor
+// authenticates this process as its program's descendant and reports the
+// pane's marker; the binding it names is detached or retired, then only that
+// marker is cleared through the supervisor.
+func unbindPTYCaller(ctx context.Context, root home.Root, cli bindingCLI, store ports.Store, id, socket string) output.Report {
+	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
+	if err != nil || member == nil || member.Relaunching {
+		return callerPaneMissing()
+	}
+	if member.Marker == nil {
+		return bindingFailure("UNBOUND_PANE", "Pane has no active global name.", 1)
+	}
+	if member.Marker.PanePID != member.Program.PID || !core.ValidUUID(member.Marker.ServerID) {
+		return callerPaneMissing()
+	}
+	server := core.ServerEvidence{Host: "pty", ID: member.Marker.ServerID, Socket: member.Socket,
+		PID: member.Supervisor.PID, StartTime: member.Supervisor.StartIdentity}
+	pane := ports.PaneRef{Server: member.Socket, PaneID: member.PaneID}
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: member.PaneID, PID: member.Program.PID, Incarnation: &member.Program.StartIdentity, Marker: member.Marker,
+	}}}
+	clear := func(ctx context.Context, binding core.Binding, _ core.Identity) (bool, error) {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		return member.ClearBinding(cleanup, root, binding)
+	}
+	return withIdentityStore(ctx, root, store, identityOperationFailure(), func(store ports.Store) output.Report {
+		cli.store = store
+		report := cli.unbindProbed(ctx, pane, probe, clear)
+		if unbound, ok := report.(unbindReport); ok {
+			// The built-in host has no tmux pane badge to end.
 			unbound.badge = nil
 			return unbound
 		}

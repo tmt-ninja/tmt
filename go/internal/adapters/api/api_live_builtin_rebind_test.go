@@ -166,6 +166,7 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 			presence = fmt.Sprintf("%s pane=%t", listing.Presence, len(listing.Pane) != 0 && string(listing.Pane) != "null")
 		}
 		unbindLine := regexp.MustCompile(`"id":"[^"]*"`).ReplaceAllString(strings.TrimSpace(string(unbindOut)), `"id":"<id>"`)
+		unbindLine = builtInPane.ReplaceAllString(unbindLine, "<pty-pane>")
 		got = append(got, fmt.Sprintf("member pane unbind=%s %s", unbindStatus, unbindLine),
 			fmt.Sprintf("member pane remembered hint=%t stderr=%t worker=%s",
 				strings.Contains(string(stdout), "this pane has no identity"), len(stderr) != 0, presence))
