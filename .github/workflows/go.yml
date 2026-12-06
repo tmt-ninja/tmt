@@ -307,6 +307,19 @@ jobs:
           # One list selects the suite cases and defines the expected counts.
           cases = {
               "native": [
+                  ("test/native/response.test.ts", "preserves the immutable final for a identical reply through the output owner"),
+                  ("test/native/response.test.ts", "preserves the immutable final for a different reply through the output owner"),
+                  ("test/native/response.test.ts", "keeps non-permission storage errors on the existing response code"),
+                  ("test/native/response.test.ts", "rejects every v1 request/attempt/endpoint mismatch without mutation"),
+                  ("test/native/response.test.ts", "rejects every v2 request/attempt/endpoint mismatch without mutation"),
+                  ("test/native/response.test.ts", "submits exact file, stdin, and empty inline bodies and retrieves each result"),
+                  ("test/native/response.test.ts", "accepts the one-megabyte stdin boundary without truncation"),
+                  ("test/native/response.test.ts", "keeps identical retries immutable and rejects conflicting bodies without mutation"),
+                  ("test/native/response.test.ts", "keeps storage-only reply/result independent from malformed config and tmux"),
+                  ("test/native/response.test.ts", "rejects invalid file and stdin sources before finalization"),
+                  ("test/native/response.test.ts", "maps an open stdin past the five-second input deadline without finalizing"),
+                  ("test/native/response.test.ts", "rejects input before creating storage and validates receipts before reading stdin"),
+                  ("test/native/response.test.ts", "rejects a well-formed compact proof for another request without mutations"),
                   ("test/native/room.test.ts", "scopes direct talk to one member and rejects outsiders without fan-out"),
                   ("test/native/room.test.ts", "listens and replies to historical room context after leave, without consuming another room"),
                   ("test/native/room.test.ts", "listens and replies to historical room context after retire, without consuming another room"),
