@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 
 /** Home is the one vertical viewport for the website hero, controls and lazy-drawn rows. */
@@ -662,6 +662,26 @@ for (const width of [1440, 390])
     expect(box.x + box.width).toBeLessThanOrEqual(width);
   });
 
+// Locator.click can scroll the sticky toolbar across the compact boundary (#7307).
+async function clickCompactCreate(page: Page, home: Locator) {
+  const create = home
+    .locator('.page-list-compact-create')
+    .getByRole('button', { name: 'New page', exact: true });
+  await expect(home).toHaveAttribute('data-compact', '');
+  await expect(create).toBeInViewport();
+  const center = await create.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  await expect
+    .poll(() =>
+      create.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), center),
+    )
+    .toBe(true);
+  await page.mouse.click(center.x, center.y);
+  expect(await home.evaluate((node) => node.scrollTop)).toBe(520);
+}
+
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
     test(`sticky controls retain search and commands at ${width} ${theme}`, async ({ page }) => {
@@ -716,7 +736,7 @@ for (const width of [1440, 390])
       await search.focus();
       await expect(search).toBeFocused();
       const create = home.getByRole('button', { name: 'New page', exact: true });
-      await create.click();
+      await clickCompactCreate(page, home);
       const dialog = page.getByRole('dialog', { name: 'New page', exact: true });
       await expect(dialog).toBeVisible();
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -963,7 +983,8 @@ test('a scroll transition never steals dialog focus and dismissal returns to the
   expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(create).toBeFocused();
-  await create.click();
+  await clickCompactCreate(page, home);
+  await expect(dialog).toBeVisible();
   await home.evaluate((node) => (node.scrollTop = 0));
   await expect(home).not.toHaveAttribute('data-compact');
   expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
