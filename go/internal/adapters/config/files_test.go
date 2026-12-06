@@ -33,8 +33,8 @@ func TestWorkspaceConfigUsesNearestGoDocument(t *testing.T) {
 	if files.Path(Local) != path {
 		t.Fatalf("local config = %q, want %q", files.Path(Local), path)
 	}
-	plan, err := files.Prepare(Local, func(doc Document) error {
-		doc["$config"] = json.RawMessage(`{"preambleMode":"disabled"}`)
+	plan, err := files.Prepare(Local, func(doc *Document) error {
+		doc.Set("$config", json.RawMessage(`{"preambleMode":"disabled"}`))
 		return nil
 	})
 	if err != nil {
@@ -66,8 +66,8 @@ func TestCompetingPreviewsOnlyPublishOneChange(t *testing.T) {
 	values := []json.RawMessage{json.RawMessage(`"always"`), json.RawMessage(`"disabled"`)}
 	plans := make([]Plan, len(values))
 	for i, value := range values {
-		plans[i], err = files.Prepare(Global, func(doc Document) error {
-			doc["preambleMode"] = value
+		plans[i], err = files.Prepare(Global, func(doc *Document) error {
+			doc.Set("preambleMode", value)
 			return nil
 		})
 		if err != nil {
@@ -149,8 +149,8 @@ func TestPreviewOfMissingConfigRefusesAnEmptyFileCreatedLater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := files.Prepare(Global, func(doc Document) error {
-		doc["preambleMode"] = json.RawMessage(`"always"`)
+	plan, err := files.Prepare(Global, func(doc *Document) error {
+		doc.Set("preambleMode", json.RawMessage(`"always"`))
 		return nil
 	})
 	if err != nil {
@@ -165,5 +165,48 @@ func TestPreviewOfMissingConfigRefusesAnEmptyFileCreatedLater(t *testing.T) {
 	}
 	if got := readString(t, root.Config); got != "" {
 		t.Fatalf("newly created file changed to %q", got)
+	}
+}
+
+func TestEditableConfigPreservesOrderAndNormalizesOpaqueNumbers(t *testing.T) {
+	root := privateRoot(t)
+	files, err := Resolve(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const original = `{"zFuture":9007199254740993,"aFuture":{"values":[1e400,-1e400,-0,3],"dup":1,"dup":2},"preambleMode":"always"}`
+	write(t, root.Config, original)
+	plan, err := files.Prepare(Global, func(doc *Document) error {
+		doc.Set("preambleMode", json.RawMessage(`"disabled"`))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, root.Config); got != original {
+		t.Fatalf("preview rewrote input: %q", got)
+	}
+	if err := plan.Apply(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	const expected = `{
+  "zFuture": 9007199254740992,
+  "aFuture": {
+    "values": [
+      null,
+      null,
+      0,
+      3
+    ],
+    "dup": 2
+  },
+  "preambleMode": "disabled"
+}
+`
+	if got := readString(t, root.Config); got != expected {
+		t.Fatalf("config bytes = %q, want %q", got, expected)
 	}
 }

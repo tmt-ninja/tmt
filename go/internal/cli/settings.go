@@ -154,7 +154,7 @@ func configFiles(root home.Root) (config.Files, error) {
 	return config.Resolve(root, workspace)
 }
 
-func readSettings(files config.Files) (resolvedConfig, config.Document, error) {
+func readSettings(files config.Files) (resolvedConfig, *config.Document, error) {
 	global, err := files.Read(config.Global)
 	if err != nil {
 		return nil, nil, err
@@ -210,11 +210,11 @@ func loadNotificationSettings(root home.Root) (window, quiet uint64, err error) 
 	return settings[windowKey].value.(uint64), settings[quietKey].value.(uint64), nil
 }
 
-func projectSettings(global, local config.Document, files config.Files) (resolvedConfig, error) {
+func projectSettings(global, local *config.Document, files config.Files) (resolvedConfig, error) {
 	return projectSettingFields(global, local, files, settingFields)
 }
 
-func projectSettingFields(global, local config.Document, files config.Files, fields []settingField) (resolvedConfig, error) {
+func projectSettingFields(global, local *config.Document, files config.Files, fields []settingField) (resolvedConfig, error) {
 	settings := make(resolvedConfig, len(fields))
 	for _, field := range fields {
 		setting := settingValue{value: field.fallback, source: "default"}
@@ -232,8 +232,8 @@ func projectSettingFields(global, local config.Document, files config.Files, fie
 			if err != nil {
 				return nil, err
 			}
-			raw, ok := target[property]
-			if !ok {
+			raw := target.Get(property)
+			if raw == nil {
 				continue
 			}
 			var value any
@@ -258,13 +258,13 @@ func splitSettingPath(path string) (container, key string) {
 	return before, after
 }
 
-func settingsContainer(doc config.Document, path, name string) (config.Document, error) {
+func settingsContainer(doc *config.Document, path, name string) (*config.Document, error) {
 	if name == "" {
 		return doc, nil
 	}
-	values := make(config.Document)
-	if raw, ok := doc[name]; ok {
-		if err := json.Unmarshal(raw, &values); err != nil || values == nil {
+	values := new(config.Document)
+	if raw := doc.Get(name); raw != nil {
+		if err := json.Unmarshal(raw, values); err != nil {
 			return nil, config.InvalidSetting(path, name, "a non-null object")
 		}
 	}

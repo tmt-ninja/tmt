@@ -195,19 +195,21 @@ func configFileFailure(err error) *output.Failure {
 	return failure
 }
 
-func readConfigTheme(global config.Document) (map[string]string, *clistyle.ThemeError) {
+func readConfigTheme(global *config.Document) (map[string]string, *clistyle.ThemeError) {
 	theme := make(map[string]string)
-	raw, exists := global["theme"]
-	if !exists {
+	raw := global.Get("theme")
+	if raw == nil {
 		return theme, nil
 	}
 	var values config.Document
-	if err := json.Unmarshal(raw, &values); err != nil || values == nil {
+	if err := json.Unmarshal(raw, &values); err != nil {
 		return theme, &clistyle.ThemeError{Key: "theme", Message: "must be an object of settings"}
 	}
-	for _, key := range slices.Sorted(maps.Keys(values)) {
+	keys := values.Keys()
+	slices.Sort(keys)
+	for _, key := range keys {
 		var value *string
-		if err := json.Unmarshal(values[key], &value); err != nil || value == nil {
+		if err := json.Unmarshal(values.Get(key), &value); err != nil || value == nil {
 			return map[string]string{}, &clistyle.ThemeError{Key: "theme." + key, Message: "must be a string"}
 		}
 		theme[key] = *value
@@ -260,26 +262,35 @@ func setConfig(ctx context.Context, files config.Files, key, text string, global
 
 func applyConfigSetting(ctx context.Context, files config.Files, scope config.Scope, path string, value any, message string) output.Report {
 	container, key := splitSettingPath(path)
-	plan, err := files.Prepare(scope, func(doc config.Document) error {
+	plan, err := files.Prepare(scope, func(doc *config.Document) error {
 		target, err := settingsContainer(doc, files.Path(scope), container)
 		if err != nil {
 			return err
 		}
-		if container == "defaults" && doc[container] == nil {
+		if container == "defaults" && doc.Get(container) == nil {
 			for _, field := range settingFields {
 				if name, item := splitSettingPath(field.path); name == container {
-					target[item], err = json.Marshal(field.fallback)
+					raw, err := json.Marshal(field.fallback)
 					if err != nil {
 						return err
 					}
+					target.Set(item, raw)
 				}
 			}
 		}
-		target[key], err = json.Marshal(value)
-		if err == nil && container != "" {
-			doc[container], err = json.Marshal(target)
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return err
 		}
-		return err
+		target.Set(key, raw)
+		if container != "" {
+			raw, err := json.Marshal(target)
+			if err != nil {
+				return err
+			}
+			doc.Set(container, raw)
+		}
+		return nil
 	})
 	if err == nil {
 		// The explicit config set invocation approves this exact edit.
@@ -308,26 +319,30 @@ func clearConfig(ctx context.Context, files config.Files, args []string) output.
 		}
 		message = "Cleared local override for " + key
 	}
-	plan, err := files.Prepare(config.Local, func(doc config.Document) error {
+	plan, err := files.Prepare(config.Local, func(doc *config.Document) error {
 		const container = "$config"
 		if len(args) == 0 {
-			delete(doc, container)
+			doc.Delete(container)
 			return nil
 		}
-		if _, exists := doc[container]; !exists {
+		if doc.Get(container) == nil {
 			return errNoLocalOverride
 		}
 		target, err := settingsContainer(doc, files.Path(config.Local), container)
 		if err != nil {
 			return err
 		}
-		delete(target, args[0])
-		if len(target) == 0 {
-			delete(doc, container)
+		target.Delete(args[0])
+		if target.Len() == 0 {
+			doc.Delete(container)
 		} else {
-			doc[container], err = json.Marshal(target)
+			raw, err := json.Marshal(target)
+			if err != nil {
+				return err
+			}
+			doc.Set(container, raw)
 		}
-		return err
+		return nil
 	})
 	if err == nil {
 		err = plan.Apply(ctx, true)

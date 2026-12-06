@@ -31,8 +31,6 @@ var (
 	ErrChanged         = errors.New("configuration changed since preview")
 )
 
-type Document map[string]json.RawMessage
-
 // DocumentError reports an invalid configuration file or setting.
 type DocumentError struct{ err error }
 
@@ -90,7 +88,7 @@ func (f Files) Path(scope Scope) string {
 	}
 }
 
-func (f Files) Read(scope Scope) (Document, error) {
+func (f Files) Read(scope Scope) (*Document, error) {
 	path := f.Path(scope)
 	current, err := read(path)
 	if err != nil {
@@ -114,7 +112,7 @@ func (p Plan) Preview() []byte { return bytes.Clone(p.after) }
 
 // Prepare previews a workspace or global edit without creating any files.
 // The caller validates typed setting values before editing the raw document.
-func (f Files) Prepare(scope Scope, edit func(Document) error) (Plan, error) {
+func (f Files) Prepare(scope Scope, edit func(*Document) error) (Plan, error) {
 	path := f.Path(scope)
 	current, err := read(path)
 	if err != nil {
@@ -297,32 +295,28 @@ func readAt(dir *os.Root, name string) (snapshot, error) {
 	return snapshot{data: content, mode: opened.Mode().Perm()}, err
 }
 
-func parse(path string, scope Scope, content []byte) (Document, error) {
-	doc := make(Document)
+func parse(path string, scope Scope, content []byte) (*Document, error) {
+	doc := new(Document)
 	if content == nil {
 		return doc, nil
 	}
 	if !utf8.Valid(content) {
 		return nil, invalidJSON(path, errors.New("invalid UTF-8"))
 	}
-	if err := json.Unmarshal(content, &doc); err != nil {
-		var kind *json.UnmarshalTypeError
-		if errors.As(err, &kind) {
+	if err := json.Unmarshal(content, doc); err != nil {
+		if errors.Is(err, errObjectRequired) {
 			return nil, objectError(path, "<root>")
 		}
 		return nil, invalidJSON(path, err)
-	}
-	if doc == nil {
-		return nil, objectError(path, "<root>")
 	}
 	containers := []string{"$config"}
 	if scope == Global {
 		containers = []string{"defaults", "exchange", "ui", "notifications", "notes", "workspace", "experimental", "user"}
 	}
 	for _, name := range containers {
-		if field, ok := doc[name]; ok {
+		if field := doc.Get(name); field != nil {
 			var object Document
-			if err := json.Unmarshal(field, &object); err != nil || object == nil {
+			if err := json.Unmarshal(field, &object); err != nil {
 				return nil, objectError(path, name)
 			}
 		}

@@ -331,6 +331,7 @@ jobs:
                   ("test/native/config.test.ts", "preserves a file blocking the configuration directory on write failure"),
                   ("test/native/config.test.ts", "validates known settings and containers before projecting overrides"),
                   ("test/native/config.test.ts", "reports malformed JSON without replacing or repairing it"),
+                  ("test/native/config.test.ts", "retains JavaScript numeric semantics and insertion order in opaque fields"),
                   ("test/native/room.test.ts", "scopes direct talk to one member and rejects outsiders without fan-out"),
                   ("test/native/room.test.ts", "listens and replies to historical room context after leave, without consuming another room"),
                   ("test/native/room.test.ts", "listens and replies to historical room context after retire, without consuming another room"),
