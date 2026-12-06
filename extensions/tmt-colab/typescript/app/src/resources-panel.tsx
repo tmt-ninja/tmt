@@ -134,13 +134,16 @@ export function ResourcesPanel({
       );
       setRename(undefined);
     } catch (error) {
-      setError(
-        error instanceof SaveRefused && error.code === 'COLAB_STALE_BASE'
-          ? labels.stale
-          : error instanceof SaveRefused && error.code === 'COLAB_CAPACITY'
+      if (error instanceof SaveRefused && error.code === 'COLAB_STALE_BASE') {
+        setRename(undefined);
+        setError(labels.stale);
+      } else {
+        setError(
+          error instanceof SaveRefused && error.code === 'COLAB_CAPACITY'
             ? labels.capacity
             : labels.saveFailed,
-      );
+        );
+      }
     } finally {
       setPending(false);
     }

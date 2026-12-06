@@ -64,16 +64,36 @@ function inlineTitle(children: readonly Inline[]): string {
 
 /** The portable key only canonicalizes ordinary ASCII DNS hosts. Navigation still uses the
  * classified browser href, separately from what is hashed. */
-function webResourceIdentity(authoredHref: string, canonicalHref: string): string {
-  const authority = /^https?:\/\/([A-Za-z0-9.-]+)(?::[0-9]+)?(?=[/?#]|$)/iu.exec(authoredHref);
-  if (!authority) return authoredHref;
-  const labels = authority[1]!.toLowerCase().replace(/\.$/u, '').split('.');
+function webResourceIdentity(authoredHref: string): string {
+  const match = /^(https?):\/\/([A-Za-z0-9.-]+)(?::([0-9]+))?([/?#][^]*)?$/iu.exec(authoredHref);
+  if (!match) return authoredHref;
+  const scheme = match[1]!.toLowerCase();
+  const host = match[2]!.toLowerCase();
+  const labels = host.replace(/\.$/u, '').split('.');
   if (
     !labels.every((label) => /^[a-z0-9-]+$/u.test(label) && !label.startsWith('xn--')) ||
     /^(?:[0-9]+|0x[0-9a-f]*)$/u.test(labels.at(-1)!)
   )
     return authoredHref;
-  return canonicalHref;
+  const port = match[3] === undefined ? undefined : Number(match[3]);
+  const authority =
+    port === undefined || port === (scheme === 'http' ? 80 : 443) ? host : `${host}:${port}`;
+  const rest = match[4] ?? '';
+  const delimiter = rest.search(/[?#]/u);
+  const suffix = delimiter === -1 ? '' : rest.slice(delimiter);
+  const path = (delimiter === -1 ? rest : rest.slice(0, delimiter)) || '/';
+  const segments = path.slice(1).split('/');
+  const normalized: string[] = [];
+  for (const [index, segment] of segments.entries()) {
+    const dots = segment.replace(/%2e/giu, '.');
+    if (dots !== '.' && dots !== '..') {
+      normalized.push(segment);
+      continue;
+    }
+    if (dots === '..') normalized.pop();
+    if (index === segments.length - 1) normalized.push('');
+  }
+  return `${scheme}://${authority}/${normalized.join('/')}${suffix}`;
 }
 
 function links(body: string, context: ResourceContext): Candidate[] {
@@ -94,7 +114,7 @@ function links(body: string, context: ResourceContext): Candidate[] {
     }
     const url = new URL(target.href);
     found.push({
-      identity: webResourceIdentity(authoredHref, url.href),
+      identity: webResourceIdentity(authoredHref),
       group:
         url.hostname === 'github.com' &&
         /^\/[^/]+\/[^/]+\/(pull|issues)\/\d+(?:\/|$)/u.test(url.pathname)

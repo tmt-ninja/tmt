@@ -52,6 +52,42 @@
       "authored": "https://colab.example/colab/pages/10000000-0000-4000-8000-000000000001#block-20000000-0000-4000-8000-000000000001",
       "identity": "[\"the-space\",\"10000000-0000-4000-8000-000000000001\",\"block-20000000-0000-4000-8000-000000000001\"]",
       "key": "colab:f9e70efc7b5a9fbe16fd3058287e7708b0b342bc9c0137871c87a8552fa09c3f"
+    },
+    {
+      "name": "empty path becomes a slash",
+      "authored": "https://EXAMPLE.org:0443",
+      "identity": "https://example.org/",
+      "key": "url:8198d1bac40a1033653a78e48800cefc9e6b974ff075c66e5548b5c1e145a2b0"
+    },
+    {
+      "name": "query bytes stay verbatim",
+      "authored": "https://example.org/a/../guide?name=ä&encoded=%2f&empty=",
+      "identity": "https://example.org/guide?name=ä&encoded=%2f&empty=",
+      "key": "url:dd2e1a5d715bd539d525fa56fe9de1867e0abe4ff62550b2e48e1c31d9bd000d"
+    },
+    {
+      "name": "fragment bytes stay verbatim",
+      "authored": "https://example.org/a/../guide#naïve%2f",
+      "identity": "https://example.org/guide#naïve%2f",
+      "key": "url:9b96c214d7f596f09543debdf34f252d4903bdbe8a45848034709ce50520b44f"
+    },
+    {
+      "name": "non-ASCII path bytes stay verbatim",
+      "authored": "https://example.org/a/%2E%2e/ä%2f",
+      "identity": "https://example.org/ä%2f",
+      "key": "url:f7418565d9f39dac47549b2890e1242f2417b85b51a7625974197ca480c59e26"
+    },
+    {
+      "name": "empty query and fragment delimiters stay",
+      "authored": "https://example.org?#",
+      "identity": "https://example.org/?#",
+      "key": "url:5242b216063f6353dfab00e24f2bc900d9b65d3fab8ccdad1cc953b66fc3ca62"
+    },
+    {
+      "name": "final dot creates a trailing slash",
+      "authored": "https://example.org/a//b/..",
+      "identity": "https://example.org/a//",
+      "key": "url:1788baf41d85d7a74455692fa4f7a4ce32a8d8aa9c5b66ec8cd9ed036a96aada"
     }
   ]
 }

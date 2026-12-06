@@ -3104,6 +3104,21 @@ fn resource_removal_survives_a_new_baseline_and_only_the_restore_update_clears_i
         .produce_baseline(work_view(source, None), None)
         .unwrap();
     gone(baseline.child_pid);
+    let batch = batch_for_baseline(&baseline.update);
+    let before = decoder
+        .decode(batch_for_baseline(&baseline.update), Role::Editor, None)
+        .unwrap();
+    gone(before.child_pid);
+    let too_long = StructuredEdit {
+        kind: StructuredKind::Resources,
+        action: "page.resource".into(),
+        body: json!({"key": key, "op": "rename", "title": "é".repeat(65)}),
+        attribution: json!({"writerId": WRITER, "timeMs": 1000}),
+    };
+    assert!(matches!(
+        decoder.prepare_structured_batch(batch, &before.projection, &too_long, None),
+        Err(DecodeFault::Capacity)
+    ));
     for op in ["remove", "pin", "restore"] {
         let batch = || UpdateBatch {
             namespace: Namespace::Content,

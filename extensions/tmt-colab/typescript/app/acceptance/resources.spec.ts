@@ -123,6 +123,18 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await openResources(desktop);
     await resourceAction(desktop, 'Acceptance issue', text.resources.rename);
     const rename = desktop.getByRole('dialog', { name: text.resources.rename });
+    await rename.getByRole('textbox', { name: text.resources.title }).fill('Stale device title');
+    await resourceAction(phone, 'Acceptance issue', text.resources.rename);
+    const peerRename = phone.getByRole('dialog', { name: text.resources.rename });
+    await peerRename.getByRole('textbox', { name: text.resources.title }).fill('Peer title');
+    await peerRename.getByRole('button', { name: text.resources.save, exact: true }).click();
+    await expect(peerRename).toHaveCount(0);
+    await expect(panel.locator(`[data-resource-key="${key}"]`)).toContainText('Peer title');
+    await rename.getByRole('button', { name: text.resources.save, exact: true }).click();
+    await expect(rename).toHaveCount(0);
+    await expect(panel.getByRole('alert')).toHaveText(text.resources.stale);
+    await expect(row(peer, 'Peer title')).toBeVisible();
+    await resourceAction(desktop, 'Peer title', text.resources.rename);
     await rename.getByRole('textbox', { name: text.resources.title }).fill('Delivery issue');
     await rename.getByRole('button', { name: text.resources.save, exact: true }).click();
     await expect(rename).toHaveCount(0);

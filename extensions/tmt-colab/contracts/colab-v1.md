@@ -3733,12 +3733,27 @@ Page progress is derived at read time and never stored in the page or used to ch
 An HTML page or a page of blocks may carry `meta.resources` in its encrypted content document.
 It is a closed value `{version:1,entries}`. An entry key is `url:`, `colab:` or `attachment:`
 followed by a 64-character lowercase hexadecimal SHA-256 digest of the UTF-8 canonical resource
-identity. A web link with an ordinary ASCII DNS host uses the lowercased scheme and host,
-drops the default port, and normalizes path segments. Other admitted spellings, including
-internationalized and numeric hosts, use the exact authored URL text before Markdown or browser
-URL normalization. The spelling used for the key does not change how the link opens. Local
-Colab links use the compact JSON tuple of space, resolved page reference and anchor. An
-attachment uses its admitted attachment ID. See [resource key vectors](vectors/resource-keys-v1.json).
+identity. For an admitted web link with an ordinary ASCII DNS host, concatenate the
+lowercased scheme, `://`, the lowercased host, the port when it is present and nondefault,
+the normalized path, and the authored query and fragment. The port is `:` followed by its
+decimal value without leading zeroes. The default is `80` for HTTP or `443` for HTTPS.
+An absent path becomes `/`. Split the path after its initial slash at literal slashes,
+preserving empty segments. A segment that becomes `.` or `..` when case-insensitive
+`%2e` is replaced by `.` is omitted. A `..` also removes the preceding retained segment,
+if any. A final dot segment leaves a trailing slash. All other segment bytes, including
+non-ASCII characters and percent escapes, are kept as authored. The query and fragment
+include their original `?` and `#` delimiters, even when empty. Their bytes are kept as
+authored, with no decoding or re-encoding.
+
+An ordinary host consists of nonempty ASCII alphanumeric or hyphen labels separated by dots,
+with an optional final dot. Labels beginning with `xn--` and hosts whose last label is decimal
+digits or `0x` followed by zero or more hexadecimal digits are not ordinary. Other admitted
+spellings, including internationalized and numeric hosts, use the exact authored URL before
+Markdown or browser URL normalization. The key spelling does not change how the link opens.
+Local Colab links use the compact JSON tuple of space, page reference and anchor. A reference
+matching the open page uses its full ID. A reference to another page uses its prefix or full ID
+as written. An attachment uses its admitted attachment ID. See
+[resource key vectors](vectors/resource-keys-v1.json).
 
 Each entry holds at least one of `title`, `pinned:true`, or `removed:true`. The title is
 nonempty, has no surrounding whitespace or control characters, and occupies at most 128 UTF-8

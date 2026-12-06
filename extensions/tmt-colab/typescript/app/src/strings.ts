@@ -459,7 +459,7 @@ export const text = {
     readFailed: 'Could not read resources.',
     saveFailed: 'Could not save this change.',
     copyFailed: 'Could not copy the link.',
-    stale: 'This resource changed. Close and reopen the action to read it again.',
+    stale: 'This resource changed. Open the action again to read the latest version.',
     capacity: 'Resource metadata is full or the title is too long.',
     groups: {
       pinned: 'Pinned',
