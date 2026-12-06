@@ -15,8 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/output"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // TestAPIRepliedRequestAnswersMatchNativeBytes pairs the request answers
@@ -338,18 +339,19 @@ func TestAPIWakeStepLiveMatchesNativeBytes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		starts, ok := sys.ReadProcessStarts(w.ctx, []int{pid})
-		if !ok || len(starts) != 1 {
-			t.Fatalf("%s: missing private cat incarnation: %v", w.rt.name, starts)
+		observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(w.ctx, pid)
+		if err != nil || observed.State != runtime.Alive || observed.Incarnation.PID != pid || !observed.Incarnation.Valid() {
+			t.Fatalf("%s: missing live private cat incarnation: %+v (%v)", w.rt.name, observed, err)
 		}
+		start := observed.Incarnation.Start
 		const session = "d0b03032-8626-4cc7-895e-296db6ae2696"
 		exec(`UPDATE bindings SET runtime_state='running',runtime_pid=?2,runtime_start_identity=?3,
-			observed_provider_session_id=?4 WHERE identity_id=?1`, w.memberID, pid, starts[0], session)
+			observed_provider_session_id=?4 WHERE identity_id=?1`, w.memberID, pid, start, session)
 		exec(`INSERT INTO identity_session_preferences
 			(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
 			VALUES (?1,'agy','agy','default',?4,3,json_object('activity',json_object(
 			'session',?4,'pid',?2,'start',?3,'state','idle','turn',NULL,'sinceMs',?5,'lastActivityMs',?5)))`,
-			w.memberID, pid, starts[0], session, now)
+			w.memberID, pid, start, session, now)
 		nextAt := step("verified idle", "delivered")
 		var storedNext int64
 		if err := db.QueryRowContext(w.ctx, `SELECT next_admission_ms FROM orchestration_wake_clock WHERE id=1`).Scan(&storedNext); err != nil ||
