@@ -1,0 +1,226 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+)
+
+const (
+	callerSessionThread  = "01234567-89ab-7cde-8fab-0123456789ab"
+	callerSessionSocket  = "/tmp/tmt-go-caller-session-fixture.sock"
+	callerSessionBinding = core.BindingID("33333333-3333-4333-8333-333333333333")
+	callerSessionOwner   = core.IdentityID("11111111-1111-4111-8111-111111111111")
+)
+
+// Native caller_session_command.rs select_markers: one valid marker selects
+// its provider; an invalid marker or two providers refuse as environment.
+func TestCallerSessionMarkersSelectOneProvider(t *testing.T) {
+	lookup := func(values map[string]string) func(string) (string, bool) {
+		return func(name string) (string, bool) { value, ok := values[name]; return value, ok }
+	}
+	if candidate, refused := callerSessionCoordinates(lookup(nil)); candidate != nil || refused != "" {
+		t.Fatalf("no marker = %+v %q", candidate, refused)
+	}
+	candidate, refused := callerSessionCoordinates(lookup(map[string]string{"CODEX_THREAD_ID": callerSessionThread}))
+	if refused != "" || candidate == nil || candidate.harness != core.DriverCodex || candidate.session.Session != callerSessionThread {
+		t.Fatalf("codex marker = %+v %q", candidate, refused)
+	}
+	if _, refused := callerSessionCoordinates(lookup(map[string]string{"CODEX_THREAD_ID": "thread"})); refused != "environment (invalid codex marker)" {
+		t.Fatalf("invalid marker = %q", refused)
+	}
+	if _, refused := callerSessionCoordinates(lookup(map[string]string{
+		"CODEX_THREAD_ID": callerSessionThread, "PI_SESSION_ID": "pi-session",
+	})); refused != "environment (conflicting caller sessions)" {
+		t.Fatalf("conflicting markers = %q", refused)
+	}
+}
+
+// Native main.rs learn_session exempts exactly these invocations.
+func TestCallerSessionLearningExemptsNativeWorkers(t *testing.T) {
+	for _, path := range []string{"__hook", "__digest-hook", "__flush", "__reply-notice-worker", "__request-observer", "mcp", "api"} {
+		if learnsCallerSession(invocation{path: []string{path}}) {
+			t.Fatalf("%s learns", path)
+		}
+	}
+	if learnsCallerSession(invocation{path: []string{"ls"}, help: true}) || learnsCallerSession(invocation{version: true, path: []string{"ls"}}) {
+		t.Fatal("help or version learns")
+	}
+	for _, path := range []string{"ls", "whoami", "talk", "__channel-server", "learn"} {
+		if !learnsCallerSession(invocation{path: []string{path}}) {
+			t.Fatalf("%s does not learn", path)
+		}
+	}
+}
+
+type callerSessionRunner struct {
+	runs   int
+	result ports.Bounded
+	err    error
+	spec   ports.ProcessSpec
+}
+
+func (r *callerSessionRunner) Run(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	r.runs++
+	r.spec = spec
+	return r.result, r.err
+}
+
+func callerSessionRoot(t *testing.T) home.Root {
+	t.Helper()
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "home"))
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	start := "pane-start"
+	reservation := core.BindingReservation{Target: core.Binding{ID: callerSessionBinding, IdentityID: callerSessionOwner,
+		PaneID: "%1", PanePID: 20, PaneIncarnation: &start,
+		Server: core.ServerEvidence{Host: "tmux", ID: "55555555-5555-4555-8555-555555555555", Socket: callerSessionSocket, PID: 10, StartTime: "server-start"}},
+		Publisher: core.ProcessIncarnation{PID: 20, StartIdentity: start}, CreatedAtMs: 2000, ExpiresAtMs: 3000}
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(core.Identity{ID: callerSessionOwner, Name: "Direct", CanonicalName: "direct",
+			Lifetime: core.LifetimeSaved}, 1000); err != nil {
+			return err
+		}
+		if ok, err := tx.Bindings().Reserve(reservation, nil); err != nil || !ok {
+			return fmt.Errorf("reserve: %t %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		bound, err := tx.Bindings().Activate(reservation, nil, 2100)
+		if bound == nil || err != nil {
+			return fmt.Errorf("activate: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// Native observe_candidate: the pane locator selects the binding, one
+// verified worker runs, its fixed diagnostic names the layer, and a fresh
+// hint suppresses the next attempt without a worker.
+func TestCallerSessionWorkerRefusalsAreHintedAndSuppressed(t *testing.T) {
+	root := callerSessionRoot(t)
+	tmux, pane := callerSessionSocket+",10,0", "%1"
+	caller := func() callerSessionEnvironment {
+		return callerSessionEnvironment{tmux: &tmux, pane: &pane, driverEnv: map[string]string{}}
+	}
+	observe := func(runner *callerSessionRunner, session string, caller func() callerSessionEnvironment) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), callerSessionBudget)
+		defer cancel()
+		return observeCallerSessionCandidate(ctx, runner,
+			callerSessionCandidate{harness: core.DriverCodex, session: core.CallerSession{Session: session}},
+			callerSessionDiscovery{root: root, executable: "/fixture/tmt-go", deadline: time.Now().Add(callerSessionBudget), nowMs: 5000},
+			caller)
+	}
+	refused := &callerSessionRunner{result: ports.Bounded{ExitCode: 1, Stderr: []byte("warning: caller session not recorded: main-provider\n")}}
+	if layer := observe(refused, callerSessionThread, caller); layer != "main-provider" || refused.runs != 1 {
+		t.Fatalf("worker refusal = %q after %d runs", layer, refused.runs)
+	}
+	if args := refused.spec.Args; len(args) != 6 || args[0] != "__hook" || args[1] != "codex" || args[3] != "--caller-session" || refused.spec.MaxOut != 256 {
+		t.Fatalf("worker spec = %+v", refused.spec)
+	}
+	if layer := observe(refused, callerSessionThread, caller); layer != "main-provider" || refused.runs != 1 {
+		t.Fatalf("hinted attempt = %q after %d runs", layer, refused.runs)
+	}
+	key := runtime.BindingRefusalKey(core.DriverCodex, callerSessionThread, nil, mustCallerSessionBinding(t, root))
+	if layer, ok := runtime.CallerRefusalsIn(root.Dir).Lookup(key, 5001); !ok || layer != "main-provider" {
+		t.Fatalf("stored hint = %q %v", layer, ok)
+	}
+
+	for _, tc := range []struct {
+		session string
+		runner  *callerSessionRunner
+		want    string
+	}{
+		{"11111111-1111-4111-8111-111111111111", &callerSessionRunner{err: context.DeadlineExceeded}, "budget"},
+		{"22222222-2222-4222-8222-222222222222", &callerSessionRunner{result: ports.Bounded{ExitCode: 1, Stderr: []byte("provider said something\n")}}, "worker"},
+		{"33333333-3333-4333-8333-333333333333", &callerSessionRunner{result: ports.Bounded{ExitCode: 0}}, ""},
+	} {
+		if layer := observe(tc.runner, tc.session, caller); layer != tc.want || tc.runner.runs != 1 {
+			t.Fatalf("%s = %q after %d runs", tc.session, layer, tc.runner.runs)
+		}
+	}
+
+	other := "%9"
+	unbound := &callerSessionRunner{}
+	if layer := observe(unbound, callerSessionThread, func() callerSessionEnvironment {
+		return callerSessionEnvironment{tmux: &tmux, pane: &other, driverEnv: map[string]string{}}
+	}); layer != "binding" || unbound.runs != 0 {
+		t.Fatalf("unbound pane = %q after %d runs", layer, unbound.runs)
+	}
+	if layer := observe(unbound, callerSessionThread, func() callerSessionEnvironment {
+		return callerSessionEnvironment{driverEnv: map[string]string{}}
+	}); layer != "binding" || unbound.runs != 0 {
+		t.Fatalf("no locator = %q after %d runs", layer, unbound.runs)
+	}
+	missing := home.Root{Dir: filepath.Join(t.TempDir(), "missing")}
+	missing.Database = home.DatabaseIn(missing.Dir)
+	ctx, cancel := context.WithTimeout(t.Context(), callerSessionBudget)
+	defer cancel()
+	if layer := observeCallerSessionCandidate(ctx, unbound,
+		callerSessionCandidate{harness: core.DriverCodex, session: core.CallerSession{Session: callerSessionThread}},
+		callerSessionDiscovery{root: missing, executable: "/fixture/tmt-go", deadline: time.Now().Add(callerSessionBudget)}, caller); layer != "storage" {
+		t.Fatalf("missing store = %q", layer)
+	}
+}
+
+func mustCallerSessionBinding(t *testing.T, root home.Root) core.Binding {
+	t.Helper()
+	socket := callerSessionSocket
+	binding, err := storage.CallerSessionBinding(t.Context(), root, []storage.CallerLocator{{Host: "tmux", Pane: "%1", Socket: &socket}})
+	if err != nil || binding == nil {
+		t.Fatalf("fixture binding = %+v, %v", binding, err)
+	}
+	return *binding
+}
+
+// Native main.rs: after dispatch and extension hooks, caller-session
+// discovery runs before the workspace refresh.
+func TestCallerSessionDiscoveryPrecedesTheWorkspaceRefresh(t *testing.T) {
+	steps := postCommandSteps(true, true)
+	if len(steps) != 2 || steps[0] != postCommandCallerSession || steps[1] != postCommandWorkspace {
+		t.Fatalf("post-command order = %v", steps)
+	}
+	if steps := postCommandSteps(false, true); len(steps) != 1 || steps[0] != postCommandWorkspace {
+		t.Fatalf("refresh only = %v", steps)
+	}
+	if steps := postCommandSteps(true, false); len(steps) != 1 || steps[0] != postCommandCallerSession {
+		t.Fatalf("discovery only = %v", steps)
+	}
+}
+
+// Only ProcessMain spawns the worker; an in-process application never does,
+// even with an executable and a provider marker.
+func TestCallerSessionWorkerSpawnsOnlyFromTheProcessEntry(t *testing.T) {
+	for _, name := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "ANTIGRAVITY_CONVERSATION_ID", "PI_SESSION_ID"} {
+		t.Setenv(name, "") // restores the caller's value afterwards
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CODEX_THREAD_ID", callerSessionThread)
+	runner := &callerSessionRunner{}
+	app := application{hookFlusherExecutable: "/fixture/tmt-go"}
+	if layer := app.observeCallerSessionWith(t.Context(), runner); layer != "worker" || runner.runs != 0 {
+		t.Fatalf("in-process discovery = %q after %d runs", layer, runner.runs)
+	}
+}

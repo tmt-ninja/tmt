@@ -96,6 +96,9 @@ type application struct {
 	// this executable may start itself as the built-in host for a run outside
 	// any host (an in-process caller's os.Executable is not tmt).
 	processEntry bool
+	// callerSession is the post-output caller-session discovery of an
+	// invocation that learns one (native main.rs learn_session), run once.
+	callerSession func()
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -118,6 +121,13 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	}
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)
+	}
+	if learnsCallerSession(invocation) {
+		// Native main.rs: flush the user's result, then optional discovery.
+		// execute runs it earlier, before its workspace refresh; this covers
+		// the paths that return before that point, at most once.
+		app.callerSession = sync.OnceFunc(func() { app.observeCallerSession(ctx, stdout, stderr) })
+		defer app.callerSession()
 	}
 	var err error
 	switch {
@@ -278,15 +288,22 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		// targets are known to every name check and identity lookup.
 		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())
 	}
-	if workspaceRefreshEligible(invocation) {
-		defer func() {
-			if buffered, ok := stdout.(interface{ Flush() error }); ok && buffered.Flush() != nil {
-				return
+	// Native main.rs order after dispatch and extension hooks: caller-session
+	// discovery, then the workspace refresh.
+	defer func() {
+		for _, step := range postCommandSteps(app.callerSession != nil, workspaceRefreshEligible(invocation)) {
+			switch step {
+			case postCommandCallerSession:
+				app.callerSession()
+			case postCommandWorkspace:
+				if buffered, ok := stdout.(interface{ Flush() error }); ok && buffered.Flush() != nil {
+					return
+				}
+				now := uint64(time.Now().UnixMilli())
+				app.captureCallerWorkspace(ctx, root, &now)
 			}
-			now := uint64(time.Now().UnixMilli())
-			app.captureCallerWorkspace(ctx, root, &now)
-		}()
-	}
+		}
+	}()
 	ctx, flushHooks := extensionHookInvocation(ctx, root, invocation.path[0])
 	defer flushHooks()
 	switch invocation.path[0] {
