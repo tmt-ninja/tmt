@@ -129,10 +129,21 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			return ports.ProcessSpec{}, nil, false, err
 		}
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
-		command = codex.PrepareManagedLaunch(command, root.Dir, expectation != nil)
 		before := command.Args
-		command = codex.RegisterEmbeddedObservers(command, executable)
-		hooksInstalled = !slices.Equal(before, command.Args)
+		if expectation != nil {
+			// Native run.rs prepares an exact resume's session hooks
+			// (prepare_launch_hooks) before CodexLifecycle::prepare_launch
+			// splices the state-root grant after 'resume' (codex.rs:505-513):
+			// 'resume --add-dir <root> -c hooks=... <thread>'.
+			command = codex.RegisterEmbeddedObservers(command, executable)
+			hooksInstalled = !slices.Equal(before, command.Args)
+			command = codex.PrepareManagedLaunch(command, root.Dir, true)
+		} else {
+			command = codex.PrepareManagedLaunch(command, root.Dir, false)
+			before = command.Args
+			command = codex.RegisterEmbeddedObservers(command, executable)
+			hooksInstalled = !slices.Equal(before, command.Args)
+		}
 	case "pi":
 		// A resumed Pi launches like a fresh one (native PiRuntime::resume
 		// only changes the arguments); the intent carries the expectation.
