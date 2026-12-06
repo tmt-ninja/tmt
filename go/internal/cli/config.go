@@ -290,7 +290,7 @@ func applyConfigSetting(ctx context.Context, files config.Files, scope config.Sc
 			}
 			doc.Set(container, raw)
 		}
-		return nil
+		return validateConfigEdit(files, scope, doc)
 	})
 	if err != nil {
 		return configFileFailure(err)
@@ -319,7 +319,7 @@ func clearConfig(ctx context.Context, files config.Files, args []string) output.
 		const container = "$config"
 		if len(args) == 0 {
 			doc.Delete(container)
-			return nil
+			return validateConfigEdit(files, config.Local, doc)
 		}
 		if doc.Get(container) == nil {
 			return errNoLocalOverride
@@ -338,7 +338,7 @@ func clearConfig(ctx context.Context, files config.Files, args []string) output.
 			}
 			doc.Set(container, raw)
 		}
-		return nil
+		return validateConfigEdit(files, config.Local, doc)
 	})
 	if err != nil && !errors.Is(err, errNoLocalOverride) {
 		return configFileFailure(err)

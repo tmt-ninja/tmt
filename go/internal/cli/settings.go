@@ -214,6 +214,18 @@ func projectSettings(global, local *config.Document, files config.Files) (resolv
 	return projectSettingFields(global, local, files, settingFields)
 }
 
+// Validate only the edited scope after applying the targeted repair.
+func validateConfigEdit(files config.Files, scope config.Scope, doc *config.Document) error {
+	var global, local *config.Document
+	if scope == config.Global {
+		global = doc
+	} else {
+		local = doc
+	}
+	_, err := projectSettings(global, local, files)
+	return err
+}
+
 func projectSettingFields(global, local *config.Document, files config.Files, fields []settingField) (resolvedConfig, error) {
 	settings := make(resolvedConfig, len(fields))
 	for _, field := range fields {
