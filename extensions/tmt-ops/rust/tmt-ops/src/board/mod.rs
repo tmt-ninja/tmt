@@ -2676,23 +2676,29 @@ pub fn run(
         |job| worker.history(job),
         || worker.colab_work(),
     );
-    // Restore first, whatever happened; then report the session's outcome.
+    // Restore first, whatever happened; then report the session's outcome. Each step
+    // after it is an `exit.*` timing stage, so a slow exit names the step (#7388).
     let restored = guard.restore();
+    let exit = startup.as_ref();
     drop(board_registration);
-    lane.finish();
+    timing::exit(exit, "exit.lane", || lane.finish());
     // Also reports a failed queued acknowledgment whose event the UI never consumed.
     // A last admitted draw drains once; failure alone never starts a retry.
     app.unread_observed();
-    let acknowledgments = app.unread.writer.finish(&core);
+    let acknowledgments = timing::exit(exit, "exit.acknowledgments", || {
+        app.unread.writer.finish(&core)
+    });
     let local_unread = app.unread.local.finish();
     if restored.is_ok()
         && let Some(state) = &mut view_state
     {
-        state.flush(&mut app, Instant::now());
+        timing::exit(exit, "exit.view_state", || {
+            state.flush(&mut app, Instant::now());
+        });
     }
-    drop(labels);
-    drop(usage_reader);
-    let stopped = clock.stop();
+    timing::exit(exit, "exit.labels", || drop(labels));
+    timing::exit(exit, "exit.usage_reader", || drop(usage_reader));
+    let stopped = timing::exit(exit, "exit.clock", || clock.stop());
     let signal = result.map_err(failed)?;
     restored.map_err(failed)?;
     stopped?;
@@ -2721,6 +2727,8 @@ pub fn run(
         crate::core::signal_shell_apis(&spawns);
         return Err(failed(command.exec()));
     }
+    timing::exit(exit, "exit.worker", || drop(worker));
+    timing::exit(exit, "exit.core", || drop(core));
     Ok(signal)
 }
 
