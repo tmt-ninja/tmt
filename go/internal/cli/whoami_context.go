@@ -52,6 +52,10 @@ type callerContextDocument struct {
 }
 
 func (app application) whoamiContext(ctx context.Context, root home.Root, inv invocation) output.Report {
+	// Native host.rs for_caller_with_drivers starts one 1 s deadline for the
+	// caller's host: the nested ancestry, driver calls, tmux proof and the
+	// winning-prefix recheck all spend it.
+	selection := time.Now().Add(time.Second)
 	if app.caller.lookup == nil || app.tmux == nil {
 		return unavailableCallerContext()
 	}
@@ -80,8 +84,10 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 	if !claim.matchesEndpoint(pane.Server, &observation) || app.contextTmuxSuppressed(ctx, root, pane.Process) {
 		return unavailableCallerContext()
 	}
-	external, err := host.ReadExternalApprovals(root).ContextExternalCallerWins(ctx, process.Runner{},
+	ranking, cancel := context.WithDeadline(ctx, selection)
+	external, err := host.ReadExternalApprovals(root).ContextExternalCallerWins(ranking, process.Runner{},
 		os.Getpid(), pane.Process, app.caller.lookup)
+	cancel()
 	if err != nil || external {
 		return unavailableCallerContext()
 	}
