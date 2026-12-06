@@ -101,7 +101,7 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 			if remote != nil {
 				return remoteStorageFailure(root, err)
 			}
-			return requestOpenFailure(command, err)
+			return requestOpenFailure(root, command, err)
 		}
 		app.store = store
 		app.requests = storage.NewRequestService(store, wallClock{})
@@ -147,7 +147,17 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 	}
 }
 
-func requestOpenFailure(command string, err error) *output.Failure {
+func requestOpenFailure(root home.Root, command string, err error) *output.Failure {
+	if storage.IsNotWritable(err) {
+		switch command {
+		case "reply":
+			return identityStorageNotWritable(root, "Nothing was stored; retrying the identical reply command is safe.")
+		case "result":
+			return identityStorageNotWritable(root, "No result was changed; retrying the identical command is safe.")
+		case "talk":
+			return identityStorageNotWritable(root, "No message was sent; retrying the identical command is safe.")
+		}
+	}
 	switch command {
 	case "x":
 		return exchangeFailure(err)
