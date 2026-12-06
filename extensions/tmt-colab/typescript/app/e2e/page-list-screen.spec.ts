@@ -1139,3 +1139,23 @@ for (const width of [1440, 390])
         true,
       );
     });
+
+// The phone card's meta line starts at the same place on every row (#7113): a page with no
+// project or nothing waiting leaves that value out rather than an empty slot.
+test('every phone card starts its meta line at the same place', async ({ page }) => {
+  await mount(page, 390, 'light');
+  await expect(rows(page).first()).toBeVisible();
+  // Each card's first drawn meta value starts where every other card's does.
+  const starts = await rows(page).evaluateAll((all) =>
+    all.map((row) => {
+      const first = [...row.querySelectorAll<HTMLElement>("[data-phone='meta']")].find(
+        (cell) =>
+          getComputedStyle(cell).display !== 'none' &&
+          !!cell.firstElementChild &&
+          getComputedStyle(cell.firstElementChild).opacity !== '0',
+      );
+      return first ? Math.round(first.getBoundingClientRect().left) : null;
+    }),
+  );
+  expect(new Set(starts.filter((start) => start !== null)).size).toBe(1);
+});

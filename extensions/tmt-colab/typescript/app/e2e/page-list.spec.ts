@@ -2307,3 +2307,46 @@ test('a row checkbox shows on hover or focus, and on every row once one is chose
   for (const title of ['Gamma notes', 'Beta review', 'Alpha plan'])
     expect(await opacity(title)).toBe('1');
 });
+
+// The checkbox has no column of its own (#7113): the page icon starts at the card's padding, the
+// checkbox sits over it, and the icon steps aside only while the checkbox shows.
+for (const width of [1440, 390])
+  test(`a row's checkbox takes the page icon's place at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page);
+    await page.mouse.move(0, 0);
+    const row = rows(page).filter({ hasText: 'Gamma notes' });
+    const place = () =>
+      row.evaluate((node) => {
+        const primary = node.querySelector<HTMLElement>("[data-role='primary']")!;
+        const lead = primary.querySelector<HTMLElement>('.tmt-data-table-lead')!;
+        const box = node.querySelector<HTMLElement>("[data-role='select'] [data-slot='checkbox']")!;
+        const start = node.getBoundingClientRect().left;
+        const icon = lead.getBoundingClientRect();
+        const check = box.getBoundingClientRect();
+        return {
+          iconStart: Math.round(icon.left - start),
+          pad: Math.round(parseFloat(getComputedStyle(primary).paddingInlineStart)),
+          over: check.left >= icon.left - 1 && check.right <= icon.right + 1,
+          icon: getComputedStyle(lead).visibility,
+        };
+      });
+    const rest = await place();
+    expect(rest.iconStart).toBe(rest.pad);
+    expect(rest.over).toBe(true);
+    expect(rest.icon).toBe('visible');
+    await row.hover();
+    expect((await place()).icon).toBe('hidden');
+  });
+
+test('a phone card leaves out a value with nothing to report', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await mount(page);
+  // Nothing waits on Gamma notes: its Needs you dash is not on the meta line.
+  const gamma = rows(page).filter({ hasText: 'Gamma notes' });
+  await expect(gamma.getByText('Nothing waiting on you')).toHaveCount(1);
+  await expect(gamma.getByText('Nothing waiting on you')).toBeHidden();
+  await expect(
+    rows(page).filter({ hasText: 'Alpha plan' }).locator('.tmt-page-list-waiting'),
+  ).toBeVisible();
+});

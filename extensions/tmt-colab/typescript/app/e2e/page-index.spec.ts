@@ -202,8 +202,9 @@ test('website rows keep symmetric insets and control size while columns stack at
   await writeFile(capturePath('2168-row-geometry.json'), JSON.stringify(measures, null, 2));
   // Each shared cell keeps equal start/end insets, with the same row rule at both widths.
   expect(measures[0].padding).toEqual(['8px', '8px']);
-  // The phone selection track supplies the start inset; the action cell retains the end inset.
-  expect(measures[1].padding).toEqual(['0px', '8px']);
+  // The checkbox has no track of its own (#7113), so on the phone card too the title cell keeps its
+  // start inset and the action cell its end inset.
+  expect(measures[1].padding).toEqual(['8px', '8px']);
   for (const measure of measures) expect(measure.rule).toBe('1px');
   expect(measures[0].action).toEqual(measures[1].action);
   for (const measure of measures) {

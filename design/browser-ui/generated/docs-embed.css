@@ -927,12 +927,71 @@
 }
 
 
+.tmt-page-list-table {
+  --tmt-data-table-select: 0px;
+  --tmt-page-list-text-start: calc(
+    var(--tmt-data-table-pad) + var(--tmt-data-table-lead) + var(--tmt-data-table-line-gap)
+  );
+}
+.tmt-page-list-table .tmt-data-table-row > [data-role='select'] {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+  padding: 0;
+}
+.tmt-page-list-table .tmt-data-table-row > [data-role='select'] > [data-slot='checkbox'] {
+  position: absolute;
+  inset-inline-start: calc(var(--tmt-data-table-pad) + (var(--tmt-data-table-lead) - 1em) / 2);
+}
+.tmt-page-list-table [data-head]:not([data-bulk]) > [data-role='primary'],
+.tmt-page-list-table [data-bulk] > .tmt-data-table-bulk {
+  padding-inline-start: var(--tmt-page-list-text-start);
+}
+.tmt-page-list-table
+  .tmt-data-table-row:has(> [data-role='select'] > [data-slot='checkbox'])
+  .tmt-data-table-lead {
+  visibility: hidden;
+}
 @media (hover: hover) {
   .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
     .tmt-data-table-row:not(:hover, :focus-within)
     > [data-role='select']
     > [data-slot='checkbox'] {
     opacity: 0;
+  }
+  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+    .tmt-data-table-row:not(:hover, :focus-within)
+    .tmt-data-table-lead {
+    visibility: visible;
+  }
+}
+
+@container tmt-data-table (max-width: 759px) {
+  .tmt-page-list-table .tmt-data-table-cell[data-role='primary'] {
+    padding-inline-start: var(--tmt-data-table-pad);
+  }
+  .tmt-page-list-table.tmt-data-table[data-selectable] .tmt-data-table-body > .tmt-data-table-row {
+    --tmt-data-table-indent: var(--tmt-data-table-pad);
+  }
+  
+  .tmt-page-list-table .tmt-data-table-body > .tmt-data-table-row > [data-role='select'] {
+    margin-inline-end: calc(var(--tmt-foundation-spacing-unit) * -2);
+  }
+  .tmt-page-list-table
+    .tmt-data-table-body
+    > .tmt-data-table-row
+    > .tmt-data-table-cell[data-phone='meta']:has(> .tmt-page-list-none:only-child) {
+    display: none;
+  }
+  
+  .tmt-page-list-table .tmt-data-table-body > .tmt-data-table-row {
+    position: relative;
+  }
+  .tmt-page-list-table
+    .tmt-data-table-body
+    > .tmt-data-table-row
+    > .tmt-data-table-cell[data-phone='meta']:has(.tmt-page-list-project-picker[data-empty]) {
+    position: absolute;
   }
 }
 
