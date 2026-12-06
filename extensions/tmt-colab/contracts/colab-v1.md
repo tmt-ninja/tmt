@@ -4871,10 +4871,13 @@ thread, in that page's own stream under its writer lock, and its audience captio
 Each such comment carries `fromPage: {pageId, blockId?}`: the page it was said on (never the
 record's own page) and, when there is one, a block of it (`vectors/discussion-v1.json`
 `fromPageCases`). The field is optional and bounded to two generated IDs; comments without it,
-including every earlier one, stay valid. `fromPage` is a display hint, not authority: the owner
-validates its syntax only, and it is never proof of where something was said. The browser shows
-the link only while that page is still under the Work page. The Work page's Chat shows "said on ‹page›" for a turn
-whose page is still under it, and the Ask text names that page for the agent. When the viewer
+including every earlier one, stay valid. The owner validates the hint's syntax and authenticates
+the signed writer stream. The browser re-checks the named page against the live team subtree
+when it renders the link. A writer can label a comment in its own stream with another real page
+in the same team. The label alone cannot establish where the writer composed the comment or
+grant access to a page. Owner-authored provenance is deferred to #7405. The Work page's Chat
+shows "said on ‹page›" for a turn whose named page is still under it, and the Ask text names
+that page for the agent. When the viewer
 cannot open or write that Work page, Chat stays on the page's own thread and says so. A page under
 no Work page keeps its own thread; stored turns never move.
 
