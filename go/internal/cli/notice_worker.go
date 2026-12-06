@@ -86,7 +86,11 @@ func (app application) runNoticeWorker(ctx context.Context, root home.Root, inv 
 		err = discardNoticeLog(root, path, os.Stderr)
 	}
 	if err != nil {
-		_ = warn(stderr, flavor.Binary+": notice worker unavailable; inspect the retained request.")
+		message := flavor.Binary + ": notice worker unavailable"
+		if batch && errors.Is(err, storage.ErrJoinedReplyNoticeClaim) {
+			message += ": " + storage.ErrJoinedReplyNoticeClaim.Error()
+		}
+		_ = warn(stderr, message+"; inspect the retained request.")
 		return 1
 	}
 	return 0
