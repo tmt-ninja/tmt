@@ -639,7 +639,8 @@ test('the collapsed desktop board uses one centered column for all block types a
           title: edge('.page-mobile-title h1'),
           tile: edge('.page-mobile-title .page-icon-tile'),
           crumbPrefixCount: document.querySelectorAll('.tmt-ui-topbar-title-prefix').length,
-          image: edge('.structured-page-stage .tmt-block-images img'),
+          // The image's frame, the mockup block's frame (#7310), is its visible edge.
+          image: edge('.structured-page-stage .tmt-block-images figure > button'),
           blocks,
         };
       }, ids);
@@ -702,8 +703,8 @@ test('the collapsed desktop board uses one centered column for all block types a
       // A projectless top-level page renders no crumb prefix (#7113); the exact pill-to-crumb gap
       // (#7084) is asserted below on a page in a project.
       expect.soft(crumbPrefixCount, `${width}px no crumb prefix`).toBe(0);
-      near(image.left, content.left, 'image left');
-      near(image.right, content.right, 'image right');
+      near(image.left, content.left, 'image frame left');
+      near(image.right, content.right, 'image frame right');
       // The mockup's card is the column's (its block edges above); the stage sits in its well, the
       // 1px rule and the 16px inset in from each side, and the page paints the whole stage (#7244).
       near(frame.x, content.left + 17, 'mockup frame left');
@@ -3473,7 +3474,9 @@ test('whole-block comments open from the gutter and grip without selecting text'
     const image = await insertImage('Release sketch', 1200, 160);
     const preview = page.getByRole('img', { name: 'Release sketch' });
     await expect(preview).toBeVisible();
-    await expect.poll(async () => (await preview.boundingBox())?.width).toBeCloseTo(876, 0);
+    // The image's frame fills the column; the image sits inside its inset (#7310).
+    const framed = preview.locator('xpath=..');
+    await expect.poll(async () => (await framed.boundingBox())?.width).toBeCloseTo(876, 0);
 
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
     const action = (id: string) =>
