@@ -365,11 +365,15 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	return hookReport{context: text}
 }
 
+func canAdmitInitialHookKey(snapshot *core.ResumeSnapshot) bool {
+	return snapshot.PriorBinding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && snapshot.Selected == nil
+}
+
 func admitIndependentHookKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
 	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
 ) *core.ResumeSnapshot {
 	initial := *current.PriorBinding
-	if initial.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && current.Selected == nil {
+	if canAdmitInitialHookKey(current) {
 		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
 			Driver: driver, ProviderSession: session, ObservedAtMs: hookNowMs()}
 		var adopted bool
@@ -403,9 +407,23 @@ func admitIndependentHookKey(ctx context.Context, store ports.Store, current *co
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
 	lifecycle claude.Lifecycle, model *string,
 ) (output.Report, bool) {
-	return app.withIndependentClaude(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
-		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
+	return app.withIndependentClaude(ctx, root, nil, app.independentClaudeLifecycle(ctx, root, body, lifecycle, model))
+}
+
+func (app application) independentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
+	lifecycle claude.Lifecycle, model *string,
+) independentHookUse {
+	return func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, runtime core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		// Native provider_hook_command.rs:299–334 admits the first proved
+		// key before running the normal independent startup observation.
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && canAdmitInitialHookKey(current) {
+			current = admitIndependentHookKey(ctx, store, current, runtime, core.DriverClaude, lifecycle.Session, read)
+			if current == nil {
+				return hookReport{}
+			}
+		}
 		binding := *current.PriorBinding
 		state := binding.Session
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
@@ -453,7 +471,7 @@ func (app application) runIndependentClaudeLifecycle(ctx context.Context, root h
 		app.refreshHookPaneBadge(ctx, root, binding)
 		noteHookWorkspace(ctx, binding.Server)
 		return hookReport{context: context}
-	})
+	}
 }
 
 // Native Claude host evidence: a present CLAUDE_PID must name the proved main process.

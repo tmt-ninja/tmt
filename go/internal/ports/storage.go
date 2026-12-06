@@ -86,6 +86,9 @@ type BindingRepo interface {
 	CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveClaudeLifecycle(ClaudeLifecycleObservation) (bool, error)
+	// RecoverClaudeRuntime commits a proved replacement only while the prior
+	// identity, binding and preferred Claude driver still match.
+	RecoverClaudeRuntime(identity core.Identity, expected core.Binding, replacement core.ProcessIncarnation, observedAtMs uint64) (*core.Binding, error)
 	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
 	ObserveIndependentCodexLifecycle(IndependentCodexLifecycle) (bool, error)
 	ReadCaptureSelectionFingerprint(core.BindingID) (string, error)

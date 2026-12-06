@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -32,6 +34,95 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
+
+func TestIndependentStartupAdmitsInitialKeyAndPreferredDriver(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		t.Run(string(driver), func(t *testing.T) { testIndependentStartup(t, driver) })
+	}
+}
+
+func testIndependentStartup(t *testing.T, driver core.DriverName) {
+	t.Helper()
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "data"))
+	ctx := t.Context()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	_, identity, _ := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "33333333-0000-4000-8000-000000000000", IdentityID: identity.ID, PaneID: "%1", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server: core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/startup-fixture.sock", ID: "server", PID: 10, StartTime: "server-start"},
+	}
+	reservation := core.BindingReservation{
+		Target: binding, Publisher: core.ProcessIncarnation{PID: 99, StartIdentity: "publisher-start"},
+		CreatedAtMs: 10, ExpiresAtMs: 100,
+	}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(*identity, 10); err != nil {
+			return err
+		}
+		if ok, err := tx.Bindings().Reserve(reservation, nil); err != nil || !ok {
+			return fmt.Errorf("reserve startup fixture: %v", err)
+		}
+		row, err := tx.Bindings().Activate(reservation, nil, 11)
+		if err != nil || row == nil {
+			return fmt.Errorf("activate startup fixture: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (*core.ResumeSnapshot, error) {
+		var current *core.ResumeSnapshot
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			current, err = tx.Bindings().ReadResume(identity.ID)
+			return err
+		})
+		return current, err
+	}
+	before, err := read()
+	if err != nil || before == nil || before.PriorBinding == nil ||
+		before.PriorBinding.Session.RuntimeState != "unknown" || before.Selected != nil {
+		t.Fatalf("invalid startup fixture: %+v (%v)", before, err)
+	}
+	incarnation := core.ProcessIncarnation{PID: 30, StartIdentity: "provider-start"}
+	body := []byte(`{"hook_event_name":"SessionStart","session_id":"fixture-session","source":"startup"}`)
+	const session = "fixture-session"
+	marker := before.PriorBinding.Marker(*identity)
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server, Panes: []core.PaneObservation{{
+		ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker,
+	}}}
+
+	app := application{}
+	switch driver {
+	case core.DriverClaude:
+		event, ok := claude.DecodeLifecycle(body)
+		if !ok {
+			t.Fatal("Claude startup fixture did not decode")
+		}
+		app.independentClaudeLifecycle(ctx, root, body, event, nil)(store, before, probe, incarnation, read)
+	case core.DriverCodex:
+		event, ok := codex.DecodeLifecycleHook(body)
+		if !ok {
+			t.Fatal("Codex startup fixture did not decode")
+		}
+		app.independentCodexLifecycle(ctx, root, event)(store, before, probe, incarnation, read)
+	}
+	after, err := read()
+	if err != nil || after == nil || after.PriorBinding == nil || after.Selected == nil ||
+		after.Selected.Driver != driver || after.Selected.ProviderSession != session || after.PreferredDriver == nil || *after.PreferredDriver != driver {
+		t.Fatalf("%s startup did not learn its first session and preference: %+v (%v)", driver, after, err)
+	}
+	state := after.PriorBinding.Session
+	if state.RuntimeState != "running" || state.Runtime == nil || *state.Runtime != incarnation ||
+		state.ProviderSessionID == nil || *state.ProviderSessionID != session || state.LaunchOwner != nil {
+		t.Fatalf("startup stored the wrong runtime key: %+v", state)
+	}
+}
 
 func TestBoundedPromptContextPreservesIncomingAndDropsWholeLines(t *testing.T) {
 	if got := boundedPromptContext(core.CallerContextSnapshot{}, nil); got != "" {

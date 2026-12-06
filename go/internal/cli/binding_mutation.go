@@ -62,29 +62,17 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	var ref ports.PaneRef
 	var caller callerClaim
 	var rawName string
-	var externalTarget, externalHost string
+	var externalTarget host.ResolvedExternalTarget
+	var externalHost string
 	approvals := host.ReadExternalApprovals(b.root)
-	var externalCaller *host.ExternalFocusCaller
-	if selection.renameAuto {
+	if selection.renameAuto && b.externalCaller != nil {
 		rawName = inv.operands[0]
-		// Native binding_command.rs run_with gives name the caller's host
-		// (caller_context::required_host, Host::for_caller): a verified pane
-		// of an approved external host its locators name, after tmux
-		// precedence, else the tmux caller.
-		if approvals.NamesExternalCaller(b.lookup) {
-			selected, failure := (application{caller: callerSelector{lookup: b.lookup, discover: b.discover}}).selectExternalFocus(ctx, approvals)
-			if failure != nil {
-				return failure
-			}
-			externalCaller = selected.Caller
+	} else if selection.renameAuto {
+		claim, failure := b.callerClaim(ctx)
+		if failure != nil {
+			return failure
 		}
-		if externalCaller == nil {
-			claim, failure := b.callerClaim(ctx)
-			if failure != nil {
-				return failure
-			}
-			ref, caller = claim.pane, claim
-		}
+		ref, caller, rawName = claim.pane, claim, inv.operands[0]
 	} else {
 		if len(inv.operands) < 2 {
 			return bindingFailure("USAGE_ERROR", "Provide an explicit pane and name.", 1)
@@ -98,7 +86,12 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		}
 		if name := approvals.TargetHost(core.TargetText(target)); name != "" {
 			// Native preflight: Host::for_target(pane).resolve_target.
-			externalTarget, externalHost = target, name
+			var failure *output.Failure
+			externalHost = name
+			externalTarget, failure = resolveExternalBindingTarget(ctx, approvals, name, target)
+			if failure != nil {
+				return failure
+			}
 		} else {
 			var failure *output.Failure
 			ref, failure = b.resolve(ctx, inv.options["socket"], target)
@@ -106,6 +99,10 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 				return failure
 			}
 		}
+	}
+	enabled, failure := bindingBadgeSetting(b.root)
+	if failure != nil {
+		return failure
 	}
 	name, err := b.targets.ValidateName(rawName)
 	if err != nil {
@@ -118,29 +115,34 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	selection.reconcileSavedName = inv.path[0] == "add" && !inv.has("expect")
 	selection.reconcileTemporaryName = selection.reconcileSavedName
 	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
-	if externalCaller != nil {
-		entry, failure := b.bindExternalCaller(ctx, b.root, externalCaller, selection)
+	return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
+		b.store = store
+		if selection.renameAuto && b.externalCaller != nil {
+			entry, failure := b.bindExternalCaller(ctx, b.root, b.externalCaller, selection)
+			if failure != nil {
+				return failure
+			}
+			endpoint, err := approvals.OpenAdoption(ctx, process.Runner{}, entry.binding.PaneID)
+			if err != nil || endpoint == nil {
+				return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+			}
+			return b.externalBoundReport(ctx, entry, endpoint)
+		}
+		if externalTarget.PaneID != "" {
+			entry, endpoint, failure := b.bindExternalTarget(ctx, approvals, externalHost, externalTarget, selection)
+			if failure != nil {
+				return failure
+			}
+			return b.externalBoundReport(ctx, entry, endpoint)
+		}
+		entry, failure := b.bind(ctx, ref, caller, selection)
 		if failure != nil {
 			return failure
 		}
-		endpoint, err := approvals.OpenAdoption(ctx, process.Runner{}, entry.binding.PaneID)
-		if err != nil || endpoint == nil {
-			return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
-		}
-		return b.externalBoundReport(ctx, entry, endpoint)
-	}
-	if externalHost != "" {
-		entry, endpoint, failure := b.bindExternalTarget(ctx, approvals, externalHost, externalTarget, selection)
-		if failure != nil {
-			return failure
-		}
-		return b.externalBoundReport(ctx, entry, endpoint)
-	}
-	entry, failure := b.bind(ctx, ref, caller, selection)
-	if failure != nil {
-		return failure
-	}
-	return bindingSuccess(entry)
+		report := bindingSuccess(entry)
+		report.badge.enabled = &enabled
+		return report
+	})
 }
 
 // externalBoundReport is native's Bound presentation on an approved
@@ -154,7 +156,7 @@ func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry,
 	if failure != nil {
 		return failure
 	}
-	report := bindingSuccess(entry).(bindingReport)
+	report := bindingSuccess(entry)
 	report.badge = nil
 	report.document = struct {
 		boundIdentityDocument
@@ -165,29 +167,27 @@ func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry,
 	return guardedAddSuccess{report, names.diagnostic, names.hint}
 }
 
-// bindExternalTarget is native add for a target in an approved external
-// host's syntax: preflight resolve_target, then core
-// bind_identity_with_creation through the host's session, here the shared
-// bindExternal with a recheck that the observed pane is unchanged.
-// The caller names the agent afterwards like guarded add.
-// NOT PORTED (GO1-03): name_auto_identity reuse, claiming a stale marker on
-// the pane, rebinding a lost temporary identity (native retires it first)
-// and the pane badge; guardedOwner refuses each rather than binding.
-func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.ExternalApprovals, name, target string,
-	selection bindingSelection,
-) (bindingEntry, *host.ExternalAdoption, *output.Failure) {
-	runner := process.Runner{}
-	resolved, err := approvals.ResolveTarget(ctx, runner, name, core.TargetText(target))
+// Resolve the external pane in preflight before reading binding settings.
+func resolveExternalBindingTarget(ctx context.Context, approvals host.ExternalApprovals, name, target string) (host.ResolvedExternalTarget, *output.Failure) {
+	resolved, err := approvals.ResolveTarget(ctx, process.Runner{}, name, core.TargetText(target))
 	if errors.Is(err, host.ErrDriverUnavailable) {
-		return bindingEntry{}, nil, bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
+		return resolved, bindingFailure("RECONCILIATION_FAILED", "Host driver "+name+" is not installed.", 1)
 	}
 	if err != nil {
-		return bindingEntry{}, nil, externalEndpointFailure(err, nil)
+		return resolved, externalEndpointFailure(err, nil)
 	}
 	if resolved.PaneID == "" {
-		return bindingEntry{}, nil, bindingPaneMissing(target)
+		return resolved, bindingPaneMissing(target)
 	}
-	endpoint, err := approvals.OpenAdoption(ctx, runner, resolved.PaneID)
+	return resolved, nil
+}
+
+// bindExternalTarget rechecks the resolved external pane through the shared
+// publication path before binding and subsequent agent naming.
+func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.ExternalApprovals, name string, resolved host.ResolvedExternalTarget,
+	selection bindingSelection,
+) (bindingEntry, *host.ExternalAdoption, *output.Failure) {
+	endpoint, err := approvals.OpenAdoption(ctx, process.Runner{}, resolved.PaneID)
 	if err != nil {
 		return bindingEntry{}, nil, guardedDriverFailure(err)
 	}
@@ -206,7 +206,7 @@ func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.Exter
 	return entry, endpoint, failure
 }
 
-func bindingSuccess(entry bindingEntry) output.Report {
+func bindingSuccess(entry bindingEntry) bindingReport {
 	return bindingReport{
 		server: workspaceBindingServer(entry.binding),
 		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
@@ -1154,7 +1154,7 @@ func renameBindingIdentity(tx ports.StoreTx, current core.Identity, name core.Va
 	return renamed, err
 }
 
-func (b bindingCLI) rename(ctx context.Context, selector, change string) output.Report {
+func (b bindingCLI) rename(ctx context.Context, selector, change string, enabled bool) output.Report {
 	name, err := b.targets.ValidateName(change)
 	if err != nil {
 		return bindingRejected(err)
@@ -1226,7 +1226,7 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 			ok, _ := b.host.PublishBinding(ctx, *entry.binding, *renamed)
 			pane = &refresh{ID: entry.binding.PaneID, Updated: ok}
 			if ok {
-				badge = &paneBadgeUpdate{binding: entry.binding, identity: *renamed, explicit: true}
+				badge = &paneBadgeUpdate{binding: entry.binding, identity: *renamed, explicit: true, enabled: &enabled}
 			}
 		}
 	}
