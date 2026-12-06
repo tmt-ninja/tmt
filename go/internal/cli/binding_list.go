@@ -1042,7 +1042,7 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		cwd = clistyle.HomePath(p.pane.CWD, userHome)
 	}
 	cells := []clistyle.Cell{
-		{Text: mark.Symbol(), Token: mark.Token()},
+		{Text: mark.Glyph(clistyle.CurrentGlyphs()), Token: mark.Token()},
 		{Text: string(p.identity.Name)},
 		{Text: address, Token: clistyle.TokenDim},
 		{Text: cwd},
@@ -1056,7 +1056,7 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		if strings.HasPrefix(name, "-") {
 			word = "-- " + word
 		}
-		table.AddAction(clistyle.MarkResumable.Symbol()+" "+flavor.Binary+" resume "+word, cells...)
+		table.AddAction(clistyle.MarkResumable.Glyph(clistyle.CurrentGlyphs())+" "+flavor.Binary+" resume "+word, cells...)
 	case mark == clistyle.MarkIdle:
 		table.AddAction("shell", cells...)
 	case mark == clistyle.MarkRunning && p.driverSupport == "basic":
@@ -1137,7 +1137,7 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	}
 	fields := []clistyle.DetailField{
 		{Label: "lifetime", Value: string(p.identity.Lifetime)},
-		{Label: "state", Value: p.mark().Symbol() + " " + p.presence},
+		{Label: "state", Value: p.mark().Glyph(clistyle.CurrentGlyphs()) + " " + p.presence},
 		{Label: "address", Value: address},
 		{Label: "pane", Value: pane},
 		{Label: "target", Value: target},

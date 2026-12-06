@@ -24,6 +24,9 @@ type memberSocket struct {
 	listener   *net.UnixListener
 	socketName string
 	lockName   string
+	// scriptName is a terminal's pending multi-line script (native
+	// pty/mod.rs script_path, #7254); normally the shell removes it.
+	scriptName string
 	socketInfo fs.FileInfo
 	lockInfo   fs.FileInfo
 }
@@ -41,7 +44,7 @@ func openMemberSocket(root home.Root, id string) (_ *memberSocket, err error) {
 	if err != nil {
 		return nil, err
 	}
-	member := &memberSocket{dir: dir, socketName: name, lockName: id + ".lock"}
+	member := &memberSocket{dir: dir, socketName: name, lockName: id + ".lock", scriptName: id + ".script"}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, member.close())
@@ -155,6 +158,9 @@ func (s *memberSocket) close() error {
 		if errors.Is(listenerErr, net.ErrClosed) {
 			listenerErr = nil
 		}
+	}
+	if s.scriptName != "" {
+		_ = s.dir.Remove(s.scriptName)
 	}
 	socketErr := removeMemberEntry(s.dir, s.socketName, s.socketInfo)
 	lockPathErr := removeMemberEntry(s.dir, s.lockName, s.lockInfo)

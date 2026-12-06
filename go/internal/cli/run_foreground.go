@@ -249,7 +249,11 @@ observeLaunch:
 				}
 			}
 		} else {
-			main = app.observeForeground(startup, observer, entry, pane, child.Process.Pid, intent, npmLauncher)
+			var refused bool
+			main, refused = app.observeForeground(startup, observer, entry, pane, child.Process.Pid, intent, npmLauncher, stderr)
+			if refused {
+				break observeLaunch
+			}
 		}
 		if main.PID != 0 {
 			select {
@@ -586,32 +590,41 @@ func settleForeground(ctx context.Context, store ports.Store, binding core.Bindi
 }
 
 func (app application) observeForeground(ctx context.Context, observer runtime.Observer, entry bindingEntry,
-	pane ports.PaneRef, child int, intent *hookLaunchIntent, npmLauncher *codex.NpmLauncher,
-) core.ProcessIncarnation {
+	pane ports.PaneRef, child int, intent *hookLaunchIntent, npmLauncher *codex.NpmLauncher, stderr io.Writer,
+) (core.ProcessIncarnation, bool) {
 	if app.caller.probe == nil {
-		return core.ProcessIncarnation{}
+		return core.ProcessIncarnation{}, false
 	}
 	observed, err := observer.Observe(ctx, child)
 	if err != nil || observed.State != runtime.Alive || observed.Incarnation.PID != child || !observed.Incarnation.Valid() {
-		return core.ProcessIncarnation{}
+		return core.ProcessIncarnation{}, false
 	}
 	probe, err := app.caller.probe(ctx, pane)
 	if err != nil {
-		return core.ProcessIncarnation{}
+		return core.ProcessIncarnation{}, false
 	}
 	launcher := core.ProcessIncarnation{PID: uint64(child), StartIdentity: observed.Incarnation.Start}
 	if npmLauncher != nil {
 		provider, err := npmLauncher.ProveForeground(ctx, observer, *entry.identity, *entry.binding, probe, intent.Owner, launcher)
-		if err != nil || provider.Name != string(intent.Driver) || !provider.Incarnation.Valid() {
-			return core.ProcessIncarnation{}
+		// Native #7359: evidence that can never become the selected launcher
+		// ends the observation; TMT_NPM_LAUNCH_DEBUG=1 names the step.
+		var refusal *codex.NpmForegroundRefusal
+		if errors.As(err, &refusal) {
+			if value, _ := invoke.LookupEnv("TMT_NPM_LAUNCH_DEBUG"); value == "1" {
+				_ = warn(stderr, flavor.Binary+": "+refusal.Error())
+			}
+			return core.ProcessIncarnation{}, true
 		}
-		return core.ProcessIncarnation{PID: uint64(provider.Incarnation.PID), StartIdentity: provider.Incarnation.Start}
+		if err != nil || provider.Name != string(intent.Driver) || !provider.Incarnation.Valid() {
+			return core.ProcessIncarnation{}, false
+		}
+		return core.ProcessIncarnation{PID: uint64(provider.Incarnation.PID), StartIdentity: provider.Incarnation.Start}, false
 	}
 	proven, err := observer.ProveLaunchChild(ctx, *entry.identity, *entry.binding, probe, launcher, intent.Driver)
 	if err != nil || !proven {
-		return core.ProcessIncarnation{}
+		return core.ProcessIncarnation{}, false
 	}
-	return launcher
+	return launcher, false
 }
 
 // Native run.rs refreshes the committed marker before spawning. Only tmux

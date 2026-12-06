@@ -175,14 +175,62 @@ func (s *memberService) runTerminal(request ptyprotocol.Control, pending *[]byte
 		sys.ProcessExecutable(child) != terminal.image || len(*pending) > 0 || s.inputInFlight {
 		return ptyprotocol.TerminalRunBusy
 	}
+	line := request.Command
+	if ptyprotocol.Staged(line) {
+		staged, ok := s.member.stageScript(line)
+		if !ok {
+			// A shell that cannot run a script, or a script file that could
+			// not be written: nothing was typed.
+			return ptyprotocol.TerminalRunBusy
+		}
+		line = staged
+	}
 	bracketed := s.screen.Screen().Modes().BracketedPaste
 	if bracketed {
 		*pending = append(*pending, "\x1b[200~"...)
 	}
-	*pending = append(*pending, request.Command...)
+	*pending = append(*pending, line...)
 	if bracketed {
 		*pending = append(*pending, "\x1b[201~"...)
 	}
 	*pending = append(*pending, '\r')
 	return ptyprotocol.TerminalRunSubmitted
+}
+
+// posixShell is native supervisor.rs posix_shell: shells whose $(cat ...),
+// && and eval run a submitted script as one unit.
+func (t *auxiliaryTerminal) posixShell() bool {
+	if t == nil || t.shell == nil {
+		return false
+	}
+	switch *t.shell {
+	case "sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "yash":
+		return true
+	}
+	return false
+}
+
+// stageScript is native supervisor.rs stage_script: the script goes to the
+// terminal's owner-only file, created fresh (an earlier script not read yet
+// counts as busy), and the one typed line reads it, removes the file and
+// runs it in the current shell, so no variable stays behind (#7254).
+func (m *memberProcess) stageScript(script string) (string, bool) {
+	if !m.terminal.posixShell() || m.socket == nil {
+		return "", false
+	}
+	file, err := m.socket.dir.OpenFile(m.socket.scriptName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", false
+	}
+	_, err = file.WriteString(script)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = m.socket.dir.Remove(m.socket.scriptName)
+		return "", false
+	}
+	path := filepath.Join(m.socket.dir.Name(), m.socket.scriptName)
+	quoted := "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+	return ` eval "$(cat ` + quoted + ` && rm -f ` + quoted + `)"`, true
 }

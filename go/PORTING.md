@@ -1345,6 +1345,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
 - [ ] #7001 Digest follow-up. The API keeps the due/pending gate and then checks held count and `DigestHeldWakes` before readiness, matching native `digest.rs::flush`. `TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline` pins quiet-only `not_idle` for both readiness modes, unchanged cursors and pending state, and a later turn-boundary claim that includes the final. Handoff: shared checklist closing guidance and short queued wakes remain.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
+- [ ] Divergence for the final gap review (Ben decides): Go's generic channel
+  reads and writers require owner-only 0700 directories and 0600 records
+  (`adapters/channel/record.go`), and its generic pane evidence requires a
+  canonical process-start token before observing the recorded PID
+  (`adapters/channel/evidence.go`). Native Claude passive notice evidence reads
+  bounded regular records without those mode or token-form filters
+  (`drivers/claude/channel.rs:734–825,1094–1113`). Go matches that passive
+  evidence for reply notices only. A plain timestamp never proves a live match.
+
 - [x] GO2-22: SessionStart context output for every provider. Native
   `provider_hook_command.rs::observe_bound_lifecycle_event` prints the
   runtime's `encode_context` (hookSpecificOutput SessionStart
@@ -2700,6 +2709,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   provider response, activity and finals. The consented fake transcript's
   calibrated access timestamp pins refusal before provider reads. A forged
   owner grants no note.
+  Known red, native regression #7382: `TestIndependentClaudeStopMatchesNative/missing-queue`
+  fails on the native arm only. Since #7010 (digest wake, #6985), native's Claude
+  prompt hook (`observe_bound_main_event_with` prompt_handoff) uses an ordinary
+  `Storage::open`, whose `HookQueue::initialize_missing` recreates a deleted
+  `hook-writes.db`, against native's own rule that hooks never initialize the
+  queue. Go keeps the rule, and the test stays unchanged.
   For a managed first PreInvocation, a storage error in the separate turn
   write records native `input/worker_error` on the exact live owner's
   existing launch. Native `provider_hook_command.rs::execute` and
@@ -2966,6 +2981,24 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   host from that row (cli/api_identity_action.go), so only the later move
   exists, and Go answers IDENTITY_CONFLICT as native does. Native `tmt rm` is
   remove_by_name on the caller's host session, with no server check.
+  Resume and terminal consumer rows (go-3/day, run 47649536188 against
+  baseline 47649165336). The Go allowlist runs the Ops live-screen case
+  (#3536), driver-switch 2 and run-harness 3 (move, auto-name, exact
+  remembered resume). Parked, owners named, until their port lands (they
+  run on go-3/agy-hooks, which merges go-2/remembered-bind):
+  - hand-resume 32 (tmux and external, Claude and Codex): hook-time
+    adoption of an ended or remembered session, CLI-29b2 (go-2) and R4
+    (go-1). All 32 failed on Go.
+  - direct-session 4 failed (Codex fresh/remembered/hook-switch resume
+    addresses; the output-first flush) and 14 whose titles never matched
+    the parameterized test names (corrected, not yet run).
+  - run-harness 'resumes a verified bound seat through its recorded
+    wrapper, observed model and bounded preset': failed on Go.
+  - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over
+    another identity's marker on the same pane (status 0); Go refuses with
+    'Could not verify the identity binding'. go-3 ports native's resume
+    reconcile after the agy-hooks run, coordinating resume.go with go-2.
+  cli48i stays deferred (Ben's root is already ~/.config/tmt).
   Handoff (go-3 park, 12-05 10:00 JST; replaces the 12-04 entry).
   Item 1, go-3/cli48i-wip (d700dcc2a9, on 42d05f2243, needs a rebase; HELD,
   never for poc/go until the mapping below is done). It runs native's root

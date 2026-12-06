@@ -106,6 +106,11 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	if !accepted {
 		return 0
 	}
+	// Native extension_install_command/install.rs refuses a platform with no
+	// native artifact before it reads or writes the installation (#7273).
+	if refusal := platformRefusal("EXTENSION_UNSUPPORTED"); refusal != nil && !repair {
+		return publish(stdout, stderr, refusal, inv.json)
+	}
 	var result install.LocalExtensionInstallation
 	var retained *string
 	var err error

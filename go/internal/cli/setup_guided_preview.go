@@ -37,7 +37,7 @@ func writeGuidedSetupAgentsPreview(w io.Writer, terminal clistyle.Terminal, user
 			absent = append(absent, row.Provider)
 			continue
 		}
-		agents.AddRow(clistyle.Cell{Text: mark.Symbol(), Token: mark.Token()},
+		agents.AddRow(clistyle.Cell{Text: mark.Glyph(clistyle.CurrentGlyphs()), Token: mark.Token()},
 			clistyle.Cell{Text: row.Provider}, clistyle.Cell{Text: detail})
 	}
 	found := len(plan.Detections) - len(absent)

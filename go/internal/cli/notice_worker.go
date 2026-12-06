@@ -86,7 +86,11 @@ func (app application) runNoticeWorker(ctx context.Context, root home.Root, inv 
 		err = discardNoticeLog(root, path, os.Stderr)
 	}
 	if err != nil {
-		_ = warn(stderr, flavor.Binary+": notice worker unavailable; inspect the retained request.")
+		message := flavor.Binary + ": notice worker unavailable"
+		if batch && errors.Is(err, storage.ErrJoinedReplyNoticeClaim) {
+			message += ": " + storage.ErrJoinedReplyNoticeClaim.Error()
+		}
+		_ = warn(stderr, message+"; inspect the retained request.")
 		return 1
 	}
 	return 0
@@ -244,7 +248,7 @@ func (app application) replyBatchInputActivity(ctx context.Context, batch core.R
 	if err != nil {
 		return nil, err
 	}
-	return client.InputActivity(ctx, target.Identity, *target.Binding)
+	return client.ReplyNoticeInputActivity(ctx, target.Identity, *target.Binding)
 }
 
 func (app application) flushReplyNoticeBatch(ctx context.Context, root home.Root, batches ports.ReplyNoticeBatchStore,
@@ -277,7 +281,7 @@ func (app application) flushReplyNoticeBatch(ctx context.Context, root home.Root
 		}
 		state := core.WakeUnavailable
 		if target.Binding != nil {
-			state = app.pasteNotice(ctx, root, target, replyNoticeBatchText(messages))
+			state = app.pasteBatchNotice(ctx, root, target, replyNoticeBatchText(messages))
 		}
 		return batches.SettleReplyNoticeBatch(ctx, batch.ID, worker, state)
 	}
