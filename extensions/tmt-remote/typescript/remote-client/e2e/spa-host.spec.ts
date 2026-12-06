@@ -459,7 +459,9 @@ test.describe('route identities in the shared top bar', () => {
               const heading = (await title.boundingBox())!;
               const pill = (await page.locator('.tmt-ui-topbar .tmt-ui-shell-open').boundingBox())!;
               const bar = (await page.locator('.tmt-ui-topbar').boundingBox())!;
-              expect(heading.y, path).toBe(width === 1440 ? pill.y : bar.y + bar.height);
+              expect(heading.y, path).toBe(
+                width === 1440 ? pill.y + pill.height + 24 : bar.y + bar.height,
+              );
               expect(heading.x, path).toBe((await main.locator('main.digest').boundingBox())!.x);
               if (width === 390)
                 expect(heading.y - pill.y - pill.height, path).toBeGreaterThanOrEqual(8);
@@ -924,8 +926,7 @@ test.describe('the app in a browser', () => {
 
   test("draws a Remote route's head row before the settings sheet arrives (#7343)", async () => {
     // The connection check paints at once; the settings sheet loads after it. Until then the
-    // overview's head row already holds the pill's row, so the notice starts below it and never
-    // sits beside or under the pill.
+    // overview's head row starts below the pill, with the notice beneath the head.
     for (const width of [1440, 1000]) {
       let release!: () => void;
       const held = new Promise<void>((resolve) => (release = resolve));
@@ -942,17 +943,16 @@ test.describe('the app in a browser', () => {
       const placed = async () => {
         const pill = (await page.locator('.tmt-ui-topbar .tmt-ui-shell-open').boundingBox())!;
         const row = (await head.boundingBox())!;
-        // The row spans the column; its title starts past the pill (its head-row inset).
         const title = (await head.locator('h2').boundingBox())!;
         const notice = (await main.locator('#notice').boundingBox())!;
         return {
           rows: await main.locator('[data-shell-head-row]:visible').count(),
-          headTop: row.y === pill.y,
-          clearsPill: title.x >= pill.x + pill.width + 8,
+          gap: row.y - pill.y - pill.height,
+          titleInset: title.x - row.x,
           noticeBelow: notice.y >= row.y + row.height,
         };
       };
-      const expected = { rows: 1, headTop: true, clearsPill: true, noticeBelow: true };
+      const expected = { rows: 1, gap: 24, titleInset: 0, noticeBelow: true };
       await expect(head).toBeVisible();
       await expect(main.locator('#notice')).toBeVisible();
       // The sheet is still held: its link is in place, its rules are not.
@@ -965,7 +965,7 @@ test.describe('the app in a browser', () => {
       await page.close();
     }
     // A settings view takes its places from that sheet, so until the sheet has loaded it draws
-    // nothing and the shell's busy mark holds its place; then its head row is in the pill's row.
+    // nothing and the shell's busy mark holds its place; then its head row starts below the pill.
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const { page } = await openApp('/remote/members', async (page) => {
@@ -988,7 +988,7 @@ test.describe('the app in a browser', () => {
     await expect(head).toHaveCount(1);
     await expect(head).toHaveText(/^People/);
     const pill = (await page.locator('.tmt-ui-topbar .tmt-ui-shell-open').boundingBox())!;
-    expect((await head.boundingBox())!.y).toBe(pill.y);
+    expect((await head.boundingBox())!.y - pill.y - pill.height).toBe(24);
     await page.close();
   });
 
@@ -1054,7 +1054,7 @@ test.describe('the app in a browser', () => {
     await expect(rail).toBeHidden();
     const pillBox = (await open.boundingBox())!;
     const headerBox = (await header.boundingBox())!;
-    expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(headerBox.x);
+    expect(headerBox.y - pillBox.y - pillBox.height).toBe(24);
     await openModulePages(page);
     await expect(brand).toContainText('tmt');
     const [railBox, brandBox] = await Promise.all(
@@ -1508,18 +1508,18 @@ test.describe('the Digest route on the owner reads', () => {
       const main = (await page.locator('main.digest').boundingBox())!;
       const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
       expect(titleBox.x).toBe(main.x);
-      expect(Math.round((rangeBox.y + rangeBox.height / 2) * 64)).toBe(
-        (pill.y + pill.height / 2) * 64,
-      );
       if (width === 1440) {
         await expect(page.locator('[data-shell-head-row] #usage-ranges')).toBeVisible();
-        expect(titleBox.y).toBe(pill.y);
-        expect(rangeBox.y).toBe(pill.y);
+        expect(titleBox.y - pill.y - pill.height).toBe(24);
+        expect(rangeBox.y).toBe(titleBox.y);
         expect(rangeBox.height).toBe(pill.height);
         expect(rangeBox.x + rangeBox.width).toBe(main.x + main.width);
       } else {
         await expect(page.locator('[data-shell-head-row] h1')).toHaveText('Digest');
         await expect(page.locator('.tmt-ui-topbar-actions #usage-ranges')).toBeVisible();
+        expect(Math.round((rangeBox.y + rangeBox.height / 2) * 64)).toBe(
+          (pill.y + pill.height / 2) * 64,
+        );
         expect(titleBox.y).toBe(bar.y + bar.height);
         expect(titleBox.y - pill.y - pill.height).toBeGreaterThanOrEqual(8);
       }

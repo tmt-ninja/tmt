@@ -384,7 +384,7 @@ test('an @agent comment on a design-system example becomes a live patch of that 
   });
 });
 
-test('hosted Colab, Digest and Design share the route content start, and a marked head row sits in the pill row (#7220, #7113)', async () => {
+test('hosted Colab, Digest and Design share the hosted content start below the pill (#7220, #7113)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -453,7 +453,6 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
       {
         name: 'gui',
         path: '/design/ds/gui',
-        // A system opens at its overview, whose head row is the pill's row (#7113).
         heading: page.locator('.design-system-head').filter({
           has: page.getByRole('heading', { level: 2, name: 'tmt GUI', exact: true }),
         }),
@@ -479,7 +478,6 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       const barHeight = width === 1440 ? 62 : 56;
-      const pillTop = width === 1440 ? 15 : 12;
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         for (const route of routes) {
@@ -501,22 +499,23 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
             expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
               'none',
             );
-            // The main area reserves no band (#7113): it starts under the bar, and its content
-            // starts at the head top. Every route's head row is the pill's row on a wide screen
-            // and right below the pill on a phone (#7305).
-            const headTop = width === 1440 ? pillTop : barHeight;
+            // The scrollport still starts under the bar; the resting content uses the shell offset.
             const main = page.locator('.tmt-ui-shell-main');
             const content = await main.boundingBox();
             const heading = await route.heading.boundingBox();
             const pill = await bar.locator('.tmt-ui-shell-open').boundingBox();
+            const headTop = width === 1440 ? pill!.y + pill!.height + 24 : barHeight;
             expect(content?.y).toBe(0);
             expect(await main.evaluate((node) => getComputedStyle(node).paddingBlockStart)).toBe(
               `${headTop}px`,
             );
             const restY = headTop + (width === 390 && route.name === 'all-pages' ? 0.59375 : 0);
             if (width === 1440) {
-              // Beside the pill, never under it. A system's overview has no page tree.
-              expect(heading!.x).toBeGreaterThanOrEqual(pill!.x + pill!.width + 8);
+              expect(headTop).toBe(71);
+              await expect(page.locator('[data-shell-head-row]:visible')).toHaveCSS(
+                'padding-inline-start',
+                '0px',
+              );
               if (route.name === 'gui' || route.name === 'user')
                 await expect(page.locator('.design-page-tree')).toHaveCount(0);
             }
@@ -567,7 +566,7 @@ test('hosted Colab, Digest and Design share the route content start, and a marke
   });
 });
 
-test('every remaining hosted route puts its first row in the pill row, and a centred notice clears the pill (#7305)', async () => {
+test('every remaining hosted route starts below the pill, and a centred notice keeps its offset (#7305)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -695,31 +694,13 @@ test('every remaining hosted route puts its first row in the pill row, and a cen
           await expect(row).toContainText((await route.first.textContent())!.trim().slice(0, 12));
           const box = (await row.boundingBox())!;
           const first = (await route.first.boundingBox())!;
-          // The row is the page's first: in the pill's row on a wide screen, right under the bar on
-          // a phone, and its content clears the pill.
-          expect(box.y).toBe(phone ? barHeight : pill.y);
-          const start = await row.evaluate(
-            (node) =>
-              node.getBoundingClientRect().left +
-              parseFloat(getComputedStyle(node).paddingInlineStart),
-          );
-          if (!phone) {
-            expect(first.x).toBeGreaterThanOrEqual(pill.x + pill.width + 8);
-            // The row's own start clears the pill too (an icon tile leads the page's row).
-            expect(start, `${route.name} ${width} row start`).toBeGreaterThanOrEqual(
-              pill.x + pill.width + 8 - 0.5,
-            );
-          }
-          // Exactly clear of the pill: the head starts at the column's start, or just past the pill
-          // when the pill reaches further, while the body keeps the column. A route's gutter
-          // that is too wide puts the head under the pill; one too narrow pushes it past the mark.
+          expect(box.y).toBe(phone ? barHeight : pill.y + pill.height + 24);
+          if (!phone) expect(box.y).toBe(71);
+          await expect(row).toHaveCSS('padding-inline-start', '0px');
+          const start = box.x;
           if (route.body) {
             const column = (await route.body.boundingBox())!.x;
-            const expected = phone ? column : Math.max(column, pill.x + pill.width + 8);
-            expect(
-              Math.abs(start - expected),
-              `${route.name} ${width}: head ${start} vs ${expected}`,
-            ).toBeLessThanOrEqual(1);
+            expect(start, `${route.name} ${width}: head and body start`).toBe(column);
           }
           // The head's lines share one start, the row's content start.
           if (route.lines) {
@@ -761,8 +742,8 @@ test('every remaining hosted route puts its first row in the pill row, and a cen
       });
     }
     await test.step('views with no head row keep the bar offset', async () => {
-      // A view with no head row of its own says so and keeps the bar's offset, where a head row
-      // would start in the pill's row (#7305): a Design system the space doesn't hold, and the
+      // A view with no head row of its own keeps the bar's offset: a Design system the space
+      // doesn't hold, and the
       // Colab list while it loads. The paired space opens on its first page list read, so the
       // list's hold starts after it; it comes last, so no later step loads after a held read.
       const views: {
@@ -872,6 +853,12 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
     const routes = [
       { name: 'colab', path: colab.path, ready: page.locator('.page-mobile-title h1') },
       {
+        name: 'home',
+        path: '/colab/',
+        ready: page.locator('.colab-catalog-head'),
+        inner: '.home[data-page-list]',
+      },
+      {
         name: 'all-pages',
         path: '/colab/work/list',
         ready: page.getByRole('heading', { level: 2, name: 'All pages', exact: true }),
@@ -953,6 +940,17 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
             expect((await shellMain.boundingBox())?.y).toBe(0);
             const inner = 'inner' in route ? route.inner : undefined;
             if (inner) expect((await page.locator(inner).boundingBox())?.y).toBe(0);
+            if (width === 1440) {
+              const pillBox = (await pill.boundingBox())!;
+              await expect(shellMain).toHaveCSS(
+                'padding-block-start',
+                `${pillBox.y + pillBox.height + 24}px`,
+              );
+              await expect(shellMain).toHaveCSS('padding-block-start', '71px');
+              if (route.name === 'home') {
+                expect((await route.ready.boundingBox())!.y - pillBox.y - pillBox.height).toBe(24);
+              }
+            }
             const capture = async (state: 'rest' | 'scrolled') => {
               if (!process.env.COLAB_CAPTURE_DIR) return;
               await page.screenshot({

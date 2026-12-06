@@ -688,15 +688,10 @@ test('the collapsed desktop board uses one centered column for all block types a
         near(box.right, content.right, `${type} right`);
         near(box.commentLeft, content.right + 4, `${type} comment lane start`);
       }
-      // The title is the page's head row, in the pill's row (#7305): it starts with the content,
-      // or just clear of the pill where the column starts beside it.
-      const pill = (await page
-        .locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open')
-        .boundingBox())!;
-      const titleStart = Math.max(content.left, pill.x + pill.width + 8);
-      near(titleRow.left, titleStart, 'title row start');
+      // The title, icon and blocks start at the same reading gutter.
+      expect(titleRow.left).toBe(content.left);
       near(titleRow.right, track.right, 'title row end');
-      near(tile.left, titleStart, 'icon tile start');
+      expect(tile.left).toBe(content.left);
       near(tile.right - tile.left, 64, 'icon tile width');
       near(title.left, tile.right + 16, 'H1 start after the icon tile');
       near(title.right, track.right, 'H1 end');

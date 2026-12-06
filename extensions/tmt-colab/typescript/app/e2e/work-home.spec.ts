@@ -404,15 +404,16 @@ for (const width of [1440, 390])
           Math.abs((await stageTabs.boundingBox())!.y - (await search.boundingBox())!.y),
         ).toBeLessThanOrEqual(12);
       }
-      // All pages' head row is the pill's row on a wide screen, beside the pill, and starts right
-      // below the bar on a phone (#7113).
+      // All pages starts below the pill on desktop and at the bar's bottom on phones.
       const barBox = (await bar.boundingBox())!;
       const pillBox = (await opener.boundingBox())!;
       const head = (await catalog.boundingBox())!;
       if (width < 901) expect(head.y).toBe(barBox.y + barBox.height);
       else {
-        expect(head.y).toBe(pillBox.y);
-        expect(head.x).toBeGreaterThanOrEqual(pillBox.x + pillBox.width + 8);
+        expect(head.y - pillBox.y - pillBox.height).toBe(24);
+        expect(head.y).toBe(71);
+        const heading = (await catalog.getByRole('heading', { name: 'All pages' }).boundingBox())!;
+        expect(heading.x).toBe(head.x);
       }
       const title = branch.getByText('Mockup toolbar has no spacing', { exact: true });
       await expect(title).toBeVisible();
