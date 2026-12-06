@@ -1,0 +1,48 @@
+package storage
+
+import (
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// CommitIndependentSession is native provider_hook_command.rs commit_session
+// (:2360-2430) for an ownerless independent start (launch None,
+// fence_preferences true), shared by every driver's caller-session
+// observation: the exact binding and preferences fence, the proposed state
+// over the exact stored one, then launched and remember for the started
+// session with the driver's post-start state.
+func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionCommit) (bool, error) {
+	expected, next := event.Expected, event.Next
+	state := expected.Session
+	if state.LaunchOwner != nil || state.PlainProgram != nil || next.LaunchOwner != nil || next.PlainProgram != nil ||
+		next.RuntimeState != "running" || next.LastTransition == nil || next.Runtime == nil ||
+		next.ProviderSessionID == nil || *next.ProviderSessionID != event.ProviderSession ||
+		!validStart(event.ProviderSession) || !safeTime(next.Runtime.PID) || !validStart(next.Runtime.StartIdentity) ||
+		!safeTime(event.ObservedAtMs) || event.Mode == "" || !event.Driver.HasNativeResumeRuntime() {
+		return false, nil
+	}
+	current, err := r.ReadResume(expected.IdentityID)
+	if err != nil || current == nil || current.Fence != event.Fence || !matchBinding(current.PriorBinding, &expected, false) {
+		return false, err
+	}
+	// The driver's state follows only its own remembered session; a new
+	// session starts from none (native remember then driver_state).
+	var previous *core.ResumeDriverState
+	if selected := current.Selected; selected != nil && selected.Driver == event.Driver &&
+		selected.ProviderSession == event.ProviderSession {
+		previous = selected.State
+	}
+	encoded, version, err := independentStartDocument(previous, nil, event.ObservedAtMs)
+	if err != nil {
+		return false, err
+	}
+	changed, err := r.replaceObservedSession(expected.ID, state, next, event.ObservedAtMs)
+	if err != nil || !changed {
+		return false, err
+	}
+	if _, err := r.exec("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", expected.ID); err != nil {
+		return false, err
+	}
+	err = r.rememberDriverSession(expected.IdentityID, event.Driver, event.Mode, event.ProviderSession, encoded, version)
+	return err == nil, err
+}

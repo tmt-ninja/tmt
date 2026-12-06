@@ -96,3 +96,35 @@ func TestBindCompletionDocument(t *testing.T) {
 		t.Fatalf("plain bound document = %s", body)
 	}
 }
+
+// Native drivers' starting propose for a caller-session observation: a
+// Codex same-runtime thread change is a Resumed turnover
+// (codex/caller_session.rs:56-83); Claude, Agy and Pi admit only a matching
+// or fresh key; another live runtime refuses.
+func TestProposeCallerSessionMatchesNativeDrivers(t *testing.T) {
+	runtime, other := core.ProcessIncarnation{PID: 7, StartIdentity: "a"}, core.ProcessIncarnation{PID: 8, StartIdentity: "b"}
+	old := "019a0000-0000-7000-8000-000000000001"
+	started := string(core.LaunchTransitionStarted)
+	running := core.BindingSessionState{RuntimeState: "running", LastTransition: &started, Runtime: &runtime, ProviderSessionID: &old}
+	next, ok := proposeCallerSession(core.DriverCodex, running, runtime, "019a0000-0000-7000-8000-000000000002", livenessAlive)
+	if !ok || next.ProviderSessionID == nil || *next.ProviderSessionID != "019a0000-0000-7000-8000-000000000002" ||
+		next.LastTransition == nil || *next.LastTransition != string(core.LaunchTransitionResumed) || next.RuntimeState != "running" {
+		t.Fatalf("codex turnover = %+v %t", next, ok)
+	}
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverAgy, "pi"} {
+		if _, ok := proposeCallerSession(driver, running, runtime, "other", livenessAlive); ok {
+			t.Fatalf("%s admitted another session on the same runtime", driver)
+		}
+		if next, ok := proposeCallerSession(driver, running, runtime, old, livenessAlive); !ok || *next.ProviderSessionID != old {
+			t.Fatalf("%s same session = %+v %t", driver, next, ok)
+		}
+	}
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		if _, ok := proposeCallerSession(driver, running, other, old, livenessAlive); ok {
+			t.Fatalf("%s admitted a runtime beside a live one", driver)
+		}
+		if next, ok := proposeCallerSession(driver, running, other, old, livenessGone); !ok || *next.Runtime != other {
+			t.Fatalf("%s replacement after a gone runtime = %+v %t", driver, next, ok)
+		}
+	}
+}

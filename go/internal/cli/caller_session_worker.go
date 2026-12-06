@@ -97,7 +97,7 @@ func (app application) callerObservationLayer(ctx context.Context, root home.Roo
 		matches = func(pid int) bool { return pid == observed.PID }
 	}
 	layer := "native-admission"
-	_, handled := app.withIndependentTmuxHook(ctx, root, string(harness), nil, matches,
+	_, handled := app.withCallerSessionHost(ctx, root, string(harness), matches,
 		func(store ports.Store, current *core.ResumeSnapshot, _ core.EndpointProbe, incarnation core.ProcessIncarnation,
 			read func() (*core.ResumeSnapshot, error),
 		) output.Report {
@@ -123,40 +123,37 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 		return layer
 	}
 	harness, session := candidate.harness, candidate.session.Session
-	state := binding.Session
-	if !canAdmitInitialHookKey(current) && (state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
-		state.Runtime == nil || *state.Runtime != incarnation) {
-		// A turnover or another runtime: native propose's Resumed or
-		// replacement start, not yet ported (CLI caller-session handoff).
-		return "replacement"
-	}
 	if time.Now().After(deadline) {
 		return "budget"
 	}
-	current = admitIndependentHookKey(ctx, store, current, incarnation, harness, session, read)
-	if current == nil {
-		return "stale-commit"
+	if canAdmitInitialHookKey(current) {
+		// core-codex's shared first-key admission of the proved key.
+		current = admitIndependentHookKey(ctx, store, current, incarnation, harness, session, read)
+		if current == nil {
+			return "stale-commit"
+		}
+		binding = *current.PriorBinding
 	}
-	binding = *current.PriorBinding
-	now := hookNowMs()
+	state := binding.Session
+	previous := livenessAlive
+	if state.Runtime != nil && *state.Runtime != incarnation {
+		previous = observeRuntimeLiveness(ctx, *state.Runtime)
+	}
+	next, ok := proposeCallerSession(harness, state, incarnation, session, previous)
+	if !ok {
+		return "replacement"
+	}
+	mode := "default"
+	if harness == core.DriverCodex {
+		mode = string(core.ResumeRuntimeEmbedded)
+	}
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
-		switch harness {
-		case core.DriverClaude:
-			committed, err = tx.Bindings().ObserveIndependentClaudeStart(ports.IndependentClaudeStart{
-				Expected: binding, Fence: current.Fence, Runtime: incarnation, ProviderSession: session, ObservedAtMs: now,
-			})
-		case core.DriverCodex:
-			committed, err = tx.Bindings().ObserveIndependentCodexLifecycle(ports.IndependentCodexLifecycle{
-				Expected: binding, Fence: current.Fence, Runtime: incarnation, ProviderSession: session,
-				Transition: core.LaunchTransitionStarted, ObservedAtMs: now,
-			})
-		default:
-			// The first-key admission is the whole commit for drivers
-			// without an independent start writer.
-			committed = true
-		}
+		committed, err = tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+			Expected: binding, Fence: current.Fence, Next: next, Driver: harness, Mode: mode,
+			ProviderSession: session, ObservedAtMs: hookNowMs(),
+		})
 		return err
 	})
 	switch {
@@ -220,4 +217,70 @@ func callerLayerAtDeadline(layer string, deadline time.Time) string {
 		}
 	}
 	return layer
+}
+
+// runtimeLiveness is native RuntimeLiveness for the stored key's process.
+type runtimeLiveness uint8
+
+const (
+	livenessUnknown runtimeLiveness = iota
+	livenessAlive
+	livenessGone
+)
+
+// proposeCallerSession is each driver's starting propose for a caller-session
+// observation (native drivers/{claude,agy,pi}.rs propose with Started;
+// codex/caller_session.rs:56-83, Resumed on a same-runtime turnover).
+func proposeCallerSession(harness core.DriverName, state core.BindingSessionState, runtime core.ProcessIncarnation,
+	session string, previous runtimeLiveness,
+) (core.BindingSessionState, bool) {
+	same := state.Runtime != nil && *state.Runtime == runtime
+	if state.Runtime != nil && !same && previous != livenessGone &&
+		!(previous == livenessAlive && state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded)) {
+		return core.BindingSessionState{}, false
+	}
+	if harness == core.DriverCodex && same {
+		transition := core.LaunchTransitionStarted
+		if state.RuntimeState == "running" && state.ProviderSessionID != nil && *state.ProviderSessionID != session {
+			transition = core.LaunchTransitionResumed
+		}
+		return state.ProposeCodex(runtime, session, transition, true)
+	}
+	if same && state.RuntimeState == "ended" {
+		return core.BindingSessionState{}, false
+	}
+	return state.Admit(runtime, &session, core.LaunchTransitionStarted)
+}
+
+// observeRuntimeLiveness is native observe_runtime_process(...).matches for
+// the stored key's process.
+func observeRuntimeLiveness(ctx context.Context, stored core.ProcessIncarnation) runtimeLiveness {
+	observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, int(stored.PID))
+	if err != nil {
+		return livenessUnknown
+	}
+	switch observed.Match(runtime.Incarnation{PID: int(stored.PID), Start: stored.StartIdentity}) {
+	case runtime.Alive:
+		return livenessAlive
+	case runtime.Gone:
+		return livenessGone
+	}
+	return livenessUnknown
+}
+
+// withCallerSessionHost is native verified_lifecycle_caller with
+// HostEvidence::Independent: the built-in member or approved external host
+// the caller's locators name (observeVerifiedHookCaller), else the exact
+// tmux pane, then the shared independent binding and main-process proof.
+func (app application) withCallerSessionHost(ctx context.Context, root home.Root, provider string,
+	matchesPID func(int) bool, use independentHookUse,
+) (output.Report, bool) {
+	claim, probe, failure, handled := app.observeVerifiedHookCaller(ctx, root)
+	if !handled {
+		return app.withIndependentTmuxHook(ctx, root, provider, nil, matchesPID, use)
+	}
+	if failure != nil {
+		return hookReport{}, false
+	}
+	return app.withIndependentProbe(ctx, root, provider, nil, claim, probe, matchesPID, use)
 }

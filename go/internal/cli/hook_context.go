@@ -277,8 +277,20 @@ func (app application) withIndependentTmuxHook(ctx context.Context, root home.Ro
 		return hookReport{}, false
 	}
 	claim, probe, failure, _ := app.caller.observeHookCaller(ctx)
-	if failure != nil || probe.State != core.EndpointProbeLive || probe.Server.Host != "tmux" ||
-		len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID || probe.Panes[0].Marker == nil {
+	if failure != nil || probe.Server.Host != "tmux" {
+		return hookReport{}, false
+	}
+	return app.withIndependentProbe(ctx, root, provider, selection, claim, probe, matchesPID, use)
+}
+
+// withIndependentProbe is the shared tail of an independent caller's
+// observation once its host proved the pane: the exact ownerless active
+// binding of that pane and its proved main provider process.
+func (app application) withIndependentProbe(ctx context.Context, root home.Root, provider string, selection *string,
+	claim callerClaim, probe core.EndpointProbe, matchesPID func(int) bool, use independentHookUse,
+) (output.Report, bool) {
+	if probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID ||
+		probe.Panes[0].Marker == nil {
 		return hookReport{}, false
 	}
 	store := app.store
