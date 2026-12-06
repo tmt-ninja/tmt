@@ -111,7 +111,9 @@ for (const width of [1440, 390])
         // A focused Comments field shows one edge in the focus colour, as Chat's does: no ring.
         if (surface === 'thread') {
           const field = window.locator('.rich-input-surface[data-accessory]');
-          await window.getByRole('textbox').last().focus();
+          const input = window.getByRole('combobox', { name: 'Message', exact: true });
+          await input.focus();
+          await expect(input).toBeFocused();
           await expect(field).toHaveCSS('box-shadow', 'none');
         }
         // A mention still becomes the agent chip, inside the bold text.
@@ -144,8 +146,12 @@ for (const width of [1440, 390])
         // On a phone the thread follows its newest reply, so its start scrolls up under the caption:
         // the caption then has a rule to cut it at, and none at the top.
         if (surface === 'thread' && width === 390) {
-          const region = page.locator('.discussion-region[data-panel="comments"]');
-          const caption = page.locator('.tmt-side-panel-caption:has(> .discussion-caption)');
+          const region = page
+            .locator('.discussion-region[data-panel="comments"]')
+            .filter({ has: window });
+          const caption = page
+            .locator('.tmt-side-panel-caption:visible')
+            .filter({ has: page.getByRole('button', { name: 'Back to comments', exact: true }) });
           const rule = await caption.evaluate((node) => {
             const probe = node.appendChild(document.createElement('span'));
             probe.style.color = 'var(--tmt-ui-surface-rule)';
