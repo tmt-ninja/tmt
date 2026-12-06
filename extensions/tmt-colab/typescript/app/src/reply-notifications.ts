@@ -1,5 +1,6 @@
 import type { PageAsk } from './ask-panel.js';
 import { conversationRecordKey } from './conversation-record-key.js';
+import { markdownPlainText } from './markdown.js';
 import { conversationAsks } from './thread-store.js';
 import {
   anchorContext,
@@ -33,11 +34,10 @@ const threadKey = (thread: DiscussionRef) => JSON.stringify([thread.writer, thre
 const askId = (ask: PageAsk) =>
   JSON.stringify(['reply', ask.writer, ask.operationId, ask.requestId]);
 const commentId = (writer: string, id: string) => JSON.stringify(['comment', writer, id]);
-const firstLine = (body: string) =>
-  body
-    .split(/\r?\n/u)
-    .find((line) => line.trim())
-    ?.trim() ?? text.askEmptyReply;
+const firstLine = (body: string) => {
+  const line = body.split(/\r?\n/u).find((part) => part.trim());
+  return (line && markdownPlainText(line, globalThis.location?.origin ?? '')) || text.askEmptyReply;
+};
 
 /** Consumes admitted projections only. Display names, author HTML and Send outcomes
  * cannot establish participation or an Ask/comment association. */

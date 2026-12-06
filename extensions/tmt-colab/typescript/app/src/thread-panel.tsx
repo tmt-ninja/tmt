@@ -379,7 +379,7 @@ export function DiscussionComment({
             <>
               {answerText !== undefined ? (
                 <div className="question-answer">
-                  <p>{answerText}</p>
+                  <MarkdownText value={answerText} />
                   {attachments && (
                     <MessageAttachments comment={comment} binding={binding?.attachments} />
                   )}

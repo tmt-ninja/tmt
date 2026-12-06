@@ -1,8 +1,10 @@
 import { BrowserIconAction, BusyMark, useBusyMark } from '@tmt/browser-ui/react';
 import { Check, ChevronDown, ChevronUp, MessageCircle, Pencil, Trash2 } from 'lucide-react';
 import { forwardRef } from 'react';
+import { markdownPlainText } from '../markdown.js';
 import { questionText, type Question } from '../questions.js';
 import './answered-strip.css';
+import { InlineMarkdownText } from './markdown-text.js';
 
 /** The compact, viewer-only summary of a recorded answer. */
 export const AnsweredStrip = forwardRef<
@@ -33,7 +35,7 @@ export const AnsweredStrip = forwardRef<
   ref,
 ) {
   const marked = useBusyMark(pending);
-  const summary = questionText(answer);
+  const summary = questionText(markdownPlainText(answer, location.origin));
   return (
     <div className="answered-strip-row">
       <button
@@ -53,7 +55,11 @@ export const AnsweredStrip = forwardRef<
           {pending && marked ? <BusyMark /> : <Check size={13} />}
         </span>
         <span className="answered-strip-title">{question.title}</span>
-        {!expanded && <span className="question-line-answer">{summary}</span>}
+        {!expanded && (
+          <span className="question-line-answer">
+            <InlineMarkdownText value={answer} />
+          </span>
+        )}
         {!expanded && (
           <span className="answered-strip-chevron" aria-hidden="true">
             <ChevronDown size={14} />

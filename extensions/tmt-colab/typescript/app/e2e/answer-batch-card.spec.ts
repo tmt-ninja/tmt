@@ -340,9 +340,9 @@ for (const recordBeforeFail of [false, true]) {
     expect(retryBox.y).toBeLessThan(alertBox.y + alertBox.height);
     expect(retryBox.y + retryBox.height).toBeGreaterThan(alertBox.y);
     if (recordBeforeFail)
-      await expect(failed.locator('.question-card').locator('.question-answer > p')).toHaveText(
-        'Keep it',
-      );
+      await expect(
+        failed.locator('.question-card').locator('.question-answer > .markdown-body > p'),
+      ).toHaveText('Keep it');
     else {
       await expect(failed.locator('.question-card').locator('.question-answer')).toHaveCount(0);
       await expect(failedLine).toHaveClass(/question-waiting-heading/);
@@ -358,9 +358,9 @@ for (const recordBeforeFail of [false, true]) {
       expect(after.find((value) => value.ref.id === thread.ref.id)?.comments).toEqual(
         thread.comments,
       );
-    await expect(failed.locator('.question-card').locator('.question-answer > p')).toHaveText(
-      'Keep it',
-    );
+    await expect(
+      failed.locator('.question-card').locator('.question-answer > .markdown-body > p'),
+    ).toHaveText('Keep it');
     await expect(failed.locator('.question-card').getByRole('alert')).toHaveCount(0);
     const attempts = await run(page, 'answerBatchProof');
     expect(attempts).toHaveLength(2);
@@ -638,7 +638,7 @@ for (const [width, theme] of [
         .getByRole('button', { name: 'Change answer', exact: true })
         .click();
       await expect(card(page).getByLabel('Your answer', { exact: true })).toBeFocused();
-      await expect(card(page).locator('.question-answer > p')).toHaveText(
+      await expect(card(page).locator('.question-answer > .markdown-body > p')).toHaveText(
         'Make the purpose clear in the first paragraph.',
       );
       await card(page).getByLabel('Your answer', { exact: true }).fill('A revised introduction');

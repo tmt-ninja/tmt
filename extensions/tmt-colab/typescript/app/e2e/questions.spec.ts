@@ -74,7 +74,7 @@ test('the answer-history handoff waits for verified second-send disclosure acros
       await handoff;
     }
     await expect(line).toHaveAttribute('aria-expanded', 'true');
-    await expect(card.locator('.question-answer > p')).toHaveText(answer);
+    await expect(card.locator('.question-answer > .markdown-body > p')).toHaveText(answer);
     await expect(card.locator('.question-history article')).toHaveCount(index + 1);
   }
   const threads = await run(page, 'discussionProof');
@@ -168,6 +168,42 @@ for (const kind of ['single', 'multiple', 'short', 'long']) {
     );
   });
 }
+
+test('a saved question answer renders Markdown and keeps its authored text when edited', async ({
+  page,
+}) => {
+  const card = await mount(page, { kind: 'long' });
+  const answer = 'Use **the new heading** with *care*.\n\n- Keep `name`';
+  await card.getByLabel('Your answer', { exact: true }).fill(answer);
+  await send(page);
+  const body = card.locator('.question-answer > .markdown-body');
+  await expect(body.locator('p > strong')).toHaveText('the new heading');
+  await expect(body.locator('p > em')).toHaveText('care');
+  await expect(body.locator('ul > li code')).toHaveText('name');
+  await card.getByRole('button', { name: 'Change answer', exact: true }).press('Enter');
+  await expect(card.getByLabel('Your answer', { exact: true })).toHaveValue(answer);
+});
+
+test('the answered strip keeps inline Markdown in a single button', async ({ page }) => {
+  const card = await mount(page, { kind: 'long' });
+  const answer = '**Use this** `name`.\n\n- Keep *the heading*.';
+  await card.getByLabel('Your answer', { exact: true }).fill(answer);
+  await card.getByRole('button', { name: /^Send answer/ }).press('Enter');
+  const strip = card.locator('.answered-strip');
+  const summary = strip.locator('.question-line-answer');
+  await expect(strip).toHaveAccessibleName(
+    'Which heading should we use?, Answered: Use this name. Keep the heading.',
+  );
+  await expect(strip).toHaveAttribute('aria-expanded', 'false');
+  await expect(summary.locator('strong')).toHaveText('Use this');
+  await expect(summary.locator('code')).toHaveText('name');
+  await expect(summary.locator('em')).toHaveText('the heading');
+  await expect(summary.locator('p, ul, ol, li, blockquote, pre, a, button')).toHaveCount(0);
+  await expect(summary).toHaveCSS('white-space', 'nowrap');
+  await expect(summary).toHaveCSS('text-overflow', 'ellipsis');
+  await openAnsweredQuestion(strip);
+  await expect(strip).toHaveAttribute('aria-expanded', 'true');
+});
 
 test('question/choice mentions never add destinations; unknown asking agent uses the recipient field', async ({
   page,
@@ -276,7 +312,7 @@ test('an answered question closes to its focused line and Change answer restores
   await expect(card.getByRole('group', { name: 'Choose one' })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Remove @Agent 1' })).toHaveCount(0);
   await line.click();
-  await expect(card.locator('.question-answer > p')).toHaveText('Keep it');
+  await expect(card.locator('.question-answer > .markdown-body > p')).toHaveText('Keep it');
   await card.getByRole('button', { name: 'Change answer', exact: true }).click();
   await expect(card.getByRole('group', { name: 'Choose one' })).toBeVisible();
   await expect(card.getByRole('button', { name: /^Send answer/ })).toBeVisible();
@@ -402,14 +438,14 @@ test('the answer entry omits raw Page and mention metadata without changing its 
   await card.getByLabel('Keep it', { exact: true }).check();
   await send(page);
   const entry = card.locator('.question-answer-record');
-  await expect(entry.locator('.question-answer > p')).toHaveText('Keep it');
+  await expect(entry.locator('.question-answer > .markdown-body > p')).toHaveText('Keep it');
   await expect(entry).not.toContainText('Page:');
   await expect(entry.locator('.agent-chip-name')).toHaveCount(0);
   const [thread] = await run(page, 'discussionProof');
   expect(thread.comments[0].body).toContain('Page: Live shared page\n@Agent 1');
   await run(page, 'questionAsk', 'replied');
   await expect(card.getByTestId('ask-reply')).toContainText('I read your answer in this thread.');
-  await expect(entry.locator('.question-answer > p')).toHaveText('Keep it');
+  await expect(entry.locator('.question-answer > .markdown-body > p')).toHaveText('Keep it');
 });
 
 test('ordinary answer history growth keeps the inline card in window scrolling', async ({
@@ -442,7 +478,7 @@ test('ordinary answer history growth keeps the inline card in window scrolling',
     await expect(card.getByRole('button', { name: 'Change answer', exact: true })).toBeEnabled();
     await expect(page.locator('[data-inline-question]')).not.toHaveAttribute('data-detached');
   }
-  await expect(card.locator('.question-answer > p')).toHaveText('Keep it');
+  await expect(card.locator('.question-answer > .markdown-body > p')).toHaveText('Keep it');
   expect((await run(page, 'proof')).sends).toHaveLength(1);
 });
 
@@ -743,7 +779,7 @@ test('an answer appears once with its edit, delete and Ask retry actions', async
   const entry = card.locator('.question-answer-record');
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText('Your answer');
-  await expect(entry.locator('.question-answer > p')).toHaveText('Keep it');
+  await expect(entry.locator('.question-answer > .markdown-body > p')).toHaveText('Keep it');
   await expect(card.locator('.question-answer')).toHaveCount(1);
   await expect(entry).not.toContainText('Answer to “');
   await expect(entry).not.toContainText('Page:');
