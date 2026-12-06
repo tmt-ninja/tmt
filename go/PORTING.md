@@ -3174,8 +3174,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Open: Codex hook paths do not name their server yet (rebase onto go-2's
   codex-cb first); Agy tool activity names none (its storage reports only
-  waitingSince); `--caller-session` stays NOT_PORTED (caller_session_command
-  worker). In both runtimes the parent captures after the session commit
+  waitingSince); `--caller-session` (caller_session_command: post-output
+  discovery, its worker and caller-session-refusals.json) is open, owner
+  go-3 (lead 12-06; 14 direct-session rows wait on it). In both runtimes the parent captures after the session commit
   and Pi runs its hook synchronously, so the Pi channel listens only after
   that capture: channel readiness trails session admission, and the
   pi-channel reentry case waits for the channel socket first.
