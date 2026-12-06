@@ -2718,6 +2718,15 @@ func TestManagedAgyIdleDigestCaptureMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"digest idle capture"})
 }
 
+// Schema 102 (#7126/#7128): talk, API dispatch wake and send-now type a
+// request alone to an idle managed Agy with no reply command, start its reply
+// capture on exactly that text first (native talk_command.rs:405-412 and
+// delivery.rs deliver_released via dispatch/wake.rs and send_now.rs), and
+// the next Stop final is the reply; an answered request refuses the final.
+func TestManagedAgyCapturedRequestRoutesMatchNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"capture talk", "capture dispatch", "capture send-now", "capture send-now refused"})
+}
+
 func TestManagedAgyAwaitingDigestMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"digest awaiting discovered", "digest awaiting scoped", "digest running", "digest running refused"})
 }
@@ -3238,6 +3247,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	if replay {
 		return managedAgyReplayEvidence(t, ctx, db, scenario, normalize, callback, preset, write)
+	}
+	if route, ok := strings.CutPrefix(scenario, "capture "); ok {
+		return managedAgyCapturedRoute(t, ctx, db, root, private, executable, rootKey, world, member, route, callback, read)
 	}
 	if scenario == "digest idle capture" {
 		return managedAgyIdleDigestCapture(t, ctx, db, root, private, executable, rootKey, world, member, callback, read)
@@ -4094,6 +4106,123 @@ func managedAgyIdleDigestCapture(t *testing.T, ctx context.Context, db *sql.DB, 
 		t.Fatalf("captured Digest state = %s, %v", state, err)
 	}
 	return expected + "\n" + final.Final.Body + "\n" + state
+}
+
+func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
+	private, executable, rootKey, bin, member, route string, callback, read func(string) string,
+) string {
+	t.Helper()
+	installManagedAgyStopObserver(t, private, executable)
+	if out := callback("stop-final"); out != "{}" {
+		t.Fatalf("initial Agy Stop = %q", out)
+	}
+	waitPrivateHookCaptures(t, ctx, root)
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		var phase string
+		err := db.QueryRowContext(ctx, `SELECT json_extract(driver_state,'$.activity.state')
+			FROM identity_session_preferences WHERE identity_id=?`, member).Scan(&phase)
+		return phase == "idle", err
+	})
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const message = "Captured request route"
+	sender := core.IdentityID("11111111-1111-4111-8111-111111111111")
+	worker := core.IdentityID(member)
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: sender, Name: "Sender", CanonicalName: "sender", Lifetime: core.LifetimeSaved}, hookNowMs())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root.Config, []byte(`{"defaults":{"pasteEnterDelayMs":0}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(stdin string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = private
+		cmd.Stdin = strings.NewReader(stdin)
+		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+			"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rootKey+"="+root.Dir,
+			"PATH="+bin+":"+clitest.ToolPath)
+		out, err := clitest.CombinedOutput(cmd)
+		if err != nil {
+			t.Fatalf("%v: %v, %s", args, err, out)
+		}
+		return string(out)
+	}
+	service := storage.NewRequestService(store, wallClock{})
+	var request core.RequestID
+	switch route {
+	case "talk":
+		run("", "talk", "Member", message, "--detach", "--json")
+		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&request); err != nil {
+			t.Fatal(err)
+		}
+	case "dispatch":
+		body, err := json.Marshal(map[string]any{"version": 1, "operation": "dispatch.create", "identity": "Sender",
+			"input": map[string]any{"operationId": "66666666-6666-4666-8666-666666666666", "recipientIds": []core.IdentityID{worker}, "message": message}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(body), "api")
+		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&request); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		request = "req_22222222-2222-4222-8222-222222222222"
+		if _, err := service.Enqueue(ctx, core.PrepareRequest{
+			RequestID: request, AttemptID: "44444444-4444-4444-8444-444444444444",
+			Recipient: &worker, Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker},
+			Kind: core.RequestKindRequest, Origin: core.RequestOriginPerson, Wait: true,
+			Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender},
+			Message:    message, ExpiresAtMs: hookNowMs() + 60_000, RetentionDays: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		run("", "send-now", string(request), "--identity", "Sender", "--json")
+	}
+	read("captured-request-prompt")
+	paste := read("captured-request-paste")
+	if !strings.HasPrefix(paste, message+"\n\n<tmt-request from=") || strings.Contains(paste, "tmt reply") && !strings.Contains(paste, "Do not run tmt reply.") ||
+		!strings.HasSuffix(paste, "Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.</tmt-request>") {
+		t.Fatalf("%s typed %q, want the captured request frame", route, paste)
+	}
+	var bound, prompt string
+	var recordsReply bool
+	if err := db.QueryRowContext(ctx, "SELECT state,prompt_text,records_reply FROM request_passthrough WHERE request_id=?", request).
+		Scan(&bound, &prompt, &recordsReply); err != nil || bound != "bound" || prompt != paste || !recordsReply {
+		t.Fatalf("%s reply capture = %q, %q, %v, %v", route, bound, prompt, recordsReply, err)
+	}
+	if route == "send-now refused" {
+		if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: request, Body: "Answered before the final."}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := callback("digest-idle-final"); out != "{}" {
+		t.Fatalf("captured final = %q", out)
+	}
+	waitPrivateHookCaptures(t, ctx, root)
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+		return len(logs) == 0, err
+	})
+	final, err := service.Result(ctx, request)
+	if err != nil || final.Final == nil {
+		t.Fatalf("%s final = %+v, %v", route, final, err)
+	}
+	var state string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(state,COALESCE(reply_refusal,''),records_reply)
+		FROM request_passthrough WHERE request_id=?`, request).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	want := map[bool]string{false: "Captured Digest answer.", true: "Answered before the final."}[route == "send-now refused"]
+	if final.Final.Body != want {
+		t.Fatalf("%s final body = %q, want %q (capture %s)", route, final.Final.Body, want, state)
+	}
+	return strings.ReplaceAll(paste, string(request), "<request>") + "\n" + final.Final.Body + "\n" + state
 }
 
 func managedAgyLegacyDigestEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,

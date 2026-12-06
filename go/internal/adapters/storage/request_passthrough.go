@@ -37,6 +37,31 @@ func (s *RequestService) ClaimPassthroughWake(ctx context.Context, requestID cor
 	})
 }
 
+// ReplyCapturingDriver is native Storage::reply_capturing_driver
+// (storage/requests.rs:46): the recipient's verified activity driver
+// (delivery.rs verified_activity: the remembered harness whose driver_state
+// activity matches the binding's session and incarnation) when that driver
+// captures replies; "" otherwise.
+func (s *RequestService) ReplyCapturingDriver(ctx context.Context, id core.IdentityID) (core.DriverName, error) {
+	var driver core.DriverName
+	err := s.store.transact(ctx, true, func(r records) error {
+		recipient, err := digestRecipientEvidence(r, id)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if recipient.activity() != nil && recipient.rememberedDriver != nil {
+			if name := core.DriverName(*recipient.rememberedDriver); name.CapturesReplies() {
+				driver = name
+			}
+		}
+		return nil
+	})
+	return driver, err
+}
+
 // StartReplyCapture records the exact text before a claimed wake types it.
 func (s *RequestService) StartReplyCapture(ctx context.Context, id core.RequestID, prompt string) (bool, error) {
 	return s.startCaptureFor(ctx, id, prompt, true)

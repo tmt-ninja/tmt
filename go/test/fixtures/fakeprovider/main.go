@@ -179,6 +179,24 @@ func runAgyDigestFixture(dir, executable string) error {
 			pastedChecklist = true
 			stage = "digest-idle-prompt"
 		}
+		if stage == "Captured request route" {
+			// One request typed alone to a driver that captures replies
+			// (#7126): the message, a blank line, then its one-line
+			// <tmt-request> guidance; the pane paste ends before its Enter.
+			lines := []string{stage}
+			for !strings.HasPrefix(lines[len(lines)-1], "<tmt-request from=") {
+				if !input.Scan() {
+					return fmt.Errorf("incomplete fixture captured request: %w", input.Err())
+				}
+				lines = append(lines, input.Text())
+			}
+			pasted = strings.Join(lines, "\n")
+			if err := os.WriteFile(filepath.Join(dir, "captured-request-paste"), []byte(pasted), 0600); err != nil {
+				return err
+			}
+			pastedChecklist = true
+			stage = "captured-request-prompt"
+		}
 		binary := executable
 		kind, native := strings.CutPrefix(stage, "native-")
 		if native {
@@ -316,7 +334,7 @@ func runAgyDigestFixture(dir, executable string) error {
 				id, question = "tool-two", "Next question?"
 			}
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreToolUse","toolCall":{"name":"ask_question","id":%q,"args":{"questions":[{"question":%q,"options":["one"]}]}}}`, thread, id, question)
-		case "digest-idle-prompt":
+		case "digest-idle-prompt", "captured-request-prompt":
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":%q}`, session, pasted)
 		case "digest-idle-final", "digest-idle-repeat-final":
 			final := "Captured Digest answer."

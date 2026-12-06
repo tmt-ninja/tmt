@@ -161,7 +161,16 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 	if root := payload.ThreadRoot; root != nil {
 		thread = &output.RequestThreadRoot{RequestID: string(root.RequestID), Text: root.Text}
 	}
-	frame := output.RequestFrame(payload.Message, sender, string(id), string(receipt), thread)
+	frame, typed, err := releasedRequestText(ctx, app.requests, releasedRequest{ID: id, Recipient: proof.RecipientID,
+		Message: payload.Message, Sender: sender, Receipt: string(receipt), Thread: thread})
+	if err != nil {
+		return sendNowFailure(err)
+	}
+	if !typed {
+		// Native deliver_released: a capture that cannot start settles the
+		// wake unavailable and types nothing (Released::Closed).
+		return sendNowClosed()
+	}
 	if ctx.Err() != nil {
 		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
 	}

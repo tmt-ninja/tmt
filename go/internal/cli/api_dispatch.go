@@ -35,6 +35,16 @@ func (app application) apiDispatchDelivery(root home.Root) api.DispatchDelivery 
 			if mode == core.RequestDeliveryPassthrough {
 				return app.wakeAPIPassthrough(ctx, root, service, item, delay)
 			}
+			// Native dispatch/wake.rs wake_item (:54-82): an unknown capture
+			// answer types nothing and leaves the wake to retry; a recipient
+			// that captures replies gets the whole request alone.
+			driver, err := service.ReplyCapturingDriver(ctx, item.RecipientID)
+			if err != nil {
+				return core.WakeClaimed
+			}
+			if driver != "" {
+				return app.wakeAPICaptured(ctx, root, service, item, delay)
+			}
 			notice := apiDispatchNotice(ctx, service, item, wake)
 			return withAdvisoryWakeClaim(ctx, service, item, func(proof core.AdvisoryWakeProof) core.WakeState {
 				return app.deliverAPIWake(ctx, root, item, delay, false, func(ctx context.Context) (string, bool) {
@@ -80,6 +90,54 @@ func (app application) wakeAPIPassthrough(ctx context.Context, root home.Root, s
 		}
 		return payload.Message, true
 	})
+	clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := service.SettleReleasedWake(clean, core.ReleasedWakeSettlement{Proof: proof, Outcome: state}); err != nil {
+		return core.WakeClaimed
+	}
+	return state
+}
+
+// wakeAPICaptured is native deliver_released for a dispatch item whose
+// recipient captures replies: claim the released wake, type the captured
+// request after its capture starts, and settle. A capture that cannot start
+// is Released::Closed (unavailable); a storage error leaves it claimed.
+func (app application) wakeAPICaptured(ctx context.Context, root home.Root, service *storage.RequestService, item core.DispatchItem, delay time.Duration) core.WakeState {
+	claim, err := service.ClaimReleasedWake(ctx, core.ReleasedWakeQuery{RequestID: item.RequestID, RecipientID: item.RecipientID})
+	if err != nil {
+		return core.WakeClaimed
+	}
+	if !claim.Claimed {
+		return claim.State
+	}
+	if claim.Generation == nil {
+		return core.WakeClaimed
+	}
+	proof := core.ReleasedWakeProof{RequestID: item.RequestID, RecipientID: item.RecipientID, Generation: *claim.Generation}
+	failed := false
+	state := app.deliverAPIWake(ctx, root, item, delay, false, func(ctx context.Context) (string, bool) {
+		payload, err := service.ReadClaimedWake(ctx, proof)
+		if err != nil || payload == nil {
+			failed = err != nil
+			return "", false
+		}
+		var thread *output.RequestThreadRoot
+		if payload.ThreadRoot != nil {
+			thread = &output.RequestThreadRoot{RequestID: string(payload.ThreadRoot.RequestID), Text: payload.ThreadRoot.Text}
+		}
+		sender := payload.SenderName
+		if sender == "" {
+			sender = "unknown"
+		}
+		receipt := core.EncodeReceipt(item.RequestID, payload.Attempt.AttemptID, payload.Attempt.Route)
+		text, typed, err := releasedRequestText(ctx, service, releasedRequest{ID: item.RequestID, Recipient: item.RecipientID,
+			Message: payload.Message, Sender: sender, Receipt: string(receipt), Thread: thread})
+		failed = err != nil
+		return text, typed
+	})
+	if failed {
+		return core.WakeClaimed
+	}
 	clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := service.SettleReleasedWake(clean, core.ReleasedWakeSettlement{Proof: proof, Outcome: state}); err != nil {

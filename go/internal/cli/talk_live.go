@@ -484,7 +484,18 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 		if prepared.InjectPreamble {
 			frame = "[SYSTEM: " + plan.preamble + "]\n\n" + frame
 		}
-		frame = output.RequestFrame(frame, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
+		// Native talk preparation.rs:213-357 and talk_command.rs:405-412:
+		// a capturing driver gets the captured frame, whose capture starts
+		// before input; a false start leaves the wake unavailable, untyped.
+		var typed bool
+		frame, typed, err = releasedRequestText(ctx, app.requests, releasedRequest{ID: prepared.RequestID,
+			Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)})
+		if err != nil {
+			return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "Could not verify delivery state.", 1)
+		}
+		if !typed {
+			return ports.DeliveryNotStarted, nil
+		}
 	}
 	return app.sendTalkFrame(ctx, plan, target, report, frame, deadline)
 }
