@@ -149,14 +149,17 @@ type IndependentClaudeStart struct {
 // IndependentSessionCommit is native provider_hook_command.rs
 // commit_session (:2360-2430) with no launch and fenced preferences: Next
 // replaces Expected's session state exactly, and the started driver
-// session is remembered in Mode.
+// session is remembered in Mode. With Refusal set it is instead native
+// record_start_refusal (:2150-2190): a diagnostic-only refusal under the
+// same fence, and Next is ignored.
 type IndependentSessionCommit struct {
 	Expected        core.Binding
 	Fence           core.ResumeFence
 	Next            core.BindingSessionState
 	Driver          core.DriverName
-	Mode            string
+	Mode            core.ResumeRuntimeMode
 	ProviderSession string
+	Refusal         *StartRefusalReason
 	ObservedAtMs    uint64
 }
 

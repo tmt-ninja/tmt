@@ -67,7 +67,7 @@ func TestBindCompletionDocument(t *testing.T) {
 		t.Fatalf("unremembered session unbound = %v", *got)
 	}
 	refused := running
-	refused.StartRefusal = new("previous_session_live")
+	refused.StartRefusal = new(`{"driver":"claude","session":"s-1","reason":"previous_session_live","atMs":1}`)
 	if got := sessionUnbound(refused, remembered); got == nil || !*got {
 		t.Fatalf("refused start unbound = %v", got)
 	}

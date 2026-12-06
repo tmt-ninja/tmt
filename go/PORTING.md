@@ -3247,8 +3247,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   (`caller_session_completion.go`). Each driver's starting propose
   (Codex same-runtime turnover as Resumed) commits through one generic
   writer, storage `CommitIndependentSession` (native commit_session, go-3).
-  Handoff, open: native refused_start/record_start_refusal is not recorded
-  by the worker; the direct-session flush row stays parked until it runs.
+  Native refused_start runs on the stored state before admission and
+  records through the same writer (record_start_refusal, diagnostic only).
+  The direct-session flush row stays parked until it runs.
   In both runtimes the parent captures after the session commit
   and Pi runs its hook synchronously, so the Pi channel listens only after
   that capture: channel readiness trails session admission, and the

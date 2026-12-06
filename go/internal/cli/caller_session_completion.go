@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"strings"
 	"time"
@@ -62,7 +63,12 @@ func (app application) completeBinding(ctx context.Context, root home.Root, bind
 	}
 	reason := unrecordedReason(attempted)
 	if state.StartRefusal != nil {
-		reason = startRefusalExplanation(*state.StartRefusal)
+		// The stored refusal is native StartRefusal's JSON document.
+		var recorded struct {
+			Reason string `json:"reason"`
+		}
+		_ = json.Unmarshal([]byte(*state.StartRefusal), &recorded)
+		reason = startRefusalExplanation(recorded.Reason)
 	}
 	warning := bindCompletionWarning{reason: "The pane is bound, but the provider session was not recorded: " + reason,
 		fix: "In that pane, send the agent a new prompt after installing provider hooks with: " + flavor.Binary + " setup"}

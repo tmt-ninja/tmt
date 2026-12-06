@@ -14,11 +14,21 @@ import (
 func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionCommit) (bool, error) {
 	expected, next := event.Expected, event.Next
 	state := expected.Session
+	if event.Refusal != nil {
+		if state.LaunchOwner != nil || !event.Driver.HasNativeResumeRuntime() {
+			return false, nil
+		}
+		current, err := r.ReadResume(expected.IdentityID)
+		if err != nil || current == nil || current.Fence != event.Fence || !matchBinding(current.PriorBinding, &expected, false) {
+			return false, err
+		}
+		return r.recordStartRefusal(&expected, event.Driver, event.ProviderSession, *event.Refusal, event.ObservedAtMs)
+	}
 	if state.LaunchOwner != nil || state.PlainProgram != nil || next.LaunchOwner != nil || next.PlainProgram != nil ||
 		next.RuntimeState != "running" || next.LastTransition == nil || next.Runtime == nil ||
 		next.ProviderSessionID == nil || *next.ProviderSessionID != event.ProviderSession ||
 		!validStart(event.ProviderSession) || !safeTime(next.Runtime.PID) || !validStart(next.Runtime.StartIdentity) ||
-		!safeTime(event.ObservedAtMs) || event.Mode == "" || !event.Driver.HasNativeResumeRuntime() {
+		!safeTime(event.ObservedAtMs) || !independentSessionMode(event.Driver, event.Mode) || !event.Driver.HasNativeResumeRuntime() {
 		return false, nil
 	}
 	current, err := r.ReadResume(expected.IdentityID)
@@ -43,6 +53,15 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	if _, err := r.exec("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", expected.ID); err != nil {
 		return false, err
 	}
-	err = r.rememberDriverSession(expected.IdentityID, event.Driver, event.Mode, event.ProviderSession, encoded, version)
+	err = r.rememberDriverSession(expected.IdentityID, event.Driver, string(event.Mode), event.ProviderSession, encoded, version)
 	return err == nil, err
+}
+
+// independentSessionMode is each driver's native lifecycle.mode for an
+// independent host: Codex embedded, every other driver MODE_DEFAULT.
+func independentSessionMode(driver core.DriverName, mode core.ResumeRuntimeMode) bool {
+	if driver == core.DriverCodex {
+		return mode == core.ResumeRuntimeEmbedded
+	}
+	return mode == core.ResumeRuntimeDefault
 }

@@ -126,6 +126,29 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 	if time.Now().After(deadline) {
 		return "budget"
 	}
+	previous := livenessUnknown
+	if stored := binding.Session.Runtime; stored != nil && *stored == incarnation {
+		previous = livenessAlive
+	} else if stored != nil {
+		previous = observeRuntimeLiveness(ctx, *stored)
+	}
+	// Native refused_start runs on the stored state before any admission
+	// and records its reason as a diagnostic under the same fence.
+	if reason, refused := callerStartRefusal(ctx, current, harness, incarnation, previous); refused {
+		var recorded bool
+		err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+			var err error
+			recorded, err = tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+				Expected: binding, Fence: current.Fence, Driver: harness, ProviderSession: session,
+				Refusal: &reason, ObservedAtMs: hookNowMs(),
+			})
+			return err
+		})
+		if err != nil || !recorded {
+			return "storage"
+		}
+		return "replacement"
+	}
 	if canAdmitInitialHookKey(current) {
 		// core-codex's shared first-key admission of the proved key.
 		current = admitIndependentHookKey(ctx, store, current, incarnation, harness, session, read)
@@ -133,19 +156,15 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 			return "stale-commit"
 		}
 		binding = *current.PriorBinding
+		previous = livenessAlive
 	}
-	state := binding.Session
-	previous := livenessAlive
-	if state.Runtime != nil && *state.Runtime != incarnation {
-		previous = observeRuntimeLiveness(ctx, *state.Runtime)
-	}
-	next, ok := proposeCallerSession(harness, state, incarnation, session, previous)
+	next, ok := proposeCallerSession(harness, binding.Session, incarnation, session, previous)
 	if !ok {
 		return "replacement"
 	}
-	mode := "default"
+	mode := core.ResumeRuntimeDefault
 	if harness == core.DriverCodex {
-		mode = string(core.ResumeRuntimeEmbedded)
+		mode = core.ResumeRuntimeEmbedded
 	}
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
@@ -283,4 +302,48 @@ func (app application) withCallerSessionHost(ctx context.Context, root home.Root
 		return hookReport{}, false
 	}
 	return app.withIndependentProbe(ctx, root, provider, nil, claim, probe, matchesPID, use)
+}
+
+// callerStartRefusal is native refused_start (provider_hook_command.rs
+// :2062-2146) for an ownerless independent caller: a different recorded
+// driver first, then only a new process needs hand-adoption.
+func callerStartRefusal(ctx context.Context, current *core.ResumeSnapshot, harness core.DriverName,
+	proc core.ProcessIncarnation, previous runtimeLiveness,
+) (ports.StartRefusalReason, bool) {
+	binding := *current.PriorBinding
+	state := binding.Session
+	var recorded *core.DriverName
+	if current.Selected != nil {
+		recorded = &current.Selected.Driver
+	} else if current.PreferredDriver != nil {
+		recorded = current.PreferredDriver
+	}
+	plain := state.PlainProgram != nil
+	if !plain && recorded != nil && *recorded != harness {
+		return ports.StartRefusalDriverMismatch, true
+	}
+	keyed := state.Runtime != nil
+	if keyed && *state.Runtime == proc {
+		return "", false
+	}
+	if proc.PID == binding.PanePID {
+		return ports.StartRefusalPaneProcess, true
+	}
+	if !plain && keyed && previous == livenessUnknown {
+		return ports.StartRefusalPreviousUnknown, true
+	}
+	ended := state.RuntimeState == "ended" || state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded)
+	if !plain && keyed && !ended && previous != livenessGone {
+		if previous == livenessAlive {
+			return ports.StartRefusalPreviousLive, true
+		}
+		return ports.StartRefusalPreviousUnknown, true
+	}
+	// movable_process for the candidate key: the private main foreground of
+	// the pane, which is this proved process.
+	moved, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, int(proc.PID), int(binding.PanePID), string(harness))
+	if err != nil || uint64(moved.PID) != proc.PID || moved.Start != proc.StartIdentity {
+		return ports.StartRefusalProcessUnverified, true
+	}
+	return "", false
 }
