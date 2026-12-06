@@ -332,7 +332,7 @@ observeLaunch:
 		_ = warn(stderr, "could not close launch state before waiting; the command will not be restarted")
 	}
 	if admitted != nil {
-		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+		app.refreshRuntimePaneBadge(ctx, root, *admitted, true)
 	}
 	if !waitDone {
 		if admitted == nil && admissionFailure == nil {
@@ -377,7 +377,7 @@ observeLaunch:
 		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
 	return process.ForegroundExit(waited)
 }
@@ -691,7 +691,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		_ = warn(stderr, flavor.Binary+": command started, but runtime ownership could not be recorded; automatic delivery is not established.")
 	}
 	if admitted != nil {
-		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+		app.refreshRuntimePaneBadge(ctx, root, *admitted, true)
 	}
 	// Native host.notify_launch_ready: a live built-in member becomes ready,
 	// then recoverable through the built-in workspace event.
@@ -720,12 +720,12 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		if err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	} else if admitted != nil && outcome == ports.PlainRunning && child.ProcessState != nil {
 		if err := settleForeground(ctx, store, *admitted, ""); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
-		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
 	return process.ForegroundExit(waited)
 }
@@ -734,7 +734,10 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 // foreground spawns, then the tmux server refresh. On tmux it repaints the
 // badge (with the border hint); an approved external host has no badge and
 // only republishes a stale marker name (host.rs update_binding_cosmetics ->
-// driver.rs refresh_marker_name); the built-in host has neither here.
+// driver.rs refresh_marker_name). Native treats the built-in host as the
+// external host "pty" and probes its supervisor the same way; the marker
+// was just published by the bind, so that refresh changes nothing here.
+// NOT PORTED (CLI-25): the built-in host's marker-name probe.
 func (app application) launchCosmetics(ctx context.Context, root home.Root, entry bindingEntry, stderr io.Writer) {
 	switch entry.binding.Server.Host {
 	case "pty":

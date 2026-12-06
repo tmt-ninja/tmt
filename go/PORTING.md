@@ -571,8 +571,13 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
       exit). Launch cosmetics follow native run.rs update_binding_cosmetics
       for every host (launchCosmetics): tmux badge, external marker-name
       refresh (host.rs -> driver.rs refresh_marker_name), none on pty.
-      Open: native refresh_server's external workspace capture, and
-      pane_badge::refresh after admission and exit on external hosts.
+      pane_badge::refresh after admission and after exit also refreshes an
+      external marker name (refreshRuntimePaneBadge external=true from the
+      launch; hooks keep tmux only, as native refresh_pane_badge).
+      Open: native refresh_server's external workspace capture (CLI-34,
+      go-3), and the built-in host's marker-name probe: native treats pty
+      as External("pty") and probes its supervisor in
+      update_binding_cosmetics; after a fresh bind it changes nothing.
     - [x] `tmt resume` in a herdr pane (CLI-25 R3): native run_observed
       elects the caller's herdr pane for --host herdr or no host, and
       refuses --host tmux there. A resume's destination is one

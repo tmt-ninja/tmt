@@ -355,7 +355,7 @@ func (app application) refreshHookPaneBadge(ctx context.Context, root home.Root,
 	}
 	cosmetic, cancel := context.WithDeadline(ctx, deadline.Add(-100*time.Millisecond))
 	defer cancel()
-	app.refreshRuntimePaneBadge(cosmetic, root, binding)
+	app.refreshRuntimePaneBadge(cosmetic, root, binding, false)
 }
 
 func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,

@@ -266,8 +266,13 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 
 // Native pane_badge::refresh rereads the same binding after its runtime
 // transition commits. A lost or replaced binding cannot repaint the pane.
-func (app application) refreshRuntimePaneBadge(ctx context.Context, root home.Root, expected core.Binding) {
-	if expected.Server.Host != "tmux" || app.tmux == nil {
+// external also refreshes an approved external host's marker name (host.rs
+// update_binding_cosmetics); a hook passes false, since native
+// provider_hook_command.rs refresh_pane_badge starts no driver for it.
+func (app application) refreshRuntimePaneBadge(ctx context.Context, root home.Root, expected core.Binding, external bool) {
+	tmux := expected.Server.Host == "tmux" && app.tmux != nil
+	approved := external && expected.Server.Host != "tmux" && expected.Server.Host != "pty"
+	if !tmux && !approved {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
@@ -277,7 +282,7 @@ func (app application) refreshRuntimePaneBadge(ctx context.Context, root home.Ro
 		snapshot.Binding.Server != expected.Server || snapshot.Identity.ID != expected.IdentityID {
 		return
 	}
-	_, _ = app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: &snapshot.Binding, identity: snapshot.Identity})
+	_, _ = app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: &snapshot.Binding, identity: snapshot.Identity, explicit: approved})
 }
 
 func (app application) refreshBoundWorkspace(ctx context.Context, root home.Root, server core.ServerEvidence) {
