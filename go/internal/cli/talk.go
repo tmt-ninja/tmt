@@ -26,21 +26,23 @@ import (
 )
 
 type talkPlan struct {
-	root        home.Root
-	target      string
-	message     string
-	room        *string
-	sender      *string
-	detach      bool
-	warnOverlap bool
-	passthrough bool
-	delay       time.Duration
-	timeout     time.Duration
-	poll        time.Duration
-	pasteDelay  time.Duration
-	retention   uint64
-	digestKind  core.DigestKind
-	urgent      bool
+	root          home.Root
+	target        string
+	message       string
+	room          *string
+	sender        *string
+	detach        bool
+	warnOverlap   bool
+	passthrough   bool
+	delay         time.Duration
+	timeout       time.Duration
+	poll          time.Duration
+	pasteDelay    time.Duration
+	preambleEvery uint64
+	preamble      string
+	retention     uint64
+	digestKind    core.DigestKind
+	urgent        bool
 	// piRequest is the receipt window reserved for an enrolled Pi
 	// recipient before the claim (native talk_command.rs receipt_window).
 	piRequest *channel.PiRequest
@@ -92,6 +94,9 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	}
 	if !inv.has("timeout") {
 		plan.timeout = timerSeconds(settings["timeout"].value.(float64))
+	}
+	if !inv.has("no-preamble") && settings["preambleMode"].value != "disabled" {
+		plan.preambleEvery = settings["preambleEvery"].value.(uint64)
 	}
 	plan.retention = settings["exchange.retentionDays"].value.(uint64)
 	plan.pasteDelay = timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
@@ -384,6 +389,21 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	offline := binding != nil && !directPane && app.talkBindingLost(ctx, *recipient, *binding)
 	if offline {
 		req.Wait = false
+	}
+	if binding != nil && !offline && plan.preambleEvery > 0 {
+		var profile *core.TextProfile
+		err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			profile, err = tx.Profiles().Get(core.ProfilePreamble, recipient.ID)
+			return err
+		})
+		if err != nil {
+			return bindingFailure("PREAMBLE_ERROR", "Could not read recipient preamble.", 1)
+		}
+		if profile != nil && profile.Content != "" {
+			plan.preamble = profile.Content
+			req.PreambleEvery = plan.preambleEvery
+		}
 	}
 	var prepared core.PreparedRequest
 	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil {
