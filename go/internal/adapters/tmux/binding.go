@@ -86,6 +86,28 @@ func (c Client) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.Endp
 	return probe, nil
 }
 
+// PaneListed reports whether the server lists the exact pane, with one
+// list-panes filtered to it (native target_pane reads only the requested
+// pane). It writes no metadata.
+func (c Client) PaneListed(ctx context.Context, pane ports.PaneRef) (bool, error) {
+	scope, filter, ok := bindingPaneScope([]string{pane.PaneID})
+	if !ok || len(scope) != 1 {
+		return false, errors.New("invalid tmux pane ID")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	text, err := c.run(ctx, pane.Server, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", "#{pane_id}")
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
+		if line == pane.PaneID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // SnapshotPane is native's endpoint snapshot of one current pane
 // (BindingEndpoint::current_snapshot: tmux/mod.rs ensure_server_id_on, then
 // one list-panes filtered to the pane), as whoami and unbind observe the

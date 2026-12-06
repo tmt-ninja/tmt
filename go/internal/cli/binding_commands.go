@@ -30,6 +30,7 @@ type bindingHost interface {
 	ProbeBinding(context.Context, ports.PaneRef) (core.EndpointProbe, error)
 	// SnapshotPane is native current_snapshot of the caller's own pane.
 	SnapshotPane(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	PaneListed(context.Context, ports.PaneRef) (bool, error)
 	ProbeBindings(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, error)
 	EnsureServerID(context.Context, string) (string, error)
 	PublishBinding(context.Context, core.Binding, core.Identity) (bool, error)
