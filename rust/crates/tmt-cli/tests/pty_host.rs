@@ -84,7 +84,10 @@ impl World {
         command
     }
     fn start(&mut self, args: &[&str]) -> usize {
-        let child = self.command(args).spawn().unwrap();
+        self.start_command(self.command(args))
+    }
+    fn start_command(&mut self, mut command: Command) -> usize {
+        let child = command.spawn().unwrap();
         self.commands.push(Some(child));
         self.commands.len() - 1
     }

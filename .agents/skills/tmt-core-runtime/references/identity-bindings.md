@@ -205,6 +205,12 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   session is the outcome of an attempt: a worker that recorded it is admitted however
   it ends (a fault closing the database, or the 500 ms passing before its exit is
   reaped), so it leaves no refusal hint behind.
+- `TMT_NPM_LAUNCH_DEBUG=1` reports a Codex npm foreground-proof refusal on
+  stderr with the refusing step, classified process name, executable and argv
+  evidence, and remaining time. It does not print raw argv, paths or provider
+  content. The default and successful foreground proof emit no such line.
+  Use `TMT_HOOK_DEBUG=1` separately to distinguish hook budget exhaustion from
+  other lifecycle context failures.
 - A storage-only pane-locator precheck suppresses discovery without an active
   binding. For an external caller without a pane-ID locator (Herdr's variables
   hold a target): when its variables name exactly one approved external host and
