@@ -527,7 +527,7 @@ fn activity_matrix_paints_core_verdicts_and_real_mouse_hits_without_reads() {
         ("activity-matrix-restricted", "✕"),
         ("activity-matrix-held", "◷"),
     ] {
-        let mut app = captures::route_case(scene, crate::look::Look::default(), 160);
+        let mut app = captures::route_case(scene, crate::look::Look::default());
         let (from, to) = super::route_matrix::selected(&app).unwrap();
         let (from, to) = (from.identity_id.clone(), to.identity_id.clone());
         let buffer = paint(&app, 160, 36);
@@ -629,25 +629,6 @@ fn the_behaviour_card_draws_a_selected_rule_and_esc_returns_to_the_agent() {
     }
 }
 
-/// Esc hands the card back only from the Rules page: with a rule still selected, Esc in the
-/// expanded matrix collapses it and keeps the matrix focused (#7253).
-#[test]
-fn esc_in_the_expanded_matrix_collapses_it_while_a_rule_stays_selected() {
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    let mut app = captures::case("orchestration-plans", crate::look::Look::default());
-    assert!(app.orchestration.selected_plan().is_some());
-    app.orchestration.section = super::Section::Matrix;
-    app.orchestration.matrix.expanded = true;
-    // The plan selection survives leaving the deck.
-    app.orchestration.deck = super::DeckPage::Rules;
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    assert!(
-        !app.orchestration.matrix.expanded,
-        "Esc collapses the matrix"
-    );
-    assert_eq!(app.orchestration.focus(), super::Section::Matrix);
-}
-
 /// A list row's selection: the first and second rows that start with these names differ.
 #[test]
 fn activity_keeps_selected_rules_visible_with_their_scopes_and_schedules() {
@@ -688,7 +669,7 @@ fn allow_once_previews_core_route_allow_until_the_slot_ends_and_only_for_a_block
     use super::super::app::Effect;
     use super::write::{Step, Task};
     let look = crate::look::Look::default();
-    let mut app = captures::route_case("activity-matrix-restricted", look, 160);
+    let mut app = captures::route_case("activity-matrix-restricted", look);
     let (from, to) = super::route_matrix::selected(&app).unwrap();
     let (from, to) = (from.identity_id.clone(), to.identity_id.clone());
     let key = |c| {
@@ -717,7 +698,7 @@ fn allow_once_previews_core_route_allow_until_the_slot_ends_and_only_for_a_block
         json!({"kind":"route.allow","fromId":from,"toId":to,
         "untilMs":1_794_430_800_000u64})
     );
-    let mut app = captures::route_case("activity-matrix-held", look, 160);
+    let mut app = captures::route_case("activity-matrix-held", look);
     let (from, to) = super::route_matrix::selected(&app).unwrap();
     let (from, to) = (from.identity_id.clone(), to.identity_id.clone());
     assert_eq!(app.key(key('a')), Effect::None);
@@ -881,11 +862,7 @@ fn a_confirmed_preview_applies_exactly_it_and_a_conflict_saves_nothing() {
 
 #[test]
 fn activity_footer_fits_help_and_shows_only_focused_controls() {
-    let mut app = captures::route_case(
-        "activity-matrix-restricted",
-        crate::look::Look::default(),
-        160,
-    );
+    let mut app = captures::route_case("activity-matrix-restricted", crate::look::Look::default());
     let footer = |app: &super::super::app::App, width| lines_at(app, width, 36).pop().unwrap();
     for width in [160, 100, 80, 60] {
         let shown = footer(&app, width);
@@ -895,7 +872,6 @@ fn activity_footer_fits_help_and_shows_only_focused_controls() {
     assert_eq!(app.bindings()["a"].text, "allow-once");
     assert_eq!(app.bindings()["r"].text, "release-held");
     assert!(footer(&app, 160).contains("a allow once"));
-    app.orchestration.matrix.expanded = false;
     app.orchestration.section = super::Section::Deck;
     app.orchestration.deck = super::DeckPage::Jobs;
     let shown = footer(&app, 160);
@@ -1011,7 +987,7 @@ fn activity_matrix_uses_one_limit_for_both_directions_and_keeps_header_navigatio
     use crate::board::app::Effect;
     use crate::look::Look;
 
-    let mut app = captures::route_case("activity-matrix-held", Look::default(), 160);
+    let mut app = captures::route_case("activity-matrix-held", Look::default());
     let (from, to) = super::route_matrix::selected(&app).unwrap();
     let snapshot = app.orchestration.snapshot().unwrap();
     for (a, b) in [(from, to), (to, from)] {
@@ -1032,7 +1008,7 @@ fn activity_matrix_uses_one_limit_for_both_directions_and_keeps_header_navigatio
     assert_eq!(app.orchestration.matrix.header, Some(Header::Sender));
     assert_eq!(actions(&app), (false, false));
 
-    let mut failed = captures::route_case("activity-matrix-unavailable", Look::default(), 160);
+    let mut failed = captures::route_case("activity-matrix-unavailable", Look::default());
     assert_eq!(actions(&failed), (false, false));
     assert_eq!(
         failed.orchestration_bound(Ui::ReleaseHeld),
@@ -1277,14 +1253,13 @@ pub(in crate::board) mod captures {
         "activity-matrix-conflict",
     ];
 
-    pub(in crate::board) fn route_case(scene: &str, look: crate::look::Look, width: u16) -> App {
+    pub(in crate::board) fn route_case(scene: &str, look: crate::look::Look) -> App {
         use super::super::{
             Control, Section,
             route_matrix::{Header, MatrixScope},
         };
         let mut app = case("orchestration-loading", look);
         app.orchestration.section = Section::Matrix;
-        app.orchestration.matrix.expanded = width < 200 || scene == "activity-matrix-large";
         if scene != "activity-matrix-loading" {
             let read = app.orchestration.read();
             let observation = read.read_with(|op, input| {
@@ -1810,7 +1785,7 @@ pub(in crate::board) mod captures {
 
 #[test]
 fn activity_matrix_names_visible_columns_and_the_selected_cell() {
-    let app = captures::route_case("activity-matrix-large", crate::look::Look::default(), 100);
+    let app = captures::route_case("activity-matrix-large", crate::look::Look::default());
     let rows = lines_at(&app, 100, 36);
     let snapshot = app.orchestration.snapshot().unwrap();
     let header = rows
@@ -1843,7 +1818,6 @@ fn activity_matrix_names_visible_columns_and_the_selected_cell() {
     let (from, to) = super::route_matrix::selected(&app).unwrap();
     let cell = format!("{} → {}", from.name, to.name);
     assert!(rows.iter().any(|line| line.contains(&cell)), "{cell}");
-    assert!(rows.iter().any(|line| line.contains("offscreen")));
 }
 
 fn lines_at(app: &super::super::app::App, width: u16, height: u16) -> Vec<String> {

@@ -197,7 +197,7 @@ fn host_editor_projects_the_same_factory_z_as_dispatch_in_each_pane() {
             key(&mut app, KeyCode::Tab);
         }
         let expected = "jump";
-        assert_eq!(app.bindings()["J"].text, expected);
+        assert_eq!(app.bindings()["z"].text, expected);
         let selection = app.host_action_selection();
         let path = std::path::PathBuf::from(&app.workspace_snapshot().unwrap().config_path);
         assert!(

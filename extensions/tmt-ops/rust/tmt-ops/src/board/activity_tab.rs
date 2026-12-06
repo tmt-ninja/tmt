@@ -210,10 +210,7 @@ fn drawn(app: &App, area: Rect, section: orchestration::Section) -> bool {
 /// that would not be drawn while focused is never focusable; before the first frame, every one is.
 pub(super) fn focusable(app: &App) -> Vec<orchestration::Section> {
     let sections = orchestration::Section::ORDER.to_vec();
-    if app.screen.is_empty()
-        || app.orchestration.matrix.expanded
-        || app.orchestration.zoom.is_some()
-    {
+    if app.screen.is_empty() {
         return sections;
     }
     let area = super::view::workspace_body(app.screen);
@@ -252,28 +249,16 @@ pub(super) fn keep_focus_drawn(app: &mut App) {
 pub(super) fn divider(app: &App, area: Rect) -> Option<u16> {
     // Only a divider from the body top meets the rule above it.
     let divider = layout(app, area).divider;
-    let full = app.orchestration.matrix.expanded || app.orchestration.zoom.is_some();
-    (!full && !divider.is_empty() && divider.y == area.y).then_some(divider.x)
+    (!divider.is_empty() && divider.y == area.y).then_some(divider.x)
 }
 
 pub(super) fn usage_area(app: &App, body: Rect) -> Option<Rect> {
     let agents = layout(app, body).agents;
-    let full = app.orchestration.matrix.expanded || app.orchestration.zoom.is_some();
-    (!full && !agents.is_empty()).then_some(agents)
+    (!agents.is_empty()).then_some(agents)
 }
 
 pub(super) fn render(frame: &mut Frame, app: &App, area: Rect) {
     use orchestration::Section;
-    if app.orchestration.matrix.expanded {
-        app.orchestration.invalidate();
-        orchestration::route_matrix::paint(frame, app, area, area.width < 100);
-        return;
-    }
-    if let Some(section) = app.orchestration.zoom {
-        app.orchestration.invalidate();
-        paint_zoomed(frame, app, area, section);
-        return;
-    }
     let layout = layout(app, area);
     app.orchestration.invalidate();
     digest_dashboard::paint_activity_summary(frame, app, &layout);
@@ -303,26 +288,6 @@ pub(super) fn render(frame: &mut Frame, app: &App, area: Rect) {
         if !area.is_empty() {
             hits.push((area, orchestration::Control::SelectSection(section)));
         }
-    }
-}
-
-/// z: one Activity area over the whole body (#7256); the matrix has its own expanded view.
-fn paint_zoomed(frame: &mut Frame, app: &App, area: Rect, section: orchestration::Section) {
-    use orchestration::Section;
-    match section {
-        // The summary band and budgets across the full width: more bars, the whole allowance.
-        Section::Chart => {
-            let [band, budgets, _] = digest_dashboard::activity_bands(app, area);
-            let layout = Layout {
-                band,
-                budgets,
-                ..Layout::default()
-            };
-            digest_dashboard::paint_activity_summary(frame, app, &layout);
-        }
-        Section::Agents => digest_dashboard::paint_activity_agents(frame, app, area),
-        Section::Matrix => orchestration::route_matrix::paint(frame, app, area, area.width < 100),
-        Section::Deck => orchestration::surface::paint_deck(frame, app, area),
     }
 }
 
@@ -659,9 +624,7 @@ mod tests {
             let mut app = orchestration::tests::captures::route_case(
                 "activity-matrix",
                 crate::look::Look::default(),
-                width,
             );
-            app.orchestration.matrix.expanded = false;
             crate::board::view::prepare(&mut app, Rect::new(0, 0, width, height));
             assert_eq!(app.orchestration.focus(), Section::Matrix);
             let at = |app: &App| {

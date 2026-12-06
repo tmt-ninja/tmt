@@ -659,7 +659,7 @@ mod tests {
                 app.look(),
             );
             let name: String = before.content.iter().map(|cell| cell.symbol()).collect();
-            row.open_hint = Some(Line::from(" J open"));
+            row.open_hint = Some(Line::from(" z open"));
             let mut after = Buffer::empty(area);
             paint(
                 &mut after,
@@ -669,13 +669,13 @@ mod tests {
                 app.look(),
             );
             let shown: String = after.content.iter().map(|cell| cell.symbol()).collect();
-            if shown.contains("J open") {
-                assert!(shown.ends_with(" J open "), "{shown}");
+            if shown.contains("z open") {
+                assert!(shown.ends_with(" z open "), "{shown}");
             } else {
                 assert_eq!(shown, name, "hidden hint changed the row at width {width}");
             }
             if width == 40 {
-                assert!(shown.contains("J open"), "{shown}");
+                assert!(shown.contains("z open"), "{shown}");
             }
         }
         row.open_hint = None;

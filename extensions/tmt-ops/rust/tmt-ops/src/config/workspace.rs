@@ -366,8 +366,8 @@ pub struct WorkspaceKeys {
     pub notices: Vec<String>,
 }
 
-/// The key that runs an agent's host action, jump by default (#7256: z zooms a pane).
-pub(crate) const HOST_ACTION_KEY: &str = "J";
+/// The key that runs an agent's host action, jump by default.
+pub(crate) const HOST_ACTION_KEY: &str = "z";
 
 pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
     default_bindings(scope).clone()
@@ -410,7 +410,6 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("w", "why"),
             ("tab", "orchestration-section"),
             ("backtab", "orchestration-section"),
-            ("z", "zoom"),
             ("e", "orchestration-edit"),
             ("n", "job-new"),
             ("space", "plan-toggle"),
@@ -451,7 +450,6 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("M", "pane-measure"),
             ("ctrl-g", "member-back"),
             ("ctrl-k", "keep-reply"),
-            ("z", "zoom"),
         ]
     } else {
         vec![
@@ -497,7 +495,6 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("H", "hide-squad"),
             ("S", "show-squad"),
             ("x", "delete-squad"),
-            ("z", "zoom"),
         ]),
         OpsKeyScope::Member => entries.extend([
             ("e", "rename"),
@@ -510,7 +507,6 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("m", "order-member"),
             ("D", "digest"),
             ("t", "terminal-new"),
-            ("z", "zoom"),
         ]),
         OpsKeyScope::Terminal => entries.extend([
             ("t", "terminal-new"),
@@ -520,9 +516,7 @@ fn build_defaults(scope: OpsKeyScope) -> Bindings {
             ("e", "terminal-rename"),
             ("x", "terminal-close"),
         ]),
-        OpsKeyScope::Pool => {
-            entries.extend([("e", "manage"), ("N", "create-squad"), ("z", "zoom")])
-        }
+        OpsKeyScope::Pool => entries.extend([("e", "manage"), ("N", "create-squad")]),
     }
     if matches!(
         scope,
@@ -1392,7 +1386,7 @@ mod tests {
             .unwrap();
         assert_eq!(selected.sources["o"], "selected squad section.bind");
         assert_eq!(selected.bindings["o"].text, "open {link}");
-        assert_eq!(selected.sources["J"], "workspace default");
+        assert_eq!(selected.sources["z"], "workspace default");
     }
     fn config(text: &str) -> Config {
         Config {
@@ -1839,7 +1833,7 @@ mod tests {
             let factory = config("").workspace_keys(scope, None, None).unwrap();
             assert_eq!(factory.bindings["ctrl-g"].text, "member-back", "{scope:?}");
             if matches!(scope, OpsKeyScope::Squad | OpsKeyScope::Member) {
-                assert_eq!(factory.bindings["J"].text, "jump", "{scope:?}");
+                assert_eq!(factory.bindings["z"].text, "jump", "{scope:?}");
             }
         }
         for (key, warns) in [("x", true), ("ctrl-x", false), ("alt-x", false)] {

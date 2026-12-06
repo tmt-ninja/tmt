@@ -123,7 +123,7 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
       { name: 'Column labels', row: 11, text: 'SQUAD / AGENT' },
       { name: 'Group', row: 13, text: 'product' },
       { name: 'Selected row', row: 14, text: 'worker' },
-      { name: 'Effective open shortcut', row: 14, text: 'J open' },
+      { name: 'Effective open shortcut', row: 14, text: 'z open' },
     ],
     states: [
       {

@@ -368,7 +368,6 @@ impl App {
         let state = &mut self.orchestration;
         state.deck = DeckPage::Owner;
         state.section = Section::Deck;
-        state.matrix.expanded = false;
         self.invalidate_frame_geometry();
         Effect::None
     }

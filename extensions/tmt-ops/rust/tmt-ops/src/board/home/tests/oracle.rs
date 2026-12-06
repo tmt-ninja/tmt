@@ -1733,13 +1733,13 @@ fn activity_matrix_frames(styles: &mut Styles) -> Vec<Value> {
     let mut frames = Vec::new();
     for &scene in ROUTE_SCENES {
         for width in [240, 160, 100] {
-            let app = route_case(scene, look, width);
+            let app = route_case(scene, look);
             let mut frame = capture_frame(&app, scene, look_name, width, 36, styles);
             frame["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
             frames.push(frame);
         }
     }
-    let narrow = route_case("activity-matrix-restricted", look, 80);
+    let narrow = route_case("activity-matrix-restricted", look);
     frames.push(capture_frame(
         &narrow,
         "activity-matrix-narrow",
@@ -1762,7 +1762,6 @@ fn matrix_roster_frames(styles: &mut Styles) -> Vec<Value> {
             for height in [36, 8] {
                 let mut app = orchestration::tests::captures::case(scene, look);
                 app.orchestration.section = orchestration::Section::Matrix;
-                app.orchestration.matrix.expanded = true;
                 let mut captured = capture_frame(&app, scene, look_name, width, height, styles);
                 captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
                 frames.push(captured);

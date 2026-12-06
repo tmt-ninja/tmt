@@ -29,8 +29,6 @@ pub enum OpsUiAction {
     TerminalFullScreen,
     TerminalClose,
     TerminalRename,
-    /// The focused pane full screen; Esc returns (#7256).
-    Zoom,
     Previous,
     Next,
     Fold,
@@ -199,13 +197,6 @@ const SPECS: &[OpsUiSpec] = &[
         "terminal-full-screen",
         "full screen",
         "show the selected terminal full screen; the back key returns to the list",
-        6
-    ),
-    spec!(
-        Zoom,
-        "zoom",
-        "zoom",
-        "show the focused pane full screen; Esc returns",
         6
     ),
     spec!(

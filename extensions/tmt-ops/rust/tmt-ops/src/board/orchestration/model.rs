@@ -419,9 +419,7 @@ pub(in crate::board) struct TalkPair {
     pub ids: (String, String),
     pub count: u64,
     pub limit: Option<u64>,
-    limits: [Option<Field<Option<u32>>>; 2],
     pub held: bool,
-    pub held_count: u64,
     pub last_at_ms: Option<u64>,
     pub window_start_ms: Option<u64>,
 }
@@ -443,25 +441,13 @@ impl TalkPair {
                 Value::Null => None,
                 n => Some(n.as_u64()?),
             },
-            limits: [first, second].map(|member| Field::read_limit(&member["talkLimit"])),
             held: match v["state"].as_str()? {
                 "held" => true,
                 "open" => false,
                 _ => return None,
             },
-            held_count: v["heldCount"].as_u64()?,
             last_at_ms: v["lastAtMs"].as_u64(),
             window_start_ms: v["windowStartMs"].as_u64(),
-        })
-    }
-
-    /// Use the source of the reported pair limit. Core prefers the recipient on a tie.
-    pub(super) fn limit_source(&self, recipient: &str) -> Option<&Source> {
-        let limit = self.limit?;
-        let index = usize::from(self.ids.1 == recipient);
-        [index, 1 - index].into_iter().find_map(|index| {
-            let field = self.limits[index].as_ref()?;
-            (field.value.map(u64::from) == Some(limit)).then_some(&field.source)
         })
     }
 }
