@@ -309,6 +309,7 @@ jobs:
               "native": [
                   ("test/native/response.test.ts", "preserves the immutable final for a identical reply through the output owner"),
                   ("test/native/response.test.ts", "preserves the immutable final for a different reply through the output owner"),
+                  ("test/native/response.test.ts", "identifies an unwritable data directory before reply, result, or talk effects"),
                   ("test/native/response.test.ts", "keeps non-permission storage errors on the existing response code"),
                   ("test/native/response.test.ts", "rejects every v1 request/attempt/endpoint mismatch without mutation"),
                   ("test/native/response.test.ts", "rejects every v2 request/attempt/endpoint mismatch without mutation"),
