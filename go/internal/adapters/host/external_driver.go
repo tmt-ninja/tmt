@@ -475,6 +475,28 @@ func ReadExternalApprovals(root home.Root) ExternalApprovals {
 	return approvals
 }
 
+// CallerHost is one approved host's declared caller variables.
+type CallerHost struct {
+	Name      string
+	CallerEnv []string
+}
+
+// CallerHosts lists the approved hosts with their declared caller variables,
+// in registry order and once per name (native host.rs named_host reads the
+// approved records the same way). Gaps are not approved and are omitted.
+func (a ExternalApprovals) CallerHosts() []CallerHost {
+	var hosts []CallerHost
+	for _, approval := range a.records {
+		if approval.reason != "" || slices.ContainsFunc(hosts, func(host CallerHost) bool {
+			return host.Name == approval.record.Name
+		}) {
+			continue
+		}
+		hosts = append(hosts, CallerHost{Name: approval.record.Name, CallerEnv: slices.Clone(approval.caps.CallerEnv)})
+	}
+	return hosts
+}
+
 // NamesExternalCaller checks the approved caller locators without running a driver.
 func (a ExternalApprovals) NamesExternalCaller(lookup func(string) (string, bool)) bool {
 	for _, approval := range a.records {

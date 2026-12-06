@@ -95,6 +95,10 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)
 	}
+	if learnsCallerSession(invocation) {
+		// Native main.rs: flush the user's result, then optional discovery.
+		defer app.observeCallerSession(ctx, stdout, stderr)
+	}
 	var err error
 	switch {
 	case invocation.help:
