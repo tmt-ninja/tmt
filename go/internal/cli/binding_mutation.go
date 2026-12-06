@@ -64,12 +64,27 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	var rawName string
 	var externalTarget, externalHost string
 	approvals := host.ReadExternalApprovals(b.root)
+	var externalCaller *host.ExternalFocusCaller
 	if selection.renameAuto {
-		claim, failure := b.callerClaim(ctx)
-		if failure != nil {
-			return failure
+		rawName = inv.operands[0]
+		// Native binding_command.rs run_with gives name the caller's host
+		// (caller_context::required_host, Host::for_caller): a verified pane
+		// of an approved external host its locators name, after tmux
+		// precedence, else the tmux caller.
+		if approvals.NamesExternalCaller(b.lookup) {
+			selected, failure := (application{caller: callerSelector{lookup: b.lookup, discover: b.discover}}).selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
+			}
+			externalCaller = selected.Caller
 		}
-		ref, caller, rawName = claim.pane, claim, inv.operands[0]
+		if externalCaller == nil {
+			claim, failure := b.callerClaim(ctx)
+			if failure != nil {
+				return failure
+			}
+			ref, caller = claim.pane, claim
+		}
 	} else {
 		if len(inv.operands) < 2 {
 			return bindingFailure("USAGE_ERROR", "Provide an explicit pane and name.", 1)
@@ -103,34 +118,51 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	selection.reconcileSavedName = inv.path[0] == "add" && !inv.has("expect")
 	selection.reconcileTemporaryName = selection.reconcileSavedName
 	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
+	if externalCaller != nil {
+		entry, failure := b.bindExternalCaller(ctx, b.root, externalCaller, selection)
+		if failure != nil {
+			return failure
+		}
+		endpoint, err := approvals.OpenAdoption(ctx, process.Runner{}, entry.binding.PaneID)
+		if err != nil || endpoint == nil {
+			return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+		}
+		return b.externalBoundReport(ctx, entry, endpoint)
+	}
 	if externalHost != "" {
 		entry, endpoint, failure := b.bindExternalTarget(ctx, approvals, externalHost, externalTarget, selection)
 		if failure != nil {
 			return failure
 		}
-		// Native applies Bound cosmetics before naming the agent.
-		if _, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *entry.identity); err != nil {
-			return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
-		}
-		names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *entry.identity)
-		if failure != nil {
-			return failure
-		}
-		report := bindingSuccess(entry).(bindingReport)
-		report.badge = nil
-		report.document = struct {
-			boundIdentityDocument
-			AgentName map[string]string    `json:"agentName,omitempty"`
-			Warnings  []map[string]string  `json:"warnings,omitempty"`
-			Session   bindingCallerSession `json:"session"`
-		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
-		return guardedAddSuccess{report, names.diagnostic, names.hint}
+		return b.externalBoundReport(ctx, entry, endpoint)
 	}
 	entry, failure := b.bind(ctx, ref, caller, selection)
 	if failure != nil {
 		return failure
 	}
 	return bindingSuccess(entry)
+}
+
+// externalBoundReport is native's Bound presentation on an approved
+// external host, for an explicit target or the caller's own pane.
+func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry, endpoint *host.ExternalAdoption) output.Report {
+	// Native applies Bound cosmetics before naming the agent.
+	if _, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *entry.identity); err != nil {
+		return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+	}
+	names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *entry.identity)
+	if failure != nil {
+		return failure
+	}
+	report := bindingSuccess(entry).(bindingReport)
+	report.badge = nil
+	report.document = struct {
+		boundIdentityDocument
+		AgentName map[string]string    `json:"agentName,omitempty"`
+		Warnings  []map[string]string  `json:"warnings,omitempty"`
+		Session   bindingCallerSession `json:"session"`
+	}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
+	return guardedAddSuccess{report, names.diagnostic, names.hint}
 }
 
 // bindExternalTarget is native add for a target in an approved external
