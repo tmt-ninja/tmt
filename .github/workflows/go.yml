@@ -373,6 +373,7 @@ jobs:
                   ("test/native/identity.test.ts", "bounds a new name at 64 characters while a name an identity already holds still resolves"),
                   ("test/native/identity.test.ts", "rejects grammar errors before opening storage"),
                   ("test/native/identity.test.ts", "maps corrupt and blocked storage to a bounded generic error"),
+                  ("test/native/identity.test.ts", "keeps human output explicit for empty, create, show, and list cases"),
                   ("test/native/identity.test.ts", "aligns Unicode and variable-length names in the human identity table"),
                   ("test/native/identity.test.ts", "sets, searches, lists, gets, removes, and retires exact identity metadata"),
                   ("test/native/identity.test.ts", "rejects invalid metadata and requires an explicit or verified caller identity"),

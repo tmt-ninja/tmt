@@ -329,7 +329,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "config":
 		return publish(stdout, stderr, runConfig(ctx, root, invocation), invocation.json)
 	case "identity":
-		return app.presentBinding(ctx, root, stdout, stderr, app.runIdentity(ctx, root, invocation), invocation.json)
+		return app.presentIdentity(ctx, root, stdout, stderr, invocation)
 	case "notes":
 		return publish(stdout, stderr, app.runNotes(ctx, root, invocation), invocation.json)
 	case "role", "preamble":
