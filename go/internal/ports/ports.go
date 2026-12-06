@@ -21,6 +21,7 @@ type Clock interface {
 // Store owns the single SQLite connection. Every write is one IMMEDIATE
 // transaction; repositories are valid only inside the callback.
 type Store interface {
+	DigestPromptHandoffStore
 	Read(ctx context.Context, fn func(StoreTx) error) error
 	Write(ctx context.Context, fn func(StoreTx) error) error
 	Close() error

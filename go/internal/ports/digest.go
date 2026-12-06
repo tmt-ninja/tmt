@@ -6,9 +6,16 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
+// DigestPromptHandoffStore reads and confirms the exact checklist referenced by a prompt hook.
+type DigestPromptHandoffStore interface {
+	ReadDigestPromptHandoff(context.Context, core.DigestChecklistQuery) (core.DigestChecklistPage, error)
+	ConfirmDigestPromptHandoff(context.Context, core.IdentityID, core.DigestChecklistID, uint64) error
+}
+
 // DigestStore owns canonical checklist reads and transaction-scoped admission.
 // Host readiness, rendering and delivery belong to callers.
 type DigestStore interface {
+	DigestPromptHandoffStore
 	ReadPolicies(context.Context, core.DigestIdentityQuery) ([]core.DigestPolicyView, error)
 	WritePolicy(context.Context, core.DigestPolicyWrite) (core.DigestPolicyView, error)
 	ReadStats(context.Context, core.DigestIdentityQuery) ([]core.DigestStats, error)
@@ -20,6 +27,8 @@ type DigestStore interface {
 	DigestIdleBinding(context.Context, core.IdentityID) (*core.DigestLaunchFence, error)
 	Claim(context.Context, core.DigestClaim) (*core.DigestChecklist, error)
 	Settle(context.Context, core.DigestSettlement) (bool, error)
+	SettleDigestWakeLine(context.Context, core.DigestSettlement) (bool, error)
+	StartDigestReplyCapture(context.Context, core.RequestID, string, uint64) (bool, error)
 	SyncReceiving(context.Context, core.DigestReceivingWrite) (uint64, error)
 }
 
