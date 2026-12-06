@@ -300,6 +300,21 @@ jobs:
           if terminal != ["pass"]:
               raise SystemExit(f"Mixed SQLite test must run and pass exactly once; got {terminal}")
           PY
+      - name: Give the TypeScript run the native image's cargo
+        working-directory: .
+        run: |
+          # Some suites read the Rust workspace with cargo metadata (--offline --locked)
+          # when they load, for example ops.test.ts (workspaceVersion('tmt-ops')). The
+          # test image has no cargo, so the run mounts the native-tests stage's
+          # toolchain and its registry cache from the build above.
+          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          toolchain="$RUNNER_TEMP/tmt-go-parity/toolchain"
+          mkdir -p "$toolchain"
+          container="$(docker create "$image")"
+          docker cp "$container:/usr/local/cargo" "$toolchain/cargo"
+          docker cp "$container:/usr/local/rustup" "$toolchain/rustup"
+          docker rm "$container" >/dev/null
+          test -x "$toolchain/cargo/bin/cargo"
       - name: Run unchanged TypeScript cases on both executables
         working-directory: .
         run: |
@@ -568,6 +583,24 @@ jobs:
                   ("test/e2e/rooms.e2e.test.ts", "sends a room-scoped pane request to one member and rejects another bound pane"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures an unchanged 32-pane workspace with one topology read and no recovery rewrite"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures admitted launch, resume and provider hook observations"),
+                  ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),
+                  ("test/e2e/ops.e2e.test.ts", "creates one saved member through the public host template and joins the frozen squad"),
+                  ("test/e2e/ops.e2e.test.ts", "switches the selected UUID through its host template and preserves its handoff"),
+                  ("test/e2e/ops.e2e.test.ts", "reaches the squad settings from the workspace menu, flips the idle alert with Space and returns to the menu on Esc"),
+                  ("test/e2e/ops.e2e.test.ts", "adopts an edited ops.toml key on Ctrl-R with automatic refresh off"),
+                  ("test/e2e/ops.e2e.test.ts", "delivers an admitted scheduled slot to its peer once across exact replays"),
+                  ("test/e2e/ops.e2e.test.ts", "queues cron announcements for the right owners and reconciles retirement in isolated storage"),
+                  ("test/e2e/ops.e2e.test.ts", "drops a lost temporary member on the first read and retains a saved member offline"),
+                  ("test/e2e/ops.e2e.test.ts", "loads hotkeys into the running server, refuses a taken key, and unbinds only its own"),
+                  ("test/e2e/ops.e2e.test.ts", "uses the settings Actions row for an empty room and persists explicit checklist updates without dispatch"),
+                  ("test/e2e/ops.e2e.test.ts", "publishes Checklist completion to its chip and member row"),
+                  ("test/e2e/ops.e2e.test.ts", "asks the terminal for the mouse again after a resize or a closed overlay, so the wheel stays with the board"),
+                  ("test/e2e/ops.e2e.test.ts", "keeps a dragged chat selection and its Quote button while the sent line ticks"),
+                  ("test/e2e/ops.e2e.test.ts", "keeps a chat selection, its Copy and its Quote while the agent is busy (#4344)"),
+                  ("test/e2e/ops.e2e.test.ts", "pages retained pane answers and names truncation, loss and disabled capture (#4938)"),
+                  ("test/e2e/ops.e2e.test.ts", "shows the full chat link and copies it from the same popover (#4377)"),
+                  ("test/e2e/ops.e2e.test.ts", "shows the selected agent live screen, with its colours, and stops reading when left (#3536)"),
+                  ("test/e2e/ops.e2e.test.ts", "reloads an open board in place when its installed binary is replaced or a reload is requested"),
               ],
           }
           project = "/workspace/typescript"
@@ -610,6 +643,10 @@ jobs:
           reports = root / "reports"
           image = f"tmt-go-parity:{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
           runtimes = {"native": "/workspace/rust/target/debug/tmt", "go": "/parity-bin/tmt"}
+          # The image's own PATH, with the mounted cargo in front of it.
+          image_env = subprocess.check_output(
+              ["docker", "image", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", image], text=True)
+          image_path = next(line[5:] for line in image_env.splitlines() if line.startswith("PATH="))
           rows = ["| Runtime | Suite | Passed | Selected |", "| --- | --- | ---: | ---: |"]
           failed = False
           for runtime, executable in runtimes.items():
@@ -625,6 +662,10 @@ jobs:
                           "docker", "run", "--rm", "--init", "--network", "none",
                           "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
                           "--mount", f"type=bind,source={reports},target=/parity-reports",
+                          "--mount", f"type=bind,source={root / 'toolchain' / 'cargo'},target=/usr/local/cargo",
+                          "--mount", f"type=bind,source={root / 'toolchain' / 'rustup'},target=/usr/local/rustup,readonly",
+                          "--env", "CARGO_HOME=/usr/local/cargo", "--env", "RUSTUP_HOME=/usr/local/rustup",
+                          "--env", f"PATH=/usr/local/cargo/bin:{image_path}",
                           "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
                           "--workdir", project, image, "env", "-u", "TMUX", "-u", "TMUX_PANE",
                           "pnpm", "exec", "vp", "test", "run", "--config", f"test/{suite}/vitest.config.ts",
