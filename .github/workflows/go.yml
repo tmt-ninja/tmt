@@ -85,6 +85,8 @@ jobs:
           env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "${{ matrix.os }} test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget tests
+        # Runs even when the parallel step failed, so these 26 are always reported.
+        if: ${{ !cancelled() }}
         env:
           TAGS: ''
         run: |
@@ -132,6 +134,8 @@ jobs:
           env -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "race: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget tests (race)
+        # Runs even when the parallel step failed, so these 26 are always reported.
+        if: ${{ !cancelled() }}
         env:
           TAGS: ''
         run: |
@@ -173,6 +177,8 @@ jobs:
           env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget pairs
+        # Runs even when the parallel step failed, so these 26 are always reported.
+        if: ${{ !cancelled() }}
         env:
           TAGS: -tags nativecompat
         run: |
