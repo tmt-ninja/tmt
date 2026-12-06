@@ -99,7 +99,7 @@ func oldestMatchingPassthroughPrompt(r records, id core.IdentityID, prompt strin
 	if wanted == "" {
 		return "", nil
 	}
-	rows, err := r.query(`SELECT p.request_id,a.message_text FROM request_passthrough p
+	rows, err := r.query(`SELECT p.request_id,COALESCE(p.prompt_text,a.message_text) FROM request_passthrough p
 		JOIN request_attempts a ON a.request_id=p.request_id
 		WHERE a.recipient_identity_id=? AND p.state='pending' AND p.delivered_at_ms>=?
 		ORDER BY p.delivered_at_ms,p.request_id`, id, now-min(now, core.DeliveryBindWindowMs))

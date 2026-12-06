@@ -57,8 +57,10 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "101"},
+		{"SELECT COUNT(*) FROM _migrations", "103"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
+		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
+		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -101,7 +103,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 	}
 }
 
-func TestHookFlusherRequiresSchema101(t *testing.T) {
+func TestHookFlusherRequiresSchema103(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
 	root := testRoot(t)
@@ -115,12 +117,12 @@ func TestHookFlusherRequiresSchema101(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reconstruct schema 100 in this empty private fixture by reversing the
+	// Reconstruct schema 102 in this empty private fixture by reversing the
 	// single additive migration. The native strict hook opener also refuses it.
 	// The stock fixture checkpoints the reversal before we snapshot bytes.
 	db := openFootprintFixture(t, root.Database)
-	_, err = db.ExecContext(ctx, `DROP TABLE quiet_responses;
-		DELETE FROM _migrations WHERE version=101`)
+	_, err = db.ExecContext(ctx, `DROP TABLE terminal_sends;
+		DELETE FROM _migrations WHERE version=103`)
 	if err := errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +130,7 @@ func TestHookFlusherRequiresSchema101(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 101, found 100") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 103, found 102") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}
@@ -273,6 +275,87 @@ func TestOpenStalledMigrationReturnsTypedBusy(t *testing.T) {
 	if version, err := recordedThrough(ctx, conn); err != nil || version != 1 {
 		t.Fatalf("stalled opener changed the history: %d, %v", version, err)
 	}
+}
+
+func TestMigrateSchema101Through103PreservesRequestsAndCursor(t *testing.T) {
+	parallelStorageFixture(t)
+	conn := predecessor(t, 101)
+	ctx := t.Context()
+	execMigrationTest(t, conn, `INSERT INTO request_attempts(
+		attempt_id,request_id,route_kind,recipient_identity_id,wait_active,status,
+		inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+		message_text,message_bytes,message_expires_at_ms
+	) VALUES ('a1','r1','inbox','agent',0,'queued',0,0,1000,3601000,604801000,'typed text',10,604801000),
+		('a2','r2','inbox','agent',0,'queued',0,0,1000,3601000,604801000,'other text',10,604801000)`)
+	execMigrationTest(t, conn, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state)
+		VALUES('r1',2000,'pending')`)
+	if err := migrateThrough(ctx, conn, 103); err != nil {
+		t.Fatal(err)
+	}
+	wantInt := func(query string, want int64) {
+		t.Helper()
+		var got int64
+		if err := conn.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s = %d (%v), want %d", query, got, err, want)
+		}
+	}
+	wantInt(`SELECT count(*) FROM request_passthrough WHERE request_id='r1'
+		AND delivered_at_ms=2000 AND state='pending'
+		AND prompt_text IS NULL AND records_reply=0 AND reply_refusal IS NULL`, 1)
+	wantInt(`SELECT count(*) FROM pragma_index_list('terminal_sends')
+		WHERE (name='terminal_sends_open' AND partial=1) OR (name='terminal_sends_sender' AND partial=0)`, 2)
+	wantInt("SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
+
+	const capture = "UPDATE request_passthrough SET "
+	insertSend := `INSERT INTO terminal_sends(request_id,terminal_id,member_identity_id,sender_identity_id,
+		line,created_at_ms,expires_at_ms,state) VALUES ('r2','term_00000000000000000000000000000000',
+		'11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',?,2100,2200,'pending')`
+	cursor := func() int64 {
+		t.Helper()
+		var value int64
+		if err := conn.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	refused := func(statement string, args ...any) {
+		t.Helper()
+		before := cursor()
+		_, err := conn.ExecContext(ctx, statement, args...)
+		var sqliteErr *sqlite.Error
+		if !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != sqlite3.SQLITE_CONSTRAINT {
+			t.Fatalf("expected constraint refusal for %s: %v", statement, err)
+		}
+		if after := cursor(); after != before {
+			t.Fatalf("refusal advanced change cursor from %d to %d", before, after)
+		}
+	}
+	refused(capture + "records_reply=1")
+	refused(capture + "prompt_text=''")
+	refused(capture + "reply_refusal='closed'")
+	refused(insertSend, strings.Repeat("é", 2049))
+	change := func(delta int64, statement string, args ...any) {
+		t.Helper()
+		before := cursor()
+		execMigrationTest(t, conn, statement, args...)
+		if after := cursor(); after != before+delta {
+			t.Fatalf("%s advanced change cursor by %d, want %d", statement, after-before, delta)
+		}
+	}
+	change(1, capture+"prompt_text='exact typed prompt'")
+	change(1, capture+"records_reply=1")
+	change(1, capture+"reply_refusal='closed'")
+	change(0, capture+"reply_refusal='closed'")
+	refused(capture + "reply_refusal='unknown'")
+	change(1, insertSend, strings.Repeat("é", 2048))
+	refused("UPDATE terminal_sends SET state='typed' WHERE request_id='r2'")
+	change(1, "UPDATE terminal_sends SET state='allowed',answered_via='board' WHERE request_id='r2'")
+	change(0, "UPDATE terminal_sends SET state=state,answered_via=answered_via WHERE request_id='r2'")
+	change(1, "DELETE FROM terminal_sends WHERE request_id='r2'")
+	change(1, insertSend, "type this")
+	execMigrationTest(t, conn, "DELETE FROM request_attempts WHERE request_id IN ('r1','r2')")
+	wantInt("SELECT count(*) FROM request_passthrough", 0)
+	wantInt("SELECT count(*) FROM terminal_sends", 0)
 }
 
 func TestRetentionMigrationBackfillsHistoricalRows(t *testing.T) {

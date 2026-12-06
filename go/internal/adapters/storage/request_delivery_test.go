@@ -2,6 +2,7 @@ package storage
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -122,4 +123,115 @@ func TestDeliveryUsesRetainedPassthroughWindowAndTurnEnd(t *testing.T) {
 	show("turn_ended_without_reply")
 	clock.ms++
 	show("no_turn_started")
+}
+
+func TestCaptureOnlyReplyBindsTypedPromptAndSettlesFirstFinal(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, wantRefusal string
+	}{
+		{name: "records full final"},
+		{name: "keeps the first final"},
+		{name: "closed request", wantRefusal: "closed"},
+		{name: "oversize final", wantRefusal: "too_large"},
+		{name: "rolls back a partial final", wantRefusal: "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, service, clock := seedRequestService(t)
+			ctx := t.Context()
+			input := inboxRequest(sendNowID)
+			prepared, err := service.Enqueue(ctx, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const prompt = "exact rendered prompt, with a context prefix"
+			if started, err := service.StartReplyCapture(ctx, input.RequestID, prompt); err != nil || started {
+				t.Fatalf("unclaimed wake started capture: %t, %v", started, err)
+			}
+			editResumeFixture(t, store, "UPDATE request_attempts SET wake_state='claimed' WHERE request_id=?", input.RequestID)
+			if started, err := service.StartReplyCapture(ctx, input.RequestID, prompt); err != nil || !started {
+				t.Fatalf("claimed wake start = %t, %v", started, err)
+			}
+			if started, err := service.StartChecklistReplyCapture(ctx, input.RequestID, "retry must not replace prompt"); err != nil || !started {
+				t.Fatalf("checklist replay = %t, %v", started, err)
+			}
+			turn := "turn"
+			if err := store.transact(ctx, false, func(r records) error {
+				bound, err := bindUncorrelatedPassthroughPrompt(r, "receiver", "session", input.Message, 10100)
+				if err != nil || bound {
+					t.Fatalf("bare request text bound the capture: %t, %v", bound, err)
+				}
+				bound, err = bindUncorrelatedPassthroughPrompt(r, "receiver", "session", prompt, 10100)
+				if err != nil || !bound {
+					t.Fatalf("exact rendered prompt bind = %t, %v", bound, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			clock.ms = 10200
+			body := strings.Repeat("é", 5000)
+			want := body
+			switch tc.name {
+			case "keeps the first final":
+				want = "original response"
+				if _, err := service.SubmitResponse(ctx, core.SubmitResponse{
+					RequestID: input.RequestID, Body: want, Receipt: prepared.Receipt,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "closed request":
+				if _, err := service.Withdraw(ctx, "sender", input.RequestID, "withdraw test"); err != nil {
+					t.Fatal(err)
+				}
+			case "oversize final":
+				body = strings.Repeat("a", core.MaxExchangeTextBytes+1)
+			case "rolls back a partial final":
+				editResumeFixture(t, store, `CREATE TRIGGER refuse_captured_reply_stamp
+					BEFORE UPDATE OF response_submitted_at_ms ON request_attempts
+					BEGIN SELECT RAISE(ABORT,'fixture stamp failure'); END`)
+			}
+			if err := store.transact(ctx, false, func(r records) error {
+				return settleHookPassthrough(r, &core.HookPendingCapture{
+					Identity: "receiver", Session: "session", Turn: &turn, Provider: "agy", NowMs: 10300,
+					Response: &core.HookFinalText{Text: body, OriginalBytes: uint64(len(body))},
+				}, 1, 10300)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var state, stamp, captured string
+			var truncated bool
+			if err := store.db.QueryRowContext(ctx, `SELECT state,COALESCE(reply_refusal,''),answer_text,answer_truncated
+				FROM request_passthrough WHERE request_id=?`, input.RequestID).Scan(&state, &stamp, &captured, &truncated); err != nil ||
+				state != "answered" || stamp != tc.wantRefusal || !truncated || captured != body[:8192] {
+				t.Fatalf("capture state=%q refusal=%q bytes=%d truncated=%t err=%v", state, stamp, len(captured), truncated, err)
+			}
+			if err := store.transact(ctx, true, func(r records) error {
+				final, err := r.Responses().FindByRequest(input.RequestID)
+				if err != nil {
+					return err
+				}
+				if tc.wantRefusal == "" {
+					if final == nil || final.Body != want {
+						t.Fatalf("final missing or changed: present=%t", final != nil)
+					}
+					return nil
+				}
+				attempt, err := r.Requests().FindByID(input.RequestID)
+				if err != nil {
+					return err
+				}
+				if final != nil || attempt.ResponseSubmittedAtMs != nil {
+					t.Fatal("refused reply left a partial final")
+				}
+				answer, err := readDeliveryAnswer(r, *attempt, 10300)
+				if err != nil || answer != core.DeliveryReplyNotRecorded {
+					t.Fatalf("answer = %v, %v", answer, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
