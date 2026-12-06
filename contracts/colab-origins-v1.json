@@ -1,0 +1,47 @@
+{
+  "description": "Synthetic vectors for the Colab origin set (remote-channel-v1.md, Transport binding, Colab origins). `origin` is the door origin with <port> as its bound port. A URL is a Colab page link only when its origin is `origin` and its path is in `pagePaths.accepted`; every `outsideOrigins` entry, and every `pagePaths.refused` path on the door origin, is an outside link. `route` is the app route an accepted path opens.",
+  "origin": "http://127.0.0.1:<port>",
+  "outsideOrigins": [
+    "http://localhost:<port>",
+    "http://[::1]:<port>",
+    "https://127.0.0.1:<port>",
+    "http://127.0.0.1:<otherPort>",
+    "http://192.168.1.20:<port>"
+  ],
+  "pagePaths": {
+    "accepted": [
+      {
+        "path": "/p/abcd",
+        "kind": "page",
+        "route": "/colab/p/abcd"
+      },
+      {
+        "path": "/p/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f",
+        "kind": "page",
+        "route": "/colab/p/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f"
+      },
+      {
+        "path": "/colab/p/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f",
+        "kind": "page",
+        "route": "/colab/p/0f8c2a7e-4b1d-4e2a-9c3f-5a6b7c8d9e0f"
+      },
+      {
+        "path": "/read/Ab_9-xyz",
+        "kind": "reader",
+        "route": "/read/Ab_9-xyz"
+      }
+    ],
+    "refused": [
+      "/p/abc",
+      "/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "/p/ab.cd",
+      "/p/ab%2Fcd",
+      "/p/abcd/x",
+      "/read/abc",
+      "/read/",
+      "/colab/p/ab cd",
+      "/P/abcd",
+      "/r/abcdefghijklmnop/x/colab/p/abcd"
+    ]
+  }
+}
