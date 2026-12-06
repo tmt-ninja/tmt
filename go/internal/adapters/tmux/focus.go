@@ -102,7 +102,7 @@ func (c Client) paneSnapshot(ctx context.Context, pane ports.PaneRef) (PaneSnaps
 }
 
 func (c Client) readClient(ctx context.Context, socket string, serverPID uint64, latest bool, pick func(ClientView) bool) (ClientView, error) {
-	format := fields("client_name", "client_tty", "client_pid", "session_id", "window_id", "pane_id", "socket_path", "pid", "client_activity")
+	format := fields("client_name", "client_tty", "client_pid", "session_id", "window_id", "pane_id", "socket_path", "pid", "client_activity", "client_control_mode")
 	found, err := c.run(ctx, socket, evidenceMaxBytes, nil, "list-clients", "-F", format)
 	if err != nil {
 		return ClientView{}, err
@@ -113,7 +113,7 @@ func (c Client) readClient(ctx context.Context, socket string, serverPID uint64,
 		if line == "" {
 			continue
 		}
-		row, valid := decodeRow(line, 9)
+		row, valid := decodeRow(line, 10)
 		if !valid || row[6] != socket || serverPID != 0 && row[7] != strconv.FormatUint(serverPID, 10) {
 			return ClientView{}, ErrInvokerClient
 		}
@@ -123,8 +123,10 @@ func (c Client) readClient(ctx context.Context, socket string, serverPID uint64,
 		if !pick(item) {
 			continue
 		}
+		// A piped control client has no TTY; tmux names it from its own PID.
+		control := row[9] == "1" && item.TTY == "" && item.Name == "client-"+strconv.FormatUint(pid, 10)
 		// An exact-client reread still requires one unique match.
-		if !latest && view.Name != "" || item.Name == "" || !filepath.IsAbs(item.TTY) ||
+		if !latest && view.Name != "" || item.Name == "" || (!filepath.IsAbs(item.TTY) && !control) ||
 			strings.ContainsFunc(item.Name, unicode.IsControl) || strings.ContainsFunc(item.TTY, unicode.IsControl) ||
 			!prefixedNumber(item.SessionID, '$') || !prefixedNumber(item.WindowID, '@') || !validPane(item.PaneID) || pidErr != nil || pid == 0 {
 			return ClientView{}, ErrInvokerClient

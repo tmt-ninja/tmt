@@ -75,7 +75,7 @@ func TestBoardFocusFromAPaneMatchesNative(t *testing.T) {
 						t.Fatalf("add: %v %s", err, out)
 					}
 
-					attachBoardFocusClient(t, ctx, script, tmuxPath, server)
+					attachBoardFocusClient(t, ctx, script, tmuxPath, server, env, scenario == "left_swap")
 					client := strings.TrimSpace(server.Run("list-clients", "-F", "#{client_name}"))
 					place := func() string {
 						return strings.TrimSpace(server.Run("list-clients", "-F", "#{session_name}:#{pane_id}"))
@@ -145,15 +145,22 @@ func TestBoardFocusFromAPaneMatchesNative(t *testing.T) {
 	}
 }
 
-func attachBoardFocusClient(t *testing.T, ctx context.Context, script, tmuxPath string, server *tmuxtest.Server) {
+func attachBoardFocusClient(t *testing.T, ctx context.Context, script, tmuxPath string, server *tmuxtest.Server, env []string, control bool) {
 	t.Helper()
-	args := []string{tmuxPath, "-u", "-S", server.Socket, "attach-session", "-t", "=t:"}
-	env := append(tmuxtest.Env(), "TERM=xterm-256color")
+	args := []string{tmuxPath, "-u"}
+	if control {
+		// The unchanged Ops E2E uses a piped control client, with no tty.
+		args = append(args, "-C")
+	}
+	args = append(args, "-S", server.Socket, "attach-session", "-t", "=t:")
+	env = append(append([]string(nil), env...), "TERM=xterm-256color")
 	if err := tmuxtest.CheckCommand(args[1:], env); err != nil {
 		t.Fatal(err)
 	}
 	var attached *exec.Cmd
-	if goruntime.GOOS == "darwin" {
+	if control {
+		attached = exec.CommandContext(ctx, tmuxPath, args[1:]...)
+	} else if goruntime.GOOS == "darwin" {
 		attached = exec.CommandContext(ctx, script, append([]string{"-q", "/dev/null"}, args...)...)
 	} else {
 		for i, arg := range args {
@@ -167,7 +174,7 @@ func attachBoardFocusClient(t *testing.T, ctx context.Context, script, tmuxPath 
 		t.Fatal(err)
 	}
 	attached.Stdout, attached.Stderr = io.Discard, io.Discard
-	if err := attached.Start(); err != nil {
+	if err := clitest.Start(attached); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
