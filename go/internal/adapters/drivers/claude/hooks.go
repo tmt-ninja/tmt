@@ -22,9 +22,11 @@ type hookCommand struct {
 	Timeout int    `json:"timeout"`
 }
 
+// hookGroup encodes like native's observer entry: "hooks" first, and a
+// matcher added after it (drivers/claude/digest.rs).
 type hookGroup struct {
-	Matcher string        `json:"matcher,omitempty"`
 	Hooks   []hookCommand `json:"hooks"`
+	Matcher string        `json:"matcher,omitempty"`
 }
 
 // AddLaunchHooks attaches lifecycle hooks to a prepared foreground command.
@@ -134,9 +136,19 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 		}
 		input = value
 	}
-	settings, hooks, err := decodeClaudeSettings(input)
+	_, hooks, err := decodeClaudeSettings(input)
 	if err != nil {
 		return nil, err
+	}
+	// Native setup/document.rs compose_launch_hooks splices the raw text:
+	// every byte of the caller's settings stays, and each new event is
+	// appended in observation order.
+	hooksText, found, err := rawField(input, "hooks")
+	if err != nil {
+		return nil, errClaudeSettings
+	}
+	if !found {
+		hooksText = "{}"
 	}
 	var global claudeHookSettings
 	if digest != nil {
@@ -189,8 +201,7 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 		}) {
 			continue
 		}
-		hooks[event], err = json.Marshal(append(localGroups, encoded))
-		if err != nil {
+		if hooksText, err = appendRawEvent(hooksText, event, string(encoded)); err != nil {
 			return nil, err
 		}
 	}
@@ -205,27 +216,105 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 		if err != nil {
 			return nil, err
 		}
-		groups, err := hooks.groups("Stop")
-		if err != nil {
-			return nil, err
-		}
-		hooks["Stop"], err = json.Marshal(append(groups, entry))
-		if err != nil {
+		if hooksText, err = appendRawEvent(hooksText, "Stop", string(entry)); err != nil {
 			return nil, err
 		}
 	}
-	data, err := json.Marshal(hooks, json.Deterministic(true))
+	data, err := setRawField(input, "hooks", hooksText)
 	if err != nil {
-		return nil, err
-	}
-	settings["hooks"] = data
-	data, err = json.Marshal(settings, json.Deterministic(true))
-	if err != nil {
-		return nil, err
+		return nil, errClaudeSettings
 	}
 	if len(data) > settingsLimit {
 		return nil, errors.New("Claude launch settings exceed 1 MiB")
 	}
 	args = slices.Clone(args)
-	return slices.Replace(args, insert, insert+remove, "--settings", string(data)), nil
+	return slices.Replace(args, insert, insert+remove, "--settings", data), nil
+}
+
+// rawField is native setup/document.rs field: the raw text of the first
+// top-level member named key in the JSON object text.
+func rawField(text, key string) (string, bool, error) {
+	start, end, found, err := rawFieldSpan(text, key)
+	if err != nil || !found {
+		return "", found, err
+	}
+	return text[start:end], true, nil
+}
+
+func rawFieldSpan(text, key string) (start, end int, found bool, err error) {
+	decoder := jsontext.NewDecoder(strings.NewReader(text))
+	if token, err := decoder.ReadToken(); err != nil || token.Kind() != '{' {
+		return 0, 0, false, errClaudeSettings
+	}
+	for decoder.PeekKind() != '}' {
+		token, err := decoder.ReadToken()
+		if err != nil || token.Kind() != '"' {
+			return 0, 0, false, errClaudeSettings
+		}
+		name := token.String()
+		value, err := decoder.ReadValue()
+		if err != nil {
+			return 0, 0, false, errClaudeSettings
+		}
+		if !found && name == key {
+			end = int(decoder.InputOffset())
+			start, found = end-len(value), true
+		}
+	}
+	if _, err := decoder.ReadToken(); err != nil {
+		return 0, 0, false, errClaudeSettings
+	}
+	return start, end, found, nil
+}
+
+// setRawField is native set: an existing member's value is replaced in
+// place; a new member goes before the closing brace as
+// "{comma}\n  {key}: {value}\n".
+func setRawField(text, key, value string) (string, error) {
+	start, end, found, err := rawFieldSpan(text, key)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		return text[:start] + value + text[end:], nil
+	}
+	closing := strings.LastIndexByte(text, '}')
+	if closing < 0 {
+		return "", errClaudeSettings
+	}
+	var members map[string]jsontext.Value
+	if json.Unmarshal([]byte(text), &members) != nil {
+		return "", errClaudeSettings
+	}
+	comma := ""
+	if len(members) > 0 {
+		comma = ","
+	}
+	name, err := json.Marshal(key)
+	if err != nil {
+		return "", err
+	}
+	return text[:closing] + comma + "\n  " + string(name) + ": " + value + "\n" + text[closing:], nil
+}
+
+// appendRawEvent is native append_event: the event's existing entries keep
+// their raw text and the new entry is appended.
+func appendRawEvent(hooks, event, entry string) (string, error) {
+	current, found, err := rawField(hooks, event)
+	if err != nil {
+		return "", errClaudeSettings
+	}
+	if !found {
+		current = "[]"
+	}
+	var entries []jsontext.Value
+	if json.Unmarshal([]byte(current), &entries) != nil {
+		return "", errClaudeSettings
+	}
+	values := make([]string, 0, len(entries)+1)
+	for _, raw := range entries {
+		values = append(values, string(raw))
+	}
+	values = append(values, entry)
+	return setRawField(hooks, event, "["+strings.Join(values, ",")+"]")
 }
