@@ -313,6 +313,7 @@ jobs:
                   ("test/native/response.test.ts", "keeps non-permission storage errors on the existing response code"),
                   ("test/native/response.test.ts", "rejects every v1 request/attempt/endpoint mismatch without mutation"),
                   ("test/native/response.test.ts", "rejects every v2 request/attempt/endpoint mismatch without mutation"),
+                  ("test/native/response.test.ts", "prunes an expired retained body while keeping the acceptance marker against resurrection"),
                   ("test/native/response.test.ts", "submits exact file, stdin, and empty inline bodies and retrieves each result"),
                   ("test/native/response.test.ts", "accepts the one-megabyte stdin boundary without truncation"),
                   ("test/native/response.test.ts", "keeps identical retries immutable and rejects conflicting bodies without mutation"),
