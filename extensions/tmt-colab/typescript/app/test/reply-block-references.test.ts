@@ -66,6 +66,20 @@ it('names a citation inside a sentence in place, and still lists it as a chip', 
   ]);
 });
 
+it('names citations inside headings and table cells in place', () => {
+  const result = project(
+    `## About ${token(1)}\n\n| Block | Note |\n|---|---|\n| ${token(1)} | kept |`,
+    block(1, 'heading', 'Overview'),
+  );
+  expect(result.body).toEqual(
+    parseMarkdown(
+      '## About Overview\n\n| Block | Note |\n|---|---|\n| Overview | kept |',
+      'https://colab.example',
+    ),
+  );
+  expect(result.references).toEqual([{ blockId: id(1), label: 'Overview', state: 'live' }]);
+});
+
 it('keeps a reference inert when its block disappears and reads its current label after restore', () => {
   const original = project(token(1), block(1, 'heading', 'Before'));
   expect(original.references).toEqual([{ blockId: id(1), label: 'Before', state: 'live' }]);

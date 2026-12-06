@@ -912,6 +912,8 @@ export const text = {
   askRateLimited: 'Remote is busy. Try again later.',
   askIntentConflict: 'This operation already has a different message. Write a new message.',
   askRemoteClosed: 'Remote is closed. Reconnect before writing another message.',
+  /** A Markdown table's accessible name in a comment or Chat body. */
+  markdownTable: 'Table in the message',
   askSessionEnded: 'Your Remote session ended. Reconnect before writing another message.',
   askInputTooLarge: 'Remote rejected the message size. Write a shorter message.',
   askStateUnavailable: 'Remote cannot read this operation yet. Check again later.',

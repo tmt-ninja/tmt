@@ -12,6 +12,7 @@ import {
   type ReplyPageScope,
   type ReplyRemoteReference,
 } from '../reply-block-references.js';
+import { OutsideLinkContext } from '../page-link-bar.js';
 import { MarkdownText, PageLink } from './markdown-text.js';
 
 /** The admitted parent supplies the current label and decides if the cited block can be jumped to. */
@@ -97,14 +98,19 @@ export function RemoteReferenceChip({
 export function useBlockReferenceText(value: string) {
   const scope = useContext(ReplyBlockReferenceContext);
   const pageScope = useContext(ReplyPageReferenceContext);
+  const outside = useContext(OutsideLinkContext);
   const projected = useMemo(
     () =>
       (scope || pageScope) &&
       value.length <= MAX_SOURCE &&
       /colab:\/\/(?:block|page)\/|https?:\/\//u.test(value)
-        ? projectReplyBlockReferences(parseMarkdown(value, location.origin), scope, pageScope)
+        ? projectReplyBlockReferences(
+            parseMarkdown(value, location.origin, outside ? { outsideLinks: true } : undefined),
+            scope,
+            pageScope,
+          )
         : undefined,
-    [value, scope, pageScope],
+    [value, scope, pageScope, outside],
   );
   const chips = [
     ...(scope && projected

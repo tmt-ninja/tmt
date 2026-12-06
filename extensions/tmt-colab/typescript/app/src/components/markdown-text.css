@@ -1,55 +1,58 @@
-/* A comment or Chat body as Markdown: the plain-text look (wrapped text, newlines kept) with a little
-   structure. No new colours; code uses the page's text and sheet roles. */
+/* A comment or Chat body as Markdown, in the page's block parts (#7113): the blocks bring their own
+   type, colour, code box, table and link; this sheet only spaces them in a message and keeps the
+   plain-text behaviour (wrapped text, newlines kept). Every word is the primary text colour. */
 .markdown-body {
   white-space: normal;
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
+  color: var(--tmt-ui-color-text);
 }
-.markdown-body :where(p, ul, ol, blockquote, pre) {
+.markdown-body :where(ul, ol) {
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .markdown-body > * + *,
-.markdown-body li > * + *,
-.markdown-body blockquote > * + * {
-  margin-top: 8px;
+.markdown-body .tmt-block-list-text > * + *,
+.markdown-body .tmt-block-quote > * + * {
+  margin-top: var(--tmt-ui-space-s);
 }
-.markdown-body li + li {
-  margin-top: 4px;
+.markdown-body .tmt-block-list + .tmt-block-list {
+  margin-top: var(--tmt-ui-space-xs);
 }
-.markdown-body p {
+/* A nested list already sits in its item's text column, so it takes the level's marker shape
+   without the page's own indent. */
+.markdown-body .tmt-block-list {
+  padding-inline-start: 0;
+}
+.markdown-body .tmt-block-text {
   white-space: pre-wrap;
 }
-.markdown-body ul,
-.markdown-body ol {
-  padding-inline-start: 24px;
-}
-.markdown-body blockquote {
-  padding-inline-start: 12px;
-  border-inline-start: 2px solid var(--tmt-ui-color-edge);
-  color: var(--tmt-ui-color-secondary);
-}
-.markdown-body code {
-  padding: 0 4px;
+/* A table or a code box in a message sits on the sheet surface with a rule round it (the approved
+   mockup), so each reads as one object in the turn. A cell keeps the sheet's inset, the box's rule
+   ends the last row, and the header's words are the primary text colour, as every word here is. */
+.markdown-body .tmt-block-table {
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
-  font-family: var(--f-mono, monospace);
-  font-size: 0.92em;
 }
-.markdown-body pre.markdown-code {
-  padding: 8px 12px;
-  overflow-x: auto;
+.markdown-body .tmt-block-table :is(th, td) {
+  padding-inline: var(--tmt-ui-space-m);
+}
+.markdown-body .tmt-block-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.markdown-body .tmt-block-table thead th {
+  color: var(--tmt-ui-color-text);
+}
+.markdown-body .tmt-block-code-body {
   background: var(--tmt-ui-surface-sheet);
-  border: 1px solid var(--tmt-ui-color-edge);
-  white-space: pre;
-  overflow-wrap: normal;
 }
-.markdown-body pre.markdown-code code {
-  padding: 0;
-  background: transparent;
-  font-size: 0.92em;
-}
-.markdown-link {
-  color: var(--tmt-ui-color-link);
-  text-decoration: underline;
+/* A long line scrolls under the box's inset, not up to its rule: the inline inset is a border in the
+   body's own colour, outside the part that scrolls, so a line is cut a clear space inside the box. */
+.markdown-body .tmt-block-code-body[data-wrap='false'] {
+  padding-inline: 0;
+  border-inline: 12px solid transparent;
 }
 
 .reply-block-references {
@@ -109,4 +112,14 @@
   max-inline-size: 100%;
   align-items: center;
   vertical-align: middle;
+}
+/* An outside link is a button that asks the page's link bar (#4083); it reads as the block link. */
+.markdown-body button.markdown-outside-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
 }

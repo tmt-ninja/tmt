@@ -38,12 +38,11 @@
     min-height: calc(1lh + 14px);
   }
 }
-/* Focus is the same one-pixel edge in the focus colour plus a ring that takes no room, so the box
-   never changes size. */
+/* Focus is the field's one edge in the focus colour, as Chat's composer draws it, so the box never
+   changes size and has no second ring. */
 .annotation-compose .rich-input-surface[data-accessory]:has(.rich-input-field:focus-visible) {
   border-color: var(--tmt-ui-color-focus);
   outline: none;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tmt-ui-color-accent) 18%, transparent);
 }
 .annotation-compose .rich-input-field:focus-visible {
   outline: none;

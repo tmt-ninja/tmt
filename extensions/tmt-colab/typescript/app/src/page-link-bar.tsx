@@ -1,5 +1,5 @@
 import { BrowserAction } from '@tmt/browser-ui/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   classifyPageLink,
   shownLink,
@@ -19,6 +19,13 @@ interface LinkContext {
   navigate?(route: string, anchor?: string): void;
   inset(): number;
 }
+
+/** An outside URL a message body links (#4083, #7113): it goes to the page's link bar, which shows
+ * the whole URL and opens it in a new tab only when the person confirms. Undefined where no page
+ * owns a bar; the body then keeps the URL as inert text. */
+export const OutsideLinkContext = createContext<((href: string) => void) | undefined>(undefined);
+
+let outsideRequests = 0;
 
 /** The parent owns disclosure and navigation. Frame claims never authenticate a gesture. */
 export function usePageLinks(context: LinkContext) {
@@ -43,23 +50,36 @@ export function usePageLinks(context: LinkContext) {
       // noopener returns null on success too: never infer a blocked popup from that result.
       window.open(value.target.href, '_blank', 'noopener,noreferrer');
     };
+    const request = (request: PageLinkRequest, active: boolean) => {
+      if (held.current || used.current === request.renderId) return;
+      const target = classifyPageLink(request.href, latest.current.base(), latest.current.space);
+      const value = { request, target };
+      if (target.kind === 'internal' && active && latest.current.navigate) open(value);
+      else {
+        held.current = value;
+        setPending(value);
+      }
+    };
     return {
       reset,
-      request(request: PageLinkRequest, active: boolean) {
-        if (held.current || used.current === request.renderId) return;
-        const target = classifyPageLink(request.href, latest.current.base(), latest.current.space);
-        const value = { request, target };
-        if (target.kind === 'internal' && active && latest.current.navigate) open(value);
-        else {
-          held.current = value;
-          setPending(value);
-        }
-      },
+      request,
       confirm(value: PendingLink) {
         if (held.current === value) open(value);
       },
       cancel(value: PendingLink) {
         if (held.current === value) reset();
+      },
+      /** A message body's outside link: always held for the bar, never opened here. */
+      outside(href: string) {
+        request(
+          {
+            type: 'colab.render.link',
+            renderId: `message-${++outsideRequests}`,
+            href,
+            newTab: true,
+          },
+          false,
+        );
       },
     };
   }, []);

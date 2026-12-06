@@ -178,7 +178,7 @@
     "title": "Chat",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/chat\"></tmt-ui-component-docs></div>",
     "path": "components/chat",
-    "description": "Message bubbles, agent activity, and the composer for a page conversation.",
+    "description": "A page conversation: the person’s own turns as bubbles, agent turns as page text with no bubble, agent activity and the composer. Message bodies use the page’s block parts.",
     "usage": "import { BrowserChatBubble, BrowserChatComposer, BrowserChatTyping } from '@tmt/browser-ui/chat';"
    },
    {

@@ -8,12 +8,18 @@ import { capturePath } from './captures.js';
  */
 const fixture = '/test/ask-page-browser.tsx';
 const reply = [
+  '## Plan',
+  '',
   '**Done.** The plan is below, and `npm test` passes:',
   '',
   '- first step with *emphasis*',
   '- second step: ask **@Atlas**',
   '',
   '> a quoted note',
+  '',
+  '| Step | State |',
+  '|---|---|',
+  '| Build | **done** |',
   '',
   '```sh',
   'echo "<b>kept</b>" # a long line that scrolls inside its own block rather than widening the window ......................',
@@ -59,36 +65,149 @@ for (const width of [1440, 390])
         await expect(body.locator('ul > li')).toHaveCount(2);
         await expect(body.locator('li em')).toHaveText('emphasis');
         await expect(body.locator('blockquote')).toHaveText('a quoted note');
+        // Headings and tables wear the page's block parts (#7113).
+        await expect(body.locator('h2.tmt-block-heading')).toHaveText('Plan');
+        const table = body.getByRole('table', { name: 'Table in the message' });
+        await expect(table.locator('thead th')).toHaveText(['Step', 'State']);
+        await expect(table.locator('tbody strong')).toHaveText('done');
+        // A table sits in a sheet with a rule round it, as a code box does (the approved mockup).
+        const frame = body.locator('.tmt-block-table');
+        const sheet = await body.evaluate((node) => {
+          const probe = node.appendChild(document.createElement('span'));
+          probe.style.backgroundColor = 'var(--tmt-ui-surface-sheet)';
+          const value = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return value;
+        });
+        await expect(frame).toHaveCSS('background-color', sheet);
+        await expect(frame).toHaveCSS('border-top-style', 'solid');
+        await expect(frame).toHaveCSS('border-bottom-style', 'solid');
+        expect(sheet).not.toBe('rgba(0, 0, 0, 0)');
+        // Every word is the primary text colour, the quote included.
+        const textColour = await body.evaluate((node) => getComputedStyle(node).color);
+        await expect(body.locator('blockquote')).toHaveCSS('color', textColour);
+        await expect(body.locator('h2')).toHaveCSS('color', textColour);
+        await expect(table.locator('thead th').first()).toHaveCSS('color', textColour);
+        // Only the person's own turn is a bubble; an agent's text sits on the panel.
+        if (surface === 'chat')
+          await expect(window.locator('.tmt-chat-bubble[data-side="agent"]').first()).toHaveCSS(
+            'background-color',
+            'rgba(0, 0, 0, 0)',
+          );
         // Fenced code is literal text and scrolls inside its own block.
-        const code = body.locator('pre.markdown-code');
+        const code = body.locator('.tmt-block-code pre.tmt-block-code-body');
         await expect(code).toContainText('echo "<b>kept</b>"');
         await expect(code.locator('b')).toHaveCount(0);
         await expect(code).toHaveCSS('overflow-x', 'auto');
+        // The code box is on the sheet surface too, and a long line is cut a clear space inside
+        // the box rather than at its rule.
+        await expect(code).toHaveCSS('background-color', sheet);
+        expect(
+          await code.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            return box.right - box.left - node.clientLeft - node.clientWidth;
+          }),
+        ).toBeGreaterThanOrEqual(8);
+        // A focused Comments field shows one edge in the focus colour, as Chat's does: no ring.
+        if (surface === 'thread') {
+          const field = window.locator('.rich-input-surface[data-accessory]');
+          const input = window.getByRole('combobox', { name: 'Message', exact: true });
+          await input.focus();
+          await expect(input).toBeFocused();
+          await expect(field).toHaveCSS('box-shadow', 'none');
+        }
         // A mention still becomes the agent chip, inside the bold text.
         await expect(body.locator('strong .agent-chip')).toHaveCount(1);
-        // One link, to a page of this space; the outside URL is words, the unsafe one is text.
+        // One link, to a page of this space; the outside URL asks the page's link bar (no href to
+        // follow), the unsafe one is text.
         await expect(body.locator('a')).toHaveCount(1);
         await expect(body.locator('a')).toHaveAttribute('href', '/p/deadbeef');
-        await expect(body).toContainText('outside (https://example.com/x)');
+        await expect(body.locator('button.tmt-block-link')).toHaveText('outside');
+        await expect(body).not.toContainText('https://example.com/x');
         await expect(body).toContainText('[bad](javascript:alert(1))');
         await expect(body).toContainText('<script>alert(1)</script>');
         await expect(window.locator('script, img, [href^="javascript"]')).toHaveCount(0);
-        // The body never widens its window.
+        // The body never widens its window, and no block runs past the window's edge, where the
+        // panel would cut it off.
+        expect(
+          await window.evaluate((node) => {
+            const edge = node.getBoundingClientRect().right;
+            return [...node.querySelectorAll('.markdown-body > *')].every(
+              (block) => block.getBoundingClientRect().right <= edge + 1,
+            );
+          }),
+        ).toBe(true);
         expect(await window.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
           true,
         );
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
+        // On a phone the thread follows its newest reply, so its start scrolls up under the caption:
+        // the caption then has a rule to cut it at, and none at the top.
+        if (surface === 'thread' && width === 390) {
+          const region = page
+            .locator('.discussion-region[data-panel="comments"]')
+            .filter({ has: window });
+          const caption = page
+            .locator('.tmt-side-panel-caption:visible')
+            .filter({ has: page.getByRole('button', { name: 'Back to comments', exact: true }) });
+          const rule = await caption.evaluate((node) => {
+            const probe = node.appendChild(document.createElement('span'));
+            probe.style.color = 'var(--tmt-ui-surface-rule)';
+            const value = getComputedStyle(probe).color;
+            probe.remove();
+            return value;
+          });
+          expect(await region.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+          await expect(caption).toHaveCSS(
+            'box-shadow',
+            new RegExp(`^${rule.replace(/[()]/g, '\\$&')} `),
+          );
+          await region.evaluate((node) => node.scrollTo(0, 0));
+          await expect(caption).toHaveCSS('box-shadow', /^rgba\(0, 0, 0, 0\) /);
+          await region.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+          await expect(caption).toHaveCSS(
+            'box-shadow',
+            new RegExp(`^${rule.replace(/[()]/g, '\\$&')} `),
+          );
+        }
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`markdown-${surface}-${width}-${theme}.png`) });
       });
+
+test('an outside link opens only after the link bar shows its URL and the person confirms', async ({
+  page,
+  context,
+}) => {
+  const requests: string[] = [];
+  await context.route('https://example.com/**', async (route) => {
+    requests.push(route.request().url());
+    await route.fulfill({ body: '<h1>Destination</h1>', contentType: 'text/html' });
+  });
+  const window = await open(page, 'chat', 1440, 'light');
+  await window.getByTestId('ask-reply').getByRole('button', { name: 'outside' }).click();
+  const bar = page.getByRole('dialog', { name: 'Open this link in a new tab?' });
+  await expect(bar.locator('.page-link-url')).toHaveText('https://example.com/x');
+  expect(requests).toEqual([]);
+  expect(context.pages()).toHaveLength(1);
+  const opened = context.waitForEvent('page');
+  await bar.getByRole('button', { name: 'Open', exact: true }).click();
+  const destination = await opened;
+  try {
+    await expect(destination).toHaveURL('https://example.com/x');
+    expect(await destination.evaluate(() => opener === null)).toBe(true);
+    await expect(bar).toHaveCount(0);
+  } finally {
+    await destination.close();
+  }
+});
 
 test('a page link opens in the app without reloading; a modified click stays the browser’s', async ({
   page,
 }) => {
   const window = await open(page, 'chat', 1440, 'light');
-  const link = window.getByTestId('ask-reply').locator('a.markdown-link');
+  const link = window.getByTestId('ask-reply').locator('a.tmt-block-link');
   await expect(link).toHaveAttribute('href', '/p/deadbeef');
   await page.evaluate(() => {
     Object.assign(globalThis, { appMarker: 'still here' });
