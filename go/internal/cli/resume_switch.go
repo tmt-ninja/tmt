@@ -195,6 +195,18 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	bind := func(plan runPlan) (bindingEntry, *output.Failure) {
 		unresumed := plan.binding
 		unresumed.resume = nil
+		// run.rs:518-523: a same-pane switch binds through
+		// bind_existing_identity, whose reconcile_before_bind first reconciles
+		// the identity's recorded binding (a pane whose marker now names
+		// someone else is detached). Go's resume binds do that through
+		// freshResume. A switch that moved was bound by move_binding and
+		// never reconciles again.
+		if unresumed.moving == nil {
+			var failure *output.Failure
+			if unresumed.freshResume, failure = readFreshResume(ctx, store, choice.Identity.ID); failure != nil {
+				return bindingEntry{}, failure
+			}
+		}
 		return target.bind(ctx, unresumed)
 	}
 	activate := func(entry bindingEntry, plan *runPlan) *output.Failure {
