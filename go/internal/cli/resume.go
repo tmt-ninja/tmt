@@ -582,7 +582,10 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 	}
 	pid := binding.Session.Runtime.PID
 	var observed runtime.Observation
-	if observe != nil && pid > 0 && pid <= math.MaxInt32 && (binding.Server.Host == "tmux" || binding.Server.Host == "pty") {
+	// Native preflight_attached (run_command/resume.rs:26-64) observes the
+	// recorded process on every host: the agent is a local process whether
+	// its pane is tmux, the built-in host or an approved external host.
+	if observe != nil && pid > 0 && pid <= math.MaxInt32 {
 		expected := runtime.Incarnation{PID: int(pid), Start: binding.Session.Runtime.StartIdentity}
 		var err error
 		observed, err = observe(ctx, expected.PID)
