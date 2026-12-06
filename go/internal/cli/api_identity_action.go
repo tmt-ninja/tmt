@@ -77,7 +77,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		result.Outcome = "not-running"
 		return result, nil
 	}
-	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume)
+	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil)
 	signalled := fence != nil && fence.signalled
 	switch report := report.(type) {
 	case stopReport:
@@ -98,7 +98,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 // driver, the binding's proven ownership and exact recorded session, then the
 // verified stop. The fence it returns records whether a signal was sent.
 func (app application) verifiedStop(ctx context.Context, root home.Root, binder bindingCLI, closePane bool,
-	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot,
+	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(),
 ) (output.Report, *stopAPIFence) {
 	if binding == nil {
 		stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
@@ -121,12 +121,12 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	state := probe(probeCtx)
 	cancel()
 	if state != core.BindingActive && state != core.BindingEndpointLost {
-		return stopRefusal("RUNTIME_CONFLICT", "The old binding's ownership could not be verified."), nil
+		return stopVerification("RUNTIME_CONFLICT", "The old binding's ownership could not be verified."), nil
 	}
 	if binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession {
-		return stopRefusal("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
+		return stopVerification("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
 	}
-	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root}
+	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting}
 	return app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence), fence
 }
 
