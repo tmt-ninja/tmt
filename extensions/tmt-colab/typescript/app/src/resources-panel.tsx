@@ -122,7 +122,7 @@ export function ResourcesPanel({
   result: ReturnType<typeof usePageResources>;
   binding?: PageBinding;
   blocked?: boolean;
-  openLink: (href: string) => void;
+  openLink: (href: string, trigger: HTMLElement) => void;
   openOriginal: (source: ResourceOccurrence) => void;
 }) {
   const [search, setSearch] = useState('');
@@ -195,7 +195,7 @@ export function ResourcesPanel({
         variant="text"
         label={title}
         onActivate={(event) => {
-          if (event.isTrusted) openLink(href);
+          if (event.isTrusted) openLink(href, event.currentTarget);
         }}
       />
     );

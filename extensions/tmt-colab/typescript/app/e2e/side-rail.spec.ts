@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
+import { expectOutsideLinkPlacement } from './outside-link.js';
 import { chatAction, commentsAction } from '../test/page-actions.js';
 import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
 
@@ -351,6 +352,10 @@ test('a link on a registered remote is a chip named by its alias that opens only
   const bar = page.locator('.page-link-bar');
   await expect(bar).toBeVisible();
   await expect(bar.locator('.page-link-url')).toHaveText('http://127.0.0.1:9001/read/Ab_9-xyz#…');
+  await expectOutsideLinkPlacement(
+    bar,
+    page.locator('.tmt-side-panel:not([hidden]) .tmt-side-panel-body:visible'),
+  );
   expect(await bar.evaluate((node) => node.outerHTML)).not.toContain(seed);
   expect(await page.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual([]);
   await bar.getByRole('button', { name: 'Open' }).click();

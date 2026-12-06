@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from '../e2e/captures.js';
+import { expectOutsideLinkPlacement, longOutsidePath } from '../e2e/outside-link.js';
 import { text } from '../src/strings.js';
 import { commentsRegion } from '../test/comments-region.js';
 import {
@@ -15,7 +16,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
 
-const issue = 'https://github.com/example/project/issues/12';
+const issue = `https://github.com/example/project/issues/12/${longOutsidePath}`;
 const guide = 'https://example.org/review-guide';
 
 const discussionThread = (page: Page) =>
@@ -189,6 +190,21 @@ test('Resources indexes admitted messages and retains owner removals across devi
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.screenshot({ path: capturePath(`resources-open-${width}-${theme}.png`) });
+        const resources = page === desktop ? panel : peer;
+        await row(resources, agentTitle)
+          .getByRole('button', { name: agentTitle, exact: true })
+          .click();
+        const confirm = page.getByRole('dialog', { name: text.pageLink.external });
+        await expect(confirm.locator('.page-link-url')).toHaveText(issue);
+        await expectOutsideLinkPlacement(
+          confirm,
+          page.locator('.tmt-side-panel:not([hidden]) .tmt-side-panel-body:visible'),
+        );
+        await page.screenshot({
+          path: capturePath(`outside-link-resources-${width}-${theme}.png`),
+        });
+        await confirm.press('Escape');
+        await expect(confirm).toHaveCount(0);
         await page.getByRole('button', { name: text.resources.close, exact: true }).click();
         await expect(resourceButton(page)).toHaveAttribute('aria-expanded', 'false');
         await expect(resourceButton(page)).toBeFocused();
@@ -200,12 +216,6 @@ test('Resources indexes admitted messages and retains owner removals across devi
     await expect(peer.locator('[data-resource-key]')).toHaveCount(1);
     await expect(row(peer, guide)).toBeVisible();
     await peer.getByRole('searchbox', { name: text.resources.search }).clear();
-
-    await row(panel, agentTitle).getByRole('button', { name: agentTitle, exact: true }).click();
-    const confirm = desktop.getByRole('dialog', { name: text.pageLink.external });
-    await expect(confirm).toContainText(issue);
-    await confirm.press('Escape');
-    await expect(confirm).toHaveCount(0);
 
     await resourceAction(desktop, agentTitle, text.resources.original);
     await expect(discussionThread(desktop)).toHaveAttribute('data-thread-id', discussionId);

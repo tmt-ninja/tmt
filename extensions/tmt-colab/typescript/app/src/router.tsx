@@ -1594,6 +1594,7 @@ function OpenPage({
   const snapshot = reopened?.from === loaded ? reopened.next : loaded;
   const replyObserver = useMemo(() => new ReplyNotificationObserver(snapshot), [snapshot]);
   const toolbar = useRef<HTMLElement>(null);
+  const linkCanvas = useRef<HTMLDivElement>(null);
   const [workBandSize, setWorkBandSize] = useState(0);
   const [barLabels, setBarLabels] = useState<readonly string[]>([]);
   const [addingSubpage, setAddingSubpage] = useState(false);
@@ -1618,6 +1619,7 @@ function OpenPage({
     space,
     inset: () => toolbar.current?.getBoundingClientRect().bottom ?? 0,
     navigate: routing.open,
+    pageSurface: () => linkCanvas.current,
   });
   const needsYouMenuFocus = useRef(false);
   const panels = usePagePanels(snapshot.id, snapshot.binding);
@@ -3140,10 +3142,11 @@ function OpenPage({
       pages,
       hrefForPage: (id: string) => shortLocation(id, inShell()),
       remotes: registeredRemotes,
-      openOutside: (href: string) =>
+      openOutside: (href: string, trigger: HTMLElement) =>
         requestPageLink(
           { type: 'colab.render.link', renderId: crypto.randomUUID(), href, newTab: true },
           true,
+          trigger,
         ),
     };
   }, [
@@ -4075,6 +4078,7 @@ function OpenPage({
         {!design && pageLinkBar}
         {attachmentDownload.bar}
         <div
+          ref={linkCanvas}
           className={view.pageType === 'blocks' ? 'canvas canvas-structured' : 'canvas'}
           data-layout={framedLayout(view.layout) ? view.layout : undefined}
           style={{ '--html-outline-height': `${htmlOutlineHeight}px` } as React.CSSProperties}
@@ -5028,7 +5032,7 @@ function OpenPage({
                 view={view}
                 binding={pageBinding}
                 blocked={archived || !!liveError}
-                openLink={(href) =>
+                openLink={(href, trigger) =>
                   requestPageLink(
                     {
                       type: 'colab.render.link',
@@ -5037,6 +5041,7 @@ function OpenPage({
                       newTab: false,
                     },
                     true,
+                    trigger,
                   )
                 }
                 openOriginal={openResourceSource}

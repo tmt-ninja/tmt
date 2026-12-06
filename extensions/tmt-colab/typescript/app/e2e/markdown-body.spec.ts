@@ -1,12 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pageAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
+import { expectOutsideLinkPlacement, longOutsidePath } from './outside-link.js';
 
 /**
  * Comment and Chat bodies render a safe Markdown subset (#4112): structure for the supported syntax,
  * literal text for everything else, and never markup or a navigable unsafe link.
  */
 const fixture = '/test/ask-page-browser.tsx';
+const longUrl = `https://example.com/${longOutsidePath}`;
 const reply = [
   '## Plan',
   '',
@@ -25,7 +27,7 @@ const reply = [
   'echo "<b>kept</b>" # a long line that scrolls inside its own block rather than widening the window ......................',
   '```',
   '',
-  '[the page](/p/deadbeef) · [outside](https://example.com/x) · [bad](javascript:alert(1)) <script>alert(1)</script>',
+  `[the page](/p/deadbeef) · [outside](${longUrl}) · [bad](javascript:alert(1)) <script>alert(1)</script>`,
 ].join('\n');
 const run = (page: Page, method: string, argument?: unknown) =>
   page.evaluate(
@@ -123,7 +125,7 @@ for (const width of [1440, 390])
         await expect(body.locator('a')).toHaveCount(1);
         await expect(body.locator('a')).toHaveAttribute('href', '/p/deadbeef');
         await expect(body.locator('button.tmt-block-link')).toHaveText('outside');
-        await expect(body).not.toContainText('https://example.com/x');
+        await expect(body).not.toContainText(longUrl);
         await expect(body).toContainText('[bad](javascript:alert(1))');
         await expect(body).toContainText('<script>alert(1)</script>');
         await expect(window.locator('script, img, [href^="javascript"]')).toHaveCount(0);
@@ -176,32 +178,38 @@ for (const width of [1440, 390])
           await page.screenshot({ path: capturePath(`markdown-${surface}-${width}-${theme}.png`) });
       });
 
-test('an outside link opens only after the link bar shows its URL and the person confirms', async ({
-  page,
-  context,
-}) => {
-  const requests: string[] = [];
-  await context.route('https://example.com/**', async (route) => {
-    requests.push(route.request().url());
-    await route.fulfill({ body: '<h1>Destination</h1>', contentType: 'text/html' });
-  });
-  const window = await open(page, 'chat', 1440, 'light');
-  await window.getByTestId('ask-reply').getByRole('button', { name: 'outside' }).click();
-  const bar = page.getByRole('dialog', { name: 'Open this link in a new tab?' });
-  await expect(bar.locator('.page-link-url')).toHaveText('https://example.com/x');
-  expect(requests).toEqual([]);
-  expect(context.pages()).toHaveLength(1);
-  const opened = context.waitForEvent('page');
-  await bar.getByRole('button', { name: 'Open', exact: true }).click();
-  const destination = await opened;
-  try {
-    await expect(destination).toHaveURL('https://example.com/x');
-    expect(await destination.evaluate(() => opener === null)).toBe(true);
-    await expect(bar).toHaveCount(0);
-  } finally {
-    await destination.close();
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`an outside link confirms inside Chat at ${width} ${theme}`, async ({ page, context }) => {
+      const requests: string[] = [];
+      await context.route('https://example.com/**', async (route) => {
+        requests.push(route.request().url());
+        await route.fulfill({ body: '<h1>Destination</h1>', contentType: 'text/html' });
+      });
+      const window = await open(page, 'chat', width, theme);
+      await window.getByTestId('ask-reply').getByRole('button', { name: 'outside' }).click();
+      const bar = page.getByRole('dialog', { name: 'Open this link in a new tab?' });
+      await expect(bar.locator('.page-link-url')).toHaveText(longUrl);
+      await expectOutsideLinkPlacement(
+        bar,
+        page.locator('.tmt-side-panel:not([hidden]) .tmt-side-panel-body:visible'),
+      );
+      await page.screenshot({ path: capturePath(`outside-link-chat-${width}-${theme}.png`) });
+      expect(requests).toEqual([]);
+      expect(context.pages()).toHaveLength(1);
+      const opened = context.waitForEvent('page');
+      await bar.getByRole('button', { name: 'Open', exact: true }).click();
+      const destination = await opened;
+      try {
+        await expect(destination).toHaveURL(longUrl);
+        expect(await destination.evaluate(() => opener === null)).toBe(true);
+        await expect(bar).toHaveCount(0);
+      } finally {
+        await destination.close();
+      }
+    });
   }
-});
+}
 
 test('a page link opens in the app without reloading; a modified click stays the browser’s', async ({
   page,

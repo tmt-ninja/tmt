@@ -44,7 +44,7 @@ export interface ReplyPageScope {
   /** The remotes this browser registered in Remote, alias by door origin: untrusted display data. */
   remotes?: ReadonlyMap<string, string>;
   /** Open an outside link through the confirmation bar, which the person confirms. */
-  openOutside?(href: string): void;
+  openOutside?(href: string, trigger: HTMLElement): void;
 }
 
 /** Supplied by the trusted page parent on every page kind, block and HTML alike. */
