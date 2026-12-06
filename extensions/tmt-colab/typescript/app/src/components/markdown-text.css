@@ -28,6 +28,32 @@
 .markdown-body .tmt-block-text {
   white-space: pre-wrap;
 }
+/* A table or a code box in a message sits on the sheet surface with a rule round it (the approved
+   mockup), so each reads as one object in the turn. A cell keeps the sheet's inset, the box's rule
+   ends the last row, and the header's words are the primary text colour, as every word here is. */
+.markdown-body .tmt-block-table {
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+}
+.markdown-body .tmt-block-table :is(th, td) {
+  padding-inline: var(--tmt-ui-space-m);
+}
+.markdown-body .tmt-block-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.markdown-body .tmt-block-table thead th {
+  color: var(--tmt-ui-color-text);
+}
+.markdown-body .tmt-block-code-body {
+  background: var(--tmt-ui-surface-sheet);
+}
+/* A long line scrolls under the box's inset, not up to its rule: the inline inset is a border in the
+   body's own colour, outside the part that scrolls, so a line is cut a clear space inside the box. */
+.markdown-body .tmt-block-code-body[data-wrap='false'] {
+  padding-inline: 0;
+  border-inline: 12px solid transparent;
+}
 
 .reply-block-references {
   display: flex;

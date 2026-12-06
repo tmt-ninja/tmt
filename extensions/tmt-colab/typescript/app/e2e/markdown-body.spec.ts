@@ -70,10 +70,24 @@ for (const width of [1440, 390])
         const table = body.getByRole('table', { name: 'Table in the message' });
         await expect(table.locator('thead th')).toHaveText(['Step', 'State']);
         await expect(table.locator('tbody strong')).toHaveText('done');
+        // A table sits in a sheet with a rule round it, as a code box does (the approved mockup).
+        const frame = body.locator('.tmt-block-table');
+        const sheet = await body.evaluate((node) => {
+          const probe = node.appendChild(document.createElement('span'));
+          probe.style.backgroundColor = 'var(--tmt-ui-surface-sheet)';
+          const value = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return value;
+        });
+        await expect(frame).toHaveCSS('background-color', sheet);
+        await expect(frame).toHaveCSS('border-top-style', 'solid');
+        await expect(frame).toHaveCSS('border-bottom-style', 'solid');
+        expect(sheet).not.toBe('rgba(0, 0, 0, 0)');
         // Every word is the primary text colour, the quote included.
         const textColour = await body.evaluate((node) => getComputedStyle(node).color);
         await expect(body.locator('blockquote')).toHaveCSS('color', textColour);
         await expect(body.locator('h2')).toHaveCSS('color', textColour);
+        await expect(table.locator('thead th').first()).toHaveCSS('color', textColour);
         // Only the person's own turn is a bubble; an agent's text sits on the panel.
         if (surface === 'chat')
           await expect(window.locator('.tmt-chat-bubble[data-side="agent"]').first()).toHaveCSS(
@@ -85,6 +99,21 @@ for (const width of [1440, 390])
         await expect(code).toContainText('echo "<b>kept</b>"');
         await expect(code.locator('b')).toHaveCount(0);
         await expect(code).toHaveCSS('overflow-x', 'auto');
+        // The code box is on the sheet surface too, and a long line is cut a clear space inside
+        // the box rather than at its rule.
+        await expect(code).toHaveCSS('background-color', sheet);
+        expect(
+          await code.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            return box.right - box.left - node.clientLeft - node.clientWidth;
+          }),
+        ).toBeGreaterThanOrEqual(8);
+        // A focused Comments field shows one edge in the focus colour, as Chat's does: no ring.
+        if (surface === 'thread') {
+          const field = window.locator('.rich-input-surface[data-accessory]');
+          await window.getByRole('textbox').last().focus();
+          await expect(field).toHaveCSS('box-shadow', 'none');
+        }
         // A mention still becomes the agent chip, inside the bold text.
         await expect(body.locator('strong .agent-chip')).toHaveCount(1);
         // One link, to a page of this space; the outside URL asks the page's link bar (no href to
@@ -112,6 +141,31 @@ for (const width of [1440, 390])
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
+        // On a phone the thread follows its newest reply, so its start scrolls up under the caption:
+        // the caption then has a rule to cut it at, and none at the top.
+        if (surface === 'thread' && width === 390) {
+          const region = page.locator('.discussion-region[data-panel="comments"]');
+          const caption = page.locator('.tmt-side-panel-caption:has(> .discussion-caption)');
+          const rule = await caption.evaluate((node) => {
+            const probe = node.appendChild(document.createElement('span'));
+            probe.style.color = 'var(--tmt-ui-surface-rule)';
+            const value = getComputedStyle(probe).color;
+            probe.remove();
+            return value;
+          });
+          expect(await region.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+          await expect(caption).toHaveCSS(
+            'box-shadow',
+            new RegExp(`^${rule.replace(/[()]/g, '\\$&')} `),
+          );
+          await region.evaluate((node) => node.scrollTo(0, 0));
+          await expect(caption).toHaveCSS('box-shadow', /^rgba\(0, 0, 0, 0\) /);
+          await region.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+          await expect(caption).toHaveCSS(
+            'box-shadow',
+            new RegExp(`^${rule.replace(/[()]/g, '\\$&')} `),
+          );
+        }
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`markdown-${surface}-${width}-${theme}.png`) });
       });

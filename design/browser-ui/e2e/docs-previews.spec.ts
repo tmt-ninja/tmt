@@ -426,6 +426,12 @@ for (const [width, theme] of [
     );
 
     if (process.env.BROWSER_UI_CHAT_CAPTURE_DIR) {
+      // The focused link's ring on its own, then the page at rest.
+      await link.focus();
+      await own.first().screenshot({
+        path: `${process.env.BROWSER_UI_CHAT_CAPTURE_DIR}/chat-link-focus-${width}-${theme}.png`,
+      });
+      await link.blur();
       await page.screenshot({
         path: `${process.env.BROWSER_UI_CHAT_CAPTURE_DIR}/chat-${width}-${theme}.png`,
         fullPage: true,

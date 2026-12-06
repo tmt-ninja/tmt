@@ -1680,10 +1680,11 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
 .tmt-block-link:focus-visible {
   border-radius: 2px;
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 .tmt-block-highlight {
@@ -2773,6 +2774,9 @@ a.tmt-block-mention:focus-visible {
 
 .tmt-chat-bubble-body > * + * {
   margin-block-start: var(--tmt-ui-space-s);
+}
+.tmt-chat-bubble-body .tmt-block-code-body {
+  background: var(--tmt-ui-surface-sheet);
 }
 .tmt-chat-bubble-references {
   display: flex;
