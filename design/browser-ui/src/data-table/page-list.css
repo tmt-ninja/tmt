@@ -207,30 +207,46 @@
   font-size: var(--tmt-ui-ref-size-3);
 }
 
-/* An empty project cell stays visually quiet until its desktop row is active. */
-.tmt-page-list-project-picker[data-empty] {
-  opacity: 0;
+/* An empty project cell shows the column's "—", like Progress and Needs you, until its desktop row
+   is active; then the "+" that adds a project takes its place. */
+.tmt-page-list-project-none {
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-page-list-project-picker[data-empty] > svg {
+  display: none;
 }
 @media (min-width: 761px) {
-  [data-table-row]:hover .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *),
-  [data-table-row]:focus-within
-    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *) {
-    opacity: 1;
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *)
+    > svg {
+    display: block;
+  }
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *)
+    > .tmt-page-list-project-none {
+    display: none;
   }
 }
 @container tmt-ds-scope (min-width: 761px) {
-  [data-table-row]:hover .tmt-page-list-project-picker[data-empty],
-  [data-table-row]:focus-within .tmt-page-list-project-picker[data-empty] {
-    opacity: 1;
+  [data-table-row]:is(:hover, :focus-within) .tmt-page-list-project-picker[data-empty] > svg {
+    display: block;
+  }
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]
+    > .tmt-page-list-project-none {
+    display: none;
   }
 }
+/* On a phone card an empty project leaves the meta line: unseen and inert. */
 @media (max-width: 760px) {
   .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *) {
+    opacity: 0;
     pointer-events: none;
   }
 }
 @container tmt-ds-scope (max-width: 760px) {
   .tmt-page-list-project-picker[data-empty] {
+    opacity: 0;
     pointer-events: none;
   }
 }
@@ -328,5 +344,13 @@
     > .tmt-data-table-row
     > .tmt-data-table-cell[data-phone='meta']:has(.tmt-page-list-project-picker[data-empty]) {
     position: absolute;
+  }
+  /* A meta line with no chip or count is a line of text, its own height: it sits as close under
+     the title as a chip line's boxes do, rather than centred in a chip's height. */
+  .tmt-page-list-table
+    .tmt-data-table-body
+    > .tmt-data-table-row:not(:has(.tmt-page-list-project, .tmt-page-list-waiting))
+    > .tmt-data-table-cell[data-phone='meta'] {
+    height: auto;
   }
 }

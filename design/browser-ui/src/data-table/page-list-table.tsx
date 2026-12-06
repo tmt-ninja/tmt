@@ -122,7 +122,8 @@ const columns: DataTableColumn<PageListRow>[] = [
     header: 'Updated',
     role: 'time',
     min: 88,
-    max: 104,
+    // Wide enough for its longest value on one line, "16 minutes ago" or "Update time unknown".
+    max: 160,
     fit: true,
     phone: 'meta',
     sortable: true,

@@ -91,6 +91,9 @@ for (const width of [1440, 390])
       ).toHaveAttribute('href', '/#/pages/c0000004-1111-4111-8111-000000000001');
       await expect(rows.last().locator('time')).toHaveCount(0);
       await expect(rows.last().locator('[data-role=time] time')).toHaveCount(0);
+      // The last row rounds with the card, so its focus ring and fill stay inside the corners.
+      await expect(rows.last()).not.toHaveCSS('border-bottom-left-radius', '0px');
+      await expect(rows.last()).not.toHaveCSS('border-bottom-right-radius', '0px');
       await page.screenshot({ path: await capturePath(`2168-archived-${width}-${theme}.png`) });
     });
 
@@ -116,6 +119,17 @@ for (const width of [1440, 390])
       await expect(rows.first().getByRole('link')).toHaveText('Page 001');
       await expect(rows.first()).toHaveCSS('box-shadow', 'none');
       await expect(rows.nth(1)).toHaveCSS('border-top-width', '1px');
+      // Updated keeps its value on one line ("16 minutes ago").
+      if (width === 1440)
+        expect(
+          await rows.locator('[data-role=time] time').evaluateAll((times) =>
+            times.map((time) => {
+              const range = document.createRange();
+              range.selectNodeContents(time);
+              return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+            }),
+          ),
+        ).toEqual(Array(50).fill(1));
       await page.screenshot({ path: await capturePath(`2168-many-${width}-${theme}.png`) });
       const searchTop = (await search.boundingBox())!.y;
       // Each time the list's end comes near, it draws the next 50, until every row is drawn.

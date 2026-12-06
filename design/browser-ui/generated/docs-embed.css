@@ -878,29 +878,44 @@
 }
 
 
-.tmt-page-list-project-picker[data-empty] {
-  opacity: 0;
+.tmt-page-list-project-none {
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-page-list-project-picker[data-empty] > svg {
+  display: none;
 }
 @media (min-width: 761px) {
-  [data-table-row]:hover .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *),
-  [data-table-row]:focus-within
-    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *) {
-    opacity: 1;
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *)
+    > svg {
+    display: block;
+  }
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *)
+    > .tmt-page-list-project-none {
+    display: none;
   }
 }
 @container tmt-ds-scope (min-width: 761px) {
-  [data-table-row]:hover .tmt-page-list-project-picker[data-empty],
-  [data-table-row]:focus-within .tmt-page-list-project-picker[data-empty] {
-    opacity: 1;
+  [data-table-row]:is(:hover, :focus-within) .tmt-page-list-project-picker[data-empty] > svg {
+    display: block;
+  }
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]
+    > .tmt-page-list-project-none {
+    display: none;
   }
 }
+
 @media (max-width: 760px) {
   .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *) {
+    opacity: 0;
     pointer-events: none;
   }
 }
 @container tmt-ds-scope (max-width: 760px) {
   .tmt-page-list-project-picker[data-empty] {
+    opacity: 0;
     pointer-events: none;
   }
 }
@@ -992,6 +1007,13 @@
     > .tmt-data-table-row
     > .tmt-data-table-cell[data-phone='meta']:has(.tmt-page-list-project-picker[data-empty]) {
     position: absolute;
+  }
+  
+  .tmt-page-list-table
+    .tmt-data-table-body
+    > .tmt-data-table-row:not(:has(.tmt-page-list-project, .tmt-page-list-waiting))
+    > .tmt-data-table-cell[data-phone='meta'] {
+    height: auto;
   }
 }
 

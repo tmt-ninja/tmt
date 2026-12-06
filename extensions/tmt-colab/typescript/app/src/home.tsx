@@ -1220,7 +1220,16 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                 </EmptyHeader>
                 <EmptyContent>
                   {port && <CopyCommand command={t.newPageCommand} enabled />}
-                  {newPageAction}
+                  {/* The card has room for the label at every width, unlike the header. */}
+                  <Button
+                    type="button"
+                    onClick={(event) => {
+                      if (event.nativeEvent.isTrusted) setNewPage(true);
+                    }}
+                  >
+                    <Plus aria-hidden="true" />
+                    {t.newPage}
+                  </Button>
                 </EmptyContent>
               </>
             )}

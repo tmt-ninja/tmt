@@ -461,6 +461,7 @@ export function DataTable<Row>({
               type="button"
               variant="ghost"
               size="sm"
+              className="tmt-data-table-bulk-clear"
               aria-label="Clear selection"
               onClick={() => setAll(false)}
             >

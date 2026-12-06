@@ -218,8 +218,45 @@ for (const width of [390, 1440])
         .evaluate((node) => getComputedStyle(node).fontFamily);
       expect(pinFont).toBe(rowFont);
       await page.screenshot({ path: await capturePath(`5972-filled-${width}-${theme}.png`) });
+      const bare = root
+        .locator('[data-page-id]')
+        .filter({ has: page.locator('.tmt-page-list-project-picker[data-empty]') })
+        .first();
+      if (width === 1440) {
+        // At rest (no pointer or focus in the row), an empty Project cell shows the column's
+        // dash; the row's hover brings its "+".
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await expect(bare.locator('.tmt-page-list-project-none')).toBeVisible();
+        await expect(bare.locator('.tmt-page-list-project-picker svg')).toBeHidden();
+        await bare.hover();
+        await expect(bare.locator('.tmt-page-list-project-picker svg')).toBeVisible();
+        await expect(bare.locator('.tmt-page-list-project-none')).toBeHidden();
+        await page.mouse.move(0, 0);
+      } else {
+        // A card whose meta line is text alone has a text line, shorter than a chip line.
+        const chipped = root
+          .locator('[data-page-id]')
+          .filter({ has: page.locator('.tmt-page-list-project') })
+          .first();
+        const height = (row: typeof bare) =>
+          row.locator('[data-role=time]').evaluate((node) => node.getBoundingClientRect().height);
+        expect(await height(bare)).toBeLessThan(await height(chipped));
+      }
       await root.getByRole('checkbox', { name: 'Select Review 2', exact: true }).check();
       await expect(root.getByRole('region', { name: 'Bulk actions' })).toBeVisible();
+      // Clear stays on the count's line, at every width.
+      const bulk = root.getByRole('toolbar', { name: 'Selected rows' });
+      const middle = async (part: ReturnType<typeof bulk.getByRole>) => {
+        const box = (await part.boundingBox())!;
+        return box.y + box.height / 2;
+      };
+      expect(
+        Math.abs(
+          (await middle(bulk.getByRole('status'))) -
+            (await middle(bulk.getByRole('button', { name: 'Clear selection' }))),
+        ),
+      ).toBeLessThanOrEqual(2);
       await page.screenshot({ path: await capturePath(`5972-selected-${width}-${theme}.png`) });
       if (width === 1440) {
         // The other columns take only what their content needs, the title the rest (#6665). In
@@ -253,6 +290,11 @@ for (const width of [390, 1440])
       }
       await mount(page, width, theme, 'none');
       await expect(root.getByText('No pages yet', { exact: true })).toBeVisible();
+      // The empty card's New page keeps its label at every width: the card has the room.
+      const create = root.locator('.page-list-empty').getByRole('button', { name: 'New page' });
+      expect(
+        (await create.getByText('New page', { exact: true }).boundingBox())!.width,
+      ).toBeGreaterThan(20);
       await page.screenshot({ path: await capturePath(`5972-empty-${width}-${theme}.png`) });
       await mount(page, width, theme, 'work', '/?q=no-such-page');
       await expect(root.getByText('No pages match', { exact: true })).toBeVisible();

@@ -899,6 +899,11 @@
 .page-list-search-box > .tmt-rich-input:focus-within {
   border-color: var(--tmt-ui-color-focus);
 }
+/* Typed text keeps a clear inset from the field's end edge, as the search glyph has at its start: a
+   word that would reach the edge starts the next line instead. */
+.page-list-search-box .tmt-rich-input-line {
+  padding-inline-end: var(--tmt-ui-space-m);
+}
 /* The sentinel stays measurable so the list can load its next visible rows. */
 .page-list-end {
   height: 1px;

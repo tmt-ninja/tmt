@@ -1749,6 +1749,17 @@ for (const width of [1440, 390])
       await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
       expect(await flat()).toBe(true);
       await page.screenshot({ path: await capturePath(`2588-search-${width}-${theme}.png`) });
+      // Typed text after the token keeps the field's inset from its end edge: a word that would
+      // reach the edge starts the next line.
+      expect(
+        await page.evaluate(() => {
+          const text = document.activeElement!;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const end = Math.max(...[...range.getClientRects()].map((rect) => rect.right));
+          return text.closest('.page-list-search-box')!.getBoundingClientRect().right - end;
+        }),
+      ).toBeGreaterThanOrEqual(12);
       await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
       expect(await flat()).toBe(true);
       await page.screenshot({ path: await capturePath(`2588-search-by-${width}-${theme}.png`) });

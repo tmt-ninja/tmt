@@ -370,7 +370,14 @@ export function PageListProjectPicker({
           {selected.length > 1 && (
             <span className="tmt-page-list-project-overflow">+{selected.length - 1}</span>
           )}
-          {selected.length === 0 && <Plus aria-hidden="true" />}
+          {selected.length === 0 && (
+            <>
+              <span className="tmt-page-list-project-none" aria-hidden="true">
+                —
+              </span>
+              <Plus aria-hidden="true" />
+            </>
+          )}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
