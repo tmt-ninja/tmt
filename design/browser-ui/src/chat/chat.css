@@ -35,10 +35,6 @@
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-command);
 }
-.tmt-chat-bubble-body pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .tmt-chat-bubble[data-side='agent'] {
   inline-size: auto;
   max-inline-size: none;
@@ -56,15 +52,10 @@
 .tmt-chat-bubble-meta {
   margin-block-end: var(--tmt-ui-space-xs);
 }
-.tmt-chat-bubble-body p {
-  margin: 0;
-}
-.tmt-chat-bubble-body p + p {
-  margin-block-start: var(--tmt-ui-space-xs);
-}
-.tmt-chat-bubble-body :is(ol, ul) {
-  margin: var(--tmt-ui-space-xs) 0;
-  padding-inline-start: var(--tmt-ui-space-l);
+/* A body's blocks are the page's block parts, which bring their own type, lists and code; the
+   bubble only spaces them, as a page does. */
+.tmt-chat-bubble-body > * + * {
+  margin-block-start: var(--tmt-ui-space-s);
 }
 .tmt-chat-bubble-references {
   display: flex;
