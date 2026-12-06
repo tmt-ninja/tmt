@@ -103,37 +103,87 @@ impl<'a> CallerSnapshot<'a> {
         })
     }
 
-    /// Only the driver recognizing this executable reads its argv. A runner that reads
-    /// argv natively never spawns ps for it (#7366): the process's link is read before and
-    /// after, and must agree, so an exit or a reused pid mid-read refuses; a denied or
-    /// unreadable vector refuses too.
+    /// Only the driver recognizing this executable reads its argv (see [`process_text`]).
     pub(crate) fn arguments(&self, pid: u32) -> Result<String, AncestryError> {
-        let native = u64::from(pid);
-        let before = self.runner.process_link(native, self.deadline);
-        if let Some(read) = self.runner.process_argv(native, self.deadline) {
-            let NativeText::Read(argv) = read else {
-                return Err(AncestryError::Unavailable);
-            };
-            let after = self.runner.process_link(native, self.deadline);
-            if before.is_none() || before != after {
-                return Err(AncestryError::Unavailable);
-            }
-            return Ok(argv.join(" "));
-        }
-        let output = query_ps(
+        process_text(
             &self.runner,
-            &[
-                "-o".into(),
-                "args=".into(),
-                "-p".into(),
-                pid.to_string().into(),
-            ],
+            u64::from(pid),
+            PsField::Args,
             self.deadline,
             16384,
         )
-        .map_err(AncestryError::Command)?;
-        String::from_utf8(output.stdout).map_err(|_| AncestryError::Unavailable)
+        .map_err(|error| match error {
+            TextError::Command(error) => AncestryError::Command(error),
+            TextError::Unavailable | TextError::InvalidUtf8 => AncestryError::Unavailable,
+        })
     }
+}
+
+/// The `ps -o` field a [`process_text`] read stands in for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PsField {
+    /// `comm=`: the command name (Linux `/proc/<pid>/comm`, macOS `argv[0]`).
+    Comm,
+    /// `args=`: the argument vector joined with spaces.
+    Args,
+}
+
+/// Why a [`process_text`] read has no text.
+#[derive(Debug)]
+pub(crate) enum TextError {
+    Unavailable,
+    InvalidUtf8,
+    /// The ps read itself failed, such as its deadline.
+    Command(CommandError),
+}
+
+/// One process's `ps -o comm=` or `args=` text. A runner that reads it natively never
+/// spawns ps for it (#7366, #7368): the process's link is read before and after and must
+/// agree, so an exit or a reused pid mid-read refuses, and a denied or unreadable process
+/// refuses too. Only a runner with no native read keeps the bounded ps read (`cap` bytes).
+pub(crate) fn process_text<R: CommandRunner + ?Sized>(
+    runner: &R,
+    pid: u64,
+    field: PsField,
+    deadline: Instant,
+    cap: usize,
+) -> Result<String, TextError> {
+    let before = runner.process_link(pid, deadline);
+    let native = match field {
+        PsField::Comm => runner.process_name(pid, deadline),
+        PsField::Args => runner.process_argv(pid, deadline).map(|read| match read {
+            NativeText::Read(argv) => NativeText::Read(argv.join(" ")),
+            NativeText::Denied => NativeText::Denied,
+            NativeText::Unreadable => NativeText::Unreadable,
+        }),
+    };
+    if let Some(read) = native {
+        let NativeText::Read(text) = read else {
+            return Err(TextError::Unavailable);
+        };
+        let after = runner.process_link(pid, deadline);
+        if before.is_none() || before != after {
+            return Err(TextError::Unavailable);
+        }
+        return Ok(text);
+    }
+    let output = query_ps(
+        &runner,
+        &[
+            "-o".into(),
+            match field {
+                PsField::Comm => "comm=",
+                PsField::Args => "args=",
+            }
+            .into(),
+            "-p".into(),
+            pid.to_string().into(),
+        ],
+        deadline,
+        cap,
+    )
+    .map_err(TextError::Command)?;
+    String::from_utf8(output.stdout).map_err(|_| TextError::InvalidUtf8)
 }
 
 /// The PIDs on `first`'s chain from native parent reads, nearest first, ending before PID 1;
@@ -268,6 +318,41 @@ fn native_link_chain<R: CommandRunner>(
 /// A verified native walk: each link's pid and (when asked for) name, nearest first, and
 /// whether PID 1 ends it.
 type NativeWalk = (Vec<(u64, Option<String>)>, bool);
+
+/// One link of a verified named chain: `(pid, parent, name)`.
+pub(crate) type NamedLink = (u64, u64, String);
+
+/// `first` and its ancestors as `(pid, parent, name)`, nearest first, from one verified
+/// native walk with names (the rules of [`verified_native_walk`]); the last link's parent is
+/// 1 (the anchor, never an entry) or 0. `None` when the runner reads no native links or
+/// names, so the caller may keep its ps read; `Some(Err)` fails closed and is never
+/// completed with ps (#7368).
+pub(crate) fn native_named_links<R: CommandRunner>(
+    runner: &R,
+    first: u64,
+    deadline: Instant,
+) -> Option<Result<Vec<NamedLink>, AncestryError>> {
+    if first <= 1 {
+        return None;
+    }
+    let link = runner.process_link(first, deadline)?;
+    let name = runner.process_name(first, deadline)?;
+    Some((|| {
+        let name = native_name(Some(name))?;
+        let (walked, init) = verified_native_walk(runner, first, (link, Some(name)), deadline)?;
+        let parents: Vec<u64> = walked
+            .iter()
+            .skip(1)
+            .map(|(pid, _)| *pid)
+            .chain([u64::from(init)])
+            .collect();
+        Ok(walked
+            .into_iter()
+            .zip(parents)
+            .map(|((pid, name), parent)| (pid, parent, name.unwrap_or_default()))
+            .collect())
+    })())
+}
 
 /// The name a verified native walk keeps for one link. Another user's process (#7366) is
 /// named by nothing: an empty name no executable matcher accepts, so it never counts as a
@@ -565,7 +650,8 @@ impl PinnedChain {
     }
 }
 
-/// `first` and its ancestors, nearest first, ending before PID 0, with each
+/// `first` and its ancestors, nearest first, ending before PID 1 (a fixed anchor that is
+/// never read) or PID 0, with each
 /// entry's parent and start from one read: native where the runner has it,
 /// else one fixed-locale, UTC `ps` call (so the start tokens equal the native
 /// ones). An entry that is gone, a zombie or unreadable, a link whose parent
@@ -646,6 +732,17 @@ fn read_pinned_chain<R: CommandRunner>(
         });
         if endpoint.map_or(parent == 0, |endpoint| pid == endpoint) {
             return Ok(PinnedChain { links });
+        }
+        // PID 1 is a fixed anchor (#7368): it cannot exit or be reused while its system or
+        // container namespace lives, and it started before every other process, so a link
+        // whose parent is 1 ends the chain there with no read of it (macOS refuses a native
+        // read of launchd to a non-root caller, which cost a ps spawn per hook). PID 1 is
+        // never an entry, so it is never a provider, host or named match.
+        if parent == 1 {
+            return match endpoint {
+                None | Some(1) => Ok(PinnedChain { links }),
+                Some(_) => Err(AncestryError::Unavailable),
+            };
         }
         pid = parent;
     }
@@ -859,20 +956,44 @@ mod tests {
     fn a_native_chain_is_pinned_nearest_first_from_one_read_per_entry() {
         let tree = native_tree();
         let chain = pinned_chain(&tree, 100, soon()).unwrap();
-        assert_eq!(pids(&chain), [100, 90, 80, 1]);
+        assert_eq!(pids(&chain), [100, 90, 80]);
         assert_eq!(
             chain
                 .links()
                 .iter()
                 .map(|link| link.parent)
                 .collect::<Vec<_>>(),
-            [90, 80, 1, 0]
+            [90, 80, 1]
         );
         assert_eq!(chain.position(80), Some(2));
         assert_eq!(chain.position(70), None);
         assert!(
             tree.ps_calls.borrow().is_empty(),
             "no ps call beside native reads"
+        );
+    }
+
+    /// #7368: PID 1 ends a pinned chain as a fixed anchor. Here it has neither a native
+    /// read nor a ps row, so any read of it would refuse; the chain still ends at 1, with
+    /// PID 1 never an entry and no ps call. An endpoint above the anchor is still refused.
+    #[test]
+    fn pid_one_is_an_anchor_that_is_never_read() {
+        let tree = Tree::default()
+            .native(100, 90, 3_000, 500)
+            .native(90, 80, 3_000, 400)
+            .native(80, 1, 2_000, 0);
+        let chain = pinned_chain(&tree, 100, soon()).unwrap();
+        assert_eq!(pids(&chain), [100, 90, 80]);
+        assert_eq!(chain.links().last().unwrap().parent, 1);
+        assert_eq!(chain.position(1), None);
+        assert!(tree.ps_calls.borrow().is_empty(), "no ps call for PID 1");
+        assert!(matches!(
+            pinned_chain_through(&tree, 100, 70, soon()),
+            Err(AncestryError::Unavailable)
+        ));
+        assert_eq!(
+            pids(&pinned_chain_through(&tree, 100, 90, soon()).unwrap()),
+            [100, 90]
         );
     }
 
@@ -892,7 +1013,7 @@ mod tests {
         assert!(pinned_chain(&native_tree(), 100, soon()).is_ok());
         assert_eq!(
             pids(&pinned_chain(&ps("Thu Jan 1 00:50:00 1970"), 100, soon()).unwrap()),
-            [100, 90, 1]
+            [100, 90]
         );
     }
 
@@ -908,7 +1029,7 @@ mod tests {
         };
         assert_eq!(
             pids(&pinned_chain(&tree(3_000, 300_000), 100, soon()).unwrap()),
-            [100, 90, 1]
+            [100, 90]
         );
         assert!(refused(&tree(3_001, 0), 100));
     }
@@ -946,7 +1067,7 @@ mod tests {
                 &pinned_chain(&unreadable("90 1 Thu Jan 1 00:20:00 1970 S\n"), 100, soon())
                     .unwrap()
             ),
-            [100, 90, 1]
+            [100, 90]
         );
     }
 
@@ -959,8 +1080,9 @@ mod tests {
         let deep = (2..=70).fold(Tree::default().native(1, 0, 0, 0), |tree, pid| {
             tree.native(pid, pid - 1, pid, 0)
         });
-        assert!(refused(&deep, 65));
-        assert_eq!(pids(&pinned_chain(&deep, 64, soon()).unwrap()).len(), 64);
+        // PID 1 is an anchor, not an entry: 2..=65 is the longest chain admitted.
+        assert!(refused(&deep, 66));
+        assert_eq!(pids(&pinned_chain(&deep, 65, soon()).unwrap()).len(), 64);
         assert!(refused(&native_tree(), 0));
         assert!(matches!(
             pinned_chain(&native_tree(), 100, Instant::now()),
@@ -970,12 +1092,13 @@ mod tests {
 
     #[test]
     fn the_ps_fallback_reads_one_row_per_entry_in_utc_with_a_fixed_locale() {
-        let tree = Tree::default().ps(100, 1, "Mon Oct 19 07:24:35 2026").ps(
+        let tree = Tree::default().ps(100, 90, "Mon Oct 19 07:24:35 2026").ps(
+            90,
             1,
-            0,
             "Sat Oct 10 13:00:36 2026",
         );
-        assert_eq!(pids(&pinned_chain(&tree, 100, soon()).unwrap()), [100, 1]);
+        // PID 1 is the anchor: two entries, two rows, and no row read for it.
+        assert_eq!(pids(&pinned_chain(&tree, 100, soon()).unwrap()), [100, 90]);
         let calls = tree.ps_calls.borrow();
         assert_eq!(calls.len(), 2);
         for call in calls.iter() {
@@ -1020,10 +1143,11 @@ mod tests {
                 .map(|link| &link.process)
                 .collect::<Vec<_>>()
         );
-        assert_eq!(
-            pids(&native),
-            chain(&UnixCommandRunner, pid, soon()).unwrap()
-        );
+        // The plain chain names PID 1 at its end without reading it; a pinned chain has
+        // no entry for the anchor.
+        let mut plain = chain(&UnixCommandRunner, pid, soon()).unwrap();
+        assert_eq!(plain.pop(), Some(1));
+        assert_eq!(pids(&native), plain);
         assert_eq!(native.position(pid), Some(0));
         // A reaped child is gone for both reads, and its exit is no command error.
         let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
