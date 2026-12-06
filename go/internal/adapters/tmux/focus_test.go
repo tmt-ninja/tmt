@@ -297,3 +297,78 @@ func TestFocusRefusesASecondViewerInEitherAffectedSession(t *testing.T) {
 func fixtureShellWord(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
+
+// This exercises client selection using fixed evidence and never executes tmux.
+func TestInvokerClientSelectsMostRecentSessionViewer(t *testing.T) {
+	const executable = "/fixture/tmux"
+	socket := filepath.Join(t.TempDir(), "fixture.sock")
+	pid, serverPID := os.Getpid(), os.Getppid()
+	c := Client{Path: executable, Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		if spec.Path == "/bin/ps" {
+			const start = "Sat Dec  6 01:02:03 2025 S\n"
+			switch {
+			case strings.Join(spec.Args, " ") == "-A -o pid=,ppid=,comm=":
+				return ports.Bounded{Stdout: []byte(fmt.Sprintf("%d %d caller\n%d 1 server\n", pid, serverPID, serverPID))}, nil
+			case spec.Args[len(spec.Args)-1] == "pid=,lstart=,stat=":
+				var output strings.Builder
+				for _, id := range strings.Split(spec.Args[1], ",") {
+					output.WriteString(id + " " + start)
+				}
+				return ports.Bounded{Stdout: []byte(output.String())}, nil
+			case strings.Join(spec.Args[2:], " ") == "-o lstart= -o stat=":
+				return ports.Bounded{Stdout: []byte(start)}, nil
+			}
+		}
+		if spec.Path != executable {
+			return ports.Bounded{}, fmt.Errorf("unexpected process query: %s %q", spec.Path, spec.Args)
+		}
+		if len(spec.Args) < 4 || spec.Args[1] != "-S" || spec.Args[2] != socket {
+			t.Fatalf("missing exact private socket: %q", spec.Args)
+		}
+		switch spec.Args[3] {
+		case "display-message":
+			if spec.Args[6] == "%2" {
+				return ports.Bounded{Stdout: []byte("$7\n")}, nil
+			}
+			return ports.Bounded{Stdout: []byte("\n")}, nil
+		case "list-panes":
+			if !strings.Contains(strings.Join(spec.Args, " "), "%2") {
+				return ports.Bounded{}, nil
+			}
+			row := []string{socket, strconv.Itoa(serverPID), "", "123", "%2", strconv.Itoa(pid),
+				"", "$7", "board", "@3", "0", "0", "", "sh", "/fixture"}
+			return ports.Bounded{Stdout: []byte(strings.Join(row, "\t") + "\n")}, nil
+		case "list-clients":
+			var output strings.Builder
+			for _, row := range []struct{ name, session, pane, activity string }{
+				{"old-pane", "$7", "%2", "5"},
+				{"latest-pane", "$7", "%5", "20"},
+				{"old-fallback", "$8", "%6", "2"},
+				{"latest-fallback", "$8", "%7", "50"},
+				{"other-session", "$9", "%9", "100"},
+			} {
+				fields := []string{row.name, "/dev/pts/1", strconv.Itoa(pid), row.session, "@3", row.pane, socket, strconv.Itoa(serverPID)}
+				if strings.Contains(spec.Args[len(spec.Args)-1], "client_activity") {
+					fields = append(fields, row.activity)
+				}
+				output.WriteString(strings.Join(fields, "\t") + "\n")
+			}
+			return ports.Bounded{Stdout: []byte(output.String())}, nil
+		default:
+			t.Fatalf("unexpected tmux command: %q", spec.Args)
+			return ports.Bounded{}, nil
+		}
+	})}
+	for _, tc := range []struct{ name, pane, want string }{
+		{"verified_pane_prefers_its_session", "%2", "latest-pane"},
+		{"pane_without_session_uses_tmux_session", "%8", "latest-fallback"},
+		{"popup_uses_tmux_session", "", "latest-fallback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view, err := c.InvokerClient(t.Context(), TmuxCaller{Socket: socket, ServerPID: uint64(serverPID), PaneID: tc.pane, SessionID: "$8"})
+			if err != nil || view.Name != tc.want {
+				t.Fatalf("invoking client = %q (%v), want %q", view.Name, err, tc.want)
+			}
+		})
+	}
+}
