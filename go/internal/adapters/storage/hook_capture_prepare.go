@@ -208,8 +208,12 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		return nil, err
 	}
 	session := binding.Session
+	// An unscoped tmux or external Agy Stop is admitted on the exact row,
+	// runtime and session whether or not the launch owner is retained:
+	// native observe_bound_main_event_with never compares launch_owner
+	// (CLI-29g). The built-in host keeps its exact-owner scope until paired.
 	ownerMatches := session.LaunchOwner != nil && *session.LaunchOwner == p.Owner ||
-		fenced && session.LaunchOwner == nil && unowned
+		fenced && session.LaunchOwner == nil && unowned || agy && unowned && binding.Server.Host != "pty"
 	if !matchBinding(binding, &p.Expected, false) || session.RuntimeState != "running" || !ownerMatches ||
 		session.Runtime == nil || *session.Runtime != p.Runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {

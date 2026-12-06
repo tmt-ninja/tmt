@@ -406,7 +406,11 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 	session := expected.Session
 	hostSupported := expected.Server.Host == "tmux" || expected.Server.Host == "pty" ||
 		externalAgyBinding(expected) && owner == nil
-	if !hostSupported || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
+	// An unscoped tmux or external callback (owner nil) is admitted with a
+	// retained launch owner, as native observe_bound_main_event_with; an
+	// owner-scoped one, and the built-in host until paired, need the exact
+	// owner (CLI-29g). The row fence below stays exact.
+	if !hostSupported || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) && (owner != nil || expected.Server.Host == "pty") ||
 		session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != providerSession ||
 		runtime.PID == expected.PanePID && (owner != nil || expected.PaneIncarnation == nil || *expected.PaneIncarnation != runtime.StartIdentity) ||

@@ -542,7 +542,6 @@ func testOwnedAgyActivityFence(t *testing.T, store *Storage, target func() ports
 		func(p *ports.AgyPreInvocationObservation) { p.Session = "foreign" },
 		func(p *ports.AgyPreInvocationObservation) { p.Target.PreferencesFingerprint = "stale" },
 		func(p *ports.AgyPreInvocationObservation) { p.Target.Binding.PanePID++ },
-		func(p *ports.AgyPreInvocationObservation) { p.Owner = nil },
 		func(p *ports.AgyPreInvocationObservation) {
 			p.Owner = &core.ProcessIncarnation{PID: startup.Owner.PID, StartIdentity: "reused-owner"}
 		},
@@ -563,4 +562,16 @@ func testOwnedAgyActivityFence(t *testing.T, store *Storage, target func() ports
 		requireNoNoticeWrites(t, store, before)
 	}
 	observeTool(valid, true)
+	// Native observe_bound_main_event_with (provider_hook_command.rs:2553-2760)
+	// never compares launch_owner: an unscoped callback from the exact runtime
+	// and session is admitted while the owner is retained. The built-in host
+	// keeps its exact-owner scope until it is paired (CLI-29g).
+	unscoped := valid
+	unscoped.Target, unscoped.Owner, unscoped.Invocation = target(), nil, valid.Invocation+1
+	unscoped.ObservedAtMs += 2
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ObserveAgyPreInvocation(unscoped)
+		requireBindingChange(t, got, err, unscoped.Target.Binding.Server.Host != "pty")
+		return nil
+	})
 }

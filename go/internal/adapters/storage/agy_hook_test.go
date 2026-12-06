@@ -506,13 +506,20 @@ func TestAgyExternalStopCaptureRequiresUnownedBinding(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='external-owner'")
 	refresh()
 	before = noticeChanges(t, store)
-	for _, owner := range []core.ProcessIncarnation{{}, *input.Expected.Session.LaunchOwner} {
-		input.Owner = owner
-		if event, err := store.PrepareHookCapture(ctx, input); err != nil || event != nil {
-			t.Fatalf("owned external Stop prepared with owner %+v: %+v, %v", owner, event, err)
-		}
-		requireNoNoticeWrites(t, store, before)
+	// Native observe_bound_main_event_with (provider_hook_command.rs:2553-2760)
+	// never compares launch_owner: the unscoped external Stop still prepares while the owner is retained
+	// (CLI-29g). External callbacks carry no launch scope, so a scoped owner
+	// still refuses.
+	input.Owner = core.ProcessIncarnation{}
+	if event, err := store.PrepareHookCapture(ctx, input); err != nil || event == nil || event.Capture == nil {
+		t.Fatalf("unscoped Stop on an owned external binding = %+v, %v", event, err)
 	}
+	requireNoNoticeWrites(t, store, before)
+	input.Owner = *input.Expected.Session.LaunchOwner
+	if event, err := store.PrepareHookCapture(ctx, input); err != nil || event != nil {
+		t.Fatalf("owned external Stop prepared with its owner: %+v, %v", event, err)
+	}
+	requireNoNoticeWrites(t, store, before)
 }
 
 func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
@@ -569,8 +576,11 @@ func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
 	}
 	editResumeFixture(t, store, `UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='agy-owner' WHERE id=?`, valid.Expected.ID)
 	valid.Expected.Session.LaunchOwner = &core.ProcessIncarnation{PID: 99, StartIdentity: "agy-owner"}
-	if event, err := store.PrepareHookCapture(ctx, valid); err != nil || event != nil {
-		t.Fatalf("zero owner used an owned Agy binding: %+v, %v", event, err)
+	// Native observe_bound_main_event_with (provider_hook_command.rs:2553-2760)
+	// never compares launch_owner: an unscoped Stop from the exact runtime and
+	// session prepares on a binding that retains its owner (CLI-29g).
+	if event, err := store.PrepareHookCapture(ctx, valid); err != nil || event == nil || event.Capture == nil {
+		t.Fatalf("zero owner on an owned tmux Agy binding = %+v, %v", event, err)
 	}
 	owned := valid
 	owned.Owner = *valid.Expected.Session.LaunchOwner
