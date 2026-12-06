@@ -94,17 +94,20 @@ resolve-target)
   *'"fx1"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_1"}}' ;;
   *'"fx2"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_2"}}' ;;
   *'"fx3"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_3"}}' ;;
+  *'"fx4"'*) printf '%%s\n' '{"ok":{"paneId":"fixture_4"}}' ;;
   *) printf '%%s\n' '{"error":{"code":"not_found","message":"no such pane"}}' ;;
   esac ;;
 snapshot)
   case "$request" in
   *'"panes":["fixture_2"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":"/fixture/work","command":"sh","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
-  *'"panes":["fixture_3"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_3","target":"fx3","cwd":null,"command":"sh","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
+  *'"panes":["fixture_3"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_3","target":"fx3","cwd":null,"command":"sh","panePid":%[4]d,"suggestedName":null,"marker":null}]}}' ;;
+  *'"panes":["fixture_4"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_4","target":"fx4","cwd":null,"command":"sh","panePid":%[4]d,"suggestedName":null,"marker":null}]}}' ;;
   *) printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}' ;;
   esac ;;
 capture)
   case "$request" in
   *'"paneId":"fixture_3"'*) printf '%%s\n' '{"error":{"code":"failed","message":"fixture capture failed"}}' ;;
+  *'"paneId":"fixture_4"'*) kill -TERM $$ ;;
   *'"paneId":"fixture_1"'*'"lines":7'*|*'"lines":7'*'"paneId":"fixture_1"'*) printf '%%s\n' '{"ok":{"text":"worker screen line"}}' ;;
   *'"paneId":"fixture_2"'*'"lines":7'*|*'"lines":7'*'"paneId":"fixture_2"'*) printf '%%s\n' '{"ok":{"text":"open pane line"}}' ;;
   *) printf '%%s\n' '{"error":{"code":"bad_request","message":"unexpected capture"}}' ;;
@@ -215,7 +218,7 @@ esac
 		}
 
 		var lines []string
-		for _, target := range []string{"Worker", "fx1", "fx2", "fx3", "fx9"} {
+		for _, target := range []string{"Worker", "fx1", "fx2", "fx3", "fx4", "fx9"} {
 			lines = append(lines, target+": "+run("check", target, "--lines", "7", "--capture-only", "--json"))
 		}
 		// Without --capture-only a named member may flush held Digest work
@@ -252,6 +255,7 @@ esac
 		`ls fx2: status=0 {"target":"fx2","identity":null,"pane":{"id":"fixture_2","command":"sh","target":"fx2","cwd":"/fixture/work","location":{"host":"fixture"}}}`,
 		`ls fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
 		`fx9: status=3 {"error":{"code":"PANE_NOT_FOUND","message":"Pane target 'fx9' was not found."}}`,
+		`fx4: status=1 {"error":{"code":"ERROR","message":"Failed to capture pane fixture_4 on host fixture: Driver fixture: External command failed: Exit { code: None, signal: Some(15) }"}}`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("Go check of an external pane, missing %s:\n%s", want, got)

@@ -30,6 +30,24 @@ type externalTargetPresence struct {
 // host_servers record (storage/host_servers.rs host_server_id), and
 // reconciles the binding recorded for this host, pane and server; it is
 // named only while active. channel and talk share it.
+// recordExternalServer keys the discovered server by its incarnation, as
+// native external/session.rs resolve_server does through HostServerIds. A
+// failed record is HostError::ServerIds, whose Display reaches the caller
+// through binding_error.rs endpoint_failure (no suggestion for a target).
+// Divergence for the final gap review (Ben decides): the inner text is Go
+// storage's error, not native StorageError Display.
+func recordExternalServer(ctx context.Context, recorder externalServerRecorder, name string,
+	seen host.ExternalDiscovery,
+) (core.ServerEvidence, *output.Failure) {
+	serverID, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: name, SocketPath: seen.Socket,
+		ServerPID: seen.Server.PID, ServerStartTime: seen.Server.StartIdentity}, uint64(wallClock{}.NowMs()))
+	if err != nil {
+		return core.ServerEvidence{}, bindingFailure("RECONCILIATION_FAILED", "Could not record the host server: "+err.Error(), 1)
+	}
+	return core.ServerEvidence{Host: name, ID: serverID, Socket: seen.Socket,
+		PID: seen.Server.PID, StartTime: seen.Server.StartIdentity}, nil
+}
+
 func resolveExternalTarget(ctx context.Context, root home.Root, store ports.Store, approvals host.ExternalApprovals,
 	name, target string,
 ) (externalTargetPresence, *output.Failure) {
@@ -61,13 +79,11 @@ func resolveExternalTarget(ctx context.Context, root home.Root, store ports.Stor
 	if !ok {
 		return presence, checkEndpointFailure()
 	}
-	serverID, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: name, SocketPath: seen.Socket,
-		ServerPID: seen.Server.PID, ServerStartTime: seen.Server.StartIdentity}, uint64(wallClock{}.NowMs()))
-	if err != nil {
-		return presence, checkEndpointFailure()
+	server, failure := recordExternalServer(ctx, recorder, name, seen)
+	if failure != nil {
+		return presence, failure
 	}
-	presence.server = core.ServerEvidence{Host: name, ID: serverID, Socket: seen.Socket,
-		PID: seen.Server.PID, StartTime: seen.Server.StartIdentity}
+	presence.server = server
 	presence.pane = seen.Candidates[0]
 	var entry bindingEntry
 	err = store.Read(ctx, func(tx ports.StoreTx) error {
@@ -76,7 +92,7 @@ func resolveExternalTarget(ctx context.Context, root home.Root, store ports.Stor
 			return err
 		}
 		for _, binding := range bindings {
-			if binding.Server.Host == name && binding.PaneID == resolved.PaneID && binding.Server.ID == serverID {
+			if binding.Server.Host == name && binding.PaneID == resolved.PaneID && binding.Server.ID == server.ID {
 				entry.binding = &binding
 				entry.identity, err = tx.Identities().FindByID(binding.IdentityID)
 				return err
