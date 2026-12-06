@@ -382,6 +382,15 @@ func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failu
 		return *b.caller, nil
 	}
 	claim, failure := resolveCallerClaim(ctx, b.lookup, b.discover)
+	if failure == nil && claim.process.PID == 0 && b.discover != nil {
+		// Native caller.rs resolve checks supplied TMUX and TMUX_PANE with
+		// one display-message on the claimed pane: its ID, socket and server
+		// PID must be the claimed ones (claims_pane).
+		seen, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		if err != nil || seen.Pane != claim.pane || seen.Server.PID != claim.serverPID {
+			failure = callerPaneMissing()
+		}
+	}
 	if failure != nil {
 		return callerClaim{}, bindingFailure("PANE_NOT_FOUND", "Not running inside a resolvable tmux pane.", 3)
 	}
