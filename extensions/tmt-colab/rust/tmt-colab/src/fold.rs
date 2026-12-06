@@ -1202,7 +1202,7 @@ impl Snapshot {
                 crate::page_state::validate_icon(&edit.action, &edit.body).map(drop)
             }
             StructuredKind::Resources if !shell && edit.action == "page.resource" => {
-                crate::resources::apply(base.meta.get("resources"), &edit.body)
+                crate::resources::apply(base.meta.get("resources"), &edit.body, &edit.attribution)
                     .map_err(crate::page::Fault::from)?;
                 Ok(())
             }

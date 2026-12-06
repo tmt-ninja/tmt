@@ -935,6 +935,7 @@ mod tests {
             state: if replied { "replied" } else { "accepted" }.into(),
             reason: None,
             request_id: None,
+            intent_only: false,
             reply: replied.then(|| crate::export::conversations::Reply {
                 request_id: "r".into(),
                 agent_id: "agent".into(),

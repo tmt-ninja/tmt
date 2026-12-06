@@ -708,6 +708,13 @@ resource_key = "url:" + "0" * 64
 resource_state = {"version": 1, "entries": {resource_key: {"title": "Review", "pinned": True, "removed": True}}}
 page("an ordinary page keeps resource overrides", {"resources": resource_state}, True)
 page("a page of blocks keeps resource overrides", blocks_meta(resources=resource_state), True)
+resource_agent = {"id": "50000000-0000-1000-8000-000000000001", "name": "Agent"}
+resource_agent_title = {"value": "Build report", "agent": resource_agent}
+resource_agent_status = {"value": "ci-running", "agent": resource_agent}
+page("resource agent metadata keeps independent provenance",
+     blocks_meta(resources={"version": 1, "entries": {resource_key: {
+         "agentTitle": resource_agent_title, "status": resource_agent_status, "removed": True}}}), True)
+
 page("a dashboard cannot carry resources",
      {"pageType": "shell", "shell": {"version": 1, "items": {}, "order": []}, "resources": resource_state},
      False)
@@ -719,6 +726,10 @@ for name, value in [
     ("false resource flag", {"version": 1, "entries": {resource_key: {"pinned": False}}}),
     ("resource title over its byte limit", {"version": 1, "entries": {resource_key: {"title": "é" * 65}}}),
     ("unknown resource field", {"version": 1, "entries": {resource_key: {"removed": True, "extra": 1}}}),
+    ("unknown resource status", {"version": 1, "entries": {resource_key: {
+        "status": {**resource_agent_status, "value": "not-a-status"}}}}),
+    ("resource agent title without an identity", {"version": 1, "entries": {resource_key: {
+        "agentTitle": {**resource_agent_title, "agent": {"name": "Agent"}}}}}),
 ]:
     page(name, blocks_meta(resources=value), False)
 

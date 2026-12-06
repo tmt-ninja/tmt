@@ -127,6 +127,19 @@ templates and layouts blocks cannot express. Its lookup topics:
 [Work](references/work.md) (`tmt colab skill work`) covers sub-pages. [Dashboard](references/dashboard.md)
 (`tmt colab skill dashboard`) covers data-only dashboard edits.
 
+## Find and update resources
+
+Read this page's admitted Chat and Comments links and files with
+`tmt colab resource ls PAGE --json`. The listing includes the key, first and latest
+occurrence, and the revision for a conditional write. Use the returned key as-is.
+
+Use `tmt colab resource update PAGE KEY --title TITLE --status STATUS --expected-revision REVISION --json`
+to record verified information. Either field can be omitted. Status is one of
+`open`, `in-progress`, `ci-running`, `merged`, or `closed`. Owner titles take precedence.
+The owner can `rename`, `pin`, `remove`, or explicitly `restore` a resource with the
+same revision option. Removed links stay hidden even if they are posted again.
+Share a new link in an admitted Chat reply or Comment on this page to add it.
+
 ## Answer annotations and Chat
 
 Annotation and Chat turns arrive as ordinary TMT requests with Remote's device

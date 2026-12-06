@@ -360,21 +360,7 @@ impl Bundle {
             }
             None => None,
         };
-        let conversations = conversations::Conversations::project(
-            conversations::Capture {
-                space_id: &key.space_id,
-                page_id: page,
-                title: &view.title,
-                epoch: &snapshot.epoch.to_string(),
-                head: conversations::Head {
-                    revision: snapshot.authority.head.revision.to_string(),
-                    statement_hash: hex(&snapshot.authority.head.hash),
-                },
-            },
-            &view.own,
-            &view.signing_keys,
-            &view.status_writers,
-        );
+        let conversations = crate::discussion::project(key, page, &snapshot, &view);
         let json = conversations.json();
         let markdown = conversations.markdown().into_bytes();
         if json.len() + markdown.len() > CONVERSATIONS_BYTES {

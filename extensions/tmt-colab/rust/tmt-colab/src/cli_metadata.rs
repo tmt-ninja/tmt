@@ -1,4 +1,4 @@
-//! Root-local question and creator commands. Routing references are resolved before the existing
+//! Root-local question, creator and resource commands. Routing references are resolved before the existing
 //! conditional content publisher runs; selecting an identity never changes writer authority.
 use crate::cli_management::{fail, resolve_page};
 use clap::{Arg, ArgMatches, Command};
@@ -50,6 +50,108 @@ fn revision() -> Arg {
         .value_parser(crate::revision_token)
         .help("Refuse unless this revision is still current; otherwise use the revision just read")
 }
+pub fn resource_command() -> Command {
+    let mut command = crate::cli_work::spec(
+        "resource",
+        "Manage a page's conversation resources",
+        "Only the page owner can change resources. Removed resources stay removed until explicitly restored.",
+        &[Example {
+            command: "tmt colab resource pin 01234567 url:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --json",
+            note: "Pin a resource by its exact key",
+        }],
+    )
+    .subcommand_required(true)
+    .subcommand(
+        crate::cli_work::spec(
+            "ls",
+            "List resources from this page's Chat and Comments",
+            "Shows admitted links and files in the current epoch, with first and latest provenance.",
+            &[Example {
+                command: "tmt colab resource ls 01234567 --json",
+                note: "Read resource keys and the fenced revision",
+            }],
+        )
+        .arg(crate::cli_grammar::page()),
+    );
+    const ACTIONS: [(&str, &str, &[Example]); 5] = [
+        (
+            "rename",
+            "Set a resource's display title",
+            &[Example {
+                command: "tmt colab resource rename 01234567 url:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \"Release notes\" --json",
+                note: "Use the exact resource key.",
+            }],
+        ),
+        (
+            "pin",
+            "Pin a resource",
+            &[Example {
+                command: "tmt colab resource pin 01234567 url:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --json",
+                note: "Use the exact resource key.",
+            }],
+        ),
+        (
+            "remove",
+            "Hide a resource until explicitly restored",
+            &[Example {
+                command: "tmt colab resource remove 01234567 url:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --json",
+                note: "Use the exact resource key.",
+            }],
+        ),
+        (
+            "restore",
+            "Restore a removed resource",
+            &[Example {
+                command: "tmt colab resource restore 01234567 url:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --json",
+                note: "Use the exact resource key.",
+            }],
+        ),
+        (
+            "update",
+            "Set an agent title or status",
+            &[Example {
+                command: "tmt colab resource update 01234567 url:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --status ci-running --json",
+                note: "Use the exact resource key.",
+            }],
+        ),
+    ];
+    for (name, summary, examples) in ACTIONS {
+        let mut action = crate::cli_work::spec(
+            name,
+            summary,
+            "Uses the exact resource key. An invalid action or stale page revision leaves the page unchanged.",
+            examples,
+        )
+        .arg(crate::cli_grammar::page())
+        .arg(Arg::new("key").required(true).index(2).value_name("RESOURCE_KEY"))
+        .arg(revision());
+        if name == "rename" {
+            action = action.arg(
+                Arg::new("title")
+                    .required(true)
+                    .index(3)
+                    .value_name("TITLE"),
+            );
+        }
+        if name == "update" {
+            action = action
+                .arg(
+                    Arg::new("title")
+                        .long("title")
+                        .value_name("TITLE")
+                        .required_unless_present("status"),
+                )
+                .arg(
+                    Arg::new("status")
+                        .long("status")
+                        .value_parser(tmt_colab::resources::STATUSES),
+                );
+        }
+        command = command.subcommand(action);
+    }
+    command
+}
+
 pub fn state_command() -> Command {
     crate::cli_work::spec(
         "state",
@@ -410,8 +512,9 @@ pub(crate) fn now() -> Result<u64> {
 }
 
 pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
-    let (name, args) = if group == "question" {
-        args.subcommand().expect("required question command")
+    let resource = group == "resource";
+    let (name, args) = if group == "question" || resource {
+        args.subcommand().expect("required metadata command")
     } else {
         (group, args)
     };
@@ -426,8 +529,32 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     store.require_current_schema()?;
     let page_id = resolve_page(&store, &key, args.get_one::<String>("page").expect("page"))?;
     let mut decoder = Decoder::new(std::env::current_exe()?)?;
+    if resource && name == "ls" {
+        let door = crate::door::Door::lookup();
+        let origin = match &door {
+            crate::door::Lookup::Running(door) => Some(door.origin()),
+            _ => None,
+        };
+        let listing = tmt_colab::resources::read(&store, &key, &page_id, &mut decoder, origin)?;
+        store.close()?;
+        let mut output = tmt_cli_style::stream::stdout(args.get_flag("json"));
+        if args.get_flag("json") {
+            writeln!(output, "{}", serde_json::to_string(&listing)?)?;
+        } else {
+            let terminal = output.terminal();
+            let mut rows = vec![("revision", listing.revision)];
+            rows.extend(
+                listing
+                    .resources
+                    .iter()
+                    .map(|row| (row.key.as_str(), format!("{} · {}", row.group, row.title))),
+            );
+            tmt_cli_style::detail::write(&mut output, terminal, "RESOURCES", &rows)?;
+        }
+        return Ok(());
+    }
     // A rename needs only the revision, so it reaches a dashboard too, which has no metadata read.
-    let (current, current_revision) = if matches!(name, "title" | "icon") {
+    let (current, current_revision) = if resource || matches!(name, "title" | "icon") {
         (None, page::revision(&store, &key, &page_id)?)
     } else {
         let read = page::read_metadata(&store, &key, &page_id, &mut decoder)?;
@@ -469,7 +596,25 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     }
     let mut body = json!({});
     let mut identity_verified = None;
-    let (kind, action) = if name == "set" {
+    let (kind, action) = if resource {
+        body["key"] = json!(args.get_one::<String>("key").expect("resource key"));
+        body["op"] = json!(if name == "update" {
+            "agentUpdate"
+        } else {
+            name
+        });
+        if matches!(name, "rename" | "update") {
+            if let Some(title) = args.get_one::<String>("title") {
+                body["title"] = json!(title);
+            }
+        }
+        if name == "update" {
+            if let Some(status) = args.get_one::<String>("status") {
+                body["status"] = json!(status);
+            }
+        }
+        (StructuredKind::Resources, "page.resource")
+    } else if name == "set" {
         for field in ["priority", "next", "blocked"] {
             if let Some(value) = args.get_one::<String>(field) {
                 body[field] = json!(value);
@@ -522,7 +667,7 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
             },
         )
     };
-    if !matches!(name, "creator" | "state" | "set" | "title" | "icon") {
+    if !resource && !matches!(name, "creator" | "state" | "set" | "title" | "icon") {
         body["id"] = json!(args.get_one::<String>("id").expect("id"));
         for field in if name == "add" {
             &["title", "group"][..]
@@ -597,6 +742,17 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
         }
         agent
     });
+    if resource
+        && name == "update"
+        && !display_agent
+            .as_ref()
+            .is_some_and(|agent| agent.get("id").is_some())
+    {
+        return Err(fail(
+            "COLAB_INVALID",
+            "Resource updates require an identified local agent.",
+        ));
+    }
     let expected = args
         .get_one::<String>("expected-revision")
         .map(String::as_str)

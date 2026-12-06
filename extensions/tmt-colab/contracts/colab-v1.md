@@ -3755,7 +3755,7 @@ matching the open page uses its full ID. A reference to another page uses its pr
 as written. An attachment uses its admitted attachment ID. See
 [resource key vectors](vectors/resource-keys-v1.json).
 
-Each entry holds at least one of `title`, `pinned:true`, or `removed:true`. The title is
+Each entry holds at least one of `title`, `pinned:true`, `removed:true`, `agentTitle`, or `status`. A title is
 nonempty, has no surrounding whitespace or control characters, and occupies at most 128 UTF-8
 bytes. False flags, empty entries, unknown fields and unsupported versions are refused. The
 map has at most 512 entries (including tombstones) and at most 65,536 bytes of canonical compact
@@ -3769,7 +3769,21 @@ The owner device changes one entry through the expected-revision metadata action
 refusal leaves the existing value intact. Only explicit restore clears the removal flag. Pinning,
 renaming, and the appearance of another occurrence leave a removal in place. The existing page
 publication receipts and admissions apply.
-The visible index derives from admitted Chat and Comments in the current epoch. A removal
+An identified local agent with the existing CLI write access can use
+`tmt colab resource update PAGE KEY --title TITLE --status STATUS` with either or both flags.
+It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
+with the caller's Core ID and observed display name. The fixed statuses are `open`, `in-progress`,
+`ci-running`, `merged`, and `closed`. The native action derives provenance from the admitted
+write's display attribution. The action body cannot supply it, and the browser owner metadata
+verb does not accept this operation. The owner title takes precedence over the agent title,
+which takes precedence over the title derived from the occurrence. Agent updates leave owner
+title, pin and removal intact. Only an admitted occurrence can add a destination to the index.
+
+The visible index derives from admitted Chat and Comments in the current epoch.
+`tmt colab resource ls PAGE --json` returns the page ID, the revision of that same snapshot,
+and resources with their keys, effective titles, groups, destinations, and first and latest
+provenance. It omits removed resources. The native and browser readers use the same key
+vectors. A removal
 survives a rotation even when its older occurrence is no longer in the index. A new
 occurrence in the new epoch is still hidden until explicit restore.
 

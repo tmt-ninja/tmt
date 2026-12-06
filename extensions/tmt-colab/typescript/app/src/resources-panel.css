@@ -24,6 +24,13 @@
   max-inline-size: 100%;
   text-align: start;
 }
+.resources-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  margin-block-start: var(--tmt-ui-space-xs);
+}
 .resources-removed-toggle {
   display: flex;
   align-items: center;

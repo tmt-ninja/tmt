@@ -378,6 +378,7 @@ fn grammar() -> Command {
             .subcommand(cli_work::subpage_command())
             .subcommand(cli_work::summary_command())
             .subcommand(cli_metadata::question_command())
+            .subcommand(cli_metadata::resource_command())
             .subcommand(cli_template::command())
             .subcommand(
                 tmt_cli_style::command(&PAGE)
@@ -532,7 +533,7 @@ fn run(matches: &clap::ArgMatches) -> Result<()> {
     if command == "subpage" || command == "summary" {
         return cli_work::run(&root, command, args);
     }
-    if command == "question" {
+    if matches!(command, "question" | "resource") {
         return cli_metadata::run(&root, command, args);
     }
     let json_output = args.get_flag("json");

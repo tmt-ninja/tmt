@@ -1461,12 +1461,15 @@ fn edited_structured_projection(
             }
         }
         StructuredKind::Resources if !shell && edit.action == "page.resource" => {
-            let next = crate::resources::apply(base["meta"].get("resources"), &edit.body).map_err(
-                |fault| match fault {
-                    crate::resources::Fault::Invalid => DecodeFault::InvalidInput,
-                    crate::resources::Fault::Capacity => DecodeFault::Capacity,
-                },
-            )?;
+            let next = crate::resources::apply(
+                base["meta"].get("resources"),
+                &edit.body,
+                &edit.attribution,
+            )
+            .map_err(|fault| match fault {
+                crate::resources::Fault::Invalid => DecodeFault::InvalidInput,
+                crate::resources::Fault::Capacity => DecodeFault::Capacity,
+            })?;
             let meta = expected["meta"]
                 .as_object_mut()
                 .ok_or(DecodeFault::InvalidInput)?;

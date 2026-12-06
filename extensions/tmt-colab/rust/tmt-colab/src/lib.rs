@@ -39,7 +39,7 @@ pub mod readers;
 pub mod registration;
 mod rekeyer;
 pub mod repair;
-mod resources;
+pub mod resources;
 pub mod sections;
 pub mod serve_release;
 pub mod settings;

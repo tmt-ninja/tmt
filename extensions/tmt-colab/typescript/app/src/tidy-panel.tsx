@@ -71,14 +71,14 @@ export function TidyTodos({
   );
 }
 
-/** The To-dos tab's one action: ask the page's agent to tidy the checklists (#7157). */
-export function TidySend({
-  owner,
+/** A footer action that opens Chat and sends one request to the page's agent. */
+export function PageAgentSend({
+  label,
   disabled,
   reason,
   send,
 }: {
-  owner: string | undefined;
+  label: string;
   disabled: boolean;
   /** Why Send is unavailable, read with it while it is. */
   reason?: string;
@@ -86,11 +86,11 @@ export function TidySend({
 }) {
   const reasonId = useId();
   return (
-    <div className="tidy-send">
+    <div className="page-agent-send">
       <BrowserAction
         type="button"
         variant="primary"
-        label={text.tidy.send(owner)}
+        label={label}
         disabled={disabled}
         disabledReason={disabled ? reason : undefined}
         disabledReasonId={reasonId}

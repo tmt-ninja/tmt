@@ -3119,7 +3119,10 @@ fn resource_removal_survives_a_new_baseline_and_only_the_restore_update_clears_i
         decoder.prepare_structured_batch(batch, &before.projection, &too_long, None),
         Err(DecodeFault::Capacity)
     ));
-    for op in ["remove", "pin", "restore"] {
+    let agent = json!({"id": "50000000-0000-1000-8000-000000000001", "name": "Agent"});
+    let agent_title = json!({"value": "Agent title", "agent": agent});
+    let status = json!({"value": "ci-running", "agent": agent});
+    for op in ["remove", "pin", "agentUpdate", "restore"] {
         let batch = || UpdateBatch {
             namespace: Namespace::Content,
             baseline: &baseline.update,
@@ -3127,11 +3130,22 @@ fn resource_removal_survives_a_new_baseline_and_only_the_restore_update_clears_i
         };
         let before = decoder.decode(batch(), Role::Editor, None).unwrap();
         gone(before.child_pid);
+        let (body, attribution) = if op == "agentUpdate" {
+            (
+                json!({"key": key, "op": op, "title": "Agent title", "status": "ci-running"}),
+                json!({"writerId": WRITER, "timeMs": 1000, "displayAgent": agent}),
+            )
+        } else {
+            (
+                json!({"key": key, "op": op}),
+                json!({"writerId": WRITER, "timeMs": 1000}),
+            )
+        };
         let edit = StructuredEdit {
             kind: StructuredKind::Resources,
             action: "page.resource".into(),
-            body: json!({"key": key, "op": op}),
-            attribution: json!({"writerId": WRITER, "timeMs": 1000}),
+            body,
+            attribution,
         };
         let prepared = decoder
             .prepare_structured_batch(batch(), &before.projection, &edit, None)
@@ -3154,7 +3168,10 @@ fn resource_removal_survives_a_new_baseline_and_only_the_restore_update_clears_i
         let entry = match op {
             "remove" => json!({"removed": true}),
             "pin" => json!({"removed": true, "pinned": true}),
-            "restore" => json!({"pinned": true}),
+            "agentUpdate" => {
+                json!({"removed": true, "pinned": true, "agentTitle": agent_title, "status": status})
+            }
+            "restore" => json!({"pinned": true, "agentTitle": agent_title, "status": status}),
             _ => unreachable!(),
         };
         let mut expected = before.projection;

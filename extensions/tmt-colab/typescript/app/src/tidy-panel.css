@@ -61,7 +61,7 @@
   width: 12px;
   height: 12px;
 }
-.tidy-send {
+.page-agent-send {
   display: grid;
   padding: var(--tmt-ui-space-m) var(--tmt-ui-space-l);
 }

@@ -231,7 +231,7 @@ import { PageSizeSection, usePageSize } from './page-size.js';
 import { SourceDraft } from './use-page-editor.js';
 import { PageSource } from './page-source.js';
 import { useOwnerActivity } from './owner-activity.js';
-import { TidySend, TidyTodos } from './tidy-panel.js';
+import { PageAgentSend, TidyTodos } from './tidy-panel.js';
 import { usePagePanels } from './use-page-panels.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
@@ -1972,7 +1972,7 @@ function OpenPage({
   const toggleSelectionMode = useRef<() => void>(() => {});
   const escapeAnnotation = useRef<() => void>(() => {});
   const chatBusy = useRef(false);
-  const [tidySend, setTidySend] = useState<{
+  const [pageAgentSend, setPageAgentSend] = useState<{
     pageId: string;
     binding: typeof snapshot.binding;
     request: QuickChatSend;
@@ -2327,26 +2327,26 @@ function OpenPage({
     openReferenced.current(thread.ref, { markStatusSeen: false });
   }, [state, snapshot.id, view.threads]);
 
-  const tidyCreator = creatorTarget(view);
+  const pageCreator = creatorTarget(view);
   // Legacy page creation records the recipient ID and its display byline separately.
-  const diagramCreator = tidyCreator && {
-    ...tidyCreator,
-    label: tidyCreator.label ?? view.originalAuthor,
+  const diagramCreator = pageCreator && {
+    ...pageCreator,
+    label: pageCreator.label ?? view.originalAuthor,
   };
-  const tidyAvailable =
+  const pageAgentSendAvailable =
     !discussionBlocked && !recoveryRequired && !!pageBinding?.discussion && !!pageBinding.ask;
-  const tidyRequestCurrent =
-    tidySend?.pageId === snapshot.id &&
-    tidySend.binding === pageBinding &&
-    tidySend.request.creator.agentId === tidyCreator?.agentId &&
-    tidySend.request.creator.machineId === tidyCreator?.machineId &&
+  const pageAgentSendCurrent =
+    pageAgentSend?.pageId === snapshot.id &&
+    pageAgentSend.binding === pageBinding &&
+    pageAgentSend.request.creator.agentId === pageCreator?.agentId &&
+    pageAgentSend.request.creator.machineId === pageCreator?.machineId &&
     panel === 'chat' &&
-    tidyAvailable;
+    pageAgentSendAvailable;
   useEffect(() => {
-    if (tidySend && !tidyRequestCurrent) setTidySend(undefined);
-  }, [tidySend, tidyRequestCurrent]);
+    if (pageAgentSend && !pageAgentSendCurrent) setPageAgentSend(undefined);
+  }, [pageAgentSend, pageAgentSendCurrent]);
   // The rail's Tidy opens the To-dos tab; only the tab's Send asks the page's agent (#7157).
-  const tidyOffered = view.pageType === 'blocks' && !!tidyCreator && !archived;
+  const tidyOffered = view.pageType === 'blocks' && !!pageCreator && !archived;
   // A To-dos tab withdrawn while it shows (the page is archived, or its creator is gone) closes its
   // panel rather than leaving a selected tab that no longer exists.
   useEffect(() => {
@@ -2355,36 +2355,36 @@ function OpenPage({
   // One owner busy state for every action that asks the page's agent (#7157): restrictive only.
   const ownerActivity = useOwnerActivity(
     liveError || archived ? undefined : pageBinding?.ask,
-    tidyCreator,
+    pageCreator,
     view.agentActivity,
   );
   // The recorded creator's name, else the name its agent row gives it.
   const ownerName = diagramCreator?.label ?? ownerActivity?.name;
   const ownerBusy = ownerActivity?.state === 'working' ? text.ownerBusy(ownerName) : undefined;
-  const tidyBlocked = !tidyAvailable
+  const pageAgentSendBlocked = !pageAgentSendAvailable
     ? text.tidy.unavailable
     : ownerBusy
       ? ownerBusy
-      : tidySend
+      : pageAgentSend
         ? text.tidy.sending
         : chatUnsent
           ? text.tidy.unsent
           : !draftsReady
             ? text.tidy.unavailable
             : undefined;
-  const sendTidy = (button: HTMLButtonElement) => {
-    if (chatBusy.current || tidyBlocked !== undefined || !tidyCreator) return;
-    chatOpener.current = floatingTidy.current ?? button;
+  const sendPageAgent = (body: string, opener: HTMLButtonElement) => {
+    if (chatBusy.current || pageAgentSendBlocked !== undefined || !pageCreator) return;
+    chatOpener.current = opener;
     const id = crypto.randomUUID();
-    setTidySend({
+    setPageAgentSend({
       pageId: snapshot.id,
       binding: pageBinding,
       request: {
         id,
-        body: text.tidyChecklistsPrompt,
-        creator: tidyCreator,
+        body,
+        creator: pageCreator,
         consumed: () =>
-          setTidySend((current) => (current?.request.id === id ? undefined : current)),
+          setPageAgentSend((current) => (current?.request.id === id ? undefined : current)),
       },
     });
     openChat();
@@ -4159,7 +4159,7 @@ function OpenPage({
                     diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
                     diagramTellBlocked={ownerBusy}
                     onTellDiagram={
-                      tidyAvailable
+                      pageAgentSendAvailable
                         ? (id, report, trigger) => {
                             const block = trigger.closest<HTMLElement>('[data-block-id]');
                             if (block?.dataset.blockId !== id) return;
@@ -4474,7 +4474,7 @@ function OpenPage({
                     <AnnotationInput
                       connectionPresentation={connectionPresentation}
                       archived={archived}
-                      creationRecipient={item.diagramReport ? diagramCreator : tidyCreator}
+                      creationRecipient={item.diagramReport ? diagramCreator : pageCreator}
                       binding={pageBinding.ask}
                       discussion={pageBinding.discussion}
                       anchor={item.selector}
@@ -4643,17 +4643,30 @@ function OpenPage({
                     openOriginal={openResourceSource}
                   />
                 ) : null,
+              footer:
+                pageCreator && !archived ? (
+                  <PageAgentSend
+                    label={text.resources.askAgent}
+                    disabled={pageAgentSendBlocked !== undefined}
+                    reason={pageAgentSendBlocked}
+                    send={(button) =>
+                      sendPageAgent(text.resources.updatePrompt, floatingChat.current ?? button)
+                    }
+                  />
+                ) : undefined,
             };
           return tab.id === 'tidy'
             ? {
                 body: <TidyTodos groups={todoGroups} counts={todoCounts} />,
                 // A page without to-dos still offers Send: the agent tidies the whole page (Ben, #7157).
                 footer: (
-                  <TidySend
-                    owner={ownerName}
-                    disabled={tidyBlocked !== undefined}
-                    reason={tidyBlocked}
-                    send={sendTidy}
+                  <PageAgentSend
+                    label={text.tidy.send(ownerName)}
+                    disabled={pageAgentSendBlocked !== undefined}
+                    reason={pageAgentSendBlocked}
+                    send={(button) =>
+                      sendPageAgent(text.tidyChecklistsPrompt, floatingTidy.current ?? button)
+                    }
                   />
                 ),
               }
@@ -4697,7 +4710,7 @@ function OpenPage({
                             onBusy={(busy) => {
                               chatBusy.current = busy;
                             }}
-                            quickChatSend={tidyRequestCurrent ? tidySend.request : undefined}
+                            quickChatSend={pageAgentSendCurrent ? pageAgentSend.request : undefined}
                             onUnsent={setChatUnsent}
                             recovered={chatRecovery}
                             onDraft={(edit) => keepDraft(CHAT_DRAFT, edit)}

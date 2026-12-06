@@ -123,11 +123,21 @@ pub fn convert(
     coded: &dyn Fn(usize) -> bool,
     written: &[(usize, usize)],
 ) -> Converted {
+    convert_with_links(chars, coded, written, &|url| safe_url(url, &LINK_SCHEMES))
+}
+
+/// Read the same Markdown structure under a caller's link policy without admitting block marks.
+pub(crate) fn convert_with_links(
+    chars: &[char],
+    coded: &dyn Fn(usize) -> bool,
+    written: &[(usize, usize)],
+    valid_link: &dyn Fn(&str) -> bool,
+) -> Converted {
     let mut nodes = Vec::new();
     let mut start = 0;
     for (at, c) in chars.iter().enumerate().chain([(chars.len(), &'\n')]) {
         if *c == '\n' {
-            nodes.extend(parse(chars, start, at));
+            nodes.extend(parse(chars, start, at, valid_link));
             start = at + 1;
         }
     }
@@ -290,7 +300,12 @@ fn bracket_mid(chars: &[char], open: usize, end: usize) -> Option<usize> {
 }
 
 /// `(url)` after `]`: balanced parentheses, no space, and the link rule.
-fn link_tail(chars: &[char], mid: usize, end: usize) -> Option<(usize, String)> {
+fn link_tail(
+    chars: &[char],
+    mid: usize,
+    end: usize,
+    valid_link: &dyn Fn(&str) -> bool,
+) -> Option<(usize, String)> {
     let mut depth = 0usize;
     let mut at = mid + 2;
     while at < end {
@@ -298,7 +313,7 @@ fn link_tail(chars: &[char], mid: usize, end: usize) -> Option<(usize, String)> 
             '(' => depth += 1,
             ')' if depth == 0 => {
                 let url: String = chars[mid + 2..at].iter().collect();
-                return safe_url(&url, &LINK_SCHEMES).then_some((at, url));
+                return valid_link(&url).then_some((at, url));
             }
             ')' => depth -= 1,
             c if c.is_whitespace() || c.is_control() => return None,
@@ -338,7 +353,7 @@ fn span_tail(chars: &[char], mid: usize, end: usize) -> Option<(usize, TailMarks
 }
 
 /// The constructs in `[from, end)`, one line, left to right.
-fn parse(chars: &[char], from: usize, end: usize) -> Vec<Node> {
+fn parse(chars: &[char], from: usize, end: usize, valid_link: &dyn Fn(&str) -> bool) -> Vec<Node> {
     let mut nodes = Vec::new();
     let mut at = from;
     while at < end {
@@ -359,7 +374,7 @@ fn parse(chars: &[char], from: usize, end: usize) -> Vec<Node> {
         }
         if c == '[' {
             let tail = bracket_mid(chars, at, end).and_then(|mid| match chars.get(mid + 1) {
-                Some('(') if mid + 1 < end => link_tail(chars, mid, end)
+                Some('(') if mid + 1 < end => link_tail(chars, mid, end, valid_link)
                     .map(|(close, url)| (mid, close, vec![("link", Some(url))])),
                 Some('{') if mid + 1 < end => {
                     span_tail(chars, mid, end).map(|(close, marks)| (mid, close, marks))
@@ -372,7 +387,7 @@ fn parse(chars: &[char], from: usize, end: usize) -> Vec<Node> {
                     mid,
                     close,
                     marks,
-                    children: parse(chars, at + 1, mid),
+                    children: parse(chars, at + 1, mid, valid_link),
                 });
                 at = close + 1;
             } else {
@@ -394,7 +409,7 @@ fn parse(chars: &[char], from: usize, end: usize) -> Vec<Node> {
                     len,
                     close,
                     mark,
-                    children: parse(chars, at + len, close),
+                    children: parse(chars, at + len, close, valid_link),
                 });
                 at = close + len;
             } else {
