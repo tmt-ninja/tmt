@@ -170,6 +170,13 @@ function fromMarkdownLists(tree: Block[]): PastedBlock[] | undefined {
       if (!list(block, 0)) return undefined;
     } else if (block.kind === 'paragraph') {
       out.push(paragraph(block.children));
+    } else if (block.kind === 'heading') {
+      // A page has two heading sizes: `#` and `##` take the larger one, as a message draws them.
+      out.push({
+        ...paragraph(block.children),
+        type: 'heading',
+        props: { level: block.level === 3 ? 3 : 2 },
+      });
     } else {
       return undefined;
     }

@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Ellipsis, ListChecks, MessageCircle, MessagesSquare, MousePointer2 } from 'lucide-react';
+import { TextBlock } from '../src/blocks/index.js';
 import { BrowserChatBubble } from '../src/chat/index.js';
 import { BrowserMenu } from '../src/menu.js';
 import { BrowserSidePanel, BrowserSideRail } from '../src/side-rail/index.js';
@@ -145,10 +146,14 @@ function SideRailExample({
                     body: (
                       <>
                         <BrowserChatBubble side="own" ownLabel="You" time="2 min ago">
-                          <p>How does the outline strip show while the menu is closed?</p>
+                          <TextBlock>
+                            How does the outline strip show while the menu is closed?
+                          </TextBlock>
                         </BrowserChatBubble>
                         <BrowserChatBubble side="agent" name="tmt-gui-lead" time="2 min ago">
-                          <p>It stays at the page’s right edge and opens on hover.</p>
+                          <TextBlock>
+                            It stays at the page’s right edge and opens on hover.
+                          </TextBlock>
                         </BrowserChatBubble>
                       </>
                     ),

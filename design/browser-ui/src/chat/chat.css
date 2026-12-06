@@ -28,27 +28,24 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+/* Only the person's own turn is a bubble: the neutral command surface with the primary text. An
+   agent's turn has no bubble; its text sits on the panel at the panel's full width, like a page. */
 .tmt-chat-bubble[data-side='own'] {
   margin-inline-start: auto;
-  color: var(--tmt-ui-color-on-accent);
-  background: var(--tmt-ui-color-accent-fill);
-}
-.tmt-chat-bubble[data-side='own'] .tmt-chat-bubble-body a {
-  color: var(--tmt-ui-color-on-accent);
-  text-decoration: underline;
-}
-.tmt-chat-bubble[data-side='own'] .tmt-chat-bubble-body :focus-visible {
-  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-on-accent);
-  outline-offset: var(--tmt-ui-rule-width);
+  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-surface-command);
 }
 .tmt-chat-bubble-body pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .tmt-chat-bubble[data-side='agent'] {
-  margin-inline-end: auto;
+  inline-size: auto;
+  max-inline-size: none;
+  padding-inline: 0;
+  border-radius: 0;
   color: var(--tmt-ui-color-text);
-  background: var(--tmt-ui-surface-command);
+  background: none;
 }
 .tmt-chat-bubble-meta,
 .tmt-chat-composer-hint,

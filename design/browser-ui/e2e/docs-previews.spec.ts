@@ -365,11 +365,18 @@ for (const [width, theme] of [
       await link.evaluate((element) => {
         const style = getComputedStyle(element);
         const bubble = getComputedStyle(element.closest('.tmt-chat-bubble')!);
+        // The own bubble is the neutral command surface: its link is the page's underlined text
+        // link, and focus is the app's own ring.
+        const probe = document.createElement('span');
+        probe.style.outlineColor = 'var(--tmt-ui-color-focus)';
+        element.append(probe);
+        const focus = getComputedStyle(probe).outlineColor;
+        probe.remove();
         return (
           style.color === bubble.color &&
           style.color !== bubble.backgroundColor &&
           style.outlineStyle === 'solid' &&
-          style.outlineColor === style.color &&
+          style.outlineColor === focus &&
           style.textDecorationLine.includes('underline')
         );
       }),

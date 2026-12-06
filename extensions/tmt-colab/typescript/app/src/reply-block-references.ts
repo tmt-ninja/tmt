@@ -160,18 +160,18 @@ export function blockReferenceRanges(value: string, scope: ReplyBlockScope) {
 }
 
 /** Project the Markdown body for display, leaving the admitted reply string untouched. Code
- * and formatted links keep their literal text. Only this page's block token, or a page token the
- * space's list names, can supply a chip. */
+ * and formatted links keep their literal text. Only admitted references can supply a chip. */
 export function projectReplyBlockReferences(
   tree: readonly Block[],
   scope?: ReplyBlockScope,
   pageScope?: ReplyPageScope,
 ) {
   const cited = new Map<string, Citation>();
-  const inline = (nodes: readonly Inline[]): Inline[] =>
+  // A table cell containing just a citation still reads as the cited name.
+  const inline = (nodes: readonly Inline[], inPlace = false): Inline[] =>
     nodes.flatMap((node): Inline[] => {
       if (node.kind === 'strong' || node.kind === 'emphasis') {
-        const children = inline(node.children);
+        const children = inline(node.children, inPlace);
         return children.length ? [{ ...node, children }] : [];
       }
       if (node.kind !== 'text') return [node];
@@ -190,14 +190,21 @@ export function projectReplyBlockReferences(
       const rest = node.value.slice(last);
       // Citations on lines of their own belong to the chips alone; one inside a sentence reads as
       // its block's name there, so the sentence never keeps a gap (#7026).
-      return (bare + rest).trim() ? [{ ...node, value: labelled + rest }] : [];
+      return inPlace || (bare + rest).trim() ? [{ ...node, value: labelled + rest }] : [];
     });
   const bodies = (blocks: readonly Block[]): Block[] =>
     blocks.flatMap((block): Block[] => {
       switch (block.kind) {
-        case 'paragraph': {
+        case 'paragraph':
+        case 'heading': {
           const children = inline(block.children);
           return children.length ? [{ ...block, children }] : [];
+        }
+        case 'table': {
+          const cell = (children: readonly Inline[]) => inline(children, true);
+          return [
+            { ...block, head: block.head.map(cell), rows: block.rows.map((row) => row.map(cell)) },
+          ];
         }
         case 'code':
           return [block];

@@ -36,7 +36,7 @@ import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js'
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
 import { usePageHierarchy } from './page-hierarchy.js';
-import { usePageLinks } from './page-link-bar.js';
+import { OutsideLinkContext, usePageLinks } from './page-link-bar.js';
 import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
 import { blockTree } from './block-projection.js';
@@ -1605,6 +1605,7 @@ function OpenPage({
   const {
     reset: resetPageLinks,
     request: requestPageLink,
+    outside: requestOutsideLink,
     bar: pageLinkBar,
   } = usePageLinks({
     base: () => (publicEntry() ? entryMount().href : location.href),
@@ -5094,7 +5095,9 @@ function OpenPage({
                   <ReplyPageReferenceContext value={replyPageScope}>
                     <ReplyBlockReferenceContext value={replyBlockScope}>
                       <ThreadSendFailureProvider key={snapshot.id}>
-                        {content}
+                        <OutsideLinkContext value={requestOutsideLink}>
+                          {content}
+                        </OutsideLinkContext>
                       </ThreadSendFailureProvider>
                     </ReplyBlockReferenceContext>
                   </ReplyPageReferenceContext>
