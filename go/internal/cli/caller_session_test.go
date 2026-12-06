@@ -124,9 +124,11 @@ func TestCallerSessionWorkerRefusalsAreHintedAndSuppressed(t *testing.T) {
 	}
 	observe := func(runner *callerSessionRunner, session string, caller func() callerSessionEnvironment) string {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), callerSessionBudget)
-		defer cancel()
-		return observeCallerSessionCandidate(ctx, runner,
+		// The store reads take the test's context: this unit pins the
+		// refusal logic, not -race store timing. The worker keeps its
+		// production budget through discovery.deadline, and the
+		// direct-session e2e rows exercise the real 500 ms path.
+		return observeCallerSessionCandidate(t.Context(), runner,
 			callerSessionCandidate{harness: core.DriverCodex, session: core.CallerSession{Session: session}},
 			callerSessionDiscovery{root: root, executable: "/fixture/tmt-go", deadline: time.Now().Add(callerSessionBudget), nowMs: 5000},
 			caller)
