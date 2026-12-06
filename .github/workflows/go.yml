@@ -318,6 +318,7 @@ jobs:
                   ("test/native/response.test.ts", "accepts the one-megabyte stdin boundary without truncation"),
                   ("test/native/response.test.ts", "keeps identical retries immutable and rejects conflicting bodies without mutation"),
                   ("test/native/response.test.ts", "keeps storage-only reply/result independent from malformed config and tmux"),
+                  ("test/native/response.test.ts", "reports unavailable results and sanitized errors for unknown, pending, and expired requests"),
                   ("test/native/response.test.ts", "rejects invalid file and stdin sources before finalization"),
                   ("test/native/response.test.ts", "maps an open stdin past the five-second input deadline without finalizing"),
                   ("test/native/response.test.ts", "rejects input before creating storage and validates receipts before reading stdin"),
