@@ -147,12 +147,12 @@ func (r configShow) HumanDiagnostic(w io.Writer) error {
 func runConfig(ctx context.Context, root home.Root, inv invocation) output.Report {
 	files, err := configFiles(root)
 	if err != nil {
-		return configFailure(err)
+		return configFileFailure(err)
 	}
 	if len(inv.path) == 1 || inv.path[1] == "show" {
 		values, global, err := readSettings(files)
 		if err != nil {
-			return configFailure(err)
+			return configFileFailure(err)
 		}
 		if values["user.name"].source == "default" {
 			var login any
@@ -179,6 +179,18 @@ func configFailure(err error) *output.Failure {
 	failure := &output.Failure{Code: "ERROR", Message: err.Error(), Status: 1}
 	if errors.Is(err, config.ErrChanged) {
 		failure.Suggestion = "Read the current settings with " + flavor.Binary + " config show before retrying"
+	}
+	return failure
+}
+
+func configFileFailure(err error) *output.Failure {
+	failure := configFailure(err)
+	var invalid *config.DocumentError
+	switch {
+	case errors.As(err, &invalid):
+		failure.Code = "CONFIG_ERROR"
+	case !errors.Is(err, config.ErrChanged):
+		failure.Code = "INTERNAL_ERROR"
 	}
 	return failure
 }
@@ -249,7 +261,7 @@ func setConfig(ctx context.Context, files config.Files, key, text string, global
 func applyConfigSetting(ctx context.Context, files config.Files, scope config.Scope, path string, value any, message string) output.Report {
 	container, key := splitSettingPath(path)
 	plan, err := files.Prepare(scope, func(doc config.Document) error {
-		target, err := settingsContainer(doc, container)
+		target, err := settingsContainer(doc, files.Path(scope), container)
 		if err != nil {
 			return err
 		}
@@ -274,7 +286,7 @@ func applyConfigSetting(ctx context.Context, files config.Files, scope config.Sc
 		err = plan.Apply(ctx, true)
 	}
 	if err != nil {
-		return configFailure(err)
+		return configFileFailure(err)
 	}
 	return configChange{message}
 }
@@ -305,7 +317,7 @@ func clearConfig(ctx context.Context, files config.Files, args []string) output.
 		if _, exists := doc[container]; !exists {
 			return errNoLocalOverride
 		}
-		target, err := settingsContainer(doc, container)
+		target, err := settingsContainer(doc, files.Path(config.Local), container)
 		if err != nil {
 			return err
 		}
@@ -321,7 +333,7 @@ func clearConfig(ctx context.Context, files config.Files, args []string) output.
 		err = plan.Apply(ctx, true)
 	}
 	if err != nil && !errors.Is(err, errNoLocalOverride) {
-		return configFailure(err)
+		return configFileFailure(err)
 	}
 	return configChange{message}
 }

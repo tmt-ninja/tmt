@@ -33,6 +33,20 @@ var (
 
 type Document map[string]json.RawMessage
 
+// DocumentError reports an invalid configuration file or setting.
+type DocumentError struct{ err error }
+
+func (e *DocumentError) Error() string { return e.err.Error() }
+func (e *DocumentError) Unwrap() error { return e.err }
+
+func InvalidSetting(path, field, expected string) error {
+	return &DocumentError{fmt.Errorf("Invalid configuration in %s (%s): must be %s.", path, field, expected)}
+}
+
+func invalidJSON(path string, cause error) error {
+	return &DocumentError{fmt.Errorf("Invalid JSON in %s: %w", path, cause)}
+}
+
 // Files resolves the same global and workspace documents for reads and edits.
 type Files struct {
 	global string
@@ -80,7 +94,7 @@ func (f Files) Read(scope Scope) (Document, error) {
 	path := f.Path(scope)
 	current, err := read(path)
 	if err != nil {
-		return nil, err
+		return nil, invalidJSON(path, err)
 	}
 	return parse(path, scope, current.data)
 }
@@ -289,14 +303,14 @@ func parse(path string, scope Scope, content []byte) (Document, error) {
 		return doc, nil
 	}
 	if !utf8.Valid(content) {
-		return nil, fmt.Errorf("Invalid JSON in %s: invalid UTF-8", path)
+		return nil, invalidJSON(path, errors.New("invalid UTF-8"))
 	}
 	if err := json.Unmarshal(content, &doc); err != nil {
 		var kind *json.UnmarshalTypeError
 		if errors.As(err, &kind) {
 			return nil, objectError(path, "<root>")
 		}
-		return nil, fmt.Errorf("Invalid JSON in %s: %w", path, err)
+		return nil, invalidJSON(path, err)
 	}
 	if doc == nil {
 		return nil, objectError(path, "<root>")
@@ -317,5 +331,5 @@ func parse(path string, scope Scope, content []byte) (Document, error) {
 }
 
 func objectError(path, field string) error {
-	return fmt.Errorf("Invalid configuration in %s (%s): must be a non-null object.", path, field)
+	return InvalidSetting(path, field, "a non-null object")
 }

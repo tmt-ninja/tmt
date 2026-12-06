@@ -228,7 +228,7 @@ func projectSettingFields(global, local config.Document, files config.Files, fie
 				doc, path, source = local, "$config."+field.key, "local"
 			}
 			container, property := splitSettingPath(path)
-			target, err := settingsContainer(doc, container)
+			target, err := settingsContainer(doc, files.Path(scope), container)
 			if err != nil {
 				return nil, err
 			}
@@ -243,7 +243,7 @@ func projectSettingFields(global, local config.Document, files config.Files, fie
 					continue
 				}
 			}
-			return nil, fmt.Errorf("Invalid configuration in %s (%s): must be %s.", files.Path(scope), path, field.expected)
+			return nil, config.InvalidSetting(files.Path(scope), path, field.expected)
 		}
 		settings[field.key] = setting
 	}
@@ -258,14 +258,14 @@ func splitSettingPath(path string) (container, key string) {
 	return before, after
 }
 
-func settingsContainer(doc config.Document, name string) (config.Document, error) {
+func settingsContainer(doc config.Document, path, name string) (config.Document, error) {
 	if name == "" {
 		return doc, nil
 	}
 	values := make(config.Document)
 	if raw, ok := doc[name]; ok {
 		if err := json.Unmarshal(raw, &values); err != nil || values == nil {
-			return nil, fmt.Errorf("Invalid %s configuration: must be a non-null object.", name)
+			return nil, config.InvalidSetting(path, name, "a non-null object")
 		}
 	}
 	return values, nil
