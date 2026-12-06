@@ -376,13 +376,27 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 }
 
 func canAdmitInitialHookKey(snapshot *core.ResumeSnapshot) bool {
-	return snapshot.PriorBinding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) && snapshot.Selected == nil
+	return unadmittedHookKey(snapshot) && snapshot.Selected == nil
+}
+
+// unadmittedHookKey is a binding with no session key yet: a hand-started
+// provider just bound, by hand or by native bind_remembered.
+func unadmittedHookKey(snapshot *core.ResumeSnapshot) bool {
+	return snapshot.PriorBinding.Session == (core.BindingSessionState{RuntimeState: "unknown"})
 }
 
 func admitIndependentHookKey(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
 	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
 ) *core.ResumeSnapshot {
 	initial := *current.PriorBinding
+	if unadmittedHookKey(current) && current.Selected != nil {
+		// Native bind_remembered continues the start as Caller::Bound:
+		// observe_bound_lifecycle_event_with commits the driver's Started
+		// proposal through commit_session (provider_hook_command.rs:1853,
+		// :2384), which re-remembers the session under fenced preferences.
+		// adopt_initial_session's no-remembered gate is the prompt/Stop path.
+		return commitBoundStart(ctx, store, current, incarnation, driver, session, read)
+	}
 	if canAdmitInitialHookKey(current) {
 		event := ports.InitialSessionAdoption{Expected: initial, Fence: current.Fence, Runtime: incarnation,
 			Driver: driver, ProviderSession: session, ObservedAtMs: hookNowMs()}
@@ -414,6 +428,36 @@ func admitIndependentHookKey(ctx context.Context, store ports.Store, current *co
 	return current
 }
 
+func commitBoundStart(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	incarnation core.ProcessIncarnation, driver core.DriverName, session string, read func() (*core.ResumeSnapshot, error),
+) *core.ResumeSnapshot {
+	binding := *current.PriorBinding
+	next, ok := proposeCallerSession(driver, binding.Session, incarnation, session, livenessAlive)
+	if !ok {
+		return nil
+	}
+	mode := core.ResumeRuntimeDefault
+	if driver == core.DriverCodex {
+		mode = core.ResumeRuntimeEmbedded
+	}
+	var committed bool
+	if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		committed, err = tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+			Expected: binding, Fence: current.Fence, Next: next, Driver: driver, Mode: mode,
+			ProviderSession: session, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	}); err != nil || !committed {
+		return nil
+	}
+	current, err := read()
+	if err != nil || current == nil {
+		return nil
+	}
+	return current
+}
+
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
 	lifecycle claude.Lifecycle, model *string,
 ) (output.Report, bool) {
@@ -428,7 +472,7 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 	) output.Report {
 		// Native provider_hook_command.rs:299–334 admits the first proved
 		// key before running the normal independent startup observation.
-		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && canAdmitInitialHookKey(current) {
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && unadmittedHookKey(current) {
 			current = admitIndependentHookKey(ctx, store, current, runtime, core.DriverClaude, lifecycle.Session, read)
 			if current == nil {
 				return hookReport{}
