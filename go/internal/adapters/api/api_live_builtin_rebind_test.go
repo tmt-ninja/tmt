@@ -32,6 +32,15 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 		t.Fatalf("build hook caller fixture: %v\n%s", err, out)
 	}
 	answers := map[string][]string{}
+	// Not compared: each arm's session preference and binding rows after
+	// the member-pane start, logged by the parent (run 47671883578: Go gave
+	// the unbound hint where native rebound Worker).
+	dumps := map[string]string{}
+	defer func() {
+		for name, dump := range dumps {
+			t.Logf("%s state after the member-pane start:\n%s", name, dump)
+		}
+	}()
 	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
 		t.Cleanup(w.closeAll)
 		var got []string
@@ -171,6 +180,7 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 			fmt.Sprintf("member pane remembered hint=%t stderr=%t worker=%s",
 				strings.Contains(string(stdout), "this pane has no identity"), len(stderr) != 0, presence))
 		t.Logf("%s member pane: unbind=%s %s stdout=%q stderr=%q ls=%s", w.rt.name, unbindStatus, unbindOut, stdout, stderr, listed.Stdout)
+		dumps[w.rt.name] = dumpTables(w, "identity_session_preferences", "bindings")
 		answers[w.rt.name] = got
 	})
 	t.Logf("go: %q", answers["go"])
@@ -183,4 +193,43 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 	if native, ok := answers["native"]; ok && strings.Join(native, "\n") != strings.Join(answers["go"], "\n") {
 		t.Fatalf("remembered start in a built-in terminal\n    go: %q\nnative: %q", answers["go"], native)
 	}
+}
+
+// dumpTables renders every row of the named tables, read-only, for logs.
+func dumpTables(w *liveAPIWorld, tables ...string) string {
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(filepath.Join(w.root, w.rt.database)))
+	if err != nil {
+		return err.Error()
+	}
+	defer db.Close()
+	var out strings.Builder
+	for _, table := range tables {
+		rows, err := db.QueryContext(w.ctx, "SELECT * FROM "+table)
+		if err != nil {
+			fmt.Fprintf(&out, "%s: %v\n", table, err)
+			continue
+		}
+		columns, _ := rows.Columns()
+		for rows.Next() {
+			values := make([]any, len(columns))
+			pointers := make([]any, len(columns))
+			for i := range values {
+				pointers[i] = &values[i]
+			}
+			if rows.Scan(pointers...) != nil {
+				continue
+			}
+			fields := make([]string, len(columns))
+			for i, column := range columns {
+				value := values[i]
+				if bytes, ok := value.([]byte); ok {
+					value = string(bytes)
+				}
+				fields[i] = fmt.Sprintf("%s=%v", column, value)
+			}
+			fmt.Fprintf(&out, "%s: %s\n", table, strings.Join(fields, " "))
+		}
+		_ = rows.Close()
+	}
+	return out.String()
 }

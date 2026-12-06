@@ -28,6 +28,14 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	const message = "tmt-held-builtin-item"
 	answers := map[string][]string{}
+	// The parent logs each arm's change cursor per step: a passing
+	// subtest's own logs are not printed.
+	cursors := map[string][]string{}
+	defer func() {
+		for name, steps := range cursors {
+			t.Logf("%s change cursor: %s", name, strings.Join(steps, " "))
+		}
+	}()
 	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
 		t.Cleanup(w.closeAll)
 		var terminals, ids []string
@@ -67,7 +75,7 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 			defer db.Close()
 			var value int64
 			_ = db.QueryRowContext(w.ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&value)
-			t.Logf("%s change cursor after %s: %d", w.rt.name, step, value)
+			cursors[w.rt.name] = append(cursors[w.rt.name], fmt.Sprintf("%s=%d", step, value))
 		}
 		cursor("world")
 		record := func(label string, status int, answer string) {
