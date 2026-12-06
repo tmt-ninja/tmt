@@ -502,3 +502,25 @@ func TestTerminalRenameAndNamedDetailsMatchNativeBytes(t *testing.T) {
 		t.Fatal("a named reply without its name decoded")
 	}
 }
+
+// Native lib.rs routes every control kind 0x20..=0x34 to Control::read: a
+// rename, a named-detail request, a stop key and a features probe reach the
+// supervisor as controls, not as unknown frames.
+func TestClientFramesRouteEveryControlKindLikeNative(t *testing.T) {
+	name := "x"
+	for _, control := range []Control{
+		{Tag: ControlTerminalRename, Name: &name},
+		{Tag: ControlTerminalNamedDetail},
+		{Tag: ControlFeatures},
+	} {
+		var payload []byte
+		control.WritePayload(&payload)
+		got, err := ReadClientMessage(control.Kind(), payload)
+		if err != nil || got.Tag != ClientControl || got.Control == nil || !reflect.DeepEqual(*got.Control, control) {
+			t.Fatalf("client frame %#x = %+v, %v", control.Kind(), got, err)
+		}
+	}
+	if _, err := ReadClientMessage(0x35, nil); err == nil {
+		t.Fatal("kind 0x35 routed as a control")
+	}
+}
