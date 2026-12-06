@@ -93,7 +93,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	selector := inv.operands[0]
 	var identity *core.Identity
 	var binding *core.Binding
-	var remembered bool
+	var resume *core.ResumeSnapshot
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		identity, err = core.ResolveIdentity(tx.Identities(), selector)
@@ -104,8 +104,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 		if err != nil || binding == nil {
 			return err
 		}
-		resume, err := tx.Bindings().ReadResume(identity.ID)
-		remembered = resume != nil && resume.Selected != nil
+		resume, err = tx.Bindings().ReadResume(identity.ID)
 		return err
 	})
 	if err != nil {
@@ -114,12 +113,12 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	if identity == nil {
 		return identityMissing(selector)
 	}
-	if binding != nil && !remembered {
-		return bindingFailure("RESUME_UNAVAILABLE", stopNoRememberedSession, 1)
-	}
-	report = app.stopWithAuxiliaryCleanup(ctx, root, inv.has("close"), *identity, binding, nil)
+	// Native stop_command.rs: the same verified stop as identity.stop.
+	binder := newBindingCLI(app.store, nil)
+	binder.root = root
+	report, _ = app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume)
 	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
-		return bindingFailure("PANE_NOT_CLOSED", ended.PaneReason, 1)
+		return stopRefusal("PANE_NOT_CLOSED", ended.PaneReason)
 	}
 	return report
 }
@@ -146,108 +145,62 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 	binding *core.Binding, fence *stopAPIFence,
 ) output.Report {
 	stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
-	if binding == nil || binding.Session.Runtime == nil {
-		return app.finishStop(ctx, closePane, stopped, identity, binding)
-	}
-	if binding.Session.RuntimeState == "ended" && fence == nil {
-		stopped.Outcome = "already_ended"
-		return app.finishStop(ctx, closePane, stopped, identity, binding)
-	}
 	if binding.PanePID > math.MaxInt32 || binding.Session.Runtime.PID > math.MaxInt32 {
-		return stopRefused()
+		return stopRefusal("RUNTIME_CONFLICT", "Could not verify a private main foreground for the recorded agent. Nothing was signalled.")
 	}
-	var client tmux.Client
-	var err error
 	observer := runtime.Observer{Process: process.Runner{}}
-	if fence == nil {
-		if binding.Server.Host != "tmux" || app.tmux == nil || binding.Session.LaunchOwner == nil {
-			return stopRefused()
-		}
-		client, err = app.tmux()
-		if err != nil {
-			return stopRefused()
-		}
-		observer.Process = client.Process
-	}
 	expected := runtime.Incarnation{PID: int(binding.Session.Runtime.PID), Start: binding.Session.Runtime.StartIdentity}
 	visible, err := observer.Observe(ctx, expected.PID)
 	if err != nil {
 		return bindingFailure("PROCESS_ERROR", "Could not observe the recorded agent.", 1)
 	}
-	if visible.Match(expected) == runtime.Gone {
-		if fence != nil {
-			stopped.Outcome = "already_ended"
-			return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
-		}
-		if err := settleForeground(ctx, app.store, *binding, ""); err != nil {
-			return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended.", 1)
-		}
+	switch visible.Match(expected) {
+	case runtime.Gone:
 		stopped.Outcome = "already_ended"
-		return app.finishStop(ctx, closePane, stopped, identity, binding)
-	}
-	if visible.Match(expected) != runtime.Alive {
-		if fence != nil {
-			return bindingFailure("RUNTIME_CONFLICT", "The old agent is suspended or its process could not be verified.", 1)
-		}
-		return stopRefused()
+		return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
+	case runtime.Alive:
+	default:
+		return stopRefusal("RUNTIME_CONFLICT", "The old agent is suspended or its process could not be verified.")
 	}
 	if expected.PID == int(binding.PanePID) {
-		if fence != nil {
-			return bindingFailure("RUNTIME_CONFLICT", "The agent is the pane process; stopping it would close the pane.", 1)
-		}
-		return stopRefused()
+		return stopRefusal("RUNTIME_CONFLICT", "The agent is the pane process; stopping it would close the pane.")
 	}
-	if fence != nil && fence.evidence(ctx) != core.BindingActive {
-		return bindingFailure("RUNTIME_CONFLICT", "The old agent is alive but its pane ownership is no longer verified.", 1)
+	if fence.evidence(ctx) != core.BindingActive {
+		return stopRefusal("RUNTIME_CONFLICT", "The old agent is alive but its pane ownership is no longer verified.")
 	}
 
 	stopper := verifiedstop.Stopper{Observer: observer}
-	ref := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
+	saved := fence.resume.Selected
 	prove := func(ctx context.Context) (runtime.Incarnation, error) {
-		if fence != nil {
-			saved := fence.resume.Selected
-			if fence.evidence(ctx) != core.BindingActive ||
-				saved.Driver == core.DriverCodex && saved.Mode != "embedded" {
-				return runtime.Incarnation{}, nil
-			}
-			return observer.MainInPane(ctx, expected.PID, int(binding.PanePID), string(saved.Driver))
+		if fence.evidence(ctx) != core.BindingActive ||
+			saved.Driver == core.DriverCodex && saved.Mode != "embedded" {
+			return runtime.Incarnation{}, nil
 		}
-		probe, err := client.ProbeBinding(ctx, ref)
-		if err != nil {
-			return runtime.Incarnation{}, err
-		}
-		provider, err := observer.ProveBoundMain(ctx, identity, *binding, probe)
-		return provider.Incarnation, err
+		return observer.MainInPane(ctx, expected.PID, int(binding.PanePID), string(saved.Driver))
 	}
 	if main, err := prove(ctx); err != nil || main != expected {
-		if fence != nil {
-			saved := fence.resume.Selected
-			return bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf(
-				"The %s driver cannot prove a private main foreground for this %s runtime; shared/channel servers are not stopped.",
-				saved.Driver, saved.Mode), 1)
-		}
-		return stopRefused()
+		return stopRefusal("RESUME_UNSUPPORTED", fmt.Sprintf(
+			"The %s driver cannot prove a private main foreground for this %s runtime; shared/channel servers are not stopped.",
+			saved.Driver, saved.Mode))
 	}
 
 	// Serialize the final proof and one TERM with binding replacement.
 	// Wait only after releasing SQLite's writer so the owner can settle.
 	var pending verifiedstop.Pending
 	err = app.store.Write(ctx, func(tx ports.StoreTx) error {
-		if fence != nil {
-			recorded, err := tx.Bindings().ReadResume(identity.ID)
-			if err != nil {
-				return err
-			}
-			if !reflect.DeepEqual(recorded, &fence.resume) {
-				return bindingFailure("IDENTITY_CONFLICT", "The member's saved identity, binding or session changed before the stop.", 5)
-			}
+		recorded, err := tx.Bindings().ReadResume(identity.ID)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(recorded, &fence.resume) {
+			return stopRefusal("IDENTITY_CONFLICT", "The member's saved identity, binding or session changed before the stop.")
 		}
 		fresh, err := tx.Bindings().FindByIdentity(identity.ID)
 		if err != nil {
 			return err
 		}
 		if !reflect.DeepEqual(fresh, binding) {
-			return bindingFailure("IDENTITY_CONFLICT", "The agent's binding changed before stop.", 5)
+			return stopRefusal("IDENTITY_CONFLICT", "The agent's binding changed before stop.")
 		}
 		all, err := tx.Bindings().List()
 		if err != nil {
@@ -255,13 +208,11 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 		}
 		for _, other := range all {
 			if other.ID != binding.ID && other.Session.Runtime != nil && *other.Session.Runtime == *binding.Session.Runtime {
-				return stopRefused()
+				return stopRefusal("RUNTIME_CONFLICT", "Could not verify a private main foreground for the recorded agent. Nothing was signalled.")
 			}
 		}
 		pending, err = stopper.Request(ctx, expected, int(binding.PanePID), prove)
-		if fence != nil {
-			fence.signalled = pending.Signalled()
-		}
+		fence.signalled = pending.Signalled()
 		return err
 	})
 	if err != nil {
@@ -274,7 +225,7 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 	if err := pending.Wait(ctx); err != nil {
 		return stopTransportFailure(err)
 	}
-	if fence == nil || binding.Session.LaunchOwner != nil {
+	if binding.Session.LaunchOwner != nil {
 		if err := settleForeground(ctx, app.store, *binding, ""); err != nil {
 			return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended; it may have already stopped.", 1)
 		}
@@ -283,10 +234,7 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 	if pending.Signalled() {
 		stopped.Outcome = "stopped"
 	}
-	if fence != nil {
-		return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
-	}
-	return app.finishStop(ctx, closePane, stopped, identity, binding)
+	return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
 }
 
 func (app application) finishAPIStop(ctx context.Context, closePane bool, stopped stopReport,
@@ -404,8 +352,14 @@ func endedCloseBinding(binding core.Binding) core.Binding {
 	return expected
 }
 
-func stopRefused() *output.Failure {
-	return bindingFailure("RUNTIME_CONFLICT", "Could not verify a private main foreground for the recorded agent. Nothing was signalled.", 5)
+// stopRefusal is native binding_error.rs refusal for a stop: exit 5 for a
+// runtime or identity conflict, else 1.
+func stopRefusal(code, reason string) *output.Failure {
+	status := 1
+	if code == "RUNTIME_CONFLICT" || code == "IDENTITY_CONFLICT" {
+		status = 5
+	}
+	return bindingFailure(code, reason, status)
 }
 
 func stopTransportFailure(err error) *output.Failure {
