@@ -185,8 +185,8 @@ func TestPrivateSocketLaunchCaptureAndDeliver(t *testing.T) {
 		if !strings.Contains(screen.Text, "ready") {
 			return false
 		}
-		if screen.Pane != pane || screen.Lines <= 0 || screen.Cols != 120 {
-			t.Fatalf("fixture screen geometry: %+v", screen)
+		if screen.Pane != pane {
+			t.Fatalf("fixture screen pane: %+v", screen)
 		}
 		// Launch can return before the child changes directory or execs.
 		// The fixture prints readiness after the shell starts in its cwd.

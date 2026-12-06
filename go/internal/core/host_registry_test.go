@@ -37,8 +37,13 @@ func TestRegisteredHostsReserveTargetsOncePerProcess(t *testing.T) {
 	if addressed, err := AddressesPane(records, "h1"); err != nil || !addressed {
 		t.Fatalf("h1 addresses a pane = %t, %v", addressed, err)
 	}
-	if _, err := ResolveIdentity(records, "h1"); !errors.Is(err, ErrNamePaneTarget) {
-		t.Fatalf("resolving the target h1 = %v", err)
+	// Native find_by_name refuses the target as a name; native
+	// resolve_identity (explicit selection) only finds no identity.
+	if _, err := FindIdentityByName(records, "h1"); !errors.Is(err, ErrNamePaneTarget) {
+		t.Fatalf("finding the target h1 by name = %v", err)
+	}
+	if found, err := ResolveIdentity(records, "h1"); err != nil || found != nil {
+		t.Fatalf("selecting the target h1 = %+v, %v", found, err)
 	}
 	legacy := &Identity{ID: "legacy", Name: "h1", CanonicalName: "h1"}
 	records.byName["h1"] = legacy

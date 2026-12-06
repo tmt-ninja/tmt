@@ -45,7 +45,7 @@ func TestRunTakesProviderLaunchDefaultsFromTheFile(t *testing.T) {
 		if failure != nil {
 			t.Fatal(failure)
 		}
-		plan, failure := prepareRun(t.Context(), root, inv, nil, providers)
+		plan, failure := prepareRun(t.Context(), root, inv, runCallerHosts{}, providers)
 		if failure != nil {
 			t.Fatalf("%v: %+v", args, failure)
 		}
@@ -71,7 +71,7 @@ func TestRunTakesProviderLaunchDefaultsFromTheFile(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	if _, refused := prepareRun(t.Context(), root, inv, nil, providers); refused == nil || refused.Code != "CHANNEL_UNSUPPORTED" ||
+	if _, refused := prepareRun(t.Context(), root, inv, runCallerHosts{}, providers); refused == nil || refused.Code != "CHANNEL_UNSUPPORTED" ||
 		refused.Message != "Provider env from providers.toml changes the child environment and is unsupported by message channels." {
 		t.Fatalf("channel with a changing file env = %+v", refused)
 	}
@@ -82,7 +82,7 @@ func TestRunTakesProviderLaunchDefaultsFromTheFile(t *testing.T) {
 	plain, failure := prepareRun(t.Context(), root, func() invocation {
 		inv, _ := parse([]string{"run", "--", "Member", wrapper})
 		return inv
-	}(), nil, providers)
+	}(), runCallerHosts{}, providers)
 	if failure != nil || plain.fileSettings || slices.Contains(plain.command.Env, "PROVIDER_FIXTURE_ONLY=set") {
 		t.Fatalf("an unknown program took provider defaults: %+v %v", plain, failure)
 	}

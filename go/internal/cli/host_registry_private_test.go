@@ -100,9 +100,15 @@ func TestApprovedHostTargetIsNoNameMatchesNative(t *testing.T) {
 		results[rt.name] = strings.Join(rows, "\n")
 		t.Logf("%s:\n%s", rt.name, results[rt.name])
 	}
-	if strings.Count(results["go"], "PANE_TARGET") == 0 && strings.Count(results["go"], "pane target") == 0 &&
-		strings.Count(results["go"], "INVALID_NAME") == 0 {
-		t.Fatalf("Go treated the approved target h1 as a name:\n%s", results["go"])
+	// Native validate_name refuses the target as a new name; stop's
+	// resolve_identity (stop_command.rs:84) only finds no identity.
+	for _, want := range []string{
+		`"identity create h1 --json" -> 1 {"error":{"code":"INVALID_NAME","message":"Identity name must not look like a pane target."}}`,
+		`"stop h1 --json" -> 3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity 'h1' was not found."}}`,
+	} {
+		if !strings.Contains(results["go"], want) {
+			t.Fatalf("Go with the approved target h1, missing %s:\n%s", want, results["go"])
+		}
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {
 		t.Fatalf("approved target h1\nGo:\n%s\nnative:\n%s", results["go"], native)

@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -70,7 +69,7 @@ func TestAgyDigestEmptyResponseMatchesNative(t *testing.T) {
 // The fake provider remains the real, independently verified ancestor of
 // both the CLI parent and worker. Seed only the already-admitted coordinates:
 // the ordinary Antigravity callback and launch paths are separate slices.
-func TestPrivateAgyStopPublishesExactDigestOnce(t *testing.T) {
+func TestPrivateAgyStopLeavesDigestPending(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	world := t.TempDir()
@@ -171,28 +170,17 @@ func TestPrivateAgyStopPublishesExactDigestOnce(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM focus_checklists").Scan(&checklists); err != nil || checklists != 0 {
 		t.Fatalf("mismatched session claimed %d checklists: %v", checklists, err)
 	}
-	raw := stage("digest")
-	var handoff struct {
-		Decision string `json:"decision"`
-		Reason   string `json:"reason"`
+	for _, name := range []string{"digest", "repeat"} {
+		if got := stage(name); got != "{}" {
+			t.Fatalf("%s callback produced %q", name, got)
+		}
 	}
-	if err := json.Unmarshal([]byte(raw), &handoff); err != nil || handoff.Decision != "continue" ||
-		!strings.Contains(handoff.Reason, "Private pending Digest item") {
-		t.Fatalf("Antigravity handoff = %q, %v", raw, err)
-	}
-	var exact bytes.Buffer
-	encoder := json.NewEncoder(&exact)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(handoff); err != nil || raw != strings.TrimSuffix(exact.String(), "\n") {
-		t.Fatalf("Antigravity handoff bytes = %q, want %q, %v", raw, exact.String(), err)
-	}
-	if got := stage("repeat"); got != "{}" {
-		t.Fatalf("repeat callback produced %q", got)
-	}
-	var state string
-	if err := db.QueryRowContext(ctx, "SELECT count(*), min(state) FROM focus_checklists WHERE identity_id=?", identity.ID).
-		Scan(&checklists, &state); err != nil || checklists != 1 || state != "delivered" {
-		t.Fatalf("settled checklists = %d/%q, %v", checklists, state, err)
+	var pending int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM focus_checklists WHERE identity_id=?1),
+		(SELECT count(*) FROM focus_items WHERE identity_id=?1)`, identity.ID).
+		Scan(&checklists, &pending); err != nil || checklists != 0 || pending != 1 {
+		t.Fatalf("Agy Stop changed Digest state: checklists=%d pending=%d: %v", checklists, pending, err)
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "-l", "quit")
 	server.Run("send-keys", "-t", pane.PaneID, "Enter")

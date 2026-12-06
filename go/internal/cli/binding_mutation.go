@@ -65,7 +65,9 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	var externalTarget host.ResolvedExternalTarget
 	var externalHost string
 	approvals := host.ReadExternalApprovals(b.root)
-	if selection.renameAuto {
+	if selection.renameAuto && b.externalCaller != nil {
+		rawName = inv.operands[0]
+	} else if selection.renameAuto {
 		claim, failure := b.callerClaim(ctx)
 		if failure != nil {
 			return failure
@@ -115,28 +117,23 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
 	return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
 		b.store = store
+		if selection.renameAuto && b.externalCaller != nil {
+			entry, failure := b.bindExternalCaller(ctx, b.root, b.externalCaller, selection)
+			if failure != nil {
+				return failure
+			}
+			endpoint, err := approvals.OpenAdoption(ctx, process.Runner{}, entry.binding.PaneID)
+			if err != nil || endpoint == nil {
+				return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+			}
+			return b.externalBoundReport(ctx, entry, endpoint)
+		}
 		if externalTarget.PaneID != "" {
 			entry, endpoint, failure := b.bindExternalTarget(ctx, approvals, externalHost, externalTarget, selection)
 			if failure != nil {
 				return failure
 			}
-			// Native applies Bound cosmetics before naming the agent.
-			if _, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *entry.identity); err != nil {
-				return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
-			}
-			names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *entry.identity)
-			if failure != nil {
-				return failure
-			}
-			report := bindingSuccess(entry)
-			report.badge = nil
-			report.document = struct {
-				boundIdentityDocument
-				AgentName map[string]string    `json:"agentName,omitempty"`
-				Warnings  []map[string]string  `json:"warnings,omitempty"`
-				Session   bindingCallerSession `json:"session"`
-			}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
-			return guardedAddSuccess{report, names.diagnostic, names.hint}
+			return b.externalBoundReport(ctx, entry, endpoint)
 		}
 		entry, failure := b.bind(ctx, ref, caller, selection)
 		if failure != nil {
@@ -146,6 +143,28 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		report.badge.enabled = &enabled
 		return report
 	})
+}
+
+// externalBoundReport is native's Bound presentation on an approved
+// external host, for an explicit target or the caller's own pane.
+func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry, endpoint *host.ExternalAdoption) output.Report {
+	// Native applies Bound cosmetics before naming the agent.
+	if _, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *entry.identity); err != nil {
+		return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+	}
+	names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *entry.identity)
+	if failure != nil {
+		return failure
+	}
+	report := bindingSuccess(entry)
+	report.badge = nil
+	report.document = struct {
+		boundIdentityDocument
+		AgentName map[string]string    `json:"agentName,omitempty"`
+		Warnings  []map[string]string  `json:"warnings,omitempty"`
+		Session   bindingCallerSession `json:"session"`
+	}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
+	return guardedAddSuccess{report, names.diagnostic, names.hint}
 }
 
 // Resolve the external pane in preflight before reading binding settings.
@@ -203,7 +222,9 @@ func bindingSuccess(entry bindingEntry) bindingReport {
 
 func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, caller callerClaim) bool {
 	if caller.process.PID == 0 {
-		return b.paneDetails(ctx, ref) != nil
+		// One read of the exact pane, never the whole inventory.
+		listed, err := b.host.PaneListed(ctx, ref)
+		return err == nil && listed
 	}
 	host, ok := b.host.(markedHost)
 	if !ok {

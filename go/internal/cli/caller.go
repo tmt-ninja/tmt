@@ -32,6 +32,10 @@ type callerSelector struct {
 	discover callerDiscovery
 	lookup   func(string) (string, bool)
 	probe    func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	// snapshot observes the caller's own pane like native current_snapshot
+	// (server identity, then one scoped list-panes); probe stays the
+	// recorded-binding probe. A selector without one observes with probe.
+	snapshot func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
 }
 
 func newTmuxClient() (tmux.Client, error) {
@@ -59,6 +63,13 @@ func systemCaller(client func() (tmux.Client, error)) callerSelector {
 				return core.EndpointProbe{}, err
 			}
 			return tmuxClient.ProbeBinding(ctx, pane)
+		},
+		snapshot: func(ctx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+			tmuxClient, err := client()
+			if err != nil {
+				return core.EndpointProbe{}, err
+			}
+			return tmuxClient.SnapshotPane(ctx, pane)
 		},
 	}
 }
@@ -131,6 +142,15 @@ func (s callerSelector) observeCallerWithError(ctx context.Context, retry bool) 
 		}
 		return callerClaim{}, core.EndpointProbe{}, failure, false, nil
 	}
+	if claim.process.PID == 0 && s.discover != nil {
+		// Native caller.rs resolve checks supplied TMUX and TMUX_PANE with
+		// one display-message on the claimed pane (claims_pane) and fails
+		// closed when it is not the claimed pane on the claimed server.
+		seen, err := s.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		if err != nil || seen.Pane != claim.pane || seen.Server.PID != claim.serverPID {
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true, err
+		}
+	}
 	observed, failure, err := s.probeCallerPane(ctx, claim, retry)
 	if failure != nil {
 		return callerClaim{}, core.EndpointProbe{}, failure, true, err
@@ -166,8 +186,12 @@ func (s callerSelector) observeHookPane(ctx context.Context, claim callerClaim) 
 var errPinnedCallerPanePID = errors.New("pinned tmux caller pane PID changed")
 
 func (s callerSelector) probeCallerPane(ctx context.Context, claim callerClaim, retry bool) (core.EndpointProbe, *output.Failure, error) {
+	observe := s.snapshot
+	if observe == nil {
+		observe = s.probe
+	}
 	for {
-		observed, err := s.probe(ctx, claim.pane)
+		observed, err := observe(ctx, claim.pane)
 		if err == nil && observed.Server.ID != "" && observed.Server.StartTime != "" && claim.matchesProbe(observed) {
 			return observed, nil, nil
 		}

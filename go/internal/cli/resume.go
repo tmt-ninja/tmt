@@ -41,6 +41,10 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
+	// Native run_observed requires channel opt-in before resolving the launch host.
+	if failure := requireLaunchChannel(root, inv); failure != nil {
+		return fail(failure)
+	}
 	providers, failure := readLaunchProviders(root)
 	if failure != nil {
 		return fail(failure)
@@ -77,6 +81,14 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		if inv.has(option) && !validResumeSetting(inv.options[option]) {
 			return fail(bindingFailure("RESUME_SETTINGS_INVALID", "Model and effort must be bounded, non-option tokens.", 1))
 		}
+	}
+	// Native resume_command.rs execute: a named resume goes straight to
+	// run_observed, which starts the built-in host for a caller in no host
+	// with no --host (run_command.rs:270-279). Only the executable itself
+	// may start the built-in host (processEntry).
+	if !builtin && herdr == nil && inv.options["host"] == "" && len(inv.operands) > 0 &&
+		app.processEntry && app.callerOutsideAnyHost(root) {
+		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 	}
 
 	bindings := newBindingCLI(app.store, app.caller.lookup)
@@ -582,7 +594,10 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 	}
 	pid := binding.Session.Runtime.PID
 	var observed runtime.Observation
-	if observe != nil && pid > 0 && pid <= math.MaxInt32 && (binding.Server.Host == "tmux" || binding.Server.Host == "pty") {
+	// Native preflight_attached (run_command/resume.rs:26-64) observes the
+	// recorded process on every host: the agent is a local process whether
+	// its pane is tmux, the built-in host or an approved external host.
+	if observe != nil && pid > 0 && pid <= math.MaxInt32 {
 		expected := runtime.Incarnation{PID: int(pid), Start: binding.Session.Runtime.StartIdentity}
 		var err error
 		observed, err = observe(ctx, expected.PID)

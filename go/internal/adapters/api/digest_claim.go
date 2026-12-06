@@ -102,10 +102,13 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 		IdentityID: in.IdentityID, Opportunity: core.DigestOpportunityIdle, AllowSummary: allowSummary,
 		Launch: &target.Launch, NowMs: now,
 	}
+	var outcome *ports.DeliveryOutcome
 	if allowSummary {
 		input.PromptWake = digest.PromptWakeDriver(s.root, target.Launch)
+		outcome, err = digest.DeliverIdleChecklist(ctx, s.store, input, target)
+	} else {
+		outcome, err = digest.DeliverChecklist(ctx, s.store, input, target.Send)
 	}
-	outcome, err := digest.DeliverChecklist(ctx, s.store, input, target.Send)
 	if outcome == nil {
 		return doc, err
 	}
@@ -144,7 +147,7 @@ func (s *requestSession) prepareLive(ctx context.Context, in flushInput) (*diges
 			return nil, err
 		}
 		remembered := snapshot.Selected
-		if remembered.StaleAtMs != nil || remembered.PendingAtMs != nil {
+		if remembered.StaleAtMs != nil || remembered.PendingAtMs != nil || remembered.Driver == core.DriverAgy {
 			return nil, nil
 		}
 		if remembered.Driver == core.DriverGemini {

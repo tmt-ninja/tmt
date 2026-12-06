@@ -29,15 +29,15 @@ func WorkspaceCapturePolicy(root home.Root) (enabled bool, intervalMs uint64, er
 	if err != nil {
 		return false, 0, err
 	}
-	if doc["workspace"] == nil {
+	if doc.Get("workspace") == nil {
 		return true, defaultIntervalMs, nil
 	}
 	var settings Document
-	if err := json.Unmarshal(doc["workspace"], &settings); err != nil {
+	if err := json.Unmarshal(doc.Get("workspace"), &settings); err != nil {
 		return false, 0, err
 	}
 	intervalMs = defaultIntervalMs
-	if raw := settings["snapshotIntervalMs"]; raw != nil {
+	if raw := settings.Get("snapshotIntervalMs"); raw != nil {
 		var interval any
 		err := json.Unmarshal(raw, &interval)
 		ms, numeric := interval.(float64)
@@ -46,7 +46,7 @@ func WorkspaceCapturePolicy(root home.Root) (enabled bool, intervalMs uint64, er
 		}
 		intervalMs = uint64(ms)
 	}
-	switch value := bytes.TrimSpace(settings["snapshotEnabled"]); {
+	switch value := bytes.TrimSpace(settings.Get("snapshotEnabled")); {
 	case len(value) == 0, bytes.Equal(value, []byte("true")):
 		return true, intervalMs, nil
 	case bytes.Equal(value, []byte("false")):

@@ -33,8 +33,8 @@ func TestWorkspaceConfigUsesNearestGoDocument(t *testing.T) {
 	if files.Path(Local) != path {
 		t.Fatalf("local config = %q, want %q", files.Path(Local), path)
 	}
-	plan, err := files.Prepare(Local, func(doc Document) error {
-		doc["$config"] = json.RawMessage(`{"preambleMode":"disabled"}`)
+	plan, err := files.Prepare(Local, func(doc *Document) error {
+		doc.Set("$config", json.RawMessage(`{"preambleMode":"disabled"}`))
 		return nil
 	})
 	if err != nil {
@@ -66,8 +66,8 @@ func TestCompetingPreviewsOnlyPublishOneChange(t *testing.T) {
 	values := []json.RawMessage{json.RawMessage(`"always"`), json.RawMessage(`"disabled"`)}
 	plans := make([]Plan, len(values))
 	for i, value := range values {
-		plans[i], err = files.Prepare(Global, func(doc Document) error {
-			doc["preambleMode"] = value
+		plans[i], err = files.Prepare(Global, func(doc *Document) error {
+			doc.Set("preambleMode", value)
 			return nil
 		})
 		if err != nil {
@@ -149,8 +149,8 @@ func TestPreviewOfMissingConfigRefusesAnEmptyFileCreatedLater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := files.Prepare(Global, func(doc Document) error {
-		doc["preambleMode"] = json.RawMessage(`"always"`)
+	plan, err := files.Prepare(Global, func(doc *Document) error {
+		doc.Set("preambleMode", json.RawMessage(`"always"`))
 		return nil
 	})
 	if err != nil {
@@ -165,5 +165,99 @@ func TestPreviewOfMissingConfigRefusesAnEmptyFileCreatedLater(t *testing.T) {
 	}
 	if got := readString(t, root.Config); got != "" {
 		t.Fatalf("newly created file changed to %q", got)
+	}
+}
+
+func TestEditableConfigPreservesOrderAndNormalizesOpaqueNumbers(t *testing.T) {
+	root := privateRoot(t)
+	files, err := Resolve(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const original = `{"zFuture":9007199254740993,"aFuture":{"values":[1e400,-1e400,-0,3],"dup":1,"dup":2},"preambleMode":"always"}`
+	write(t, root.Config, original)
+	plan, err := files.Prepare(Global, func(doc *Document) error {
+		doc.Set("preambleMode", json.RawMessage(`"disabled"`))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, root.Config); got != original {
+		t.Fatalf("preview rewrote input: %q", got)
+	}
+	if err := plan.Apply(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	const expected = `{
+  "zFuture": 9007199254740992,
+  "aFuture": {
+    "values": [
+      null,
+      null,
+      0,
+      3
+    ],
+    "dup": 2
+  },
+  "preambleMode": "disabled"
+}
+`
+	if got := readString(t, root.Config); got != expected {
+		t.Fatalf("config bytes = %q, want %q", got, expected)
+	}
+}
+
+func TestDirectConfigUpdatesKeepBothKeysAndRefuseAnOlderPreview(t *testing.T) {
+	root := privateRoot(t)
+	files, err := Resolve(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := files.Path(Local)
+	write(t, path, `{"keep":true}`)
+	preview, err := files.Prepare(Local, func(doc *Document) error {
+		doc.Set("preview", json.RawMessage("true"))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, key := range []string{"first", "second"} {
+		go func() {
+			<-start
+			results <- files.Update(t.Context(), Local, func(doc *Document) error {
+				doc.Set(key, json.RawMessage("true"))
+				return nil
+			})
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, err := files.Read(Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"keep", "first", "second"} {
+		if string(doc.Get(key)) != "true" {
+			t.Fatalf("concurrent edit lost %q: %q", key, readString(t, path))
+		}
+	}
+	before := readString(t, path)
+	if err := preview.Apply(t.Context(), true); !errors.Is(err, ErrChanged) {
+		t.Fatalf("applying the older preview: %v", err)
+	}
+	if after := readString(t, path); after != before {
+		t.Fatalf("stale preview changed %q to %q", before, after)
 	}
 }

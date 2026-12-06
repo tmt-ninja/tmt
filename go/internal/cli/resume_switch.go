@@ -155,7 +155,7 @@ func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root
 			fresh.options[option] = value
 		}
 	}
-	plan, failure := prepareRun(ctx, root, fresh, nil, app.providers)
+	plan, failure := prepareRun(ctx, root, fresh, runCallerHosts{}, app.providers)
 	if failure != nil {
 		return runPlan{}, failure
 	}

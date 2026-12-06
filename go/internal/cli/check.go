@@ -311,7 +311,7 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 	}
 	input.Launch, input.AllowSummary = &target.Launch, true
 	input.PromptWake = digest.PromptWakeDriver(root, target.Launch)
-	_, err = digest.DeliverChecklist(ctx, store, input, target.Send)
+	_, err = digest.DeliverIdleChecklist(ctx, store, input, target)
 	return err
 }
 
@@ -429,14 +429,14 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 	if err != nil {
 		return bindingEntry{}, checkIdentityFailure(err)
 	}
-	if len(candidates) == 0 {
-		return bindingEntry{}, nil
-	}
-	probe, err := client.ProbeBinding(ctx, pane)
+	// Native check of a direct pane reads its presence through the
+	// endpoint snapshot (pane_presence -> current_snapshot) whether or not a
+	// record names the pane.
+	probe, err := client.SnapshotPane(ctx, pane)
 	if err != nil {
 		return bindingEntry{}, checkEndpointFailure()
 	}
-	if probe.State != core.EndpointProbeLive {
+	if len(candidates) == 0 || probe.State != core.EndpointProbeLive {
 		return bindingEntry{}, nil
 	}
 	for _, candidate := range candidates {

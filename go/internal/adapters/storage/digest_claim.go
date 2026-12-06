@@ -27,7 +27,7 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 				q.Launch.Expected.Server.Host != "tmux" {
 				err = verifyNonTmuxIdleLaunch(r, q.IdentityID, *q.Launch)
 			} else {
-				err = verifyDigestLaunch(r, q.IdentityID, *q.Launch)
+				err = verifyDigestLaunch(r, q)
 			}
 			if err != nil {
 				return err
@@ -98,14 +98,16 @@ func (failure DigestLaunchFenceFailure) Unwrap() error {
 	return digestFailure("DIGEST_ATTEMPT_MISMATCH", 5)
 }
 
-func verifyDigestLaunch(r records, id core.IdentityID, fence core.DigestLaunchFence) error {
+func verifyDigestLaunch(r records, q core.DigestClaim) error {
+	id, fence := q.IdentityID, *q.Launch
 	found, err := r.Bindings().FindByIdentity(id)
 	if err != nil {
 		return err
 	}
 	expected := fence.Expected
+	ownerOptional := q.Opportunity == core.DigestOpportunityIdle && fence.Driver == core.DriverAgy
 	if found == nil || expected.IdentityID != id || found.Session.RuntimeState != "running" ||
-		found.Session.Runtime == nil || found.Session.LaunchOwner == nil || found.Session.ProviderSessionID == nil ||
+		found.Session.Runtime == nil || (!ownerOptional && found.Session.LaunchOwner == nil) || found.Session.ProviderSessionID == nil ||
 		*found.Session.ProviderSessionID != fence.ProviderSession {
 		return DigestLaunchBindingChanged
 	}

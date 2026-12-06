@@ -3,8 +3,6 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,8 +11,8 @@ import (
 )
 
 // TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative is the CLI-14
-// row for an unmanaged built-in member: `tmt name Worker` from the shell of
-// a built-in terminal binds Worker on the pty host with no provider. Held
+// row for an unmanaged built-in member: `tmt run --host pty Worker sh`
+// starts Worker's shell on the built-in host with no provider. Held
 // Digest work for Worker (a non-owner dispatch, marked due) stays held on
 // `check --capture-only`; a plain `check` runs native digest.rs flush,
 // whose ordinary fallback (a recipient that cannot report idle) needs only
@@ -84,31 +82,25 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 			}
 		}
 
-		_, opened := w.api("terminal.open", `{"identityId":"`+w.memberID+`"}`)
-		terminal := liveTerminalID.FindString(opened)
-		if terminal == "" {
-			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
-		}
-		read := func() string {
-			_, answer := w.api("terminal.read", `{"terminalId":"`+terminal+`"}`)
-			return answer
-		}
-		waitFor("first prompt", func() bool { return strings.Contains(read(), `"text":"$ `) })
-		// The shell of the built-in terminal names Worker on its own pane.
-		named := filepath.Join(w.sandbox, "worker-named")
-		line := fmt.Sprintf("%q name Worker --json > %q 2>&1; printf '%%s' \"$?\" > %q.status", w.rt.executable, named, named)
-		run, _ := json.Marshal(map[string]string{"identityId": w.memberID, "terminalId": terminal, "command": line})
-		if status, answer := w.api("terminal.run", string(run)); status != 0 {
-			t.Fatalf("%s terminal.run name Worker = %d %s", w.rt.name, status, answer)
-		}
-		waitFor("name Worker", func() bool { data, err := os.ReadFile(named + ".status"); return err == nil && len(data) != 0 })
-		if data, _ := os.ReadFile(named + ".status"); string(data) != "0" {
-			out, _ := os.ReadFile(named)
-			t.Fatalf("%s name Worker in the built-in terminal exited %s: %s", w.rt.name, data, out)
+		// Worker starts on the built-in host the native way: a plain shell
+		// launched with run --host pty, which binds Worker with no provider.
+		started := w.run(w.outside, nil, "run", "--host", "pty", "Worker", "sh")
+		if started.ExitCode != 0 {
+			t.Fatalf("%s run --host pty Worker sh = %d %s %s", w.rt.name, started.ExitCode, started.Stdout, started.Stderr)
 		}
 		var worker struct{ ID string }
-		if out, _ := os.ReadFile(named); json.Unmarshal(out, &worker) != nil || worker.ID == "" {
-			t.Fatalf("%s name Worker output %s", w.rt.name, out)
+		waitFor("Worker bound", func() bool {
+			status, out := cli("ls", "Worker", "--json")
+			var listed struct{ Identities []struct{ ID string } }
+			if status != 0 || json.Unmarshal([]byte(strings.SplitN(out, "|", 2)[0]), &listed) != nil || len(listed.Identities) != 1 {
+				return false
+			}
+			worker.ID = listed.Identities[0].ID
+			return worker.ID != ""
+		})
+		read := func() string {
+			_, out := cli("check", "Worker", "--lines", "20", "--capture-only", "--json")
+			return out
 		}
 		status, listed := cli("ls", "Worker", "--json")
 		record("ls Worker", status, listed)

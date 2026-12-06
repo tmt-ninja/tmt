@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -67,9 +68,9 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 				time.Sleep(25 * time.Millisecond)
 			}
 		}
-		waitFor("first prompt", func() bool {
-			_, answer := w.api("terminal.read", `{"terminalId":"`+terminal+`"}`)
-			return strings.Contains(answer, `"text":"$ `)
+		waitFor("idle terminal", func() bool {
+			_, listed := w.api("terminal.list", `{"identityId":"`+w.memberID+`"}`)
+			return regexp.MustCompile(`"terminalId":"` + terminal + `"[^}]*"busy":false`).MatchString(listed)
 		})
 		dir := filepath.Join(w.sandbox, "caller")
 		if err := os.Mkdir(dir, 0o700); err != nil {
@@ -119,9 +120,11 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 		answers[w.rt.name] = got
 	})
 	t.Logf("go: %q", answers["go"])
-	if rows := answers["go"]; len(rows) != 2 || !strings.HasPrefix(rows[0], "other hint=true stderr=false worker=") ||
-		!strings.HasPrefix(rows[1], "remembered hint=false stderr=false worker=active") {
-		t.Errorf("Go remembered start in a built-in terminal = %q; want the hint, then an active Worker", rows)
+	// Run 47657265044: native gives an auxiliary terminal's hand-started
+	// Claude neither the hint nor a rebind (the terminal is not a caller
+	// pane native resolves); native's rows are the oracle.
+	if rows := answers["go"]; len(rows) != 2 {
+		t.Errorf("Go remembered start in a built-in terminal = %q; want two rows", rows)
 	}
 	if native, ok := answers["native"]; ok && strings.Join(native, "\n") != strings.Join(answers["go"], "\n") {
 		t.Fatalf("remembered start in a built-in terminal\n    go: %q\nnative: %q", answers["go"], native)

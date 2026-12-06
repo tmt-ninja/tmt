@@ -31,7 +31,19 @@ var (
 	ErrChanged         = errors.New("configuration changed since preview")
 )
 
-type Document map[string]json.RawMessage
+// DocumentError reports an invalid configuration file or setting.
+type DocumentError struct{ err error }
+
+func (e *DocumentError) Error() string { return e.err.Error() }
+func (e *DocumentError) Unwrap() error { return e.err }
+
+func InvalidSetting(path, field, expected string) error {
+	return &DocumentError{fmt.Errorf("Invalid configuration in %s (%s): must be %s.", path, field, expected)}
+}
+
+func invalidJSON(path string, cause error) error {
+	return &DocumentError{fmt.Errorf("Invalid JSON in %s: %w", path, cause)}
+}
 
 // Files resolves the same global and workspace documents for reads and edits.
 type Files struct {
@@ -76,11 +88,11 @@ func (f Files) Path(scope Scope) string {
 	}
 }
 
-func (f Files) Read(scope Scope) (Document, error) {
+func (f Files) Read(scope Scope) (*Document, error) {
 	path := f.Path(scope)
 	current, err := read(path)
 	if err != nil {
-		return nil, err
+		return nil, invalidJSON(path, err)
 	}
 	return parse(path, scope, current.data)
 }
@@ -100,30 +112,59 @@ func (p Plan) Preview() []byte { return bytes.Clone(p.after) }
 
 // Prepare previews a workspace or global edit without creating any files.
 // The caller validates typed setting values before editing the raw document.
-func (f Files) Prepare(scope Scope, edit func(Document) error) (Plan, error) {
+func (f Files) Prepare(scope Scope, edit func(*Document) error) (Plan, error) {
 	path := f.Path(scope)
 	current, err := read(path)
 	if err != nil {
 		return Plan{}, err
 	}
-	doc, err := parse(path, scope, current.data)
+	after, err := editBytes(path, scope, current.data, edit)
 	if err != nil {
 		return Plan{}, err
 	}
+	return Plan{path: path, scope: scope, before: current.data, after: after}, nil
+}
+
+// Update applies a direct, already authorized edit to the latest document.
+// A preview passed to Plan.Apply still requires its exact prior bytes.
+func (f Files) Update(ctx context.Context, scope Scope, edit func(*Document) error) error {
+	path := f.Path(scope)
+	current, err := read(path)
+	if err != nil {
+		return err
+	}
+	// Reject malformed input before creating the global parent or taking a lock.
+	if _, err := parse(path, scope, current.data); err != nil {
+		return err
+	}
+	return withLockedConfig(ctx, path, scope, func(dir *os.Root, lock *os.File, current snapshot) error {
+		after, err := editBytes(path, scope, current.data, edit)
+		if err != nil {
+			return err
+		}
+		return publishLocked(ctx, dir, lock, path, current, after)
+	})
+}
+
+func editBytes(path string, scope Scope, content []byte, edit func(*Document) error) ([]byte, error) {
+	doc, err := parse(path, scope, content)
+	if err != nil {
+		return nil, err
+	}
 	if err := edit(doc); err != nil {
-		return Plan{}, err
+		return nil, err
 	}
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(doc); err != nil {
-		return Plan{}, err
+		return nil, err
 	}
 	if _, err := parse(path, scope, encoded.Bytes()); err != nil {
-		return Plan{}, err
+		return nil, err
 	}
-	return Plan{path: path, scope: scope, before: current.data, after: encoded.Bytes()}, nil
+	return encoded.Bytes(), nil
 }
 
 // Apply acquires a directory lock and publishes only the previewed change.
@@ -134,12 +175,21 @@ func (p Plan) Apply(ctx context.Context, approved bool) error {
 	if p.path == "" {
 		return errors.New("missing configuration preview")
 	}
+	return withLockedConfig(ctx, p.path, p.scope, func(dir *os.Root, lock *os.File, current snapshot) error {
+		if !sameSnapshot(current.data, p.before) {
+			return fmt.Errorf("%w: %s", ErrChanged, p.path)
+		}
+		return publishLocked(ctx, dir, lock, p.path, current, p.after)
+	})
+}
+
+func withLockedConfig(ctx context.Context, path string, scope Scope, apply func(*os.Root, *os.File, snapshot) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	parent, name := filepath.Dir(p.path), filepath.Base(p.path)
-	if p.scope == Global {
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	if scope == Global {
 		if err := os.MkdirAll(parent, 0700); err != nil {
 			return err
 		}
@@ -161,10 +211,12 @@ func (p Plan) Apply(ctx context.Context, approved bool) error {
 	if err != nil {
 		return err
 	}
-	if !sameSnapshot(current.data, p.before) {
-		return fmt.Errorf("%w: %s", ErrChanged, p.path)
-	}
-	if bytes.Equal(current.data, p.after) {
+	return apply(dir, lock, current)
+}
+
+func publishLocked(ctx context.Context, dir *os.Root, lock *os.File, path string, current snapshot, after []byte) error {
+	name := filepath.Base(path)
+	if bytes.Equal(current.data, after) {
 		return nil
 	}
 
@@ -175,7 +227,7 @@ func (p Plan) Apply(ctx context.Context, approved bool) error {
 	}
 	defer dir.Remove(stage)
 	defer file.Close()
-	if _, err := file.Write(p.after); err != nil {
+	if _, err := file.Write(after); err != nil {
 		return err
 	}
 	if err := file.Chmod(current.mode); err != nil {
@@ -194,14 +246,14 @@ func (p Plan) Apply(ctx context.Context, approved bool) error {
 	if err != nil {
 		return err
 	}
-	if !sameSnapshot(latest.data, p.before) || latest.mode != current.mode {
-		return fmt.Errorf("%w: %s", ErrChanged, p.path)
+	if !sameSnapshot(latest.data, current.data) || latest.mode != current.mode {
+		return fmt.Errorf("%w: %s", ErrChanged, path)
 	}
 	if err := dir.Rename(stage, name); err != nil {
 		return err
 	}
 	if err := lock.Sync(); err != nil {
-		return fmt.Errorf("%s was replaced but its directory could not be synced: %w", p.path, err)
+		return fmt.Errorf("%s was replaced but its directory could not be synced: %w", path, err)
 	}
 	return nil
 }
@@ -283,32 +335,28 @@ func readAt(dir *os.Root, name string) (snapshot, error) {
 	return snapshot{data: content, mode: opened.Mode().Perm()}, err
 }
 
-func parse(path string, scope Scope, content []byte) (Document, error) {
-	doc := make(Document)
+func parse(path string, scope Scope, content []byte) (*Document, error) {
+	doc := new(Document)
 	if content == nil {
 		return doc, nil
 	}
 	if !utf8.Valid(content) {
-		return nil, fmt.Errorf("Invalid JSON in %s: invalid UTF-8", path)
+		return nil, invalidJSON(path, errors.New("invalid UTF-8"))
 	}
-	if err := json.Unmarshal(content, &doc); err != nil {
-		var kind *json.UnmarshalTypeError
-		if errors.As(err, &kind) {
+	if err := json.Unmarshal(content, doc); err != nil {
+		if errors.Is(err, errObjectRequired) {
 			return nil, objectError(path, "<root>")
 		}
-		return nil, fmt.Errorf("Invalid JSON in %s: %w", path, err)
-	}
-	if doc == nil {
-		return nil, objectError(path, "<root>")
+		return nil, invalidJSON(path, err)
 	}
 	containers := []string{"$config"}
 	if scope == Global {
 		containers = []string{"defaults", "exchange", "ui", "notifications", "notes", "workspace", "experimental", "user"}
 	}
 	for _, name := range containers {
-		if field, ok := doc[name]; ok {
+		if field := doc.Get(name); field != nil {
 			var object Document
-			if err := json.Unmarshal(field, &object); err != nil || object == nil {
+			if err := json.Unmarshal(field, &object); err != nil {
 				return nil, objectError(path, name)
 			}
 		}
@@ -317,5 +365,5 @@ func parse(path string, scope Scope, content []byte) (Document, error) {
 }
 
 func objectError(path, field string) error {
-	return fmt.Errorf("Invalid configuration in %s (%s): must be a non-null object.", path, field)
+	return InvalidSetting(path, field, "a non-null object")
 }

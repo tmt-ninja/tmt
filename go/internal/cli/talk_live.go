@@ -163,7 +163,13 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	if app.caller.probe == nil || app.live.driver == nil || classify && app.live.capture == nil || app.live.deliver == nil {
 		return nil, unready
 	}
-	probe, err := app.caller.probe(ctx, pane)
+	// Native host::driver::send observes the recipient's pane through the
+	// endpoint snapshot (show-options, one scoped list-panes) before input.
+	observe := app.caller.snapshot
+	if observe == nil {
+		observe = app.caller.probe
+	}
+	probe, err := observe(ctx, pane)
 	if err != nil || probe.State != core.EndpointProbeLive {
 		return nil, &output.Failure{Code: "RECONCILIATION_FAILED", Message: "Could not verify the recipient's tmux endpoint.", Status: 1}
 	}
@@ -246,6 +252,7 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 	if err != nil {
 		return talkFailure(err)
 	}
+	app.warnTalkOverlap(plan, prepared)
 	report := talkReport{RequestID: prepared.RequestID, Target: plan.target, Pane: target.Pane.PaneID}
 	if target.Binding != nil {
 		recipient := target.Identity

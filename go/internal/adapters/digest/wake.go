@@ -25,8 +25,9 @@ type WakeStore interface {
 type PrepareIdle func(context.Context, core.IdentityID) (*PreparedDelivery, error)
 
 type PreparedDelivery struct {
-	Launch core.DigestLaunchFence
-	Send   SendIdle
+	Launch         core.DigestLaunchFence
+	Send           SendIdle
+	sendAfterProof func(context.Context, string, func(context.Context) error) (ports.DeliveryOutcome, bool, error)
 }
 
 type SendIdle func(context.Context, string) (ports.DeliveryOutcome, bool, error)

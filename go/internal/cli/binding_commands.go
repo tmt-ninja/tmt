@@ -28,6 +28,9 @@ import (
 
 type bindingHost interface {
 	ProbeBinding(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	// SnapshotPane is native current_snapshot of the caller's own pane.
+	SnapshotPane(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	PaneListed(context.Context, ports.PaneRef) (bool, error)
 	ProbeBindings(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, error)
 	EnsureServerID(context.Context, string) (string, error)
 	PublishBinding(context.Context, core.Binding, core.Identity) (bool, error)
@@ -49,9 +52,15 @@ type bindingCLI struct {
 	process  func(context.Context, int) (runtime.Observation, error)
 	ancestry func(context.Context, int, int, int) (bool, error)
 	here     *tmux.PaneSnapshot
+	// hereExternal is ls --here's caller session on an approved external
+	// host: its pane target before ':', empty when the target has none.
+	hereExternal *string
 	// caller is the caller pane a command resolved before opening storage.
 	caller *callerClaim
-	now    func() uint64
+	// externalCaller is instead the caller's verified pane on an approved
+	// external host, resolved at the same point.
+	externalCaller *host.ExternalFocusCaller
+	now            func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -76,19 +85,49 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	}
 	if inv.path[0] == "ls" && inv.has("here") {
 		var failure *output.Failure
-		cli.here, failure = cli.listHere(ctx)
-		if failure != nil {
-			return failure
+		// Native labeled_caller_pane on the caller's host: an approved
+		// external host's verified pane before tmux.
+		if approvals := host.ReadExternalApprovals(root); approvals.NamesExternalCaller(cli.lookup) {
+			selected, failure := app.selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
+			}
+			if selected.Caller != nil {
+				session, failure := listHereExternal(ctx, root, selected.Caller)
+				if failure != nil {
+					return failure
+				}
+				cli.hereExternal = &session
+			}
+		}
+		if cli.hereExternal == nil {
+			cli.here, failure = cli.listHere(ctx)
+			if failure != nil {
+				return failure
+			}
 		}
 	}
 	if inv.path[0] == "name" || inv.path[0] == "whoami" {
 		// Native binding preflight resolves the caller pane before storage,
-		// so an outside or stale caller leaves no database behind.
-		claim, failure := cli.callerClaim(ctx)
-		if failure != nil {
-			return failure
+		// so an outside or stale caller leaves no database behind. Its host
+		// is the caller's (binding_command.rs run_with, caller_host with
+		// CallerNeed::Pane): a verified pane of an approved external host the
+		// caller's locators name, after tmux precedence, else tmux.
+		approvals := host.ReadExternalApprovals(root)
+		if approvals.NamesExternalCaller(cli.lookup) {
+			selected, failure := app.selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
+			}
+			cli.externalCaller = selected.Caller
 		}
-		cli.caller = &claim
+		if cli.externalCaller == nil {
+			claim, failure := cli.callerClaim(ctx)
+			if failure != nil {
+				return failure
+			}
+			cli.caller = &claim
+		}
 	}
 	// Bind and rename own the storage open so configuration can fail after
 	// host preflight and before migration or any binding mutation.
@@ -344,6 +383,15 @@ func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failu
 		return *b.caller, nil
 	}
 	claim, failure := resolveCallerClaim(ctx, b.lookup, b.discover)
+	if failure == nil && claim.process.PID == 0 && b.discover != nil {
+		// Native caller.rs resolve checks supplied TMUX and TMUX_PANE with
+		// one display-message on the claimed pane: its ID, socket and server
+		// PID must be the claimed ones (claims_pane).
+		seen, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		if err != nil || seen.Pane != claim.pane || seen.Server.PID != claim.serverPID {
+			failure = callerPaneMissing()
+		}
+	}
 	if failure != nil {
 		return callerClaim{}, bindingFailure("PANE_NOT_FOUND", "Not running inside a resolvable tmux pane.", 3)
 	}
