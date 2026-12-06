@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -205,6 +206,64 @@ func TestIndependentClaudePromptWriterChecksOwnerAndDefaultMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIndependentClaudePromptBatchAndInputCommitTogether(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverClaude)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	first := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	event := ports.DigestPromptObservation{Expected: *first.PriorBinding, Runtime: adoption.Runtime,
+		ProviderSession: adoption.ProviderSession, ObservedAtMs: 2600}
+	observe := func() error {
+		return store.Write(t.Context(), func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().ObserveDigestPrompt(event)
+			if err == nil && !ok {
+				t.Fatal("exact prompt refused")
+			}
+			return err
+		})
+	}
+	if err := observe(); err != nil {
+		t.Fatal(err)
+	}
+	seedPiPromptRequest(t, store, "typed-claude", "private input", 10_000)
+	editResumeFixture(t, store, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state)
+		VALUES ('typed-claude',10000,'pending')`)
+	event.Prompt, event.ObservedAtMs = new("private input"), 12_000
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	editResumeFixture(t, store, `CREATE TRIGGER fail_claude_input BEFORE INSERT ON capture_entries
+		BEGIN SELECT RAISE(ABORT,'fixture input error'); END`)
+	if err := observe(); err == nil || !strings.Contains(err.Error(), "fixture input error") {
+		t.Fatalf("faulted prompt = %v", err)
+	}
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, before) {
+		t.Fatal("failed input attachment changed the runtime activity")
+	}
+	check := func(want string) {
+		t.Helper()
+		var got string
+		if err := store.db.QueryRowContext(t.Context(), `SELECT json_array(
+			(SELECT count(*) FROM capture_batches),
+			(SELECT closed_ms FROM capture_batches WHERE created_ms=2600),
+			(SELECT state FROM request_passthrough WHERE request_id='typed-claude'),
+			(SELECT count(*) FROM capture_entries e JOIN capture_batches b ON e.batch_id=b.id
+				WHERE e.kind='input' AND e.request_id='typed-claude' AND b.created_ms=12000 AND b.closed_ms IS NULL))`).Scan(&got); err != nil || got != want {
+			t.Fatalf("prompt boundary = %s (%v), want %s", got, err, want)
+		}
+	}
+	check(`[1,null,"pending",0]`)
+	editResumeFixture(t, store, "DROP TRIGGER fail_claude_input")
+	if err := observe(); err != nil {
+		t.Fatal(err)
+	}
+	check(`[2,12000,"bound",1]`)
 }
 
 func TestLaunchActivityStagesOnlyExistingUnexpiredMatchingIntent(t *testing.T) {

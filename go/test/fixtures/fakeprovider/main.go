@@ -39,6 +39,8 @@ func main() {
 		err = runCodexHookFixture(dir, path)
 	} else if dir := os.Getenv("TMT_GO_CODEX_FIXTURE"); dir != "" {
 		err = runCodexChannel(dir, path)
+	} else if trace := os.Getenv("TMT_GO_CHECK_INPUT_TRACE"); trace != "" {
+		err = runCheckInputTrace(path, trace)
 	} else {
 		err = run(path, os.Stdin, os.Stdout, os.Stderr)
 	}
@@ -55,6 +57,21 @@ func run(executable string, input io.Reader, stdout, stderr io.Writer) error {
 	fmt.Fprintln(stdout, composer)
 	fmt.Fprintln(stdout, "← for agents · ? for shortcuts")
 	return replyToFrame(executable, input, stdout, stderr)
+}
+
+// Keep accepting input after a check flush so the fixture can pin no replay.
+func runCheckInputTrace(executable, trace string) error {
+	if !privateReplyExecutable(executable) || !filepath.IsAbs(trace) {
+		return errors.New("fake check requires a private input trace")
+	}
+	out, err := os.OpenFile(trace, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	fmt.Fprintln(os.Stdout, composer)
+	_, err = io.Copy(out, os.Stdin)
+	return err
 }
 
 func privateReplyExecutable(executable string) bool {

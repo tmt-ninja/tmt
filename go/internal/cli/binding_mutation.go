@@ -108,12 +108,16 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		if failure != nil {
 			return failure
 		}
-		// Native names the agent after an external bind, as guarded add does.
+		// Native applies Bound cosmetics before naming the agent.
+		if _, err := host.RefreshExternalMarkerName(ctx, b.root, process.Runner{}, *entry.binding, *entry.identity); err != nil {
+			return bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+		}
 		names, failure := guardedNameExternalAgent(ctx, endpoint, *entry.binding, *entry.identity)
 		if failure != nil {
 			return failure
 		}
 		report := bindingSuccess(entry).(bindingReport)
+		report.badge = nil
 		report.document = struct {
 			boundIdentityDocument
 			AgentName map[string]string    `json:"agentName,omitempty"`

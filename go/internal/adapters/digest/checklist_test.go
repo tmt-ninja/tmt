@@ -13,12 +13,13 @@ import (
 
 type checklistFixture struct {
 	ports.DigestStore
-	items     []core.DigestItem
-	claim     core.DigestClaim
-	settled   []core.DigestSettlement
-	readErr   error
-	readSize  int
-	summaries int
+	items       []core.DigestItem
+	claim       core.DigestClaim
+	settled     []core.DigestSettlement
+	wakeSettled []core.DigestSettlement
+	readErr     error
+	readSize    int
+	summaries   int
 }
 
 func (f *checklistFixture) ClaimableItems(context.Context, core.DigestClaimableQuery) (core.DigestChecklistPage, error) {
@@ -197,6 +198,69 @@ func TestAgyIdleChecklistFitsOneReplyAndStartsCaptureBeforePaste(t *testing.T) {
 			len(f.settled) != 1 || f.settled[0].Outcome != wantState {
 			t.Fatalf("claim = %+v, summaries = %d, settled = %+v, outcome = %v, error = %v",
 				f.claim, f.summaries, f.settled, outcome, err)
+		}
+	}
+}
+
+func (f *checklistFixture) SettleDigestWakeLine(_ context.Context, q core.DigestSettlement) (bool, error) {
+	f.wakeSettled = append(f.wakeSettled, q)
+	return true, nil
+}
+
+func TestIdleChecklistUsesNativePromptBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		driver  core.DriverName
+		message string
+		wake    bool
+	}{
+		{"Claude fitting", core.DriverClaude, "private request", true},
+		{"Claude oversized", core.DriverClaude, strings.Repeat("x", 9001), false},
+		{"Codex fitting ASCII", core.DriverCodex, strings.Repeat("x", 4500), true},
+		{"Codex oversized CJK", core.DriverCodex, strings.Repeat("界", 2001), false},
+		{"no prompt route", "", "private request", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &checklistFixture{items: []core.DigestItem{
+				{DigestItemEvidence: core.DigestItemEvidence{Sequence: 1}, RequestID: "req_09175482-a733-409c-b94e-05f93de8e1a8",
+					Source: core.DigestSourceIncoming, Kind: core.DigestKindReview, Prompt: &tc.message,
+					Reply: &core.DigestReplyProof{Receipt: "v2_fixture"}},
+			}, readSize: 1}
+			delivered, err := DeliverChecklist(t.Context(), f, ClaimInput{
+				IdentityID: "member", Opportunity: core.DigestOpportunityIdle, AllowSummary: true, NowMs: 5000, PromptWake: tc.driver,
+			}, func(_ context.Context, text string) (ports.DeliveryOutcome, bool, error) {
+				if tc.wake && text != WakeLine(f.claim.ChecklistID, 1) {
+					t.Fatalf("wake = %q", text)
+				}
+				if !tc.wake && (!strings.Contains(text, tc.message) || !strings.Contains(text, "v2_fixture")) {
+					t.Fatalf("full checklist did not carry the request and receipt (bytes=%d)", len(text))
+				}
+				return ports.DeliveryDelivered, true, nil
+			})
+			if err != nil || delivered == nil || *delivered != ports.DeliveryDelivered {
+				t.Fatalf("delivery = %v, %v", delivered, err)
+			}
+			if tc.wake {
+				if len(f.wakeSettled) != 1 || len(f.settled) != 0 || f.wakeSettled[0].MessageStarted {
+					t.Fatalf("wake settlement = %+v, ordinary = %+v", f.wakeSettled, f.settled)
+				}
+			} else if len(f.wakeSettled) != 0 || len(f.settled) != 1 || !f.settled[0].MessageStarted {
+				t.Fatalf("full settlement = %+v, wake = %+v", f.settled, f.wakeSettled)
+			}
+		})
+	}
+}
+
+func TestWakeLineParserUsesExactCanonicalChecklistID(t *testing.T) {
+	const id = core.DigestChecklistID("44444444-4444-4444-8444-444444444444")
+	for _, text := range []string{WakeLine(id, 1), WakeLine(id, 2), " " + WakeLine(id, 1) + "\n"} {
+		if got := wakeChecklist(text); got != id {
+			t.Fatalf("wake %q named %q", text, got)
+		}
+	}
+	for _, text := range []string{WakeLine(id, 0), WakeLine("malformed", 1), WakeLine(id, 1) + " extra", "quoted " + WakeLine(id, 1)} {
+		if got := wakeChecklist(text); got != "" {
+			t.Fatalf("unexpected wake %q named %q", text, got)
 		}
 	}
 }

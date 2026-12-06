@@ -28,6 +28,13 @@ func (r callerBindingRepo) FindByEndpoint(key core.EndpointKey) (*core.Binding, 
 	return nil, nil
 }
 
+func (r callerBindingRepo) ListByPane(host, paneID string) ([]core.Binding, error) {
+	if r.row.Server.Host == host && r.row.PaneID == paneID {
+		return []core.Binding{r.row}, nil
+	}
+	return nil, nil
+}
+
 func (r callerBindingRepo) FindByIdentity(id core.IdentityID) (*core.Binding, error) {
 	if id == r.row.IdentityID {
 		return &r.row, nil

@@ -207,11 +207,22 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return app.runPiHook(ctx, root, body, scope, inv.has("activity-only"))
 	}
 	if provider == "codex" {
+		if !ok && !inv.has("activity-only") {
+			if prompt, decoded := codex.DecodeIndependentPrompt(body); decoded {
+				if report, handled := app.runIndependentCodexPrompt(ctx, root, prompt); handled {
+					return report
+				}
+			}
+		}
 		var scope *hookCoordinates
 		if ok {
 			scope = &launch
 		}
 		if activity, decoded := codex.DecodeActivityHook(body); decoded {
+			if scope == nil && !inv.has("activity-only") && activity.Kind != codex.HookTurnStarted &&
+				!activity.Interrupted && app.observeIndependentCodexStop(ctx, root, activity) {
+				return hookReport{}
+			}
 			return app.runCodexActivity(ctx, root, scope, activity, inv.has("activity-only"))
 		}
 		return app.runCodexLifecycle(ctx, root, body, scope)
@@ -310,8 +321,11 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 				return hookReport{}
 			}
 		}
-		text, admitted, err := commitManagedPrompt(ctx, store, target,
-			func() (string, error) { return renderManagedPrompt(ctx, root, target) },
+		observation.Prompt = claude.PromptText(body)
+		text, admitted, err := commitManagedPrompt(ctx, store, target, observation.Prompt,
+			func() (string, error) {
+				return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+			},
 			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(*observation) })
 		if err != nil {
 			return app.hookFailed("claude", body, false)

@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -180,4 +182,122 @@ func fixtureFocusEnv(key string) (string, bool) {
 		return "fixture_1", true
 	}
 	return "foreign", true
+}
+
+func TestExternalMarkerCosmeticsShareOneBudgetAndPreserveOwnership(t *testing.T) {
+	root, entry := fixtureDriverApproval(t)
+	var caps driverprotocol.Capabilities
+	if err := json.Unmarshal(entry.Capabilities, &caps); err != nil {
+		t.Fatal(err)
+	}
+	caps.Ops = append(caps.Ops, "publish")
+	caps.ConditionalPublish = true
+	raw, err := json.Marshal(caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Capabilities = raw
+	writeFixtureApproval(t, root, entry)
+	identity := core.Identity{ID: "9cb70dcb-d0ec-45aa-af4c-333177c98940", Name: "Worker", CanonicalName: "worker"}
+	binding := core.Binding{
+		ID: "c094d147-ccf4-40df-b8b6-32a0d28a9aee", IdentityID: identity.ID, Server: fixtureFocusServer(),
+		PaneID: "fixture_1", PanePID: 202,
+	}
+	for _, tc := range []struct {
+		name                    string
+		probeErr, publishErr    error
+		result                  MarkerRefresh
+		publish, cleanup, short bool
+	}{
+		{name: "stale owned marker", result: MarkerUpdated, publish: true},
+		{name: "caller deadline", result: MarkerUpdated, publish: true, short: true},
+		{name: "current marker", result: MarkerUpdated},
+		{name: "foreign marker", result: MarkerAbsent},
+		{name: "missing marker", result: MarkerAbsent},
+		{name: "unreachable probe", result: MarkerAbsent, probeErr: context.DeadlineExceeded},
+		{name: "probe cleanup", result: MarkerFailed, probeErr: process.ErrChildCleanupUnconfirmed, cleanup: true},
+		{name: "publish timeout", result: MarkerFailed, publish: true, publishErr: context.DeadlineExceeded},
+		{name: "publish cleanup", result: MarkerFailed, publish: true, publishErr: process.ErrChildCleanupUnconfirmed, cleanup: true},
+		{name: "publish refused", result: MarkerFailed, publish: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := &driverprotocol.Marker{Name: "Prior", CanonicalName: "prior",
+				BindingID: string(binding.ID), IdentityID: string(identity.ID), ServerID: binding.Server.ID, PanePID: binding.PanePID}
+			switch tc.name {
+			case "current marker":
+				marker.Name, marker.CanonicalName = string(identity.Name), identity.CanonicalName
+			case "foreign marker":
+				marker.BindingID = "44444444-4444-4444-8444-444444444444"
+			case "missing marker":
+				marker = nil
+			}
+			start := time.Now()
+			ctx := t.Context()
+			if tc.short {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, start.Add(500*time.Millisecond))
+				defer cancel()
+			}
+			var probeDeadline time.Time
+			var calls []string
+			runner := externalRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if spec.Path == "/bin/ps" {
+					rows := "201 Sat Jan  1 00:00:00 2000 S\n202 Sat Jan  1 00:00:01 2000 S\n"
+					return ports.Bounded{Stdout: []byte(rows)}, nil
+				}
+				op := fixtureCheckDriverCall(t, spec, entry)
+				calls = append(calls, op)
+				deadline, ok := ctx.Deadline()
+				if !ok {
+					t.Fatal("cosmetic operation has no deadline")
+				}
+				if tc.short {
+					if !deadline.Equal(start.Add(500 * time.Millisecond)) {
+						t.Fatalf("cosmetic operation ignored caller deadline: %v", deadline)
+					}
+				} else if deadline.After(start.Add(time.Second+100*time.Millisecond)) || spec.Timeout > time.Second {
+					t.Fatalf("cosmetic operation exceeded one second: %v, %v", deadline, spec.Timeout)
+				}
+				switch op {
+				case "snapshot":
+					probeDeadline = deadline
+					if tc.probeErr != nil {
+						return ports.Bounded{}, tc.probeErr
+					}
+					return fixtureHostAnswer(t, driverprotocol.SnapshotResponse{Panes: []driverprotocol.Pane{
+						{ID: binding.PaneID, PanePID: binding.PanePID, Command: "sh", Marker: marker},
+					}}), nil
+				case "publish":
+					if !deadline.Equal(probeDeadline) {
+						t.Fatalf("publication got a new budget: %v, probe %v", deadline, probeDeadline)
+					}
+					var req driverprotocol.Request[driverprotocol.PublishRequest]
+					if err := json.Unmarshal(spec.Stdin, &req); err != nil || req.Body.ExpectedBindingID == nil || *req.Body.ExpectedBindingID != "" ||
+						req.Body.Socket != binding.Server.Socket || req.Body.PaneID != binding.PaneID ||
+						req.Body.Marker.BindingID != string(binding.ID) || req.Body.Marker.Name != string(identity.Name) {
+						t.Fatalf("unexpected cosmetic publish: %s, %v", spec.Stdin, err)
+					}
+					if tc.publishErr != nil {
+						return ports.Bounded{}, tc.publishErr
+					}
+					if tc.name == "publish refused" {
+						return ports.Bounded{Stdout: []byte(`{"error":{"code":"refused","message":"changed marker"}}`)}, nil
+					}
+					return ports.Bounded{Stdout: []byte(`{"ok":{}}`)}, nil
+				default:
+					t.Fatalf("unexpected cosmetic operation: %s", op)
+					return ports.Bounded{}, nil
+				}
+			})
+			got, err := RefreshExternalMarkerName(ctx, root, runner, binding, identity)
+			want := []string{"snapshot"}
+			if tc.publish {
+				want = append(want, "publish")
+			}
+			if got != tc.result || (err != nil) != tc.cleanup || tc.cleanup && !errors.Is(err, process.ErrChildCleanupUnconfirmed) ||
+				!slices.Equal(calls, want) {
+				t.Fatalf("refresh = %v, %v, calls %v, want %v, cleanup %t, calls %v", got, err, calls, tc.result, tc.cleanup, want)
+			}
+		})
+	}
 }

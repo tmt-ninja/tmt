@@ -104,6 +104,7 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 	}
 	var outcome *ports.DeliveryOutcome
 	if allowSummary {
+		input.PromptWake = digest.PromptWakeDriver(s.root, target.Launch)
 		outcome, err = digest.DeliverIdleChecklist(ctx, s.store, input, target)
 	} else {
 		outcome, err = digest.DeliverChecklist(ctx, s.store, input, target.Send)

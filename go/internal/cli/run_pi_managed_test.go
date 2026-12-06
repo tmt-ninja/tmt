@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -700,9 +699,7 @@ func piSnapshotRead(t *testing.T, ctx context.Context, root home.Root, read func
 // a busy timeout, so a commit in flight is waited for rather than reported as
 // SQLITE_BUSY.
 func piSnapshotDSN(root home.Root) string {
-	dsn := url.URL{Scheme: "file", Path: root.Database,
-		RawQuery: url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode()}
-	return dsn.String()
+	return storagetest.ReadOnlyOracleDSN(root.Database)
 }
 
 // publishFixtureFile makes a whole file appear at once. A fixture polls for
