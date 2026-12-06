@@ -6,6 +6,8 @@ type ResumeRuntimeMode string
 const (
 	ResumeRuntimeEmbedded ResumeRuntimeMode = "embedded"
 	ResumeRuntimeShared   ResumeRuntimeMode = "shared"
+	// ResumeRuntimeDefault is native MODE_DEFAULT (Claude, Agy and Pi).
+	ResumeRuntimeDefault ResumeRuntimeMode = "default"
 )
 
 type ResumeDriverState struct {

@@ -236,9 +236,23 @@ type bindingReport struct {
 	badge    *paneBadgeUpdate
 	document any
 	render   func(io.Writer) error
+	// bound, completion and complete carry native Report::Bound's session
+	// completion (binding_command.rs:871-873), filled before output.
+	bound      *core.Binding
+	completion *bindCompletion
+	complete   func(bindCompletion) any
 }
 
-func (r bindingReport) JSON() any                  { return r.document }
+func (r bindingReport) JSON() any {
+	if r.completion != nil && r.complete != nil {
+		return r.complete(*r.completion)
+	}
+	return r.document
+}
+
+func (r bindingReport) completionTarget() (*core.Binding, *bindCompletion) {
+	return r.bound, r.completion
+}
 func (r bindingReport) HumanStream() output.Stream { return output.Stdout }
 func (r bindingReport) ExitStatus() int            { return 0 }
 func (r bindingReport) Human(w io.Writer) error {
@@ -319,7 +333,19 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 			writePaneBorderHint(stderr, update.binding)
 		}
 	}
+	var completion *bindCompletion
+	if target, ok := report.(interface {
+		completionTarget() (*core.Binding, *bindCompletion)
+	}); ok {
+		if bound, slot := target.completionTarget(); bound != nil && slot != nil {
+			*slot = app.completeBinding(ctx, root, *bound)
+			completion = slot
+		}
+	}
 	status := publish(stdout, stderr, report, asJSON)
+	if status == 0 && completion != nil && !asJSON {
+		completion.writeWarning(stderr)
+	}
 	if status != 0 {
 		if listed, ok := report.(bindingListReport); ok && listed.failure != nil && !asJSON {
 			_ = (styledFailure{listed.failure}).Human(stderr)

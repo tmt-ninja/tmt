@@ -141,6 +141,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `hook_queue_bootstrap.go:openHookSQLite` | `NoFollow` | `storage/hook_queue.rs::HookQueue::connect`: `READ_WRITE, NO_MUTEX, NOFOLLOW`. |
   | `hook_queue.go:HookQueueHasPending` | `NoFollow` | `storage/hook_queue.rs::HookQueue::has_pending`: `READ_ONLY, NO_MUTEX, NOFOLLOW`, at zero busy timeout. |
   | `hook_capture_prepare.go:OpenExistingCapture` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go uses it for bounded provider callbacks and queued diagnostic writes. |
+  | `codex_thread_index.go:ReadCodexThreadRollout` | `NoFollow` | `drivers/codex/caller_session.rs::indexed_path`: `READ_ONLY, NOFOLLOW, URI` with `mode=ro&readonly_shm=1`, at zero busy timeout, after refusing a linked database or WAL without shared memory. |
   | `hook_capture_prepare.go:openHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
   | `hook_capture_prepare.go:readCaptureSnapshot` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare` and `CaptureEvent::follow_up_context`: `READ_ONLY`, with stock VFS and close policy. |
   | `compaction.go:compactionDSN` | `NoCheckpointOnClose` | `storage/compaction.rs::compact_with`: `READ_WRITE` with no create, zero busy timeout, then `NO_CKPT_ON_CLOSE`. |
@@ -1259,6 +1260,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
 - [x] GO2-19: Port vt100 0.16.2 (MIT, with the vte parser states it needs) as `internal/vt100`, limited to the API tmt uses, and keep the crate's MIT notice. Pins: the PTY supervisor snapshot and capture, and tmt-tui `components/terminal.rs` (18 Rust tests). `TestNativeScreenState` records all nine screen tests from `terminal/tests.rs` as Rust-derived per-cell goldens, including their distinct intermediate states. The first slice matched 700/700 seeded private differential streams for its implemented screen operations. Eight further goldens and 1,100 seeded private differential streams cover editing, styled erasure, scroll ranges, reverse index and origin mode. `TestNativeFormattedScreen` and 1,822 private Rust/Go cases compare formatted state byte for byte. A further 900 seeded CSI/OSC/UTF-8/wide-cell/resize streams matched byte for byte for all 895 native successes. Five streams hit a native panic after clipping a wide cell; `TestExpectedDivergenceOverwritingClippedWideCell` pins the minimized native panic and the live Go replacement. `TestMemberSnapshotAndCaptureUseOrderedNativeScreen` maps snapshot ordering, alternate screen, styled state, bracketed paste and plain capture to the private service. Under mandate `b8b804d0f4`, `TestTerminalFrameNativeCases` and `TestTerminalInputNativeCases` map all 18 native tests by their exact subtest names. The unsupported CapsLock input is represented by the Go key model's unsupported discriminant. No third-party Go emulator.
 - [x] GO2-17: Fixed Darwin `TestStdioReadinessAndTransferPreserveFlags` failing when the zero-timeout `poll(2)` returned `EINTR`. The fixture now honors the existing low-level retry contract and never waits for data on the empty-pipe check. Production framed stdio, response input, channel reads and handoff already retry against their original deadlines, matching native `framed_stdio.rs::wait` and `response_input.rs`.
 - [x] GO2-01: Native selected-process start reads on Darwin and Linux before the bounded ps fallback. Rust `process/process_info.rs::stopped_and_exited_owned_children_keep_batch_parity` → `TestNativeProcessStartsForLiveStoppedAndGone` and `TestNativeStartTokenMatchesTheBoundedPSFallback`; Linux stat parsing → `TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand`. Under concurrent test suites, repeated batched ps reads exhausted the swap budget, including the fresh post-swap check. Native reads preserve the persisted token and remove those subprocesses. Each focus ancestry proof also checks both required links from one snapshot (`TestProcessTreeProvesBothSegmentsFromOneSnapshot`), with fresh rechecks and deadlines intact.
+  - Replacement observation: native `runtime/evidence.rs::observe_replacement` (ps kept, #7371) per driver (`claude.rs`, `pi.rs`, `agy.rs`; `codex.rs` also requires `observe_host` Independent with the same pid, under a fresh 3 s bound) is `runtime.Observer.ObserveReplacement`. Native `delivery.rs::recover` (talk: gone check, then the preferred harness's replacement, `session.admit` Started over any key, none or a plain program) is `cli/talk_recovery.go` with `storage.RecoverRuntime`. Units: `TestObserveReplacementIsUniqueOnlyOnASnapshotWithNoBadRow`, `TestObserveCodexReplacementRequiresItsOwnIndependentHost`, `TestTalkRecoveryUsesThePreferredDriverOnlyAfterTheIncumbentIsGone`, `TestRecoverRuntime*`; private tmux: `TestObserveReplacementFindsTheOneLiveDriverProcessUnderAPrivatePane`; pairs: `TestTalkRecoversAHandStartedClaudeReplacementMatchesNative`, `TestTalkRecoversAnIndependentPiReplacementMatchesNative`. `complete_binding` (go-3) consumes the same observer.
+  - Divergence for the final gap review (Ben decides): live talk input screen gate. Native `rust/crates/tmt-adapters/src/host/driver.rs:296` `send` verifies the recorded runtime and types, reading no screen state, for every harness. Go types into Claude, Codex and Gemini only after their screen classifier reports Idle (`go/internal/cli/talk_live.go:236` `driver.Classify(screen)`; `drivers/claude/driver.go:60`, `drivers/codex/driver.go:102`, `drivers/gemini/driver.go:44`), and refuses Busy or an approval prompt. Pi and Agy follow native (no gate). Unchanged until Ben decides.
   - Known parity limit (#7390): verified native walks (caller chain, `MainInPane`, `processText`) compare each link's two reads on the start that Linux rebuilds from `/proc/stat` `btime` on every read, exactly like native `ancestry.rs::verified_native_walk` and `process_info.rs::LinuxClock::read`. A wall-clock step between the two reads can fail such a walk closed (never open). Native moves the comparison to the kernel start ticks under #7390, and Go follows the same rule when it lands.
 - [x] GO2-02: Launch a missing exact tmux session detached on the explicitly selected socket. Native `tmux/launch.rs` uses exact `has-session`, `new-window` when present and `new-session -d -P -F` when absent. `host-templates.test.ts` first-window, unrelated-session and empty-input assertions map to `TestLaunchCreatesMissingSessionDetachedWithOneWindow` and `TestLaunchDoesNotRetryAfterProbeOrCommandFailure`. The adapter keeps the existing argv, environment and optional owned-pane recording. CLI-44 covers the separately published launch template.
 - [x] GO2-03: Gemini launch preserves discovery from the shared `~/.agents/skills` root. Native `drivers/gemini.rs::locate` and `skill_installation/providers.rs::target_paths_match_the_canonical_provider_locations` specify the root, with no runtime or launch hooks. `TestGeminiLaunchPreservesSharedSkillDiscovery` pins the inherited provider environment, ordinary launch argv, unchanged fixture skill and absence of launch-time publication. Approved setup owns publication.
@@ -2987,17 +2990,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   (#3536), driver-switch 2 and run-harness 3 (move, auto-name, exact
   remembered resume) and direct-session 4 (refusals). Parked, owners named, until their port lands (they
   run on go-3/agy-hooks, which merges go-2/remembered-bind):
-  - hand-resume 32 (tmux and external, Claude and Codex): unselected
-    after run 47657078428. go-3 owns native complete_binding and
-    caller-session discovery needed by this/name/add before the first
-    hook; independent hook startup admission is already ported.
-  - direct-session 14 (Codex fresh/remembered/hook-switch resume
-    addresses, the output-first flush, and the 10 'preserves successful
-    commands and admits only exact main sessions' rows): all need native's
-    direct provider conversation discovery (caller_session_command, the
-    `--caller-session` worker and caller-session-refusals.json), not ported
-    and not yet owned (run 47653800693). The 4 'refuses an unbound provider
-    or unrelated bound shell' rows pass and run on Go.
+  - hand-resume 32 (tmux and external, Claude and Codex): hook-time
+    adoption of an ended or remembered session, CLI-29b2 (go-2) and R4
+    (go-1). All 32 failed on Go.
+  - direct-session: the 4 'refuses an unbound provider or unrelated
+    bound shell' rows run on Go; the 10 'preserves successful commands and
+    admits only exact main sessions' rows and the 3 Codex resume-address
+    rows and the output-first flush row run with go-3's caller-session
+    port (complete-binding).
   - run-harness 'resumes a verified bound seat through its recorded
     wrapper, observed model and bounded preset': failed on Go.
   - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over
@@ -3242,8 +3242,16 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Open: Codex hook paths do not name their server yet (rebase onto go-2's
   codex-cb first); Agy tool activity names none (its storage reports only
-  waitingSince); `--caller-session` stays NOT_PORTED (caller_session_command
-  worker). In both runtimes the parent captures after the session commit
+  waitingSince). `__hook --caller-session` is native
+  caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
+  on the tmux, approved external and built-in hosts, and `add`/`name` run
+  native complete_binding plus the Bound session completion
+  (`caller_session_completion.go`). Each driver's starting propose
+  (Codex same-runtime turnover as Resumed) commits through one generic
+  writer, storage `CommitIndependentSession` (native commit_session, go-3).
+  Native refused_start runs on the stored state before admission and
+  records through the same writer (record_start_refusal, diagnostic only).
+  In both runtimes the parent captures after the session commit
   and Pi runs its hook synchronously, so the Pi channel listens only after
   that capture: channel readiness trails session admission, and the
   pi-channel reentry case waits for the channel socket first.
