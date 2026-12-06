@@ -313,12 +313,11 @@ func focusTmux(ctx context.Context, store ports.Store, inv invocation, client tm
 func focusCaller(lookup func(string) (string, bool)) (tmux.TmuxCaller, bool) {
 	value, _ := lookup("TMUX")
 	pane, _ := lookup("TMUX_PANE")
-	if pane != "" {
-		claim, ok := parseCallerClaim(value, pane)
-		return tmux.TmuxCaller{Socket: claim.pane.Server, ServerPID: claim.serverPID, PaneID: claim.pane.PaneID}, ok
-	}
 	socket, pid, session, ok := parseTmuxClaim(value)
-	return tmux.TmuxCaller{Socket: socket, ServerPID: pid, SessionID: "$" + session}, ok
+	if !ok || pane != "" && !validCallerPane(pane) {
+		return tmux.TmuxCaller{}, false
+	}
+	return tmux.TmuxCaller{Socket: socket, ServerPID: pid, PaneID: pane, SessionID: "$" + session}, true
 }
 
 func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, socket, selector string,

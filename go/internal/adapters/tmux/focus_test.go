@@ -230,23 +230,29 @@ func TestPrivateFocusHelper(t *testing.T) {
 }
 
 // Port of native a_key_binding_job_without_a_pane_uses_the_session_in_tmux,
-// with the additional case that a second client in that session is ambiguous.
+// including control-mode clients and selection by activity within the session.
 func TestKeyBindingJobUsesTheSessionInTmux(t *testing.T) {
 	const socket = "/tmp/unit-only-socket"
-	const other = "/dev/ttys001\t/dev/ttys001\t11\t$2\t@1\t%7\t" + socket + "\t100\n"
-	const wanted = "/dev/ttys002\t/dev/ttys002\t12\t$9\t@2\t%4\t" + socket + "\t100\n"
-	const second = "/dev/ttys003\t/dev/ttys003\t13\t$9\t@2\t%4\t" + socket + "\t100\n"
+	const other = "/dev/ttys001\t/dev/ttys001\t11\t$2\t@1\t%7\t" + socket + "\t100\t90\t0\n"
+	const wanted = "/dev/ttys002\t/dev/ttys002\t12\t$9\t@2\t%4\t" + socket + "\t100\t10\t0\n"
+	const second = "/dev/ttys003\t/dev/ttys003\t13\t$9\t@2\t%4\t" + socket + "\t100\t20\t0\n"
+	const control = "client-14\t\t14\t$9\t@2\t%4\t" + socket + "\t100\t30\t1\n"
+	const wrongControlPID = "client-15\t\t14\t$9\t@2\t%4\t" + socket + "\t100\t30\t1\n"
+	const missingTTY = "client-14\t\t14\t$9\t@2\t%4\t" + socket + "\t100\t30\t0\n"
 	for _, tc := range []struct {
 		name, session, rows string
 		serverPID           uint64
 		tmuxCalls           int
-		found               bool
+		want                string
 	}{
-		{"unique selected session", "$9", other + wanted, 100, 1, true},
-		{"missing session claim", "", other + wanted, 100, 0, false},
-		{"no client in session", "$9", other, 100, 1, false},
-		{"several clients in session", "$9", other + wanted + second, 100, 1, false},
-		{"wrong server pid", "$9", other + wanted, 101, 1, false},
+		{"unique selected session", "$9", other + wanted, 100, 1, "/dev/ttys002"},
+		{"missing session claim", "", other + wanted, 100, 0, ""},
+		{"no client in session", "$9", other, 100, 1, ""},
+		{"most recent client in session", "$9", other + wanted + second, 100, 1, "/dev/ttys003"},
+		{"piped control client", "$9", other + control, 100, 1, "client-14"},
+		{"wrong control client pid", "$9", wrongControlPID, 100, 1, ""},
+		{"tty missing from non-control client", "$9", missingTTY, 100, 1, ""},
+		{"wrong server pid", "$9", other + wanted, 101, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var tmuxCalls, psCalls int
@@ -262,8 +268,8 @@ func TestKeyBindingJobUsesTheSessionInTmux(t *testing.T) {
 				return ports.Bounded{Stdout: []byte(tc.rows)}, nil
 			})}
 			view, err := c.InvokerClient(t.Context(), TmuxCaller{Socket: socket, ServerPID: tc.serverPID, SessionID: tc.session})
-			if tc.found {
-				if err != nil || view.Name != "/dev/ttys002" || view.PaneID != "%4" || psCalls != 1 {
+			if tc.want != "" {
+				if err != nil || view.Name != tc.want || view.PaneID != "%4" || psCalls != 1 {
 					t.Fatalf("key job view = %+v, %v, process calls %d", view, err, psCalls)
 				}
 			} else if !errors.Is(err, ErrInvokerClient) || psCalls != 0 {
@@ -296,4 +302,79 @@ func TestFocusRefusesASecondViewerInEitherAffectedSession(t *testing.T) {
 
 func fixtureShellWord(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+// This exercises client selection using fixed evidence and never executes tmux.
+func TestInvokerClientSelectsMostRecentSessionViewer(t *testing.T) {
+	const executable = "/fixture/tmux"
+	socket := filepath.Join(t.TempDir(), "fixture.sock")
+	pid, serverPID := os.Getpid(), os.Getppid()
+	c := Client{Path: executable, Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		if spec.Path == "/bin/ps" {
+			const start = "Sat Dec  6 01:02:03 2025 S\n"
+			switch {
+			case strings.Join(spec.Args, " ") == "-A -o pid=,ppid=,comm=":
+				return ports.Bounded{Stdout: []byte(fmt.Sprintf("%d %d caller\n%d 1 server\n", pid, serverPID, serverPID))}, nil
+			case spec.Args[len(spec.Args)-1] == "pid=,lstart=,stat=":
+				var output strings.Builder
+				for _, id := range strings.Split(spec.Args[1], ",") {
+					output.WriteString(id + " " + start)
+				}
+				return ports.Bounded{Stdout: []byte(output.String())}, nil
+			case strings.Join(spec.Args[2:], " ") == "-o lstart= -o stat=":
+				return ports.Bounded{Stdout: []byte(start)}, nil
+			}
+		}
+		if spec.Path != executable {
+			return ports.Bounded{}, fmt.Errorf("unexpected process query: %s %q", spec.Path, spec.Args)
+		}
+		if len(spec.Args) < 4 || spec.Args[1] != "-S" || spec.Args[2] != socket {
+			t.Fatalf("missing exact private socket: %q", spec.Args)
+		}
+		switch spec.Args[3] {
+		case "display-message":
+			if spec.Args[6] == "%2" {
+				return ports.Bounded{Stdout: []byte("$7\n")}, nil
+			}
+			return ports.Bounded{Stdout: []byte("\n")}, nil
+		case "list-panes":
+			if !strings.Contains(strings.Join(spec.Args, " "), "%2") {
+				return ports.Bounded{}, nil
+			}
+			row := []string{socket, strconv.Itoa(serverPID), "", "123", "%2", strconv.Itoa(pid),
+				"", "$7", "board", "@3", "0", "0", "", "sh", "/fixture"}
+			return ports.Bounded{Stdout: []byte(strings.Join(row, "\t") + "\n")}, nil
+		case "list-clients":
+			var output strings.Builder
+			for _, row := range []struct{ name, session, pane, activity string }{
+				{"old-pane", "$7", "%2", "5"},
+				{"latest-pane", "$7", "%5", "20"},
+				{"old-fallback", "$8", "%6", "2"},
+				{"latest-fallback", "$8", "%7", "50"},
+				{"other-session", "$9", "%9", "100"},
+			} {
+				fields := []string{row.name, "/dev/pts/1", strconv.Itoa(pid), row.session, "@3", row.pane, socket, strconv.Itoa(serverPID)}
+				if strings.Contains(spec.Args[len(spec.Args)-1], "client_activity") {
+					fields = append(fields, row.activity, "0")
+				}
+				output.WriteString(strings.Join(fields, "\t") + "\n")
+			}
+			return ports.Bounded{Stdout: []byte(output.String())}, nil
+		default:
+			t.Fatalf("unexpected tmux command: %q", spec.Args)
+			return ports.Bounded{}, nil
+		}
+	})}
+	for _, tc := range []struct{ name, pane, want string }{
+		{"verified_pane_prefers_its_session", "%2", "latest-pane"},
+		{"pane_without_session_uses_tmux_session", "%8", "latest-fallback"},
+		{"popup_uses_tmux_session", "", "latest-fallback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view, err := c.InvokerClient(t.Context(), TmuxCaller{Socket: socket, ServerPID: uint64(serverPID), PaneID: tc.pane, SessionID: "$8"})
+			if err != nil || view.Name != tc.want {
+				t.Fatalf("invoking client = %q (%v), want %q", view.Name, err, tc.want)
+			}
+		})
+	}
 }

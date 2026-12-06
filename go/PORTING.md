@@ -3459,6 +3459,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   override), so an offline managed upgrade (discover, preview, consent,
   activate) can be paired only through extracted text unless native gains
   a test-only release seam. That is Core's decision.
+  Run 47699948402 passes all 11 selected `native-installation.test.ts`
+  cases on both executables (refresh, cutover, pin/unpin, candidate
+  handoff, tampered-receipt refusal, help/completion). The row stays open
+  until its Go pairs are confirmed green.
 - [ ] `CLI-39` Compose `uninstall` with go-4.
   Uninstall plans and removes, in native's order, TMT's provider hooks
   (native setup::removal: the recorded and each hook driver's settings file,
@@ -4242,6 +4246,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   receipt checks after a move on private prefixes. Handoff: implemented on
   go-1/cli48b-wip, pending hosted native-pair verification. The current-layout
   predecessor check goes to the final gap review with the CLI-48d archive fence.
+  Run 47699948402 passes the TS frozen-protocol and versioned-handoff
+  cases in `native-installation.test.ts` on both executables; the row stays
+  open until `TestLegacyNativeHandoffSameLayoutMatchesNative` is confirmed
+  green.
 - [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
@@ -4363,9 +4371,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   former lock. The private pair checks retirement when unreferenced,
   retention on a fake provider settings reference, and refusal of a
   malformed former pointer before publication.
-- [ ] `CLI-48e`. Guided setup without a provider operand. Port native
-  `setup_command/guided.rs` provider and official extension selection and
+- [ ] `CLI-48e`. Guided setup without a provider operand. Ported from native
+  `setup_command/guided.rs`: provider and official extension selection and
   the single consented application. Explicit setup and `--status` are shipped.
+  Run 47699948402 passes 6 of the 8 `setup-guided.test.ts` cases on both
+  executables. Go still differs on the bare-root `Start here:` guidance and
+  on the symlinked agy hooks preview exit status (go-1).
   Filesystem-only provider detection shares the built-in guidance locations
   and first regular PATH entry with native `Registry::detect`. The guarded
   `TestGuidedSetupProviderDetectionMatchesNative` pair pins the four states
