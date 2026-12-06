@@ -350,17 +350,23 @@ async function registryPage() {
   });
   vi.stubGlobal('history', { replaceState() {} });
   vi.stubGlobal('window', { addEventListener() {} });
-  const registry = await vi.importActual<typeof import('../src/remote-registry.js')>(
-    '../src/remote-registry.js',
+  const registry = await vi.importActual<typeof import('../src/registry-catalog.js')>(
+    '../src/registry-catalog.js',
   );
   const validations: { resolve(entry: unknown): void; reject(error: unknown): void }[] = [];
   const added: string[] = [];
-  vi.doMock('../src/remote-registry.js', () => ({
+  vi.doMock('../src/registry-catalog.js', () => ({
     ...registry,
     reference: () =>
       new Promise((resolve, reject) => {
         validations.push({ resolve, reject });
       }),
+  }));
+  const remote = await vi.importActual<typeof import('../src/remote-registry.js')>(
+    '../src/remote-registry.js',
+  );
+  vi.doMock('../src/remote-registry.js', () => ({
+    ...remote,
     remoteRegistry: {
       list: async () => ({ version: 1, entries: [] }),
       add: async (name: string) => {
@@ -461,6 +467,7 @@ async function registryPage() {
   };
 }
 function cleanUp() {
+  vi.doUnmock('../src/registry-catalog.js');
   vi.doUnmock('../src/remote-registry.js');
   vi.doUnmock('../src/remote-menu.js');
   vi.doUnmock('@tmt/browser-ui/list-table');

@@ -228,6 +228,133 @@ for (const width of [390, 1440])
     await expect(item.locator('.tmt-side-rail-dot')).toBeVisible();
   });
 
+test('a Chat reply cites pages of the space as chips that open them in the app (#7354)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const id = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const origin = new URL(page.url()).origin;
+  await page.evaluate(
+    async ({ fixture, reply, listed }) =>
+      (await import(fixture)).mount({ pastReplies: true, pastReply: reply, listedPages: listed }),
+    {
+      fixture: '/test/ask-page-browser.tsx',
+      // A token, a short link on the app's own address, and a page the space does not list.
+      reply: `Plan: colab://page/${id(1)}\n\n${origin}/p/${id(2)}\n\nAnd colab://page/${id(3)}.`,
+      listed: [
+        { id: id(1), title: 'Release plan', icon: '🚀' },
+        { id: id(2), title: 'Weekly notes for the platform squad and the release train' },
+      ],
+    },
+  );
+  await chatAction(page).click();
+  const bubble = chatRegion(page).locator('.tmt-chat-bubble[data-side="agent"]').first();
+  const chips = bubble.locator('.tmt-chat-bubble-references > a');
+  await expect(chips).toHaveText([
+    '🚀Release plan',
+    'Weekly notes for the platform squad and the release train',
+  ]);
+  // A long title is one line with an ellipsis; its whole text is the chip's name and tip.
+  const [short, wide] = [await chips.first().boundingBox(), await chips.nth(1).boundingBox()];
+  expect(Math.abs(short!.height - wide!.height)).toBeLessThanOrEqual(1);
+  await expect(chips.nth(1)).toHaveAccessibleName(
+    'Weekly notes for the platform squad and the release train',
+  );
+  await expect(chips.nth(1).locator('.reply-reference-label')).toHaveAttribute(
+    'title',
+    'Weekly notes for the platform squad and the release train',
+  );
+  // Hover underlines the title, not the page's emoji.
+  await chips.first().hover();
+  await expect(chips.first()).toHaveCSS('text-decoration-line', 'none');
+  await expect(chips.first().locator('.reply-reference-label')).toHaveCSS(
+    'text-decoration-line',
+    'underline',
+  );
+  await page.mouse.move(0, 0);
+  await expect(chips.first()).toHaveAttribute('href', `/p/${id(1)}`);
+  await expect(chips.nth(1)).toHaveAttribute('data-page-reference', id(2));
+  // A citation in a sentence reads as the page's title, one on its own line is the chip alone, and
+  // an unlisted page stays its text.
+  await expect(bubble.getByTestId('ask-reply')).toHaveText(
+    `Plan: Release plan And colab://page/${id(3)}.`,
+  );
+  await page.evaluate(() => Object.assign(globalThis, { appMarker: 'still here' }));
+  await chips.first().click();
+  // The app opened it: the document was not replaced, and the route names the page.
+  await expect
+    .poll(() => page.evaluate(() => (globalThis as { appMarker?: string }).appMarker))
+    .toBe('still here');
+  await expect.poll(() => page.evaluate(() => location.pathname + location.hash)).toContain(id(1));
+  // Reading the registered remotes left this browser without a Remote store it never had.
+  expect(
+    await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name)),
+  ).not.toContain('tmt-remote');
+});
+
+test('a link on a registered remote is a chip named by its alias that opens only through the bar (#7354)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  // This browser registered one remote in Remote; the app only reads that store.
+  const registered = JSON.stringify({
+    version: 1,
+    entries: [
+      {
+        name: 'studio',
+        kind: 'local',
+        url: 'http://127.0.0.1:9001/r/aaaaaaaaaaaaaaaa/',
+        project: null,
+      },
+    ],
+  });
+  await page.evaluate(
+    (value) =>
+      new Promise<void>((resolve, reject) => {
+        const opening = indexedDB.open('tmt-remote', 1);
+        opening.onupgradeneeded = () => opening.result.createObjectStore('device');
+        opening.onerror = () => reject(opening.error);
+        opening.onsuccess = () => {
+          const writing = opening.result.transaction('device', 'readwrite');
+          writing.objectStore('device').put(value, 'remotes-v1');
+          writing.oncomplete = () => (opening.result.close(), resolve());
+          writing.onerror = () => reject(writing.error);
+        };
+      }),
+    registered,
+  );
+  const seed = 'Zm9yLXRlc3RzLW9ubHktbm90LWEtcmVhbC1zZWVkLTAz';
+  const reader = `http://127.0.0.1:9001/read/Ab_9-xyz#v=1&page=x&link=Ab_9-xyz&seed=${seed}&role=reader`;
+  await page.evaluate(
+    async ({ fixture, reply }) =>
+      (await import(fixture)).mount({ pastReplies: true, pastReply: reply }),
+    { fixture: '/test/ask-page-browser.tsx', reply: `Shared as ${reader} today.` },
+  );
+  await chatAction(page).click();
+  const bubble = chatRegion(page).locator('.tmt-chat-bubble[data-side="agent"]').first();
+  const chip = bubble.locator('.tmt-chat-bubble-references > button');
+  await expect(chip).toHaveText('studio · Colab page');
+  await expect(bubble.getByTestId('ask-reply')).toHaveText('Shared as studio · Colab page today.');
+  // Nothing on the page carries the link's seed: no text, attribute or label.
+  expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain(seed);
+  await page.evaluate(() => {
+    const opened: string[] = [];
+    Object.assign(globalThis, { opened });
+    window.open = ((url: string) => (opened.push(url), null)) as typeof window.open;
+  });
+  await chip.click();
+  const bar = page.locator('.page-link-bar');
+  await expect(bar).toBeVisible();
+  await expect(bar.locator('.page-link-url')).toHaveText('http://127.0.0.1:9001/read/Ab_9-xyz#…');
+  expect(await bar.evaluate((node) => node.outerHTML)).not.toContain(seed);
+  expect(await page.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual([]);
+  await bar.getByRole('button', { name: 'Open' }).click();
+  // The person confirmed: the full link opens in a new tab, as the author wrote it.
+  expect(await page.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual([reader]);
+});
+
 test('a Chat reply cites blocks as chips under its bubble, and only a live one jumps', async ({
   page,
 }) => {
@@ -266,3 +393,42 @@ test('a Chat reply cites blocks as chips under its bubble, and only a live one j
   // The mark fades on its own.
   await expect(target).not.toHaveAttribute('data-arrived', '', { timeout: 4000 });
 });
+
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`page chips at rest and on hover, for review: ${width} ${theme} (#7354)`, async ({
+      page,
+    }) => {
+      test.skip(!process.env.COLAB_CAPTURE_DIR, 'captures only');
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await page.goto('/');
+      const id = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+      await page.evaluate(
+        async ({ fixture, reply, listed }) =>
+          (await import(fixture)).mount({
+            pastReplies: true,
+            pastReply: reply,
+            listedPages: listed,
+          }),
+        {
+          fixture: '/test/ask-page-browser.tsx',
+          reply: `Plan: colab://page/${id(1)}\n\ncolab://page/${id(2)}`,
+          listed: [
+            { id: id(1), title: 'Release plan', icon: '🚀' },
+            { id: id(2), title: 'Weekly notes for the platform squad and the release train' },
+          ],
+        },
+      );
+      await chatAction(page).click();
+      const bubble = chatRegion(page).locator('.tmt-chat-bubble[data-side="agent"]').first();
+      const chips = bubble.locator('.tmt-chat-bubble-references > a');
+      await expect(chips).toHaveCount(2);
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: capturePath(`page-chip-bubble-${width}-${theme}.png`) });
+      await chips.first().hover();
+      await page.screenshot({ path: capturePath(`page-chip-hover-page-${width}-${theme}.png`) });
+    });

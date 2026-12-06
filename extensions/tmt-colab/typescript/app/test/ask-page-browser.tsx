@@ -351,6 +351,8 @@ export async function mount(
     pastReplies?: boolean;
     /** The earlier reply's text, such as one citing this page's blocks (#7056). */
     pastReply?: string;
+    /** Other pages the space home already listed, which a reply's page citations name (#7354). */
+    listedPages?: readonly { id: string; title: string; icon?: string }[];
     /** Restore saved question history before the first loader/binding view. */
     restoreQuestionPage?: boolean;
     /** Retain the committed answer until the test releases the verified projection. */
@@ -1548,6 +1550,17 @@ export async function mount(
   // Arriving from the list: the space home has loaded, which the page's chips read.
   if (projectState && !options.projects?.deepLink)
     rememberPages(transport, undefined, projectPages());
+  if (options.listedPages)
+    rememberPages(
+      transport,
+      undefined,
+      options.listedPages.map(({ id, title, icon }) => ({
+        id,
+        title,
+        sharing: 'private' as const,
+        ...(icon ? { summary: { comments: 0, waiting: false, needsYou: 0, icon } } : {}),
+      })),
+    );
   appRouter = createAppRouter(transport, ticketSpace);
   let app = <RouterProvider router={appRouter} />;
   if (options.restoreResolvedThread) {

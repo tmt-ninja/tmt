@@ -228,6 +228,8 @@ export const text = {
     empty: 'No matching block',
     keys: { choose: 'choose', insert: 'insert', open: 'open', back: 'back', close: 'close' },
   },
+  /** A Colab link on a registered remote: another space, so only its alias names it (#7354). */
+  remotePageChip: (alias: string) => `${alias} · Colab page`,
   pageLink: {
     close: 'Close',
     external: 'Open this link in a new tab?',

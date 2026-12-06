@@ -2,6 +2,7 @@ import { BrowserAction } from '@tmt/browser-ui/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   classifyPageLink,
+  shownLink,
   type PageLinkRequest,
   type PageLinkTarget,
 } from './page-link-request.js';
@@ -128,7 +129,7 @@ function PageLinkBar({
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
-  const url = !refused && !internal ? new URL(href) : undefined;
+  const shown = !refused && !internal ? shownLink(href) : undefined;
   return (
     <div
       ref={root}
@@ -157,8 +158,8 @@ function PageLinkBar({
             target.label
           ) : (
             <>
-              <span>{url!.origin}</span>
-              {href.slice(url!.origin.length)}
+              <span>{shown!.origin}</span>
+              {shown!.rest}
             </>
           )}
         </p>

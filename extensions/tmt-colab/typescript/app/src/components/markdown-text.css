@@ -78,6 +78,27 @@
   inline-size: 1em;
   block-size: 1em;
 }
+/* A page chip is a link: it keeps the chip's look, not a link's underline (#7354). */
+.reply-page-reference {
+  text-decoration: none;
+}
+/* A chip is one line: a long label ends in an ellipsis, its whole text in its tip and its name.
+   Hover underlines the label alone, never a page's emoji icon. */
+.reply-block-reference {
+  min-inline-size: 0;
+}
+.reply-reference-label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tmt-chat-bubble-references > .reply-block-reference:hover {
+  text-decoration: none;
+}
+.tmt-chat-bubble-references > .reply-block-reference:hover > .reply-reference-label {
+  text-decoration: underline;
+}
 .reply-block-reference[data-state='deleted'] {
   cursor: default;
   color: var(--tmt-ui-color-secondary);

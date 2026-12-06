@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { classifyPageLink, pageLinkRequest, shortLinkRoute } from '../src/page-link-request.js';
+import {
+  classifyPageLink,
+  pageLinkRequest,
+  shortLinkRoute,
+  shownLink,
+} from '../src/page-link-request.js';
 
 const space = '10000000-0000-4000-8000-000000000001';
 const page = '20000000-0000-4000-8000-000000000001';
@@ -115,5 +120,18 @@ describe('untrusted page link admission', () => {
   });
   it('a reader without same-space app authority never receives an internal navigation target', () => {
     expect(classifyPageLink('/p/20000000', base)).toMatchObject({ kind: 'external' });
+  });
+});
+
+it("prints a reader link's fragment, its bearer seed, as an ellipsis and every other link in full (#7354)", () => {
+  const reader = 'http://127.0.0.1:9001/read/Ab_9-xyz#v=1&page=p&seed=c2VjcmV0LXNlZWQ';
+  expect(shownLink(reader)).toEqual({ origin: 'http://127.0.0.1:9001', rest: '/read/Ab_9-xyz#…' });
+  expect(shownLink('https://example.com/docs/a?b=1#part')).toEqual({
+    origin: 'https://example.com',
+    rest: '/docs/a?b=1#part',
+  });
+  expect(shownLink('http://127.0.0.1:9001/read/Ab_9-xyz')).toEqual({
+    origin: 'http://127.0.0.1:9001',
+    rest: '/read/Ab_9-xyz',
   });
 });

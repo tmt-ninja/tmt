@@ -2,7 +2,7 @@ import { digest, text } from '@tmt/colab-client';
 import { autolinks } from './blocks.js';
 import { conversationRecordKey } from './conversation-record-key.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
-import { classifyPageLink } from './page-link-request.js';
+import { classifyPageLink, colabLink } from './page-link-request.js';
 import { blockReferenceRanges, type ReplyBlockScope } from './reply-block-references.js';
 import { conversationAsks } from './thread-store.js';
 import { isChatThread, type CommentView, type DiscussionRef } from './thread-records.js';
@@ -101,6 +101,8 @@ function links(body: string, context: ResourceContext): Candidate[] {
   const classify = (raw: string) => {
     if (/[\s\p{Cc}\\]/u.test(raw) || !/^(?:https?:\/\/|\/(?:colab\/)?p\/)/iu.test(raw))
       return { kind: 'refused' } as const;
+    // A reader link is a bearer credential, not a resource: its seed never enters a row (#7354).
+    if (colabLink(raw)?.kind === 'reader') return { kind: 'refused' } as const;
     return classifyPageLink(raw, context.base, context.space, context.shell);
   };
   const add = (raw: string, title?: string, authoredHref = raw) => {

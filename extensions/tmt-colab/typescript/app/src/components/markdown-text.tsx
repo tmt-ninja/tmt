@@ -86,11 +86,22 @@ function inlines(nodes: readonly Inline[], names: readonly string[]): ReactNode 
 
 /** A link to a page of this space. A plain click opens it in the app, like a page link in the page
  * (#4091); a modified or middle click stays the browser's own. */
-function PageLink({ href, children }: { href: string; children: ReactNode }) {
+export function PageLink({
+  href,
+  children,
+  className = 'markdown-link',
+  ...attributes
+}: {
+  href: string;
+  children: ReactNode;
+  className?: string;
+  'data-page-reference'?: string;
+}) {
   const router = useRouter({ warn: false });
   return (
     <a
-      className="markdown-link"
+      {...attributes}
+      className={className}
       href={href}
       onClick={(event) => {
         if (

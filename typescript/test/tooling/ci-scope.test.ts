@@ -2554,6 +2554,38 @@ describe('CI diff and command integration', () => {
     expect(selectBrowserUi([file])).toBe(true);
   });
 
+  // #7354: the Colab bundle compiles remote-client's `registered-doors` and every file it imports.
+  // Each of them selects the Colab app and chrome suites; the rest of remote-client does not.
+  it('selects the Colab app suites for every remote-client file the Colab bundle compiles', () => {
+    const base = 'extensions/tmt-remote/typescript/remote-client/src';
+    const compiled = new Set<string>();
+    const visit = (file: string) => {
+      if (compiled.has(file)) return;
+      compiled.add(file);
+      const text = readFileSync(new URL(`../../../${base}/${file}`, import.meta.url), 'utf8');
+      for (const specifier of imports(file, text))
+        if (specifier.startsWith('./')) visit(specifier.slice(2).replace(/\.js$/, '.ts'));
+    };
+    visit('registered-doors.ts');
+    expect([...compiled].sort()).toEqual([
+      'browser-store.ts',
+      'registered-doors.ts',
+      'registry-catalog.ts',
+    ]);
+    for (const file of compiled) {
+      expect(selectColabApp([`${base}/${file}`]), file).toBe(true);
+      expect(selectColabChrome([`${base}/${file}`]), file).toBe(true);
+    }
+    for (const file of [
+      `${base}/browser.ts`,
+      'extensions/tmt-remote/typescript/remote-client/test/registered-doors.test.ts',
+      'extensions/tmt-remote/typescript/remote-client/e2e/digest-page.spec.ts',
+    ]) {
+      expect(selectColabApp([file]), file).toBe(false);
+      expect(selectColabChrome([file]), file).toBe(false);
+    }
+  });
+
   const lock = lockFixture();
   it.each([
     [

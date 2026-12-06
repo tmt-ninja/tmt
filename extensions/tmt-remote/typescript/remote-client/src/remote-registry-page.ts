@@ -8,12 +8,10 @@ import { createIcon } from '@tmt/browser-ui/glyph';
 import { browserUiClasses } from '@tmt/browser-ui/static';
 import { createListTable, createPageSubheader } from '@tmt/browser-ui/list-table';
 /** Remote pages' public-reference consumer. It never probes a foreign origin or shares a key. */
+import { reference, RemoteRegistryError, type RemoteReference } from './registry-catalog.js';
 import {
   remoteRegistry,
   registryView,
-  reference,
-  RemoteRegistryError,
-  type RemoteReference,
   type RemoteRegistryView,
   type ImportPlan,
 } from './remote-registry.js';

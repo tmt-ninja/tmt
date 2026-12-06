@@ -1,14 +1,18 @@
-import { CornerDownRight } from 'lucide-react';
+import { CornerDownRight, ExternalLink, FileText } from 'lucide-react';
 import { useContext, useMemo, type ReactNode } from 'react';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
 import {
   projectReplyBlockReferences,
   ReplyBlockReferenceContext,
+  ReplyPageReferenceContext,
   revealReplyBlock,
   type ReplyBlockReference,
   type ReplyBlockScope,
+  type ReplyPageReference,
+  type ReplyPageScope,
+  type ReplyRemoteReference,
 } from '../reply-block-references.js';
-import { MarkdownText } from './markdown-text.js';
+import { MarkdownText, PageLink } from './markdown-text.js';
 
 /** The admitted parent supplies the current label and decides if the cited block can be jumped to. */
 export function BlockReferenceChip({
@@ -32,27 +36,94 @@ export function BlockReferenceChip({
       }}
     >
       {state === 'live' && <CornerDownRight aria-hidden="true" />}
-      <span>{label}</span>
+      <span className="reply-reference-label" title={label}>
+        {label}
+      </span>
+    </button>
+  );
+}
+
+/** A cited page of this space (#7354): its icon and title, opening it as a page link does. */
+export function PageReferenceChip({
+  reference,
+  scope,
+}: {
+  reference: ReplyPageReference;
+  scope: ReplyPageScope;
+}) {
+  return (
+    <PageLink
+      href={scope.hrefForPage(reference.pageId)}
+      className="reply-block-reference reply-page-reference"
+      data-page-reference={reference.pageId}
+    >
+      {reference.icon ? (
+        <span aria-hidden="true">{reference.icon}</span>
+      ) : (
+        <FileText aria-hidden="true" />
+      )}
+      <span className="reply-reference-label" title={reference.label}>
+        {reference.label}
+      </span>
+    </PageLink>
+  );
+}
+
+/** A Colab page on a registered remote (#7354): named by its alias, opened only through the
+ * confirmation bar. The URL stays in this handler; no attribute carries it. */
+export function RemoteReferenceChip({
+  reference,
+  scope,
+}: {
+  reference: ReplyRemoteReference;
+  scope: ReplyPageScope;
+}) {
+  return (
+    <button
+      type="button"
+      className="reply-block-reference"
+      onClick={(event) => {
+        if (event.isTrusted) scope.openOutside?.(reference.href);
+      }}
+    >
+      <ExternalLink aria-hidden="true" />
+      <span className="reply-reference-label" title={reference.label}>
+        {reference.label}
+      </span>
     </button>
   );
 }
 
 export function useBlockReferenceText(value: string) {
   const scope = useContext(ReplyBlockReferenceContext);
+  const pageScope = useContext(ReplyPageReferenceContext);
   const projected = useMemo(
     () =>
-      scope && value.length <= MAX_SOURCE && /colab:\/\/block\/|https?:\/\//u.test(value)
-        ? projectReplyBlockReferences(parseMarkdown(value, location.origin), scope)
+      (scope || pageScope) &&
+      value.length <= MAX_SOURCE &&
+      /colab:\/\/(?:block|page)\/|https?:\/\//u.test(value)
+        ? projectReplyBlockReferences(parseMarkdown(value, location.origin), scope, pageScope)
         : undefined,
-    [value, scope],
+    [value, scope, pageScope],
   );
-  const references =
-    scope && projected?.references.length
+  const chips = [
+    ...(scope && projected
       ? projected.references.map((reference) => (
           <BlockReferenceChip key={reference.blockId} reference={reference} scope={scope} />
         ))
-      : undefined;
-  return { tree: projected?.body, references };
+      : []),
+    ...(pageScope && projected
+      ? projected.pages.map((reference) => (
+          <PageReferenceChip key={reference.pageId} reference={reference} scope={pageScope} />
+        ))
+      : []),
+    ...(pageScope && projected
+      ? projected.remotes.map((reference) => (
+          <RemoteReferenceChip key={reference.key} reference={reference} scope={pageScope} />
+        ))
+      : []),
+  ];
+  return { tree: projected?.body, references: chips.length ? chips : undefined };
 }
 
 /** The agent and human turns share citation projection. The body keeps the reply-specific byline. */
