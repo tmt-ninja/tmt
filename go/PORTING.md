@@ -3844,20 +3844,21 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Colab tracker): delegate as native in every build, including isolated and
   trial; the Go dispatcher does not refuse these subcommands. No companion
   behavior changes here.
-- [ ] `CLI-43 interactive install offer`. Native
+- [x] `CLI-43 interactive install offer`. Native
   `extension_command/missing.rs::execute` offers an official PATH miss only
-  to a verified human terminal caller. Only merged Go offers it; isolated
-  and trial refuse before preview or prefix resolution. The merged path
-  uses a bounded Alpha pointer/record preview, default-yes consent and
-  ordinary unpinned install with active-receipt skill settlement. Decline exits before effects; the
-  original command is quoted for display after installation and never replayed.
-  `TestAdapterCommandEntry` pairs the piped, help and JSON refusals with the
-  native binary when configured. `TestMissingExtensionOffer*` and
-  `TestPreviewExtensionReadsOnlyAlphaMetadata` use Go fakes and native source
-  mapping for admission, preview, consent, publication and final rendering.
-  The accepted native offer requires live release metadata and is not paired.
-  Handoff: go-1/cli41b-wip, guarded refusal pairs and fake publication
-  fixture await hosted verification.
+  to a verified human terminal caller. Only merged Go offers it. Isolated and
+  trial refuse before preview or prefix resolution.
+  [Run 47668288026](https://github.com/tmt-ninja/tmt/actions/runs/47668288026)
+  passed the unchanged `extension-install.test.ts` no, interrupt, Enter and
+  agent rows on both arms. No and interrupt stop before acquisition, the agent
+  receives no offer or release request, and Enter reaches acquisition against
+  the non-forwarding fixture proxy.
+  Native `consent.rs:238` covers EOF declining the default-yes prompt.
+  `TestMissingExtensionOfferPrivateRoute` covers EOF and decline with no
+  acquisition or writes, accepted synthetic installation with an active
+  unpinned receipt and owned skills, and the quoted rerun hint without replay.
+  `TestAdapterCommandEntry` pairs piped, help and JSON refusals.
+  A successful end-to-end accepted offer needs live release metadata.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires
