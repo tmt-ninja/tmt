@@ -378,17 +378,32 @@ type bindingCallerSession struct {
 }
 
 func (b bindingCLI) whoami(ctx context.Context) output.Report {
-	claim, failure := b.callerClaim(ctx)
-	if failure != nil {
-		return failure
-	}
-	if b.host == nil {
-		return bindingPaneMissing(claim.pane.PaneID)
-	}
-	probe, err := b.host.ProbeBinding(ctx, claim.pane)
-	if err != nil || (probe.State == core.EndpointProbeLive && (!claim.matchesProbe(probe) || bindingPane(probe, claim.pane) == nil)) ||
-		(probe.State != core.EndpointProbeLive && !b.callerPaneExists(ctx, claim.pane, claim)) {
-		return callerPaneMissing()
+	var claim callerClaim
+	var probe core.EndpointProbe
+	var err error
+	if b.externalCaller != nil {
+		// Native whoami on the caller's approved external host: the same
+		// pane_presence through that host's own observation of the pane.
+		server, observed, err := observeExternalCaller(ctx, b.root, b.externalCaller)
+		if err != nil || observed == nil {
+			return callerPaneMissing()
+		}
+		claim.pane = ports.PaneRef{Server: server.Socket, PaneID: b.externalCaller.PaneID}
+		probe = core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{*observed}}
+	} else {
+		var failure *output.Failure
+		claim, failure = b.callerClaim(ctx)
+		if failure != nil {
+			return failure
+		}
+		if b.host == nil {
+			return bindingPaneMissing(claim.pane.PaneID)
+		}
+		probe, err = b.host.ProbeBinding(ctx, claim.pane)
+		if err != nil || (probe.State == core.EndpointProbeLive && (!claim.matchesProbe(probe) || bindingPane(probe, claim.pane) == nil)) ||
+			(probe.State != core.EndpointProbeLive && !b.callerPaneExists(ctx, claim.pane, claim)) {
+			return callerPaneMissing()
+		}
 	}
 	var identity *core.Identity
 	var bound *core.Binding

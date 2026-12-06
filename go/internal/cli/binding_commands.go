@@ -90,15 +90,13 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		// is the caller's (binding_command.rs run_with, caller_host with
 		// CallerNeed::Pane): a verified pane of an approved external host the
 		// caller's locators name, after tmux precedence, else tmux.
-		if inv.path[0] == "name" {
-			approvals := host.ReadExternalApprovals(root)
-			if approvals.NamesExternalCaller(cli.lookup) {
-				selected, failure := app.selectExternalFocus(ctx, approvals)
-				if failure != nil {
-					return failure
-				}
-				cli.externalCaller = selected.Caller
+		approvals := host.ReadExternalApprovals(root)
+		if approvals.NamesExternalCaller(cli.lookup) {
+			selected, failure := app.selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
 			}
+			cli.externalCaller = selected.Caller
 		}
 		if cli.externalCaller == nil {
 			claim, failure := cli.callerClaim(ctx)
