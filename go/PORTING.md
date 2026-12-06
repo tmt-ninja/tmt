@@ -4919,11 +4919,16 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     provider directory variables; `providerProbeLookup`,
     `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
     hooks already read the child environment (`AddDigestLaunchHooks` uses
-    `command.Env`), so they see the file's variables; native's masked
-    "provider launch preparation failed" diagnostic has no Go counterpart
-    because Go refuses a failed hook preparation instead of continuing (a
-    difference that predates #7316). P3 pty pair (native `pty_host.rs`
-    provider_config_show_and_builtin_preflight) follows.
+    `command.Env`), so they see the file's variables. P3 pty pair (native
+    `pty_host.rs` provider_config_show_and_builtin_preflight) follows.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: when session-only Digest hook preparation fails, native
+    `run.rs` prints "session-only Digest hooks unavailable for this launch:
+    <reason>; continuing with the original command." (reason masked as
+    "provider launch preparation failed" when providers.toml supplied the
+    command or environment) and launches without the hooks; Go
+    (`run_foreground.go`, `prepareHookLaunchWithResume`) refuses with
+    RUN_LAUNCH_FAILED and launches nothing. This predates #7316.
 
 ### Native test mappings from merged main
 
