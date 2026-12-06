@@ -147,7 +147,8 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	if cli.store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1)
+			return storageAccessFailure(root, err, "No identity was changed.",
+				bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1))
 		}
 		cli.store = opened
 		defer func() {
