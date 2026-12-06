@@ -1341,19 +1341,27 @@ test.describe('a module entry', () => {
   });
 });
 
-/** The delivery report the shared vectors pass through, as `x/-/digest/savings/<range>` answers it. */
+/** The recomputed delivery report the shared vectors pass through, as
+ * `x/-/digest/savings/<range>/<interval>` answers it. */
 const SAVED = (
   JSON.parse(
     readFileSync(new URL('../../../../../contracts/owner-reads-v1.json', import.meta.url), 'utf8'),
   ) as { cases: { name: string; commands: Record<string, { stdout: Record<string, unknown> }> }[] }
-).cases.find((vector) => vector.name.startsWith('savings: the delivery report passes'))!;
-const savedReport = (range: UsageRange) => ({
-  ...Object.values(SAVED.commands)[0]!.stdout,
-  since: range,
-});
+).cases.find((vector) => vector.name.startsWith('simulation: the recomputed report passes'))!;
+const savedReport = (range: UsageRange, interval: string) => {
+  const report = Object.values(SAVED.commands)[0]!.stdout;
+  return {
+    ...report,
+    since: range,
+    recompute: {
+      ...(report.recompute as object),
+      intervalMs: Number.parseInt(interval, 10) * 60_000,
+    },
+  };
+};
 
 /**
- * The Digest route on the owner reads `x/-/digest/<range>`, `x/-/digest/savings/<range>` and
+ * The Digest route on the owner reads `x/-/digest/<range>`, `x/-/digest/savings/<range>/<interval>` and
  * `x/-/limits`: the page's pieces are the leaf's (card, status tile, segments, meter, badge,
  * table), not page-local copies.
  */
@@ -1376,19 +1384,26 @@ test.describe('the Digest route on the owner reads', () => {
         },
       });
     });
-    await page.route(new RegExp(`${origin}/r/owner/x/-/digest/savings/(24h|7d|30d)$`), (route) => {
-      const range = route.request().url().split('/').pop() as UsageRange;
-      reads.push(`digest/savings/${range}`);
-      return route.fulfill({
-        json: {
-          version: 1,
-          state: 'ok',
-          since: range,
-          report: savedReport(range),
-          observedAtMs: Date.now(),
-        },
-      });
-    });
+    await page.route(
+      new RegExp(`${origin}/r/owner/x/-/digest/savings/(24h|7d|30d)/(2m|5m|10m|15m)$`),
+      (route) => {
+        const [range, interval] = route.request().url().split('/').slice(-2) as [
+          UsageRange,
+          string,
+        ];
+        reads.push(`digest/savings/${range}/${interval}`);
+        return route.fulfill({
+          json: {
+            version: 1,
+            state: 'ok',
+            since: range,
+            interval,
+            report: savedReport(range, interval),
+            observedAtMs: Date.now(),
+          },
+        });
+      },
+    );
     await page.route(`${origin}/r/owner/x/-/limits`, (route) => {
       reads.push('limits');
       return route.fulfill({
@@ -1463,9 +1478,13 @@ test.describe('the Digest route on the owner reads', () => {
       expect(count('digest/7d')).toBe(1);
       expect(count('limits')).toBe(1);
       // What Digest saved follows the range: each switch reads that range's report.
-      expect(count(`digest/savings/${range}`)).toBeGreaterThanOrEqual(1);
+      expect(count(`digest/savings/${range}/5m`)).toBeGreaterThanOrEqual(1);
     }
     await expect(page.locator('#digest-savings tbody th')).toContainText(['worker']);
+    // Another simulated interval is the read of that interval (#7347).
+    await page.locator('#digest-compare').getByRole('tab', { name: '10m' }).click();
+    await expect(page.locator('#digest-compare tbody tr').nth(1)).toContainText('Simulated · 10m');
+    expect(count('digest/savings/24h/10m')).toBe(1);
     await page.clock.fastForward(60_000);
     await expect.poll(() => count('limits')).toBe(2);
     await expect.poll(() => count('digest/7d')).toBe(2);
@@ -1481,7 +1500,7 @@ test.describe('the Digest route on the owner reads', () => {
       });
       const cards = page.locator('#digest-sections .tmt-ui-card');
       await expect(cards.first()).toBeVisible();
-      await expect(cards).toHaveCount(8);
+      await expect(cards).toHaveCount(9);
       // This older report has seat usage but no provider projection; it is not zero usage.
       await expect(page.locator('#digest-provider-usage')).toContainText(
         'Provider usage is unavailable in this report.',

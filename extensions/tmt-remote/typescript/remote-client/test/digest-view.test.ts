@@ -27,6 +27,9 @@ import {
   runway,
   runwayWords,
   savingsView,
+  compareView,
+  idleShare,
+  wakeRows,
 } from '../src/digest-view.js';
 
 const day = mockDocument('24h');
@@ -934,9 +937,12 @@ it('keeps a reason the page has no words for, and a zero as a zero', () => {
         turnsSaved: 0,
         measuredSaved: null,
         delay: null,
+        recomputed: null,
         avoidedCost: { usdMicros: null, lowerBound: null, reason, covered: [], unpriced: [] },
       },
       pricing: null,
+      interval: '5m',
+      notes: [],
     });
   // What a real Digest with no history reports: words for its reason, not the code.
   expect(empty('no_known_arrivals').costNote).toBe(
@@ -951,6 +957,7 @@ it('keeps a reason the page has no words for, and a zero as a zero', () => {
       turnsSaved: 0,
       measuredSaved: null,
       delay: null,
+      recomputed: null,
       avoidedCost: {
         usdMicros: null,
         lowerBound: null,
@@ -960,6 +967,8 @@ it('keeps a reason the page has no words for, and a zero as a zero', () => {
       },
     },
     pricing: null,
+    interval: '5m',
+    notes: [],
   });
   expect(view.tiles.map((tile) => tile.value)).toEqual(['Unknown', '0', '0 in 0', 'Unknown']);
   expect(view.costNote).toBe('Cost unknown: brand_new_reason.');
@@ -1005,4 +1014,122 @@ it('shows the avoided cost as the report gives it: priced members only, with the
   const unnamed = mockSavings('24h', 'mixed');
   for (const member of unnamed.total.avoidedCost.unpriced!) member.models = [];
   expect(cost(unnamed).note).toBe('Covers 2 of 5 members; a model has no list price.');
+});
+
+it('ranks members by wake-ups, with blanks for what was not measured and never a zero (#7347)', async () => {
+  const { mockSavings } = await import('../src/digest-mock.js');
+  const rows = wakeRows(mockSavings('24h'));
+  expect(rows.map((row) => [row.name, row.wakeUps])).toEqual([
+    ['feat-1', '16'],
+    ['remote-1', '15'],
+    ['core-1', '13'],
+    ['ux-1', '12'],
+    ['tmt-lead', '10'],
+    ['night-1', '2'],
+  ]);
+  const by = (name: string) => rows.find((row) => row.name === name)!;
+  // A floor median shows ≥; a member with no complete sample says so and has no cost or tokens.
+  expect(by('tmt-lead')).toMatchObject({
+    samples: '7 complete',
+    tokens: '12,000',
+    cost: '≥ $0.26',
+    costWhy: null,
+  });
+  expect(by('feat-1')).toMatchObject({
+    samples: 'No complete sample · 1 partial',
+    tokens: '',
+    cost: '',
+    costWhy: 'No complete sample.',
+  });
+  // Waiting and unknown arrivals sit beside the share, never in it.
+  expect(by('remote-1')).toMatchObject({ idle: '78%', waitingUnknown: '1 · 1' });
+  // Woken only by hand-overs: wake-ups and a cost, and no share without arrivals.
+  expect(by('night-1')).toMatchObject({ idle: '', waitingUnknown: '0 · 0', cost: '$0.19' });
+  const unpriced = wakeRows(mockSavings('24h', 'unpriced'));
+  expect(unpriced.find((row) => row.name === 'core-1')).toMatchObject({
+    cost: '',
+    costWhy: 'A model has no list price.',
+  });
+  // A member whose wake-ups Core could not answer is blank and ranked last.
+  const doc = mockSavings('24h');
+  doc.members[1]!.wakeUps = null;
+  const last = wakeRows(doc).at(-1)!;
+  expect(last).toMatchObject({ name: 'core-1', wakeUps: '', samples: '', tokens: '', cost: '' });
+});
+
+it('computes the idle share over known states only, with no share and no zero without them', () => {
+  expect(idleShare({ idle: 3, working: 0, waiting: 1, unknown: 9 })).toBe(0.75);
+  expect(idleShare({ idle: 0, working: 0, waiting: 0, unknown: 4 })).toBeNull();
+  expect(idleShare({ idle: null, working: 1, waiting: 0, unknown: 0 })).toBeNull();
+  expect(idleShare(null)).toBeNull();
+});
+
+it('compares one member at the read interval and offers the report commands (#7347)', async () => {
+  const { mockSavings } = await import('../src/digest-mock.js');
+  const doc = mockSavings('24h');
+  const member = (name: string, source = doc) =>
+    source.members.find((entry) => entry.name === name)!;
+  const lead = compareView(doc, member('tmt-lead'));
+  expect(lead.setting).toBe('Auto, its own');
+  expect(lead.rows).toEqual([
+    ['Actual', '7', '40s', '5m'],
+    // The simulation leaves out the readiness wait, so its delays are lower bounds.
+    ['Simulated · 5m', '4', '≥ 3m', '≥ 5m'],
+  ]);
+  expect(lead.auto).toBe(
+    'Auto delivers at once while tmt-lead is idle and holds messages while it is busy, up to 1m 30s or 3 messages. Its caps cannot be simulated from history; only a fixed interval can.',
+  );
+  expect(lead.commands).toEqual({
+    set: 'tmt digest tmt-lead 5m',
+    restore: 'tmt digest tmt-lead auto --max-wait 90s --max-count 3',
+  });
+  expect(compareView(doc, member('core-1'))).toMatchObject({
+    setting: 'Auto, the global default',
+    auto: 'Auto delivers at once while core-1 is idle and holds messages while it is busy, within the global caps. Its caps cannot be simulated from history; only a fixed interval can.',
+    commands: { set: 'tmt digest core-1 5m', restore: 'tmt digest core-1 default' },
+  });
+  // A member already on the interval has nothing to try.
+  const two = mockSavings('24h', 'whole', '2m');
+  expect(compareView(two, member('ux-1', two))).toMatchObject({
+    setting: '2m, its own',
+    auto: null,
+    commands: 'ux-1 already uses 2m.',
+  });
+  // Woken only by hand-overs: Digest held nothing, so there is nothing to simulate.
+  expect(compareView(doc, member('night-1')).empty).toBe(
+    'Digest held no message for night-1 in this range, so there is nothing to simulate.',
+  );
+  // An unknown count is not zero: the comparison and its commands stay.
+  const uncounted = structuredClone(member('core-1'));
+  uncounted.messages = null;
+  expect(compareView(doc, uncounted)).toMatchObject({
+    empty: null,
+    commands: { set: 'tmt digest core-1 5m', restore: 'tmt digest core-1 default' },
+  });
+  // Inheriting a global default equal to the interval: nothing to try either.
+  const inherits = structuredClone(member('core-1'));
+  inherits.setting = { mode: '5m', inherited: true, maxWaitMs: null, maxCount: null };
+  expect(compareView(doc, inherits).commands).toBe('core-1 already uses 5m.');
+  const unread = structuredClone(member('feat-1'));
+  unread.setting = null;
+  unread.commands = null;
+  expect(compareView(doc, unread)).toMatchObject({
+    setting: 'Unknown',
+    commands: 'Digest on your machine gave no setting command for feat-1, so none is offered.',
+  });
+});
+
+it('keeps a member Digest held nothing for out of what it saved, and shows added wake-ups below zero', async () => {
+  const { mockSavings } = await import('../src/digest-mock.js');
+  const doc = mockSavings('24h');
+  expect(savingsView(doc).rows.map((row) => row[0])).not.toContain('night-1');
+  expect(savingsView(doc).addedNote).toBeNull();
+  doc.total.measuredSaved = -497;
+  doc.members[0]!.measuredSaved = -3;
+  const added = savingsView(doc);
+  expect(added.tiles[0]!.value).toBe('−497');
+  expect(added.rows.find((row) => row[0] === 'tmt-lead')![3]).toBe('−3');
+  expect(added.addedNote).toBe(
+    'Below zero, Digest added wake-ups: it delivered more digests than there were idle arrivals to merge.',
+  );
 });
