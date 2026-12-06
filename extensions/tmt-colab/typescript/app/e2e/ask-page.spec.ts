@@ -704,6 +704,10 @@ for (const width of [1440, 390])
         .getByRole('button', { name: 'Cancel', exact: true })
         .click();
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
+      if (width === 390) {
+        await commentsClose(page, 'discussion').click();
+        await expect(commentsRegion(page)).toBeHidden();
+      }
       await frame.locator('#selected').click();
       await expect(input).toHaveText(originalDraft!);
       expect((await run(page, 'proof')).sends).toEqual([]);
