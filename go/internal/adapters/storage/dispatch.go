@@ -94,17 +94,9 @@ func (s *RequestService) DispatchDirect(ctx context.Context, in core.DirectDispa
 // DispatchCreate matches the native general writer. The canonical ledger
 // recognizes a replay before evaluating current roster or first-create policy.
 func (s *RequestService) DispatchCreate(ctx context.Context, input core.DispatchInput, retentionDays uint64) (core.DispatchReceipt, bool, error) {
-	in, valid := input.Normalize()
-	if !valid || !core.ValidRetentionDays(retentionDays) {
+	intent, valid := normalizeDispatchIntent(input, retentionDays)
+	if !valid {
 		return core.DispatchReceipt{}, false, invalidDirectDispatch()
-	}
-	intent := dispatchIntent{
-		operationID: in.OperationID, recipients: in.RecipientIDs, message: in.Message,
-		originator: in.Originator, origin: in.Origin, kind: in.Kind,
-		mode: in.Mode, parent: in.ParentRequestID, keepReply: in.KeepReply, retentionDays: retentionDays,
-	}
-	if in.Room != nil {
-		intent.roomID, intent.roomRevision = &in.Room.RoomID, in.Room.Revision
 	}
 	digest, err := dispatchDigest(intent)
 	if err != nil {
@@ -166,6 +158,22 @@ func (s *RequestService) DispatchRoom(ctx context.Context, input core.RoomDispat
 
 func invalidRoomDispatch() error {
 	return requestFailure("DISPATCH_INVALID", "Invalid message, operation ID or room audience.", 1)
+}
+
+func normalizeDispatchIntent(input core.DispatchInput, retentionDays uint64) (dispatchIntent, bool) {
+	in, valid := input.Normalize()
+	if !valid || !core.ValidRetentionDays(retentionDays) {
+		return dispatchIntent{}, false
+	}
+	intent := dispatchIntent{
+		operationID: in.OperationID, recipients: in.RecipientIDs, message: in.Message,
+		originator: in.Originator, origin: in.Origin, kind: in.Kind,
+		mode: in.Mode, parent: in.ParentRequestID, keepReply: in.KeepReply, retentionDays: retentionDays,
+	}
+	if in.Room != nil {
+		intent.roomID, intent.roomRevision = &in.Room.RoomID, in.Room.Revision
+	}
+	return intent, true
 }
 
 type dispatchIntent struct {

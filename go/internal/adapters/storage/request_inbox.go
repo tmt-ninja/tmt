@@ -57,7 +57,8 @@ func (s *RequestService) Inbox(ctx context.Context, q core.InboxQuery) (core.Inb
 func openRequests(r records, recipient core.IdentityID, originator *core.IdentityID, limit, now uint64) ([]core.InboxItem, error) {
 	windowStart := now - min(now, core.ResponseAcceptanceWindowMs)
 	rows, err := r.query(`SELECT request_id, originator_kind, originator_identity_id, prepared_at_ms, status,
-			CASE WHEN message_expires_at_ms > ?3 THEN substr(CAST(message_text AS BLOB), 1, ?6) ELSE NULL END
+			CASE WHEN message_expires_at_ms > ?3 THEN substr(CAST(message_text AS BLOB), 1, ?6) ELSE NULL END,
+			EXISTS (SELECT 1 FROM terminal_sends s WHERE s.request_id = request_attempts.request_id)
 		FROM request_attempts
 		WHERE recipient_identity_id = ?1 AND (?2 IS NULL OR originator_identity_id = ?2)
 			AND request_kind = 'request' AND response_submitted_at_ms IS NULL AND withdrawn_at_ms IS NULL
@@ -74,9 +75,14 @@ func openRequests(r records, recipient core.IdentityID, originator *core.Identit
 	for rows.Next() {
 		var item core.InboxItem
 		var preview []byte
+		var terminalSend bool
 		if err := rows.Scan(&item.RequestID, &item.Originator.Kind, &item.Originator.IdentityID,
-			&item.PreparedAtMs, &item.Delivery, &preview); err != nil {
+			&item.PreparedAtMs, &item.Delivery, &preview, &terminalSend); err != nil {
 			return nil, err
+		}
+		// Native applies answer eligibility after the storage limit.
+		if terminalSend {
+			continue
 		}
 		if preview != nil {
 			text := trimPreview(string(preview))

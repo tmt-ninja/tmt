@@ -30,6 +30,7 @@ const (
 	DeliveryFoldedAnswer
 	DeliveryTurnNoAnswer
 	DeliveryNoTurnStarted
+	DeliveryReplyNotRecorded
 )
 
 type DeliveryActivity struct {
@@ -109,6 +110,8 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		return deliveryState("answered", "answered_by_folded_turn", "answered together with the earlier message: it was typed into the running turn")
 	case DeliveryTurnNoAnswer:
 		return deliveryState("unconfirmed", "turn_ended_without_answer", "no answer captured: the agent's turn ended without a final message")
+	case DeliveryReplyNotRecorded:
+		return deliveryState("unconfirmed", "reply_not_recorded", "no reply recorded: the agent's turn ended, but its final could not be kept as the reply")
 	case DeliveryNoTurnStarted:
 		return deliveryState("unconfirmed", "no_turn_started", "no answer captured: no turn started with this text, the agent may have taken it into a running turn")
 	}

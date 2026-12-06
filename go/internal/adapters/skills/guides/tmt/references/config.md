@@ -95,3 +95,43 @@ leaves the file unchanged. Correct the reported field; do not delete the whole
 configuration as a workaround. Reply acceptance and `result` do not load
 unrelated settings, so malformed config does not prevent durable submission
 or retrieval.
+
+## Provider launch overrides (`providers.toml`)
+
+`providers.toml` is an optional, user-edited global file for built-in provider
+launches. TMT reads it from `${{homeEnv}}/providers.toml`,
+`$XDG_CONFIG_HOME/tmt/providers.toml`, or `~/.config/tmt/providers.toml`
+according to the active global directory. TMT only reads this file and never
+writes it, changes provider settings, or mutates parent shell variables;
+`install`, `upgrade`, and `extension install` never create or edit
+`providers.toml`, and an agent never writes it for the user. The file must be a
+regular UTF-8 file up to 64 KiB (symlinks are refused).
+
+Each table uses a canonical built-in provider ID (`agy`, `claude`, `codex`,
+`cursor-agent`, `gemini`, `muse`, `opencode`, `pi`) and accepts optional
+`command` (nonempty executable plus literal argument array, never shell-evaluated)
+and `env` (table of string values; `TMT_*`, `TMUX`, and `TMUX_PANE` are reserved):
+
+```toml
+[agy]
+command = ["agy", "--model", "example-model"]
+
+[agy.env]
+EXAMPLE_FLAG = "1"
+```
+
+- `command` applies to a new `{{binary}} run` only; an explicit executable path or
+  nonempty argument tail on the command line overrides the configured executable
+  or argument tail.
+- `env` overrides the launched child environment by key on `{{binary}} run`, `resume`,
+  `restore`, and driver switch.
+- When `env` changes the child environment, default channel mode falls back to a
+  fenced plain launch, and an explicit `--channel` (or remembered required
+  channel on resume) refuses with `CHANNEL_UNSUPPORTED`.
+- Inspect effective global defaults and sources (`detected` or `file`, excluding
+  inherited shell variables) with `{{binary}} providers show` or
+  `{{binary}} providers show --json`.
+- Unknown providers or keys, malformed TOML, invalid values, or read errors exit
+  1 with `PROVIDER_CONFIG_INVALID` (naming the file and line/column) before
+  starting the provider. See the
+  [extension API contract](https://github.com/tmt-ninja/tmt/blob/main/contracts/extension-api.md#provider-launch-configuration).

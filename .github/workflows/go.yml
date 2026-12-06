@@ -462,6 +462,15 @@ jobs:
                   ("test/native/legacy-extension-skills.test.ts", "preserves historical links on install, refresh and default uninstall (dangling=true)"),
               ],
               "e2e": [
+                  ("test/e2e/remote-operations.e2e.test.ts", "bullets 1/4: delivers direct intent once, recovers its receipt and refuses changed intent"),
+                  ("test/e2e/remote-operations.e2e.test.ts", "#6967: a short owner message is answered from its wake alone; a long one keeps the pointer"),
+                  ("test/e2e/remote-operations.e2e.test.ts", "bullet 2: held intent has no core effect until explicit local confirmation; refusal/EOF/cancel never dispatch"),
+                  ("test/e2e/remote-operations.e2e.test.ts", "bullet 3: permits its selected identity, refuses another identity and refuses an expired grant"),
+                  ("test/e2e/remote-operations.e2e.test.ts", "owner-device reads: permitted projections and pending/empty final result work; out-of-scope read refuses"),
+                  ("test/e2e/remote-operations.e2e.test.ts", "bullet 6: an enrolled pane receives Remote through its channel and is never pasted to"),
+                  ("test/e2e/remote-operations.e2e.test.ts", "bullet 4: refuses replay and out-of-order dispatch before core or pane effects"),
+                  ("test/e2e/remote-recovery.e2e.test.ts", "recovers after serve dies before actual core acceptance, with one delivery and joined cleanup"),
+                  ("test/e2e/remote-recovery.e2e.test.ts", "recovers after serve dies after actual core acceptance, with one delivery and joined cleanup"),
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "shows a reserved identity offline during publication and active after activation"),
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "aligns human list columns for live Unicode identities and long pane paths without changing JSON"),
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "resolves pane selectors, preserves movement, retires dead temporary names, and never kills on rm"),
@@ -660,4 +669,103 @@ jobs:
         with:
           name: typescript-executable-parity
           path: ${{ runner.temp }}/tmt-go-parity/reports/
+          if-no-files-found: warn
+  colab-parity:
+    # Colab through tmt-go (Phase 2, GUI). The native Colab real-binary acceptance runs on
+    # both arms: the native bin dir, and a dir holding the Go tmt beside the same native
+    # tmt-remote, tmt-colab and provider fixture. tmt-colab and tmt-remote reach Core only
+    # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
+    # Dispatch only, like typescript-parity; dist does not depend on it.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CGO_ENABLED: '0'
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Install Chromium
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Install pinned Rust toolchain
+        working-directory: .
+        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+      - name: Restore shared Rust dependencies without saving
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust
+          shared-key: native-rust
+          save-if: false
+      - name: Build the native executables and provider fixture
+        working-directory: .
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - name: Assemble the Go arm beside the same native companions
+        shell: bash
+        run: |
+          set -euo pipefail
+          native="$GITHUB_WORKSPACE/rust/target/debug"
+          arm="$RUNNER_TEMP/colab-parity/go-bin"
+          mkdir -p "$arm/examples" "$RUNNER_TEMP/colab-parity/reports"
+          go build -trimpath -tags nativecompat -o "$arm/tmt" ./cmd/tmt-go
+          cp "$native/tmt-remote" "$native/tmt-colab" "$arm/"
+          cp "$native/examples/provider-script-fixture" "$arm/examples/"
+          sha256sum "$native/tmt" "$arm/tmt" "$arm/tmt-remote" "$arm/tmt-colab" "$arm/examples/provider-script-fixture" | tee "$RUNNER_TEMP/colab-parity/reports/binaries.sha256"
+      - name: Run the Colab acceptance subset on both arms
+        working-directory: typescript
+        shell: bash
+        run: |
+          set -uo pipefail
+          # Core-heavy subset first; widen to every spec once both arms are green.
+          specs=(acceptance/management.spec.ts acceptance/page-check.spec.ts acceptance/agent-status.spec.ts
+                 acceptance/mention-send.spec.ts acceptance/chat.spec.ts acceptance/ask.spec.ts)
+          base="$RUNNER_TEMP/colab-parity"
+          rows="| Arm | Passed | Failed | Flaky | Skipped |"$'\n'"| --- | ---: | ---: | ---: | ---: |"
+          failed=0
+          for arm in native go; do
+            if [ "$arm" = native ]; then dir="$GITHUB_WORKSPACE/rust/target/debug"; else dir="$base/go-bin"; fi
+            # Raw Playwright output stays private, as in colab-browser.yml; only the
+            # report script's outcome rows are published.
+            private="$base/$arm/colab-acceptance-private"
+            mkdir -p "$private"
+            echo "Running the $arm arm from $dir"
+            TMT_ACCEPTANCE_BIN_DIR="$dir" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" \
+              env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
+              --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}"
+            status=$?
+            row="$(node -e 'const s=require(process.argv[1]).stats;console.log(`${s.expected} | ${s.unexpected} | ${s.flaky} | ${s.skipped}`)' "$private/results.json" 2>/dev/null || echo "unavailable | - | - | -")"
+            rows+=$'\n'"| $arm | $row |"
+            (cd "$GITHUB_WORKSPACE" && RUNNER_TEMP="$base/$arm" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" \
+              node typescript/scripts/colab-acceptance-report.mjs) || echo "$arm report unavailable"
+            if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
+          done
+          printf '## Colab acceptance parity\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: colab-parity
+          path: |
+            ${{ runner.temp }}/colab-parity/reports/
+            ${{ runner.temp }}/colab-parity/*/colab-acceptance-results/
           if-no-files-found: warn
