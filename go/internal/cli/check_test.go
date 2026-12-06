@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -746,7 +748,23 @@ func TestDirectCheckBoundSelectorDigestMatchesNative(t *testing.T) {
 	}
 }
 
+func TestCheckRememberedTmuxPiDigestMatchesNative(t *testing.T) {
+	t.Run("go", func(t *testing.T) {
+		verifyCheckDigest(t, "", false, true)
+	})
+	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
+		t.Run("native", func(t *testing.T) {
+			verifyCheckDigest(t, executable, false, true)
+		})
+	}
+}
+
 func verifyOrdinaryCheckDigest(t *testing.T, native string, direct bool) {
+	t.Helper()
+	verifyCheckDigest(t, native, direct, false)
+}
+
+func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -844,6 +862,22 @@ func verifyOrdinaryCheckDigest(t *testing.T, native string, direct bool) {
 		t.Fatalf("mark due: %+v %v", due, err)
 	}
 	run("name", "Worker", "-s")
+	if rememberedPi {
+		pid, err := strconv.Atoi(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_pid}")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), pid)
+		if err != nil || seen.State != runtime.Alive {
+			t.Fatalf("private pane process = %+v, %v", seen, err)
+		}
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		seedCheckIdleActivity(t, t.Context(), db, string(worker.ID), "pi", seen.Incarnation, seen.Incarnation)
+	}
 	history := func() core.DigestHistoryPage {
 		t.Helper()
 		page, err := store.ReadHistory(t.Context(), core.DigestChecklistQuery{IdentityID: worker.ID, NowMs: uint64(time.Now().UnixMilli()), Limit: 10})

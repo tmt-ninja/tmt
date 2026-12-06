@@ -495,8 +495,9 @@ func appendHookFinal(r records, c *core.HookPendingCapture) (uint64, error) {
 }
 
 func settleCurrentCapture(r records, c *core.HookPendingCapture, usage bool, sequence, now uint64) error {
-	admitted, err := recordCaptureIdle(r, c)
-	if err != nil || (!admitted && c.Provider != string(agyDriver)) {
+	// Native hook_queue/capture.rs settles the exact current turn even when
+	// its activity is already idle and needs no rewrite.
+	if err := recordCaptureIdle(r, c); err != nil {
 		return err
 	}
 	if c.Continuation {
@@ -522,55 +523,56 @@ func settleCurrentCapture(r records, c *core.HookPendingCapture, usage bool, seq
 		}
 	}
 	if c.Interrupted {
-		_, err = r.exec("UPDATE capture_batches SET closed_ms=MAX(created_ms,?) WHERE id=? AND closed_ms IS NULL", c.NowMs, c.Batch)
+		_, err := r.exec("UPDATE capture_batches SET closed_ms=MAX(created_ms,?) WHERE id=? AND closed_ms IS NULL", c.NowMs, c.Batch)
+		return err
 	}
-	return err
+	return nil
 }
 
-func recordCaptureIdle(r records, c *core.HookPendingCapture) (bool, error) {
+func recordCaptureIdle(r records, c *core.HookPendingCapture) error {
 	var state *string
 	var version *uint16
 	err := r.one(`SELECT driver_state,driver_state_version FROM identity_session_preferences
 		WHERE identity_id=?1 AND remembered_harness=?2 AND provider_session_id=?3
 			AND (?2<>'pi' OR runtime_mode='default')`, c.Identity, c.Provider, c.Session).Scan(&state, &version)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (state == nil || version == nil) {
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	if (c.Provider == string(piDriver) || c.Provider == string(agyDriver)) &&
 		readDriverState(&core.ResumeDriverState{Version: *version, JSON: *state}) == nil {
-		return false, nil
+		return nil
 	}
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(*state), &document); err != nil {
-		return false, err
+		return err
 	}
 	if len(document["activity"]) == 0 {
-		return false, nil
+		return nil
 	}
 	var activity launchActivity
 	if err := json.Unmarshal(document["activity"], &activity); err != nil {
-		return false, err
+		return err
 	}
 	if !safeTime(c.NowMs) || activity.PID != c.PID || activity.Start != c.Start || activity.Session != c.Session ||
 		!equalOptionalText(activity.Turn, c.Turn) || c.NowMs < activity.LastActivityMs ||
 		(activity.State == "idle" && (!c.Continuation || c.NowMs <= activity.LastActivityMs)) {
-		return false, nil
+		return nil
 	}
 	var owner *core.ProcessIncarnation
 	var fence string
 	if c.Provider == string(core.DriverCodex) {
 		owner, fence, err = codexCaptureFence(r, c)
 		if err != nil {
-			return false, err
+			return err
 		}
 	}
 	activity.State, activity.SinceMs, activity.LastActivityMs = "idle", c.NowMs, c.NowMs
 	if c.Model != nil && concreteRuntimeModel(core.DriverName(c.Provider), *c.Model) {
 		if err := recordHookModel(document, *c.Model, c.NowMs); err != nil {
-			return false, err
+			return err
 		}
 	}
 	var encoded string
@@ -581,14 +583,13 @@ func recordCaptureIdle(r records, c *core.HookPendingCapture) (bool, error) {
 		encoded, next, err = activityDocument(document, activity)
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	_, err = r.exec("UPDATE identity_session_preferences SET driver_state=?,driver_state_version=? WHERE identity_id=?", encoded, next, c.Identity)
 	if err != nil || owner == nil {
-		return err == nil, err
+		return err
 	}
-	err = refreshCodexActivityFence(r, c.Binding, *owner, fence)
-	return err == nil, err
+	return refreshCodexActivityFence(r, c.Binding, *owner, fence)
 }
 
 func recordHookModel(document map[string]json.RawMessage, model string, now uint64) error {

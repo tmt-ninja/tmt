@@ -278,6 +278,15 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 		_, err = digest.DeliverChecklist(ctx, store, input, send)
 		return err
 	}
+	readTarget := func(ctx context.Context) (*core.ResumeSnapshot, error) {
+		var current *core.ResumeSnapshot
+		err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			current, err = tx.Bindings().ReadResume(id)
+			return err
+		})
+		return current, err
+	}
 	var guard digest.LaunchGuard
 	if binding.Server.Host == "tmux" {
 		if app.tmux == nil {
@@ -287,7 +296,7 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 		if err != nil {
 			return err
 		}
-		guard = digest.TmuxLaunchGuard(root, client, store.DigestIdleBinding, delay)
+		guard = digest.TmuxCheckLaunchGuard(root, client, identity, store.DigestIdleBinding, readTarget, Version, delay)
 	} else {
 		guard = digest.NonTmuxLaunchGuard(root, identity, func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
 			launch, err := store.DigestIdleBinding(ctx, id)
@@ -295,15 +304,7 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 				return nil, err
 			}
 			return launch, nil
-		}, func(ctx context.Context) (*core.ResumeSnapshot, error) {
-			var current *core.ResumeSnapshot
-			err := app.store.Read(ctx, func(tx ports.StoreTx) error {
-				var err error
-				current, err = tx.Bindings().ReadResume(id)
-				return err
-			})
-			return current, err
-		}, Version, delay)
+		}, readTarget, Version, delay)
 	}
 	target, err := guard.Prepare(ctx, id)
 	if err != nil || target == nil || !reflect.DeepEqual(target.Launch.Expected, binding) {

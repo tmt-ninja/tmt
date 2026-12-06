@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -588,6 +590,166 @@ func TestPrepareHookCaptureFencesExactLaunchAndCommitsFinal(t *testing.T) {
 	if next, err = hook.PrepareHookCapture(ctx, input); err != nil || next == nil || next.Capture.Admitted != core.HookCaptureNotApplicable {
 		t.Fatalf("interrupted different turn = %+v, %v", next, err)
 	}
+}
+
+// An admitted distinct final in the current batch still settles a bound
+// passthrough when ordinary Stop leaves the driver activity at Idle.
+func TestClaudeIdleStopSettlesBoundPassthroughMatchesNative(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, peer := range []string{"Go", "native"} {
+		t.Run(peer, func(t *testing.T) {
+			native := os.Getenv("TMT_GO_PARITY_NATIVE")
+			if peer == "native" && (!flavor.NativeCompatible || native == "") {
+				t.Skip("native capture oracle not configured")
+			}
+			ctx := t.Context()
+			store, stop := capturePreparationFixture(t)
+			stop.Turn = nil
+			editResumeFixture(t, store, `UPDATE identity_session_preferences
+                SET driver_state=json_set(driver_state,'$.activity.turn',NULL) WHERE identity_id=?`, bindingOwnerID)
+			prepare := func() core.HookCaptureEvent {
+				t.Helper()
+				event, err := store.PrepareHookCapture(ctx, stop)
+				if err != nil || event == nil || event.Capture == nil {
+					t.Fatalf("Stop preparation = %+v, %v", event, err)
+				}
+				if event.Capture.Admitted != core.HookCaptureCommitted {
+					t.Fatalf("Stop admission = %s", event.Capture.Admitted)
+				}
+				return *event
+			}
+			first := prepare()
+			if receipt, err := store.CommitCapture(ctx, first); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+				t.Fatalf("first Stop = %+v, %v", receipt, err)
+			}
+			var activity, phase string
+			if err := store.db.QueryRowContext(ctx, `SELECT json_extract(driver_state,'$.activity'),json_extract(driver_state,'$.activity.state')
+                FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).Scan(&activity, &phase); err != nil ||
+				phase != "idle" {
+				t.Fatalf("first Stop activity = %q, %v", activity, err)
+			}
+
+			stop.ObservedAtMs++
+			seedClaudeCaptureInputs(t, store, stop.ProviderSession, stop.ObservedAtMs)
+			const answer = "Captured raw chat answer."
+			stop.Final = &core.HookFinalText{Text: answer, OriginalBytes: uint64(len(answer))}
+			second := prepare()
+			if second.Capture.Provisional || !equalOptionalText(second.Capture.Batch, first.Capture.Batch) {
+				t.Fatalf("idle Stop did not target the current batch: %+v", second.Capture)
+			}
+			if peer == "Go" {
+				if receipt, err := store.CommitCapture(ctx, second); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+					t.Fatalf("idle Stop = %+v, %v", receipt, err)
+				}
+			} else {
+				root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+				queue := testHookOpen(t, root)
+				if published, err := queue.Enqueue(ctx, second); err != nil || published.Status != core.HookPublicationQueued {
+					t.Fatalf("native Stop enqueue = %+v, %v", published, err)
+				}
+				if err := queue.Close(); err != nil {
+					t.Fatal(err)
+				}
+				fakeHome := t.TempDir()
+				flushCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				// Like the other __flush fixtures, let the worker create its
+				// own session. The bounded runner makes it a group leader first.
+				cmd := exec.CommandContext(flushCtx, native, "__flush", string(second.ID))
+				cmd.Dir = fakeHome
+				cmd.Env = []string{"HOME=" + fakeHome, "XDG_CONFIG_HOME=" + filepath.Join(fakeHome, "config"), "TMT_HOME=" + root.Dir}
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				stdout, err := clitest.Output(cmd)
+				if err != nil || string(stdout) != "R" {
+					t.Fatalf("native Stop flush stdout=%q stderr=%q: %v", stdout, stderr.String(), err)
+				}
+			}
+			var state, captured, after, pending, receipt string
+			var linked bool
+			if err := store.db.QueryRowContext(ctx, `SELECT p.state,COALESCE(p.answer_text,''),
+                json_extract(s.driver_state,'$.activity'),
+                (SELECT state FROM request_passthrough WHERE request_id='pending-input'),
+                (SELECT outcome FROM hook_capture_receipts WHERE event_id=?2),
+                EXISTS(SELECT 1 FROM capture_entries e JOIN recent_responses f ON f.sequence=e.response_sequence
+                       WHERE p.answer_response=f.sequence AND e.batch_id=?3 AND e.kind='final' AND f.text=?4)
+                FROM request_passthrough p JOIN identity_session_preferences s ON s.identity_id=?1
+                WHERE p.request_id='bound-input'`, bindingOwnerID, second.ID, second.Capture.Batch, answer).
+				Scan(&state, &captured, &after, &pending, &receipt, &linked); err != nil ||
+				state != "answered" || captured != answer || after != activity || pending != "pending" || receipt != "committed" || !linked {
+				t.Fatalf("idle Stop: state=%s answer=%q activity=%s pending=%s receipt=%s linked=%t error=%v",
+					state, captured, after, pending, receipt, linked, err)
+			}
+		})
+	}
+}
+
+// Native a_late_final_keeps_its_input_batch_and_never_idles_a_new_prompt.
+func TestLateClaudeFinalLeavesNewerBoundPassthroughOpen(t *testing.T) {
+	parallelStorageFixture(t)
+	store, stop := capturePreparationFixture(t)
+	ctx := t.Context()
+	stop.Turn = nil
+	prompt := func(at uint64) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().ObserveDigestPrompt(ports.DigestPromptObservation{
+				Expected: stop.Expected, Owner: stop.Owner, Runtime: stop.Runtime,
+				ProviderSession: stop.ProviderSession, ObservedAtMs: at,
+			})
+			requireBindingChange(t, ok, err, true)
+			return nil
+		})
+	}
+	prompt(stop.ObservedAtMs - 1)
+	event, err := store.PrepareHookCapture(ctx, stop)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted ||
+		event.Capture.Provisional || event.Capture.Batch == nil {
+		t.Fatalf("first batch final preparation = %+v, %v", event, err)
+	}
+	next := stop.ObservedAtMs + 1
+	prompt(next)
+	seedClaudeCaptureInputs(t, store, stop.ProviderSession, next)
+
+	snapshot := func() string {
+		t.Helper()
+		var value string
+		if err := store.db.QueryRowContext(ctx, `SELECT json_array(
+            (SELECT id FROM capture_batches WHERE identity_id=s.identity_id AND closed_ms IS NULL),
+            json_extract(s.driver_state,'$.activity.state'), json_extract(s.driver_state,'$.activity.lastActivityMs'),
+            p.state,p.bound_at_ms,p.settled_at_ms,p.answer_response)
+            FROM request_passthrough p JOIN identity_session_preferences s ON s.identity_id=?
+            WHERE p.request_id='bound-input'`, bindingOwnerID).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before := snapshot()
+	if receipt, err := store.CommitCapture(ctx, *event); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+		t.Fatalf("late final = %+v, %v", receipt, err)
+	}
+	if after := snapshot(); after != before {
+		t.Fatalf("late final changed the new prompt or passthrough: before=%s after=%s", before, after)
+	}
+	var retainedBatch string
+	if err := store.db.QueryRowContext(ctx, `SELECT e.batch_id FROM capture_entries e JOIN recent_responses f
+        ON f.sequence=e.response_sequence WHERE e.kind='final' AND f.text=?`, stop.Final.Text).
+		Scan(&retainedBatch); err != nil || retainedBatch != *event.Capture.Batch {
+		t.Fatalf("late final batch = %q, %v, want %q", retainedBatch, err, *event.Capture.Batch)
+	}
+}
+
+func seedClaudeCaptureInputs(t *testing.T, store *Storage, session string, at uint64) {
+	t.Helper()
+	editResumeFixture(t, store, `INSERT INTO request_attempts
+        (attempt_id,request_id,route_kind,recipient_identity_id,originator_kind,originator_identity_id,
+         wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms)
+        VALUES ('bound-input','bound-input','inbox',?1,'explicit',?1,0,'sent',0,0,?2,?3,?3),
+               ('pending-input','pending-input','inbox',?1,'explicit',?1,0,'sent',0,0,?2,?3,?3)`,
+		bindingOwnerID, at, at+60_000)
+	editResumeFixture(t, store, `INSERT INTO request_passthrough
+        (request_id,delivered_at_ms,state,bound_session,bound_at_ms)
+        VALUES ('bound-input',?1,'bound',?2,?1),('pending-input',?1,'pending',NULL,NULL)`, at, session)
 }
 
 func BenchmarkPrepareAndCommitHookCapture(b *testing.B) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -325,6 +327,70 @@ func TestDiscoverAndMarkedOnPrivateTmux(t *testing.T) {
 	if len(offline.Candidates) != 0 || !offline.Truncated || offline.Sources[0].Status != "offline" ||
 		offline.Sources[0].Reason == nil || *offline.Sources[0].Reason != "Could not execute tmux operation (tmux exit 1)." {
 		t.Fatalf("unavailable source: %+v", offline)
+	}
+}
+
+func TestMarkedUsesApprovedGrammarMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	goBinary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, t.Context(), goBinary, "../../cmd/tmt-go")
+	driver := filepath.Join(world, "fixture-driver")
+	if err := os.WriteFile(driver, []byte(`#!/bin/sh
+[ "$1/$2/$3" = "__tmt-driver/1/capabilities" ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 93
+printf '%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot"],"paneId":{"prefix":"fixture_"},"target":"fx{n}"}}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, arm := range []struct{ name, binary, rootKey string }{
+		{"go", goBinary, flavor.EnvHome},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	} {
+		if arm.name == "native" && (!flavor.NativeCompatible || arm.binary == "") {
+			continue
+		}
+		t.Run(arm.name, func(t *testing.T) {
+			private := t.TempDir()
+			root := storagetest.Seed(t, filepath.Join(private, "state"))
+			server := tmuxtest.Start(t)
+			pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+			pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+			server.Run("select-pane", "-t", pane, "-m")
+			run := func(status int, args ...string) map[string]any {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), arm.binary, append(args, "--json")...)
+				cmd.Dir = private
+				cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+private, "XDG_CONFIG_HOME="+filepath.Join(private, "config"),
+					arm.rootKey+"="+root.Dir, "PATH="+clitest.ToolPath, "TMUX="+server.Socket+","+pid+",0", "TMUX_PANE="+pane)
+				var stdout, stderr bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				err := clitest.Run(cmd)
+				var exit *exec.ExitError
+				if status == 0 && err != nil || status != 0 && (!errors.As(err, &exit) || exit.ExitCode() != status) {
+					t.Fatalf("%v: %v, stdout %s, stderr %s", args, err, &stdout, &stderr)
+				}
+				var doc map[string]any
+				if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil {
+					t.Fatalf("%v: %v, stdout %s, stderr %s", args, err, &stdout, &stderr)
+				}
+				return doc
+			}
+			run(0, "identity", "create", "fx1")
+			before := run(0, "identity", "show", "fx1")
+			run(0, "driver", "install", driver, "--yes")
+			for _, name := range []string{"fx2", "fx1"} {
+				refused := run(1, "marked", name)
+				failure, _ := refused["error"].(map[string]any)
+				if failure["code"] != "INVALID_NAME" {
+					t.Fatalf("marked %s: %+v", name, refused)
+				}
+			}
+			if after := run(0, "identity", "show", "fx1"); !reflect.DeepEqual(before, after) {
+				t.Fatalf("legacy identity changed: before %+v, after %+v", before, after)
+			}
+			if marker := strings.TrimSpace(server.Run("show-options", "-pqv", "-t", pane, tmux.AgentOption)); marker != "" {
+				t.Fatalf("refused marked command published %q", marker)
+			}
+		})
 	}
 }
 

@@ -66,7 +66,7 @@ func (g LaunchGuard) verified(ctx context.Context, id core.IdentityID) (*core.Di
 	if b.IdentityID != id || b.Server.Socket == "" ||
 		session.Runtime == nil ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != launch.ProviderSession || launch.ProviderSession == "" ||
-		(launch.Driver != core.DriverAgy && !launch.Driver.Valid()) || session.PlainProgram != nil {
+		(launch.Driver != core.DriverAgy && !launch.Driver.Valid() && launch.Driver != "pi") || session.PlainProgram != nil {
 		return nil, nil
 	}
 	ready, err := g.prove(ctx, *launch)

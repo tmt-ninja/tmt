@@ -1,11 +1,14 @@
 package storage
 
 import (
+	"database/sql"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 func TestConsumptionHistoryKeepsClosedSeedAndSourceEvidence(t *testing.T) {
@@ -253,5 +256,80 @@ func TestWakeModelsSubtractNativeOptionalCacheWriteEvidence(t *testing.T) {
 	}
 	if got := subtractWakeModels([]core.UsageModel{model("other", 50, nil)}, []core.UsageModel{model("claude", 10, nil)}); got != nil {
 		t.Fatalf("missing baseline model was attributed to another model: %+v", got)
+	}
+}
+
+func TestCloseWakeTurnPrunesOldestClosedRows(t *testing.T) {
+	store := bindingFixture(t)
+	const stopMs uint64 = 30*24*60*60*1000 + 258
+	editResumeFixture(t, store, `WITH RECURSIVE history(ms) AS (
+		SELECT 259 UNION ALL SELECT ms-1 FROM history WHERE ms>1
+	)
+	INSERT INTO wake_turns(identity_id,started_ms,ended_ms)
+	SELECT CASE WHEN ms%2=0 THEN ?1 ELSE ?2 END,ms,ms FROM history`, bindingOwnerID, bindingOtherID)
+	editResumeFixture(t, store, `INSERT INTO wake_turns(identity_id,started_ms)
+		VALUES (?1,300),(?1,?3-2),(?1,?3-1),(?2,?3+1)`, bindingOwnerID, bindingOtherID, stopMs)
+
+	closeTurn := func(id core.IdentityID, at uint64) {
+		t.Helper()
+		if err := store.transact(t.Context(), false, func(r records) error {
+			return closeWakeTurn(r, id, at, nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertHistory := func(first, count, open int) {
+		t.Helper()
+		var gotFirst, gotCount, gotOpen int
+		err := store.db.QueryRowContext(t.Context(), `SELECT min(ended_ms),count(*) FROM wake_turns WHERE ended_ms<=259`).Scan(&gotFirst, &gotCount)
+		if err != nil || gotFirst != first || gotCount != count {
+			t.Fatalf("historical turns = min %d, count %d, err %v, want min %d, count %d", gotFirst, gotCount, err, first, count)
+		}
+		err = store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM wake_turns WHERE ended_ms IS NULL`).Scan(&gotOpen)
+		if err != nil || gotOpen != open {
+			t.Fatalf("open turns = %d, %v, want %d", gotOpen, err, open)
+		}
+	}
+
+	closeTurn(bindingOwnerID, 300) // An end before the retention window saturates the cutoff at zero.
+	assertHistory(1, 259, 3)
+	closeTurn(bindingOtherID, stopMs) // Its only open turn started later.
+	assertHistory(1, 259, 3)
+	closeTurn(bindingOwnerID, stopMs)
+	if flavor.NativeCompatible && !flavor.Trial {
+		assertHistory(257, 3, 2)
+		closeTurn(bindingOwnerID, stopMs)
+		assertHistory(258, 2, 1)
+	} else {
+		assertHistory(1, 259, 2)
+		closeTurn(bindingOwnerID, stopMs)
+		assertHistory(1, 259, 1)
+	}
+}
+
+func TestCloseWakeTurnPruneErrorRollsBackTransaction(t *testing.T) {
+	store := bindingFixture(t)
+	const stopMs uint64 = 30*24*60*60*1000 + 100
+	editResumeFixture(t, store, `INSERT INTO wake_turns(identity_id,started_ms,ended_ms)
+		VALUES (?1,1,1),(?1,2,2),(?2,500,NULL)`, bindingOwnerID, bindingOtherID)
+	editResumeFixture(t, store, `CREATE TRIGGER refuse_wake_prune BEFORE DELETE ON wake_turns
+		BEGIN SELECT RAISE(ABORT,'fixture prune refused'); END`)
+	err := store.transact(t.Context(), false, func(r records) error {
+		if _, err := r.exec(`UPDATE wake_turns SET ended_ms=3 WHERE identity_id=? AND started_ms=2`, bindingOwnerID); err != nil {
+			return err
+		}
+		return closeWakeTurn(r, bindingOtherID, stopMs, nil)
+	})
+	merged := flavor.NativeCompatible && !flavor.Trial
+	if merged && (err == nil || !strings.Contains(err.Error(), "fixture prune refused")) || !merged && err != nil {
+		t.Fatalf("close transaction = %v, merged = %v", err, merged)
+	}
+	var prior uint64
+	var closed sql.NullInt64
+	err = store.db.QueryRowContext(t.Context(), `SELECT
+		(SELECT ended_ms FROM wake_turns WHERE identity_id=?1 AND started_ms=2),
+		(SELECT ended_ms FROM wake_turns WHERE identity_id=?2 AND started_ms=500)`, bindingOwnerID, bindingOtherID).Scan(&prior, &closed)
+	if err != nil || merged && (prior != 2 || closed.Valid) || !merged && (prior != 3 || !closed.Valid || uint64(closed.Int64) != stopMs) {
+		t.Fatalf("stored turn ends = %d and %+v, %v, merged = %v", prior, closed, err, merged)
 	}
 }

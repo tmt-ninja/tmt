@@ -10,15 +10,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -428,6 +432,199 @@ func (p *independentPi) session() core.BindingSessionState {
 		p.t.Fatal(err)
 	}
 	return session
+}
+
+// Bound starts use the pane's existing identity and the pinned Pi process.
+func TestBoundRememberedPiStartMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	goBinary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	fakePi := filepath.Join(world, "bin", "pi")
+	if err := os.Mkdir(filepath.Dir(fakePi), 0700); err != nil {
+		t.Fatal(err)
+	}
+	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
+
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	for _, tc := range []struct {
+		name, reason, remembered, transition, refusal string
+	}{
+		{"startup", "startup", "pi", "started", ""},
+		{"resume", "resume", "pi", "resumed", ""},
+		{"initial_new", "new", "pi", "", "admission_refused"},
+		{"foreign_driver", "startup", "claude", "", "driver_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := boundRememberedPiStart(t, ctx, goBinary, flavor.EnvHome, fakePi, tc.reason, tc.remembered, tc.transition, tc.refusal)
+			if flavor.NativeCompatible && native != "" {
+				want := boundRememberedPiStart(t, ctx, native, "TMT_HOME", fakePi, tc.reason, tc.remembered, tc.transition, tc.refusal)
+				if got != want {
+					t.Errorf("bound Pi start differs\nGo:     %+v\nNative: %+v", got, want)
+				}
+			}
+		})
+	}
+}
+
+type rememberedPiResult struct {
+	stdout, stderr, preferences, refusal string
+}
+
+func boundRememberedPiStart(t *testing.T, ctx context.Context, executable, rootKey, fakePi, reason, remembered, transition, refusal string) rememberedPiResult {
+	t.Helper()
+	private := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(private, "state"))
+	server := tmuxtest.Start(t)
+	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rootKey+"="+root.Dir,
+		"PATH="+filepath.Dir(fakePi)+":"+clitest.ToolPath))
+	if err := invoke.CheckTmuxTestObservedSocket(server.Socket, env); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(private, filepath.Base(executable))
+	stderrPath, exitPath := filepath.Join(private, "hook-stderr"), filepath.Join(private, "pi-exit")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexec "+core.CommandWord(executable)+` "$@" 2>`+core.CommandWord(stderrPath)+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	script := `export TMT_PI_FIXTURE_INDEPENDENT=1 TMT_PI_FIXTURE_DIR="$1" PI_CODING_AGENT_DIR="$1/pi-home" TMT_EXECUTABLE="$2"
+"$3"
+printf '%s\n' "$?" > "$4.tmp" && /bin/mv "$4.tmp" "$4"
+IFS= read -r keep`
+	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "-c", private}, clitest.PaneEnvironment(t, env)...)
+	paneID := strings.TrimSpace(server.Run(append(options, "/bin/sh", "-c", script, "fixture", private, launcher, fakePi, exitPath)...))
+	pane := ports.PaneRef{Server: server.Socket, PaneID: paneID}
+	fixture := independentPi{t: t, ctx: ctx, root: root, fixture: private}
+	fixture.wait("independent-ready")
+	defer func() {
+		fixture.stop()
+		fixture.wait(filepath.Base(exitPath))
+		if status, err := os.ReadFile(exitPath); err != nil || string(status) != "0\n" {
+			t.Errorf("private fake Pi exit = %q, %v", status, err)
+		}
+	}()
+	ready, err := os.ReadFile(fixture.path("independent-ready"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if _, err := fmt.Sscan(string(ready), &pid); err != nil || pid <= 0 {
+		t.Fatalf("fake Pi PID = %q: %v", ready, err)
+	}
+	observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+	if err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() {
+		t.Fatalf("fake Pi process = %+v, %v", observed, err)
+	}
+
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.EnsureServerID(ctx, pane.Server); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := host.ProbeBinding(ctx, pane)
+	if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 ||
+		probe.Panes[0].Incarnation == nil || probe.Panes[0].PID == uint64(pid) {
+		t.Fatalf("fixture needs an independent Pi child in the pane: %+v, %v", probe, err)
+	}
+	identity := core.Identity{ID: "44444444-4444-4444-8444-444444444444", Name: "Member", CanonicalName: "member", Lifetime: core.LifetimeSaved}
+	binding := core.Binding{ID: "77777777-7777-4777-8777-777777777777", IdentityID: identity.ID,
+		Server: probe.Server, PaneID: paneID, PanePID: probe.Panes[0].PID, PaneIncarnation: probe.Panes[0].Incarnation,
+		Session: core.BindingSessionState{RuntimeState: "unknown"}}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(identity, hookNowMs()) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("PRAGMA busy_timeout=1000")
+	write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+        pane_pid,pane_incarnation,bound_at,last_verified_at) VALUES (?,?,'tmux',?,?,?,?,?,?,?,'2100','2100')`,
+		binding.ID, identity.ID, paneID, binding.Server.ID, binding.Server.Socket, binding.Server.PID,
+		binding.Server.StartTime, binding.PanePID, *binding.PaneIncarnation)
+	write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,
+        provider_session_id,driver_state,driver_state_version,channel,stale_at_ms,resume_pending_at_ms)
+        VALUES (?,?,?,'default',?,'{"model":"fixture/seed"}',1,0,100,200)`, identity.ID, remembered, remembered, independentPiSession)
+	if published, err := host.PublishBinding(ctx, binding, identity); err != nil || !published {
+		t.Fatalf("private named pane marker = %t, %v", published, err)
+	}
+	preferences := func() string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(preferred_harness,remembered_harness,runtime_mode,
+            provider_session_id,channel,driver_state_version,json(driver_state),stale_at_ms,resume_pending_at_ms)
+            FROM identity_session_preferences WHERE identity_id=?`, identity.ID).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before := preferences()
+	since := hookNowMs()
+	stdout := fixture.send(fmt.Sprintf(`{"event":"session_start","session_id":%q,"reason":%q}`, independentPiSession, reason))
+	stderr, err := os.ReadFile(stderrPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the private notes directory depends on the per-arm root.
+	result := rememberedPiResult{stdout: strings.ReplaceAll(stdout, root.Dir, "<state>"), stderr: string(stderr), preferences: preferences()}
+	session := fixture.session()
+	marker, err := host.ProbeBinding(ctx, pane)
+	if err != nil || len(marker.Panes) != 1 || marker.Panes[0].Marker == nil || *marker.Panes[0].Marker != binding.Marker(identity) {
+		t.Fatalf("startup changed the private binding marker: %+v, %v", marker, err)
+	}
+	if refusal == "" {
+		expected := core.BindingSessionState{RuntimeState: "running", LastTransition: &transition,
+			Runtime: &core.ProcessIncarnation{PID: uint64(pid), StartIdentity: observed.Incarnation.Start}, ProviderSessionID: new(independentPiSession)}
+		if !reflect.DeepEqual(session, expected) {
+			t.Errorf("admitted Pi session = %+v, want %+v", session, expected)
+		}
+		expectedPrefs := fmt.Sprintf(`["pi","pi","default",%q,0,1,{"model":"fixture/seed"},null,null]`, independentPiSession)
+		if result.preferences != expectedPrefs || result.stderr != "" ||
+			!strings.Contains(result.stdout, `"hookEventName":"SessionStart"`) || !strings.Contains(result.stdout, "TMT identity:") {
+			t.Errorf("Pi startup result = %+v, want SessionStart context and preferences %s", result, expectedPrefs)
+		}
+		return result
+	}
+	if session.StartRefusal == nil {
+		t.Errorf("Pi start lacked its %s refusal", refusal)
+	} else {
+		var doc struct {
+			Driver, Session, Reason string
+			AtMs                    uint64
+		}
+		if err := json.Unmarshal([]byte(*session.StartRefusal), &doc); err != nil || doc.AtMs < since || doc.AtMs > hookNowMs() {
+			t.Errorf("Pi start refusal timestamp = %q, %v", *session.StartRefusal, err)
+		}
+		result.refusal = strings.Replace(*session.StartRefusal, fmt.Sprintf(`"atMs":%d`, doc.AtMs), `"atMs":0`, 1)
+		want := fmt.Sprintf(`{"driver":"pi","session":%q,"reason":%q,"atMs":0}`, independentPiSession, refusal)
+		if result.refusal != want {
+			t.Errorf("Pi start refusal = %s, want %s", result.refusal, want)
+		}
+	}
+	session.StartRefusal = nil
+	warning := filepath.Base(executable) + ": lifecycle context unavailable; continuing without context.\n"
+	if !reflect.DeepEqual(session, binding.Session) || result.preferences != before || result.stdout != "{}" || result.stderr != warning {
+		t.Errorf("refused Pi start changed state or output: %+v, %+v", session, result)
+	}
+	return result
 }
 
 // GO1-48: native Pi UI activity (Activity::observe, after_activity) and

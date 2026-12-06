@@ -755,6 +755,7 @@ jobs:
                   ("test/e2e/direct-session.e2e.test.ts", "claude refuses an unbound provider or unrelated bound shell (true)"),
                   ("test/e2e/direct-session.e2e.test.ts", "codex refuses an unbound provider or unrelated bound shell (true)"),
                   ("test/e2e/ops.e2e.test.ts", "shows the selected agent live screen, with its colours, and stops reading when left (#3536)"),
+                  ("test/e2e/ops.e2e.test.ts", "pairs a raw Ops chat with its captured turn and settles only the oldest question"),
                   ("test/e2e/driver-switch.e2e.test.ts", "retains claude's exact session across a codex switch in a caller pane"),
                   ("test/e2e/driver-switch.e2e.test.ts", "retains codex's exact session across a claude switch in a caller pane"),
                   ("test/e2e/run-harness.e2e.test.ts", "moves an exact session only after its old agent ends and keeps both panes"),

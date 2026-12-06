@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -150,6 +151,45 @@ func TestPiHookRefusalsLeaveStorageUnchanged(t *testing.T) {
 	refuse(piHookEvent(t, store, key, core.PiHookEnded, "pi-two", 11_000))
 	observePiFixture(t, store, piHookEvent(t, store, key, core.PiHookCleared, "pi-two", 11_000), true)
 	observePiFixture(t, store, piHookEvent(t, store, key, core.PiHookForked, "pi-three", 12_000), true)
+}
+
+func TestPiRememberedInitialStartRefusalFencesPreferences(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		remembered core.DriverName
+		reason     ports.StartRefusalReason
+	}{
+		{piDriver, ports.StartRefusalAdmissionRefused},
+		{core.DriverClaude, ports.StartRefusalDriverMismatch},
+	} {
+		t.Run(string(tc.remembered), func(t *testing.T) {
+			store, key := piHookFixture(t)
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+                (identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+                VALUES (?,?,?,'default','pi-one',0)`, bindingOwnerID, tc.remembered, tc.remembered)
+
+			// An initial clear is inadmissible in both cases. A different
+			// remembered driver takes precedence when the exact fence holds.
+			old := piHookEvent(t, store, key, core.PiHookCleared, "pi-one", 10_000)
+			editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1 WHERE identity_id=?", bindingOwnerID)
+			before := noticeChanges(t, store)
+			observePiFixture(t, store, old, false)
+			requireNoNoticeWrites(t, store, before)
+
+			prefs := piStoredRow(t, store, "identity_session_preferences")
+			event := piHookEvent(t, store, key, core.PiHookCleared, "pi-one", 10_001)
+			observePiFixture(t, store, event, true)
+			session := piHookTarget(t, store, key).Binding.Session
+			reason := fmt.Sprintf(`{"driver":"pi","session":"pi-one","reason":%q,"atMs":10001}`, tc.reason)
+			if session.StartRefusal == nil || *session.StartRefusal != reason {
+				t.Fatalf("Pi start refusal = %v, want %s", session.StartRefusal, reason)
+			}
+			session.StartRefusal = nil
+			if session != event.Expected.Session || piStoredRow(t, store, "identity_session_preferences") != prefs {
+				t.Fatalf("refusal changed admission or saved preferences: %+v", session)
+			}
+		})
+	}
 }
 
 func TestPiHookShutdownRetainsOwnerWithoutWritingPreferences(t *testing.T) {

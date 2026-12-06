@@ -36,7 +36,9 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 		return nil, nil
 	}
 	session := binding.Session
-	if binding.Server.Host == "tmux" {
+	driver, activity := recipient.savedIdleActivity()
+	tmuxLaunchProof := binding.Server.Host == "tmux" && driver != "pi"
+	if tmuxLaunchProof {
 		if session.RuntimeState != "running" {
 			return nil, nil
 		}
@@ -44,8 +46,7 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 		!(session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended") {
 		return nil, nil
 	}
-	driver, activity := recipient.savedIdleActivity()
-	if activity == nil || (binding.Server.Host == "tmux" && driver != core.DriverAgy && session.LaunchOwner == nil) {
+	if activity == nil || (tmuxLaunchProof && driver != core.DriverAgy && session.LaunchOwner == nil) {
 		return nil, nil
 	}
 	var open bool
@@ -59,7 +60,8 @@ func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFen
 // freshness flags. Keep the existing tmux reader's admission separate.
 func (d digestRecipient) savedIdleActivity() (core.DriverName, *launchActivity) {
 	driver := d.rememberedDriver
-	if d.binding.Server.Host == "tmux" {
+	tmuxLaunchProof := d.binding.Server.Host == "tmux" && (driver == nil || *driver != "pi")
+	if tmuxLaunchProof {
 		driver = d.driver
 		if !d.currentUsage {
 			return "", nil
@@ -69,7 +71,7 @@ func (d digestRecipient) savedIdleActivity() (core.DriverName, *launchActivity) 
 		return "", nil
 	}
 	var activity *launchActivity
-	if d.binding.Server.Host == "tmux" {
+	if tmuxLaunchProof {
 		activity = d.activity()
 	} else if state := readDriverState(&core.ResumeDriverState{Version: *d.stateVersion, JSON: string(d.rawState)}); state != nil {
 		activity = state.activity

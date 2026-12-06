@@ -323,3 +323,48 @@ func TestNonTmuxIdleClaimSettlesExactAttemptAfterDrift(t *testing.T) {
 		t.Fatalf("claim %+v, settlement %+v", claim, settle)
 	}
 }
+
+func TestLaunchGuardRechecksRememberedPiOnEveryHost(t *testing.T) {
+	for _, tc := range []struct {
+		host   string
+		drift  bool
+		want   bool
+		probes int
+	}{
+		{host: "fixture", want: true, probes: 1},
+		{host: "pty", want: true, probes: 1},
+		{host: "fixture", drift: true, probes: 1},
+		{host: "tmux", want: true, probes: 1},
+		{host: "tmux", drift: true, probes: 1},
+	} {
+		name := tc.host
+		if tc.drift {
+			name += "/drift"
+		}
+		t.Run(name, func(t *testing.T) {
+			session := "remembered-pi"
+			launch := core.DigestLaunchFence{Driver: "pi", ProviderSession: session, Expected: core.Binding{
+				IdentityID: "worker", Server: core.ServerEvidence{Host: tc.host, Socket: "/private/socket"},
+				Session: core.BindingSessionState{ProviderSessionID: &session, Runtime: &core.ProcessIncarnation{PID: 123, StartIdentity: "exact"}},
+			}}
+			reads, probes := 0, 0
+			guard := LaunchGuard{
+				ReadLaunch: func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error) {
+					reads++
+					if tc.drift && reads > 1 {
+						return nil, nil
+					}
+					return &launch, nil
+				},
+				prove: func(context.Context, core.DigestLaunchFence) (bool, error) {
+					probes++
+					return true, nil
+				},
+			}
+			prepared, err := guard.Prepare(t.Context(), "worker")
+			if err != nil || (prepared != nil) != tc.want || probes != tc.probes {
+				t.Fatalf("prepared = %v, probes = %d, err = %v", prepared != nil, probes, err)
+			}
+		})
+	}
+}
