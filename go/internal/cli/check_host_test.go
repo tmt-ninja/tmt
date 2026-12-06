@@ -583,16 +583,22 @@ func startCheckUnixAdvisory(t *testing.T, ctx context.Context, socket, driver, g
 		var sent struct {
 			Content, Generation, Session, Attempt string
 			Urgent                                bool
-			DeadlineMs                            uint64
+			Version                               uint8
+			Deadline                              uint64 `json:"deadline"`
 		}
 		line, err := bufio.NewReader(conn).ReadBytes('\n')
-		if err != nil || json.Unmarshal(line, &sent) != nil || sent.Generation != generation {
-			frame <- ""
+		if err != nil {
+			frame <- fmt.Sprintf("advisory frame read failed: %v", err)
+			return
+		}
+		if err := json.Unmarshal(line, &sent); err != nil || sent.Generation != generation {
+			frame <- "advisory frame was malformed or named another generation"
 			return
 		}
 		if driver == "pi" {
-			if sent.Session != checkIdleSession || !core.ValidUUID(sent.Attempt) || sent.Urgent || sent.DeadlineMs == 0 {
-				frame <- ""
+			if sent.Version != 1 || sent.Session != checkIdleSession || !core.ValidUUID(sent.Attempt) ||
+				sent.Urgent || sent.Deadline == 0 {
+				frame <- "Pi advisory frame failed version, session, attempt, urgency or deadline validation"
 				return
 			}
 			_, _ = fmt.Fprintf(conn, `{"outcome":"started","attempt":%q,"generation":%q,"session":%q,"sha256":"%x"}`+"\n",
