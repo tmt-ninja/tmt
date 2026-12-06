@@ -63,7 +63,7 @@ func TestCmdlineSplitsOnNULAndRefusesEmptyOrOversizedVectors(t *testing.T) {
 
 func psField(t *testing.T, field string, pid int) string {
 	t.Helper()
-	cmd := exec.Command("ps", "-ww", "-o", field, "-p", strconv.Itoa(pid))
+	cmd := exec.Command("/bin/ps", "-ww", "-o", field, "-p", strconv.Itoa(pid))
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {

@@ -62,7 +62,7 @@ func TestNativeProcessStartsReadRootOwnedProcessesAndPIDOne(t *testing.T) {
 	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
 		t.Skip("macOS non-root only: kinfo_proc answers another user's process there")
 	}
-	out, err := exec.Command("ps", "-A", "-o", "pid=,uid=,ppid=").Output()
+	out, err := exec.Command("/bin/ps", "-A", "-o", "pid=,uid=,ppid=").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
