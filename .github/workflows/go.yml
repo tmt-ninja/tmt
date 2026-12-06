@@ -311,6 +311,22 @@ jobs:
               cargo build --locked --offline -p tmt-adapters --example storage-probe
               cp target/debug/examples/storage-probe /parity-bin/storage-probe-native
             '
+      - name: Build the native Colab binary for release fixtures
+        working-directory: .
+        run: |
+          # extension-install.test.ts packs release fixtures from
+          # rust/target/debug/tmt-colab (support/native-artifact.ts), which the
+          # shared E2E image does not build. Build it from the same locked
+          # native-tests stage and mount it there for both arms.
+          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          mkdir -p "$RUNNER_TEMP/tmt-go-parity/fixtures"
+          docker run --rm \
+            --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/fixtures,target=/fixtures" \
+            "$image" sh -eu -c '
+              cargo build --locked -p tmt-colab
+              cp target/debug/tmt-colab /fixtures/tmt-colab
+            '
+          test -x "$RUNNER_TEMP/tmt-go-parity/fixtures/tmt-colab"
       - name: Run unchanged TypeScript cases on both executables
         working-directory: .
         run: |
@@ -512,6 +528,28 @@ jobs:
                   ("test/native/setup.test.ts", "refuses dangling Claude settings symlinks with actionable human and JSON guidance"),
                   ("test/native/legacy-extension-skills.test.ts", "preserves historical links on install, refresh and default uninstall (dangling=false)"),
                   ("test/native/legacy-extension-skills.test.ts", "preserves historical links on install, refresh and default uninstall (dangling=true)"),
+                  ("test/native/extension-install.test.ts", "is reported when Ops is installed beside it and nothing of it is touched"),
+                  ("test/native/extension-install.test.ts", "retains successful activation and one restart hint with a skill warning"),
+                  ("test/native/extension-install.test.ts", "keeps exact published selection consented and refuses a downgrade before changing an installed release"),
+                  ("test/native/extension-install.test.ts", "offers every registered official extension independently of release activation"),
+                  ("test/native/extension-install.test.ts", "installs and upgrades remote without starting it or modifying its private state"),
+                  ("test/native/extension-install.test.ts", "installs and upgrades colab without starting it or modifying its private state"),
+                  ("test/native/extension-install.test.ts", "installs, lists offline, refuses without consent, and uninstalls squad keeping its releases"),
+                  ("test/native/extension-install.test.ts", "names one exact repair command, refuses unsafe damage, and treats healthy repair as a no-op"),
+                  ("test/native/extension-install.test.ts", "repairs a local archive exactly and retains its damaged release and foreign files"),
+                  ("test/native/extension-install.test.ts", "declares optional uses, lists them, answers extensions.uses and warns before removing what they use"),
+                  ("test/native/extension-install.test.ts", "checks CLI minima before publication and lists compatibility from the verified local receipt"),
+                  ("test/native/extension-install.test.ts", "rejects a release whose TMT-USES.json is malformed before anything is published"),
+                  ("test/native/extension-install.test.ts", "publishes bundled skills, refreshes them by name on update, and uninstall removes every owned skill"),
+                  ("test/native/extension-install.test.ts", "installs canonical Colab skill bytes and replaces existing published names"),
+                  ("test/native/extension-install.test.ts", "publishes release skills only with --skills, and never from a store outside HOME"),
+                  ("test/native/extension-install.test.ts", "keeps the extension installed when its skills cannot be published"),
+                  ("test/native/extension-install.test.ts", "keeps independent official product pins and leaves retired Office bytes untouched"),
+                  ("test/native/extension-install.test.ts", "no follows consent without executing the original command or leaving a partial install"),
+                  ("test/native/extension-install.test.ts", "interrupt follows consent without executing the original command or leaving a partial install"),
+                  ("test/native/extension-install.test.ts", "enter follows consent without executing the original command or leaving a partial install"),
+                  ("test/native/extension-install.test.ts", "agent follows consent without executing the original command or leaving a partial install"),
+                  ("test/native/extension-install.test.ts", "requires interactive approval even for --yes at a human TTY, preserves decline, and applies only the reviewed scopes"),
               ],
               "e2e": [
                   ("test/e2e/remote-operations.e2e.test.ts", "bullets 1/4: delivers direct intent once, recovers its receipt and refuses changed intent"),
@@ -700,6 +738,7 @@ jobs:
                           "docker", "run", "--rm", "--init", "--network", "none",
                           "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
                           "--mount", f"type=bind,source={reports},target=/parity-reports",
+                          "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
                           "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
                           "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",
                           "--workdir", project, image, "env", "-u", "TMUX", "-u", "TMUX_PANE",
