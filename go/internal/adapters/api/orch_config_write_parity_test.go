@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -9,17 +10,17 @@ import (
 // orchestration.write for the configuration mutations Ops publishes (native write.rs: leads.set,
 // focus.set, focus.clear, plan.rm), the path of Ops' lead publish (membership/publish.rs): the
 // talks view's leads, a preview, its apply with consent, and the refusals of a bad envelope, a bad
-// selector, a non-lead actor and a stale approval. Masked: created ids, *Ms clock values and the
+// selector, a non-lead actor and a stale approval. Masked: *Ms clock values and the
 // preview digest, which hashes them.
 func TestAPIOrchestrationConfigWritesMatchNativeBytes(t *testing.T) {
 	clock := regexp.MustCompile(`"([a-zA-Z]+Ms)":\d+`)
 	digest := regexp.MustCompile(`"previewDigest":"[0-9a-f]{64}"`)
 	answers := map[string]string{}
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
-		ada, bob := w.identity("Ada"), w.identity("Bob")
+		const ada = "00000000-0000-4000-8000-000000000002"
+		const bob = "00000000-0000-4000-8000-000000000001"
 		mask := func(data []byte) string {
-			text := strings.ReplaceAll(strings.ReplaceAll(string(data), ada, "<ada>"), bob, "<bob>")
-			return digest.ReplaceAllString(clock.ReplaceAllString(text, `"$1":0`), `"previewDigest":"<digest>"`)
+			return digest.ReplaceAllString(clock.ReplaceAllString(string(data), `"$1":0`), `"previewDigest":"<digest>"`)
 		}
 		var out []string
 		write := func(input map[string]any) apiResult {
@@ -38,16 +39,36 @@ func TestAPIOrchestrationConfigWritesMatchNativeBytes(t *testing.T) {
 				"expectedConfigurationRevision": body["configurationRevision"], "previewAtMs": body["previewAtMs"],
 				"previewDigest": body["previewDigest"], "consent": true})
 		}
-		talks := func() {
-			out = append(out, mask(w.api("orchestration.read", map[string]any{"view": "talks", "limit": 1}).stdout))
+		talks := func(wantIDs ...string) {
+			t.Helper()
+			res := w.api("orchestration.read", map[string]any{"view": "talks", "limit": 1})
+			var body struct {
+				Leads []struct {
+					IdentityID string `json:"identityId"`
+				} `json:"leads"`
+			}
+			if err := json.Unmarshal(res.stdout, &body); res.status != 0 || err != nil || len(body.Leads) != len(wantIDs) {
+				t.Fatalf("talks = %s (%v), want lead IDs %v", res.stdout, err, wantIDs)
+			}
+			for i, id := range wantIDs {
+				if body.Leads[i].IdentityID != id {
+					t.Fatalf("talks lead at %d = %q, want %q", i, body.Leads[i].IdentityID, id)
+				}
+			}
+			out = append(out, mask(res.stdout))
 		}
 		talks()
+		// The first read opens this arm's private database. Give each arm
+		// the same IDs, in the opposite order from the names and input.
+		const stamp = "1970-01-01T00:00:01Z"
+		w.exec(`INSERT INTO identities (id, name, canonical_name, created_at, updated_at, lifetime)
+			VALUES (?, 'Ada', 'ada', ?, ?, 'saved'), (?, 'Bob', 'bob', ?, ?, 'saved')`, ada, stamp, stamp, bob, stamp, stamp)
 		leads := map[string]any{"kind": "leads.set", "identityIds": []string{ada, bob}}
 		first := write(map[string]any{"phase": "preview", "mutation": leads})
 		if applied := apply(first); applied.status != 0 {
 			t.Fatalf("apply = %s", applied.stdout)
 		}
-		talks()
+		talks(bob, ada)
 		// The first preview's approval is stale once its revision moved.
 		apply(first)
 		// A verified non-lead actor may not change the leads.
