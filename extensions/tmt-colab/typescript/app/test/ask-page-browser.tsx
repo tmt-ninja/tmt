@@ -1434,6 +1434,12 @@ export async function mount(
       ...(projectState!.pinned ? { pinned: true } : {}),
     },
   ];
+  const listedPages = options.listedPages?.map(({ id, title, icon }) => ({
+    id,
+    title,
+    sharing: 'private' as const,
+    ...(icon ? { summary: { comments: 0, waiting: false, needsYou: 0, icon } } : {}),
+  }));
   terminalSendState.offered = options.terminalSends ?? false;
   terminalSendState.reads = 0;
   terminalSendState.answers = [];
@@ -1465,7 +1471,7 @@ export async function mount(
           ? [{ id: id(2), title: 'Release checklist', sharing: 'private', workNumber: 'W-182' }]
           : projectState
             ? projectPages()
-            : [],
+            : (listedPages ?? []),
         ...(options.ticketReferences
           ? { pageIds: [id(1), id(2)].map((pageId) => ({ pageId, deleted: false as const })) }
           : {}),
@@ -1550,17 +1556,7 @@ export async function mount(
   // Arriving from the list: the space home has loaded, which the page's chips read.
   if (projectState && !options.projects?.deepLink)
     rememberPages(transport, undefined, projectPages());
-  if (options.listedPages)
-    rememberPages(
-      transport,
-      undefined,
-      options.listedPages.map(({ id, title, icon }) => ({
-        id,
-        title,
-        sharing: 'private' as const,
-        ...(icon ? { summary: { comments: 0, waiting: false, needsYou: 0, icon } } : {}),
-      })),
-    );
+  if (listedPages) rememberPages(transport, undefined, listedPages);
   appRouter = createAppRouter(transport, ticketSpace);
   let app = <RouterProvider router={appRouter} />;
   if (options.restoreResolvedThread) {
