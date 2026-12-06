@@ -124,13 +124,13 @@ func TestCallerSessionWorkerRefusalsAreHintedAndSuppressed(t *testing.T) {
 	}
 	observe := func(runner *callerSessionRunner, session string, caller func() callerSessionEnvironment) string {
 		t.Helper()
-		// The store reads take the test's context: this unit pins the
-		// refusal logic, not -race store timing. The worker keeps its
-		// production budget through discovery.deadline, and the
-		// direct-session e2e rows exercise the real 500 ms path.
+		// This unit pins the refusal logic, not -race store timing: the
+		// store reads take the test's context and the discovery deadline is
+		// far. The exhausted-budget path has its own case below, and the
+		// direct-session e2e rows exercise the production 500 ms budget.
 		return observeCallerSessionCandidate(t.Context(), runner,
 			callerSessionCandidate{harness: core.DriverCodex, session: core.CallerSession{Session: session}},
-			callerSessionDiscovery{root: root, executable: "/fixture/tmt-go", deadline: time.Now().Add(callerSessionBudget), nowMs: 5000},
+			callerSessionDiscovery{root: root, executable: "/fixture/tmt-go", deadline: time.Now().Add(time.Minute), nowMs: 5000},
 			caller)
 	}
 	// Open the private store once before any timed call, so each 500 ms
@@ -166,6 +166,15 @@ func TestCallerSessionWorkerRefusalsAreHintedAndSuppressed(t *testing.T) {
 		if layer := observe(tc.runner, tc.session, caller); layer != tc.want || tc.runner.runs != 1 {
 			t.Fatalf("%s = %q after %d runs", tc.session, layer, tc.runner.runs)
 		}
+	}
+
+	// A discovery whose budget is already spent schedules no worker.
+	spent := &callerSessionRunner{}
+	if layer := observeCallerSessionCandidate(t.Context(), spent,
+		callerSessionCandidate{harness: core.DriverCodex, session: core.CallerSession{Session: "44444444-4444-4444-8444-444444444444"}},
+		callerSessionDiscovery{root: root, executable: "/fixture/tmt-go", deadline: time.Now().Add(-time.Millisecond), nowMs: 5000},
+		caller); layer != "budget" || spent.runs != 0 {
+		t.Fatalf("spent budget = %q after %d runs", layer, spent.runs)
 	}
 
 	other := "%9"
