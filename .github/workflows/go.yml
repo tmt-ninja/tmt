@@ -28,6 +28,17 @@ defaults:
   run:
     working-directory: go
 
+# #7400: the workspace tests that measure a real 200 ms capture budget (native
+# workspace.rs CAPTURE_BUDGET and its Go port) against live tmux or the native
+# oracle. They run in their own step at -p 1 after the parallel suite, so no
+# other package's load shares their CPU; the budget and every assertion are
+# unchanged. One exact-name list drives both -skip and -run, and the guard
+# fails if any name no longer matches a test.
+env:
+  WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinPublicationMatchesMainRust|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestWorkspaceCodecRoundTripsMainRustPublication)$'
+  WORKSPACE_BUDGET_COUNT: '26'
+  WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./test/e2e
+
 jobs:
   test:
     strategy:
@@ -71,8 +82,17 @@ jobs:
           start=$(date +%s)
           # Package budget, matching the local gate: internal/cli alone runs about
           # 8 minutes on macOS runners. Per-test deadlines are unchanged.
-          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m ./...
+          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "${{ matrix.os }} test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: workspace budget tests
+        # Runs even when the parallel step failed, so these 26 are always reported.
+        if: ${{ !cancelled() }}
+        env:
+          TAGS: ''
+        run: |
+          listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
       - &parity-workspace-version
         name: Read the native workspace version
         if: runner.os == 'Linux'
@@ -129,8 +149,17 @@ jobs:
       - name: race
         run: |
           start=$(date +%s)
-          env -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 25m ./...
+          env -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "race: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: workspace budget tests (race)
+        # Runs even when the parallel step failed, so these 26 are always reported.
+        if: ${{ !cancelled() }}
+        env:
+          TAGS: ''
+        run: |
+          listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMUX -u TMUX_PANE go test -race -p 1 -count=1 -timeout 25m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
 
   # The nativecompat flavor against the native oracle built from this ref's
   # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
@@ -166,8 +195,20 @@ jobs:
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m ./...
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: workspace budget pairs
+        # Runs even when the parallel step failed, so these 26 are always reported.
+        if: ${{ !cancelled() }}
+        env:
+          TAGS: -tags nativecompat
+        run: |
+          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          # Same version stamp as the parallel pairs step (native workspace version).
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
+          listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat -p 1 -count=1 -timeout 25m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
 
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
