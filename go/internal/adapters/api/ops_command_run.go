@@ -67,9 +67,20 @@ func decodeOpsRunCommand(raw jsontext.Value) (opsRunCommand, bool) {
 	if input.Target.Kind() != '{' || json.Unmarshal(input.Target, &target) != nil {
 		return opsRunCommand{}, false
 	}
+	// Native #7254: a multi-line script runs as one -c argument, in its
+	// normalized form.
+	var script *string
+	if input.Command != nil {
+		if normalized, ok := ptyprotocol.Script(*input.Command); ok {
+			script = &normalized
+		}
+	}
 	result := opsRunCommand{command: input.Command, stream: input.Stream.Kind() == 't'}
+	if script != nil {
+		result.command = script
+	}
 	valid := func(cwd string) bool {
-		return validOpsCommandCwd(cwd) && input.Command != nil && ptyprotocol.ValidCommand(*input.Command)
+		return validOpsCommandCwd(cwd) && script != nil
 	}
 	switch target.Kind {
 	case "local":

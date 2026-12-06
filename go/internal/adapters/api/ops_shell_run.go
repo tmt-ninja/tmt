@@ -24,10 +24,15 @@ func (s *requestSession) respondOpsShellRun(ctx context.Context, request Request
 		IdentityID core.IdentityID `json:"identityId"`
 		Command    string          `json:"command"`
 	}
-	if !decodeObject(request.Input, &input) || !validOpsReferenceID(string(input.IdentityID)) ||
-		!ptyprotocol.ValidCommand(input.Command) {
+	// Native #7254: a multi-line script runs as one -c argument, normalized.
+	if !decodeObject(request.Input, &input) || !validOpsReferenceID(string(input.IdentityID)) {
 		return nil, invalid()
 	}
+	script, ok := ptyprotocol.Script(input.Command)
+	if !ok {
+		return nil, invalid()
+	}
+	input.Command = script
 	if fault := s.open(ctx); fault != nil {
 		return nil, fault
 	}

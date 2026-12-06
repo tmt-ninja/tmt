@@ -24,9 +24,10 @@ const nativeRecordName = "tmt-release-record.json"
 const nativeManifestName = "dist-manifest.json"
 const previousNativeRepository = "pj-tmt/tmt"
 
+// nativeTargets are the supported native targets (native native_install
+// TARGETS). Intel Mac is RetiredTarget: no longer built (#7273).
 var nativeTargets = [...]string{
-	"aarch64-apple-darwin", "aarch64-unknown-linux-musl",
-	"x86_64-apple-darwin", "x86_64-unknown-linux-musl",
+	"aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
 }
 
 type NativeChannel string
@@ -373,19 +374,29 @@ func parseNativeRecord(body []byte, product string, channel NativeChannel, exact
 	if err != nil {
 		return record, err
 	}
-	if len(record.Archives) != len(nativeTargets) {
-		return record, errors.New("Release index requires four native targets.")
+	// An older release may still list Intel Mac: its entry is checked and
+	// never selected (native release.rs parse_record, #7275).
+	targets := errors.New("Release index requires the three supported native targets.")
+	for target := range record.Archives {
+		if target != RetiredTarget && !slices.Contains(nativeTargets[:], target) {
+			return record, targets
+		}
 	}
 	for _, target := range nativeTargets {
 		asset, ok := record.Archives[target]
 		if !ok {
-			return record, errors.New("Release index requires four native targets.")
+			return record, targets
 		}
 		asset, err = admit(asset, "tmt-"+product+"-"+target+".tar.gz", nativeArchiveLimit)
 		if err != nil {
 			return record, err
 		}
 		record.Archives[target] = asset
+	}
+	if retired, ok := record.Archives[RetiredTarget]; ok {
+		if _, err := admit(retired, "tmt-"+product+"-"+RetiredTarget+".tar.gz", nativeArchiveLimit); err != nil {
+			return record, err
+		}
 	}
 	return record, nil
 }

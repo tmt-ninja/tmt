@@ -54,6 +54,11 @@ func CheckWriteAccess(path string) error {
 	return nil
 }
 
+// IsReadOnlyFilesystem reports an operating-system read-only filesystem error.
+func IsReadOnlyFilesystem(err error) bool {
+	return errors.Is(err, unix.EROFS)
+}
+
 // PhysicalWorkingDirectory returns the kernel's current directory without
 // consulting the shell's PWD alias.
 func PhysicalWorkingDirectory() (string, error) {

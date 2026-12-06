@@ -121,7 +121,7 @@ func RunAuxiliary(ctx context.Context, root home.Root, id string, owner Auxiliar
 	if err != nil {
 		return 0, err
 	}
-	if !validAuxiliaryOwner(owner) || !ptyprotocol.ValidCommand(command) {
+	if normalized, ok := ptyprotocol.Script(command); !validAuxiliaryOwner(owner) || !ok || normalized != command {
 		return 0, os.ErrInvalid
 	}
 	handshake, finishHandshake := context.WithTimeout(ctx, auxiliaryActionBudget)
@@ -138,7 +138,10 @@ func RunAuxiliary(ctx context.Context, root home.Root, id string, owner Auxiliar
 	if err != nil {
 		return 0, err
 	}
-	if result.Tag != ptyprotocol.ReplyCapabilities || !result.CapTermRun {
+	// Only a supervisor that says so runs a multi-line script as one unit; an
+	// older one or a non-POSIX shell is never sent one (#7254).
+	if result.Tag != ptyprotocol.ReplyCapabilities || !result.CapTermRun ||
+		ptyprotocol.Staged(command) && !result.CapTermScript {
 		return 0, ErrAuxiliaryRunUnsupported
 	}
 	result, err = auxiliaryControl(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlTerminalRun,

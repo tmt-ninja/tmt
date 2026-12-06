@@ -216,3 +216,51 @@ func CloseRemovedMember(ctx context.Context, root home.Root, binding core.Bindin
 		}
 	}
 }
+
+// StopKeys is native host/pty.rs stop_keys: whether this member's supervisor
+// types tmt stop quit keys (#7252). An older supervisor refuses the unknown
+// Features probe, which reads as no.
+func StopKeys(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) bool {
+	member, err := OpenTerminal(ctx, root, identity, binding)
+	if err != nil {
+		return false
+	}
+	defer member.Close()
+	var bits uint32
+	err = member.withDeadline(ctx, func() error {
+		reply, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlFeatures})
+		if err != nil || reply.Tag != ptyprotocol.ReplyFeatures {
+			return errTerminalProtocol
+		}
+		bits = reply.Features
+		return nil
+	})
+	return err == nil && bits&ptyprotocol.FeatureStopKeys != 0
+}
+
+// StopKey is native host/pty.rs stop_key: one quit key through the member's
+// supervisor, which proves the exact process leads the terminal's foreground
+// first. Any result but Typed typed nothing.
+func StopKey(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding,
+	process runtime.Incarnation, key ptyprotocol.StopKey, command string,
+) (ptyprotocol.StopKeyResult, error) {
+	member, err := OpenTerminal(ctx, root, identity, binding)
+	if err != nil {
+		return 0, err
+	}
+	defer member.Close()
+	var result ptyprotocol.StopKeyResult
+	err = member.withDeadline(ctx, func() error {
+		reply, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlStopKey,
+			MemberPID: uint64(process.PID), MemberStart: process.Start, StopKey: key, Command: command})
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyStopKeyed {
+			return errors.New("the supervisor did not answer the stop key")
+		}
+		result = reply.StopKeyed
+		return nil
+	})
+	return result, err
+}

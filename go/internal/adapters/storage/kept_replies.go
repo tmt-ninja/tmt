@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strconv"
 	"strings"
@@ -154,4 +155,178 @@ func keptReplySequence(key string) uint64 {
 		return 0
 	}
 	return sequence
+}
+
+// AddKeptReply maps native storage/requests/kept.rs add_kept_reply (#7071): the person keeps
+// an existing request answer or terminal final by its kept key, with the pin, retention and
+// 64 limit of a keep marked when sent. A capture key for a linked passthrough keeps that request.
+func (s *Storage) AddKeptReply(ctx context.Context, owner core.IdentityID, key string, nowMs uint64) (core.KeptReplyAdd, error) {
+	if !canonicalBindingID(string(owner)) || !validKeptReplyKey(key) || !safeTime(nowMs) {
+		return core.KeptReplyAdd{}, errInvalidKeptReply
+	}
+	var result core.KeptReplyAdd
+	err := s.transact(ctx, false, func(r records) error {
+		var err error
+		result, err = addKeptReply(r, owner, key, nowMs)
+		return err
+	})
+	if err != nil {
+		return core.KeptReplyAdd{}, err
+	}
+	return result, nil
+}
+
+func addKeptReply(r records, owner core.IdentityID, key string, now uint64) (core.KeptReplyAdd, error) {
+	request := key
+	if sequence := keptReplySequence(key); sequence != 0 {
+		owned, linked, err := keptTerminalOwner(r, owner, sequence, now)
+		switch {
+		case err != nil:
+			return core.KeptReplyAdd{}, err
+		case owned == keptTerminalMissing:
+			return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotFound}, nil
+		case owned == keptTerminalOther:
+			return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotYours}, nil
+		case owned == keptTerminalDirect:
+			return keepReply(r, owner, key, now, func() (sql.Result, error) {
+				return r.exec(`UPDATE recent_responses SET kept_owner_identity_id=?2
+					WHERE sequence=?1 AND kept_owner_identity_id IS NULL`, sequence, owner)
+			})
+		}
+		request = linked
+	}
+	var originator *string
+	var canonical bool
+	var capture *int64
+	err := r.one(`SELECT a.originator_identity_id,
+			EXISTS(SELECT 1 FROM request_responses f
+				WHERE f.request_id=a.request_id AND f.response_expires_at_ms>?2),
+			(SELECT r.sequence FROM request_passthrough p
+				JOIN recent_responses r ON r.sequence=p.answer_response
+				WHERE p.request_id=a.request_id AND p.state='answered' AND p.folded=0
+					AND r.ordinary_dropped=0 AND r.expires_ms>?2
+					AND a.retention_expires_at_ms>?2
+					AND NOT EXISTS(SELECT 1 FROM request_responses f
+						WHERE f.request_id=a.request_id))
+		FROM request_attempts a WHERE a.request_id=?1`, request, now).Scan(&originator, &canonical, &capture)
+	if isNoRows(err) {
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotFound}, nil
+	}
+	if err != nil {
+		return core.KeptReplyAdd{}, err
+	}
+	if originator == nil || *originator != string(owner) {
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotYours}, nil
+	}
+	if !canonical && capture == nil {
+		var answered bool
+		if err := r.one(`SELECT EXISTS(SELECT 1 FROM request_attempts a WHERE a.request_id=?1
+				AND (a.response_submitted_at_ms IS NOT NULL
+					OR EXISTS(SELECT 1 FROM request_responses f WHERE f.request_id=a.request_id)
+					OR EXISTS(SELECT 1 FROM request_passthrough p
+						WHERE p.request_id=a.request_id AND p.state='answered')))`, request).Scan(&answered); err != nil {
+			return core.KeptReplyAdd{}, err
+		}
+		if answered {
+			return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotFound}, nil
+		}
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAddNoAnswer}, nil
+	}
+	return keepReply(r, owner, request, now, func() (sql.Result, error) {
+		return r.exec(`UPDATE request_attempts SET keep_reply=1,keep_removed=0,
+				kept_capture_sequence=COALESCE(?2,kept_capture_sequence)
+			WHERE request_id=?1`, request, capture)
+	})
+}
+
+type keptTerminal int
+
+const (
+	keptTerminalMissing keptTerminal = iota
+	keptTerminalRequest
+	keptTerminalDirect
+	keptTerminalOther
+)
+
+// keptTerminalOwner maps native kept.rs terminal_owner: whose live terminal final a
+// capture key names, and the request it answers when a passthrough links it.
+func keptTerminalOwner(r records, owner core.IdentityID, sequence, now uint64) (keptTerminal, string, error) {
+	var live bool
+	if err := r.one(`SELECT EXISTS(SELECT 1 FROM recent_responses r JOIN identities i ON i.id=r.identity_id
+			WHERE r.sequence=?1 AND r.ordinary_dropped=0 AND r.expires_ms>?2
+				AND i.retired_at_ms IS NULL)`, sequence, now).Scan(&live); err != nil {
+		return 0, "", err
+	}
+	if !live {
+		return keptTerminalMissing, "", nil
+	}
+	var linked string
+	err := r.one(`SELECT request_id FROM request_passthrough
+		WHERE answer_response=?1 AND state='answered' AND folded=0
+		ORDER BY delivered_at_ms,request_id LIMIT 1`, sequence).Scan(&linked)
+	if err == nil {
+		return keptTerminalRequest, linked, nil
+	}
+	if !isNoRows(err) {
+		return 0, "", err
+	}
+	var foreign bool
+	if err := r.one(`SELECT EXISTS(SELECT 1 FROM capture_entries e
+			JOIN capture_entries input ON input.batch_id=e.batch_id AND input.kind='input'
+			LEFT JOIN request_attempts a ON a.request_id=input.request_id
+			WHERE e.kind='final' AND e.response_sequence=?1
+				AND a.originator_identity_id IS NOT ?2)`, sequence, owner).Scan(&foreign); err != nil {
+		return 0, "", err
+	}
+	if foreign {
+		return keptTerminalOther, "", nil
+	}
+	return keptTerminalDirect, "", nil
+}
+
+// keepReply maps native kept.rs keep: the existing item unchanged, or a pin under the
+// person's budget and the new item.
+func keepReply(r records, owner core.IdentityID, key string, now uint64, pin func() (sql.Result, error)) (core.KeptReplyAdd, error) {
+	item, err := keptReplyItem(r, owner, key)
+	if err != nil || item != nil {
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAdded, Item: item}, err
+	}
+	var room bool
+	if err := r.one("SELECT "+keptReplyCountSQL+" < ?4",
+		owner, now, int64(now)-core.ResponseAcceptanceWindowMs, keptReplyBudget).Scan(&room); err != nil {
+		return core.KeptReplyAdd{}, err
+	}
+	if !room {
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAddFull}, nil
+	}
+	pinned, err := pin()
+	if err != nil {
+		return core.KeptReplyAdd{}, err
+	}
+	changed, err := pinned.RowsAffected()
+	if err != nil {
+		return core.KeptReplyAdd{}, err
+	}
+	if changed == 0 {
+		return core.KeptReplyAdd{Outcome: core.KeptReplyAddNotYours}, nil
+	}
+	// The pin and the projection read the same rows, so this fails only on a bug.
+	item, err = keptReplyItem(r, owner, key)
+	if err != nil {
+		return core.KeptReplyAdd{}, err
+	}
+	if item == nil {
+		return core.KeptReplyAdd{}, errors.New("the kept reply did not appear")
+	}
+	return core.KeptReplyAdd{Outcome: core.KeptReplyAdded, Item: item}, nil
+}
+
+func keptReplyItem(r records, owner core.IdentityID, key string) (*core.KeptReplyItem, error) {
+	item := core.KeptReplyItem{Key: key}
+	err := r.one(keptReplyProjection+` SELECT member_id,source,at_ms,substr(body,1,160) FROM kept WHERE key=?2`,
+		owner, key).Scan(&item.MemberID, &item.Source, &item.AtMs, &item.Excerpt)
+	if err == nil && !utf8.ValidString(item.Excerpt) {
+		return nil, errors.New("invalid UTF-8 in stored kept reply excerpt")
+	}
+	return optional(&item, err)
 }

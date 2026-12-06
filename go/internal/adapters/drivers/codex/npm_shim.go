@@ -112,3 +112,9 @@ func (s *NpmLauncher) matchesArguments(text string) bool {
 	script, err := filepath.EvalSymlinks(words[1])
 	return err == nil && script == s.script
 }
+
+// isScript reports whether path resolves to the selected script.
+func (s *NpmLauncher) isScript(path string) bool {
+	script, err := filepath.EvalSymlinks(path)
+	return err == nil && script == s.script
+}
