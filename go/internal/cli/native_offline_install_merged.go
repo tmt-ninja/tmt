@@ -28,11 +28,10 @@ func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr
 		return publish(stdout, stderr, bindingFailure("USAGE_ERROR",
 			fmt.Sprintf("error: invalid value '%s' for '--channel <channel>': Select stable, alpha or pr<N> with a positive bounded PR number.\n", raw), 1), inv.json)
 	}
-	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
-	if !ok {
-		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_UNSUPPORTED",
-			"No native artifact is supported for this platform.", 1), inv.json)
+	if refusal := platformRefusal("NATIVE_INSTALL_UNSUPPORTED"); refusal != nil {
+		return publish(stdout, stderr, refusal, inv.json)
 	}
+	target, _ := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	ctx, stop := interrupt.NotifyTermination(ctx)
 	defer stop()
 	binary := "tmt"

@@ -336,7 +336,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "focus":
 		return app.runFocus(ctx, root, invocation, stdout, stderr)
 	case "stop":
-		return publish(stdout, stderr, app.runStop(ctx, root, invocation), invocation.json)
+		return publish(stdout, stderr, app.runStop(ctx, root, invocation, stderr), invocation.json)
 	case "unbind":
 		return app.presentBinding(ctx, root, stdout, stderr, app.runUnbind(ctx, root), invocation.json)
 	case "discover":

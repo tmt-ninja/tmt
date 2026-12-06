@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,11 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	channel, exact, unpin, failure := upgradeIntent(invocation)
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)
+	}
+	// Before any warning, fetch or write: an Intel Mac has nothing to
+	// upgrade to (native native_upgrade_command.rs, #7273).
+	if refusal := platformRefusal("NATIVE_INSTALL_UNSUPPORTED"); refusal != nil {
+		return publish(stdout, stderr, refusal, invocation.json)
 	}
 	if strings.HasPrefix(string(channel), "pr") || invocation.has("allow-schema-ahead") {
 		return publish(stdout, stderr, failedUpgrade(errors.New("Native PR upgrade admission is unavailable.")), invocation.json)
@@ -431,4 +437,18 @@ func decodeUpgradeCompaction(data []byte) *upgradeCompactionReport {
 		}
 	}
 	return nil
+}
+
+// platformRefusal is native native_install_command::platform_refusal: the
+// plain refusal on a platform with no native artifact, such as an Intel Mac
+// (#7273). It is checked before anything is fetched, written or pinned.
+func platformRefusal(code string) *output.Failure {
+	return platformRefusalFor(runtime.GOOS, runtime.GOARCH, code)
+}
+
+func platformRefusalFor(goos, goarch, code string) *output.Failure {
+	if _, ok := release.NativeTarget(goos, goarch); ok {
+		return nil
+	}
+	return bindingFailure(code, release.UnsupportedPlatformMessage(goos, goarch), 1)
 }
