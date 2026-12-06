@@ -12,12 +12,15 @@ use crate::{
     board::app::{App, CopyFeedback, Effect, Request, TerminalKeyOwner, TerminalOp, event_name},
 };
 use ratatui::{
-    crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind},
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::Position,
 };
 use std::time::Duration;
 use tmt_pty_protocol::RelaunchKind;
-use tmt_tui::components::terminal::{MouseMode, paste_bytes, wheel_bytes};
+use tmt_tui::components::terminal::{MouseMode, Scroll, paste_bytes, wheel_bytes};
+
+/// Lines one wheel notch moves through the history.
+const WHEEL_LINES: usize = 3;
 
 /// What a dialog over the frame asks about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,7 +393,30 @@ impl App {
             }
             return Some((Effect::None, TerminalKeyOwner::Board));
         }
+        if let Some(by) = self.history_key(key) {
+            self.terminal.scroll(by);
+            return Some((Effect::None, TerminalKeyOwner::Board));
+        }
         Some((Effect::None, TerminalKeyOwner::Child))
+    }
+
+    /// Shift with Page Up, Page Down, Home or End moves through the history on the normal
+    /// screen; a full-screen program keeps no history here, so there those keys are its own.
+    fn history_key(&self, key: KeyEvent) -> Option<Scroll> {
+        if key.modifiers != KeyModifiers::SHIFT || self.terminal.modes().alternate_screen {
+            return None;
+        }
+        let page = self
+            .terminal
+            .area()
+            .map_or(1, |area| usize::from(area.height.saturating_sub(1)).max(1));
+        Some(match key.code {
+            KeyCode::PageUp => Scroll::Back(page),
+            KeyCode::PageDown => Scroll::Forward(page),
+            KeyCode::Home => Scroll::Top,
+            KeyCode::End => Scroll::Bottom,
+            _ => return None,
+        })
     }
 
     fn dialog_key(&mut self, dialog: Dialog, key: KeyEvent) -> Effect {
@@ -619,7 +645,8 @@ impl App {
     }
 
     /// The header and its menus are the mouse's; over the screen a drag selects and copies
-    /// unless the program asked for the mouse, and the wheel is the program's.
+    /// unless the program asked for the mouse, and the wheel is the program's when it takes it,
+    /// else it moves through the history.
     pub(in crate::board) fn frame_mouse(&mut self, event: MouseEvent) -> Option<Effect> {
         self.terminal.framed()?;
         let at = Position::new(event.column, event.row);
@@ -656,13 +683,15 @@ impl App {
                 }
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                if let Some(bytes) = wheel_bytes(
-                    event.kind == MouseEventKind::ScrollUp,
-                    cell.0,
-                    cell.1,
-                    self.terminal.modes(),
-                ) {
-                    self.terminal.send(&bytes);
+                let up = event.kind == MouseEventKind::ScrollUp;
+                match wheel_bytes(up, cell.0, cell.1, self.terminal.modes()) {
+                    Some(bytes) => self.terminal.send(&bytes),
+                    // Nothing in the program takes the wheel: it moves through the history.
+                    None => self.terminal.scroll(if up {
+                        Scroll::Back(WHEEL_LINES)
+                    } else {
+                        Scroll::Forward(WHEEL_LINES)
+                    }),
                 }
             }
             _ => {}

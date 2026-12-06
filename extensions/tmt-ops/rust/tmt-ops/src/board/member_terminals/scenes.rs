@@ -49,7 +49,7 @@ pub(in crate::board) fn listed_rows(app: &mut App) {
 
 /// A shell that ran `git status` and a passing test, as mock 8 shows.
 fn shell() -> Arc<tmt_tui::components::terminal::Frame> {
-    let mut screen = Screen::new(62, 12);
+    let mut screen = Screen::new(62, 12, 0);
     screen.feed(
         "\u{1b}[36mcore-ops-spinner\u{1b}[0m \u{276f} git status\r\n\
          On branch fix/spinner\r\n\
@@ -65,7 +65,7 @@ fn shell() -> Arc<tmt_tui::components::terminal::Frame> {
 
 /// A build still running, as mock 9 shows under the confirm.
 fn building() -> Arc<tmt_tui::components::terminal::Frame> {
-    let mut screen = Screen::new(62, 12);
+    let mut screen = Screen::new(62, 12, 0);
     screen.feed(
         "\u{1b}[36mcore-ops-spinner\u{1b}[0m \u{276f} cargo build -p tmt-ops\r\n\
          \u{1b}[32m   Compiling\u{1b}[0m tmt-tui v0.42.0\r\n\

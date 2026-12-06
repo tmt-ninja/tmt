@@ -2484,6 +2484,7 @@ pub fn run(
     );
     let usage_wants = usage_reader.wants();
     let initial_theme = config.theme(squad.as_deref().unwrap_or(""))?.0;
+    let terminal_history = config.terminal_scrollback()?.0;
     let requested = initial_theme.base;
     let value = std::env::var("COLORFGBG").ok();
     let eligible = terminal::background::allowed(
@@ -2528,7 +2529,7 @@ pub fn run(
         let events = events.clone();
         move |epoch, address| {
             let events = events.clone();
-            terminal_tab::stream::Stream::open(address, move |event| {
+            terminal_tab::stream::Stream::open(address, terminal_history, move |event| {
                 let _ = events.send(BoardEvent::Terminal { epoch, event });
             })
         }
