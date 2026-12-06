@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import type { ShellAnswer, ShellMenu } from '@tmt/browser-ui/shell';
 import { moduleLinks, tmtSettingsPage } from '../src/tmt-settings-page.js';
@@ -80,8 +81,13 @@ let described: ((answer: ShellAnswer | undefined) => void) | undefined;
 let route: AbortController;
 const shell = () =>
   ({
-    setTitle: (title: string, ancestors: readonly string[] = []) =>
-      titles.push([...ancestors, title]),
+    setTitle: (
+      title: string,
+      ancestors: readonly string[] = [],
+      documentTitle?: string,
+      _chips?: readonly string[],
+      hiddenTitle?: string,
+    ) => titles.push([...ancestors, title, documentTitle ?? title, hiddenTitle ?? title]),
     setMenu: (menu: ShellMenu) => void menus.push(menu),
     describe: () => {},
     described: (listener: (answer: ShellAnswer | undefined) => void) => {
@@ -191,7 +197,8 @@ it('lists modules as records and links an installed one to the page the shell de
   tmtSettingsPage(shell(), { read: async () => sample });
   await settle();
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'Modules']);
+  expect(titles.at(-1)).toEqual(['', 'TMT settings', 'Modules']);
+  expect(menus.at(-1)?.groups[0]?.items.find((item) => item.current)?.label).toBe('Modules');
   expect(records().map(recordText)).toEqual(['Colab', 'Office']);
   const [colab, office] = records();
   // Product copy for a module the product ships; another name has none.
@@ -200,10 +207,24 @@ it('lists modules as records and links an installed one to the page the shell de
   expect(colab!.textContent).toContain('alpha · 0.1.0');
   expect(office!.textContent).toContain('Not installed');
   expect(office!.textContent).not.toContain('Installed');
+  const chip = (record: Node) => record.all((node) => node.className === 'tmt-ui-chip')[0]!;
+  const mark = (record: Node) =>
+    chip(record).all((node) => node.className === 'tmt-ui-state-mark')[0]!;
+  expect([chip(colab!).dataset.tone, mark(colab!).dataset.shape]).toEqual(['working', 'dot']);
+  expect([chip(office!).dataset.tone, mark(office!).dataset.shape]).toEqual(['muted', 'ring']);
+  const css = readFileSync(
+    new URL('../../../rust/tmt-remote/assets/tmt-settings.css', import.meta.url),
+    'utf8',
+  );
+  // The neutral pill sets secondary ink. The installed dot overrides that inherited colour.
+  expect(css).toMatch(
+    /#tmt-settings-modules-title\)\s+\.tmt-settings-record-facts\s*>\s*\.tmt-ui-chip\[data-tone='working'\]\s*>\s*\.tmt-ui-state-mark\s*\{\s*color:\s*var\(--tmt-ui-color-working\);/,
+  );
   // Until the shell describes the module there is no action, and never a guessed link.
-  expect(section().all((node) => node.tag === 'a')).toEqual([]);
+  const recordLinks = () => records().flatMap((record) => record.all((node) => node.tag === 'a'));
+  expect(recordLinks()).toEqual([]);
   described!(colabAnswer);
-  const links = section().all((node) => node.tag === 'a');
+  const links = recordLinks();
   expect(links.map((link) => [link.textContent, link.href])).toEqual([
     ['Settings', '/colab/settings'],
   ]);
@@ -282,7 +303,10 @@ it('lists drivers and hooks as records, naming a driver that no longer runs as a
   tmtSettingsPage(shell(), { read: async () => read });
   await settle();
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'Drivers & hooks']);
+  expect(titles.at(-1)).toEqual(['', 'TMT settings', 'Drivers & hooks']);
+  expect(menus.at(-1)?.groups[0]?.items.find((item) => item.current)?.label).toBe(
+    'Drivers & hooks',
+  );
   expect(records().map(recordText)).toEqual(['Herdr', 'Custom', 'Claude', 'Codex', 'Other']);
   const [herdr, custom, claude, codex, other] = records();
   // The reason replaces Approved, beside the version, and the product's line is for its own driver.
@@ -336,7 +360,8 @@ it('renders General with the theme choice, stores a pick and applies it to the r
   tmtSettingsPage(shell(), { read: async () => sample });
   await settle();
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'General']);
+  expect(titles.at(-1)).toEqual(['', 'TMT settings', 'General']);
+  expect(menus.at(-1)?.groups[0]?.items.find((item) => item.current)?.label).toBe('General');
   const tabs = section().all((node) => node.attributes.get('role') === 'tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual(['System', 'Light', 'Dark']);
   // `data-theme` scopes the design tokens, so a tab must not carry one.
@@ -382,10 +407,26 @@ it('offers the four sections as the module menu and follows the hash', async () 
     ['Modules', false],
     ['Drivers & hooks', false],
   ]);
+  const navigation = () => section().all((node) => node.tag === 'nav')[0]!;
+  const links = () =>
+    navigation()
+      .all((node) => node.tag === 'a')
+      .map((node) => [node.textContent, node.href, node.attributes.get('aria-current')]);
+  expect(navigation().attributes.get('aria-label')).toBe('TMT settings');
+  expect(links()).toEqual([
+    ['General', '/settings#general', 'page'],
+    ['Identities', '/settings#identities', undefined],
+    ['Modules', '/settings#modules', undefined],
+    ['Drivers & hooks', '/settings#drivers', undefined],
+  ]);
   hash = '#identities';
   hashchange!();
+  expect(links().filter(([, , current]) => current)).toEqual([
+    ['Identities', '/settings#identities', 'page'],
+  ]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'Identities']);
+  expect(titles.at(-1)).toEqual(['', 'TMT settings', 'Identities']);
+  expect(menus.at(-1)?.groups[0]?.items.find((item) => item.current)?.label).toBe('Identities');
   expect(rowTitles()).toEqual(['alpha', 'beta', 'zed']);
   // The composed shell answers later: the module rows then link.
   hash = '#modules';
@@ -400,8 +441,13 @@ it('offers the four sections as the module menu and follows the hash', async () 
       },
     ],
   });
-  const link = section().all((node) => node.tag === 'a')[0]!;
-  expect([link.textContent, link.href]).toEqual(['Settings', '/colab/settings']);
+  expect(links().filter(([, , current]) => current)).toEqual([
+    ['Modules', '/settings#modules', 'page'],
+  ]);
+  const moduleLinks = records().flatMap((record) => record.all((node) => node.tag === 'a'));
+  expect(moduleLinks.map((link) => [link.textContent, link.href])).toEqual([
+    ['Settings', '/colab/settings'],
+  ]);
 });
 
 it('says why a section is empty, and marks sample data', async () => {
@@ -427,9 +473,17 @@ it('reports a failed read and stops painting once cleaned up', async () => {
   let release!: (settings: TmtSettings) => void;
   tmtSettingsPage(shell(), { read: () => new Promise((resolve) => (release = resolve)) });
   const waiting = [...section().children];
-  expect(waiting.map((child) => child.className)).toEqual(['tmt-page-loading']);
+  // The section strip sits in the page's head row, the shell's pill row (#7305).
+  expect(waiting.map((child) => child.className)).toEqual([
+    'tmt-settings-head',
+    'tmt-page-loading',
+  ]);
+  expect(waiting[0]!.children.map((child) => child.className)).toEqual([
+    'tmt-ui-tab-list tmt-settings-sections',
+  ]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'General']);
+  expect(titles.at(-1)).toEqual(['', 'TMT settings', 'General']);
+  expect(menus.at(-1)?.groups[0]?.items.find((item) => item.current)?.label).toBe('General');
   // Leaving the route ends the page on its signal.
   route.abort();
   expect(removed).toBe(1);
@@ -446,7 +500,8 @@ it('reports a failed read and stops painting once cleaned up', async () => {
   // A failed read ends the wait; the shell retains the identifying route title.
   expect(section().children.map((child) => child.className)).toEqual([]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'General']);
+  expect(titles.at(-1)).toEqual(['', 'TMT settings', 'General']);
+  expect(menus.at(-1)?.groups[0]?.items.find((item) => item.current)?.label).toBe('General');
 });
 
 it('leaves a page without its markup alone', () => {
@@ -513,7 +568,8 @@ it('renders Identities with the approved inventory and local selected detail', a
   const read = vi.fn(async () => sample);
   tmtSettingsPage(shell(), { read });
   await settle();
-  expect(titles.at(-1)).toEqual(['TMT settings', 'Identities']);
+  expect(titles.at(-1)).toEqual(['', 'TMT settings', 'Identities']);
+  expect(menus.at(-1)?.groups[0]?.items.find((item) => item.current)?.label).toBe('Identities');
   expect(section().textContent).toContain('Lifetime');
   expect(section().textContent).toContain('Presence');
   const names = section().all((node) =>

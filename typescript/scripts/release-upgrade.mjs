@@ -621,19 +621,29 @@ export function ghAssetDownloader({ repository, env = process.env, spawn = spawn
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+class CliAncestryReadError extends Error {}
+
 /** REST-only tag/ancestry evidence: fetching draft-visible assets never executes release code. */
-export function ghCliAncestry({ repository, env = process.env, spawn = spawnSync }) {
+export function ghCliAncestry({ repository, env = process.env, spawn = spawnSync, sleep }) {
   const read = (endpoint, filter) => {
-    const result = spawn('gh', ['api', `repos/${repository}/${endpoint}`, '--jq', filter], {
-      env,
-      encoding: 'utf8',
-      timeout: 60_000,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    if (result.error) throw result.error;
-    if (result.status !== 0)
-      throw new Error(`CLI ancestry REST read failed for ${endpoint} (${result.status}).`);
-    return JSON.parse(result.stdout);
+    const stdout = retryReleaseRead(
+      () => {
+        const result = spawn('gh', ['api', `repos/${repository}/${endpoint}`, '--jq', filter], {
+          env,
+          encoding: 'utf8',
+          timeout: 60_000,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+        if (!result.error && result.status === 0) return result.stdout;
+        const details = [result.error?.message, result.stderr?.trim()].filter(Boolean).join(': ');
+        throw new CliAncestryReadError(
+          `CLI ancestry REST read failed for ${endpoint} (${result.status})${details ? `: ${details}` : '.'}`,
+          { cause: result.error }
+        );
+      },
+      { label: 'CLI ancestry', retryIf: (error) => error instanceof CliAncestryReadError, sleep }
+    );
+    return JSON.parse(stdout);
   };
   return (release, registration) => {
     if (release.draft !== false || !COMMIT.test(registration))

@@ -34,7 +34,7 @@ fn app_discovery_name_owns_typing_and_down_to_actions_releases_destination_keys(
         app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)),
         Effect::None
     );
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert!(!app.discovery_shown());
     assert!(app.discovery.as_ref().unwrap().pending.is_none());
     assert_eq!(app.discovery.as_ref().unwrap().editor.as_str(), "q123");
@@ -768,7 +768,7 @@ fn agents_default_and_modal_open_close_use_the_effective_table_without_scan() {
     };
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let mut app = crate::board::app::workspace::tests::board();
-    let tab = OpsTab::Digest;
+    let tab = OpsTab::Activity;
     app.shell.tab = tab;
     assert!(
         !app.bindings()
@@ -808,7 +808,7 @@ fn agents_default_and_modal_open_close_use_the_effective_table_without_scan() {
 fn help_has_one_effective_discovery_key_only_in_agents() {
     use crate::board::shell::OpsTab;
     let mut app = crate::board::app::workspace::tests::board();
-    for (tab, expected) in [(OpsTab::Agents, 1), (OpsTab::Digest, 0)] {
+    for (tab, expected) in [(OpsTab::Agents, 1), (OpsTab::Activity, 0)] {
         app.shell.tab = tab;
         app.focus = 0;
         let value = crate::board::help::model(&app).value().to_string();

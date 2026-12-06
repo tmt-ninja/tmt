@@ -32,12 +32,12 @@ fn official_url(claimed: &Value, url: &dyn Fn(&str) -> String) -> Option<String>
         .then_some(official)
 }
 
-const TARGETS: [&str; 4] = [
+const TARGETS: [&str; 3] = [
     "aarch64-apple-darwin",
     "aarch64-unknown-linux-musl",
-    "x86_64-apple-darwin",
     "x86_64-unknown-linux-musl",
 ];
+use tmt_core::native_install::RETIRED_TARGET;
 
 pub(super) struct DownloadedRelease {
     pub version: Version,
@@ -404,20 +404,26 @@ fn parse_record(
         )
     };
     let manifest = asset(&record["manifest"], MANIFEST_NAME, artifact::MANIFEST_LIMIT)?;
-    let entries = record["archives"]
-        .as_object()
-        .filter(|entries| entries.len() == 4)
-        .ok_or_else(|| invalid("Release index requires four native targets."))?;
+    let targets = || invalid("Release index requires the three supported native targets.");
+    let entries = record["archives"].as_object().ok_or_else(targets)?;
+    if entries
+        .keys()
+        .any(|key| key != RETIRED_TARGET && !TARGETS.contains(&key.as_str()))
+    {
+        return Err(targets());
+    }
     let mut archives = BTreeMap::new();
     for target in TARGETS {
-        let value = entries
-            .get(target)
-            .ok_or_else(|| invalid("Release index requires four native targets."))?;
+        let value = entries.get(target).ok_or_else(targets)?;
         let name = format!("{}-{target}.tar.gz", product.package());
         archives.insert(
             target.to_owned(),
             asset(value, &name, artifact::COMPRESSED_LIMIT)?,
         );
+    }
+    if let Some(retired) = entries.get(RETIRED_TARGET) {
+        let name = format!("{}-{RETIRED_TARGET}.tar.gz", product.package());
+        asset(retired, &name, artifact::COMPRESSED_LIMIT)?;
     }
     Ok(ReleaseRecord {
         version,

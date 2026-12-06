@@ -51,5 +51,98 @@
       "title": "Title"
     },
     "codes": []
+  },
+  {
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":""},
+    "codes": ["ds-scope-unsized"]
+  },
+  {
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","style":"width:390px"},
+    "codes": ["ds-scope-unsized"]
+  },
+  {
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","style":"width: 390px; Height: 844px"},
+    "codes": []
+  },
+  {
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","style":"min-block-size:320px"},
+    "codes": []
+  },
+  {
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","style":"height:auto"},
+    "codes": ["ds-scope-unsized"]
+  },
+  {
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","style":"width:390px; min-height: unset"},
+    "codes": ["ds-scope-unsized"]
+  },
+  {
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","style":"height: 844px !important"},
+    "codes": []
+  },
+  {
+    "style": ".stage{width:390px;height:844px}",
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","class":"card stage"},
+    "codes": []
+  },
+  {
+    "style": "@media (min-width: 1px) { #phone, .unused { block-size: 600px } }",
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","id":"phone"},
+    "codes": []
+  },
+  {
+    "style": ".other{height:844px}",
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","class":"stage"},
+    "codes": ["ds-scope-unsized"]
+  },
+  {
+    "style": ".card .stage{height:844px} div.stage{height:844px}",
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","class":"stage"},
+    "codes": ["ds-scope-unsized"]
+  },
+  {
+    "style": ".stage { block-size: initial !important }",
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","class":"stage"},
+    "codes": ["ds-scope-unsized"]
+  },
+  {
+    "style": "/* .stage { height: 844px } */",
+    "tag": "div",
+    "attrs": {"data-tmt-ds-scope":"","class":"stage"},
+    "codes": ["ds-scope-unsized"]
+  },
+  {
+    "tag": "div",
+    "attrs": {"style":"background: var(--tmt-ui-surface-raised, #fff); color: var( --tmt-ui-color-text)"},
+    "codes": ["unknown-ds-token"]
+  },
+  {
+    "tag": "div",
+    "attrs": {"style":"background: var(--tmt-ui-surface-paper); border-color: var(--tmt-ui-color-focus)"},
+    "codes": []
+  },
+  {
+    "tag": "style",
+    "attrs": {},
+    "text": ".card { background: var(--tmt-ui-surface-panel); }",
+    "codes": ["unknown-ds-token"]
+  },
+  {
+    "tag": "style",
+    "attrs": {},
+    "text": ".card { background: var(--tmt-ui-surface-sheet); }",
+    "codes": []
   }
 ]

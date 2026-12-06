@@ -46,6 +46,14 @@ Descriptors expose `driverSupport` as `full` (hooks/runtime) or `basic` (detecti
 Detection never starts agents; launches add no plugin arguments or persistent provider settings.
 Rules: [agent drivers](#agent-drivers).
 
+### Capture-only replies
+
+A driver descriptor that sets `captures_replies` (today `agy`, #7126) receives requests
+without a reply command. Core records the final of the turn the exact typed text started
+as the request's reply ([contract](../../../../contracts/request-response-v1.md#capture-only-replies)).
+Its Digest types one replyable request per idle paste and never continues a Stop.
+Delivery refuses with `REPLY_CAPTURE_UNAVAILABLE` until the person runs `tmt setup <driver>`.
+
 ### Provider channel port
 
 `tmt-adapters::runtime::channel` is the provider-neutral port; drivers own exact-launch
@@ -564,10 +572,12 @@ contract owns the shape and sources.
   setup, detection, skill targets, launch, runtime registration and caller recognition.
   The optional `DriverDefinition.identify_caller` callback is independent of the
   launch/lifecycle `Runtime` bundle; the registry remains its only dispatch owner.
-  Caller observers share one ancestry snapshot and deadline. Exactly one recognized
-  driver can supply evidence for host verification. Multiple claimants, including
-  a dedicated caller alongside a shared one, fence implicit identity in either
-  registration order. All-unsupported leaves generic host verification available.
+  Caller observers share one ancestry snapshot and deadline. Its names and argv are read
+  natively (#7366); another user's process is verified but named by nothing, so a provider
+  running as another uid above the hook (for example via `sudo`) is not recognized.
+  Exactly one recognized driver can supply evidence for host verification. Multiple
+  claimants, including a dedicated caller alongside a shared one, fence implicit identity
+  in either registration order. All-unsupported leaves generic host verification available.
   Session discovery and explicit binding accept one valid driver marker only when
   every other driver reports absence. A malformed marker names the refusing driver
   even alongside valid coordinates; multiple valid sessions also refuse admission.
@@ -650,6 +660,9 @@ contract owns the shape and sources.
   driver-name production literals elsewhere.
 
 ## Agent launch environment
+
+User-edited launch defaults and the read-only inspection surface are owned by
+[Provider launch configuration](../../../../contracts/extension-api.md#provider-launch-configuration).
 
 The runtime lifecycle owns final foreground argv policy, after optional hooks and
 channel composition, so plain fallbacks retain it. Managed Codex interactive launches

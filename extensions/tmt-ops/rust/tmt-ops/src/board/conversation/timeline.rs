@@ -6,6 +6,7 @@ use crate::board::{
 use std::{collections::HashSet, ops::Range};
 
 mod legacy;
+mod terminal_send;
 
 /// A known source clock is presentation only; it never orders committed entries.
 pub(super) fn entry_stamp(label: &str, at_ms: Option<u64>) -> String {
@@ -33,6 +34,7 @@ pub(super) struct BodySpan {
 struct Paint<'a> {
     width: usize,
     look: Look,
+    glyphs: tmt_cli_style::Glyphs,
     read_only: bool,
     inventory: &'a crate::board::inventory::Inventory,
     work: Option<&'a crate::board::work_references::References>,
@@ -45,7 +47,9 @@ struct Paint<'a> {
     inputs: Vec<String>,
     /// Ids of the committed entries painted, whatever their kind.
     entries: Vec<String>,
+    originals: std::collections::HashMap<String, Range<usize>>,
     feedback: Vec<(Range<usize>, u64)>,
+    keepable: Vec<super::Keepable>,
     pane_start: Option<usize>,
     next_mention: usize,
 }
@@ -53,12 +57,14 @@ impl<'a> Paint<'a> {
     fn new(
         width: usize,
         look: Look,
+        glyphs: tmt_cli_style::Glyphs,
         inventory: &'a crate::board::inventory::Inventory,
         work: Option<&'a crate::board::work_references::References>,
     ) -> Self {
         Self {
             width,
             look,
+            glyphs,
             read_only: false,
             inventory,
             work,
@@ -70,7 +76,9 @@ impl<'a> Paint<'a> {
             bodies: Vec::new(),
             inputs: Vec::new(),
             entries: Vec::new(),
+            originals: Default::default(),
             feedback: Vec::new(),
+            keepable: Vec::new(),
             pane_start: None,
             next_mention: 0,
         }
@@ -182,8 +190,9 @@ impl<'a> Paint<'a> {
             } else {
                 Role::Accent
             };
+            let mark = tmt_cli_style::mark::Mark::KeepReply.glyph(self.glyphs);
             line.spans
-                .insert(at, Span::styled("⚑ ", self.look.role(role)));
+                .insert(at, Span::styled(format!("{mark} "), self.look.role(role)));
         }
         if muted {
             mute(&mut line, self.look);
@@ -198,9 +207,13 @@ impl<'a> Paint<'a> {
     }
     fn fence_strip(&mut self, fence: markdown::Fence) {
         let width = self.width.saturating_sub(exchange_view::BODY_INDENT).max(1);
-        let Some((spans, links)) =
-            build_fence_strip(fence, width, exchange_view::BODY_INDENT, self.look)
-        else {
+        let Some((spans, links)) = build_fence_strip(
+            fence,
+            width,
+            exchange_view::BODY_INDENT,
+            self.look,
+            !self.read_only,
+        ) else {
             return;
         };
         self.line(
@@ -276,8 +289,16 @@ impl<'a> Paint<'a> {
     }
     fn truncated(&mut self, truncated: bool) {
         if truncated {
-            self.caption("◌ answer truncated · full text in the agent's pane");
+            self.caption(&format!(
+                "{} answer truncated · full text in the agent's pane",
+                tmt_cli_style::mark::Mark::Warning.glyph(self.glyphs)
+            ));
         }
+    }
+    fn original(&mut self, key: &str, start: usize) {
+        self.originals
+            .entry(key.to_owned())
+            .or_insert(start..self.lines.len());
     }
     fn finish(self) -> transcript::RenderedTranscript {
         let count = self.lines.len();
@@ -294,7 +315,9 @@ impl<'a> Paint<'a> {
             timeline_spans: self.bodies,
             timeline_inputs: self.inputs,
             timeline_entries: self.entries,
+            originals: self.originals,
             feedback: self.feedback,
+            keepable: self.keepable,
             copy: self.copy,
             note_sources: self.notes,
         }
@@ -395,11 +418,145 @@ fn attribution(
     (!names.is_empty()).then(|| format!("from {}", names.join(", ")))
 }
 
+/// Lift the shared outline into the transcript's scrollable row stream.
+struct RunOutline {
+    top: Line<'static>,
+    bottom: Line<'static>,
+    edge: Span<'static>,
+    inner: usize,
+}
+
+impl RunOutline {
+    const LEFT: usize = 1;
+    const CONTENT_START: usize = Self::LEFT + 2;
+
+    fn new(
+        paint: &Paint<'_>,
+        title: &str,
+        status: &str,
+        mark: Option<tmt_cli_style::mark::Mark>,
+    ) -> Option<Self> {
+        use ratatui::{buffer::Buffer, layout::Rect};
+        use tmt_cli_style::{Glyphs, mark::Mark};
+        use tmt_tui::components::{Outline, OutlineFrame};
+        use unicode_width::UnicodeWidthStr;
+
+        let width = paint.width.saturating_sub(Self::LEFT + 1);
+        let inner = width.checked_sub(4)?;
+        if inner == 0 {
+            return None;
+        }
+        let fit = crate::board::view::fit;
+        let ascii = paint.glyphs == Glyphs::Ascii;
+        let dash = if ascii { "-" } else { "─" };
+        let status = super::super::notes::single_line(status);
+        let status = format!(" {} ", fit(&status, inner / 2).trim_end());
+        let mut spans = vec![Span::raw(" ")];
+        if let Some(mark) = mark {
+            let glyph = if mark == Mark::Running && !ascii {
+                crate::board::view::feedback_glyph(0, true)
+            } else {
+                mark.glyph(paint.glyphs)
+            };
+            let role = match mark {
+                Mark::Done => Role::Working,
+                Mark::Failed => Role::Blocked,
+                _ => Role::Accent,
+            };
+            spans.push(Span::styled(format!("{glyph} "), paint.look.role(role)));
+        }
+        let text_space = (width - 2)
+            .saturating_sub(spans.iter().map(Span::width).sum::<usize>() + status.width() + 1);
+        spans.push(Span::raw(fit(title, text_space).trim_end().to_owned()));
+        spans.push(Span::raw(" "));
+        let fill = (width - 2)
+            .saturating_sub(spans.iter().map(Span::width).sum::<usize>() + status.width());
+        let border = paint.look.role(Role::Dim);
+        spans.push(Span::styled(dash.repeat(fill), border));
+        spans.push(Span::styled(status, paint.look.role(Role::Muted)));
+        let area = Rect::new(0, 0, width as u16, 3);
+        let mut buffer = Buffer::empty(area);
+        Outline {
+            title: Line::from(spans),
+            title_style: paint.look.role(Role::Text),
+            border,
+        }
+        .paint_noted(area, &mut buffer, OutlineFrame::Square, None, ascii);
+        let edge = Span::styled(buffer[(0, 1)].symbol().to_owned(), border);
+        let mut lines = crate::board::view::scene::lift(&buffer).into_iter();
+        let top = lines.next().expect("outline top");
+        let bottom = lines.nth(1).expect("outline bottom");
+        Some(Self {
+            top,
+            bottom,
+            edge,
+            inner,
+        })
+    }
+
+    fn line(
+        &self,
+        paint: &mut Paint<'_>,
+        line: Line<'static>,
+        links: Vec<crate::board::member_links::Link>,
+        chrome: bool,
+    ) {
+        let mut spans = vec![Span::raw(" ".repeat(Self::LEFT))];
+        spans.extend(line.spans);
+        paint.line(
+            Line::from(spans),
+            links,
+            None,
+            &note_source::Source::Unavailable,
+            None,
+        );
+        if chrome {
+            let row = paint.copy.rows.last_mut().expect("outline row");
+            row.chrome = true;
+            row.shown.clear();
+        }
+    }
+
+    fn body(
+        &self,
+        paint: &mut Paint<'_>,
+        line: Line<'static>,
+        links: Vec<crate::board::member_links::Link>,
+        fill: ratatui::style::Style,
+    ) {
+        let padding = self.inner.saturating_sub(line.width());
+        let mut spans = vec![self.edge.clone(), Span::raw(" ")];
+        spans.extend(line.spans);
+        spans.push(Span::styled(" ".repeat(padding), fill));
+        spans.push(Span::raw(" "));
+        spans.push(self.edge.clone());
+        self.line(paint, Line::from(spans), links, false);
+    }
+
+    fn actions(
+        &self,
+        paint: &mut Paint<'_>,
+        spans: &mut Vec<Span<'static>>,
+        links: &mut Vec<crate::board::member_links::Link>,
+    ) {
+        if !spans.is_empty() {
+            spans.pop();
+            self.body(
+                paint,
+                Line::from(std::mem::take(spans)),
+                std::mem::take(links),
+                Default::default(),
+            );
+        }
+    }
+}
+
 impl Session {
     pub(super) fn timeline_transcript(
         &self,
         width: usize,
         look: Look,
+        glyphs: tmt_cli_style::Glyphs,
         inventory: &crate::board::inventory::Inventory,
         work: Option<&crate::board::work_references::References>,
     ) -> transcript::RenderedTranscript {
@@ -418,7 +575,7 @@ impl Session {
             _ => &empty,
         };
         let context = &self.transcript_context;
-        let mut paint = Paint::new(width, look, inventory, work);
+        let mut paint = Paint::new(width, look, glyphs, inventory, work);
         paint.read_only = context.read_only;
         if page.coverage.older_dropped
             && matches!(&self.pane_output, crate::board::recent_responses::Observation::Observed(held) if held.cursor().is_none())
@@ -432,7 +589,7 @@ impl Session {
             paint.notice("◆ answers are not captured for this agent: run tmt setup");
         }
         if self.pane_failure == Some(AnswerFailure::Older) {
-            paint.notice("✗ older answers unavailable · scroll up to retry");
+            paint.notice("✕ older answers unavailable · scroll up to retry");
         } else if context.enabled
             && (self.pane_failure.is_some()
                 || matches!(
@@ -471,9 +628,13 @@ impl Session {
                 .map(|block| self.committed_time(block, page))
                 .collect::<Vec<_>>(),
         );
+        let mut runs = self.talk_runs.iter().peekable();
         for (index, block) in blocks.iter().enumerate() {
             let at = clocks[index].unwrap_or(u64::MAX);
             history.through(self, &mut paint, at, &painted_inputs);
+            while clocks[index].is_some() && runs.peek().is_some_and(|card| card.started_ms < at) {
+                self.timeline_run(&mut paint, runs.next().unwrap());
+            }
             history.boundary();
             paint.separate();
             paint.pane_start.get_or_insert(paint.lines.len());
@@ -513,6 +674,16 @@ impl Session {
                         painted_inputs.insert(input.request.as_str());
                         paint.inputs.push(input.request.clone());
                         paint.entries.push(entry.id.clone());
+                        if own
+                            && self.outgoing.iter().any(|send| {
+                                send.request() == Some(&input.request)
+                                    && self.talk_run_represents(send)
+                            })
+                        {
+                            previous_sender = None;
+                            previous_body = None;
+                            continue;
+                        }
                         let sender = if own {
                             context.reader.clone()
                         } else {
@@ -522,6 +693,7 @@ impl Session {
                             previous.identity.is_some()
                                 && previous.identity == input.sender.identity
                         });
+                        let mut start = paint.lines.len();
                         if !same_sender {
                             let who = if own {
                                 exchange_view::Sender::You(&sender)
@@ -554,6 +726,7 @@ impl Session {
                                 })
                             {
                                 paint.separate();
+                                start = paint.lines.len();
                             }
                             previous_body = Some(&body.text);
                             paint.body(
@@ -567,13 +740,20 @@ impl Session {
                                 },
                             );
                             if body.truncated {
-                                paint.caption("◌ input truncated · source not fully retained");
+                                paint.caption(&format!(
+                                    "{} input truncated · source not fully retained",
+                                    tmt_cli_style::mark::Mark::Warning.glyph(paint.glyphs)
+                                ));
                             }
+                            paint.original(&input.request, start);
                         } else {
                             paint.caption("○ input text unavailable");
                         }
                         if input.uncertain {
-                            paint.caption("◌ delivery uncertain");
+                            paint.caption(&format!(
+                                "{} delivery uncertain",
+                                tmt_cli_style::mark::Mark::Warning.glyph(paint.glyphs)
+                            ));
                         }
                     }
                     if let Some(last) = inputs.iter().rev().find_map(|entry| match &entry.kind {
@@ -589,8 +769,8 @@ impl Session {
                         } else if let Some(send) =
                             self.sent.iter().find(|send| send.request == last.request)
                         {
-                            if let Some(label) = &send.message_state_label {
-                                paint.caption(label);
+                            if let Some(label) = &send.message_state {
+                                paint.caption(&exchange_view::feedback_label(label, paint.glyphs));
                             }
                             if matches!(
                                 send.capture,
@@ -664,13 +844,43 @@ impl Session {
                         ),
                         _ => unreachable!(),
                     };
-                    paint.header(
+                    let start = paint.lines.len();
+                    // The key Core keeps this reply by: its request, or a terminal final.
+                    let keep_key = match &entry.kind {
+                        model::Kind::Final { response_id, .. } => response_id.as_str(),
+                        _ => request.map_or("", String::as_str),
+                    };
+                    // Core keeps a final that answered the viewer's request by that request.
+                    let kept = self.kept_keys.iter().any(|kept| {
+                        kept == keep_key
+                            || entry.acknowledgements.iter().any(|ack| {
+                                &ack.request == kept
+                                    && Some(ack.identity.as_str()) == context.viewer.as_deref()
+                            })
+                    });
+                    paint.header_with_mark(
                         exchange_view::Sender::Agent(&context.name),
                         &context.reader,
                         &entry_stamp(&stamp, at_ms),
                         muted,
+                        kept.then_some(crate::board::kept_replies::KeepReplyMark::Kept),
                         format!("reply {}", entry.id),
                     );
+                    // Blank cells between the end of the names and the time span.
+                    let free = {
+                        let spans = &paint.lines[start].spans;
+                        let mut cells = 0;
+                        let mut names_end = 0;
+                        for span in spans.iter().take(spans.len().saturating_sub(1)) {
+                            let text = span.content.trim_end();
+                            if !text.is_empty() {
+                                names_end = cells + unicode_width::UnicodeWidthStr::width(text);
+                            }
+                            cells += span.width();
+                        }
+                        cells - names_end
+                    };
+                    let header_width = paint.lines[start].width();
                     if let Some(text) = text {
                         let source = request.filter(|_| !truncated).and_then(|request| {
                             self.finals
@@ -711,17 +921,38 @@ impl Session {
                             legacy: None,
                         });
                         paint.truncated(truncated);
+                        if let model::Kind::Final { response_id, .. } = &entry.kind {
+                            paint.original(response_id, start);
+                        }
+                        // Only the viewer's own replies can be kept; one that answered
+                        // someone else is muted and Core would refuse it.
+                        if !muted && !keep_key.is_empty() {
+                            let stamp_cells =
+                                paint.lines[start].spans.last().map_or(0, Span::width);
+                            paint.keepable.push(super::Keepable {
+                                key: keep_key.to_owned(),
+                                rows: start..paint.lines.len(),
+                                button_end: header_width.saturating_sub(stamp_cells),
+                                free,
+                                at_ms,
+                                excerpt: super::Keepable::excerpt(text),
+                                kept,
+                            });
+                        }
                     } else {
                         paint.caption("○ reply text unavailable");
                     }
                 }
                 committed::Block::Failure(index) => {
                     paint.entries.push(page.entries[*index].id.clone());
-                    paint.caption("✗ reply not captured · see the agent's pane")
+                    paint.caption("✕ reply not captured · see the agent's pane")
                 }
             }
         }
         history.finish(self, &mut paint);
+        for card in runs {
+            self.timeline_run(&mut paint, card);
+        }
         // Sends not yet observed in the committed stream keep immediate local
         // feedback. A timeline input with the same request ID owns that body.
         let requests = page
@@ -757,6 +988,93 @@ impl Session {
         }
         paint.finish()
     }
+    fn timeline_run(&self, paint: &mut Paint<'_>, card: &crate::board::standalone::TalkRunCard) {
+        use crate::board::composer::RunVisibility;
+        let visibility = match card.visibility {
+            RunVisibility::Public => "! run",
+            RunVisibility::Private => "!! run · only you",
+        };
+        let context = &self.transcript_context;
+        paint.separate();
+        paint.header(
+            exchange_view::Sender::You(&context.reader),
+            &context.name,
+            &entry_stamp(visibility, Some(card.started_ms)),
+            false,
+            format!("run {}", card.id),
+        );
+        let first =
+            super::super::notes::single_line(card.command.lines().next().unwrap_or_default());
+        let more = card.command.lines().count().saturating_sub(1);
+        let title = if more > 0 {
+            format!("{first}  +{more} lines")
+        } else {
+            first
+        };
+        let Some(outline) = RunOutline::new(paint, &title, &card.status, card.mark) else {
+            paint.caption(&format!("{title} · {}", card.status));
+            return;
+        };
+        outline.line(paint, outline.top.clone(), Vec::new(), true);
+        let start = if card.expanded {
+            0
+        } else {
+            card.output.len().saturating_sub(3)
+        };
+        let output_style = paint
+            .look
+            .role(Role::Code)
+            .patch(paint.look.role(Role::Track));
+        for line in &card.output[start..] {
+            let line = super::super::notes::sanitize(line);
+            for line in markdown::wrap_styled(Line::styled(line, output_style), outline.inner) {
+                outline.body(paint, line, Vec::new(), output_style);
+            }
+        }
+        if !card.delivery.is_empty() {
+            let role = if card.delivery.starts_with("✓ ") {
+                Role::Working
+            } else {
+                Role::Muted
+            };
+            let delivery = Line::styled(card.delivery.clone(), paint.look.role(role));
+            for line in markdown::wrap_styled(delivery, outline.inner) {
+                outline.body(paint, line, Vec::new(), Default::default());
+            }
+        }
+        if !paint.read_only {
+            let mut spans = Vec::new();
+            let mut links = Vec::new();
+            let mut column = 0;
+            for action in &card.actions {
+                let hint = action.hint(card.expanded);
+                let width = unicode_width::UnicodeWidthStr::width(hint);
+                if column + width > outline.inner && !spans.is_empty() {
+                    outline.actions(paint, &mut spans, &mut links);
+                    column = 0;
+                }
+                if width > outline.inner {
+                    continue;
+                }
+                spans.push(Span::styled(hint, paint.look.role(Role::Keycap)));
+                links.push(crate::board::member_links::Link {
+                    column: column + RunOutline::CONTENT_START,
+                    width,
+                    target: crate::board::member_links::Target::TalkRun {
+                        run: card.id,
+                        action: *action,
+                    },
+                    occurrence: 0,
+                    source: None,
+                });
+                spans.push(Span::raw("  "));
+                column += width + 2;
+            }
+            outline.actions(paint, &mut spans, &mut links);
+        }
+        outline.line(paint, outline.bottom.clone(), Vec::new(), true);
+    }
+
     fn input_time(&self, request: &str) -> Option<u64> {
         self.sent
             .iter()
@@ -814,7 +1132,16 @@ impl Session {
             .then_some(crate::board::kept_replies::KeepReplyMark::Pending)
     }
 
+    fn talk_run_represents(&self, entry: &outgoing::Entry) -> bool {
+        entry
+            .run()
+            .is_some_and(|id| self.talk_runs.iter().any(|card| card.id == id))
+    }
+
     fn timeline_local(&self, paint: &mut Paint<'_>, entry: &outgoing::Entry) {
+        if self.talk_run_represents(entry) {
+            return;
+        }
         let context = &self.transcript_context;
         let mark = entry
             .request()
@@ -857,6 +1184,9 @@ impl Session {
         }
     }
     fn timeline_status(&self, paint: &mut Paint<'_>, entry: &outgoing::Entry) {
+        if self.talk_run_represents(entry) {
+            return;
+        }
         if !entry.has_core_state()
             && entry.request().is_some_and(|request| {
                 self.finals.iter().any(|reply| {
@@ -870,10 +1200,10 @@ impl Session {
         {
             return;
         }
-        let text = entry.status();
+        let status = entry.status();
         let start = paint.lines.len();
         let lines = markdown::wrap_styled(
-            exchange_view::feedback_content(&text, paint.look),
+            exchange_view::feedback_content(&status, paint.look, paint.glyphs),
             paint
                 .width
                 .saturating_sub(exchange_view::BODY_INDENT)
@@ -914,6 +1244,7 @@ pub(in crate::board) fn build_fence_strip(
     body_width: usize,
     column_offset: usize,
     look: Look,
+    talk: bool,
 ) -> Option<(Vec<Span<'static>>, Vec<crate::board::member_links::Link>)> {
     use crate::board::member_links::{FenceKey, Link, Target};
     use unicode_width::UnicodeWidthStr;
@@ -925,10 +1256,12 @@ pub(in crate::board) fn build_fence_strip(
     let keycap = code.patch(look.role(Role::Keycap));
     let copy = if body_width >= 8 { "  ⎘ copy" } else { "⎘" };
     let copy_width = copy.width();
-    let run = fence
-        .command
-        .filter(|_| body_width >= copy_width + "▶ Run…  ".width());
-    let run_width = run.as_ref().map_or(0, |_| "▶ Run…  ".width());
+    let run_label = if talk { "▶ Run" } else { "▶ Run…" };
+    let run = fence.command.filter(|command| {
+        body_width >= copy_width + run_label.width() + 2
+            && (talk || tmt_pty_protocol::valid_command(command))
+    });
+    let run_width = run.as_ref().map_or(0, |_| run_label.width() + 2);
     let left = body_width - copy_width - run_width;
     let language = if !fence.language.is_empty() && fence.language.width() + 1 < left {
         format!(" {}", fence.language)
@@ -941,12 +1274,12 @@ pub(in crate::board) fn build_fence_strip(
     ];
     let mut links = Vec::new();
     if let Some(command) = run {
-        spans.push(Span::styled("▶ Run…", keycap));
+        spans.push(Span::styled(run_label, keycap));
         spans.push(Span::styled("  ", code));
         links.push(Link {
             column: column_offset + left,
-            width: "▶ Run…".width(),
-            target: Target::FenceRun { key, command },
+            width: run_label.width(),
+            target: Target::FenceRun { key, command, talk },
             occurrence: 0,
             source: None,
         });

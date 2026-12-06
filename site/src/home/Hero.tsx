@@ -7,9 +7,8 @@ import { SpatialExchange } from "./SpatialExchange";
 export function Hero() {
   const { home } = useStrings();
   // Agents from different tools mix freely; the built-in drivers are examples,
-  // not the list of what works. Planned and Alpha ones are labeled; only planned ones are dashed.
-  // External runtime drivers can be approved but are not used yet; a server of your own is
-  // Remote on your own Firebase project, which ships as Alpha.
+  // not the list of what works. Planned ones are labeled and dashed. External runtime drivers
+  // can be approved but are not used yet.
   const groups: {
     label: string;
     mix?: boolean;
@@ -23,10 +22,7 @@ export function Hero() {
     { label: home.hosts, chips: [{ name: "tmux" }, { name: "Herdr" }] },
     {
       label: home.next,
-      chips: [
-        { name: home.yourHarness, note: { kind: "planned", label: home.planned } },
-        { name: home.yourServer, note: { kind: "alpha", label: home.alpha } },
-      ],
+      chips: [{ name: home.yourHarness, note: { kind: "planned", label: home.planned } }],
     },
   ];
   return (

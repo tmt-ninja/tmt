@@ -46,9 +46,6 @@
 [data-tmt-ds-scope] .tmt-ui-shell {
   min-height: 100cqh;
 }
-[data-tmt-ds-scope] .tmt-ui-rail {
-  height: 100cqh;
-}
 [data-tmt-ds-scope] :is(.tmt-ui-menu-surface, .tmt-ui-chips-surface) {
   max-width: calc(100cqw - 16px);
 }
@@ -73,28 +70,11 @@
   .tmt-ui-shell-content {
     display: contents;
   }
-  .tmt-ui-shell-open {
-    display: none;
-  }
-  .tmt-ui-rail {
-    display: flex;
-    position: sticky;
-    inset: auto;
-    top: 0;
-  }
-  .tmt-ui-shell-tools {
-    position: sticky;
-    right: auto;
-  }
-  .tmt-ui-topbar {
-    padding-inline: var(--tmt-ui-header-wide-padding-inline);
-  }
   .tmt-ui-topbar-title h1 {
     flex: 0 1 auto;
   }
   .tmt-ui-topbar-controls,
-  .tmt-ui-topbar-actions,
-  .tmt-ui-topbar-common {
+  .tmt-ui-topbar-actions {
     gap: var(--tmt-ui-header-gap);
   }
   .tmt-ui-topbar-title-prefix {
@@ -103,11 +83,16 @@
   .tmt-ui-topbar-title-chips {
     display: flex;
   }
-  .tmt-ui-topbar-navigation > .tmt-ui-icon-action {
-    display: none;
+  /* The product's phone rules reach a stage as container queries; a wide stage undoes them. */
+  .tmt-ui-shell-open-word {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
   }
-  .tmt-ui-topbar-search kbd,
-  .tmt-ui-shell-tools kbd {
-    display: inline;
+  .tmt-ui-rail {
+    inset: var(--tmt-ui-space-s) auto var(--tmt-ui-space-m) var(--tmt-ui-space-m);
+    width: var(--tmt-ui-shell-menu-width);
   }
 }

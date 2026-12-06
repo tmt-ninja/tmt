@@ -67,6 +67,14 @@ pub fn validate(action: &str, body: &Value) -> crate::Result<Option<StructuredKi
             crate::page_state::validate_title(action, body).map_err(|_| invalid())?;
             Ok(Some(StructuredKind::Title))
         }
+        "page.icon" => {
+            crate::page_state::validate_icon(action, body).map_err(|_| invalid())?;
+            Ok(Some(StructuredKind::Icon))
+        }
+        "page.resource" => {
+            crate::resources::validate_action(body).map_err(super::Fault::from)?;
+            Ok(Some(StructuredKind::Resources))
+        }
         "page.set" => {
             let mut checked = body.clone();
             if let Some(owner) = body.get("owner") {

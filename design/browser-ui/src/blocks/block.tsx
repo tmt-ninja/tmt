@@ -18,6 +18,8 @@ export function BlockDocument({ className, children, ...props }: ComponentProps<
 export type BlockKind =
   | 'heading'
   | 'text'
+  | 'quote'
+  | 'divider'
   | 'list-item'
   | 'todo'
   | 'table'

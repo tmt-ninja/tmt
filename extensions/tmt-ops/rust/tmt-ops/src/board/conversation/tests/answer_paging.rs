@@ -92,7 +92,7 @@ fn every_oracle_scene_shows_its_answer_state_at_all_capture_widths() {
             "answer-capture-disabled" | "answer-capture-disabled-empty" => {
                 "answers are not captured"
             }
-            "answer-page-failed" => "✗ older answers unavailable",
+            "answer-page-failed" => "✕ older answers unavailable",
             _ => "Retained answer 0",
         };
         assert!(text.contains(expected), "{scene} at {width}: {text}");
@@ -120,6 +120,211 @@ fn page(start: u64, end: u64, next: Option<u64>) -> Arc<Page> {
         next_before: next,
         capture: Some(true),
     })
+}
+
+#[test]
+fn kept_reply_jump_pages_older_and_aligns_the_original_at_the_top() {
+    use crate::board::kept_replies::{KeptReplySummary, Source};
+    use ratatui::crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
+    let mut app = workspace_fixture();
+    app.focus = 1;
+    let member_id = app.conversation_member_id().unwrap();
+    app.kept_replies.clear_for_switch(Some(member_id.clone()));
+    app.kept_replies.publish(
+        &member_id,
+        vec![KeptReplySummary {
+            member_id: member_id.clone(),
+            key: "rsp_17".into(),
+            source: Source::Terminal,
+            at_ms: 3_600_000,
+            excerpt: "Answer 17".into(),
+        }],
+    );
+    app.kept_replies.focus();
+    draw(&app, 160, 36);
+    let initial = app.pane_output_plan().unwrap();
+    app.apply_answer_read(&initial, Observation::Observed(page(18, 20, Some(18))));
+    draw(&app, 160, 36);
+    assert_eq!(
+        app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Some(app::Effect::None)
+    );
+    let older = app.pane_output_plan().unwrap();
+    assert_eq!(
+        older.before,
+        Some(crate::board::recent_responses::Cursor::Recent(18))
+    );
+    let mut held = (*page(17, 20, None)).clone();
+    held.items[0].response_id = Some("rsp_17".into());
+    app.apply_answer_read(&older, Observation::Observed(Arc::new(held)));
+    draw(&app, 160, 36);
+    assert_eq!(app.advance_kept_jump(), Some(app::Effect::None));
+    assert!(!app.kept_replies.focused);
+    let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
+    terminal
+        .draw(|frame| crate::board::view::render(frame, &app))
+        .unwrap();
+    assert!(app.kept_replies.collapsed);
+    let state = app.conversation.borrow();
+    let session = &state.sessions[state.active.as_ref().unwrap()];
+    let original = &session.rendered.as_ref().unwrap().originals["rsp_17"];
+    assert_eq!(app.scrolls.offset(Pane::Replies), original.start);
+    let area = state.response_area.unwrap();
+    let selection = app.look().role(Role::Selection);
+    assert!((area.y..area.y + original.len() as u16).all(|y| {
+        (area.x..area.right()).all(|x| {
+            let cell = &terminal.backend().buffer()[(x, y)];
+            let reversed = cell.modifier.contains(ratatui::style::Modifier::REVERSED);
+            selection
+                .bg
+                .map_or(reversed, |background| cell.bg == background && !reversed)
+        })
+    }));
+    drop(state);
+    assert!(app.pane_output_plan().is_none());
+
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(app.key(enter), app::Effect::None);
+    assert!(!app.kept_replies.collapsed);
+    assert!(app.kept_replies.focused);
+    assert_eq!(app.key(enter), app::Effect::None);
+    terminal
+        .draw(|frame| crate::board::view::render(frame, &app))
+        .unwrap();
+    let hit = app.kept_replies.collapsed_hit.get().unwrap();
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hit.x,
+        row: hit.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(
+        app.mouse(mouse, std::time::Instant::now()),
+        app::Effect::None
+    );
+    assert!(!app.kept_replies.collapsed);
+    assert!(app.kept_replies.focused);
+}
+
+#[test]
+fn arriving_talk_form_releases_the_kept_reply_jump_anchor() {
+    use crate::board::{
+        app::workspace::tests::provider_form_fixture,
+        kept_replies::{KeptReplySummary, Source},
+    };
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let _no_commands = crate::runner::forbid_commands();
+    let mut app = workspace_fixture();
+    app.focus = 1;
+    let member_id = app.conversation_member_id().unwrap();
+    let key = "rsp_19";
+    app.kept_replies.clear_for_switch(Some(member_id.clone()));
+    app.kept_replies.publish(
+        &member_id,
+        vec![KeptReplySummary {
+            member_id: member_id.clone(),
+            key: key.into(),
+            source: Source::Terminal,
+            at_ms: 3_600_000,
+            excerpt: "Answer 19".into(),
+        }],
+    );
+    app.kept_replies.focus();
+    draw(&app, 160, 36);
+    let read = app.pane_output_plan().unwrap();
+    let mut held = (*page(17, 20, None)).clone();
+    held.items[2].response_id = Some(key.into());
+    app.apply_answer_read(&read, Observation::Observed(Arc::new(held)));
+    draw(&app, 160, 36);
+    assert_eq!(
+        app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Some(app::Effect::None)
+    );
+    draw(&app, 160, 36);
+    assert!(
+        app.conversation.borrow().sessions[&read.key]
+            .kept_anchor
+            .is_some()
+    );
+    assert!(app.scrolls.offset(Pane::Replies) > 0);
+
+    let mut incoming = workspace_fixture().view.take().unwrap();
+    incoming.home.as_mut().unwrap().workspace.forms = Some(provider_form_fixture());
+    let mut snapshot = app::tests::snapshot(crate::board::ALL, json!([]));
+    snapshot.tabs.push(crate::board::ALL.into());
+    snapshot.view = Ok(incoming);
+    app.apply(snapshot);
+
+    assert_eq!(app.scrolls.offset(Pane::Replies), 0);
+    assert!(
+        app.conversation.borrow().sessions[&read.key]
+            .kept_anchor
+            .is_none()
+    );
+
+    let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
+    terminal
+        .draw(|frame| crate::board::view::render(frame, &app))
+        .unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(text.contains("◆ Question form"), "{text}");
+}
+
+#[test]
+fn missing_kept_reply_original_falls_back_to_inline() {
+    use crate::board::kept_replies::{KeptReplyDetail, KeptReplySummary, Source};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut app = workspace_fixture();
+    app.focus = 1;
+    let member_id = app.conversation_member_id().unwrap();
+    let item = KeptReplySummary {
+        member_id: member_id.clone(),
+        key: "req_missing".into(),
+        source: Source::Passthrough,
+        at_ms: 3_600_000,
+        excerpt: "Saved output".into(),
+    };
+    app.kept_replies.clear_for_switch(Some(member_id.clone()));
+    app.kept_replies.publish(&member_id, vec![item.clone()]);
+    app.kept_replies.focus();
+    draw(&app, 160, 36);
+    let read = app.pane_output_plan().unwrap();
+    app.apply_answer_read(&read, Observation::Observed(page(18, 20, None)));
+    draw(&app, 160, 36);
+    assert_eq!(
+        app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Some(app::Effect::Act(app::Request::KeptShow {
+            member_id: member_id.clone(),
+            key: item.key.clone(),
+        }))
+    );
+    app.finished_kept_show(
+        &member_id,
+        Ok(KeptReplyDetail {
+            key: item.key,
+            member_id: member_id.clone(),
+            source: item.source,
+            at_ms: item.at_ms,
+            text: "Saved output with its full body.".into(),
+            truncated: false,
+        }),
+    );
+    let text = draw(&app, 160, 36);
+    assert!(text.contains("Saved output with its full body."), "{text}");
+    assert_eq!(
+        app.shown_notice(),
+        Some("Original message not found in loaded history. Showing kept reply.")
+    );
+    assert!(app.pane_output_plan().is_none());
 }
 
 #[test]
@@ -238,11 +443,11 @@ fn failed_older_page_keeps_answers_and_cursor_without_an_automatic_retry() {
                 .mapped
                 .lines
                 .iter()
-                .any(|line| line.to_string().contains("✗ older answers unavailable"))
+                .any(|line| line.to_string().contains("✕ older answers unavailable"))
         );
         assert_eq!(
             session.rendered.as_ref().unwrap().mapped.lines[0].to_string(),
-            " ✗ older answers unavailable · scroll up to retry"
+            " ✕ older answers unavailable · scroll up to retry"
         );
     }
     app.scroll_pane(Pane::Replies, Step::Top);
@@ -363,7 +568,7 @@ fn capture_and_coverage_captions_keep_data_and_never_create_request_authority() 
         assert!(
             lines
                 .iter()
-                .any(|line| line == "  ◌ answer truncated · full text in the agent's pane"),
+                .any(|line| line == "  ! answer truncated · full text in the agent's pane"),
             "truncation belongs inside the answer gutter: {lines:#?}"
         );
         assert!(text.contains("Answer 0"));

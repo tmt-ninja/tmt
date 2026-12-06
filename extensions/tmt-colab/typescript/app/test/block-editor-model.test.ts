@@ -506,6 +506,15 @@ describe('Turn into (#6742)', () => {
     expect(retypeBlock(level2, 'p', 'heading-2')).toEqual([]);
     expect(() => retypeBlock(tree, 't', 'paragraph')).toThrow('Only a text block');
   });
+  it('turning a topic into an H3 clears its mark in the same step (#7243)', () => {
+    const topic = apply(page(), [
+      ...retypeBlock(new BlockTree(page()), 'p', 'heading-2'),
+      { op: 'props', id: 'p', set: { topic: true }, unset: [] },
+    ]);
+    const ops = retypeBlock(new BlockTree(topic), 'p', 'heading-3');
+    expect(ops).toEqual([{ op: 'props', id: 'p', set: { level: 3 }, unset: ['topic'] }]);
+    expect(new BlockTree(apply(topic, ops)).get('p')!.props).toEqual({ level: 3 });
+  });
   it('keeps a shared prop only with a value the new type allows', () => {
     // A callout's tone is not a paragraph's, nor a muted paragraph's a callout's: each turns
     // without it, as the serve does, instead of a batch the serve refuses.
@@ -557,10 +566,11 @@ describe('paste (#6742)', () => {
         { type: 'paragraph', text: 'Three', marks: [] },
       ],
     });
-    // One paragraph, a lone link, or anything pasted into code is the editor's own paste.
+    // One paragraph with no URL, or anything pasted into code, is the editor's own paste.
     expect(pasted('paragraph', '', 'One line\nand another')).toBeUndefined();
-    expect(pasted('paragraph', '', ' https://github.com/tmt-ninja/tmt/pull/1 ')).toBeUndefined();
+    expect(pasted('paragraph', '', 'write to mailto:a@b.example')).toBeUndefined();
     expect(pasted('code', '', 'a\n\nb')).toBeUndefined();
+    expect(pasted('code', '', 'https://a.example')).toBeUndefined();
     // A diagram's source is plain too: Mermaid text never turns into blocks (#6746), though the same
     // text pasted into a paragraph would.
     expect(pasted('paragraph', '', 'flowchart LR\n\nA --> B')).toBeDefined();
@@ -571,6 +581,106 @@ describe('paste (#6742)', () => {
     expect(pasted('paragraph', '', many.split('\n\n').slice(1).join('\n\n'))).toHaveProperty(
       'blocks',
     );
+  });
+  it('turns pasted inline Markdown and HTML strike, underline and highlight into marks (#7218)', () => {
+    const mark = (from: number, to: number, name: string, value?: string) => ({
+      from,
+      to,
+      mark: name,
+      ...(value && { value }),
+    });
+    // Plain text: its inline Markdown, spans included, and its bare URL after it.
+    expect(
+      pasted('paragraph', '', 'Ship **Fri**, ~~old~~ [now]{.highlight-yellow} https://a.example'),
+    ).toEqual({
+      blocks: [
+        {
+          type: 'paragraph',
+          text: 'Ship Fri, old now https://a.example',
+          marks: [
+            mark(5, 8, 'bold'),
+            mark(10, 13, 'strike'),
+            mark(14, 17, 'highlight', 'yellow'),
+            mark(18, 35, 'link', 'https://a.example'),
+          ],
+        },
+      ],
+    });
+    // A pasted list converts its items once: an escaped delimiter stays literal (review on #7225).
+    expect(pasted('paragraph', '', String.raw`- \*\*literal\*\*` + '\n- **b**')).toEqual({
+      blocks: [
+        { type: 'list', text: '**literal**', marks: [], props: { style: 'bullet' } },
+        { type: 'list', text: 'b', marks: [mark(0, 1, 'bold')], props: { style: 'bullet' } },
+      ],
+    });
+    // An escape alone changes the text; code takes it as typed.
+    expect(pasted('paragraph', '', String.raw`\*not italic\*`)).toEqual({
+      blocks: [{ type: 'paragraph', text: '*not italic*', marks: [] }],
+    });
+    expect(pasted('paragraph', '', 'no markdown here')).toBeUndefined();
+    expect(pasted('code', '', '**a**')).toBeUndefined();
+  });
+  it('links the bare URLs it pastes, except in code and in text already linked (#7202)', () => {
+    const link = (from: number, to: number, value: string) => ({ from, to, mark: 'link', value });
+    // A lone URL at the caret, and one in a line of text.
+    expect(pasted('paragraph', '', ' https://github.com/tmt-ninja/tmt/pull/1 ')).toEqual({
+      blocks: [
+        {
+          type: 'paragraph',
+          text: ' https://github.com/tmt-ninja/tmt/pull/1 ',
+          marks: [link(1, 40, 'https://github.com/tmt-ninja/tmt/pull/1')],
+        },
+      ],
+    });
+    expect(pasted('todo', '', 'Read https://a.example.')).toEqual({
+      blocks: [
+        {
+          type: 'paragraph',
+          text: 'Read https://a.example.',
+          marks: [link(5, 22, 'https://a.example')],
+        },
+      ],
+    });
+    // Code keeps its mark; the URL a Markdown link's text shows is linked.
+    expect(
+      pasted(
+        'paragraph',
+        '',
+        '- see `https://x.example` and https://y.example\n- [docs](https://d.example)',
+      ),
+    ).toEqual({
+      blocks: [
+        {
+          type: 'list',
+          text: 'see https://x.example and https://y.example',
+          marks: [{ from: 4, to: 21, mark: 'code' }, link(26, 43, 'https://y.example')],
+          props: { style: 'bullet' },
+        },
+        {
+          type: 'list',
+          text: 'docs (https://d.example)',
+          marks: [link(6, 23, 'https://d.example')],
+          props: { style: 'bullet' },
+        },
+      ],
+    });
+  });
+  it('keeps nested Markdown list styles, depths, sibling order and scalar marks', () => {
+    expect(
+      pasted('paragraph', '', '- Plan\n  1. **📎 links**\n     - Check draft\n- Publish'),
+    ).toEqual({
+      blocks: [
+        { type: 'list', text: 'Plan', marks: [], props: { style: 'bullet' } },
+        {
+          type: 'list',
+          text: '📎 links',
+          marks: [{ from: 0, to: 7, mark: 'bold' }],
+          props: { style: 'number', indent: 1 },
+        },
+        { type: 'list', text: 'Check draft', marks: [], props: { style: 'bullet', indent: 2 } },
+        { type: 'list', text: 'Publish', marks: [], props: { style: 'bullet' } },
+      ],
+    });
   });
   it('makes one gesture: the first part joins the text before the caret, the last takes the rest', () => {
     const tree = new BlockTree([
@@ -651,16 +761,18 @@ describe('the insert menu', () => {
     { id: 'heading', label: 'Heading', shortcut: '##' },
     { id: 'table', label: 'Table', shortcut: '/table' },
     { id: 'todo', label: 'To-do', shortcut: '[]' },
+    { id: 'quote', label: 'Quote', shortcut: '>' },
     { id: 'question', label: 'Question', shortcut: '/q' },
     { id: 'code', label: 'Code', shortcut: '```' },
     { id: 'someday', label: 'Something new', shortcut: '/new' },
   ];
   const shown = (query: string) => filterInsert(catalog, query).map((entry) => entry.id);
-  it('filters as the person types, label starts first, and leaves out what it cannot make', () => {
-    expect(shown('')).toEqual(['text', 'heading', 'table', 'todo', 'question', 'code']);
+  it('filters as the person types, ranks exact shortcuts first, and leaves out unmakeable entries', () => {
+    expect(shown('')).toEqual(['text', 'heading', 'table', 'todo', 'quote', 'question', 'code']);
     expect(shown('/ta')).toEqual(['table']);
     expect(shown('do')).toEqual(['todo']);
-    expect(shown('q')).toEqual(['question']);
+    expect(shown('/q')).toEqual(['question', 'quote']);
+    expect(shown('/quo')).toEqual(['quote']);
     expect(shown('text')).toEqual(['text']);
     expect(shown('PARA')).toEqual(['text']);
     expect(shown('new')).toEqual([]);

@@ -12,7 +12,6 @@ import { runPackedCommand } from './packed-command.mjs';
 export const CLI_SCHEMA_TARGETS = [
   'aarch64-apple-darwin',
   'aarch64-unknown-linux-musl',
-  'x86_64-apple-darwin',
   'x86_64-unknown-linux-musl',
 ];
 const MiB = 1024 * 1024;
@@ -158,8 +157,7 @@ export function exportCompiledSchema(
       output = execute(
         path.resolve(executable),
         ['__native-schema', '--source-sha', snapshot.cut, '--json'],
-        // The first run of an Intel binary under Rosetta translates it before it starts; ten
-        // seconds was not enough on a hosted runner (#6346). Same bound as the other cold proofs.
+        // Use the same 60-second bound as the other cold native proofs (#6346).
         { cwd, env, timeoutMs: 60_000 }
       );
     } catch (error) {
@@ -230,7 +228,10 @@ export function attachApplicationSchema({ manifest, evidence, snapshot, root, di
     !Object.hasOwn(manifest, 'tmt_application_schema'),
     'Schema field already exists before assembly'
   );
-  assert(Array.isArray(evidence) && evidence.length === 4, 'Four target schema records required');
+  assert(
+    Array.isArray(evidence) && evidence.length === CLI_SCHEMA_TARGETS.length,
+    'Three target schema records required'
+  );
   assert.deepEqual(
     evidence.map((entry) => entry.target).sort(),
     CLI_SCHEMA_TARGETS,

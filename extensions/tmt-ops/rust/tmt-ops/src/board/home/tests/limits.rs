@@ -225,7 +225,7 @@ fn help_explains_the_row_only_where_it_can_show() {
     let mut hidden = app(true);
     hidden.shell.tab = crate::board::shell::OpsTab::Agents;
     assert!(section(&hidden).is_some());
-    hidden.shell.tab = crate::board::shell::OpsTab::Digest;
+    hidden.shell.tab = crate::board::shell::OpsTab::Activity;
     assert!(section(&hidden).is_some());
     hidden.shell.tab = crate::board::shell::OpsTab::Agents;
 

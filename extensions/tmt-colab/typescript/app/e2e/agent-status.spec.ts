@@ -275,9 +275,12 @@ test('replaced binding drops the old pending directory and retains a Chat draft'
 }) => {
   await page.goto(fixture);
   await (await pageAction(page, 'Chat')).click();
-  const chat = page.locator('.tmt-ui-panel[data-panel=chat]');
+  const chat = page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]');
   await chat.getByRole('combobox', { name: 'Message', exact: true }).fill('Retain this draft');
-  await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+  await page
+    .locator('.tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .click();
   const panel = await openStatus(page);
   await expect(panel.locator('.agent-status-list li')).toHaveCount(3);
   await command(page, 'setMode', 'pending');

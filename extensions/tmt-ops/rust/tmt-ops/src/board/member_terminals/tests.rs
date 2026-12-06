@@ -10,6 +10,7 @@ fn terminal(n: u8, created_ms: u64, busy: bool) -> Listed {
         created_ms,
         shell: None,
         program: None,
+        name: None,
     }
 }
 
@@ -80,6 +81,27 @@ fn rows_are_numbered_in_order_seen_and_an_ended_one_stays_greyed_for_the_session
     assert_eq!(terminals.rows(MEMBER)[2].title(), "Terminal 4");
 }
 
+/// A row's state word comes from Core's list: busy runs a program, otherwise the shell is idle
+/// (#7189).
+#[test]
+fn a_terminal_reads_idle_running_or_ended_from_the_list() {
+    let mut terminals = automatic();
+    let states = |terminals: &Terminals| {
+        terminals
+            .rows(MEMBER)
+            .iter()
+            .map(Row::state)
+            .collect::<Vec<_>>()
+    };
+    terminals.finished(
+        listed(vec![terminal(1, 10, false), terminal(2, 20, true)]),
+        0,
+    );
+    assert_eq!(states(&terminals), ["idle", "running"]);
+    terminals.finished(listed(vec![terminal(2, 20, false)]), 1);
+    assert_eq!(states(&terminals), ["ended", "idle"]);
+}
+
 #[test]
 fn a_closed_or_unavailable_member_shows_no_terminals_and_is_not_asked_again_soon() {
     let mut terminals = automatic();
@@ -95,6 +117,37 @@ fn a_closed_or_unavailable_member_shows_no_terminals_and_is_not_asked_again_soon
         terminals.offer(&[], Some(MEMBER), 5_000 + UNAVAILABLE_FOR_MS),
         Some(Task::List(vec![MEMBER.into()]))
     );
+}
+
+/// A list of every member that fails says nothing about a named terminal: it stays unknown and
+/// the next list asks again (#7189).
+#[test]
+fn a_failed_list_leaves_a_named_terminal_unknown_and_asks_again() {
+    let mut terminals = automatic();
+    let members = [MEMBER.to_owned()];
+    let named = terminal(1, 10, false).id;
+    terminals.ask(&named);
+    let sweep = Some(Task::List(members.to_vec()));
+    assert_eq!(terminals.offer(&members, None, 0), sweep);
+    terminals.finished(
+        Completed::Listed(vec![(MEMBER.into(), List::Failed("Core is busy.".into()))]),
+        0,
+    );
+    assert_eq!(terminals.ended().count(), 0, "unknown, not ended");
+    assert_eq!(terminals.asked.get(&named), Some(&Asked::Failed));
+    // Painting the message again asks nothing new while it waits.
+    terminals.ask(&named);
+    assert_eq!(terminals.offer(&members, None, SELECTED_FOR_MS - 1), None);
+    assert_eq!(terminals.offer(&members, None, SELECTED_FOR_MS), sweep);
+    assert_eq!(
+        terminals.offer(&members, None, 5 * SELECTED_FOR_MS),
+        None,
+        "never a second list while one is out"
+    );
+    terminals.finished(listed(Vec::new()), SELECTED_FOR_MS);
+    assert_eq!(terminals.ended().collect::<Vec<_>>(), [named.as_str()]);
+    assert!(terminals.asked.is_empty());
+    assert_eq!(terminals.offer(&members, None, 10 * SELECTED_FOR_MS), None);
 }
 
 #[test]
@@ -247,6 +300,111 @@ mod board {
 
     fn select(app: &mut App, member: &OpsTarget, n: u8) {
         app.workspace.selected = super::super::target(member, &terminal(n, 0, false).id);
+    }
+
+    #[test]
+    fn terminal_rename_follows_the_close_rule() {
+        let renamed = || {
+            let (mut app, member) = listed_board();
+            select(&mut app, &member, 1);
+            press(&mut app, KeyCode::Char('e'));
+            app
+        };
+        crate::board::home::tests::dialog_dismiss::assert_close_rule(
+            &mut renamed(),
+            &mut renamed(),
+            crate::board::app::Overlay::TerminalRename,
+        );
+    }
+
+    #[test]
+    fn rename_uses_the_terminal_id_and_clearing_restores_its_default_title() {
+        let (mut app, member) = listed_board();
+        select(&mut app, &member, 2);
+        let id = terminal(2, 0, true).id;
+        press(&mut app, KeyCode::Char('e'));
+        app.paste("Build shell");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.terminals.offer(&[], None, 0),
+            Some(Task::Rename {
+                identity: MEMBER.into(),
+                terminal: id.clone(),
+                name: Some("Build shell".into()),
+            })
+        );
+        app.terminals_done(Completed::Renamed {
+            identity: MEMBER.into(),
+            terminal: id.clone(),
+            outcome: Ok(Some("Build shell".into())),
+        });
+        assert_eq!(app.selected_terminal().unwrap().1.title(), "Build shell");
+        press(&mut app, KeyCode::Char('e'));
+        for _ in "Build shell".chars() {
+            press(&mut app, KeyCode::Backspace);
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.terminals.offer(&[], None, 1),
+            Some(Task::Rename {
+                identity: MEMBER.into(),
+                terminal: id.clone(),
+                name: None
+            })
+        );
+        app.terminals_done(Completed::Renamed {
+            identity: MEMBER.into(),
+            terminal: id,
+            outcome: Ok(None),
+        });
+        assert_eq!(app.selected_terminal().unwrap().1.title(), "Terminal 2");
+    }
+
+    #[test]
+    fn tab_rename_uses_the_drawn_header_at_each_layout_width() {
+        use crate::board::app::Overlay;
+        use ratatui::{Terminal, backend::TestBackend};
+
+        for width in [160, 100, 80, 60] {
+            let (mut app, member) = listed_board();
+            select(&mut app, &member, 1);
+            press(&mut app, KeyCode::Char('z'));
+            let mut display = Terminal::new(TestBackend::new(width, 36)).unwrap();
+            let mut paint = |app: &mut App| {
+                display
+                    .draw(|frame| {
+                        crate::board::view::prepare(app, frame.area());
+                        crate::board::view::render(frame, app);
+                    })
+                    .unwrap();
+                display
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+            };
+            assert!(paint(&mut app).contains("e Rename"));
+            press(&mut app, KeyCode::Char('e'));
+            assert_eq!(app.overlay(), Some(Overlay::TerminalRename));
+            assert!(app.terminal_rename.as_ref().unwrap().editing());
+            press(&mut app, KeyCode::Up);
+            press(&mut app, KeyCode::Tab);
+            assert!(app.terminal_rename.as_ref().unwrap().editing());
+            press(&mut app, KeyCode::Down);
+            press(&mut app, KeyCode::Down);
+            assert!(!app.terminal_rename.as_ref().unwrap().editing());
+            assert!(paint(&mut app).contains("Rename terminal"));
+            press(&mut app, KeyCode::Up);
+            assert!(app.terminal_rename.as_ref().unwrap().editing());
+            press(&mut app, KeyCode::Esc);
+            assert!(app.framed());
+            assert_eq!(app.overlay(), None);
+            app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+            assert!(!app.framed());
+            assert_eq!(app.selected_terminal().unwrap().1.title(), "Terminal 1");
+        }
     }
 
     #[test]
@@ -846,11 +1004,11 @@ mod board {
                     assert!(rows.iter().any(|row| row.contains("click to type")));
                 } else {
                     assert!(
-                        title.starts_with("▸━ ") && title.contains("typing"),
+                        title.starts_with("━━ ") && title.contains("typing"),
                         "{base:?}: {title}"
                     );
                     assert!(
-                        footer.contains("ctrl-g") && footer.contains("drag to copy"),
+                        footer.contains("^G") && footer.contains("drag to copy"),
                         "{base:?}: {footer}"
                     );
                     assert!(
@@ -863,7 +1021,7 @@ mod board {
                     );
                     assert_eq!(
                         rows.iter()
-                            .filter(|row| row.contains("ctrl-g back to list"))
+                            .filter(|row| row.contains("^G back to list"))
                             .count(),
                         1
                     );
@@ -979,7 +1137,7 @@ mod board {
         select(&mut app, &member, 1);
         let hints = crate::board::view::footer::agents_hints;
         let connecting =
-            Some("t New terminal  z Full screen  x Close  ctrl-g Back to list  ? Help");
+            Some("t New terminal  z Full screen  e Rename  x Close  ^G Back to list  ? Help");
         assert_eq!(hints(&app, 200).as_deref(), connecting);
 
         assert!(app.terminal_sync());
@@ -988,10 +1146,91 @@ mod board {
         assert!(app.apply_terminal(1, StreamEvent::Screen(Arc::new(screen.frame()))));
         assert_eq!(
             hints(&app, 200).as_deref(),
-            Some("t New terminal  ⏎ Type  z Full screen  x Close  ctrl-g Back to list  ? Help")
+            Some(
+                "t New terminal  ⏎ Type  z Full screen  e Rename  x Close  ^G Back to list  ? Help"
+            )
         );
 
         assert!(app.apply_terminal(1, StreamEvent::Connecting { attempt: 2 }));
         assert_eq!(hints(&app, 200).as_deref(), connecting);
+    }
+
+    /// A message can name a terminal before any list shows it: unknown is not ended (#7189).
+    #[test]
+    fn a_named_unlisted_terminal_waits_for_one_list_then_reads_live_or_ended() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let live = "term_0123456789abcdef0123456789abcdef";
+        let absent = "term_fedcba9876543210fedcba9876543210";
+        let mut app = built_in(board());
+        app.terminals = super::automatic();
+        app.references = crate::board::inventory::Inventory::from_listed(&Ok(serde_json::json!({
+            "identities": [{"id": MEMBER, "name": "worker", "canonicalName": "worker"}]
+        })));
+        // The start sweep returns before the agent opens its terminal.
+        let Some(Task::List(everyone)) = app.terminals_offer() else {
+            panic!("the start sweep lists every member");
+        };
+        app.terminals_done(Completed::Listed(
+            everyone
+                .iter()
+                .map(|identity| (identity.clone(), List::Terminals(Vec::new())))
+                .collect(),
+        ));
+        app.view.as_mut().unwrap().replies = vec![serde_json::json!({
+            "recipientId": MEMBER, "requestId": "unlisted",
+            "response": format!("Logs are in tmt/terminal/{live}; tmt/terminal/{absent} too."),
+        })];
+        app.focus = 1;
+        let draw = |app: &App| {
+            let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+            terminal
+                .draw(|frame| crate::board::view::render(frame, app))
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        let screen = draw(&app);
+        assert!(
+            screen.contains("Logs are in terminal not listed yet; terminal not listed yet too."),
+            "{screen}"
+        );
+        // Neither has an owner yet, so the transcript paints no link for them.
+        let reply = format!("tmt/terminal/{live} tmt/terminal/{absent}");
+        assert!(
+            crate::board::member_links::resolve(&reply, &app.references)
+                .iter()
+                .all(|mention| mention.identity.is_empty()),
+            "a terminal not listed yet is no link"
+        );
+        // Both names ask for one list of every member, on the existing lane.
+        assert!(matches!(app.terminals_offer(), Some(Task::List(asked)) if asked == everyone));
+        assert!(app.terminals_offer().is_none(), "one list is out at a time");
+        app.terminals_done(Completed::Listed(vec![(
+            MEMBER.into(),
+            List::Terminals(vec![super::super::Listed {
+                id: live.into(),
+                socket: "/nonexistent/live.sock".into(),
+                busy: false,
+                created_ms: 0,
+                shell: Some("zsh".into()),
+                program: None,
+                name: Some("Build".into()),
+            }]),
+        )]));
+        let screen = draw(&app);
+        assert!(
+            screen.contains("Logs are in worker > Build; terminal ended too."),
+            "{screen}"
+        );
+        // Painting the same message again asks nothing more.
+        draw(&app);
+        app.terminals_offer();
+        assert!(app.terminals.asked.is_empty());
+        assert!(app.terminals.swept);
     }
 }

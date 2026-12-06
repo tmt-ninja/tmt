@@ -293,11 +293,6 @@ fn project_with_agent(
                         &["tmt", "remote", "pair"],
                         "After the door starts, pair your browser (user action)",
                     );
-                    add(
-                        "remote-deploy",
-                        &["tmt", "remote", "deploy", "firestore", "--help"],
-                        "Inspect cloud sharing setup and approval",
-                    );
                 }
                 _ => add(
                     &format!("help-{name}"),

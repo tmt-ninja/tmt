@@ -24,7 +24,9 @@ async function panelTheme(page: Page, chip: Locator, theme: string) {
 
 /** The page's details open from the bar's status chip (#6652): a popover, or a sheet on a phone. */
 async function openDetails(page: Page) {
-  await page.locator('.tmt-ui-topbar:visible .page-bar-status').click();
+  await page
+    .locator('.tmt-ui-topbar:visible .page-bar-status, .page-mobile-title:visible .page-meta-state')
+    .click();
   const details = page.locator('.page-status-details:visible');
   await expect(details).toBeVisible();
   return details;
@@ -38,6 +40,51 @@ const field = (details: Locator, name: string) =>
 const bandIn = (details: Locator) => details.getByRole('region', { name: 'Work on this page' });
 
 test.afterEach(disposeActiveWorlds);
+
+test('checkbox confirmation names only a unique preceding heading shown in the outline', async () => {
+  await withWorld(async (world) => {
+    const source = `
+      <style>.private-heading { display: none }</style>
+      <h2>Prepare</h2><label><input type="checkbox"> Visible task</label>
+      <h2 class="private-heading">Internal draft</h2>
+      <label><input type="checkbox"> Hidden-heading task</label>
+      <h2>Publish</h2><p>Publish notes.</p>
+      <h2>Publish</h2><label><input type="checkbox"> Duplicate-heading task</label>
+      <h2>Notes</h2><p>Final notes.</p>`;
+    const created = createPage(world, 'Checkbox outline match', source);
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'checkbox-outline-owner');
+    const page = await openPage(door, browser, created);
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
+    const outline = page.getByRole('navigation', { name: 'Page outline' });
+    await outline.locator('.page-outline-strip').click();
+    await expect(outline.getByRole('button', { name: /^Prepare/ })).toBeVisible();
+    await expect(outline.getByRole('button', { name: /^Internal draft/ })).toHaveCount(0);
+    await expect(outline.getByRole('button', { name: /^Publish/ })).toHaveCount(2);
+    await page.keyboard.press('Escape');
+
+    const frame = page.frameLocator('iframe');
+    const dialog = page.getByRole('dialog', { name: 'Check saved checkbox?' });
+    for (const [label, preview] of [
+      ['Visible task', 'Visible task · Prepare'],
+      ['Hidden-heading task', 'Hidden-heading task'],
+      ['Duplicate-heading task', 'Duplicate-heading task'],
+    ]) {
+      const checkbox = frame.getByRole('checkbox', { name: label, exact: true });
+      await checkbox.click();
+      await expect(dialog.locator('.task-checkbox-label')).toHaveText(preview);
+      await expect(dialog.getByRole('button', { name: 'Check and save' })).toBeEnabled();
+      await dialog.getByRole('button', { name: 'Close checkbox confirmation' }).click();
+      await expect(checkbox).not.toBeChecked();
+    }
+    const saved = JSON.parse(
+      run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
+    );
+    expect(saved.source).toBe(source);
+  });
+});
 
 test('HTML checklists supply saved section progress to Work and the outline', async () => {
   await withWorld(async (world) => {
@@ -102,7 +149,8 @@ test('HTML checklists supply saved section progress to Work and the outline', as
       });
     });
     const page = await openPage(door, browser, created);
-    const defaultViewport = page.viewportSize()!;
+    const compactViewport = { width: 1200, height: page.viewportSize()!.height };
+    await page.setViewportSize(compactViewport);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const assertWorkCounts = (done: number, inProgress: number) => {
       const counts = { done, inProgress, todo: 0, unknown: 0, total: 2 };
@@ -115,30 +163,30 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     const checkbox = page.frameLocator('iframe').getByRole('checkbox', { name: 'Review notes' });
     await expect(checkbox).not.toBeChecked();
     const outline = page.getByRole('navigation', { name: 'Page outline' });
-    const assertCompactProgress = async (count: string, pageShare: string) => {
+    const assertCompactProgress = async (count: string) => {
       await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
       const toggle = outline.getByRole('button', { name: 'Outline', exact: true });
       await toggle.click();
       await expect(
         outline.getByRole('button', { name: /^Prepare/ }).locator('.page-outline-section-count'),
       ).toContainText(count);
-      const meter = outline.locator('.page-outline-meter');
-      await expect(meter).toBeVisible();
-      await expect(meter).toHaveCSS('--tmt-ui-meter-fill', pageShare);
+      // Total count and meter bar are removed (#7108); per-section progress stays.
+      await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
+      await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
       await toggle.click();
     };
-    await assertCompactProgress('1/2', '50');
+    await assertCompactProgress('1/2');
 
-    // The strip needs a 40px gutter outside the author column and marker lane.
-    await page.setViewportSize({ width: 1920, height: 900 });
-    await page.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
+    // Both wide viewports give the strip room beside the authored frame.
     const progress = outline.locator('.page-outline-strip');
-    const total = progress.locator('.page-outline-strip-total');
     const prepareBar = progress.locator('.page-outline-bar').first();
-    await expect(progress).toBeVisible();
-    await expect(total).toHaveText('1/2');
-    await expect(prepareBar).toHaveCSS('--page-outline-share', '50%');
-    await expect(progress).toHaveAccessibleName('Outline, 1/2 done');
+    for (const width of [1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(progress).toBeVisible();
+      await expect(progress.locator('.page-outline-strip-total')).toHaveCount(0);
+      await expect(prepareBar).toHaveCSS('--page-outline-share', '50%');
+      await expect(progress).toHaveAccessibleName('Outline');
+    }
     assertWorkCounts(1, 1);
 
     // The authored frame can send a valid nomination for a different task. The trusted
@@ -188,14 +236,14 @@ test('HTML checklists supply saved section progress to Work and the outline', as
 
     await expect(page.frameLocator('iframe').getByText('[x] Latest markup')).toBeVisible();
     await expect(checkbox).not.toBeChecked();
-    await expect(progress).toHaveAccessibleName('Outline, 1/2 done');
+    await expect(progress).toHaveAccessibleName('Outline');
     await checkbox.click();
     dropReply = true;
     await confirm.click();
     await expect(dialog).toBeHidden();
     await expect(checkbox).toBeChecked();
-    await expect(progress).toHaveAccessibleName('Outline, 2/2 done');
-    await expect(total).toHaveText('2/2');
+    await expect(progress).toHaveAccessibleName('Outline');
+    await expect(progress.locator('.page-outline-strip-total')).toHaveCount(0);
     await expect(prepareBar).toHaveCSS('--page-outline-share', '100%');
     expect(sent.map(({ type }) => type)).toEqual(['metadata', 'metadata', 'savestatus']);
     expect(sent[2]?.operationId).toBe(sent[1]?.operationId);
@@ -203,10 +251,10 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     expect(read()).toBe(latest.replace(unchecked, checked));
     await page.reload();
     await expect(checkbox).toBeChecked();
-    await expect(progress).toHaveAccessibleName('Outline, 2/2 done');
+    await expect(progress).toHaveAccessibleName('Outline');
     assertWorkCounts(2, 0);
-    await page.setViewportSize(defaultViewport);
-    await assertCompactProgress('Done', '100');
+    await page.setViewportSize(compactViewport);
+    await assertCompactProgress('Done');
     await page.goto(new URL('/colab/work', door.origin).href);
     await expect(
       page
@@ -437,15 +485,31 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'work-fields-owner');
     const page = await openPage(door, browser, created);
-    // The page's heading and its top bar both carry the number (#6611).
+    // The page's heading carries the number (#6611). At rest a wide bar leaves the title and its
+    // number to the heading (#6997, Ben's D3); they join the menu pill once the heading scrolls under it.
     await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
-    await expect(page.getByRole('banner').locator('.colab-work-number:visible')).toHaveText(
+    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveCount(0);
+    // Scrolled under the bar, the heading hands the bar its number; the heading keeps it. This page
+    // is short, so a wide window 200px tall makes it scroll.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: size.width, height: 200 });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveText(
       'COLAB-1',
     );
-    // The fields are read in the bar's status details (#6652); the projects are the bar's labels.
-    await expect(
-      page.getByRole('button', { name: 'Projects: Colab. Edit projects' }),
-    ).toBeVisible();
+    await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.setViewportSize(size);
+    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveCount(0);
+    // The page metadata names the project; More still opens the editable picker.
+    await expect(page.locator('.page-mobile-title:visible .page-meta-label')).toHaveText('#Colab');
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Projects…' }).click();
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Colab' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.keyboard.press('Escape');
     const fields = await openDetails(page);
     await expect(field(fields, 'Priority')).toHaveText('↑ High');
     await expect(field(fields, 'Owner')).toHaveText(/release-coordination-agent$/);
@@ -599,8 +663,9 @@ test('manual state persists, an empty page offers Add to the owner only, and sha
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'status-owner');
     const page = await openPage(door, browser, created);
-    // An empty page keeps its state in the bar and offers Add in the page menu (#6652).
-    const status = page.locator('.tmt-ui-topbar:visible .page-bar-status');
+    // An empty page keeps its state on the title's meta line (#7305) and offers Add in the page
+    // menu (#6652).
+    const status = page.locator('.page-mobile-title:visible .page-meta-state');
     await expect(status).toBeVisible();
     const details = await openDetails(page);
     await expect(details.locator('.work-toggle')).toHaveCount(0);

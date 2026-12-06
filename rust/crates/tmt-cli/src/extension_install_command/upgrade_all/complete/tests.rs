@@ -5,6 +5,68 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The installer-only apply these tests drive: nothing is downloaded ahead.
+fn apply_with(
+    prefix: &Path,
+    plan: Plan,
+    progress: bool,
+    checkpoint: &(impl Fn() -> bool + Sync),
+    install: impl FnMut(
+        Product,
+        &Path,
+        Option<&str>,
+        native_install::ProgressObserver<'_>,
+    ) -> Result<Value, Failure>,
+) -> Value {
+    struct Installer<F>(F);
+    impl<F> Steps for Installer<F>
+    where
+        F: FnMut(
+            Product,
+            &Path,
+            Option<&str>,
+            native_install::ProgressObserver<'_>,
+        ) -> Result<Value, Failure>,
+    {
+        type Release = ();
+        type Restart = ();
+        fn upgrade(
+            &mut self,
+            _: Product,
+            _: &Path,
+            _: &str,
+            _: &str,
+            _: Option<io::Result<()>>,
+            _: native_install::ProgressObserver<'_>,
+            _: &mut Option<()>,
+        ) -> Result<Value, Failure> {
+            unreachable!("installer-only plans upgrade nothing")
+        }
+        fn install(
+            &mut self,
+            product: Product,
+            prefix: &Path,
+            version: Option<&str>,
+            release: Option<io::Result<()>>,
+            observe: native_install::ProgressObserver<'_>,
+        ) -> Result<Value, Failure> {
+            assert!(release.is_none(), "nothing was downloaded ahead");
+            (self.0)(product, prefix, version, observe)
+        }
+        fn restart(&mut self, _: ()) -> Option<&'static str> {
+            unreachable!("no upgrade defers a restart")
+        }
+    }
+    run(
+        prefix,
+        plan,
+        &Reporter::new(progress),
+        checkpoint,
+        &mut Installer(install),
+        |_, _, _| {},
+    )
+}
+
 fn plan() -> Plan {
     Plan {installed:super::super::Plan {products:vec![],pending:vec![]},missing:setup::PRODUCTS.iter().map(|product|
         json!({"product":product.as_str(),"action":"install","channel":"alpha","version":"0.1.0-alpha.2","status":"pending","selected":true,
@@ -292,4 +354,301 @@ fn read_from_approved_reuses_targets_locally_and_detects_local_drift() {
             .iter()
             .any(|row| row["product"] == "ops" && row["status"] == "failed")
     );
+}
+
+/// Fake effects for the download-ordered apply. Downloads finish on worker threads in
+/// `order`, one after another; the last one finishes only after every other product was
+/// activated, so an apply that waited for all downloads first would never finish.
+struct Staggered {
+    order: Vec<Product>,
+    failing: Vec<Product>,
+    log: Vec<String>,
+    activated: std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
+    main: std::thread::ThreadId,
+}
+
+fn wait_until(gate: &(std::sync::Mutex<usize>, std::sync::Condvar), count: usize) {
+    let (value, changed) = gate;
+    let (value, timeout) = changed
+        .wait_timeout_while(value.lock().unwrap(), Duration::from_secs(20), |value| {
+            *value < count
+        })
+        .unwrap();
+    assert!(
+        !timeout.timed_out(),
+        "a download waited for {count} steps; saw {value}"
+    );
+}
+
+fn advance(gate: &(std::sync::Mutex<usize>, std::sync::Condvar)) {
+    *gate.0.lock().unwrap() += 1;
+    gate.1.notify_all();
+}
+
+impl Staggered {
+    fn new(order: &[Product], failing: &[Product]) -> Self {
+        Self {
+            order: order.to_vec(),
+            failing: failing.to_vec(),
+            log: Vec::new(),
+            activated: Default::default(),
+            main: std::thread::current().id(),
+        }
+    }
+
+    fn run(&mut self, prefix: &Path, plan: Plan, reporter: &Reporter) -> Value {
+        let order = self.order.clone();
+        let activated = self.activated.clone();
+        let sent: (std::sync::Mutex<usize>, std::sync::Condvar) = Default::default();
+        let shown: (std::sync::Mutex<usize>, std::sync::Condvar) = Default::default();
+        run(
+            prefix,
+            plan,
+            reporter,
+            &|| false,
+            self,
+            |requests, observe, ready| {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                std::thread::scope(|scope| {
+                    for (index, request) in requests.iter().enumerate() {
+                        let sender = sender.clone();
+                        let position = order.iter().position(|p| *p == request.product).unwrap();
+                        let (sent, shown, activated, order) = (&sent, &shown, &activated, &order);
+                        let count = requests.len();
+                        let last = position + 1 == order.len();
+                        scope.spawn(move || {
+                            observe(
+                                index,
+                                native_install::ProgressEvent::Selected {
+                                    version: "0.1.0-alpha.2",
+                                    archive_bytes: 4,
+                                },
+                            );
+                            advance(shown);
+                            wait_until(shown, count);
+                            wait_until(sent, position);
+                            if last {
+                                wait_until(activated, order.len() - 1);
+                            }
+                            observe(index, native_install::ProgressEvent::Downloaded);
+                            sender.send((index, Ok(request.product))).unwrap();
+                            advance(sent);
+                        });
+                    }
+                    drop(sender);
+                    for (index, release) in receiver {
+                        ready(index, release);
+                    }
+                });
+            },
+        )
+    }
+}
+
+impl Steps for Staggered {
+    type Release = Product;
+    type Restart = &'static str;
+    fn prefetch(&self, _: &Path, item: &Item) -> Option<native_install::PrefetchRequest> {
+        Some(native_install::PrefetchRequest {
+            product: item.product(),
+            channel: Channel::Alpha,
+            version: "0.1.0-alpha.2".into(),
+            target: "aarch64-apple-darwin".into(),
+        })
+    }
+    fn upgrade(
+        &mut self,
+        product: Product,
+        _: &Path,
+        _: &str,
+        selected: &str,
+        release: Option<io::Result<Product>>,
+        observe: native_install::ProgressObserver<'_>,
+        deferred: &mut Option<&'static str>,
+    ) -> Result<Value, Failure> {
+        assert_eq!(
+            std::thread::current().id(),
+            self.main,
+            "activation stays on one thread"
+        );
+        assert_eq!(release.unwrap().unwrap(), product, "its own download");
+        // The activation's replay of the download is not shown again.
+        observe(native_install::ProgressEvent::Selected {
+            version: selected,
+            archive_bytes: 4,
+        });
+        observe(native_install::ProgressEvent::Activated);
+        self.log.push(product.as_str().into());
+        advance(&self.activated);
+        if product == Product::Remote {
+            *deferred = Some("remote restart");
+        }
+        if self.failing.contains(&product) {
+            return Err(Failure::new(
+                "EXTENSION_UPGRADE_FAILED",
+                "fixture refused",
+                1,
+            ));
+        }
+        Ok(json!({"changed":true,"version":selected,"skills":{"status":"current"}}))
+    }
+    fn install(
+        &mut self,
+        _: Product,
+        _: &Path,
+        _: Option<&str>,
+        _: Option<io::Result<Product>>,
+        _: native_install::ProgressObserver<'_>,
+    ) -> Result<Value, Failure> {
+        unreachable!("upgrade-only plans install nothing")
+    }
+    fn restart(&mut self, restart: &'static str) -> Option<&'static str> {
+        self.log.push(restart.into());
+        Some("Remote upgraded and restarted in the background.")
+    }
+}
+
+fn upgrades() -> Plan {
+    let pending = setup::PRODUCTS
+        .iter()
+        .map(|product| (*product, "0.1.0-alpha.1".into(), "0.1.0-alpha.2".into()))
+        .collect();
+    Plan {
+        installed: super::super::Plan {
+            products: vec![],
+            pending,
+        },
+        missing: vec![],
+        providers: vec![],
+    }
+}
+
+fn lines(reporter: &Reporter) -> Vec<(Product, String)> {
+    let bytes = reporter.captured.as_ref().unwrap().lock().unwrap().clone();
+    let mut decoder = crate::native_progress::child::Decoder::default();
+    let mut lines = Vec::new();
+    decoder.feed(&bytes, &mut |product, event| {
+        let kind = format!("{event:?}");
+        lines.push((product, kind.split([' ', '{']).next().unwrap().to_owned()));
+    });
+    assert!(decoder.complete(), "every parent decodes the stream");
+    lines
+}
+
+fn capturing() -> Reporter {
+    let mut reporter = Reporter::new(true);
+    reporter.captured = Some(Default::default());
+    reporter
+}
+
+#[test]
+fn each_product_activates_when_its_own_download_is_ready_and_remote_restarts_last() {
+    let prefix = std::env::temp_dir().join(format!("tmt-apply-order-{}", std::process::id()));
+    let reporter = capturing();
+    // Ops downloads last; Colab finishes before Remote and still waits for it.
+    let mut steps = Staggered::new(
+        &[
+            Product::Colab,
+            Product::Remote,
+            Product::Digest,
+            Product::Ops,
+        ],
+        &[],
+    );
+    let result = steps.run(&prefix, upgrades(), &reporter);
+    assert!(!prefix.exists(), "the fakes write nothing");
+    assert_eq!(
+        steps.log,
+        ["remote", "colab", "digest", "ops", "remote restart"]
+    );
+    let rows = result["products"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["product"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["ops", "remote", "colab", "digest"],
+        "rows keep plan order"
+    );
+    assert!(rows.iter().all(|row| row["status"] == "changed"));
+    assert_eq!(
+        rows[1]["details"]["restartHint"],
+        "Remote upgraded and restarted in the background."
+    );
+    assert_eq!(result["interrupted"], false);
+    let lines = lines(&reporter);
+    // Every row is on screen before the first download finishes.
+    assert_eq!(
+        lines[..4]
+            .iter()
+            .map(|(_, kind)| kind.as_str())
+            .collect::<Vec<_>>(),
+        ["Selected"; 4]
+    );
+    for product in setup::PRODUCTS {
+        let own = lines
+            .iter()
+            .filter(|(p, _)| *p == product)
+            .map(|(_, kind)| kind.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(own, ["Selected", "Downloaded", "Activated", "Settled"]);
+    }
+    // Remote's row stays open until the restart: its final line is the last one.
+    assert_eq!(lines.last().unwrap(), &(Product::Remote, "Settled".into()));
+}
+
+#[test]
+fn a_failed_product_never_skips_the_restart_of_a_replaced_remote() {
+    for failing in [Product::Remote, Product::Digest] {
+        let prefix = std::env::temp_dir().join(format!("tmt-apply-restart-{}", std::process::id()));
+        let reporter = capturing();
+        let mut steps = Staggered::new(
+            &[
+                Product::Ops,
+                Product::Remote,
+                Product::Colab,
+                Product::Digest,
+            ],
+            &[failing],
+        );
+        let result = steps.run(&prefix, upgrades(), &reporter);
+        assert!(!prefix.exists(), "the fakes write nothing");
+        assert_eq!(steps.log.last().unwrap(), "remote restart");
+        assert_eq!(
+            steps
+                .log
+                .iter()
+                .filter(|line| *line == "remote restart")
+                .count(),
+            1
+        );
+        let rows = result["products"].as_array().unwrap();
+        let remote = &rows[1];
+        if failing == Product::Remote {
+            assert_eq!(remote["status"], "failed");
+            assert!(
+                remote["error"]["suggestion"]
+                    .as_str()
+                    .unwrap()
+                    .contains("restarted in the background")
+            );
+        } else {
+            assert_eq!(rows[3]["status"], "failed");
+            assert_eq!(
+                remote["details"]["restartHint"],
+                "Remote upgraded and restarted in the background."
+            );
+        }
+        let lines = lines(&reporter);
+        let finals = |product| {
+            lines
+                .iter()
+                .filter(|(p, kind)| *p == product && (kind == "Settled" || kind == "Failed"))
+                .count()
+        };
+        assert!(
+            setup::PRODUCTS
+                .into_iter()
+                .all(|product| finals(product) == 1)
+        );
+    }
 }

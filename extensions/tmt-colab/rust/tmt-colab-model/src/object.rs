@@ -147,7 +147,7 @@ impl Envelope {
     pub fn signature(&self) -> &[u8; 64] {
         &self.signature
     }
-    /// The v1 JSON form: only the store converter and the Firestore boundary use it (#5876).
+    /// The v1 JSON form: retained for existing stored envelopes (#5876).
     pub fn to_json_v1(&self) -> Result<Vec<u8>> {
         serde_json::to_vec(&Wire {
             header: values::encode_binary(&self.header),
@@ -192,7 +192,7 @@ impl Envelope {
         })
     }
     /// Syntax only: never establishes certificate, writer, epoch, role or stream authority.
-    /// The v1 JSON form: only the store converter and the Firestore boundary use it (#5876).
+    /// The v1 JSON form: retained for existing stored envelopes (#5876).
     pub fn from_json_v1(bytes: &[u8]) -> Result<Self> {
         require(bytes.len() <= MAX_ENVELOPE_JSON)?;
         let wire: Wire = serde_json::from_slice(bytes).map_err(|_| Invalid)?;

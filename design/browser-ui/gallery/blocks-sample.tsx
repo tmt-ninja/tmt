@@ -5,8 +5,10 @@ import {
   Callout,
   CardBlock,
   CodeBlock,
+  DividerBlock,
   HeadingBlock,
   ListItemBlock,
+  QuoteBlock,
   TableBlock,
   TextBlock,
   TodoBlock,
@@ -164,6 +166,8 @@ export const partStates: Record<string, [string, ReactNode][]> = {
     ],
     ['Empty', <TextBlock key="k3" />],
   ],
+  quote: [['Quote', <QuoteBlock key="quote">Make the change easy to review.</QuoteBlock>]],
+  divider: [['Horizontal rule', <DividerBlock key="divider" />]],
   'list-item': [
     [
       'Bullets, nested',
@@ -179,6 +183,12 @@ export const partStates: Record<string, [string, ReactNode][]> = {
         <ListItemBlock marker="number" number={1}>
           Plan on the issue
         </ListItemBlock>
+        <ListItemBlock marker="number" indent={1}>
+          Show the first nested step
+        </ListItemBlock>
+        <ListItemBlock marker="number" indent={2}>
+          Check the deepest step
+        </ListItemBlock>
         <ListItemBlock marker="number" number={2}>
           Captures on every pull request
         </ListItemBlock>
@@ -190,11 +200,11 @@ export const partStates: Record<string, [string, ReactNode][]> = {
       'Done, open, overdue and waiting',
       <>
         {sampleBlocks[4]!.body}
-        <TodoBlock assignee={tag('gui-2')} due="11-04">
+        <TodoBlock indent={1} assignee={tag('gui-2')} due="11-04">
           Page-list view: filters, grouping and sub-page progress, sharing one part with the page
           list
         </TodoBlock>
-        <TodoBlock assignee={tag('gui-2')} due="✗ Overdue 11-02" overdue>
+        <TodoBlock indent={2} assignee={tag('gui-2')} due="✕ Overdue 11-02" overdue>
           Captures at 390 and 1440, light and dark
         </TodoBlock>
         <TodoBlock due="◆ Waiting for review">Review the block shell</TodoBlock>

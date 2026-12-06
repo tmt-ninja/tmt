@@ -12,6 +12,15 @@ pub struct ModelUsage {
     pub cached_input_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_tokens: Option<u64>,
+    /// The part of `cache_write_tokens` the source reported as written for one hour
+    /// (Claude's `ephemeral_1h_input_tokens`). The rest was written for the shortest
+    /// retention or reported without a split (#7008). Zero is never written out.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_write_1h_tokens: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl ModelUsage {
@@ -26,6 +35,14 @@ impl ModelUsage {
             && self
                 .cache_write_tokens
                 .is_none_or(|n| n <= self.input_tokens)
+            && self.long_writes_fit()
+    }
+    /// One-hour writes are part of a known write count.
+    pub(crate) fn long_writes_fit(&self) -> bool {
+        self.cache_write_1h_tokens == 0
+            || self
+                .cache_write_tokens
+                .is_some_and(|n| self.cache_write_1h_tokens <= n)
     }
     pub(crate) fn merge(&mut self, other: &Self) -> Option<()> {
         self.input_tokens = self.input_tokens.checked_add(other.input_tokens)?;
@@ -37,6 +54,13 @@ impl ModelUsage {
             .cache_write_tokens
             .zip(other.cache_write_tokens)
             .and_then(|(a, b)| a.checked_add(b));
+        // Without a known write count there is nothing for the one-hour part to be part of.
+        self.cache_write_1h_tokens = match self.cache_write_tokens {
+            Some(_) => self
+                .cache_write_1h_tokens
+                .checked_add(other.cache_write_1h_tokens)?,
+            None => 0,
+        };
         Some(())
     }
 }
@@ -85,6 +109,7 @@ pub(super) fn valid(rows: &[ModelUsage], total: Counts) -> bool {
             || rows[..index].iter().any(|old| old.model_id == row.model_id)
             || !counts.valid()
             || row.cache_write_tokens.is_some_and(|n| n > counts.input)
+            || !row.long_writes_fit()
         {
             return false;
         }
@@ -101,6 +126,7 @@ pub(super) fn add(
     model: Option<String>,
     counts: Counts,
     write: Option<u64>,
+    long_write: u64,
 ) {
     let Some(model) = model else {
         *rows = None;
@@ -116,6 +142,7 @@ pub(super) fn add(
             output_tokens: counts.output,
             cached_input_tokens: counts.cached,
             cache_write_tokens: write,
+            cache_write_1h_tokens: long_write,
         };
         if row.merge(&incoming).is_none() {
             *rows = None;
@@ -127,6 +154,7 @@ pub(super) fn add(
             output_tokens: counts.output,
             cached_input_tokens: counts.cached,
             cache_write_tokens: write,
+            cache_write_1h_tokens: long_write,
         });
     } else {
         *rows = None;
@@ -227,6 +255,8 @@ pub(super) fn codex(
                                     .zip(old_write)
                                     .and_then(|(a, b)| a.checked_sub(b))
                                     .filter(|n| *n <= input),
+                                // Codex reports no retention split.
+                                0,
                             );
                         }
                     } else {

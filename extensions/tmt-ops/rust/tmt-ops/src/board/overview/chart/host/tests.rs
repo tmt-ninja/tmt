@@ -102,6 +102,12 @@ fn paint(app: &mut App, width: u16, height: u16) -> Buffer {
         .unwrap();
     terminal.backend().buffer().clone()
 }
+/// Stacks the Agents panes so the Usage band keeps the frame's whole width: these tests measure
+/// the chart at a chart width, which side-by-side columns would narrow to the list column.
+fn stacked(app: &mut App) {
+    let snapshot = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
+    snapshot.preferences.layout = crate::config::OpsLayout::Stack;
+}
 fn press(app: &mut App, code: KeyCode) -> Effect {
     app.key(KeyEvent::new(code, KeyModifiers::NONE))
 }
@@ -295,7 +301,7 @@ fn long_ranges_render_exact_buckets_and_reject_old_or_inactive_demand() {
                 // Agents shows the same Usage band, so it asks for the same history.
                 app.shell.tab = OpsTab::Agents;
                 assert_eq!(app.retained_history_request(), Some(request));
-                app.shell.tab = OpsTab::Digest;
+                app.shell.tab = OpsTab::Activity;
                 assert_eq!(app.retained_history_request(), Some(request));
                 paint(&mut app, 148, 51);
             }
@@ -394,6 +400,7 @@ fn bucket_click_keyboard_and_hover_share_exact_unknown_evidence_with_no_close_re
         let _no_commands = crate::runner::forbid_commands();
         let mut app = board();
         fixtures::populate(&mut app);
+        stacked(&mut app);
         press(&mut app, KeyCode::Char('1'));
         paint(&mut app, 148, 51);
         let hit = app
@@ -414,8 +421,10 @@ fn bucket_click_keyboard_and_hover_share_exact_unknown_evidence_with_no_close_re
             },
             std::time::Instant::now(),
         );
-        let expected =
-            project::readout(&app.usage_chart.borrow().observed.as_ref().unwrap().buckets[2]);
+        let expected = project::readout(
+            &app.usage_chart.borrow().observed.as_ref().unwrap().buckets[2],
+            &render::zone(&app),
+        );
         assert!(expected.ends_with("— tok"));
         assert!(text(&paint(&mut app, 148, 51)).contains(&expected));
         click(&mut app, hit);
@@ -506,7 +515,7 @@ fn resize_reader_agents_and_custom_binding_remove_old_chart_authority() {
             .unwrap()
             .workspace
             .keys
-            .get_mut(&crate::config::OpsKeyScope::Member)
+            .get_mut(&crate::config::OpsKeyScope::Orchestration)
             .unwrap()
             .insert(
                 "u".into(),
@@ -588,6 +597,7 @@ fn chart_shortcuts_do_not_escape_search_composers_or_modal_input() {
             })
             .unwrap();
         app.select(member);
+        app.orchestration.section = crate::board::orchestration::Section::Agents;
         press(&mut app, KeyCode::Enter);
         assert!(app.input.is_some());
         press(&mut app, KeyCode::Char('u'));
@@ -700,23 +710,21 @@ fn overview_panels_preserve_the_wide_reader_and_explicit_talk_placement() {
 }
 
 #[test]
-fn shortest_digest_body_keeps_its_last_member_row_instead_of_a_chart_summary() {
+fn compact_activity_reserves_room_for_usage_without_old_chart_authority() {
     crate::status::with_now_ms(fixtures::NOW, || {
         let mut app = board();
         fixtures::populate(&mut app);
-        app.shell.tab = OpsTab::Digest;
-        // The workspace has no boundary band, so the shortest frame is one row lower.
+        app.shell.tab = OpsTab::Activity;
+        app.orchestration.section = crate::board::orchestration::Section::Agents;
         let shortest = text(&paint(&mut app, 60, 7));
         assert!(!app.usage_chart.borrow().visible);
-        assert!(shortest.contains("Range") && shortest.contains("TOK "));
+        assert!(shortest.contains("Range") && shortest.contains("TOK"));
         assert!(
-            !shortest.contains("used TOK"),
+            !shortest.contains("TOK used"),
             "no unreadable bars in the compact band"
         );
         assert!(!app.hits.borrow().iter().any(|hit| hit.row().is_some()));
-        // The reserved band takes two more rows than the old summary; the first
-        // admitted member row still wins over an optional chart at the new minimum.
-        paint(&mut app, 60, 9);
+        paint(&mut app, 60, 24);
         assert!(!app.usage_chart.borrow().visible);
         assert!(app.hits.borrow().iter().any(|hit| hit.row().is_some()));
     });
@@ -1025,6 +1033,7 @@ fn quota_chips_are_shared_keyboard_reachable_and_preserve_token_demand_and_pane_
             let mut app = board();
             crate::board::app::workspace::tests::observe_waiting_member(&mut app);
             fixtures::populate(&mut app);
+            stacked(&mut app);
             let before = app.history_demand();
             paint(&mut app, width, 51);
             let source = Rc::clone(app.usage_chart.borrow().observed.as_ref().unwrap());
@@ -1120,6 +1129,7 @@ fn quota_bucket_arithmetic_and_actual_frames_are_independent_of_every_token_sele
         ] {
             let mut app = board();
             fixtures::quota(&mut app, scenario);
+            stacked(&mut app);
             for kind in QuotaWindow::ALL {
                 let before =
                     crate::board::overview::quota::projection(&app, "codex", kind, fixtures::NOW);
@@ -1243,14 +1253,14 @@ fn overview_usage_keeps_the_list_origin_when_history_arrives() {
         let mut app = board();
         let area = Rect::new(0, 0, 160, 36);
         let list_top = |app: &App| app.workspace_placement(area).unwrap().list.unwrap().y;
-        let pending = app.overview_usage_band(area);
+        let pending = app.agents_body(area).unwrap().usage;
         let pending_list = list_top(&app);
 
         fixtures::populate(&mut app);
         app.set_limits(Vec::new());
 
         assert!(pending.height > 1);
-        assert_eq!(app.overview_usage_band(area), pending);
+        assert_eq!(app.agents_body(area).unwrap().usage, pending);
         assert_eq!(list_top(&app), pending_list);
 
         let controls = crate::board::view_state::Controls::capture(&app);
@@ -1258,7 +1268,7 @@ fn overview_usage_keeps_the_list_origin_when_history_arrives() {
         assert!(!app.usage_chart.borrow().remembered_rows().is_empty());
         let mut reopened = board();
         controls.apply(&mut reopened);
-        assert_eq!(reopened.overview_usage_band(area), pending);
+        assert_eq!(reopened.agents_body(area).unwrap().usage, pending);
         assert_eq!(list_top(&reopened), pending_list);
     });
 }
@@ -1272,7 +1282,7 @@ fn pending_usage_shows_dim_placeholder_rows_until_an_empty_read_settles() {
             .restore_rows(vec!["Claude".into(), "Codex".into()]);
         let area = Rect::new(0, 0, 160, 36);
         let paint = |app: &App| {
-            let band = app.overview_usage_band(area);
+            let band = app.agents_body(area).unwrap().usage;
             let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
             terminal
                 .draw(|frame| render_panel(frame, app, band, fixtures::NOW))

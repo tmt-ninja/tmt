@@ -14,7 +14,7 @@ import {
 } from 'react';
 import type { AttachmentDraft } from './attachment-draft.js';
 import { refuseFile } from './attachment-file.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import './attachment-drop.css';
 
 interface DropTarget {
@@ -104,6 +104,21 @@ export function attachmentInputHandlers(
   };
 }
 
+/** A plain region as a drop panel's child: it takes the panel's drag handlers and draws its overlay
+ * and refusal over its own content, as Chat's tab does in the side panel (#7026). */
+export function AttachmentDropRegion({
+  overlay,
+  children,
+  ...props
+}: HTMLAttributes<HTMLDivElement> & { overlay?: ReactNode }) {
+  return (
+    <div {...props}>
+      {children}
+      {overlay}
+    </div>
+  );
+}
+
 /** File drags belong to this panel alone; moving between descendants never clears the overlay. */
 export function AttachmentDropPanel({
   target,
@@ -157,7 +172,7 @@ export function AttachmentDropPanel({
       {feedback && (
         <p role="status" className="attachment-drop-feedback">
           <span className="attachment-drop-mark" aria-hidden="true">
-            ✗
+            {FAILED_MARK}
           </span>{' '}
           {feedback}
         </p>
@@ -173,7 +188,7 @@ export function AttachmentDropPanel({
               {(!available || overlay.refusal) && (
                 <>
                   <span className="attachment-drop-mark" aria-hidden="true">
-                    ✗
+                    {FAILED_MARK}
                   </span>{' '}
                 </>
               )}

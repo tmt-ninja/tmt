@@ -86,10 +86,11 @@ export class BlockHistory {
   readonly #redo: Entry[] = [];
 
   /** Record a gesture just sent, with the tree it was made from. No ops records nothing. It ends
-   * the typing run before it. */
-  record(before: BlockTree, ops: readonly BlockOp[]) {
+   * the typing run before it. `inverse` replaces the derived one for a gesture whose marks stay on
+   * text it keeps (a typed Markdown conversion, #7218). */
+  record(before: BlockTree, ops: readonly BlockOp[], inverse = inverseOps(before, ops)) {
     if (!ops.length) return;
-    this.#push({ ops: [...ops], inverse: inverseOps(before, ops) });
+    this.#push({ ops: [...ops], inverse });
   }
   /**
    * Typing just sent in one block or one table cell (#6742): `before` is the block (the row, for a

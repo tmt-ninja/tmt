@@ -24,8 +24,7 @@ board-only home/meter/`usage.*` data.
   `tmt-extension-state` Document lock serializes runtime writers: the byte check and the
   atomic replacement run under it, a busy file is refused after five seconds, and a
   no-op edit takes no lock. Publication remains bounded to 1 MiB, and no backups are
-  created. Every named `Config::set_*`/`remove_*` edit uses this owner. The migration
-  cutover guard stays separate.
+  created. Every named `Config::set_*`/`remove_*` edit uses this owner.
 - Source-bearing readers (`config::sourced`) carry provenance; presentation never
   inspects TOML or resolves values. `config::duration` converts UTF-8-safe whole-unit
   suffixes for provider, refresh and reminder timing; callers keep their own units,
@@ -75,61 +74,26 @@ idempotently. A revision conflict adopts current, leaves that answer unread and
 continues migration; real failures keep the cutoffs and retry on board restart.
 No separate migration flag or history cache is stored.
 
-## Ops path migration
+## Ops paths
 
-`migration` owns one synchronized layout decision per invocation, shared by Core clones
-and board workers before config discovery/loading or state access. A deferred decision
-can promote to Ops; completed decisions stay cached. Core still supplies both roots
-through public `config show` and `storage.root`; Squad never discovers Core paths itself.
-The stable `.ops-paths.lock` beside the config serializes first runs and unfinished cleanup; a completed
-`.ops-paths-v1` marker makes later decisions check only completion/legacy-name metadata, with no lock or legacy content reads. The marker is read only when the old config name exists, to distinguish an unchanged ignored file from a reappeared one.
-Help, completion, embedded skills and offline layout checks never migrate.
+`paths` resolves the config path once per invocation, shared by Core clones and board
+workers, and the state root on each use. Core supplies both roots through public
+`config show` and `storage.root`; Ops never discovers Core paths itself. Ops reads no
+former Squad path or earlier import: a leftover `squad.toml`, `<dataRoot>/squad/`,
+`*.migrated-*` backup, `.ops-paths*` marker or `<dataRoot>/ops/cron/` file stays untouched and
+ignored.
 
-| Path                                                                                                                      | Owner and migration                                                            |
-| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `ops.toml`, `.ops.toml.tmt-staging`                                                                                       | Config/CAS writer (shared Document); exact `squad.toml` migrates.              |
-| `<dataRoot>/ops/ops.db` (+ SQLite `-wal`/`-shm`)                                                                          | Cron and checklist [documents](data-and-state.md#ops-state-database).          |
-| `<dataRoot>/ops/cron/{clock.json,clock.lock,clock.tmp}`                                                                   | Clock lease, stable lock and staging.                                          |
-| `<dataRoot>/ops/cron/jobs.json.migrated-<date>`, `<dataRoot>/ops/checklist/<room-uuid>/items.json.migrated-<date>`        | Previous release's documents after import; kept, never read or deleted.        |
-| `<dataRoot>/ops/cron/jobs-conflict-<timestamp>-<n>.json`                                                                  | Private conflict export; named in one-time notices.                            |
-| `.ops-paths-pending.json`, `.ops-paths-cutover-v1`, `.ops-paths-v1`, `.ops-paths*.tmp`, `.ops-migrate-<name>-<timestamp>` | Migration journal, durable cutover/completion markers and unpublished staging. |
-| `squad.toml.migrated-<timestamp>`, `<dataRoot>/squad.migrated-<timestamp>`                                                | Retained original backups; no reader enumerates them.                          |
-| `$XDG_CACHE_HOME/tmt-ops/{fields,staleness,back}`                                                                         | Disposable observations and navigation.                                        |
-| `ops.tmux.conf`, tmux-config `.tmt-ops-backup-*` / staging                                                                | Consented hotkey owner; former `squad.tmux.conf` is retained.                  |
+| Path                                                       | Owner                                                                         |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `ops.toml`, `.ops.toml.tmt-staging`                        | Config/CAS writer (shared Document).                                          |
+| `<dataRoot>/ops/ops.db` (+ SQLite `-wal`/`-shm`)           | Checklist and Digest owner [documents](data-and-state.md#ops-state-database). |
+| `$XDG_CACHE_HOME/tmt-ops/{fields,staleness,back}`          | Disposable observations and navigation.                                       |
+| `ops.tmux.conf`, tmux-config `.tmt-ops-backup-*` / staging | Consented hotkey owner; former `squad.tmux.conf` is retained.                 |
 
-Old-only files are copied and synced, checked for byte/tree equality (config is also
-parsed), then all new targets are atomically published and reverified. Only after
-`.ops-paths-cutover-v1` is durable are old sources renamed into retained backups;
-`.ops-paths-v1` marks completed archival. An interruption before cutover leaves every
-old source available for live-lease deferral. After cutover, invocations use Ops and
-resume archival without reading legacy content or reverting later Ops edits. A synced
-journal distinguishes this work from pre-existing both-present paths. Source changes or unsafe files fail explicitly, preserving originals.
-If both names already exist, Ops wins, old paths stay untouched and one notice names
-them; completion suppresses repeated notices. Only old clock evidence is checked in an otherwise ignored state tree; unrelated legacy files and writers do not block Ops. User `squad.toml.bak-*` files are untouched.
-
-Legacy state locks remain held during copy and cutover; a busy legacy writer defers instead of blocking startup. A live old clock defers the
-whole migration: that invocation continues using legacy config/state and names its
-holder PID/pane once. No command startup scans panes or processes for former boards.
-A newly started UI stays clock-less while deferred, retrying migration on its existing
-one-second interruptible clock-worker cadence. It acquires an Ops clock only after
-cutover and config reload; foreground cron commands retain explicit legacy behavior.
-When no old clock runs, scheduled sends pause until migration completes; normal clock
-slot windows resume without replaying missed sends. The board keeps a short pending
-notice, retargets its config watcher on promotion, and reloads once even with refresh off.
-Retries use a nonblocking cutover lock and release the decision mutex before file/Core
-work; legacy services keep their shared cutover guard while resolving/using the root.
-A board that read the old config before archival fails its normal byte CAS instead of
-recreating the missing file. Pending new-version writes also hold the cutover lock
-and refuse after completion, even with an initially absent config. After cutover,
-board watching follows `ops.toml` only. Metadata detection notices an exact legacy
-config that reappears; it is never read or merged.
-
-Nothing stops, switches or relaunches a former board: the Squad installation is retired
-(#3836, [install architecture](../../tmt-core-runtime/references/install-architecture.md#retired-squad-installation))
-and no `migration` command exists. A live old clock defers the migration as above; the
-invocation and the board name the holder (PID and pane) and ask the user to quit that
-board (`q`), after which Ops retries. No command startup scans panes or processes for
-former boards (#2342).
+A board that read the config before the file was moved away fails its normal byte CAS
+instead of recreating it. Nothing stops, switches or relaunches a former board: the Squad
+installation is retired
+(#3836, [install architecture](../../tmt-core-runtime/references/install-architecture.md#retired-squad-installation)).
 
 ## Team preset
 
@@ -208,7 +172,7 @@ only a key that actually resolves to `all-timers`.
 Agents list Enter opens Talk; reader factory defaults resolve Enter to `reply`. The internal
 reader context inherits reader scrolling before the existing authored
 key merge. Authored global, host and section overrides keep their meaning;
-Agents/Digest reader defaults remain independent. The filled input advertises the
+Agents/Activity reader defaults remain independent. The filled input advertises the
 effective admitted Reply/Talk start key, and pointer focus uses that same action.
 `workspace.digest_panels` stores `hidden` and `details` over IDs
 `subscriptions`, `chart`, `list`; Digest sections have fixed positions. Retired
@@ -414,23 +378,26 @@ scoped override semantics; CLI configuration remains available for explicit edit
   use the board composer and in-process requests, never a command or hidden `__` entry.
 - `hotkeys` generates `ops.tmux.conf` (bindings noted `tmt ops popup|pane|back|lead`;
   the optional lead key's `run-shell` job has `TMUX` but no `TMUX_PANE`, so it passes
-  `TMUX_PANE=#{pane_id}` for core to name the caller) and owns one `source-file` line in
-  the user's tmux configuration. It edits that file only after consent, rereads it before
-  publication, keeps a byte-exact backup and replaces it atomically with the original mode;
-  install retires the exact former source line; removal drops exact current/former lines.
-  The former generated file is retained. A linked configuration is resolved (at most eight
-  hops, each relative to the link's real directory) and written beside its real file;
-  dangling or looping links are refused before consent. Bindings record the first `tmt` on
+  `TMUX_PANE=#{pane_id}` for core to name the caller). Install prints the
+  `source-file` line for the user to add. With consent it publishes only the
+  Ops-owned file and loads it on the running server. Removal clears that file
+  and unbinds live Ops keys. User configurations and former source lines are
+  read for reporting and collision checks. Bindings record the first `tmt` on
   PATH that resolves to the running executable, not the release path. Collisions and
-  ownership on the running server come from `list-keys -N -P "" -T prefix` (notes) and
-  `list-keys -T prefix` (commands), since `list-keys -F` postdates tmux 3.2; Squad unbinds
+  ownership on the running server come from `list-keys -N -P "" -T` (notes) and
+  `list-keys -T` (commands) in the prefix and root tables, since `list-keys -F` postdates tmux 3.2. Squad unbinds
   only keys whose note is its own. `back` defaults to `G` (`back = ""` turns it off); the
   plan drops that default when a user file or the running server already binds it and
   reports it as `skipped`, while a chosen key that collides refuses the install. The board
-  prints `hotkeys::OFFER` once on tmux while no generated file exists (marker
-  `hotkeys-offered` in the `board` cache), and Core's extension install prints
-  `Product::tmux_offer` after a first install inside tmux; neither writes tmux state.
-  `board --popup` ends the session after a successful jump.
+  offers Terminal keys setup on a driver without settings. The board save
+  writes key preferences in `ops.toml` and generates `ops.tmux.conf` for tmux.
+  Herdr setup shows the configuration block for the user to apply. Its
+  key command runs inside a temporary Herdr pane so Core can verify the
+  caller shell. Herdr names the originally selected pane separately so Ops
+  can prefer its squad or open the fallback split beside it. The driver tables own the public chord and action settings documented in the
+  embedded Ops skill. The disposable board pane index stores the server,
+  pane, process, room, and last-use time. Go to Ops validates the live pane
+  before focus. A tmux popup closes after a successful jump.
 
 ## Playbooks
 

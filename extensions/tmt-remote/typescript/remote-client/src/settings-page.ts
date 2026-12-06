@@ -3,26 +3,14 @@ import { managementRole } from './remote-state.js';
 import { settingsChoice } from './settings-controls.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
 import type { RemoteShell } from './remote-shell.js';
-import {
-  invitationPage,
-  invitations,
-  management,
-  members,
-  reopenSession,
-  RefusalError,
-} from 'remote-browser-sdk';
+import { management, members, reopenSession, RefusalError } from 'remote-browser-sdk';
 import type { Session } from './device.js';
-import { renderFirestore } from './firestore-page.js';
-import { createPage } from './create-page.js';
 import { accessRefused, ManagementPage, type PageIntent } from './management-page.js';
 import { MembersPage, mountMembersPage } from './members-page.js';
-import { IssuedInvitationsPage } from './issued-invitations-page.js';
-import { mountInvitesPage } from './invites-page.js';
-import { createIcon } from '@tmt/browser-ui/glyph';
 import { browserUiClasses, createActionMark } from '@tmt/browser-ui/static';
 import { createBusyMarkGate } from '@tmt/browser-ui/busy-mark';
 
-/** The Remote management tabs (Members, My devices, Settings and Service & upgrade): run once per mount of
+/** The Remote management tabs (People, My devices and Settings): run once per mount of
  * their markup. This bundle is loaded apart from the SDK, so the app hands it its part of the
  * shell and the route's one remotes controller. */
 export async function settingsPage(
@@ -91,78 +79,19 @@ export async function settingsPage(
   let page: ManagementPage;
   let people: MembersPage | undefined;
   let peopleView: ReturnType<typeof mountMembersPage> | undefined;
-  let invitationAttached = false;
-  let invites: IssuedInvitationsPage | undefined;
-  let invitesView: ReturnType<typeof mountInvitesPage> | undefined;
-  let invitesUnread = false;
-  const inviteButton = shell ? document.getElementById('remote-invite') : null;
-  // The page can mount again in the same shell; the button keeps one leading icon.
-  if (inviteButton && !inviteButton.querySelector(':scope > svg'))
-    inviteButton.prepend(createIcon('link'));
-  /** Only the connected owner browser reads or changes issued invitations. */
-  const mayInvite = (): boolean =>
-    !!page && page.access === 'live' && people?.roster?.administrator === true;
-  let invitationSession: Session | undefined;
   const registryState = registry ?? remoteRegistryPage(undefined, shell);
-  const invitationRoot = shell && document.getElementById('owner-invitation');
-  const ownerInvitations = invitationRoot
-    ? invitationPage(
-        invitationRoot,
-        shell?.signal,
-        undefined,
-        () =>
-          !!page &&
-          (page.access !== 'live' ||
-            people?.roster?.administrator !== true ||
-            page.busy ||
-            page.outcome?.state === 'unknown' ||
-            !!people?.busy ||
-            people?.outcome?.state === 'unknown'),
-        () => {
-          if (!page) return;
-          render();
-          if (
-            remoteItem(location.pathname)?.id === 'members' &&
-            page.access === 'live' &&
-            peopleView &&
-            !people?.roster &&
-            !people?.busy &&
-            !ownerInvitations?.heldBy()
-          )
-            void peopleView.refresh();
-        },
-      )
-    : undefined;
   const otherHold = (): string =>
-    ownerInvitations?.heldBy() ||
-    invitesView?.heldBy() ||
-    (people?.busy
+    people?.busy
       ? 'A People request is in progress.'
       : people?.outcome?.state === 'unknown'
         ? 'A People change is unconfirmed. Check its original outcome first.'
-        : '');
-  const guideTarget = shell && document.getElementById('remote-create');
-  const guide =
-    shell && guideTarget
-      ? createPage(guideTarget, {
-          signal: shell.signal,
-          registry: registryState,
-          navigate: (path) => shell.navigate(new URL(path, location.href).href),
-          canRefresh: () => !!page && page.access === 'live',
-          refresh: (owner) => run(() => refreshView(), owner),
-        })
-      : undefined;
-  function renderService(): void {
-    renderFirestore(element('firestore-content'), page.firestoreAccess, page.firestore);
-    guide?.observe(page.firestoreAccess, page.firestore);
-  }
+        : '';
   registryState.blockedBy(() => {
     if (!page) return '';
     if (page.busy) return 'A request is in progress. Wait for its outcome.';
     if (page.outcome?.state === 'unknown')
       return 'Another change is still unconfirmed. Check the saved value first.';
-    const peopleReason =
-      peopleView?.heldBy() || ownerInvitations?.heldBy() || invitesView?.heldBy();
+    const peopleReason = peopleView?.heldBy();
     if (peopleReason) return peopleReason;
     for (const device of page.devices?.devices ?? []) {
       const name = rows.get(device.clientId)?.querySelector<HTMLInputElement>('input');
@@ -227,7 +156,7 @@ export async function settingsPage(
     for (const button of document.querySelectorAll<HTMLElement>('button.tmt-ui-action'))
       if (
         !button.closest(
-          '#remotes, #remote-head, #remote-switcher, #remote-context, #remote-local-name, #remote-locked, #remote-create, #remote-join-guide, #owner-invitation, #people',
+          '#remotes, #remote-head, #remote-switcher, #remote-context, #remote-local-name, #people',
         )
       )
         markSlot(button);
@@ -332,34 +261,7 @@ export async function settingsPage(
     if (people && page.access === 'lost' && people.access !== 'lost') people.invalidateAccess(true);
     else if (people && page.access !== 'live' && ['checking', 'live'].includes(people.access))
       people.invalidateAccess();
-    const owner = mayInvite();
-    if (!owner && invitationAttached) {
-      invitationAttached = false;
-      ownerInvitations?.();
-    } else if (owner && !invitationAttached && invitationSession) {
-      invitationAttached = true;
-      ownerInvitations?.(invitationSession);
-    }
-    if (!owner && invitationRoot && !ownerInvitations?.heldBy()) {
-      const status = invitationRoot.querySelector<HTMLElement>('#invitation-status');
-      if (status)
-        status.textContent =
-          page.access === 'live' &&
-          people?.access === 'live' &&
-          people.roster?.administrator === false
-            ? 'To confirm an invitation in a browser, use the owner browser set up on this machine. Use tmt remote members on this machine.'
-            : 'Invitation access is unconfirmed. Use tmt remote members on this machine.';
-    }
-    ownerInvitations?.update();
     peopleView?.render();
-    invitesView?.render();
-    void readInvites();
-    const invitesContent = document.getElementById('invites-content');
-    if (invitesContent) invitesContent.hidden = people?.roster?.administrator === false;
-    if (inviteButton) {
-      inviteButton.hidden = !owner;
-      fence(inviteButton as HTMLButtonElement, !owner || !!invites?.busy || !!otherHold());
-    }
     registryState(
       page.access === 'live'
         ? 'Connected'
@@ -378,7 +280,6 @@ export async function settingsPage(
       if (!page.writable || !target || targetSignature(target) !== confirmation.signature)
         cancelConfirmation();
     }
-    renderService();
     const capacity = capacityCopy(page.accessRefusal);
     const access =
       capacity ??
@@ -736,7 +637,6 @@ export async function settingsPage(
   async function refreshView(cursor?: string | null): Promise<void> {
     await page.refresh(cursor);
     render();
-    if (page.access === 'live') void page.observeFirestore().then(renderService);
   }
   async function change(intent: PageIntent, owner: HTMLElement): Promise<void> {
     if (otherHold()) return;
@@ -891,49 +791,21 @@ export async function settingsPage(
           page.access === 'live' &&
           peopleView &&
           !people?.roster &&
-          !people?.busy &&
-          !ownerInvitations?.heldBy()
+          !people?.busy
         )
           void peopleView.refresh();
-        void enterInvites();
       },
       { signal: shell?.signal },
     );
-  /** Invites reads once per entry or explicit refresh, after People confirms this browser is the
-   * owner. An entry that meets another request in flight reads when that request settles. */
-  async function enterInvites(): Promise<void> {
-    invitesUnread = remoteItem(location.pathname)?.id === 'invites';
-    await readInvites();
-  }
-  async function readInvites(): Promise<void> {
-    if (!invitesUnread || remoteItem(location.pathname)?.id !== 'invites') return;
-    if (!page || page.access !== 'live') return;
-    if (!people?.roster && !people?.busy && !otherHold()) await peopleView?.refresh();
-    if (!mayInvite() || !invites || invites.busy || otherHold()) return;
-    invitesUnread = false;
-    await invitesView?.refresh();
-  }
-  inviteButton?.addEventListener('click', () => {
-    if (!invitesView || !mayInvite()) return;
-    if (remoteItem(location.pathname)?.id !== 'invites') {
-      shell?.navigate(new URL('/remote/invites', location.href).href);
-      // A retained draft can refuse the navigation; never create from the page it protects.
-      if (remoteItem(location.pathname)?.id !== 'invites') return;
-    }
-    void invitesView.invite();
-  });
   async function initialize(session: Session): Promise<void> {
     if (page) return;
     shell?.observedSession?.(session);
-    invitationSession = session;
     const reopen = async (): Promise<Session> => {
       const next = await reopenSession(session, { retry: 'bounded' });
       if (management(next).clientId !== page.clientId)
         throw new Error('The paired browser changed.');
       session = next;
-      invitationSession = session;
       shell?.observedSession?.(session);
-      if (invitationAttached) ownerInvitations?.(session);
       return session;
     };
     page = new ManagementPage(management(session), async () => management(await reopen()));
@@ -953,56 +825,18 @@ export async function settingsPage(
         peopleRoot,
         people,
         shell.signal,
-        () =>
-          page.access !== 'live' ||
-          page.busy ||
-          page.outcome?.state === 'unknown' ||
-          !!ownerInvitations?.heldBy(),
+        () => page.access !== 'live' || page.busy || page.outcome?.state === 'unknown',
         () => {
           if (page) render();
         },
-        document.getElementById('people-observation'),
       );
-      const invitesRoot = document.getElementById('invites-content');
-      if (invitesRoot) {
-        invites = new IssuedInvitationsPage(invitations(session), async () =>
-          invitations(await reopen()),
-        );
-        invitesView = mountInvitesPage(invitesRoot, invites, shell.signal, {
-          otherBusy: () =>
-            !mayInvite() ||
-            page.busy ||
-            page.outcome?.state === 'unknown' ||
-            !!people?.busy ||
-            people?.outcome?.state === 'unknown' ||
-            !!ownerInvitations?.heldBy(),
-          changed: () => {
-            if (page) render();
-          },
-          confirm: () => {
-            // Mock D's Invites tab is only the list: confirming happens where People keeps it.
-            if (remoteItem(location.pathname)?.id !== 'members')
-              shell?.navigate(new URL('/remote/members', location.href).href);
-            const section = document.getElementById('owner-invitation');
-            section?.scrollIntoView({ block: 'start' });
-            (
-              section?.querySelector<HTMLElement>('#invitation-candidate:not([hidden]) input') ??
-              section?.querySelector<HTMLElement>('#invitation-refresh')
-            )?.focus();
-          },
-        });
-      }
     }
     await run(() => refreshView());
     if (page.access === 'live') {
       if (remoteItem(location.pathname)?.id === 'members') await peopleView?.refresh();
-      await enterInvites();
     }
   }
   function unavailable(error: unknown, report = true): void {
-    invitationAttached = false;
-    ownerInvitations?.();
-    guide?.observe('unconfirmed');
     const capacity = capacityCopy(error instanceof RefusalError ? error : undefined);
     const ended =
       error instanceof RefusalError &&
@@ -1046,10 +880,6 @@ export async function settingsPage(
     // A landing recheck must not trigger a second management admission. Its retained port
     // recovers through the existing identity-checked path when management is read again.
     if (!page) void initialize(session).catch(unavailable);
-    else if (page.access === 'live') {
-      invitationSession = session;
-      if (invitationAttached) ownerInvitations?.(session);
-      else render();
-    }
+    else if (page.access === 'live') render();
   };
 }

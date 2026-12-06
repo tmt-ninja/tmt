@@ -7,6 +7,7 @@ const CASES: &[(&[&str], &[&str], &[&str])] = &[
     (&["rename"], &["mv"], &["worker", "reviewer"]),
     (&["room", "list"], &["room", "ls"], &[]),
     (&["room", "retire"], &["room", "rm"], &["reviewers"]),
+    (&["terminal", "list"], &["terminal", "ls"], &["worker"]),
     (
         &["extension", "uninstall"],
         &["extension", "rm"],

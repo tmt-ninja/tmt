@@ -11,6 +11,53 @@ pub(in crate::board) use details::Basis as EstimateBasis;
 pub(in crate::board) use render::open_basis;
 mod table;
 
+/// The Activity bands of `area`: the summary with its chart, the budgets, and the body below.
+pub(super) fn activity_bands(app: &App, area: ratatui::layout::Rect) -> [ratatui::layout::Rect; 3] {
+    use ratatui::layout::Rect;
+    let band_height = summary::height(app, area.width, area.height);
+    let rest = area.height - band_height;
+    let budget = allowance::budget_height(app, area.width, rest.saturating_sub(10));
+    [
+        Rect {
+            height: band_height,
+            ..area
+        },
+        Rect::new(area.x, area.y + band_height, area.width, budget),
+        Rect::new(
+            area.x,
+            area.y + band_height + budget,
+            area.width,
+            rest - budget,
+        ),
+    ]
+}
+
+/// Whether a summary band this tall draws the chart.
+pub(super) fn activity_charted(band: ratatui::layout::Rect) -> bool {
+    band.height >= summary::CHART_BAND
+}
+
+pub(super) fn paint_activity_summary(
+    frame: &mut ratatui::Frame,
+    app: &App,
+    layout: &super::activity_tab::Layout,
+) {
+    summary::paint(frame, app, layout.band);
+    allowance::paint_budgets(frame, app, layout.budgets);
+}
+
+pub(super) fn paint_activity_agents(
+    frame: &mut ratatui::Frame,
+    app: &App,
+    area: ratatui::layout::Rect,
+) {
+    table::paint(frame, app, area);
+}
+
+pub(super) fn activity_visible_rows(app: &App) -> Vec<usize> {
+    table::active_rows(app, &app.workspace_rows())
+}
+
 fn paint_grid(
     frame: &mut ratatui::Frame,
     app: &crate::board::app::App,
@@ -54,7 +101,7 @@ pub(in crate::board) struct Cache {
 struct Chart {
     key: SavingsKey,
     report: Option<Arc<Report>>,
-    points: Rc<[summary::Bucket]>,
+    points: Rc<[summary::Bar]>,
 }
 
 /// The admitted rows' saved sum is one read of one status; the projection key leaves labels out
@@ -92,7 +139,6 @@ impl SavingsKey {
 #[derive(Clone)]
 struct Projection {
     rows: Rc<[OpsTreeRow]>,
-    exchanges: Rc<[crate::board::exchange_matrix::ExchangeParticipant]>,
 }
 
 struct Key {
@@ -123,7 +169,7 @@ impl Cache {
     }
 
     /// Holds the projection `build` makes for `key`. The stale one is released first: it pins
-    /// the previous usage report through its key, and rows plus ranking are built while the
+    /// the previous usage report through its key, and rows are built while the
     /// new report is held, so keeping it would put both generations on the heap at once.
     fn rebuild(&mut self, key: Key, build: impl FnOnce() -> Projection) -> Projection {
         self.held = None;
@@ -149,19 +195,7 @@ fn projection(app: &App, snapshot: &OpsWorkspaceSnapshot) -> Projection {
     }
     cache.rebuild(key, || {
         let rows: Rc<[OpsTreeRow]> = projected_rows(app, snapshot, None).into();
-        let exchanges = crate::board::exchange_matrix::by_traffic(
-            rows.iter()
-                .filter_map(|row| {
-                    Some(crate::board::exchange_matrix::ExchangeParticipant {
-                        id: metrics::id(row)?.into(),
-                        name: row.title.clone(),
-                    })
-                })
-                .collect(),
-            metrics::report(app).and_then(|report| report.exchange.as_ref()),
-        )
-        .into();
-        Projection { rows, exchanges }
+        Projection { rows }
     })
 }
 
@@ -181,7 +215,7 @@ pub(in crate::board) fn rows(app: &App, snapshot: &OpsWorkspaceSnapshot) -> Rc<[
 
 /// The saved sum over the admitted rows, shared by the summary tiles, Details for `all` and the
 /// table's `all` row.
-pub(super) fn chart_buckets(app: &App) -> Rc<[summary::Bucket]> {
+pub(super) fn chart_bars(app: &App) -> Rc<[summary::Bar]> {
     let Some(snapshot) = app.workspace_snapshot() else {
         return Rc::from([]);
     };
@@ -205,7 +239,7 @@ pub(super) fn chart_buckets(app: &App) -> Rc<[summary::Bucket]> {
     }
     cache.chart = None;
     let ids = rows.iter().filter_map(metrics::id).collect::<Vec<_>>();
-    let points: Rc<[summary::Bucket]> = summary::capture_buckets(app, &ids).into();
+    let points: Rc<[summary::Bar]> = summary::capture_bars(app, &ids).into();
     cache.chart = Some(Chart {
         key,
         report,
@@ -229,13 +263,6 @@ pub(super) fn savings(app: &App) -> Rc<SavingsSummary> {
     let ids: Vec<_> = rows.iter().filter_map(metrics::id).collect();
     let summary = Rc::new(metrics::savings(app, &ids));
     cache.savings.insert((key, summary)).1.clone()
-}
-
-fn exchange_participants(app: &App) -> Rc<[crate::board::exchange_matrix::ExchangeParticipant]> {
-    app.workspace_snapshot().map_or_else(
-        || Rc::from([]),
-        |snapshot| projection(app, snapshot).exchanges,
-    )
 }
 
 /// Session scope uses exactly the admitted Digest identities, including its
@@ -262,7 +289,6 @@ pub(super) fn held_text(app: &crate::board::app::App) -> Rc<str> {
     let text = Rc::from(model::held_text(&app.labels, Some(&identities)));
     cache.held_text.insert((key, text)).1.clone()
 }
-pub(super) use render::{details_clock_mark, render};
 
 #[cfg(test)]
 pub(in crate::board) mod tests;

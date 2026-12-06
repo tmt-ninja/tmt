@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: a2d8054a9d19600e3e72f3a4db52fed21ca5ba0a
+sourceRevision: 447b1d21e3a214ae926e7359c4c05416157082a8
 title: Orchestration：计划、消息与任务
 ---
 
@@ -56,7 +56,7 @@ $ tmt orch focus worker-1 off
 
 <Mdx.h3 id="receiving-and-wake-up">接收与唤醒</Mdx.h3>
 
-被保留的请求仍在 inbox 中。限制解除后，Digest 可用 `you have N messages, K urgent: tmt inbox` 这样的一行提示唤醒已就绪的 agent，由 agent 读取自己的 inbox。从 sleep 切到 focus 时，可放行紧急消息并继续保留普通消息。唤醒间隔至少一秒；离线、忙碌或等待批准的 agent 继续等待。通知本身不回答请求。持续保留和放行消息需要安装 Digest 并运行其 tick。
+保留的请求仍在 inbox 中。限制解除后，Digest 可以唤醒符合条件的 agent。对于未使用 channel 且处于空闲状态的 Claude Code 或 Codex，prompt hook 会将输入的 `▚ TMT Digest · <n> items waiting · <id>` 展开成清单。在该轮读取清单，并使用原有 receipt。由 sleep 切到 focus 可以放行紧急消息，同时继续保留普通消息。唤醒至少间隔一秒。agent 离线、忙碌或等待批准而无法接收时，请求继续等待投递。唤醒提示本身不会回复请求。要持续保留和放行请求，请保持 Digest tick 运行。
 
 <Callout title="计划不是中断指令。">
   保存计划不会停止正在进行的工作，也不会让忙碌的 agent
@@ -90,10 +90,10 @@ $ tmt tick run
 $ tmt tick timer preview
 `}</Cmd>
 
-任务归属于 agent，包含日程和消息。通过 `tmt orch job` 查看、添加、编辑、暂停、恢复、重新分配或移除任务；变更在征求同意前会先预览。手动暂停会持续到明确恢复为止。例行任务策略的保留可保存一个已观察到的时段以便稍后放行，与手动暂停分开处理。请求被接受不代表已经送达或完成。
+Core 存储定时任务，包括在 Ops 中创建的任务。任务归属于 agent，包含日程和消息。通过 `tmt orch job` 查看、添加、编辑、暂停、恢复、重新分配或移除任务；变更在征求同意前会先预览。手动暂停会持续到明确恢复为止。例行任务策略的保留可保存一个已观察到的时段以便稍后放行，与手动暂停分开处理。请求被接受不代表已经送达或完成。
 
 `tmt tick` 运行当前分钟的任务、Digest 和工作区捕获；`tmt tick run` 在前台保持时钟运行，直到被中断。Ops 看板也可以负责时钟。同一时间只有一个时钟持有租约；没有时钟运行的时间不会产生待补跑的积压。系统不会自动安装定时器。若需要可选的用户级定时器，请先查看 `tmt tick timer preview`；安装或移除均需你的同意。定时器每分钟运行一次有限的 tick，不会启动独立的 Ops 空闲提醒 worker。
 
 <Mdx.h3 id="in-ops">在 Ops 中使用</Mdx.h3>
 
-打开终端 Ops 看板的 **Orchestration** 标签页，检查时段、计划、成员策略和路由。变更会显示预览供确认。CLI 也提供文本和 `--json`，便于脚本使用。
+在终端 Ops 看板中打开 **Activity**（`2`）。选择 **Who can talk to whom** 矩阵中的单元格，在行为卡片上查看发送状态及可用详情。按 `[` 和 `]` 切换到 **Rules**。在双列布局中，切换区位于矩阵与卡片之间。选择规则可查看它设置什么、何时生效以及对谁生效。确认变更前，请查看 Core 的预览。CLI 也提供文本和 `--json`，便于脚本使用。

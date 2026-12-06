@@ -1,5 +1,5 @@
 import { discussionResolvedLabel } from '../src/thread-panel.js';
-import { firstThread, listedThreads, threadKey } from '../src/comments-listing.js';
+import { cardOrder, listedThreads, threadCard, threadKey } from '../src/comments-listing.js';
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vite-plus/test';
 import { readThreads, discussionKey, type DiscussionRecord } from '../src/thread-records.js';
@@ -111,13 +111,55 @@ it('removes a resolved thread from Open even when selected', () => {
   expect(listedThreads(all, numbers, 'open', threadKey(resolved))).toEqual([open]);
   expect(listedThreads(all, numbers, 'all', null)).toEqual([resolved, open]);
   expect(listedThreads(all, numbers, 'all', threadKey(deleted))).not.toContain(deleted);
+  // The cards put open threads before resolved ones (m3, #7089).
+  expect(cardOrder(listedThreads(all, numbers, 'all', null))).toEqual([open, resolved]);
 });
 it('keeps the selected needs-you thread after acknowledgement', () => {
   const open = { ...thread(), resolved: false, status: undefined };
   const numbers = new Map([[threadKey(open), 1]]);
   expect(listedThreads([open], numbers, 'needs', threadKey(open))).toEqual([open]);
-  expect(firstThread(listedThreads([open], numbers, 'open', null))).toBe(open);
-  expect(firstThread([])).toBeUndefined();
+});
+/** A comment as the list reads it: who, what and when. */
+const comment = (at: string, body = 'A comment.', deviceName = 'Ben') =>
+  ({
+    kind: 'comment',
+    messageId: `m${at}`,
+    body,
+    at,
+    deviceName,
+    deleted: false,
+    ref: { writer: 'writer', id: `m${at}` },
+  }) as unknown as ReturnType<typeof thread>['comments'][number];
+it('orders open threads by their newest comment or agent reply (#7089)', () => {
+  const base = { ...thread(), resolved: false, status: undefined };
+  const make = (id: string, at: string) => ({
+    ...base,
+    threadId: id,
+    ref: { ...base.ref, id },
+    at: '1',
+    comments: [comment(at)],
+  });
+  const older = make('older', '100');
+  const newer = make('newer', '200');
+  expect(cardOrder([older, newer])).toEqual([newer, older]);
+  const reply = { thread: 'older', reply: 'Done.', issuedAt: 300, agentName: 'Atlas' };
+  expect(cardOrder([older, newer], [reply as never])).toEqual([older, newer]);
+});
+it('draws a card from the quote, the latest message and a quiet count or state (#7089)', () => {
+  const base = { ...thread(), resolved: false, status: undefined };
+  const open = { ...base, comments: [comment('100', 'Too slow.')] };
+  const card = threadCard(open, { asks: [] });
+  expect(card).toMatchObject({ author: 'Ben', message: 'Too slow.', meta: '1 message' });
+  const reply = { thread: open.threadId, reply: 'Fixed.', issuedAt: 200, agentName: 'Atlas' };
+  expect(threadCard(open, { asks: [reply as never] })).toMatchObject({
+    author: 'Atlas',
+    message: 'Fixed.',
+    meta: 'Atlas replied · 2 messages',
+  });
+  expect(threadCard({ ...open, resolved: true }, { asks: [] })).toMatchObject({
+    meta: 'Resolved · 1 message',
+    resolved: true,
+  });
 });
 
 it('Discussion resolved line shows the actor and relative time when available', () => {

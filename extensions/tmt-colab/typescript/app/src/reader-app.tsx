@@ -391,7 +391,11 @@ export function ReaderApp({
           <section className="page">
             <div className="workspace" data-reader-blocks={structured || undefined}>
               {(phone || structured) && (
-                <MobileWorkTitle title={title || text.unknownPageTitle} onSize={setWorkBandSize} />
+                <MobileWorkTitle
+                  title={title || text.unknownPageTitle}
+                  icon={view?.icon}
+                  onSize={setWorkBandSize}
+                />
               )}
               <div className="canvas">
                 {phone && outlineNode && <div className="reader-outline">{outlineNode}</div>}

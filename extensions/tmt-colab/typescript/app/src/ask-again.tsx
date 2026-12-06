@@ -12,6 +12,13 @@ export type AskAgainInput = Pick<
   'quote' | 'comment' | 'title' | 'url'
 > & { context: CommentContext; batch?: AnswerBatchContext };
 
+/** A saved thread can keep the retry fence while its action is unmounted. */
+export interface AskAgainRetry {
+  pending: boolean;
+  begin(): boolean;
+  end(): void;
+}
+
 /** One explicit parent action, shared by local failures and signed refusals.
  * It prepares a new operation for the original UUID pair, never a comment. */
 export function AskAgainAction({
@@ -20,6 +27,7 @@ export function AskAgainAction({
   input,
   recipient,
   retryOf,
+  retry,
   settled,
 }: {
   binding?: AskBinding;
@@ -27,6 +35,8 @@ export function AskAgainAction({
   input: AskAgainInput;
   recipient: { machine: string; agent: string };
   retryOf: string | null;
+  retry?: AskAgainRetry;
+  /** Reports an attempted Send to its request owner even if this action has left the view. */
   settled?(outcome: Awaited<ReturnType<PreviewAttempt['send']>>): void;
 }) {
   const label = useContext(ConversationPresentation) === 'chat' ? text.chatRetry : undefined;
@@ -51,7 +61,7 @@ export function AskAgainAction({
     setError(false);
   }, [binding]);
   async function send() {
-    if (!binding || blocked || sending.current || uncertain) return;
+    if (!binding || blocked || sending.current || uncertain || (retry && !retry.begin())) return;
     sending.current = true;
     setBusy(true);
     setError(false);
@@ -88,8 +98,8 @@ export function AskAgainAction({
       } catch {
         outcome = { state: 'uncertain' };
       }
-      if (!active.current || owner.current !== binding) return;
       settled?.(outcome);
+      if (!active.current || owner.current !== binding) return;
       if (outcome.adopted !== false) {
         keepBusy = true;
         if (outcome.adopted !== true) setUncertain(true);
@@ -99,6 +109,7 @@ export function AskAgainAction({
     } catch {
       if (current()) setError(true);
     } finally {
+      retry?.end();
       if (active.current && owner.current === binding) {
         setBusy(keepBusy);
         if (!keepBusy) sending.current = false;
@@ -118,8 +129,8 @@ export function AskAgainAction({
           variant="text"
           label={label ?? text.askAgain}
           icon={label ? undefined : <Send />}
-          busy={busy}
-          disabled={!binding || blocked}
+          busy={busy || retry?.pending}
+          disabled={!binding || blocked || retry?.pending}
           onActivate={(event) => {
             if (event.isTrusted) void send();
           }}

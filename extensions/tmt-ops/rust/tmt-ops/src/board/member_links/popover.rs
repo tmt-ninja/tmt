@@ -304,10 +304,13 @@ impl App {
                 Choice::CommandCopy(command),
             ),
             Target::Member(_)
+            | Target::Terminal(_)
             | Target::Work(_)
             | Target::Checklist(_)
             | Target::FenceCopy { .. }
-            | Target::FenceRun { .. } => {
+            | Target::FenceRun { .. }
+            | Target::TalkRun { .. }
+            | Target::TerminalSend { .. } => {
                 return Effect::None;
             }
         };
@@ -530,12 +533,15 @@ mod tests {
             .filter_map(|hit| match &hit.target {
                 Target::Url(url) => Some((hit.area, url.clone())),
                 Target::Member(_)
+                | Target::Terminal(_)
                 | Target::Work(_)
                 | Target::Checklist(_)
                 | Target::File(_)
                 | Target::Command(_)
                 | Target::FenceCopy { .. }
-                | Target::FenceRun { .. } => None,
+                | Target::FenceRun { .. }
+                | Target::TalkRun { .. }
+                | Target::TerminalSend { .. } => None,
             })
             .collect()
     }

@@ -103,7 +103,7 @@ pub(in crate::board) fn fixture(scene: &str, look: Look, now_ms: u64) -> App {
                     request: REQUEST.into(),
                     disposition: Disposition::Sent,
                     passthrough: false,
-                    message_state_label: None,
+                    message_state: None,
                     can_send_now: false,
                     working: false,
                     fallback: None,
@@ -185,18 +185,21 @@ fn chat_fixture(scene: &str, look: Look, now_ms: u64) -> App {
                     Disposition::Sent
                 },
                 passthrough: !fallback,
-                message_state_label: Some(
-                    if fallback {
-                        "✗ not sent, the agent could not be reached"
-                    } else if scene == "chat-bound" {
-                        "⠹ the agent has started on it"
-                    } else if scene == "chat-unbound" {
-                        "✓ session not bound · run: tmt resume -- night-2"
-                    } else {
-                        "✓ delivered"
-                    }
-                    .into(),
-                ),
+                message_state: Some(if fallback {
+                    DeliveryFeedback::new(
+                        FeedbackState::NotSent,
+                        "not sent, the agent could not be reached",
+                    )
+                } else if scene == "chat-bound" {
+                    DeliveryFeedback::new(FeedbackState::Working, "the agent has started on it")
+                } else if scene == "chat-unbound" {
+                    DeliveryFeedback::new(
+                        FeedbackState::Delivered,
+                        "session not bound · run: tmt resume -- night-2",
+                    )
+                } else {
+                    DeliveryFeedback::new(FeedbackState::Delivered, "delivered")
+                }),
                 can_send_now: false,
                 working: scene == "chat-bound",
                 fallback: fallback.then(|| "There is no live pane.".into()),
@@ -492,7 +495,10 @@ fn core_text_changes_reach_live_and_restored_chat_without_local_activity_inferen
                 let mut state = app.conversation.borrow_mut();
                 let session = state.sessions.values_mut().next().unwrap();
                 session.observe_progress("night-2", None, NOW, true);
-                assert_eq!(session.outgoing[0].status(), format!("⠹ {text}"));
+                assert_eq!(
+                    session.outgoing[0].status().to_string(),
+                    format!("⠹ {text}")
+                );
                 // Core's words stay the status; only the leading working mark moves.
                 assert!(matches!(
                     session.outgoing[0]
@@ -545,16 +551,19 @@ fn core_text_overrides_every_accepted_disposition_but_missing_state_keeps_the_lo
         };
         accepted.disposition = disposition;
         accepted.passthrough = false;
-        accepted.message_state_label = Some("Core owns these exact words.".into());
+        accepted.message_state = Some(DeliveryFeedback::new(
+            FeedbackState::Unknown,
+            "Core owns these exact words.",
+        ));
         entry.sending_held = true;
-        assert_eq!(entry.status(), "Core owns these exact words.");
+        assert_eq!(entry.status().to_string(), "Core owns these exact words.");
         entry.sending_held = false;
         let Some(Ok(accepted)) = &mut entry.outcome else {
             unreachable!()
         };
-        accepted.message_state_label = None;
-        entry.feedback = "legacy delivered line".into();
-        assert!(!entry.status().is_empty());
+        accepted.message_state = None;
+        entry.feedback = DeliveryFeedback::new(FeedbackState::Unknown, "legacy delivered line");
+        assert!(!entry.status().text.is_empty());
     }
 }
 
@@ -803,7 +812,10 @@ fn one_turn_for_three_sends(restored: bool, now: u64) -> App {
                     request: TURN_REQUESTS[index].into(),
                     disposition: Disposition::Sent,
                     passthrough: true,
-                    message_state_label: Some("✓ delivered".into()),
+                    message_state: Some(crate::requests::DeliveryFeedback::new(
+                        crate::requests::FeedbackState::Delivered,
+                        "delivered",
+                    )),
                     can_send_now: false,
                     working: false,
                     fallback: None,
@@ -979,7 +991,10 @@ fn sends_scene(restored: bool, specs: &[Spec]) -> App {
                 request: request(index),
                 disposition: Disposition::Sent,
                 passthrough: true,
-                message_state_label: Some("✓ delivered".into()),
+                message_state: Some(crate::requests::DeliveryFeedback::new(
+                    crate::requests::FeedbackState::Delivered,
+                    "delivered",
+                )),
                 can_send_now: false,
                 working: false,
                 fallback: None,
@@ -1217,7 +1232,7 @@ fn a_failed_send_stays_visible_in_place_with_its_own_error_and_ends_the_block() 
         assert_eq!(count_rows(&rows, "you → worker"), 3, "{shown}");
         let (broken, error, third) = (
             row_of(&rows, "broken message"),
-            row_of(&rows, "✗ not delivered"),
+            row_of(&rows, "✕ not delivered"),
             row_of(&rows, "third message"),
         );
         assert!(

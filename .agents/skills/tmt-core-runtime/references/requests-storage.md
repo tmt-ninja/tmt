@@ -109,12 +109,9 @@ run receipts. Its writer revalidates current configuration, ownership, revision
 and proposed squad-ID allocation before canonical dispatch acceptance. Hook
 registration uses the proposed selector before apply; a stale preview allocates
 nothing. Request acceptance, held-slot settlement and wake spacing share the
-existing request transaction; no transaction spans an external wake. Exact import
-readback proves the source digest, counters and complete mapping before Ops
-publishes its redirect. A confirmed missing receipt resumes the same immutable
-source import; an uncertain read does not. Scheduled runs validate the stored
-calendar and five-minute observation bound, except for the exact held slot.
-Frozen source state is not a second live job store.
+existing request transaction; no transaction spans an external wake. Scheduled
+runs validate the stored calendar and five-minute observation bound, except for the
+exact held slot.
 
 Adapter `tick` owns the explicit finite/foreground process lifetime and kernel
 lease. All component children are joined before release, and one increasing
@@ -452,9 +449,9 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   clears local runtime overrides only.
 - The global `theme` object is presentation: `ConfigFiles::theme` checks only its shape (a wrong
   one is a `ThemeProblem`, never a configuration error), `config show` reports `themeError` and
-  still succeeds because Squad reads it, and `tmt` configures the process theme once only when
+  still succeeds because Ops reads it, and `tmt` configures the process theme once only when
   stdout or stderr is a terminal and `theme.base` is set. `appearance::parse` rejects `auto`; the
-  shared parser accepts it for `squad.toml`. `tmt-cli-style::theme::background` is pure parsing over
+  shared parser accepts it for `ops.toml`. `tmt-cli-style::theme::background` is pure parsing over
   injected read and clock functions; the executable owns terminal I/O. Only `tmt-cli-style` names
   colors, which the architecture test (`colors`) enforces for every production crate.
 

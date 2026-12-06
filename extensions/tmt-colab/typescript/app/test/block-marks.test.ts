@@ -64,6 +64,12 @@ describe('inline marks as the serve keeps them (#6005)', () => {
       { op: 'text', id: 'p', format: { from: 3, to: 4, mark: 'bold', value: true } },
     ]);
     expect(typedMarks('p', 'ab', 'ab', [bold(0, 2)])).toEqual([]);
+    // Typing where a typed Markdown conversion closed a construct starts plain text (#7218); typing
+    // anywhere else still takes the marks before it.
+    expect(typedMarks('p', 'ab', 'ab c', [bold(0, 2)], 2)).toEqual([]);
+    expect(typedMarks('p', 'ab', 'aXb', [bold(0, 2)], 2)).toEqual([
+      { op: 'text', id: 'p', format: { from: 1, to: 2, mark: 'bold', value: true } },
+    ]);
   });
 
   it('a text op and its format ops draw as the serve applies them', () => {

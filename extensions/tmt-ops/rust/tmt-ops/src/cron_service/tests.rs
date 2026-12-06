@@ -1,138 +1,6 @@
 use super::test_support::*;
 use super::*;
-use crate::test_support::{replace_stored_jobs, stored_jobs};
 use std::fs;
-
-#[test]
-fn legacy_cron_migration_drops_only_a_missing_counter_and_retains_live_jobs() {
-    let f = Fixture::new();
-    let legacy = json!({
-        "version": 1,
-        "counters": {"product": 7, "retired": 4},
-        "jobs": [{
-            "id": "c3", "squad": "product", "roomId": ROOM, "ownerId": WORKER,
-            "message": "legacy exact text", "revision": 2, "state": "on", "pause": null,
-            "schedule": {"kind": "every", "seconds": 1800, "anchorMs": 0, "from": null, "zone": "UTC"}
-        }]
-    });
-    f.seed_legacy(legacy.to_string().as_bytes());
-    let listed = list_jobs(&f.core, &f.config, None, 100).unwrap();
-    assert_eq!(listed.jobs.len(), 1);
-    assert_eq!(listed.jobs[0].job.message, "legacy exact text");
-    let migrated: Value = serde_json::from_slice(
-        &Store::new(&f.directory.join("ops"))
-            .unwrap()
-            .frozen_for_core()
-            .unwrap()
-            .unwrap()
-            .bytes,
-    )
-    .unwrap();
-    assert_eq!(migrated["version"], 2, "the retained import source is v2");
-    assert_eq!(migrated["counters"][ROOM], 7);
-    assert_eq!(migrated["counters"].as_object().unwrap().len(), 1);
-    assert!(migrated["jobs"][0].get("squad").is_none());
-}
-
-#[test]
-fn legacy_jobs_keep_their_room_after_a_name_is_reused() {
-    let f = Fixture::new();
-    let retired = "55555555-5555-4555-8555-555555555555";
-    let legacy = json!({"version": 1, "counters": {"product": 7}, "jobs": [{
-        "id":"c1", "squad":"product", "roomId":retired, "ownerId":WORKER,
-        "message":"original room", "revision":1, "state":"on", "pause":null,
-        "schedule":{"kind":"every", "seconds":1800, "anchorMs":0, "from":null, "zone":"UTC"}
-    }]});
-    f.seed_legacy(legacy.to_string().as_bytes());
-    let listed = list_jobs(&f.core, &f.config, None, 100).unwrap();
-    assert!(
-        listed.jobs.is_empty(),
-        "replacement room must not inherit the old job"
-    );
-    let migrated: Value = serde_json::from_slice(
-        &Store::new(&f.directory.join("ops"))
-            .unwrap()
-            .frozen_for_core()
-            .unwrap()
-            .unwrap()
-            .bytes,
-    )
-    .unwrap();
-    assert_eq!(migrated["jobs"][0]["roomId"], retired);
-    assert_eq!(migrated["counters"][retired], 7);
-}
-
-#[test]
-fn conflict_export_warns_once_per_cli_and_board_channel() {
-    let f = Fixture::new();
-    let make = |id: &str, squad: &str| {
-        json!({
-            "id":id,"squad":squad,"roomId":ROOM,"ownerId":WORKER,
-            "message":squad,"revision":1,"state":"on","pause":null,
-            "schedule":{"kind":"every","seconds":1800,"anchorMs":0,"from":null,"zone":"UTC"}
-        })
-    };
-    let legacy = json!({"version":1,"counters":{"product":7,"old-name":12},
-        "jobs":[make("c1","product"),make("c1","old-name"),make("c2","product")]});
-    let bytes = serde_json::to_vec(&legacy).unwrap();
-    f.seed_legacy(&bytes);
-    ready(&f.core).unwrap();
-    ready(&f.core).unwrap();
-    let first = list_jobs(&f.core, &f.config, None, 100).unwrap();
-    assert_eq!(first.jobs.len(), 1);
-    assert_eq!(first.jobs[0].job.id(), "c2");
-    assert_eq!(first.warnings.len(), 1);
-    let message = &first.warnings[0].message;
-    let exports: Vec<_> = fs::read_dir(f.directory.join("ops/cron"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("jobs-conflict-")
-        })
-        .collect();
-    assert_eq!(exports.len(), 1);
-    assert!(message.contains(exports[0].to_str().unwrap()));
-    assert_eq!(fs::read(&exports[0]).unwrap(), bytes);
-    let migrated: Value = serde_json::from_slice(
-        &Store::new(&f.directory.join("ops"))
-            .unwrap()
-            .frozen_for_core()
-            .unwrap()
-            .unwrap()
-            .bytes,
-    )
-    .unwrap();
-    assert_eq!(migrated["counters"][ROOM], 12);
-    assert!(
-        list_jobs(&f.core, &f.config, None, 100)
-            .unwrap()
-            .warnings
-            .is_empty()
-    );
-    f.core.paths.use_board_notices();
-    assert!(
-        list_jobs(&f.core, &f.config, None, 100)
-            .unwrap()
-            .warnings
-            .is_empty()
-    );
-    assert!(
-        f.core
-            .paths
-            .take_cron_notice()
-            .unwrap()
-            .contains(exports[0].to_str().unwrap())
-    );
-    assert!(
-        list_jobs(&f.core, &f.config, None, 100)
-            .unwrap()
-            .warnings
-            .is_empty()
-    );
-}
 
 #[test]
 fn missing_squad_owner_is_listed_paused_and_readding_it_does_not_resume() {
@@ -235,7 +103,6 @@ fn failed_or_incomplete_owner_observation_never_claims_missing_or_changes_jobs()
     for malformed in [false, true] {
         let f = Fixture::new();
         let job = f.add(&f.actor(USER), WORKER).unwrap().job.job;
-        let before = stored_jobs(&f.directory);
         let before_jobs = f.current_jobs();
         f.change_model(|model| {
             if malformed {
@@ -246,7 +113,6 @@ fn failed_or_incomplete_owner_observation_never_claims_missing_or_changes_jobs()
         });
         assert!(list_jobs(&f.core, &f.config, Some("product"), 100).is_err());
         assert!(authorize_write(&f.core, &JobKey::of(&job), &f.actor(USER), job.revision).is_err());
-        assert_eq!(stored_jobs(&f.directory), before);
         assert_eq!(f.current_jobs(), before_jobs);
     }
 }
@@ -262,8 +128,11 @@ fn reads_are_unrestricted_and_actor_admission_never_falls_back_from_a_member() {
     );
     assert!(f.current_jobs().jobs().is_empty());
     assert!(
-        f.model()["jobCounters"].as_object().unwrap().is_empty(),
-        "empty-source adoption allocates no job selector"
+        f.model()
+            .get("jobCounters")
+            .and_then(|counters| counters.as_object())
+            .is_none_or(|counters| counters.is_empty()),
+        "a read allocates no job selector"
     );
     let bytes = fs::read(f.config.path()).unwrap();
     f.change_model(|m| m["caller"] = json!(WORKER));
@@ -295,7 +164,6 @@ fn locked_revision_room_and_membership_guards_preserve_the_published_job() {
     let user = f.actor(USER);
     let job = f.add(&user, WORKER).unwrap().job.job;
     let paused = f.mutate(&user, &job, Mutation::Pause).unwrap().job.job;
-    let before = stored_jobs(&f.directory);
     let before_jobs = f.current_jobs();
     assert_eq!(
         f.mutate(&user, &job, Mutation::Resume).err().unwrap().code,
@@ -317,7 +185,6 @@ fn locked_revision_room_and_membership_guards_preserve_the_published_job() {
         "ROOM_NOT_FOUND"
     );
     assert_eq!(f.add(&user, WORKER).err().unwrap().code, "ROOM_NOT_FOUND");
-    assert_eq!(stored_jobs(&f.directory), before);
     assert_eq!(f.current_jobs(), before_jobs);
     let calls = f.model()["calls"].as_array().unwrap().clone();
     // Final admission is Core's writer fence. Ops must never hold its private
@@ -623,43 +490,6 @@ fn membership_service_pauses_before_leave_and_keeps_other_metadata() {
 }
 
 #[test]
-fn failed_pause_publication_refuses_membership_leave() {
-    let f = Fixture::new();
-    f.add(&f.actor(USER), WORKER).unwrap();
-    // A real store failure must happen before the public leave command.
-    replace_stored_jobs(&f.directory, b"not a cron document");
-    let selected = Squad {
-        name: "product".into(),
-        room_id: ROOM.into(),
-    };
-    let error = crate::membership::remove(&f.core, &selected, WORKER)
-        .err()
-        .unwrap();
-    assert_eq!(error.code, "SQUAD_CRON_STORE_INVALID");
-    assert!(f.model()["rosterWithout"].as_array().unwrap().is_empty());
-    assert!(
-        !f.model()["calls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|call| call["command"][0] == "room" && call["command"][1] == "leave")
-    );
-}
-
-#[test]
-fn a_busy_store_names_its_cause_and_the_one_retry() {
-    let what =
-        "Another Ops process still holds the cron store lock after 5 s, so nothing was saved.";
-    let error = SquadError::from(cron::Error {
-        code: cron::STORE_BUSY.into(),
-        message: what.into(),
-    });
-    assert_eq!(error.code, "SQUAD_CRON_STORE_BUSY");
-    assert_eq!(error.human(), (what, Some("Run the same command again.")));
-    assert_eq!(error.message, format!("{what} Run the same command again."));
-}
-
-#[test]
 fn lost_leave_response_keeps_pause_and_reports_unknown_without_replaying() {
     let f = Fixture::new();
     f.add(&f.actor(USER), WORKER).unwrap();
@@ -711,7 +541,6 @@ fn member_display_rename_refreshes_owner_name_without_moving_timer_state() {
     let f = Fixture::new();
     let user = f.actor(USER);
     let job = f.add(&user, WORKER).unwrap().job.job;
-    let before = stored_jobs(&f.directory);
     let before_jobs = f.current_jobs();
     f.change_model(|model| {
         let member = model["members"]
@@ -728,7 +557,6 @@ fn member_display_rename_refreshes_owner_name_without_moving_timer_state() {
     assert_eq!(current.owner_name.as_deref(), Some("renamed-worker"));
     assert_eq!(current.job, job);
     assert!(!current.owner_missing);
-    assert_eq!(stored_jobs(&f.directory), before);
     assert_eq!(f.current_jobs(), before_jobs);
     let next = f.add(&user, WORKER).unwrap().job.job;
     assert_eq!(next.id(), "c2");
@@ -736,167 +564,135 @@ fn member_display_rename_refreshes_owner_name_without_moving_timer_state() {
     assert_eq!(next.room_id, job.room_id);
 }
 
-#[test]
-fn deferred_legacy_reads_keep_jobs_and_holder_without_core_adoption() {
-    for version in [1, 2] {
-        let f = Fixture::new();
-        let mut document = json!({"version":2,"counters":{ROOM:1},"jobs":[{
-            "id":"c1","roomId":ROOM,"ownerId":WORKER,"message":"legacy exact text",
-            "revision":1,"state":"on","pause":null,
-            "schedule":{"kind":"every","seconds":60,"anchorMs":0,"from":null,"zone":"UTC"}
-        }]});
-        if version == 1 {
-            document["version"] = json!(1);
-            document["counters"] = json!({"product":1});
-            document["jobs"][0]["squad"] = json!("product");
-        }
-        let source = document.to_string().into_bytes();
-        crate::migration::paths(&f.core, None).unwrap();
-        f.seed_legacy(&source);
-        fs::rename(f.directory.join("ops"), f.directory.join("squad")).unwrap();
-        fs::rename(f.directory.join("ops.toml"), f.directory.join("squad.toml")).unwrap();
-        for name in [".ops-paths-v1", ".ops-paths-cutover-v1"] {
-            fs::remove_file(f.directory.join(name)).unwrap();
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
-        let lease = tmt_ops::cron::Clock::new(&f.directory.join("squad"))
-            .unwrap()
-            .acquire(now, 123, Some("%41".into()), "0.1.0")
-            .unwrap()
-            .unwrap();
-        let held = fs::read(f.directory.join("squad/cron/clock.json")).unwrap();
-        let core = Core::at(f.core.executable().into());
-        let config = Config::load(&core).unwrap();
-        let listed = list_jobs(&core, &config, Some("product"), now + 1)
-            .expect("a deferred legacy list remains readable without adoption");
-        assert_eq!(listed.jobs.len(), 1);
-        assert_eq!(listed.jobs[0].job.message, "legacy exact text");
-        let shown = show_job(
-            &core,
-            &config,
-            &JobKey {
-                room_id: ROOM.into(),
-                id: "c1".into(),
+fn delete_product(f: &Fixture) -> crate::membership::Outcome {
+    crate::membership::workspace::apply(
+        &f.core,
+        &mut f.config.clone(),
+        crate::membership::workspace::Operation::DeleteSquad {
+            room: crate::membership::workspace::RoomTarget {
+                id: ROOM.into(),
+                name: "product".into(),
+                revision: 1,
             },
-            now + 1,
-        )
-        .unwrap();
-        assert_eq!(shown.job, listed.jobs[0].job);
-        assert_eq!(
-            fs::read(f.directory.join("squad/cron/clock.json")).unwrap(),
-            held
-        );
-        assert!(!f.directory.join("ops").exists());
-        assert!(
-            f.current_jobs().jobs().is_empty(),
-            "read-only legacy projection cannot import a job"
-        );
-        let old = Store::new(&f.directory.join("squad")).unwrap();
-        assert!(old.frozen_for_core().unwrap().is_none());
-        let db = rusqlite::Connection::open_with_flags(
-            f.directory.join("squad/ops.db"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .unwrap();
-        let retained: Vec<u8> = db
-            .query_row(
-                "SELECT body FROM documents WHERE kind='cron' AND key=''",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            retained, source,
-            "deferred projection must preserve the exact source bytes"
-        );
-        lease.release().unwrap();
-    }
+            members: vec![LEAD.into(), WORKER.into(), USER.into()],
+            publication: None,
+        },
+    )
+    .unwrap()
+}
+
+fn commands(f: &Fixture) -> Vec<String> {
+    f.model()["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|call| call["command"].as_array())
+        .filter(|command| command[0] == "room")
+        .map(|command| {
+            let words: Vec<_> = command.iter().filter_map(|word| word.as_str()).collect();
+            let target = words
+                .iter()
+                .position(|word| *word == "--identity")
+                .map_or(words[2], |at| words[at + 1]);
+            format!("{} {target}", words[1])
+        })
+        .collect()
 }
 
 #[test]
-fn a_superseded_load_leaves_the_source_frozen_for_the_next_load() {
+fn deleting_a_squad_moves_every_agent_before_the_room_retires() {
     let f = Fixture::new();
-    f.seed_legacy(
-        json!({"version":2,"counters":{ROOM:1},"jobs":[{
-            "id":"c1","roomId":ROOM,"ownerId":WORKER,"message":"retained source",
-            "revision":1,"state":"on","pause":null,
-            "schedule":{"kind":"every","seconds":1800,"anchorMs":0,"from":null,"zone":"UTC"}
-        }]})
-        .to_string()
-        .as_bytes(),
+    f.add(&f.actor(USER), WORKER).unwrap();
+    let outcome = delete_product(&f);
+    assert!(outcome.complete);
+    assert_eq!(outcome.document["closed"], true);
+    assert!(f.model()["calls"].as_array().unwrap().iter().any(|call| {
+        call["request"]["operation"] == "rooms.retire"
+            && call["request"]["input"] == json!({"roomId":ROOM,"expectedRevision":4})
+    }));
+    assert_eq!(
+        commands(&f),
+        [
+            format!("leave {LEAD}"),
+            format!("leave {WORKER}"),
+            format!("leave {USER}"),
+        ]
     );
-    f.change_model(|m| m["importFailure"] = json!(true));
-    assert!(list_jobs(&f.core, &f.config, None, 100).is_err());
-    let store = Store::new(&f.directory.join("ops")).unwrap();
-    let frozen = store.frozen_for_core().unwrap().unwrap();
-    f.change_model(|m| m["importFailure"] = json!(false));
-
-    let cancellation = crate::runner::Cancellation::default();
-    cancellation.cancel();
-    let cancelled = f
-        .core
-        .cancellable(cancellation)
-        .api("tick.status", json!({}))
-        .unwrap_err();
-    assert!(cancelled.was_cancelled());
-    let surfaced = adoption::recovery(&frozen, cancelled);
-    assert!(surfaced.was_cancelled(), "{surfaced}");
-    assert_ne!(surfaced.code, "SQUAD_CRON_CUTOVER_UNCONFIRMED");
-    assert_eq!(store.frozen_for_core().unwrap().unwrap(), frozen);
-    assert!(store.core_redirect().unwrap().is_none());
-
-    let listed = list_jobs(&f.core, &f.config, None, 100).unwrap();
-    assert_eq!(listed.jobs.len(), 1);
-    assert_eq!(listed.jobs[0].job.message, "retained source");
+    assert_eq!(
+        f.model()["members"][1]["metadata"],
+        json!({}),
+        "lead marker cleared"
+    );
+    assert_eq!(f.current_jobs().jobs()[0].state(), "paused");
 }
 
 #[test]
-fn a_frozen_import_recovers_after_publication_or_readback_failure_without_new_jobs() {
-    for fault in ["importFailure", "importReadbackFailure"] {
-        let f = Fixture::new();
-        let source = json!({"version":2,"counters":{ROOM:1},"jobs":[{
-            "id":"c1","roomId":ROOM,"ownerId":WORKER,"message":"retained source",
-            "revision":1,"state":"on","pause":null,
-            "schedule":{"kind":"every","seconds":1800,"anchorMs":0,"from":null,"zone":"UTC"}
-        }]});
-        f.seed_legacy(source.to_string().as_bytes());
-        f.change_model(|m| m[fault] = json!(true));
-        assert!(matches!(list_jobs(&f.core, &f.config, None, 100),
-            Err(error) if error.code == "SQUAD_CRON_CUTOVER_UNCONFIRMED"));
-        let store = Store::new(&f.directory.join("ops")).unwrap();
-        let frozen = store.frozen_for_core().unwrap().unwrap();
-        assert!(store.core_redirect().unwrap().is_none());
-        let accepted = f.model()["jobs"].as_object().map_or(0, |jobs| jobs.len());
-        assert_eq!(accepted, usize::from(fault == "importReadbackFailure"));
-        // An uncertain read is not absence and cannot trigger another apply.
-        if fault == "importReadbackFailure" {
-            assert!(list_jobs(&f.core, &f.config, None, 100).is_err());
-        }
-        f.change_model(|m| m[fault] = json!(false));
-        let listed = list_jobs(&f.core, &f.config, None, 100).unwrap();
-        assert_eq!(listed.jobs.len(), 1);
-        assert_eq!(listed.jobs[0].job.message, "retained source");
-        assert_eq!(store.frozen_for_core().unwrap().unwrap(), frozen);
-        assert!(store.core_redirect().unwrap().is_some());
-        let model = f.model();
-        assert_eq!(model["jobImports"].as_object().unwrap().len(), 1);
-        assert_eq!(model["jobs"].as_object().unwrap().len(), 1);
-        let applies = model["importCommands"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|args| args.as_array().unwrap().iter().any(|arg| arg == "--yes"))
-            .collect::<Vec<_>>();
-        assert_eq!(applies.len(), if fault == "importFailure" { 2 } else { 1 });
-        for args in applies {
-            let args = args.as_array().unwrap();
-            let source_id = args.iter().position(|arg| arg == "--source-id").unwrap();
-            let digest = args.iter().position(|arg| arg == "--digest").unwrap();
-            assert_eq!(args[source_id + 1], frozen.source_id);
-            assert_eq!(args[digest + 1], frozen.source_digest);
-        }
-    }
+fn delete_squad_preview_and_noninteractive_refusal_leave_members_untouched() {
+    use crate::consent::Consent;
+    let f = Fixture::new();
+    let delete = |print| {
+        crate::membership::workspace::delete_command(
+            &f.core,
+            "product",
+            print,
+            Consent::Unavailable,
+            Consent::Unavailable,
+        )
+    };
+    let preview = delete(true).unwrap();
+    assert_eq!(preview.document["roomId"], ROOM);
+    assert_eq!(preview.document["members"].as_array().unwrap().len(), 3);
+    assert_eq!(delete(false).unwrap_err().code, "SQUAD_CONSENT_REQUIRED");
+    assert!(commands(&f).is_empty());
+    assert!(f.model()["roomRetired"].is_null());
+}
+
+#[test]
+fn delete_command_retires_an_already_empty_squad_without_removing_anyone() {
+    use crate::consent::Consent;
+    let f = Fixture::new();
+    f.change_model(|model| model["rosterWithout"] = json!([LEAD, WORKER, USER]));
+    let outcome = crate::membership::workspace::delete_command(
+        &f.core,
+        "product",
+        false,
+        Consent::Given,
+        Consent::Unavailable,
+    )
+    .unwrap();
+    assert!(outcome.complete);
+    assert_eq!(outcome.document["closed"], true);
+    assert_eq!(outcome.document["moved"], json!([]));
+    assert!(commands(&f).is_empty());
+    assert_eq!(f.model()["roomRetired"], true);
+}
+
+#[test]
+fn delete_squad_never_retires_with_a_stale_final_revision() {
+    let f = Fixture::new();
+    f.change_model(|model| model["joinDuringRetire"] = json!(true));
+    let outcome = delete_product(&f);
+    assert!(!outcome.complete);
+    assert_eq!(outcome.document["closed"], false);
+    assert_eq!(
+        outcome.document["failed"]["error"]["code"],
+        "ROOM_REVISION_CONFLICT"
+    );
+    assert_eq!(outcome.document["moved"].as_array().unwrap().len(), 3);
+    assert!(f.model()["roomRetired"].is_null());
+}
+
+#[test]
+fn a_failed_move_stops_the_deletion_and_keeps_the_room() {
+    let f = Fixture::new();
+    f.change_model(|model| model["leaveFailureFor"] = json!(WORKER));
+    let outcome = delete_product(&f);
+    assert!(!outcome.complete);
+    assert_eq!(outcome.document["moved"][0]["id"], LEAD);
+    assert_eq!(outcome.document["failed"]["id"], WORKER);
+    assert_eq!(
+        commands(&f),
+        [format!("leave {LEAD}"), format!("leave {WORKER}")]
+    );
+    assert!(f.model()["roomRetired"].is_null());
 }

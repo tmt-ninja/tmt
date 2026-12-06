@@ -25,7 +25,7 @@ import { Fold } from './fold.js';
 import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-protocol.js';
 import type { PageView } from './transport.js';
 import { Frames } from './frames.js';
-import { SYNC_DISCONNECTED } from './connection-state.js';
+import { ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { recoveryDiagnostics, type ClientDrop } from './recovery-diagnostics.js';
 import { hex } from './export.js';
 import {
@@ -35,6 +35,7 @@ import {
   UPDATE_ENVELOPE_BYTES,
   type ObjectEntry,
   type ReceivedEntry,
+  type PreparedUpdate,
 } from './objects.js';
 import {
   compactReport,
@@ -132,6 +133,48 @@ export const SYNC_ERROR_CODES = [
 
 /** A connection owns one reader/Worker. Queued messages and all local Worker
  * requests share one executor; no authority or keys enter the decoder. */
+/** Same-tab state from an admitted, idle transport. It includes no socket work or epoch keys. */
+function broadcastEntry(frame: Record<string, unknown>) {
+  exactKeys(frame, [
+    'version',
+    'type',
+    'space',
+    'page',
+    'epoch',
+    'streamId',
+    'seq',
+    'envelopeHash',
+    'envelope',
+    ...(Object.hasOwn(frame, 'chains') ? ['chains'] : []),
+  ]);
+  const pos = { streamId: frame.streamId, seq: frame.seq, envelopeHash: frame.envelopeHash };
+  position(pos);
+  requireValue(
+    typeof frame.streamId === 'string' &&
+      (typeof frame.envelope === 'string' || frame.envelope instanceof JoinedEnvelope),
+  );
+  return {
+    stream: frame.streamId,
+    entry: { seq: pos.seq, envelopeHash: pos.envelopeHash, envelope: frame.envelope },
+  };
+}
+
+export interface RetainedFold {
+  readonly objects: Objects;
+  readonly fold: Fold;
+  readonly baseline: string | null;
+  readonly projection: Projection;
+}
+
+interface SaveRequest {
+  readonly operationId: string;
+  readonly batch: boolean;
+  readonly send: () => Promise<void>;
+  readonly timer: ReturnType<typeof setTimeout>;
+  resolve(value: SaveResult): void;
+  reject(error: Error): void;
+}
+
 export class Connection {
   get ownerOnlyContent(): boolean {
     return (
@@ -155,7 +198,11 @@ export class Connection {
   }
   #baselineUnproven = false;
   readonly objects: Objects;
-  readonly fold = new Fold();
+  readonly fold: Fold;
+  #running = 0;
+  #resume: RetainedFold | undefined;
+  #retain: ((state: RetainedFold) => void) | undefined;
+  #reuseView: ((previous: Admission) => boolean) | undefined;
   #objectFetch = new AbortController();
   readonly attachmentObjects: AttachmentObjectChannel;
   #objectReplies = new Map<
@@ -172,6 +219,7 @@ export class Connection {
   readonly ready: Promise<Projection>;
   #socket: WebSocket;
   #frames: Frames;
+  #prepared: Promise<void> = Promise.resolve();
   #catchup: Catchup;
   #tasks = Promise.resolve();
   #queued = 0;
@@ -186,14 +234,9 @@ export class Connection {
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
   }>();
-  /** At most one save or status request is in flight per connection. */
-  #reply: {
-    operationId: string;
-    batch: boolean;
-    resolve(value: SaveResult): void;
-    reject(error: Error): void;
-    timer: ReturnType<typeof setTimeout>;
-  } | null = null;
+  /** Save-family frames and chunks share one wire slot, separate from the inbound executor. */
+  #reply: SaveRequest | null = null;
+  #waitingReplies = new Set<SaveRequest>();
   /** At most one usage or compact request is in flight per connection. */
   #pageReply: {
     kind: 'usage' | 'compact';
@@ -226,6 +269,11 @@ export class Connection {
     reading = false,
     readonly readBudget?: TitleReadBudget,
     readonly diagnostics = false,
+    reconnect?: {
+      readonly resume?: RetainedFold;
+      retain(state: RetainedFold): void;
+      reuseView?(previous: Admission): boolean;
+    },
   ) {
     this.attachmentObjects = new AttachmentObjectChannel(
       (request, deadline, progress) => this.objectRequest(request, deadline, progress),
@@ -235,7 +283,11 @@ export class Connection {
         batchMint: () => this.#socket.protocol === 'colab-sync-v2-mint-batch',
       },
     );
-    this.objects = new Objects(admission);
+    this.objects = reconnect?.resume?.objects.continueWith(admission) ?? new Objects(admission);
+    this.fold = reconnect?.resume?.fold ?? new Fold();
+    this.#resume = reconnect?.resume;
+    this.#retain = reconnect?.retain;
+    this.#reuseView = reconnect?.reuseView;
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
     this.#frames = new Frames(admission);
     this.ready = new Promise((resolve, reject) => {
@@ -256,7 +308,7 @@ export class Connection {
         this.send('hello', {
           device: admission.reader?.principal ?? admission.registration.deviceId,
           membershipRevision: admission.head?.revision.toString() ?? '0',
-          cursors: [],
+          cursors: this.#resume ? this.objects.cursors() : [],
         });
       } catch (error) {
         this.close(error instanceof Error ? error : new Error('Sync unavailable'));
@@ -279,9 +331,26 @@ export class Connection {
         if (this.readBudget.remainingBytes < 0)
           return this.close(new Error('Title read byte budget exhausted'));
       }
-      void this.run(async () => {
-        const frame = this.#frames.receive(raw);
-        if (frame) await this.#receive(frame);
+      let frame: ReturnType<Frames['receive']>;
+      try {
+        frame = this.#frames.receive(raw);
+      } catch (error) {
+        this.close(error instanceof Error ? error : new Error('Invalid sync message'));
+        return;
+      }
+      // Only consecutive live broadcasts share a preparation window; any other frame is a barrier.
+      // The existing ordered queue still commits, folds, publishes and sends ACKs.
+      const prepared =
+        this.#complete && frame?.type === 'broadcast'
+          ? this.#prepared.then(async () => {
+              this.#objectFetch.signal.throwIfAborted();
+              const { stream, entry } = broadcastEntry(frame);
+              if (Object.hasOwn(frame, 'chains')) await this.admission.chains(frame.chains);
+              return this.objects.prepareBroadcast(stream, entry, this.#objectFetch.signal);
+            })
+          : undefined;
+      const applied = this.#enqueue(async () => {
+        if (frame) await this.#receive(frame, await prepared);
         // Partial chunks acknowledge only earlier admitted cursors. ACK grants
         // no application authority and never treats incomplete bytes as an object.
         this.send('ack', { cursors: this.objects.cursors() });
@@ -290,6 +359,13 @@ export class Connection {
           this.close(error instanceof Error ? error : new Error('Invalid sync message')),
         )
         .finally(() => this.#queued--);
+      if (frame)
+        this.#prepared = prepared
+          ? prepared.then(
+              (entry) => (entry ? undefined : applied),
+              () => applied,
+            )
+          : applied;
     };
     if (diagnostics) {
       socket.addEventListener(
@@ -319,10 +395,19 @@ export class Connection {
     return !this.#stopped;
   }
   run<T>(fn: () => Promise<T>): Promise<T> {
-    const result = this.#tasks.then(async () => {
-      requireValue(!this.#stopped);
-      return fn();
-    });
+    const result = this.#enqueue(fn);
+    // A local operation may advance the writer or change admission state.
+    this.#prepared = this.#tasks;
+    return result;
+  }
+  #enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    this.#running++;
+    const result = this.#tasks
+      .then(async () => {
+        requireValue(!this.#stopped);
+        return fn();
+      })
+      .finally(() => this.#running--);
     this.#tasks = result.then(
       () => {},
       () => {},
@@ -462,19 +547,19 @@ export class Connection {
   /** The latest apply: a commit whose stream position the objects already show may still be
    * folding, and `applied()` waits for it. */
   #applying: Promise<void> = Promise.resolve();
-  #apply(stream: string, entry: ReceivedEntry): Promise<void> {
-    const run = this.#applyNow(stream, entry);
+  #apply(stream: string, entry: ReceivedEntry, prepared?: PreparedUpdate): Promise<void> {
+    const run = this.#applyNow(stream, entry, prepared);
     this.#applying = run.catch(() => {});
     return run;
   }
-  async #applyNow(stream: string, entry: ReceivedEntry) {
-    const update = await this.objects.admit(stream, entry);
+  async #applyNow(stream: string, entry: ReceivedEntry, prepared?: PreparedUpdate) {
+    const update = await (prepared ? prepared() : this.objects.admit(stream, entry));
     if (!update) {
       if (!this.#stopped) this.#emit(this.#projection);
       return;
     }
     try {
-      const projection = await this.fold.run({ type: 'apply', ...this.#batch([update]) });
+      const projection = await this.fold.run({ type: 'apply', ...this.#batch([update]) }, true);
       if (!this.#stopped) this.#emit(projection);
     } finally {
       update.update.fill(0);
@@ -484,13 +569,15 @@ export class Connection {
   applied(): Promise<void> {
     return this.#applying;
   }
-  async #receive(frame: Record<string, unknown>) {
+  async #receive(frame: Record<string, unknown>, prepared?: PreparedUpdate | null) {
     if (frame.type === 'error') {
       exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch', 'code']);
       requireValue(
         typeof frame.code === 'string' &&
           (SYNC_ERROR_CODES as readonly string[]).includes(frame.code),
       );
+      if (!this.#complete && this.#resume && frame.code === 'RESYNC_REQUIRED')
+        throw new ResumeRejected('Retained sync position unavailable');
       // A `CONFLICT` while the only append waiting for its receipt is this device's own
       // checkpoint is the serve's answer to it: it holds another checkpoint at that position. It
       // is refused alone; the connection and every other write go on.
@@ -516,9 +603,31 @@ export class Connection {
       const updates = this.#catchup.updates;
       try {
         const baseline = this.#catchup.baseline;
-        if (baseline) {
+        const resume = this.#resume;
+        if (resume && this.#catchup.baselineIdentity !== resume.baseline)
+          throw new ResumeRejected('Retained page baseline changed');
+        // The retained fold stops being restartable when this attempt begins mutating it.
+        this.#resume = undefined;
+        if (baseline) this.#baselineUnproven = true;
+        if (resume && updates.length === 0 && this.#catchup.checkpoints.length === 0) {
+          this.#projection = resume.projection;
+          this.#complete = true;
+          const previous = resume.objects.admission;
+          const before = previous.head,
+            after = this.admission.head;
+          if (
+            !before ||
+            !after ||
+            before.revision !== after.revision ||
+            !equal(before.hash, after.hash) ||
+            !this.#reuseView?.(previous)
+          )
+            this.#emit(this.#projection);
+          this.#resolve(this.#projection);
+          return;
+        }
+        if (baseline && !resume) {
           // The owner signed the baseline, but it may carry source authored in an earlier epoch.
-          this.#baselineUnproven = true;
           const result = await this.fold.run({
             type: 'baseline',
             update: baseline.update,
@@ -550,30 +659,10 @@ export class Connection {
       return;
     }
     if (frame.type === 'broadcast') {
-      exactKeys(frame, [
-        'version',
-        'type',
-        'space',
-        'page',
-        'epoch',
-        'streamId',
-        'seq',
-        'envelopeHash',
-        'envelope',
-        ...(Object.hasOwn(frame, 'chains') ? ['chains'] : []),
-      ]);
-      if (Object.hasOwn(frame, 'chains')) await this.admission.chains(frame.chains);
-      const pos = { streamId: frame.streamId, seq: frame.seq, envelopeHash: frame.envelopeHash };
-      position(pos);
-      requireValue(
-        typeof frame.streamId === 'string' &&
-          (typeof frame.envelope === 'string' || frame.envelope instanceof JoinedEnvelope),
-      );
-      await this.#apply(frame.streamId, {
-        seq: pos.seq,
-        envelopeHash: pos.envelopeHash,
-        envelope: frame.envelope,
-      });
+      const { stream, entry } = broadcastEntry(frame);
+      if (prepared === undefined && Object.hasOwn(frame, 'chains'))
+        await this.admission.chains(frame.chains);
+      await this.#apply(stream, entry, prepared ?? undefined);
     } else if (frame.type === 'checkpoint') {
       // The serve stored a checkpoint. The notice names it and grants nothing: no cut moves, no
       // cursor advances and nothing is decoded. A read that needs the page revision settles it.
@@ -663,6 +752,7 @@ export class Connection {
       this.#reply = null;
       clearTimeout(pending.timer);
       pending.resolve(result);
+      this.#sendNextRequest();
     } else if (frame.type === 'usageresult' || frame.type === 'compactresult') {
       const pending = this.#pageReply;
       requireValue(pending !== null && frame.type === `${pending.kind}result`);
@@ -867,13 +957,26 @@ export class Connection {
     timeoutMs = SAVE_REPLY_MS,
     batch = false,
   ): Promise<SaveResult> {
-    requireValue(!this.#stopped && this.#reply === null);
+    if (this.#stopped) return Promise.reject(new SaveNotApplied(operationId));
     return new Promise<SaveResult>((resolve, reject) => {
-      const timer = setTimeout(() => this.close(new Error('Save reply timed out')), timeoutMs);
-      this.#reply = { operationId, batch, resolve, reject, timer };
-      send().catch((error) =>
-        this.close(error instanceof Error ? error : new Error('Save unavailable')),
-      );
+      const timer = setTimeout(() => {
+        if (this.#waitingReplies.delete(request)) reject(new SaveNotApplied(operationId));
+        else if (this.#reply === request) this.close(new Error('Save reply timed out'));
+      }, timeoutMs);
+      const request = { operationId, batch, send, timer, resolve, reject };
+      this.#waitingReplies.add(request);
+      this.#sendNextRequest();
+    });
+  }
+  #sendNextRequest() {
+    if (this.#reply || this.#stopped) return;
+    const request = this.#waitingReplies.values().next().value;
+    if (!request) return;
+    this.#waitingReplies.delete(request);
+    this.#reply = request;
+    request.send().catch((error) => {
+      if (this.#reply === request)
+        this.close(error instanceof Error ? error : new Error('Save unavailable'));
     });
   }
   async append(entry: ObjectEntry): Promise<void> {
@@ -979,7 +1082,34 @@ export class Connection {
     this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();
-    this.fold.close();
+    // Only an idle, fully applied state can pair these stream positions with this fold.
+    // A transport close during admission/apply, outstanding writes or decoder failure bootstraps.
+    if (this.#retain && this.#resume && error.message === SYNC_DISCONNECTED) {
+      // A retry that dropped before touching the worker can return the original snapshot.
+      this.#retain(this.#resume);
+    } else {
+      const cursors = this.#retain && this.#complete ? this.objects.cursors() : [];
+      if (
+        this.#retain &&
+        !this.admission.reader &&
+        error.message === SYNC_DISCONNECTED &&
+        this.fold.idle &&
+        this.#running === 0 &&
+        cursors.length > 0 &&
+        cursors.length <= 256 &&
+        this.#receipts.size === 0 &&
+        this.#reply === null &&
+        this.#pageReply === null
+      ) {
+        this.#retain({
+          objects: this.objects,
+          fold: this.fold,
+          baseline: this.#catchup.baselineIdentity,
+          projection: this.#projection,
+        });
+      } else this.fold.close();
+    }
+    this.#resume = undefined;
     this.#socket.onopen =
       this.#socket.onmessage =
       this.#socket.onerror =
@@ -1003,6 +1133,11 @@ export class Connection {
       this.#reply.reject(error);
       this.#reply = null;
     }
+    for (const request of this.#waitingReplies) {
+      clearTimeout(request.timer);
+      request.reject(new SaveNotApplied(request.operationId));
+    }
+    this.#waitingReplies.clear();
     if (this.#pageReply) {
       clearTimeout(this.#pageReply.timer);
       this.#pageReply.reject(error);

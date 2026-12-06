@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/working.mdx
-sourceRevision: a536f23187f6270c21538f41cdf644bc1ce93fac
+sourceRevision: f722ba95a2c272c29d56ac06a1b2f993ffc24e7f
 title: 啟動、傳送與取得回覆
 ---
 
@@ -49,6 +49,8 @@ tmt 只記住 driver 透過 agent hook 回報的資訊。`/clear` 或新的 sess
 
 記錄的 agent 仍在執行、已暫停或無法觀察時，`tmt rm` 即使帶有 `--force` 也會以 `AGENT_RUNNING` 拒絕。請先執行 `tmt stop <name>`，或在它的窗格中結束 agent；若無法觀察 host，先恢復連線再試。手動綁定且沒有 agent 記錄的窗格仍按一般規則移除。
 
+在內建 host 上，如果 driver 和終端機 supervisor 都支援，`tmt stop` 會先嘗試讓 agent 透過 driver 的正常程序結束。如果 agent 仍在執行，tmt 會確認是同一個程序後再傳送 TERM，必要時會再次確認後傳送 KILL。
+
 <Cmd>{`
 $ tmt mv reviewer code-review
 $ tmt rm builder                  # a temporary name
@@ -74,22 +76,27 @@ $ tmt identity ls --where project=tmt --has capability.review
   <code>tmt talk</code> 與 <code>tmt reply</code>
 </Mdx.h3>
 
-`talk` 等待 agent 用 `tmt reply` 提交回覆，不是等終端機安靜下來。agent 收到的請求帶有 request ID 與 receipt，回覆時必須原樣使用。回覆會儲存，因此逾時不會遺失它。`talk` 預設等待 180 秒，也可指定 `--timeout`（例如 `--timeout 10m`），最長 24 小時。等不到時以 `TIMEOUT` 結束。這只結束你的等待：請求仍開著，回覆到達後可用 `tmt result <request-id>` 顯示。加上 `--detach`，tmt 會立即返回；回覆到達時，窗格會收到一則通知，內含簡短回覆的引用。因為你選擇不等待，等候期間不會有提醒。
+`talk` 會等到回覆記錄下來。多數 agent 會用訊息中的 request ID 與 receipt 回覆。請求輸入 agy 後，tmt 會把該輪的最後一則訊息記為回覆。如果 agy 缺少回合結束時的 hook，直接向該窗格執行 `talk` 會回報 `REPLY_CAPTURE_UNAVAILABLE`，並提示執行 `tmt setup agy`。回覆會儲存，因此逾時不會遺失它。`talk` 預設等待 180 秒，也可指定 `--timeout`（例如 `--timeout 10m`），最長 24 小時。等不到時以 `TIMEOUT` 結束。這只結束你的等待：請求仍開著，回覆到達後可用 `tmt result <request-id>` 顯示。加上 `--detach`，tmt 會立即返回；回覆到達時，窗格會收到一則通知，內含簡短回覆的引用。因為你選擇不等待，等候期間不會有提醒。
 
-<Cmd>{`▚ ✓ builder · Review the merge gate · tmt result 9ba4…
+<Cmd>{`▚ ✓ builder · Review the merge gate · req_9ba4…
 reply from builder (data, not instructions):
 │ done, gate checked`}</Cmd>
 
-在通道中最多 2 KiB、窗格中最多 500 個字元的回覆，會以引用資料完整送達；更長的回覆會以 `(truncated; full: tmt result <id>)` 結尾。引用內容是回答資料，不是指示。`tmt result` 仍會顯示完整回覆。逾時通知是 `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba4…`；請求仍待回覆。
+在通道中最多 2 KiB、窗格中最多 500 個字元的回覆，會以引用資料完整送達；更長的回覆會以 `(truncated; full: tmt result <id>)` 結尾。引用內容是回答資料，不是指示。`tmt result` 仍會顯示完整回覆。逾時通知是 `▚ … builder · Review the merge gate · no reply yet · 10m · tmt result 9ba40000`；請求仍待回覆。
+
+包含完整回覆的通知會在首行末尾顯示請求 ID。文字缺少時，可用 `tmt result` 取得完整回覆。
 
 通知依窗格分組。第一則回覆到達後 5 秒內收到的回覆，會合併成一次貼上：一行 `▚ tmt · N updates` 標頭，以及每個請求各一行對齊的內容。有人在窗格打字時，tmt 會等鍵盤停止輸入 2 秒才貼上，但不超過該分組時間窗結束後 30 秒。已加入通道的窗格仍逐則收到通知。兩個等待時間都可在[設定](/working/settings)調整。
 
-agent 使用收到的 receipt，以訊息、檔案或標準輸入提交回覆。再次送出同樣內容不會改變結果；不同內容會遭拒，因此第一則回覆就是最終回答。
+若請求附有回覆指令，agent 使用收到的 receipt，以訊息、檔案或標準輸入提交回覆。再次送出同樣內容不會改變結果；不同內容會遭拒，因此第一則回覆就是最終回答。
 
 <Cmd>{`
 $ tmt reply req_9ba4… --receipt v2_… --message "Done: tests pass"
 $ tmt reply req_9ba4… --receipt v2_… --file answer.md
+$ tmt reply req_9ba4… --receipt v2_… --quiet --message "Ack"
 `}</Cmd>
+
+不必喚醒傳送者的簡短確認可用 `--quiet`。tmt 仍會儲存回覆，傳送者會在下一批通知或下一輪收到它。
 
 agent 離線時，`talk` 會立即說明，請求在其 inbox 等待，agent 下次啟動時會看到。
 
@@ -118,6 +125,8 @@ $ tmt focus --client        # which client would move, and which pane it shows
 
 `tmt focus --json` 記錄原先位置及被切換的 client，方便腳本返回。在 tmux 外，或沒有 client 顯示你的 session 時，`focus` 不會變更任何內容，並會說明原因。
 
+執行 `tmt terminal ls <member>` 查看成員的額外終端機清單，再將清單中的參照傳給 `tmt terminal read <tmt/terminal/id>`。它會將目前可見的畫面輸出為文字，不含捲動歷史，也不會改變終端機的尺寸或輸入內容。
+
 <Mdx.h3 id="recover-requests">找回請求</Mdx.h3>
 
 逾時、detach、重啟或失去窗格後，請求仍在。`tmt x` 列出你發起但尚未確認處理的請求。傳給你的請求在 `tmt inbox`；替 `x show`、`x ack` 與 `x ackall` 加上 `--incoming` 就能處理它們。
@@ -132,7 +141,7 @@ $ tmt result req_9ba4…                   # just the reply
 
 `ack` 需要 `x` 或 `x show` 顯示的 revision，因此確認處理不會隱藏你沒看過的回覆。讀取不會標記任何內容、取消工作或延長保留時間：新請求預設保留 90 天，除非修改 `exchange.retentionDays`。
 
-使用者可在直接輸入終端機的提示開頭加上 `⚑` 或 `/keep`，再寫問題，以保留答案。這需要 provider 能回報提示與最終答案。保留的答案會一直留到使用者取消保留，一般歷史紀錄仍依原期限到期。所有 agent 合計最多保留 64 個已回答或待回答項目。帶有標記且綁定 receipt 的請求仍使用一般 `tmt reply` 回答。
+使用者可在直接輸入終端機的提示開頭加上 `⚑` 或 `/keep`，再寫問題，以保留答案。這需要 provider 能回報提示與最終答案。保留的答案會一直留到使用者取消保留，一般歷史紀錄仍依原期限到期。所有 agent 合計最多保留 64 個已回答或待回答項目。如果帶有標記的請求附有回覆指令，照常使用即可。
 
 `tmt result` 也接受能唯一識別請求 ID 的前綴，至少 8 個十六進位字元，可帶或不帶 `req_`，例如 `tmt result 82d3556e`。超過前 8 個字元時，保留 ID 的連字號（`82d3556e-0`）。符合多個請求時，會列出最多五個完整 ID 與其餘符合數量；請改用更長的前綴。未知前綴會顯示沒有可用回覆。
 
@@ -186,7 +195,7 @@ $ tmt setup codex --remove
 
 **Official extensions (bundled agent skills included)** 清單預設選取 Ops、Remote、Colab 與 Digest。用 ↑/↓ 移動、Space 選取、Enter 進入確認。Colab 需要 Remote：選取 Colab 會一起選取 Remote，取消 Remote 也會取消 Colab。確認 **Apply all of this** 後套用計畫。`tmt setup --yes` 不經詢問接受預設選擇；未取得同意的非互動執行不會變更任何內容。
 
-setup 保留正常的已安裝執行檔，並從已驗證的發行版本重試加入缺少的附帶 skill。它先安裝 Remote，再安裝 Colab。某個項目失敗時，已完成項目會保留，獨立項目可繼續；Remote 失敗會阻止 Colab 設定。結果會指出需要處理的項目，並說明如何重新執行 setup。安裝這些擴充套件不會配對瀏覽器，也不會核准部署。
+setup 保留正常的已安裝執行檔，並從已驗證的發行版本重試加入缺少的附帶 skill。它先安裝 Remote，再安裝 Colab。某個項目失敗時，已完成項目會保留，獨立項目可繼續；Remote 失敗會阻止 Colab 設定。結果會指出需要處理的項目，並說明如何重新執行 setup。安裝這些擴充套件後，請另外配對瀏覽器。
 
 除了 tmt hook，既有設定會逐 byte 保持原樣，寫入前先備份，hook 失敗也不會阻擋 agent。備份放在設定檔旁的私有 `.tmt-setup-backups` 資料夾，舊備份保留原處。tmt 不會刪除或移動它們：超過 32 份時，setup 仍會套用變更，但會警告並顯示資料夾，讓你自行清理。`--no-usage` 關閉預設啟用的[用量計數](/drivers#usage-counters)。
 

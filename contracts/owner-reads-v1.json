@@ -3,7 +3,8 @@
   "routes": {
     "limits": "<prefix>/x/-/limits",
     "digest": "<prefix>/x/-/digest/{24h|7d|30d}",
-    "savings": "<prefix>/x/-/digest/savings/{24h|7d|30d}"
+    "savings": "<prefix>/x/-/digest/savings/{24h|7d|30d}",
+    "simulation": "<prefix>/x/-/digest/savings/{24h|7d|30d}/{2m|5m|10m|15m}"
   },
   "reasons": ["not_installed", "core_unavailable", "timeout", "read_failed", "too_large", "not_sampled"],
   "forbiddenInAnswers": [
@@ -27,7 +28,16 @@
     "digest/savings/24H",
     "digest/savings/7d/",
     "digest/savings/7d/x",
-    "digest/7d/savings"
+    "digest/7d/savings",
+    "digest/savings/24h/1m",
+    "digest/savings/24h/5M",
+    "digest/savings/24h/300s",
+    "digest/savings/24h/5m/",
+    "digest/savings/24h/5m/x",
+    "digest/savings/1h/5m",
+    "digest/savings//5m",
+    "digest/savings/24h//5m",
+    "digest/24h/5m"
   ],
   "cases": [
     {
@@ -488,6 +498,407 @@
             "since": "7d",
             "members": [],
             "total": []
+          }
+        }
+      },
+      "expect": {
+        "version": 1,
+        "state": "unavailable",
+        "reason": "read_failed"
+      }
+    },
+    {
+      "name": "simulation: the recomputed report passes through unchanged under report, with its interval",
+      "target": "digest/savings/24h/5m",
+      "commands": {
+        "digest decisions --report --since 24h --recompute 5m --json": {
+          "exit": 0,
+          "stdout": {
+            "version": 1,
+            "since": "24h",
+            "fromMs": 1795518400000,
+            "throughMs": 1795604800000,
+            "baseline": "each message delivered on its own; turnsSaved is an upper bound, because a busy agent may combine queued messages anyway",
+            "delayBasis": "settled minus arrival",
+            "members": [
+              {
+                "id": "00000000-0000-4000-8000-000000000001",
+                "name": "worker",
+                "messages": 4,
+                "baseline": {
+                  "deliveries": 4
+                },
+                "actual": {
+                  "deliveries": 4,
+                  "delayMs": {
+                    "median": 5000,
+                    "p90": 16500,
+                    "max": 16500
+                  },
+                  "byRule": {
+                    "auto_idle": 4
+                  }
+                },
+                "recomputed": {
+                  "deliveries": 1,
+                  "delayMs": {
+                    "median": 240000,
+                    "p90": 300000,
+                    "max": 300000
+                  },
+                  "turnsSaved": 3
+                },
+                "measuredSaved": -1,
+                "measuredSavedBasis": {
+                  "deliveries": 4,
+                  "idleArrivals": 3
+                },
+                "arrivals": {
+                  "idle": 3,
+                  "working": 0,
+                  "waiting": 1,
+                  "unknown": 0
+                },
+                "turnsSaved": 0,
+                "wakeUps": {
+                  "delivered": 5,
+                  "measured": 2,
+                  "partial": 1,
+                  "tokensPerWake": {
+                    "measured": {
+                      "count": 2,
+                      "mean": 21000,
+                      "median": 12000
+                    },
+                    "partial": {
+                      "count": 1,
+                      "mean": 300,
+                      "median": 300
+                    }
+                  },
+                  "costPerWake": {
+                    "medianUsdMicros": 260000,
+                    "priced": 2,
+                    "reason": null,
+                    "lowerBound": true
+                  }
+                },
+                "avoidedCost": {
+                  "usdMicros": -260000,
+                  "estimate": true,
+                  "lowerBound": true
+                },
+                "excluded": {
+                  "notDelivered": 0,
+                  "incomplete": 0,
+                  "clock": 0
+                },
+                "coverage": {
+                  "startsAtMs": 1795518400000,
+                  "collectedThroughMs": 1795604800000,
+                  "complete": true,
+                  "gap": null
+                },
+                "setting": {
+                  "mode": "auto",
+                  "inherited": true
+                },
+                "commands": {
+                  "restore": "tmt digest worker default",
+                  "set": "tmt digest worker 5m"
+                }
+              }
+            ],
+            "total": {
+              "messages": 4,
+              "baseline": {
+                "deliveries": 4
+              },
+              "actual": {
+                "deliveries": 4
+              },
+              "recomputed": {
+                "deliveries": 1
+              },
+              "measuredSaved": -1,
+              "turnsSaved": 0,
+              "wakeUps": {
+                "delivered": 5
+              },
+              "avoidedCost": {
+                "usdMicros": -260000,
+                "estimate": true,
+                "lowerBound": true,
+                "covered": [],
+                "unpriced": []
+              },
+              "excluded": {
+                "notDelivered": 0,
+                "incomplete": 0,
+                "clock": 0
+              },
+              "setting": {
+                "mode": "auto",
+                "enabled": true
+              }
+            },
+            "wakeMethod": {
+              "pricing": {
+                "version": "2026-11-27",
+                "asOf": "2026-11-27",
+                "basis": "standard-list",
+                "origin": "built-in",
+                "fetchedAtMs": null
+              }
+            },
+            "recompute": {
+              "method": "arrival-batching-v1",
+              "intervalMs": 300000,
+              "flushCount": 10,
+              "estimate": true,
+              "notes": [
+                "Estimated from arrival times only: Core's readiness wait is not modelled, so a recomputed delay is a lower bound.",
+                "Use it to compare intervals, not as a prediction."
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "version": 1,
+        "state": "ok",
+        "since": "24h",
+        "interval": "5m",
+        "report": {
+          "version": 1,
+          "since": "24h",
+          "fromMs": 1795518400000,
+          "throughMs": 1795604800000,
+          "baseline": "each message delivered on its own; turnsSaved is an upper bound, because a busy agent may combine queued messages anyway",
+          "delayBasis": "settled minus arrival",
+          "members": [
+            {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "name": "worker",
+              "messages": 4,
+              "baseline": {
+                "deliveries": 4
+              },
+              "actual": {
+                "deliveries": 4,
+                "delayMs": {
+                  "median": 5000,
+                  "p90": 16500,
+                  "max": 16500
+                },
+                "byRule": {
+                  "auto_idle": 4
+                }
+              },
+              "recomputed": {
+                "deliveries": 1,
+                "delayMs": {
+                  "median": 240000,
+                  "p90": 300000,
+                  "max": 300000
+                },
+                "turnsSaved": 3
+              },
+              "measuredSaved": -1,
+              "measuredSavedBasis": {
+                "deliveries": 4,
+                "idleArrivals": 3
+              },
+              "arrivals": {
+                "idle": 3,
+                "working": 0,
+                "waiting": 1,
+                "unknown": 0
+              },
+              "turnsSaved": 0,
+              "wakeUps": {
+                "delivered": 5,
+                "measured": 2,
+                "partial": 1,
+                "tokensPerWake": {
+                  "measured": {
+                    "count": 2,
+                    "mean": 21000,
+                    "median": 12000
+                  },
+                  "partial": {
+                    "count": 1,
+                    "mean": 300,
+                    "median": 300
+                  }
+                },
+                "costPerWake": {
+                  "medianUsdMicros": 260000,
+                  "priced": 2,
+                  "reason": null,
+                  "lowerBound": true
+                }
+              },
+              "avoidedCost": {
+                "usdMicros": -260000,
+                "estimate": true,
+                "lowerBound": true
+              },
+              "excluded": {
+                "notDelivered": 0,
+                "incomplete": 0,
+                "clock": 0
+              },
+              "coverage": {
+                "startsAtMs": 1795518400000,
+                "collectedThroughMs": 1795604800000,
+                "complete": true,
+                "gap": null
+              },
+              "setting": {
+                "mode": "auto",
+                "inherited": true
+              },
+              "commands": {
+                "restore": "tmt digest worker default",
+                "set": "tmt digest worker 5m"
+              }
+            }
+          ],
+          "total": {
+            "messages": 4,
+            "baseline": {
+              "deliveries": 4
+            },
+            "actual": {
+              "deliveries": 4
+            },
+            "recomputed": {
+              "deliveries": 1
+            },
+            "measuredSaved": -1,
+            "turnsSaved": 0,
+            "wakeUps": {
+              "delivered": 5
+            },
+            "avoidedCost": {
+              "usdMicros": -260000,
+              "estimate": true,
+              "lowerBound": true,
+              "covered": [],
+              "unpriced": []
+            },
+            "excluded": {
+              "notDelivered": 0,
+              "incomplete": 0,
+              "clock": 0
+            },
+            "setting": {
+              "mode": "auto",
+              "enabled": true
+            }
+          },
+          "wakeMethod": {
+            "pricing": {
+              "version": "2026-11-27",
+              "asOf": "2026-11-27",
+              "basis": "standard-list",
+              "origin": "built-in",
+              "fetchedAtMs": null
+            }
+          },
+          "recompute": {
+            "method": "arrival-batching-v1",
+            "intervalMs": 300000,
+            "flushCount": 10,
+            "estimate": true,
+            "notes": [
+              "Estimated from arrival times only: Core's readiness wait is not modelled, so a recomputed delay is a lower bound.",
+              "Use it to compare intervals, not as a prediction."
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "simulation: the Digest extension is absent",
+      "target": "digest/savings/7d/15m",
+      "commands": {
+        "digest decisions --report --since 7d --recompute 15m --json": {
+          "exit": 1,
+          "stdout": {
+            "error": {
+              "code": "USAGE_ERROR",
+              "message": "unrecognized subcommand 'decisions'"
+            }
+          }
+        }
+      },
+      "expect": {
+        "version": 1,
+        "state": "unavailable",
+        "reason": "not_installed"
+      }
+    },
+    {
+      "name": "simulation: a report recomputed with another interval is not accepted",
+      "target": "digest/savings/24h/2m",
+      "commands": {
+        "digest decisions --report --since 24h --recompute 2m --json": {
+          "exit": 0,
+          "stdout": {
+            "version": 1,
+            "since": "24h",
+            "members": [],
+            "total": {},
+            "recompute": {
+              "intervalMs": 300000,
+              "estimate": true
+            }
+          }
+        }
+      },
+      "expect": {
+        "version": 1,
+        "state": "unavailable",
+        "reason": "read_failed"
+      }
+    },
+    {
+      "name": "simulation: a report without its recompute is not accepted",
+      "target": "digest/savings/30d/10m",
+      "commands": {
+        "digest decisions --report --since 30d --recompute 10m --json": {
+          "exit": 0,
+          "stdout": {
+            "version": 1,
+            "since": "30d",
+            "members": [],
+            "total": {}
+          }
+        }
+      },
+      "expect": {
+        "version": 1,
+        "state": "unavailable",
+        "reason": "read_failed"
+      }
+    },
+    {
+      "name": "simulation: a report for another range is not accepted",
+      "target": "digest/savings/30d/10m",
+      "commands": {
+        "digest decisions --report --since 30d --recompute 10m --json": {
+          "exit": 0,
+          "stdout": {
+            "version": 1,
+            "since": "24h",
+            "members": [],
+            "total": {},
+            "recompute": {
+              "intervalMs": 600000,
+              "estimate": true
+            }
           }
         }
       },

@@ -109,10 +109,11 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
         session.observe_context(app, &target, row);
     }
     let question = session.reply.as_ref().is_some_and(|reply| {
-        reply
-            .key
-            .as_ref()
-            .is_some_and(|key| key.kind == super::super::home_leads::Kind::Question)
+        reply.key.as_ref().is_some_and(|key| {
+            // A terminal send's card asks for its own answer (#7184).
+            key.kind == super::super::home_leads::Kind::Question
+                && session.terminal.send(&key.request).is_none()
+        })
     });
     // Derived from the settled time at paint: a held reply keeps its true age.
     let header = Rect { height: 0, ..area };
@@ -157,15 +158,38 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
                 .unwrap_or_default(),
         )]);
     }
+    let keepable = &session.rendered.as_ref().unwrap().keepable;
+    let hovered = super::hovered_keepable(app, keepable);
+    let highlight = session
+        .kept_highlight(app)
+        .or_else(|| hovered.map(|reply| reply.rows.clone()));
     let (offset, shown) = app.scrolls.show_exchange(
         frame,
         body,
         &mapped.lines,
         look,
         earlier_key,
-        |index, line| session.feedback_line(mapped.sources[index], line, crate::status::now_ms()),
+        |index, line| {
+            session.kept_line(
+                mapped.sources[index],
+                line,
+                highlight.as_ref(),
+                body.width,
+                look,
+            )
+        },
     );
     if surface.interactive {
+        let hits = super::keep_hits(
+            frame,
+            app,
+            keepable,
+            hovered.map(|reply| reply.key.as_str()),
+            body,
+            offset..offset.saturating_add(shown).min(mapped.lines.len()),
+            look,
+        );
+        *app.kept_replies.keep_hits.borrow_mut() = hits;
         super::super::member_links::paint_hits(
             frame,
             app,
@@ -181,7 +205,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
         );
     }
     for index in offset..offset.saturating_add(shown).min(mapped.lines.len()) {
-        session.admit_feedback_clock(app, mapped.sources[index], &mapped.lines[index]);
+        session.admit_feedback_clock(app, mapped.sources[index]);
     }
     let painted_answers = session.painted_answers(
         app,
@@ -195,6 +219,11 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
         session
             .anchor
             .select_visual(&rendered.anchor_text, &rendered.anchor_sources, offset);
+    }
+    if let Some(picker) = app.kept_replies.picker.as_ref()
+        && picker.member_id == id
+    {
+        super::super::kept_replies::keep_picker::paint(frame, picker, body, look, app.glyphs);
     }
     if question && (session.outgoing.is_empty() || session.tail.is_some()) && footer_rows > 0 {
         strip::paint_left(

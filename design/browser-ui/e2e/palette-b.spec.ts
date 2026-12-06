@@ -56,13 +56,13 @@ test('the shared controls use the selected palette and retain the local radius p
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/?frame=theme-b&theme=dark&radius=2');
   const send = page.getByRole('button', { name: 'Send', exact: true }).first();
-  // red-600, not the brand red-500: white text on a filled control keeps 4.5:1.
-  await expect(send).toHaveCSS('background-color', rgb(tokens.browser.ref['red-600']));
+  await expect(send).toHaveCSS('background-color', rgb(tokens.browser.color['accent-fill'].dark));
+  await expect(send).toHaveCSS('color', rgb(tokens.browser.color['on-accent'].dark));
   await expect(send).toHaveCSS('border-top-left-radius', '2px');
   await page.getByRole('button', { name: '4 / 6' }).click();
   await expect(send).toHaveCSS('border-top-left-radius', '4px');
   await page.getByRole('button', { name: 'Current' }).click();
-  await expect(send).toHaveCSS('border-top-left-radius', '8px');
+  await expect(send).toHaveCSS('border-top-left-radius', '6px');
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await expect(page.locator('main.theme-b')).toHaveCSS('background-color', b('paper', 'light'));
 });

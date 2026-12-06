@@ -88,6 +88,8 @@ pub struct HistoryItem<T = ()> {
     pub delivery_policy: super::digest::DeliveryPolicy,
     /// What a passthrough's turn earned, with its state as of the read.
     pub capture: Option<super::passthrough::PassthroughCapture>,
+    /// The line a terminal send asks to type, with its state as of the read (#7184).
+    pub terminal_send: Option<super::terminal_send::TerminalSend>,
     pub request_id: String,
     /// The thread root this request replies in, if any (#6407).
     pub thread_root_request_id: Option<String>,

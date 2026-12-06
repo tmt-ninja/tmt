@@ -1,7 +1,7 @@
 # Ops workspace surface
 
 [board.md](board.md) owns frame routing, the WP1 composer and shared scroll integration.
-The shipped Squad skill owns [workspace controls](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#home-dashboard).
+The shipped Squad skill owns [workspace controls](../../../../extensions/tmt-ops/skills/tmt-ops/references/activity.md#home-dashboard).
 Acquisition fences and usage evidence belong to [refresh-and-meter.md](refresh-and-meter.md);
 validated send effects belong to [config-and-effects.md](config-and-effects.md).
 
@@ -249,7 +249,7 @@ a cached TOK used/saved chart with window totals and one-line allowance, a TOK-r
 fixed-column table, Exchanges and one selected-agent panel. `App::digest_window` selects
 1d/7d/30d independently of Agents, with local TOK/$ totals presentation and whole-source
 bucket coalescing. The chart never fabricates dollar or hourly savings buckets.
-`usage_report::Request::window_series` adds the selected daily series only for Digest;
+`usage_report::Request::window_series` adds the selected daily series only for Activity;
 1d reuses the existing hourly read. The same bounded acquisition owner and deadline apply.
 Model totals/remainder and bucket coverage are validated before publication; paint only
 joins matching held clocks. The chart cache keys the held report, supplier generation,
@@ -272,10 +272,10 @@ Delivery/Saved/Models/Timers panel; Enter opens the selected member in Agents Ta
 actor. `o` requests authorization on the action lane; ↑↓ selects fields, ←→ changes values,
 Enter uses the public Digest writer (or existing interval/cap menu), and Esc discards.
 Only an entirely painted focused field grants submission. Late authorization after close
-cannot reopen it. The all row is read-only; workspace policy uses existing settings.
+cannot reopen it. The all row is read-only; the global policy changes only through `tmt digest global`.
 No new worker, paint I/O or local policy writer is introduced.
 
-Agents and Digest use the selected squad's appearance and contextual detail. Auto/Side/Stack is an Ops preference,
+Agents and Activity use the selected squad's appearance and contextual detail. Auto/Side/Stack is an Ops preference,
 not a second editor or a revival of factory board views. An explicit message
 focuses the selected agent's conversation: a compact Agents tab shows the conversation
 pane alone, while a wide one retains both columns. A retained Reader moves to the
@@ -314,12 +314,16 @@ Only the user's explicit confirmation queues a bounded, one-shot
 the closure owner. An uncertain result leaves a check-the-terminal message and
 the board never replays it.
 
-A member's Talk composer recognizes `!`/`！` and `!!`/`！！` before normal
-message dispatch. The Shell marker uses the composer info row; the conversation
-session owns running and completed local results. A dedicated one-shot Core call
-keeps a long shell command out of both shared API lanes. One command per member can
-be in flight; a public result attaches once to the next Talk message, while a private
-result never enters message storage. Both are dropped with the board session.
+A member's Talk composer recognizes `!`/`！` and `!!`/`！！` on the first
+non-empty line. Shift+Enter and paste keep scripts editable. Core admits the whole
+script over the same dedicated command session used by standalone Run. The
+conversation shows the running tail and result inline. Public runs send their
+result once to the original member. Private runs show “only you” until the user
+chooses Send. The result card shows delivery only after confirmation. Keep uses
+the current command session and copy remains available for a refused script.
+Complete shell reply fences offer Run and Copy. A clipped fence opens the source
+in Talk for confirmation before launch. The standalone Run form outside Talk
+remains available.
 
 The tree keeps STATE, TOK 1h, `◷` and the lead marker; Digest/model/runtime belong
 in focus. Supplied savings keep their shared tokens/cost/percent choice: one
@@ -506,8 +510,8 @@ context with `Overlay::from_menu`, which keeps a refresh from closing it, return
 `Squad settings: <squad>` and scrolls the `idle_alert` group into view once (`reveal_group`). A STATE suffix
 that does not fit its cell whole is dropped, never cut (`Label::fit`, `activity_spans`).
 
-Only ◆ and ✗ carry attention color; activity words and other marks remain neutral,
-and a member's secondary task state is muted unless it is `blocked` (✗, red). Agent working/idle
+Only ◆ and ✕ carry attention color; activity words and other marks remain neutral,
+and a member's secondary task state is muted unless it is `blocked` (✕, red). Agent working/idle
 counts tally core activity once per identity and count a stale read as unknown;
 Squad TEAM glyphs use the same observed activity label, never a task state or
 a pending request as a substitute for activity.

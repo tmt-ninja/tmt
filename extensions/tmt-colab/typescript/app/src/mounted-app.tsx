@@ -62,10 +62,11 @@ export function MountedNotice({
   return (
     <>
       {(state === 'failed' || !shell) && (
-        <AppHeader linked={false} title={state === 'failed' ? title : 'Opening space'} />
+        <AppHeader title={state === 'failed' ? title : 'Opening space'} />
       )}
       <main>
         <NoticeCard
+          view
           state={state === 'failed' ? 'blocked' : 'opening'}
           eyebrow="Paired space"
           title={title}

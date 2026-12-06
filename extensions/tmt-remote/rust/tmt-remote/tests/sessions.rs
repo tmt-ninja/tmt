@@ -2067,7 +2067,7 @@ fn bare_cli_pairing_reads_but_has_a_signed_missing_talk_refusal_before_send_owne
     missing_talk_scope("cli");
 }
 fn missing_talk_scope(kind: &'static str) {
-    let h = Harness::with_evidence(FAST, Arc::new(tmt_remote::readiness::NotConfigured));
+    let h = Harness::with_operations(FAST);
     let mut device = Device::browser(&h, 7);
     if kind == "cli" {
         device.kind = "cli";
@@ -2262,6 +2262,14 @@ fn composed_shell_uses_the_existing_owner_cookie_and_refuses_expiry_and_revocati
         let _colab = Colab::serve(&h);
         let device = Device::browser(&h, 7);
         let client = paired(&h, &device);
+        if action == "revoke" {
+            tmt_remote::settings::set_remote_name(&h.root, "Studio 🧪").unwrap();
+            h.store
+                .lock()
+                .unwrap()
+                .designate(&client, &h.origin, now_ms())
+                .unwrap();
+        }
         let reply = open_session(&h, &Opening::new(&h, &client, &device.key).wire());
         let cookie = pair_of(&reply.cookie().unwrap());
         let get = |cookie: Option<&str>| {
@@ -2290,8 +2298,32 @@ fn composed_shell_uses_the_existing_owner_cookie_and_refuses_expiry_and_revocati
                 .any(|m| m["extension"] == "remote")
         );
         if action == "revoke" {
+            assert_eq!(body["machineName"], "Studio 🧪");
+            assert_eq!(body["role"], "owner");
+            let _offer = open(&h);
+            for path in ["/remote/pair", "/sdk/pair.js", "/sdk/pair-offer"] {
+                let public = exchange(
+                    &h,
+                    &format!("GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n", h.addr),
+                );
+                assert_eq!(public.status, 200, "{path}");
+                for private in ["Studio 🧪", "machineName", "\"role\""] {
+                    assert!(!public.body.contains(private), "{path} exposed {private}");
+                }
+            }
             machine_change(&h, &client, "remove", None);
         } else {
+            assert!(body.get("machineName").is_none());
+            assert_eq!(body["role"], "user");
+            let oracle = rusqlite::Connection::open(h.root.join("remote/remote.db")).unwrap();
+            oracle
+                .execute("DELETE FROM member_machines WHERE client_id=?1", [&client])
+                .unwrap();
+            let unknown = get(Some(&cookie));
+            assert_eq!(unknown.status, 200);
+            let unknown: Value = serde_json::from_str(&unknown.body).unwrap();
+            assert!(unknown.get("machineName").is_none());
+            assert!(unknown.get("role").is_none());
             rusqlite::Connection::open(h.root.join("remote/remote.db"))
                 .unwrap()
                 .execute(

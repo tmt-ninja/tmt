@@ -267,7 +267,6 @@ fn room_counts_use_the_admitted_room_service_and_do_not_create_a_conversation_li
     ));
     let conversation = Service::for_conversation(
         &fixture.core,
-        &fixture.config,
         Id::parse(SERVICE_ROOM).unwrap(),
         Id::parse(WORKER).unwrap(),
     )

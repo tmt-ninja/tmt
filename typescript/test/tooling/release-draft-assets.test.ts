@@ -23,12 +23,7 @@ import {
 import { writeRecordFixture } from '../support/release-record-fixture.js';
 
 const script = fileURLToPath(new URL('../../scripts/release-draft-assets.mjs', import.meta.url));
-const targets = [
-  'aarch64-apple-darwin',
-  'aarch64-unknown-linux-musl',
-  'x86_64-apple-darwin',
-  'x86_64-unknown-linux-musl',
-];
+const targets = ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'];
 const digestOf = (text: string) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
 const PRICING_SOURCE = 'extensions/tmt-digest/pricing/pricing-v2.json';
 const PRICING_ASSET = 'tmt-digest-pricing-v2.json';
@@ -85,7 +80,6 @@ function bundle(product: string, tag: string) {
   );
   // Files that stay in the bundle directory but are never attached.
   writeFileSync(path.join(directory, 'sha256.sum'), 'sums');
-  writeFileSync(path.join(directory, 'x86_64-apple-darwin-notices.txt'), 'notices');
   return directory;
 }
 
@@ -166,7 +160,7 @@ describe('bundleFiles', () => {
   const manifest = (tag: string, product = 'cli') =>
     JSON.parse(readFileSync(path.join(bundle(product, tag), 'dist-manifest.json'), 'utf8'));
 
-  it('lists the four archives and the manifest, plus both installers for the CLI', () => {
+  it('lists the three archives and the manifest, plus both installers for the CLI', () => {
     expect(bundleFiles('cli', manifest('v5.0.0-alpha.9'), 'v5.0.0-alpha.9')).toEqual([
       ...targets.map((target) => `tmt-cli-${target}.tar.gz`),
       'dist-manifest.json',
@@ -182,9 +176,9 @@ describe('bundleFiles', () => {
     expect(() => bundleFiles('cli', manifest('v5.0.0-alpha.8'), 'v5.0.0-alpha.9')).toThrow(
       'The bundle is for v5.0.0-alpha.8, not for v5.0.0-alpha.9.'
     );
-    const three = manifest('v5.0.0-alpha.9');
-    delete three.artifacts['tmt-cli-x86_64-apple-darwin.tar.gz'];
-    expect(() => bundleFiles('cli', three, 'v5.0.0-alpha.9')).toThrow('found 3');
+    const incomplete = manifest('v5.0.0-alpha.9');
+    delete incomplete.artifacts['tmt-cli-aarch64-apple-darwin.tar.gz'];
+    expect(() => bundleFiles('cli', incomplete, 'v5.0.0-alpha.9')).toThrow('found 2');
     expect(() =>
       bundleFiles(
         'digest',
@@ -280,7 +274,7 @@ describe('attachBundle', () => {
       'tmt-digest-v0.1.0-alpha.4',
       'digest'
     );
-    expect(uploaded).toHaveLength(8);
+    expect(uploaded).toHaveLength(7);
     expect(uploaded).toContain(PRICING_ASSET);
     expect(fake.calls[0]).toBe(`source ${'a'.repeat(40)}`);
     expect(uploaded.at(-1)).toBe('release-publication.json');
@@ -493,7 +487,7 @@ describe('recordFailure', () => {
       tag: 'v5.0.0-alpha.9',
       runUrl: 'https://github.com/wkh237/tmt/actions/runs/1',
       sha: 'a'.repeat(40),
-      jobs: ['Verify final cli bundle (x86_64-apple-darwin)'],
+      jobs: ['Verify final cli bundle (aarch64-apple-darwin)'],
       now: new Date('2026-09-30T02:00:00Z'),
     });
 

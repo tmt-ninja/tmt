@@ -154,6 +154,12 @@ export class LiveAsk implements AskBinding {
     await connection.run(async () => validate());
     return observation;
   }
+  destinationsFresh(): boolean {
+    return this.#controller.destinationsFresh();
+  }
+  onDestinationsChanged(listener: () => void): () => void {
+    return this.#controller.onDestinationsChanged(listener);
+  }
   async observeDestinations(): Promise<AgentDirectoryObservation> {
     const observation = await this.#observeDirectory();
     return observation.kind === 'ready'
@@ -407,6 +413,7 @@ export async function pageAsks(
     issuedAt: view.intent.issuedAt,
     machine: view.intent.machine,
     state: view.state,
+    ...(view.intentOnly ? { intentOnly: view.intentOnly } : {}),
     reason: view.reason,
     requestId: view.requestId,
     canTrack: canPublish && view.writer === admission.registration.deviceId,

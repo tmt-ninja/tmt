@@ -35,8 +35,8 @@
   white-space: nowrap;
 }
 .tmt-ui-manage-dialog {
-  --tmt-foundation-radius: var(--tmt-ui-ref-radius);
-  --tmt-foundation-radius-l: calc(var(--tmt-ui-ref-radius) + var(--tmt-ui-ref-radius-step));
+  --tmt-foundation-radius-card: var(--tmt-ui-ref-radius-card);
+  --tmt-foundation-radius-menu: calc(var(--tmt-ui-ref-radius-card) + var(--tmt-ui-ref-radius-step));
   width: min(520px, calc(100vw - 32px));
   max-width: min(calc(var(--tmt-foundation-spacing-unit) * 128), calc(100vw - 32px));
 }

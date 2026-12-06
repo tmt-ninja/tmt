@@ -34,6 +34,8 @@ export interface Classification {
 /** The opaque message Connection gives a socket error or close. */
 export const SYNC_DISCONNECTED = 'Sync disconnected';
 
+export class ResumeRejected extends Error {}
+
 const end = (cause: FailureCause): Classification => ({ recovery: 'none', cause });
 const generic = end('generic');
 const recover = (recovery: Recovery, cause: FailureCause = 'generic'): Classification => ({

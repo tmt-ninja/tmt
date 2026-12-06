@@ -1,12 +1,27 @@
-import { commentsRegion } from '../test/comments-region.js';
+import {
+  backToComments,
+  discussionThread,
+  commentsClose,
+  commentsRegion,
+  openCard,
+} from '../test/comments-region.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs, { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { ACTIVITY_READ_INTERVAL_MS } from '../src/ask-attempt.js';
 import { text } from '../src/strings.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, run, selectInRenderer } from './harness/ask.js';
+import {
+  composerText,
+  createPage,
+  freePort,
+  openChat,
+  openPage,
+  run,
+  selectInRenderer,
+} from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 async function comments(page: Page) {
@@ -26,16 +41,26 @@ async function annotate(page: Page, body: string, selector = '#quote') {
   await expect(input).toBeEnabled();
   await input.fill(body);
   if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
-  await compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
-  const window = compose.getByTestId('comment-thread');
+  await compose
+    .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+    .click();
+  const window = discussionThread(page);
   await expect(window).toBeVisible();
   const id = (await window.getAttribute('data-thread-id'))!;
-  await window.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+  await backToComments(page).click();
+  // The window goes and Comments stays open on its list (#7026); close it to return to the page.
+  await expect(window).toBeHidden();
+  await expect(commentsRegion(page)).toBeVisible();
+  await commentsClose(page, 'discussion').click();
+  await expect(commentsRegion(page)).toBeHidden();
   return id;
 }
+/** Closes Comments and opens the thread again from its card (#7089): the list alone acknowledges
+ * nothing, so a new status stays unseen until its thread shows. */
 async function reopenSelected(page: Page) {
-  await threadAction(page, 'Close (Esc)').click();
+  await commentsClose(page, 'discussion').click();
   await commentsAction(page).click();
+  await openCard(page);
 }
 
 test.afterEach(disposeActiveWorlds);
@@ -64,12 +89,15 @@ test('thread status reaches the other device and the CLI, and an agent resolutio
     const first = await openPage(door, author, created);
     const threadId = await annotate(first, 'Please check this passage.');
     const second = await openPage(door, viewer, created);
+    // Comments opens to its cards (#7089); the card opens the thread.
     await comments(second);
+    await openCard(second);
     const discussion = second.getByTestId('comment-thread');
     await expect(discussion).toContainText('Please check this passage.');
     await expect(markers(second)).toHaveCount(1);
     await expect(second.getByTestId('annotation-row')).toHaveCount(0);
     await comments(first);
+    await openCard(first);
     await threadAction(first, text.threadResolve).click();
     await expect(threadAction(first, text.threadReopen)).toBeEnabled();
     await expect(state(second)).toContainText(text.threadResolvedBy('status-author'));
@@ -165,12 +193,15 @@ test('status states captured for the UX look', async () => {
     await shoot(second, 'empty');
     const first = await openPage(door, author, created);
     const threadId = await annotate(first, 'Please check @ghost-agent this passage.');
+    // The new thread arrives as a card on the open list (#7089); opening it shows the thread.
+    await openCard(second, 'Please check');
     await expect(second.getByTestId('comment-thread')).toContainText('Please check');
     await shoot(second, 'open');
     await threadAction(second, text.commentsFilter).click();
     await shoot(second, 'filter');
     await second.keyboard.press('Escape');
     await comments(first);
+    await openCard(first);
     const t1 = first.getByTestId('comment-thread');
     const input = t1.getByRole('combobox', { name: 'Message', exact: true });
     await input.fill('Retained unsent reply');
@@ -188,16 +219,18 @@ test('status states captured for the UX look', async () => {
     await shoot(first, 'person-resolved-not-notified');
     await shoot(second, 'person-resolved');
     await threadAction(first, text.threadReopen).click();
-    await threadAction(first, 'Close (Esc)').click();
+    await commentsClose(first, 'discussion').click();
     await annotate(first, 'A second, open discussion.', '#quote2');
     await expect(commentsAction(second)).toHaveAccessibleName('Comments (2)');
     JSON.parse(colab(['threads', 'resolve', created.pageId, threadId, '--json']));
     await expect(state(second)).toContainText(text.threadResolvedBy(agent.name));
     await expect(commentsAction(second)).toHaveAccessibleName('Comments (1) · New');
     await shoot(second, 'agent-unseen');
-    await threadAction(second, 'Close (Esc)').click();
+    await commentsClose(second, 'discussion').click();
     await shoot(second, 'agent-unseen-dock');
+    // Comments opens to its cards; the resolved thread's card shows it and acknowledges (#7089).
     await commentsAction(second).click();
+    await openCard(second, 'Please check');
     await expect(commentsAction(second)).toHaveAccessibleName('Comments (1)');
     await shoot(second, 'agent-seen');
     for (const name of [text.threadReopen, text.discussionNext]) {
@@ -283,10 +316,10 @@ test('a held annotation closes; a second one opens, keeps its text and sends, an
       await expect(input).toBeEnabled();
       await input.fill(body);
       if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
-      await expect(input).toHaveText(body);
+      await expect.poll(() => composerText(input)).toBe(body);
     };
     const send = () =>
-      compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }).click();
     // Annotation 1: its first dispatch is created and then held, so its send stays pending.
     world.armNextBarrier('after');
     await write('#quote', '@held-alpha @held-beta First held comment.');
@@ -301,7 +334,7 @@ test('a held annotation closes; a second one opens, keeps its text and sends, an
     // held dispatch keeps the core busy, so the agent directory cannot be read: it is a comment.
     await write('#quote2', 'Second comment, typed while the first is held.');
     await send();
-    await expect(compose.getByTestId('comment-thread')).toBeVisible();
+    await expect(discussionThread(page)).toBeVisible();
     await expect.poll(() => alpha.received().length).toBe(1);
     expect(beta.received()).toHaveLength(0);
     await page.keyboard.press('Escape');
@@ -358,8 +391,28 @@ test('Resolve all writes the fewest own updates that fit: 1, 10 and 50 open comm
         // Short inline passages keep every selection, and its control, inside the viewport.
         `<p>${Array.from({ length: count }, (_, i) => `<span id="q${i}">P${i}.</span>`).join(' ')}</p>`,
       );
+      // The page's composers share one agent directory read per binding (#7087): a read per window
+      // made the door refuse appends at the 44th comment of 50. Besides it the page reads the agents'
+      // presence once for its chips (status only, never the Ask list), and a read older than the
+      // controller's 60 s minimum interval is renewed by the next composer, so the bound grows with
+      // time only, never with the number of comments.
+      const agentReads = () =>
+        world.coreCalls().filter(({ command }) => command === 'list --json').length;
+      const readsBefore = agentReads();
+      const opened = Date.now();
       const page = await openPage(door, author, created);
       for (let i = 0; i < count; i++) await annotate(page, `Comment ${i}.`, `#q${i}`);
+      // Plain comments can be admitted while the composer is still reading the agent directory.
+      // Wait for the first recorded read without changing the upper bound for the measured batch.
+      await expect
+        .poll(() => agentReads() - readsBefore, {
+          message: `agent directory reads for ${count} comments`,
+        })
+        .toBeGreaterThanOrEqual(1);
+      const reads = agentReads() - readsBefore;
+      expect(reads, `agent directory reads for ${count} comments`).toBeLessThanOrEqual(
+        2 + Math.floor((Date.now() - opened) / ACTIVITY_READ_INTERVAL_MS),
+      );
       const database = fs
         .readdirSync(world.dataRoot, { recursive: true, encoding: 'utf8' })
         .filter((entry) => entry.endsWith('/space.db'));
@@ -413,6 +466,40 @@ test('Resolve all writes the fewest own updates that fit: 1, 10 and 50 open comm
   });
 });
 
+// A link to a resolved thread (#t=) shows that thread although Comments lists open threads: the
+// address widens the filter, as a marker does, rather than falling back to the cards.
+test('an address naming a resolved thread opens that thread', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const author = await pairBrowser(world, 'link-author');
+    const created = createPage(
+      world,
+      'Resolved link',
+      '<p id="quote">First passage.</p><p id="quote2">Second passage.</p>',
+    );
+    const page = await openPage(door, author, created);
+    const first = await annotate(page, 'First comment.');
+    await annotate(page, 'Second comment.', '#quote2');
+    run(world, world.binaries.colab, ['threads', 'resolve', created.pageId, first, '--json']);
+    await expect(commentsAction(page)).toHaveAccessibleName(/^Comments \(1\)/);
+    await page.evaluate(
+      (thread) =>
+        history.replaceState(
+          history.state,
+          '',
+          `${location.pathname}${location.search}#t=${thread}`,
+        ),
+      first,
+    );
+    await page.reload();
+    await expect(commentsRegion(page).getByTestId('comments-panel')).toHaveAttribute(
+      'data-thread-id',
+      first,
+    );
+    await expect(page.getByTestId('discussion-state')).toContainText('Resolved');
+  });
+});
+
 // #6266: a thread the person opened earlier stays in the address (#t=). A later change to the
 // threads (here an agent resolving one) must not open Comments again: it would close Chat, move
 // focus and send the next typed keys elsewhere. Only the address a page opens with is a deep link.
@@ -428,10 +515,11 @@ test('a thread change after a thread was opened leaves Chat open and focused (#6
     const page = await openPage(door, author, created);
     const first = await annotate(page, 'First comment.');
     await annotate(page, 'Second comment.', '#quote2');
-    // Opening a thread from Comments writes it into the address.
+    // Opening a thread from Comments (its card, #7089) writes it into the address.
     await comments(page);
+    await openCard(page);
     await expect(page).toHaveURL(/#t=/);
-    await threadAction(page, 'Close (Esc)').click();
+    await commentsClose(page, 'discussion').click();
     await expect(commentsRegion(page)).toBeHidden();
     await openChat(page);
     const input = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });

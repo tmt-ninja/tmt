@@ -24,7 +24,7 @@ this field order, Unicode encoded as UTF-8 and ordinary JSON string escaping:
   positive decimal revision, namespace `own`). Final references authenticate the
   descriptor hash; a containing envelope is not hashed into its own descriptor.
 - `envelopeHash` is the existing framed Colab envelope hash. `payloadSha256`
-  hashes the exact serialized encrypted envelope bytes, including JSON syntax.
+  hashes the exact serialized encrypted envelope bytes, including the encoding.
   These are distinct commitments. `payloadBytes` is positive decimal text at
   most 12 MiB; `plaintextBytes` is nonnegative decimal text at most 8 MiB.
 - `filename` is nonempty UTF-8, at most 255 bytes, without control characters.
@@ -45,6 +45,14 @@ and resulting plaintext length. Its header remains `kind:asset`, zero sequence
 and zero previous hash. The caller must supply an independently admitted creator
 key, eligible epoch secret and authenticated descriptor/reference; knowing an
 object ID or possessing a server epoch secret establishes none of those.
+
+New browser and native attachments store the binary v2 object envelope described in
+[colab-v1](colab-v1.md#canonical-values-and-cryptographic-suite). The descriptor remains version 1.
+Readers select the binary parser when the bytes begin with `TCOB`, require
+version 2, and otherwise use the strict v1 JSON parser. Existing JSON objects
+and descriptors remain valid as stored. A descriptor's digest and length cover
+its own representation, so transcoding the same signed envelope changes those
+commitments. Older JSON-only clients refuse binary attachments as invalid.
 
 ## Containing projections and manifest
 
@@ -107,13 +115,14 @@ bytes on scope loss.
 
 Browser capture consumes the connection's authenticated Objects/Worker projection, using non-extractable key handles from actual addressed wraps. The connection executor freezes current cuts/projection; historical fetch pages retained ciphertext through the same sync codec under current entitlement, then folds it in a detached Worker outside that executor. Close/replacement invalidates the old capture. Both implementations join the creation proof and original creator before opening the exact committed asset, and recheck head, reference cuts, current policy and caller/key context after I/O and before disclosure. Historical browser creator-chain and envelope verification ignores the original certificate’s current expiry, matching native folds for content, comments and attachments; issuedAt, signed issuer, membership revision and every revocation cut remain checked. Fresh author admission and the actual caller’s read retain expiry checks. Missing proof/key/object is an explicit refusal, never empty success or a newer reference substitution.
 
-For a document-current image on a mounted Local page (#6970), the trusted browser may request
-an HTTP object capability using its verified attachment selector. The normal attachment read
-capture binds its exact descriptor, creation proof, page revision, epoch and caller. A known
-legacy carrier returns an explicit unsupported result; only that outcome selects the existing
-range path. The browser fetches encrypted bytes through the [Remote door](../../../contracts/remote-channel-v1.md#local-http-object-reads-6970)
-and verifies the same digest, length, author and authenticated envelope before decoding. The
-resolver still checks its live scope before publishing and revokes page-session image URLs
+On a mounted Local page, the trusted browser requests an HTTP object capability for each
+verified document-current or message attachment selector. The normal attachment read capture
+binds its exact descriptor, creation proof, document or message revision, epoch and caller.
+Only explicit `http-unavailable` from the carrier selects the existing bounded range path.
+A refusal, failed GET or invalid response ends the read. The browser fetches encrypted bytes
+through the [Remote door](../../../contracts/remote-channel-v1.md#local-http-object-reads-6970)
+and verifies the same digest, length, author and authenticated envelope before decoding.
+The resolver still checks its live scope before publishing and revokes page-session image URLs
 on access loss and teardown. The page and the renderer never carry a fetch capability or
 receive a new origin permission.
 

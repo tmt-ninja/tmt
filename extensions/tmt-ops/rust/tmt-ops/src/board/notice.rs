@@ -19,12 +19,15 @@ pub(super) struct Clock {
     /// paints nothing.
     visible_ms: Option<u64>,
     pub failed: bool,
+    /// A longer result may use extra cells while keeping the left hint area.
+    pub wide: bool,
 }
 impl Clock {
     pub fn start(&mut self, now: Instant, failed: bool) {
         self.deadline = Some(now + LIFETIME);
         self.visible_ms = None;
         self.failed = failed;
+        self.wide = false;
     }
     pub fn hold_until(&mut self, visible_ms: u64) {
         self.visible_ms = Some(visible_ms);
@@ -61,14 +64,25 @@ pub(super) fn names(text: &str, mut name: impl FnMut(&str) -> Option<String>) ->
     crate::board::notes::sanitize(&output)
 }
 
+fn chip_width(area: Rect, text: &str, clock: &Clock) -> u16 {
+    let half = area.width.div_ceil(2);
+    let limit = if clock.wide {
+        half.max(48).min(area.width)
+    } else {
+        half
+    };
+    let marker = if clock.failed { 2 } else { 0 };
+    (text.trim_start_matches("✕ ").width() + marker + 2).min(usize::from(limit)) as u16
+}
+
 /// Returns the remaining hint area; never adds a row or paints over its caller.
-pub(super) fn paint(buffer: &mut Buffer, area: Rect, text: &str, failed: bool, look: Look) -> Rect {
+fn paint(buffer: &mut Buffer, area: Rect, text: &str, clock: &Clock, look: Look) -> Rect {
     if area.width == 0 || area.height == 0 || text.is_empty() {
         return area;
     }
-    let text = text.trim_start_matches("✗ ");
-    let marker = if failed { "✗ " } else { "" };
-    let width = (text.width() + marker.width() + 2).min(usize::from(area.width.div_ceil(2))) as u16;
+    let width = chip_width(area, text, clock);
+    let text = text.trim_start_matches("✕ ");
+    let marker = if clock.failed { "✕ " } else { "" };
     let chip = Rect::new(area.right() - width, area.y, width, 1);
     let fill = look.role(Role::Text).patch(look.role(Role::Track));
     strip::paint_left(
@@ -78,7 +92,7 @@ pub(super) fn paint(buffer: &mut Buffer, area: Rect, text: &str, failed: bool, l
             Span::raw(" "),
             Span::styled(
                 marker,
-                if failed {
+                if clock.failed {
                     look.role(Role::Blocked)
                 } else {
                     look.role(Role::Text)
@@ -105,15 +119,15 @@ pub(super) fn paint_links(
     app: &super::app::App,
     area: Rect,
     text: &str,
-    failed: bool,
 ) -> Rect {
-    let hints = paint(frame.buffer_mut(), area, text, failed, app.look());
+    let clock = &app.notice_clock;
+    let hints = paint(frame.buffer_mut(), area, text, clock, app.look());
     if hints == area {
         return hints;
     }
-    let text = text.trim_start_matches("✗ ");
-    let marker = if failed { 2 } else { 0 };
-    let width = (text.width() + marker + 2).min(usize::from(area.width.div_ceil(2))) as u16;
+    let width = chip_width(area, text, clock);
+    let text = text.trim_start_matches("✕ ");
+    let marker = if clock.failed { 2 } else { 0 };
     let content = Rect::new(
         area.right() - width + 1 + marker as u16,
         area.y,
@@ -162,10 +176,10 @@ mod tests {
             app.set_notice(None, false);
             assert_eq!(app.shown_notice(), None);
             app.set_progress("Saving…".into());
-            app.set_notice(Some("✗ failed".into()), true);
+            app.set_notice(Some("✕ failed".into()), true);
             assert_eq!(
                 app.shown_notice(),
-                Some("✗ failed"),
+                Some("✕ failed"),
                 "a failure is immediate"
             );
         });
@@ -198,7 +212,16 @@ mod tests {
             for width in [60, 160] {
                 let area = Rect::new(0, 0, width, 1);
                 let mut buffer = Buffer::empty(area);
-                paint(&mut buffer, area, &message, true, Look::default());
+                paint(
+                    &mut buffer,
+                    area,
+                    &message,
+                    &Clock {
+                        failed: true,
+                        ..Clock::default()
+                    },
+                    Look::default(),
+                );
                 let text = (0..width)
                     .map(|x| buffer[(x, 0)].symbol())
                     .collect::<String>();
@@ -216,14 +239,23 @@ mod tests {
         };
         let area = Rect::new(2, 1, 103, 1);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 110, 3));
-        let hints = paint(&mut buffer, area, "Could not show night-2", true, look);
+        let hints = paint(
+            &mut buffer,
+            area,
+            "Could not show night-2",
+            &Clock {
+                failed: true,
+                ..Clock::default()
+            },
+            look,
+        );
         assert!(hints.width > 0 && hints.right() < area.right());
         let cells = (area.x..area.right())
             .map(|x| &buffer[(x, area.y)])
             .collect::<Vec<_>>();
-        assert_eq!(cells.iter().filter(|cell| cell.symbol() == "✗").count(), 1);
+        assert_eq!(cells.iter().filter(|cell| cell.symbol() == "✕").count(), 1);
         for cell in cells {
-            if cell.symbol() == "✗" {
+            if cell.symbol() == "✕" {
                 assert_eq!(cell.fg, look.role(Role::Blocked).fg.unwrap());
             } else if !cell.symbol().trim().is_empty() {
                 assert_eq!(cell.fg, look.role(Role::Text).fg.unwrap());

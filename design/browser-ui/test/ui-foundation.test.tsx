@@ -12,7 +12,7 @@ it('retains the reviewed Browser source and static CSS baseline', () => {
     let bytes = readFileSync(new URL(`../${file}`, import.meta.url));
     if (file === 'src/react.ts') {
       // The new shared parts are additive: retain the original entry's exact reviewed bytes.
-      const addition = `export {\n  BrowserEditorial,\n  BrowserVisuallyHidden,\n  BrowserCardMeter,\n  BrowserSegments,\n  type BrowserSegmentState,\n  BrowserOverview,\n  BrowserChart,\n} from './design-components.js';\n`;
+      const addition = `export {\n  BrowserEditorial,\n  BrowserVisuallyHidden,\n  BrowserCardMeter,\n  BrowserProgressBar,\n  BrowserOverview,\n  BrowserChart,\n} from './design-components.js';\n`;
       const source = bytes.toString('utf8');
       expect(source.endsWith(addition)).toBe(true);
       bytes = Buffer.from(source.slice(0, -addition.length));
@@ -69,6 +69,8 @@ it('merges conflicting prefixed classes while preserving variants and unrelated 
     'tmt:p-2 tmt:hover:p-2 tmt-ui-field',
   );
 });
+// Outside a design stage the island's container is mounted in the document's layer host (#7193):
+// until then it offers no portal, and never falls back to the body itself.
 it('does not invent a body portal before its own island container is mounted', () => {
   function PortalConsumer() {
     return <span>{useUiPortalContainer() === null ? 'Waiting for own container' : 'Ready'}</span>;
@@ -80,7 +82,7 @@ it('does not invent a body portal before its own island container is mounted', (
   );
   expect(html).toContain('data-tmt-theme="dark"');
   expect(html).toContain('Waiting for own container');
-  expect(html).toContain('data-tmt-ui-portal=""');
+  expect(html).not.toContain('data-tmt-ui-portal');
   expect(() => renderToStaticMarkup(<PortalConsumer />)).toThrow('originating UiTheme');
 });
 function uiCss(): string {
@@ -91,7 +93,7 @@ it('inherits semantic roles with standalone fallbacks and no palette scope', () 
   const css = uiCss();
   expect(css).not.toContain('data-tmt-palette');
   expect(css).toContain('--tmt-foundation-primary: var(--tmt-ui-color-accent-fill,');
-  expect(css).toContain('--tmt-foundation-radius: var(--tmt-ui-radius,');
+  expect(css).toContain('--tmt-foundation-radius-card: var(--tmt-ui-radius-card,');
 });
 
 it('publishes only a separate scoped namespace, without preflight, global variables or global registrations', () => {
@@ -114,7 +116,9 @@ it('publishes only a separate scoped namespace, without preflight, global variab
   const radiusValues = [...css.matchAll(/border-radius:\s*([^;]+);/g)].map((match) => match[1]);
   expect(radiusValues.length).toBeGreaterThan(0);
   expect(
-    radiusValues.every((value) => /^var\(--tmt-foundation-radius(?:-s|-l|-pill)?\)$/.test(value!)),
+    radiusValues.every((value) =>
+      /^var\(--tmt-foundation-radius-(?:card|field|menu|pill|badge)\)$/.test(value!),
+    ),
   ).toBe(true);
   const tokens = JSON.parse(
     readFileSync(new URL('../../tokens/tokens.json', import.meta.url), 'utf8'),

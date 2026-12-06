@@ -1,5 +1,6 @@
 import { homeList } from '../test/home-list.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
+import { openShellMenu } from '../test/shell-menu.js';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -40,7 +41,10 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     const page = await openPage(door, device, first);
     await composeChat(page, recipient, 'Do not send this draft');
     // Narrow page actions must open outside the header menu and return focus there.
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'More', exact: true }).click();
     let dialog = await manage(page);
@@ -418,7 +422,7 @@ test('archive commit reopens paired tabs read-only while retaining unsent Chat d
     await expect(chat.getByText('Unsent draft', { exact: true })).toBeVisible();
     await expect(chat.locator('.archive-unsent-draft pre')).toHaveText(expected);
     await expect(
-      chat.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      chat.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toHaveCount(0);
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
@@ -440,7 +444,10 @@ test('archive commit reopens paired tabs read-only while retaining unsent Chat d
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       await page.screenshot({ path: info.outputPath(`archived-draft-${width}-${theme}.png`) });
     }
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     for (const [width, theme] of [
       [1440, 'light'],
       [390, 'dark'],
@@ -478,19 +485,27 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
     await expect(
       page.getByText('This preview uses local sample pages.', { exact: false }),
     ).toHaveCount(0);
-    const rail = page.locator('.tmt-ui-rail-sub:visible');
+    // Colab's own pages sit in the menu the pill opens (#7026); its rows read while it is closed.
+    const rail = page.locator('nav.tmt-ui-rail');
+    const list = rail.locator('.tmt-ui-rail-leading a[data-id="all"]');
     for (const name of ['First shortcut', 'Second shortcut']) {
       await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
       const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
       await save.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
       await save.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(save).not.toBeVisible();
-      await rail.getByRole('link', { name: /^All pages(?: · .+)?$/ }).click();
+      await openShellMenu(page);
+      await expect(list).toHaveAccessibleName(/^All pages · [1-9]\d* total(?:, .+)?$/);
+      await expect(list.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+      await list.click();
+      await expect(homeList(page)).toBeVisible();
+      await expect(list).toHaveAttribute('aria-current', 'page');
     }
     const labels = rail.locator('a[data-id^="shortcut:"] .tmt-ui-module-menu-label');
     await expect(labels).toHaveText(['First shortcut', 'Second shortcut']);
     // Rail rows are navigation only; the shared Manage list owns moves and deletes.
     const manage = async () => {
+      await openShellMenu(page);
       await rail.getByRole('button', { name: 'Manage', exact: true }).click();
       return page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
     };

@@ -48,6 +48,11 @@ pub fn serve_process(launch: Launch, ready: impl FnOnce(u32) -> io::Result<()>) 
     supervisor.run()
 }
 
+/// A terminal's pending multi-line script: `<directory>/<id>.script` (#7254).
+pub(crate) fn script_path(directory: &Path, id: &str) -> PathBuf {
+    directory.join(format!("{id}.script"))
+}
+
 /// A member's socket: `<directory>/<id>.sock`.
 pub fn socket_path(directory: &Path, id: &str) -> PathBuf {
     directory.join(format!("{id}.sock"))

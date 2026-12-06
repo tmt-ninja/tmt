@@ -1,5 +1,5 @@
 name: Release
-run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run && 'Release cut (dry dispatch)' || 'Release cut (live dispatch)') || format('Release cut ({0})', github.event_name) }}
+run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.deferred_origin != '' && format('Release cut (deferred {0})', inputs.deferred_origin) || (inputs.dry_run && 'Release cut (dry dispatch)' || 'Release cut (live dispatch)')) || format('Release cut ({0})', github.event_name) }}
 
 # Capture one exact main HEAD, then draft and dispatch each released component independently.
 # This workflow creates no tag and publishes nothing; native-release retains every publication gate.
@@ -26,19 +26,42 @@ on:
         required: true
         default: true
         type: boolean
+      deferred_origin:
+        description: Internal only; originating cadence-skip run ID and attempt
+        default: ''
+        type: string
 
 permissions:
   contents: read
 
 # Each pending run recomputes main and release state. A replaced pending run loses no releasable commit coverage.
 concurrency:
-  group: release-cut
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && 'release-cut-deferred-main' || 'release-cut' }}
   cancel-in-progress: false
 
 jobs:
+  deferred-wait:
+    name: Wait for deferred release cut
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    environment: release-deferred
+    permissions: {}
+    steps:
+      - name: Record that the deferred wait completed
+        run: echo 'Deferred release wait completed.'
+
   cut:
     name: Cut releases from main
-    if: github.ref == 'refs/heads/main'
+    needs: deferred-wait
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && needs.deferred-wait.result == 'success') ||
+       ((github.event_name != 'workflow_dispatch' || inputs.deferred_origin == '') && needs.deferred-wait.result == 'skipped'))
+    # Ordinary runs already own release-cut at workflow scope.
+    concurrency:
+      group: ${{ needs.deferred-wait.result == 'success' && 'release-cut' || format('release-cut-job-{0}', github.run_id) }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -59,28 +82,38 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DRY_RUN: ${{ inputs.dry_run }}
+          DEFERRED_ORIGIN: ${{ inputs.deferred_origin }}
+          PRODUCT: ${{ inputs.product }}
+          VERSION: ${{ inputs.version }}
         run: node typescript/scripts/release-mode.mjs
       - name: Admit live release cut
         if: steps.mode.outputs.live == 'true'
         run: echo 'Live release cut admitted.'
+      - name: Request deferred release cut
+        if: github.event_name == 'push' && steps.mode.outputs.reason == 'cadence'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: node typescript/scripts/release-mode.mjs enqueue
       - uses: ./.github/actions/setup-tooling
-        if: steps.mode.outputs.reason != 'cadence'
+        if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
       - name: Install reviewed release parsing and rendering dependencies
-        if: steps.mode.outputs.reason != 'cadence'
+        if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install the pinned metadata toolchain
-        if: steps.mode.outputs.reason != 'cadence'
+        if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Restore dependency cache for locked source acquisition
-        if: steps.mode.outputs.reason != 'cadence'
+        if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: rust
           shared-key: native-rust
           save-if: false
       - name: Draft immutable source cuts and dispatch their native gates
-        if: steps.mode.outputs.reason != 'cadence'
+        if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           LIVE: ${{ steps.mode.outputs.live }}
@@ -88,7 +121,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: node typescript/scripts/release-cut-live.mjs > "$RUNNER_TEMP/release-cut-plan.json"
       - uses: actions/upload-artifact@v4
-        if: always() && steps.mode.outputs.reason != 'cadence'
+        if: always() && (steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true')
         with:
           name: release-cut-plan
           path: ${{ runner.temp }}/release-cut-plan.json

@@ -1,4 +1,5 @@
 import { BusyMark } from '@tmt/browser-ui/react';
+import { BrowserChatTyping } from '@tmt/browser-ui/chat';
 import { CircleDashed } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { activityAt, type ActivityObservation } from '../agent-activity.js';
@@ -11,7 +12,7 @@ import {
   type MessageStates,
   type ObservedMessageState,
 } from '../message-state.js';
-import { text } from '../strings.js';
+import { FAILED_MARK, text } from '../strings.js';
 import { AgentChip, AgentChipActivity } from './agent-chip.js';
 import { pageHidden, addVisibilityListener, removeVisibilityListener } from '../page-visibility.js';
 
@@ -22,6 +23,103 @@ const ActivityPresentation = createContext<{
 }>({
   now: 0,
 });
+
+type Presentation = { observation?: ActivityObservation; messages?: MessageStates; now: number };
+
+/** The observer's reading, for a list that asks `agentWorking` of each of its records. */
+export function useActivityPresentation(): Presentation {
+  return useContext(ActivityPresentation);
+}
+
+/** How long the record's agent has been working on it, while it is: Core's state of the message
+ * when Core has one, the agent's own activity otherwise. Undefined while it is not working. */
+function agentWorking(presentation: Presentation, record: PageAsk): number | undefined {
+  if (record.reply !== undefined || record.state !== 'accepted' || record.resultUnavailable)
+    return undefined;
+  const activity = activityAt(presentation.observation, record, presentation.now);
+  const shared = presentation.messages?.[record.operationId];
+  if (shared ? shared.state !== 'working' || shared.sendNow?.phase === 'sending' : false)
+    return undefined;
+  if (!shared && activity?.kind !== 'working') return undefined;
+  return activity?.kind === 'working' ? activity.elapsedMs : 0;
+}
+
+export function isChatPending(record: PageAsk, state?: ObservedMessageState) {
+  return (
+    record.reply === undefined &&
+    !record.resultUnavailable &&
+    (record.state === 'dispatching' ||
+      record.state === 'held' ||
+      (record.state === 'accepted' &&
+        state?.state !== 'not_sent' &&
+        state?.state !== 'unconfirmed'))
+  );
+}
+
+export function ChatAgentPlaceholder({
+  recipient,
+  name = text.askAgentLabel,
+  state,
+  record,
+}: {
+  recipient: string;
+  name?: string;
+  state: 'dispatching' | 'held' | 'accepted';
+  record?: PageAsk;
+}) {
+  const presentation = useActivityPresentation();
+  const shared = record && presentation.messages?.[record.operationId];
+  const working = record && agentWorking(presentation, record);
+  const sending = state === 'dispatching' || shared?.sendNow?.phase === 'sending';
+  const observed = record && activityAt(presentation.observation, record, presentation.now);
+  const held = state === 'held';
+  const elapsed = working === undefined || working === 0 ? '' : duration(working, true);
+  const remaining =
+    shared?.state === 'batched' &&
+    !sending &&
+    !(shared.sendNow?.phase === 'outcome' && shared.sendNow.outcome === 'unconfirmed')
+      ? remainingAt(shared, presentation.now)
+      : null;
+  const activeStatus = (() => {
+    if (shared && working === undefined) return stateWording(shared);
+    if (observed?.kind === 'queued')
+      return `${name} ${text.agentQueued(duration(observed.elapsedMs, false))}`;
+    if (observed?.kind === 'finished')
+      return `${name} ${text.agentFinished(duration(observed.elapsedMs, false))}`;
+    if (observed?.kind === 'unknown') return `${name}${text.agentActivityUnknown}`;
+    return text.agentTypingStatus(name || text.askAgentLabel);
+  })();
+  const status = held
+    ? text.askApproval
+    : state === 'dispatching'
+      ? text.chatAgentSending
+      : activeStatus;
+  const activity = sending
+    ? text.chatSending
+    : held
+      ? text.chatHeld
+      : remaining !== null
+        ? text.messageStateIn(clock(remaining))
+        : elapsed
+          ? `${text.agentWorking} · ${elapsed}`
+          : observed?.kind === 'queued' || shared?.state === 'batched' || shared?.state === 'sent'
+            ? text.chatWaiting
+            : observed?.kind === 'finished'
+              ? text.chatFinished
+              : observed?.kind === 'unknown'
+                ? text.chatActivityUnknown
+                : text.agentWorking;
+  return (
+    <div
+      className="conversation-turn"
+      data-turn-role="agent"
+      data-testid="chat-agent-placeholder"
+      data-recipient={recipient}
+    >
+      <BrowserChatTyping name={name || text.askAgentLabel} activity={activity} status={status} />
+    </div>
+  );
+}
 
 /** Core's state of each sent message, as the observer last read it; none outside the provider. */
 export function useMessageStates(): MessageStates | undefined {
@@ -91,7 +189,7 @@ const MARKS: Record<MessageStateName, ReactNode> = {
   delivered: '✓',
   working: '',
   unconfirmed: '?',
-  not_sent: '✗',
+  not_sent: FAILED_MARK,
 };
 
 /** ◌ is missing from most text fonts and falls back to a tiny, faint glyph; the icon set draws it

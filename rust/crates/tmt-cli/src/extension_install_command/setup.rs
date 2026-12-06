@@ -159,19 +159,21 @@ pub(crate) fn apply(
     product: Product,
     progress: native_install::ProgressObserver<'_>,
 ) -> Result<Value, Failure> {
-    apply_at(product, &prefix(None)?, None, progress)
+    apply_at(product, &prefix(None)?, None, None, progress)
 }
 
+/// `release` is the approved missing release when it was already downloaded.
 pub(crate) fn apply_at(
     product: Product,
     prefix: &Path,
     selected: Option<&str>,
+    release: Option<io::Result<native_install::PrefetchedRelease>>,
     progress: native_install::ProgressObserver<'_>,
 ) -> Result<Value, Failure> {
     let entry = Entry::read(product, prefix);
     let state = entry.plan()?;
     if !state.installed {
-        return super::install_offered_at(product, Some(prefix), selected, progress)
+        return super::install_offered_at(product, Some(prefix), selected, release, progress)
             .map(|(document, _)| document);
     }
     let executable = prefix.join("bin").join(product.executable());

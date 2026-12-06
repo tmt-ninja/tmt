@@ -16,6 +16,8 @@ import {
 
 export const BLOCK_TYPES = [
   'paragraph',
+  'quote',
+  'divider',
   'heading',
   'list',
   'todo',
@@ -47,9 +49,41 @@ export const BLOCK_TABLE_COLUMNS = 32;
 export const BLOCK_DOCUMENT_BYTES = 4 * 1024 * 1024;
 const MAX_TIME = Number.MAX_SAFE_INTEGER;
 
-/** Every mark, in the order that breaks a tie between two ranges that start and end together. */
-export const MARKS = ['bold', 'italic', 'code', 'link', 'agent', 'block'] as const;
-const FLAGS = 3;
+/** Every mark, in the order that breaks a tie between two ranges that start and end together. The
+ * flags come first; the marks #7218 added sit after the older ones of their kind, so a stored
+ * value keeps its canonical order. Mirrors `MARKS` in `blocks/text.rs`. */
+export const MARKS = [
+  'bold',
+  'italic',
+  'code',
+  'strike',
+  'underline',
+  'link',
+  'agent',
+  'block',
+  'color',
+  'highlight',
+] as const;
+const FLAGS = 5;
+/** The names a `color` or `highlight` mark may carry (#7218). Each is a design token in light and
+ * dark; a page never carries a colour value of its own. */
+export const PALETTE = [
+  'grey',
+  'brown',
+  'orange',
+  'yellow',
+  'green',
+  'blue',
+  'purple',
+  'pink',
+  'red',
+] as const;
+export type PaletteName = (typeof PALETTE)[number];
+/** A flag mark (value `true`), as opposed to one that carries a value. */
+export function isFlag(mark: string): boolean {
+  const index = (MARKS as readonly string[]).indexOf(mark);
+  return index >= 0 && index < FLAGS;
+}
 export interface Mark {
   from: number;
   to: number;
@@ -101,6 +135,70 @@ export function attachmentToken(value: unknown): string | null {
 export function imageSource(value: unknown): boolean {
   return attachmentToken(value) !== null || safeUrl(value, LINK_SCHEMES.slice(0, 1));
 }
+/** What ends a URL token: a control character or a space, the characters the URL rule refuses. */
+const URL_BREAK = /[\p{Cc} \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
+const URL_OPENERS = new Set(['(', '[', '<', '"', "'"]);
+const URL_TRAILING = new Set(['.', ',', ';', ':', '!', '?', '*', '>', '"', "'"]);
+const URL_CLOSERS: Readonly<Record<string, string>> = { ')': '(', ']': '[' };
+const count = (text: string, char: string) => text.split(char).length - 1;
+/** One link mark autolinking adds, on scalar offsets. */
+export interface Autolink {
+  from: number;
+  to: number;
+  value: string;
+}
+/**
+ * The bare URLs in `text` a writer links when it autolinks (#7202): a token of non-space,
+ * non-control characters that starts with `https://` or `http://`, after any opening bracket or
+ * quote, without its trailing punctuation or an unmatched `)` or `]`. Each passes the link mark's
+ * rule and overlaps no `link` or `code` mark. Mirrors `RichText::autolinks` in `blocks/text.rs`;
+ * `blocks-v1.json` holds the shared cases.
+ */
+export function autolinks(text: string, marks: readonly Mark[] = []): Autolink[] {
+  const chars = Array.from(text);
+  const covered = (from: number, to: number) =>
+    marks.some(
+      (run) => (run.mark === 'link' || run.mark === 'code') && run.from < to && run.to > from,
+    );
+  const out: Autolink[] = [];
+  let at = 0;
+  while (at < chars.length) {
+    if (URL_BREAK.test(chars[at]!)) {
+      at += 1;
+      continue;
+    }
+    let end = at;
+    while (end < chars.length && !URL_BREAK.test(chars[end]!)) end += 1;
+    let start = at;
+    while (start < end && URL_OPENERS.has(chars[start]!)) start += 1;
+    if (/^https?:\/\//.test(chars.slice(start, end).join(''))) {
+      let stop = end;
+      while (stop > start) {
+        const last = chars[stop - 1]!;
+        const opener = URL_CLOSERS[last];
+        const url = chars.slice(start, stop).join('');
+        if (URL_TRAILING.has(last) || (opener && count(url, opener) < count(url, last))) stop -= 1;
+        else break;
+      }
+      const value = chars.slice(start, stop).join('');
+      if (safeUrl(value, LINK_SCHEMES.slice(0, 2)) && !covered(start, stop))
+        out.push({ from: start, to: stop, value });
+    }
+    at = end;
+  }
+  return out;
+}
+/** The bare URL a space or line break typed at `at` completes: the last one in the text before
+ * `at`, when nothing but its trailing punctuation comes between them. */
+export function autolinkBefore(
+  text: string,
+  marks: readonly Mark[],
+  at: number,
+): Autolink | undefined {
+  const head = Array.from(text).slice(0, at);
+  const last = autolinks(head.join(''), marks).at(-1);
+  return last && !head.slice(last.to).some((char) => URL_BREAK.test(char)) ? last : undefined;
+}
 /** A file's `href`: an attachment reference or a link's URL. */
 export function fileHref(value: unknown): boolean {
   return attachmentToken(value) !== null || safeUrl(value, LINK_SCHEMES);
@@ -110,6 +208,8 @@ export function fileHref(value: unknown): boolean {
 const GENERATED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export function validMarkValue(mark: string, value: unknown): boolean {
   if (typeof value !== 'string') return false;
+  if (mark === 'color' || mark === 'highlight')
+    return (PALETTE as readonly string[]).includes(value);
   if (mark === 'link') return safeUrl(value, LINK_SCHEMES);
   if (mark === 'agent')
     return (
@@ -133,10 +233,10 @@ export function validText(value: unknown, bytes: number): value is string {
   );
 }
 
-/** Per-character marks: three flags and the interned values of the three valued marks. */
+/** Per-character marks: the flags and the interned values of the valued marks. */
 class Attrs {
   flags = 0;
-  values: [number, number, number] = [0, 0, 0];
+  values: number[] = Array<number>(MARKS.length - FLAGS).fill(0);
   get(mark: number): number {
     return mark < FLAGS ? (this.flags >> mark) & 1 : this.values[mark - FLAGS]!;
   }
@@ -246,6 +346,7 @@ export function richFromRuns(runs: Run[]): RichText {
 export function hasText(type: string): boolean {
   return [
     'paragraph',
+    'quote',
     'heading',
     'list',
     'todo',
@@ -256,7 +357,7 @@ export function hasText(type: string): boolean {
   ].includes(type);
 }
 export function richType(type: string): boolean {
-  return ['paragraph', 'heading', 'list', 'todo', 'callout'].includes(type);
+  return ['paragraph', 'heading', 'list', 'todo', 'quote', 'callout'].includes(type);
 }
 
 /** A key that never ends in `0` and sorts by plain string order. */
@@ -394,8 +495,13 @@ function markup(value: unknown) {
 }
 
 const SCHEMA: Record<string, Record<string, Prop>> = {
+  quote: {},
+  divider: {},
   paragraph: { tone: choice('default', 'muted') },
-  heading: { level: int(2, 3), progress: choice('done', 'off') },
+  // `done` is the retired hand mark (#6997): older pages may hold it, it counts for nothing, and the
+  // serve refuses an op that writes it.
+  // `topic` marks an H2 as a topic, the page's big ticket (#7243): an H2 only.
+  heading: { level: int(2, 3), progress: choice('done', 'off'), topic: bool },
   list: { style: choice('bullet', 'number'), indent },
   todo: {
     checked: bool,
@@ -442,8 +548,10 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
   mockup: {
     system: line(64),
     lock: line(64),
-    preset: choice('390', '1440', 'custom'),
+    preset: choice('auto', '390', '1440', 'custom'),
     width: int(1, 4000),
+    theme: choice('light', 'dark', 'both'),
+    // Legacy (#7244): accepted so stored blocks stay valid; the page fits the content instead.
     height: int(0, 100_000),
     toolbarLabels: line(512),
     markup: custom(markup),
@@ -492,7 +600,15 @@ function propsBytes(type: string): number {
 
 /** The props of one block: only keys of its type's schema, each valid, within the type's size. */
 /** The types a block may change between, keeping its ID, text and what points at it (#6742). */
-export const RETYPE_TYPES = ['paragraph', 'heading', 'list', 'todo', 'callout', 'code'] as const;
+export const RETYPE_TYPES = [
+  'paragraph',
+  'heading',
+  'list',
+  'todo',
+  'quote',
+  'callout',
+  'code',
+] as const;
 
 /** Whether a block of `type` may hold the prop `name` with this `value`: a retype keeps a prop the
  * two types share only when its value is one the new type allows (#6742). */
@@ -519,6 +635,7 @@ export function validateProps(type: string, props: unknown) {
   // A mockup draws nothing without its markup, a work card nothing without its page, and a chart
   // nothing without its kind, title and data.
   if (type === 'mockup') requireValue(Object.hasOwn(map, 'markup'));
+  if (type === 'heading' && map.topic === true) requireValue((map.level ?? 2) === 2);
   if (type === 'work-bundle') requireValue(Object.hasOwn(map, 'page'));
   if (type === 'chart') chart(map);
 }

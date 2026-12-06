@@ -41,6 +41,25 @@ pub type Rows = BTreeMap<String, Vec<Label>>;
 pub struct Supplied {
     sources: Vec<(String, Snapshot)>,
     settled: Arc<digest::SettledReports>,
+    pub(crate) digest_source: DigestLabelRead,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DigestLabelRead {
+    #[default]
+    Absent,
+    Loading,
+    Checked,
+}
+
+impl DigestLabelRead {
+    pub(crate) fn initial(sources: &[String]) -> Self {
+        if digest::configured(sources) {
+            Self::Loading
+        } else {
+            Self::Absent
+        }
+    }
 }
 
 /// Labels and optional typed evidence from one acquisition, with one lifetime.
@@ -74,6 +93,11 @@ impl Supplied {
         snapshot.stale = stale;
         Self {
             sources: vec![(source.into(), snapshot)],
+            digest_source: if source == "digest" {
+                DigestLabelRead::Checked
+            } else {
+                DigestLabelRead::Absent
+            },
             ..Self::default()
         }
     }
@@ -110,6 +134,7 @@ impl Supplied {
     }
 
     /// Range-keyed settled delivery evidence, independent of live status.
+    #[cfg(test)]
     pub(crate) fn settled(&self, window: DigestWindow) -> Option<&digest::SettledReport> {
         self.settled.get(window)
     }
@@ -291,24 +316,34 @@ impl Reader {
         let (signals, wake) = mpsc::channel::<Signal>();
         let thread = std::thread::spawn(move || {
             let mut last: Vec<Option<(Snapshot, Instant)>> = vec![None; sources.len()];
-            let mut sent = Supplied::default();
+            let mut sent = Supplied {
+                digest_source: DigestLabelRead::initial(&sources),
+                ..Supplied::default()
+            };
             let mut wait = timing.every;
             let mut scope = ReadDemand {
                 window: initial_window,
                 digest_visible: false,
             };
-            let digest_configured = digest::configured(&sources);
             let mut settled = Arc::new(digest::SettledReports::default());
             let mut next_settled = [None; 3];
             loop {
                 let read_window = scope.window;
                 let mut failed = false;
+                let mut digest_source = DigestLabelRead::Absent;
                 for (source, last) in sources.iter().zip(&mut last) {
-                    let read = core
-                        .json_within(
-                            &digest::status_arguments(source, read_window),
-                            timing.deadline,
-                        )
+                    let read = core.json_within(
+                        &digest::status_arguments(source, read_window),
+                        timing.deadline,
+                    );
+                    if source == "digest" {
+                        if matches!(&read, Err(error) if error.code == "EXTENSION_NOT_INSTALLED") {
+                            *last = None;
+                            continue;
+                        }
+                        digest_source = DigestLabelRead::Checked;
+                    }
+                    let read = read
                         .ok()
                         .and_then(|document| Snapshot::parse(source, &document));
                     match read {
@@ -344,6 +379,7 @@ impl Reader {
                         })
                         .collect(),
                     settled: Arc::clone(&settled),
+                    digest_source,
                 };
                 if supplied != sent {
                     sent = supplied.clone();
@@ -354,7 +390,7 @@ impl Reader {
                 let mut again = woke != Wake::Unchanged;
                 let window = scope.window;
                 let next = &mut next_settled[digest::settled_index(window)];
-                if digest_configured
+                if digest_source != DigestLabelRead::Absent
                     && scope.digest_visible
                     && next.is_none_or(|at| Instant::now() >= at)
                 {

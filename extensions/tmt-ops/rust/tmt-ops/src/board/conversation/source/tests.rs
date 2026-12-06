@@ -516,7 +516,7 @@ fn agents_list_uses_observed_state_and_keeps_task_and_next_in_squad_board() {
     use crate::board::activity::Phase;
 
     for (phase, manual_state, observed) in [
-        (Phase::Unknown, "Inspect quota", "?"),
+        (Phase::Unknown, "Inspect quota", "! unknown"),
         (Phase::Working, "Audit", "working"),
     ] {
         let mut app = seeded_agents_state(crate::look::Look::default(), phase, manual_state);
@@ -532,7 +532,9 @@ fn agents_list_uses_observed_state_and_keeps_task_and_next_in_squad_board() {
             .chunks(160)
             .filter_map(|cells| {
                 let line: String = cells.iter().map(|cell| cell.symbol()).collect();
-                line.split_once('│').map(|(_, detail)| detail.to_owned())
+                // The list's section rule joins the divider as ┤.
+                line.split_once(['│', '┤'])
+                    .map(|(_, detail)| detail.to_owned())
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -895,7 +897,7 @@ fn leaving_the_conversation_never_reuses_its_old_frame_rectangle() {
     let mut app = fixture("literal passage");
     draw(&mut app, 100, 36);
     assert!(!app.conversation.borrow().source_surfaces.is_empty());
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     draw(&mut app, 100, 36);
     let state = app.conversation.borrow();
     assert!(state.response_area.is_none());

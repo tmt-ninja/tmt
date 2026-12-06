@@ -27,6 +27,8 @@ declare global {
     fixtureSealedDraft?: () => Promise<Sealed | undefined>;
     fixtureRecoveryIssueSeen?: () => Promise<boolean>;
     fixtureSaveDeviceDraft?: (value: string) => Promise<boolean>;
+    fixtureOwnerDraftRead?: Promise<void>;
+    fixtureReplaceDraftAdmission?: () => void;
   }
 }
 const ID = {
@@ -36,7 +38,13 @@ const ID = {
 let root: Root | undefined;
 
 export async function mount(draft?: {
-  mode: 'readable' | 'unreadable' | 'empty' | 'missing-key-recovery' | 'owner-ended';
+  mode:
+    | 'readable'
+    | 'unreadable'
+    | 'empty'
+    | 'missing-key-recovery'
+    | 'owner-ended'
+    | 'owner-read-replaced';
   value: string;
 }) {
   document.getElementById('root')!.style.display = 'none';
@@ -68,10 +76,11 @@ export async function mount(draft?: {
   const drafts = draft && blockDraftStore('fixture', 'fixture-device');
   const recovering = draft?.mode === 'missing-key-recovery';
   const ownerEnded = draft?.mode === 'owner-ended';
+  const replaceDuringRead = draft?.mode === 'owner-read-replaced';
   const owner = { root: 'fixture-owner-root', session: {} };
   let admission: BlockDraftAdmission | undefined = owner;
   const ownerDrafts =
-    recovering || ownerEnded
+    recovering || ownerEnded || replaceDuringRead
       ? ownerBlockDraftStore('fixture', 'replacement-device', () => admission)
       : undefined;
   const seed = (store: BlockDraftStore, value: string) =>
@@ -88,6 +97,37 @@ export async function mount(draft?: {
       throw new Error('Could not seed the block draft');
     if (draft.mode === 'unreadable' || recovering) await deleteRecord('draft-key:fixture-device');
   }
+  let releaseMigration: (() => void) | undefined;
+  let ownerReadStarted: (() => void) | undefined;
+  if (replaceDuringRead) {
+    // The real store captures the admitted session before taking this migration lock.
+    const cursor = `owner-block-draft-migration:fixture:${owner.root}:${ID.alpha}`;
+    await new Promise<void>((locked) => {
+      void navigator.locks.request(
+        cursor,
+        () =>
+          new Promise<void>((release) => {
+            releaseMigration = release;
+            locked();
+          }),
+      );
+    });
+    window.fixtureOwnerDraftRead = new Promise<void>((resolve) => {
+      ownerReadStarted = resolve;
+    });
+  }
+  const recover = ownerDrafts?.recover;
+  const ownerStore =
+    replaceDuringRead && recover
+      ? {
+          ...ownerDrafts,
+          recover(page: string) {
+            const pending = recover(page);
+            ownerReadStarted?.();
+            return pending;
+          },
+        }
+      : ownerDrafts;
   window.fixtureDraftKeyExists = async () => !!(await record('draft-key:fixture-device'));
   window.fixtureSealedDraft = () => record(`block-drafts:fixture:fixture-device:${ID.alpha}`);
   window.fixtureRecoveryIssueSeen = async () =>
@@ -115,31 +155,45 @@ export async function mount(draft?: {
       if (window.failPages) throw new Error(window.failPages);
       const snapshot = await base.page(id, signal);
       if (!draft || id !== ID.alpha) return snapshot;
-      return {
+      const blockPage = {
         ...snapshot,
-        pageType: 'blocks',
+        pageType: 'blocks' as const,
         blocks: {
           'fixture-block': {
-            type: 'paragraph',
+            type: 'paragraph' as const,
             parent: 'root',
             pos: 'V',
             props: {},
             text: { s: 'Text already on the page.', marks: [] },
           },
         },
+      };
+      return {
+        ...blockPage,
         binding: {
-          ...(ownerDrafts && {
-            blockDrafts: ownerDrafts,
+          ...(ownerStore && {
+            blockDrafts: ownerStore,
             blocks: async () => {
               throw new Error('Kept drafts must wait for explicit recovery');
             },
           }),
-          subscribe(_publish, failed) {
+          subscribe(publish, failed) {
+            if (replaceDuringRead)
+              window.fixtureReplaceDraftAdmission = () => {
+                // React sees the same page and owner in one update, without an offline render.
+                admission = { ...owner, session: {} };
+                publish(blockPage);
+                releaseMigration?.();
+                releaseMigration = undefined;
+              };
             window.endDraftPage = (code) => {
               admission = undefined;
               failed(new Error(code));
             };
-            return () => delete window.endDraftPage;
+            return () => {
+              delete window.endDraftPage;
+              delete window.fixtureReplaceDraftAdmission;
+            };
           },
           edit: async () => ({ merged: false }),
           export: async () => {

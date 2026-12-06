@@ -5,7 +5,6 @@
 //! optional-limit eviction or idle expiry. Transport close starts a reattach grace;
 //! reopening an expired session is a silent
 //! signed `session.open` from the device key.
-mod cloud;
 use crate::{
     admission::{self, BindingAction, MessagePermit, MessageRefusal},
     canonical::{self, Envelope},
@@ -196,8 +195,17 @@ impl DoorSessions {
     /// Admit one `session.open` control from `/append`. Unauthenticated failures
     /// are opaque; a verified fresh control can receive a signed rejected-open reply.
     pub fn open(&self, request_origin: Option<&str>, body: &[u8]) -> Option<Opened> {
+        let message = SignedMessage::decode(body, crate::limits::PAIR_BODY_BYTES)?;
+        self.open_message(request_origin, &message)
+    }
+    /// [`Self::open`] for a message the caller already decoded within `PAIR_BODY_BYTES`.
+    pub fn open_message(
+        &self,
+        request_origin: Option<&str>,
+        message: &SignedMessage,
+    ) -> Option<Opened> {
         let now = now_ms().ok()?;
-        let mut control = self.control(request_origin, body, now)?;
+        let mut control = self.control(request_origin, message, now)?;
         let root = self.store.lock().ok()?.data_root.clone();
         let limit = crate::settings::read_or_default(&root).sessions_per_device();
         let (token, response) = {
@@ -399,16 +407,20 @@ impl DoorSessions {
     }
     /// Strict fresh-open admission under a retained valid grant's key, even after
     /// revocation/expiry. Nothing is recorded or disclosed before its signature verifies.
-    fn control(&self, request_origin: Option<&str>, body: &[u8], now: u64) -> Option<Control> {
-        let message = SignedMessage::decode(body, crate::limits::PAIR_BODY_BYTES)?;
+    fn control(
+        &self,
+        request_origin: Option<&str>,
+        message: &SignedMessage,
+        now: u64,
+    ) -> Option<Control> {
         let envelope = message.envelope();
         if envelope.kind != "control" || envelope.operation != "session.open" {
             return None;
         }
-        let grant = self.authenticate_key(request_origin, &message, now)?;
+        let grant = self.authenticate_key(request_origin, message, now)?;
         let nonce = client_nonce(&message.input)?;
         Some(Control {
-            message,
+            message: message.clone(),
             grant,
             nonce,
         })
@@ -456,7 +468,7 @@ impl DoorSessions {
         }
         crypto::verify_signature(
             &grant.public_key,
-            &canonical::envelope(&envelope).ok()?,
+            message.signing_bytes(),
             &message.signature,
         )
         .ok()?;
@@ -473,6 +485,45 @@ impl DoorSessions {
     ) -> Result<MessagePermit, MessageRefusal> {
         let message =
             SignedMessage::decode(bytes, payload_limit).ok_or(MessageRefusal::Unauthenticated)?;
+        self.admit_message(action, request_origin, message)
+    }
+    fn message_policy(
+        &self,
+        action: BindingAction,
+        grant: &Grant,
+        message: &SignedMessage,
+    ) -> Result<(), (&'static str, &'static str)> {
+        if !action.matches(message) {
+            return Err((
+                "REMOTE_INPUT_INVALID",
+                "Route and signed operation disagree.",
+            ));
+        }
+        let Some(scope) = admission::scope(message.envelope().operation) else {
+            return Err((
+                "REMOTE_INPUT_INVALID",
+                "Operation is not remotely callable.",
+            ));
+        };
+        if scope.is_some_and(|scope| !grant.permits_scope(scope)) {
+            return Err((
+                "REMOTE_SCOPE_DENIED",
+                if scope == Some("talk") {
+                    "talk"
+                } else {
+                    "Device scope does not admit this operation."
+                },
+            ));
+        }
+        Ok(())
+    }
+    /// [`Self::admit`] for a message the caller already decoded within its payload limit.
+    pub fn admit_message(
+        self: &Arc<Self>,
+        action: BindingAction,
+        request_origin: Option<&str>,
+        message: SignedMessage,
+    ) -> Result<MessagePermit, MessageRefusal> {
         let now = now_ms().map_err(|_| MessageRefusal::Unauthenticated)?;
         let grant = self
             .authenticate(request_origin, &message, now)
@@ -601,7 +652,6 @@ impl DoorSessions {
             authority,
             sessions: Arc::clone(self),
             busy,
-            binding: admission::PermitBinding::Local,
         })
     }
     /// Hold the live-session and Store owners through the bounded durable fence.
@@ -973,8 +1023,15 @@ impl DoorSessions {
         let mut ended = Vec::new();
         {
             let store = self.store.lock().map_err(crate::store::database)?;
+            // One grant read per device in this pass; each session keeps its own reason.
+            let mut grants = std::collections::HashMap::new();
             for session in live.by_session.values() {
-                let grant = store.grant(&session.client_id)?;
+                let grant = match grants.entry(session.client_id.as_str()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(store.grant(&session.client_id)?)
+                    }
+                };
                 if let Some(reason) =
                     EndReason::authority(grant.as_ref(), session.grant_revision, now)
                         .or_else(|| self.expired(session).then_some(EndReason::Idle))
@@ -989,7 +1046,6 @@ impl DoorSessions {
         let mut store = self.store.lock().map_err(crate::store::database)?;
         store.cancel_invalid_holds(now)?;
         store.prune_sessions(&self.window_id, now)?;
-        store.cloud_prune_outgoing(now)?;
         Ok(())
     }
 }
@@ -1036,11 +1092,20 @@ impl Sessions for DoorSessions {
         self.context_for(cookie, None)
     }
     fn context_for(&self, cookie: Option<&str>, requested: Option<&str>) -> Option<Admitted> {
-        self.mounted_context(cookie, requested, true)
+        self.mounted_context(cookie, requested, true, false)
+            .map(|(admitted, _)| admitted)
+    }
+
+    fn shell_context(
+        &self,
+        cookie: Option<&str>,
+    ) -> Option<(Admitted, Option<crate::members::Role>)> {
+        self.mounted_context(cookie, None, true, true)
     }
 
     fn observation_context(&self, cookie: Option<&str>) -> Option<Admitted> {
-        self.mounted_context(cookie, None, false)
+        self.mounted_context(cookie, None, false, false)
+            .map(|(admitted, _)| admitted)
     }
 }
 
@@ -1050,7 +1115,8 @@ impl DoorSessions {
         cookie: Option<&str>,
         requested: Option<&str>,
         touch: bool,
-    ) -> Option<Admitted> {
+        include_role: bool,
+    ) -> Option<(Admitted, Option<crate::members::Role>)> {
         let token = cookie_token(cookie?)?;
         let hash = <[u8; 32]>::from(Sha256::digest(token));
         let (client_id, revision, state) = {
@@ -1077,17 +1143,30 @@ impl DoorSessions {
                 Arc::clone(&session.state),
             )
         };
-        let grant = self.store.lock().ok()?.grant(&client_id).ok().flatten();
+        let store = self.store.lock().ok()?;
+        let grant = store.grant(&client_id).ok().flatten();
         let now = now_ms().ok()?;
         let Some(grant) = grant.filter(|grant| grant.live_at(now) && grant.revision == revision)
         else {
+            drop(store);
             self.end_device(&client_id);
             return None;
         };
+        let role = if include_role && grant.kind == "browser" {
+            store
+                .member_for_client(&client_id)
+                .ok()
+                .flatten()
+                .filter(|member| member.revoked_at_ms.is_none())
+                .map(|member| member.role)
+        } else {
+            None
+        };
+        drop(store);
         if touch {
             state.touch();
         }
-        Some(Admitted {
+        let admitted = Admitted {
             context: DeviceContext {
                 device_id: grant.client_id,
                 kind: grant.kind,
@@ -1097,7 +1176,8 @@ impl DoorSessions {
                 grant_revision: grant.revision,
             },
             session: state,
-        })
+        };
+        Some((admitted, role))
     }
 }
 /// Exactly `{"clientNonce":"<32 lowercase hex>"}`.
@@ -1378,5 +1458,110 @@ mod restart_tests {
                     .unwrap()
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod maintenance_tests {
+    use super::*;
+    use crate::state::{Layout, MachineKey};
+    use crate::store::{Grant, SUPPORTED_SCOPES, uuid_v4};
+
+    #[test]
+    fn a_maintenance_pass_reads_each_device_grant_once_and_ends_only_that_devices_sessions() {
+        let root = std::env::temp_dir().join(format!("t7227-m-{}", uuid_v4().unwrap()));
+        let layout = Layout::open(&root).unwrap();
+        let serving = layout.serve_lock().unwrap();
+        let machine_key = MachineKey::open(&layout).unwrap();
+        let mut store = Store::open(&serving).unwrap();
+        let machine = store.machine().unwrap();
+        let now = now_ms().unwrap();
+        let devices: Vec<Grant> = (0..3u8)
+            .map(|key| Grant {
+                client_id: uuid_v4().unwrap(),
+                public_key: [key; 32],
+                kind: "cli".into(),
+                origin: "cli".into(),
+                name: "Test device".into(),
+                agents: "all".into(),
+                scopes: SUPPORTED_SCOPES.iter().map(|s| (*s).into()).collect(),
+                mode: "direct".into(),
+                issued_at_ms: now,
+                expires_at_ms: None,
+                revision: 1,
+                disabled: false,
+            })
+            .collect();
+        for device in &devices {
+            store.insert_grant(device).unwrap();
+        }
+        let store = Arc::new(Mutex::new(store));
+        let clock = Arc::new(Mutex::new(Instant::now()));
+        let tick = Arc::clone(&clock);
+        let sessions = DoorSessions::new(
+            machine.id,
+            uuid_v4().unwrap(),
+            "http://127.0.0.1:32100".into(),
+            format!("{}/x/", machine.route_prefix),
+            machine_key,
+            Arc::clone(&store),
+            Duration::from_secs(43200),
+        )
+        .with_clock(Arc::new(move || *tick.lock().unwrap()));
+        let reads = || {
+            store
+                .lock()
+                .unwrap()
+                .grant_reads
+                .swap(0, std::sync::atomic::Ordering::Relaxed)
+        };
+        {
+            let mut live = sessions.live.lock().unwrap();
+            for device in &devices {
+                for _ in 0..4 {
+                    let id = uuid_v4().unwrap();
+                    live.by_session.insert(
+                        id.clone(),
+                        Session {
+                            id,
+                            client_id: device.client_id.clone(),
+                            busy: Arc::new(AtomicBool::new(false)),
+                            token: None,
+                            grant_revision: 1,
+                            state: Arc::new(SessionState::default()),
+                        },
+                    );
+                }
+            }
+        }
+        // Twelve live sessions on three devices: the scan reads three grants.
+        reads();
+        sessions.maintain().unwrap();
+        assert_eq!(reads(), devices.len());
+        assert_eq!(sessions.live.lock().unwrap().by_session.len(), 12);
+        // The first device is revoked: only its four sessions end at the next pass.
+        store
+            .lock()
+            .unwrap()
+            .connection
+            .execute(
+                "UPDATE grants SET disabled=1 WHERE client_id=?1",
+                [&devices[0].client_id],
+            )
+            .unwrap();
+        *clock.lock().unwrap() += crate::limits::SESSION_MAINTENANCE_INTERVAL;
+        sessions.maintain().unwrap();
+        let live = sessions.live.lock().unwrap();
+        assert_eq!(live.by_session.len(), 8);
+        assert!(
+            live.by_session
+                .values()
+                .all(|session| session.client_id != devices[0].client_id)
+        );
+        drop(live);
+        drop(sessions);
+        drop(store);
+        drop(serving);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

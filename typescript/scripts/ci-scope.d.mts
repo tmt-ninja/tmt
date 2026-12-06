@@ -60,7 +60,6 @@ export interface ComponentMap {
 }
 
 export interface CiSelectionRow extends CiAreas {
-  readonly colabHostedEmulator: boolean;
   readonly path: string;
   readonly owner: string;
   readonly rule: string;
@@ -80,6 +79,7 @@ export interface NativeJobResults {
   readonly unitTests: string;
   readonly e2eShard1: string;
   readonly e2eShard2: string;
+  readonly e2eShard3: string;
   readonly runtimeBuild: string;
   readonly packedInstall: string;
   readonly macosRuntimeBuild: string;
@@ -89,6 +89,7 @@ export interface NativeJobResults {
 export interface E2eShardResults {
   readonly e2eShard1: string;
   readonly e2eShard2: string;
+  readonly e2eShard3: string;
 }
 
 export function globToRegExp(glob: string): RegExp;
@@ -119,14 +120,10 @@ export function selectColabApp(
   lockfileAffectsApp?: () => boolean
 ): boolean;
 export function colabAppLockfilesDiffer(...texts: string[]): boolean;
-export function selectColabHosted(paths: readonly string[]): boolean;
+export function selectColabServed(paths: readonly string[], selectApp?: () => boolean): boolean;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;
 export function selectBrowserUi(paths: readonly string[]): boolean;
 export function selectRendererProof(paths: readonly string[]): boolean;
-export function selectRemoteFirestore(paths: readonly string[]): boolean;
-export function selectColabFirestore(paths: readonly string[]): boolean;
-export function selectNativeSyncEmulator(paths: readonly string[]): boolean;
-export function selectHostedReaderEmulator(paths: readonly string[]): boolean;
 export function selectNativeNotices(paths: readonly string[]): boolean;
 export function selectNativeScope(paths: readonly string[], map?: ComponentMap): string;
 export function scopedChecks(
@@ -179,6 +176,12 @@ export function runCiScope(
     readonly summaryFile?: string;
     readonly env?: Readonly<Record<string, string | undefined>>;
     readonly request?: MainVerificationRequest;
+    readonly parseLockfiles?: (
+      texts: readonly string[]
+    ) => Pick<
+      import('node:child_process').SpawnSyncReturns<string>,
+      'status' | 'signal' | 'stdout' | 'stderr' | 'error'
+    >;
   }
 ): void;
 export function ciGatePasses(selected: string, results: readonly string[]): boolean;

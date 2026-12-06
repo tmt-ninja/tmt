@@ -54,17 +54,84 @@ pub fn observe_runtime_process<R: CommandRunner>(
 
 #[derive(Debug)]
 pub enum StopRuntimeError {
-    Unverified,
+    Unverified(Unverifiable),
     TimedOut,
     Command(CommandError),
+}
+
+/// Why a stop could not verify the exact incarnation, named in its refusal (#7357).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unverifiable {
+    /// The read started before its deadline and finished after it, on the monotonic clock.
+    LateRead,
+    /// The same incarnation is stopped.
+    Stopped,
+    /// An in-time read gave no evidence: an unrecognized state or a failed probe.
+    Unreadable,
+}
+impl Unverifiable {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::LateRead => "late_read",
+            Self::Stopped => "stopped",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// What one bounded read of the expected incarnation proved.
+enum Verdict {
+    Alive,
+    Gone,
+    Unverifiable(Unverifiable),
+}
+
+/// One read of `expected`, timed on the monotonic clock. A late read is decided by when the
+/// read started and finished, never inferred from its result.
+fn verdict<R: CommandRunner>(
+    runner: &R,
+    expected: &ProcessIncarnation,
+    deadline: Instant,
+) -> Result<Verdict, CommandError> {
+    let started = Instant::now();
+    let observation = observe_runtime_process(runner, expected.pid(), deadline)?;
+    let finished = Instant::now();
+    Ok(match observation.matches(expected) {
+        RuntimeLiveness::Alive => Verdict::Alive,
+        RuntimeLiveness::Gone => Verdict::Gone,
+        RuntimeLiveness::Unknown => {
+            Verdict::Unverifiable(if started < deadline && finished >= deadline {
+                Unverifiable::LateRead
+            } else if matches!(observation, ProcessObservation::Stopped(_)) {
+                Unverifiable::Stopped
+            } else {
+                Unverifiable::Unreadable
+            })
+        }
+    })
+}
+
+/// The incarnation's liveness for a caller that refuses whatever it cannot verify.
+pub(crate) fn verified_liveness<R: CommandRunner>(
+    runner: &R,
+    expected: &ProcessIncarnation,
+    deadline: Instant,
+) -> Result<bool, StopRuntimeError> {
+    match verdict(runner, expected, deadline).map_err(StopRuntimeError::Command)? {
+        Verdict::Alive => Ok(true),
+        Verdict::Gone => Ok(false),
+        Verdict::Unverifiable(why) => Err(StopRuntimeError::Unverified(why)),
+    }
 }
 
 impl std::fmt::Display for StopRuntimeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unverified => {
-                f.write_str("The agent's process incarnation could not be verified")
-            }
+            Self::Unverified(why) => write!(
+                f,
+                "The agent's process incarnation could not be verified (observation: {})",
+                why.code()
+            ),
             Self::TimedOut => {
                 f.write_str("The agent did not conclusively exit within the stop allowance")
             }
@@ -84,25 +151,40 @@ pub struct RuntimeStop<'a, R> {
 
 impl<R: CommandRunner> RuntimeStop<'_, R> {
     pub fn wait(self) -> Result<(), StopRuntimeError> {
+        let deadline = self.deadline;
+        self.wait_until(deadline)
+    }
+
+    pub(crate) fn wait_until(self, deadline: Instant) -> Result<(), StopRuntimeError> {
         let Some(expected) = self.expected else {
             return Ok(());
         };
-        loop {
-            if Instant::now() >= self.deadline {
+        wait_for_runtime_exit(self.runner, &expected, deadline)
+    }
+}
+
+pub(crate) fn wait_for_runtime_exit<R: CommandRunner>(
+    runner: &R,
+    expected: &ProcessIncarnation,
+    deadline: Instant,
+) -> Result<(), StopRuntimeError> {
+    loop {
+        if Instant::now() >= deadline {
+            return Err(StopRuntimeError::TimedOut);
+        }
+        match verdict(runner, expected, deadline).map_err(StopRuntimeError::Command)? {
+            Verdict::Gone => return Ok(()),
+            // The allowance ended while the read ran: no conclusive exit, which is a timeout.
+            // Any signal that follows re-verifies the exact incarnation first.
+            Verdict::Unverifiable(Unverifiable::LateRead) => {
                 return Err(StopRuntimeError::TimedOut);
             }
-            let observation = observe_runtime_process(self.runner, expected.pid(), self.deadline)
-                .map_err(StopRuntimeError::Command)?;
-            match observation.matches(&expected) {
-                RuntimeLiveness::Gone => return Ok(()),
-                RuntimeLiveness::Unknown => return Err(StopRuntimeError::Unverified),
-                RuntimeLiveness::Alive => (),
-            }
-            std::thread::sleep(
-                Duration::from_millis(25)
-                    .min(self.deadline.saturating_duration_since(Instant::now())),
-            );
+            Verdict::Unverifiable(why) => return Err(StopRuntimeError::Unverified(why)),
+            Verdict::Alive => (),
         }
+        std::thread::sleep(
+            Duration::from_millis(25).min(deadline.saturating_duration_since(Instant::now())),
+        );
     }
 }
 
@@ -115,26 +197,44 @@ pub fn request_runtime_stop<'a, R: CommandRunner>(
     expected: &ProcessIncarnation,
     deadline: Instant,
 ) -> Result<RuntimeStop<'a, R>, StopRuntimeError> {
+    request_runtime_signal(runner, expected, deadline, StopSignal::Term)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StopSignal {
+    Term,
+    Kill,
+}
+
+pub(crate) fn request_runtime_signal<'a, R: CommandRunner>(
+    runner: &'a R,
+    expected: &ProcessIncarnation,
+    deadline: Instant,
+    signal: StopSignal,
+) -> Result<RuntimeStop<'a, R>, StopRuntimeError> {
     if Instant::now() >= deadline {
         return Err(StopRuntimeError::TimedOut);
     }
-    let observation = observe_runtime_process(runner, expected.pid(), deadline)
-        .map_err(StopRuntimeError::Command)?;
-    match observation.matches(expected) {
-        RuntimeLiveness::Gone => {
-            return Ok(RuntimeStop {
-                runner,
-                expected: None,
-                deadline,
-            });
-        }
-        RuntimeLiveness::Unknown => return Err(StopRuntimeError::Unverified),
-        RuntimeLiveness::Alive => (),
+    // Re-verified immediately before the one signal: whatever cannot be verified, a late read
+    // included, refuses with no signal.
+    if !verified_liveness(runner, expected, deadline)? {
+        return Ok(RuntimeStop {
+            runner,
+            expected: None,
+            deadline,
+        });
     }
     runner
         .execute(CommandRequest {
             program: OsStr::new("/bin/kill"),
-            args: &["-TERM".into(), expected.pid().to_string().into()],
+            args: &[
+                match signal {
+                    StopSignal::Term => "-TERM",
+                    StopSignal::Kill => "-KILL",
+                }
+                .into(),
+                expected.pid().to_string().into(),
+            ],
             input: &[],
             deadline,
             max_output_bytes: 1024,
@@ -938,68 +1038,74 @@ mod tests {
         }
         let expected = ProcessIncarnation::new(42, "ps-v1:Sun Sep 27 10:00:00 2026").unwrap();
         let live = ProcessObservation::Live(expected.clone());
-        for (case, observations, fail, signal_count, success) in [
-            (
-                "exited",
-                vec![live.clone(), live.clone(), ProcessObservation::Gone],
-                false,
-                1,
-                true,
-            ),
-            (
-                "unknown-before",
-                vec![ProcessObservation::Unknown],
-                false,
-                0,
-                false,
-            ),
-            (
-                "stopped-before",
-                vec![ProcessObservation::Stopped(expected.clone())],
-                false,
-                0,
-                false,
-            ),
-            (
-                "reused-before",
-                vec![ProcessObservation::Live(
-                    ProcessIncarnation::new(42, "ps-v1:Sun Sep 27 10:00:01 2026").unwrap(),
-                )],
-                false,
-                0,
-                true,
-            ),
-            (
-                "gone-before",
-                vec![ProcessObservation::Gone],
-                false,
-                0,
-                true,
-            ),
-            (
-                "unknown-after",
-                vec![live.clone(), ProcessObservation::Unknown],
-                false,
-                1,
-                false,
-            ),
-            ("refused-signal", vec![live.clone()], true, 1, false),
-        ] {
-            let runner = StopRunner {
-                observations: RefCell::new(observations.into()),
-                signals: RefCell::new(vec![]),
-                fail,
-            };
-            let result =
-                request_runtime_stop(&runner, &expected, Instant::now() + Duration::from_secs(2))
-                    .and_then(RuntimeStop::wait);
-            assert_eq!(result.is_ok(), success, "{case}: {result:?}");
-            let signals = runner.signals.borrow();
-            assert_eq!(signals.len(), signal_count, "{case}");
-            for args in signals.iter() {
-                assert_eq!(args, &[OsString::from("-TERM"), OsString::from("42")]);
+        for (signal, argument) in [(StopSignal::Term, "-TERM"), (StopSignal::Kill, "-KILL")] {
+            for (case, observations, fail, signal_count, success) in [
+                (
+                    "exited",
+                    vec![live.clone(), live.clone(), ProcessObservation::Gone],
+                    false,
+                    1,
+                    true,
+                ),
+                (
+                    "unknown-before",
+                    vec![ProcessObservation::Unknown],
+                    false,
+                    0,
+                    false,
+                ),
+                (
+                    "stopped-before",
+                    vec![ProcessObservation::Stopped(expected.clone())],
+                    false,
+                    0,
+                    false,
+                ),
+                (
+                    "reused-before",
+                    vec![ProcessObservation::Live(
+                        ProcessIncarnation::new(42, "ps-v1:Sun Sep 27 10:00:01 2026").unwrap(),
+                    )],
+                    false,
+                    0,
+                    true,
+                ),
+                (
+                    "gone-before",
+                    vec![ProcessObservation::Gone],
+                    false,
+                    0,
+                    true,
+                ),
+                (
+                    "unknown-after",
+                    vec![live.clone(), ProcessObservation::Unknown],
+                    false,
+                    1,
+                    false,
+                ),
+                ("refused-signal", vec![live.clone()], true, 1, false),
+            ] {
+                let runner = StopRunner {
+                    observations: RefCell::new(observations.into()),
+                    signals: RefCell::new(vec![]),
+                    fail,
+                };
+                let result = request_runtime_signal(
+                    &runner,
+                    &expected,
+                    Instant::now() + Duration::from_secs(2),
+                    signal,
+                )
+                .and_then(RuntimeStop::wait);
+                assert_eq!(result.is_ok(), success, "{case}: {result:?}");
+                let signals = runner.signals.borrow();
+                assert_eq!(signals.len(), signal_count, "{case}");
+                for args in signals.iter() {
+                    assert_eq!(args, &[OsString::from(argument), OsString::from("42")]);
+                }
+                assert!(runner.observations.borrow().is_empty(), "{case}");
             }
-            assert!(runner.observations.borrow().is_empty(), "{case}");
         }
         let runner = StopRunner {
             observations: RefCell::new(VecDeque::new()),
@@ -1050,5 +1156,165 @@ mod tests {
             .and_then(RuntimeStop::wait)
             .unwrap();
         assert!(runner.0.borrow().is_empty());
+    }
+}
+
+/// #7357: a stop's wait that reads past its own deadline has timed out; it has not met an
+/// unverifiable process. The signal that may follow re-verifies the exact incarnation first.
+#[cfg(test)]
+mod late_read_tests {
+    use super::*;
+    use crate::process::{CommandOutput, CommandRequest};
+    use std::{
+        cell::{Cell, RefCell},
+        collections::VecDeque,
+        time::Duration,
+    };
+
+    /// Native reads in order; a `late` read starts before its deadline and ends after it.
+    /// Records every signal request.
+    struct Script {
+        reads: RefCell<VecDeque<(bool, ProcessObservation)>>,
+        kills: Cell<usize>,
+    }
+    impl Script {
+        fn new(reads: impl IntoIterator<Item = (bool, ProcessObservation)>) -> Self {
+            Self {
+                reads: RefCell::new(reads.into_iter().collect()),
+                kills: Cell::new(0),
+            }
+        }
+    }
+    impl CommandRunner for Script {
+        fn process_observation(&self, _: u64, deadline: Instant) -> Option<ProcessObservation> {
+            let (late, observation) = self
+                .reads
+                .borrow_mut()
+                .pop_front()
+                .expect("a scripted read");
+            if late {
+                std::thread::sleep(
+                    deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(2),
+                );
+            }
+            Some(observation)
+        }
+        fn execute(&self, request: CommandRequest<'_>) -> Result<CommandOutput, CommandError> {
+            assert_eq!(request.program, OsStr::new("/bin/kill"));
+            self.kills.set(self.kills.get() + 1);
+            Ok(CommandOutput {
+                stdout: vec![],
+                stderr: vec![],
+            })
+        }
+    }
+
+    fn key() -> ProcessIncarnation {
+        ProcessIncarnation::new(42, "ps-v1:Sun Sep 27 10:00:00 2026").unwrap()
+    }
+
+    #[test]
+    fn a_read_that_ends_past_the_wait_deadline_is_a_timeout() {
+        let key = key();
+        let runner = Script::new([
+            (false, ProcessObservation::Live(key.clone())),
+            (true, ProcessObservation::Live(key.clone())),
+        ]);
+        // The first read is in time and the process lives; the next one is still running when
+        // the allowance ends.
+        let deadline = Instant::now() + Duration::from_millis(30);
+        assert!(matches!(
+            wait_for_runtime_exit(&runner, &key, deadline),
+            Err(StopRuntimeError::TimedOut)
+        ));
+        assert_eq!(runner.kills.get(), 0);
+    }
+
+    #[test]
+    fn only_a_measured_late_read_is_a_timeout() {
+        let key = key();
+        let deadline = || Instant::now() + Duration::from_secs(5);
+        // In time, these stay unverifiable and refuse as before, naming what was seen.
+        for (observation, why) in [
+            (
+                ProcessObservation::Stopped(key.clone()),
+                Unverifiable::Stopped,
+            ),
+            (ProcessObservation::Unknown, Unverifiable::Unreadable),
+        ] {
+            let runner = Script::new([(false, observation)]);
+            match wait_for_runtime_exit(&runner, &key, deadline()) {
+                Err(StopRuntimeError::Unverified(seen)) => assert_eq!(seen, why),
+                other => panic!("{why:?}: {other:?}"),
+            }
+        }
+        // An Unknown that is not late is not a timeout, even close to the deadline.
+        let runner = Script::new([(false, ProcessObservation::Unknown)]);
+        assert!(matches!(
+            wait_for_runtime_exit(&runner, &key, Instant::now() + Duration::from_millis(200)),
+            Err(StopRuntimeError::Unverified(Unverifiable::Unreadable))
+        ));
+        assert_eq!(
+            StopRuntimeError::Unverified(Unverifiable::LateRead).to_string(),
+            "The agent's process incarnation could not be verified (observation: late_read)"
+        );
+    }
+
+    #[test]
+    fn after_a_late_read_the_signal_re_verifies_the_exact_incarnation_or_sends_nothing() {
+        let key = key();
+        let reused = ProcessIncarnation::new(42, "ps-v1:Sun Sep 27 10:00:05 2026").unwrap();
+        let fresh = || Instant::now() + Duration::from_secs(5);
+        // The wait times out on a late read; the pid then belongs to another process.
+        let runner = Script::new([
+            (true, ProcessObservation::Live(key.clone())),
+            (false, ProcessObservation::Live(reused)),
+        ]);
+        assert!(matches!(
+            wait_for_runtime_exit(&runner, &key, Instant::now() + Duration::from_millis(5)),
+            Err(StopRuntimeError::TimedOut)
+        ));
+        let stop = request_runtime_signal(&runner, &key, fresh(), StopSignal::Term)
+            .map_err(|error| error.to_string())
+            .unwrap();
+        assert!(stop.expected.is_none(), "a changed incarnation has exited");
+        assert_eq!(runner.kills.get(), 0, "no signal reaches another process");
+
+        // The re-verification itself cannot verify: refuse, with no signal, for TERM and KILL.
+        for signal in [StopSignal::Term, StopSignal::Kill] {
+            for (late, observation, why) in [
+                (
+                    true,
+                    ProcessObservation::Live(key.clone()),
+                    Unverifiable::LateRead,
+                ),
+                (
+                    false,
+                    ProcessObservation::Stopped(key.clone()),
+                    Unverifiable::Stopped,
+                ),
+                (false, ProcessObservation::Unknown, Unverifiable::Unreadable),
+            ] {
+                let runner = Script::new([(late, observation)]);
+                let deadline = if late {
+                    Instant::now() + Duration::from_millis(5)
+                } else {
+                    fresh()
+                };
+                match request_runtime_signal(&runner, &key, deadline, signal) {
+                    Err(StopRuntimeError::Unverified(seen)) => assert_eq!(seen, why),
+                    Err(other) => panic!("{why:?}: {other}"),
+                    Ok(_) => panic!("{why:?}: a signal was requested"),
+                }
+                assert_eq!(runner.kills.get(), 0, "{why:?}");
+            }
+        }
+        // The exact incarnation, verified in time, gets its one signal.
+        let runner = Script::new([(false, ProcessObservation::Live(key.clone()))]);
+        let stop = request_runtime_signal(&runner, &key, fresh(), StopSignal::Kill)
+            .map_err(|error| error.to_string())
+            .unwrap();
+        assert_eq!(stop.expected.as_ref(), Some(&key));
+        assert_eq!(runner.kills.get(), 1);
     }
 }

@@ -958,6 +958,7 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for AgyLifecycle {
 
     fn host_evidence(
         &self,
+        _deadline: std::time::Instant,
     ) -> Result<
         crate::runtime::lifecycle::HostEvidence,
         crate::runtime::lifecycle::LifecycleUnavailable,

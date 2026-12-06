@@ -671,7 +671,7 @@ fn esc_hides_a_running_launch_and_the_status_line_follows_it_to_its_result() {
     assert_eq!(c.stage, Stage::Launching);
     let running = app.notice.clone().unwrap_or_default();
     assert!(
-        running.starts_with("◌ Launching · new-worker.")
+        running.starts_with("⠋ Launching · new-worker.")
             && running.ends_with("n reopens this new member or its result."),
         "{running}"
     );
@@ -762,13 +762,13 @@ fn edit_member_key_opens_the_agent_form_before_worker_io() {
     let selected = app.workspace.selected.clone();
     paint(&app, 160, 36);
     app.key(ratatui::crossterm::event::KeyEvent::new(
-        KeyCode::Char('r'),
+        KeyCode::Char('e'),
         KeyModifiers::NONE,
     ));
     let text = paint(&app, 160, 36);
     assert!(
         text.contains("Edit member"),
-        "r must open the agent edit form"
+        "e must open the agent edit form"
     );
     assert!(
         app.monitor_details.is_none(),
@@ -781,7 +781,7 @@ fn edit_member_key_opens_the_agent_form_before_worker_io() {
 }
 
 #[test]
-fn edit_squad_key_opens_the_squad_form_before_worker_io() {
+fn squad_e_opens_manage_with_rename_before_worker_io() {
     let _ui = crate::runner::forbid_commands();
     let mut app = board();
     let room = crate::board::app::workspace::tests::ROOM;
@@ -789,13 +789,15 @@ fn edit_squad_key_opens_the_squad_form_before_worker_io() {
     app.workspace_reconcile();
     paint(&app, 160, 36);
     app.key(ratatui::crossterm::event::KeyEvent::new(
-        KeyCode::Char('r'),
+        KeyCode::Char('e'),
         KeyModifiers::NONE,
     ));
-    let text = paint(&app, 160, 36);
     assert!(
-        text.contains("Edit squad"),
-        "r must open the selected squad edit form"
+        app.menu.as_ref().is_some_and(|menu| menu
+            .entries
+            .iter()
+            .any(|entry| entry.label == "Rename squad")),
+        "e on a squad opens Manage, which holds Rename squad"
     );
     assert_eq!(app.workspace.selected, Some(OpsTarget::Squad(room.into())));
 }
@@ -846,6 +848,72 @@ fn edit_plan_is_noop_until_a_field_changes_and_name_alone_never_relaunches() {
     assert!(plan.membership.is_none());
     assert_eq!(plan.lines("tmt"), ["tmt mv worker 'renamed worker'"]);
 }
+
+#[test]
+fn queued_down_keys_and_enter_save_the_reviewed_member_switch() {
+    use crate::board::{BoardEvent, lane, tests::run_input_batch, view};
+    use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyEvent};
+
+    let mut app = edit_member_form();
+    app.view.as_mut().unwrap().refresh = None;
+    let controller = app.new_member.as_mut().unwrap();
+    controller.loaded.as_mut().unwrap().choices.insert(
+        "claude".into(),
+        crate::board::host_launch::LaunchChoices {
+            models: vec!["switch-model".into()],
+            efforts: Vec::new(),
+        },
+    );
+    controller.draft.set(model::Slot::Tool, "claude");
+    controller.draft.set(model::Slot::Model, "switch-model");
+    let mut terminal = Terminal::new(TestBackend::new(150, 43)).unwrap();
+    let saved = std::cell::Cell::new(false);
+    run_input_batch(
+        &mut app,
+        [
+            KeyCode::Down,
+            KeyCode::Down,
+            KeyCode::Down,
+            KeyCode::Down,
+            KeyCode::Enter,
+        ]
+        .into_iter()
+        .map(|code| BoardEvent::Input(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))),
+        |job| {
+            let lane::Job::NewMember(task) = job else {
+                panic!("expected a member edit job, got {job:?}");
+            };
+            let Work::Edit(plan) = task.work else {
+                panic!("Save must submit the reviewed edit");
+            };
+            let runtime = plan.runtime.expect("tool and model change needs a switch");
+            assert_eq!(
+                runtime.source.target,
+                OpsTarget::Member {
+                    room_id: Some(crate::board::app::workspace::tests::ROOM.into()),
+                    identity_id: crate::board::app::workspace::tests::MEMBER.into(),
+                }
+            );
+            assert_eq!(runtime.driver, "claude");
+            assert_eq!(runtime.model, "switch-model");
+            assert!(!saved.replace(true), "Enter must dispatch only once");
+        },
+        |app| {
+            terminal
+                .draw(|frame| {
+                    view::prepare(app, frame.area());
+                    view::render(frame, app);
+                })
+                .unwrap();
+            Ok(())
+        },
+    );
+    assert!(
+        saved.get(),
+        "Enter uses the Save button painted after navigation"
+    );
+}
+
 #[test]
 fn edit_plan_coalesces_same_driver_model_and_effort_into_one_resume() {
     let _ui = crate::runner::forbid_commands();

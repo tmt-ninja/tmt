@@ -12,6 +12,7 @@ import {
   historyCharts,
   providers,
   providerGroups,
+  summaryProviders,
   windowKey,
   observedAgo,
   ranking,
@@ -125,6 +126,21 @@ it('a one-provider sample has only the Codex weekly window and history', () => {
   const one = mockDocument('24h', { oneProvider: true });
   expect(providers(one).map((view) => view.provider)).toEqual(['Codex']);
   expect(one.limitHistory!.map((history) => history.provider)).toEqual(['codex']);
+});
+
+it('Digest summaries use each provider’s same primary weekly window as the allowance section', () => {
+  const doc = mockDocument('7d');
+  doc.limits = [...doc.limits, { ...doc.limits[0]!, provider: 'other-provider', usedPercent: 80 }];
+  const groups = providerGroups(doc);
+  const codex = groups.find((group) => group.source === 'codex')!;
+  expect(codex.other.map((window) => window.leftPercent)).toContain(26);
+  expect(codex.primary?.leftPercent).toBe(55);
+  const summaries = summaryProviders(groups);
+  expect(summaries.map((window) => [window.source, window.leftPercent])).toEqual([
+    ['other-provider', 20],
+    ['codex', 55],
+  ]);
+  expect(summaries[1]).toBe(codex.primary);
 });
 
 it('exchange counts talk and reply only, ranks by traffic and keeps a known none at zero', () => {
@@ -388,6 +404,23 @@ it('names what the report cannot see, by cause, most seats first, for the top of
   expect(seen.seats).toBe(day.usage.seats.length);
   expect(seen.partialSeats).toBe(day.usage.seats.filter((row) => !row.coverage.complete).length);
   expect(coverage({ ...day, usage: { ...day.usage, unavailable: [] } }).missing).toEqual([]);
+});
+
+it('uses the display h2 tokens and an extra space step only for Digest analysis headings', () => {
+  const css = readFileSync(
+    new URL('../../../rust/tmt-remote/assets/pages.css', import.meta.url),
+    'utf8',
+  );
+  const section = "html[data-tmt-page='digest'] .digest-sections > .tmt-ui-section";
+  expect(css).toContain(`${section} {
+  padding-block-start: var(--tmt-ui-space-xs);
+}`);
+  expect(css).toContain(`${section} .tmt-ui-section-heading {
+  font: var(--tmt-ui-type-h2-weight) var(--tmt-ui-type-h2-size) /
+    var(--tmt-ui-type-h2-line-height) var(--tmt-ui-font-display);
+  letter-spacing: var(--tmt-ui-type-h2-tracking);
+  margin-block-end: 0;
+}`);
 });
 
 it('the product entry never pulls in the sample: no import of the mock from page code', () => {

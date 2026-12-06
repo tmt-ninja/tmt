@@ -466,11 +466,6 @@ pub(super) fn revoke_in(c: &Connection, member: Member, now: u64) -> Result<Chan
     let ids = clients(c, &member.remote_id, id)?;
     for client in &ids {
         crate::store::revoke_in(c, client)?;
-        c.execute(
-            "UPDATE cloud_peer_routes SET revoked=1,pending=1 WHERE client_id=?1",
-            [client],
-        )
-        .map_err(database)?;
         fence(c, client, now)?;
     }
     c.execute(

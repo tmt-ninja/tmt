@@ -347,36 +347,40 @@ pub(crate) fn install_offered(
     product: Product,
     progress: native_install::ProgressObserver<'_>,
 ) -> Result<(Value, Human), Failure> {
-    install_offered_at(product, None, None, progress)
+    install_offered_at(product, None, None, None, progress)
 }
 
 pub(crate) fn install_offered_at(
     product: Product,
     selected_prefix: Option<&Path>,
     selected_version: Option<&str>,
+    release: Option<io::Result<native_install::PrefetchedRelease>>,
     progress: native_install::ProgressObserver<'_>,
 ) -> Result<(Value, Human), Failure> {
     if let (Some(prefix), Some(selected)) = (selected_prefix, selected_version) {
+        if let Some(refusal) =
+            crate::native_install_command::platform_refusal("EXTENSION_UNSUPPORTED")
+        {
+            return Err(refusal);
+        }
         let target = tmt_core::native_install::native_target(env::consts::OS, env::consts::ARCH)
-            .ok_or_else(|| {
-                Failure::new(
-                    "EXTENSION_UNSUPPORTED",
-                    "This platform has no native release.",
-                    1,
-                )
-            })?;
-        let report = native_install::install_missing_release_observed(
-            product,
-            native_install::ReleaseInstallRequest {
-                prefix,
-                target,
-                channel: tmt_core::native_install::Channel::Alpha,
-                exact: Some(selected),
-            },
-            None,
-            interruptible("Extension installation interrupted before activation.")?,
-            progress,
-        )
+            .expect("a platform with no refusal has a native target");
+        let request = native_install::ReleaseInstallRequest {
+            prefix,
+            target,
+            channel: tmt_core::native_install::Channel::Alpha,
+            exact: Some(selected),
+        };
+        let checkpoint = interruptible("Extension installation interrupted before activation.")?;
+        let report = match release {
+            Some(Ok(release)) => native_install::install_missing_release_prefetched_observed(
+                product, request, release, None, checkpoint, progress,
+            ),
+            Some(Err(error)) => Err(error),
+            None => native_install::install_missing_release_observed(
+                product, request, None, checkpoint, progress,
+            ),
+        }
         .map_err(|error| failure("EXTENSION_INSTALL_FAILED", error))?;
         let mut document = json!({"extension":product.as_str(),"installed":true,"changed":report.changed,"version":report.version,"executable":report.executable});
         let mut human = Human::done(format!(

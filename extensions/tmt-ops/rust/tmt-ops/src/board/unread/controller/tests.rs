@@ -217,9 +217,9 @@ fn unread_projections_require_a_nonempty_page_for_the_current_actor() {
     }
     let shown = draw(&app);
     assert!(
-        shown
-            .lines()
-            .any(|line| line.contains("worker  PRODUCT") && line.contains("○ 0 unread")),
+        shown.lines().any(|line| line.contains("worker  PRODUCT")
+            && line.contains(" 0 unread")
+            && !line.contains("○ 0 unread")),
         "the member header reports known zero"
     );
     assert!(
@@ -360,7 +360,7 @@ fn unread_squad_maximum_label_is_whole_and_tokens_align_with_the_header() {
                 line.contains(" product ") && line.contains("50+ unread") && !line.contains(" · ")
             })
             .unwrap();
-        assert!(row.contains("● 50+ unread"), "{row}");
+        assert!(row.contains("◆ 50+ unread"), "{row}");
         assert_eq!(row.chars().nth(token_end), Some('—'), "{header}\n{row}");
     }
 }
@@ -478,7 +478,7 @@ fn a_captured_turn_alone_is_unread_and_reading_it_marks_it_read() {
         "the answer is a turn; there is no final reply"
     );
     assert!(
-        draw(&app).contains("● 1 unread"),
+        draw(&app).contains("◆ 1 unread"),
         "the indicator shows it\n{}",
         draw(&app)
     );
@@ -585,7 +585,7 @@ mod mark_read {
         let mut app = unread_app();
         let buffer = paint(&app);
         let area = chip(&app).expect("the unread count is a target");
-        assert_eq!(text(&buffer, area), "● 1 unread");
+        assert_eq!(text(&buffer, area), "◆ 1 unread");
         assert!(app.input.is_none(), "the composer is not focused");
         app.mouse(
             mouse(MouseEventKind::Down(MouseButton::Left), area),
@@ -672,7 +672,7 @@ mod mark_read {
         ));
         paint(&app);
         let zero = chip(&app);
-        assert!(zero.is_none(), "● 0 unread has no hit");
+        assert!(zero.is_none(), "0 unread has no hit");
         if let Some(area) = zero {
             assert!(!app.move_pointer(mouse(MouseEventKind::Moved, area)));
         }

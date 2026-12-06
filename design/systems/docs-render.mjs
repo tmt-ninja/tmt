@@ -26,8 +26,10 @@ export async function withDocs(use) {
     const { renderDocsPreview } = await load('/docs/inline-preview.tsx');
     drawFramesInline(renderDocsPreview);
     // The docs render inside the UI island, as on the docs site; the page keeps only its content.
+    // Server rendering gives the island no portal container (it mounts in the document's layer
+    // host), so the island closes right after its content.
     const island = '<div data-tmt-ui="" data-tmt-theme="light">';
-    const portal = '<div data-tmt-ui-portal=""></div></div>';
+    const close = '</div>';
     const render = (node) => {
       const html = renderToStaticMarkup(
         React.createElement(
@@ -36,9 +38,9 @@ export async function withDocs(use) {
           React.createElement(() => node())
         )
       );
-      if (!html.startsWith(island) || !html.endsWith(portal))
+      if (!html.startsWith(island) || !html.endsWith(close))
         throw new Error('The docs island markup changed');
-      return html.slice(island.length, -portal.length);
+      return html.slice(island.length, -close.length);
     };
     return await use({ load, render, React, renderToStaticMarkup });
   } finally {

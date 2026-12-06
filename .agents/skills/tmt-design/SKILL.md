@@ -45,10 +45,8 @@ browser primitives and generated styles stay in the leaf README above.
 ## Blog
 
 Marketing owns and reviews the blog end to end (`site/src/blog/` code and `site/src/posts/`);
-GUI reviews shared site behavior outside it. English posts live at the slug root; independently approved translations live under
-its `ja/`, `zh-hant/` or `zh-hans/` directory. Each translated directory needs its
-own `languageExceptions` entry with its first approved post. See [site README](../../../site/README.md#blog)
-for language URLs, English fallback, the approval protocol and commands.
+GUI reviews shared site behavior outside it. See [site README](../../../site/README.md#blog)
+for translation requirements, language URLs, English fallback, the approval protocol and commands.
 
 Vite builds complete blog HTML plus external bundled article modules into the
 same full `site/dist` build as Home; URLs derive from `SITE_ORIGIN` plus `SITE_BASE` plus `blog/`

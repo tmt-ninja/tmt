@@ -258,15 +258,7 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
             "sha2",
         ],
         "tmt-remote" => &[
-            // Fixed native cloud-hpke-v1 suite and exported response AEAD (#4535).
-            "hpke",
-            "aes-gcm",
-            // Fresh fallibly OS-seeded StdRng per native carrier (#4537).
             "rand",
-            // Bounded ordinary-user Firebase Auth/Firestore REST (#2694).
-            "ureq",
-            // Deterministic gzip of authorized Firebase Hosting bytes (#2486).
-            "flate2",
             // Strict unpadded base64url for contract binary fields (#1039).
             "base64",
             "ed25519-dalek",

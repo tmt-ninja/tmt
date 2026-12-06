@@ -28,15 +28,18 @@ button {
   box-shadow: none;
   padding: 7px 12px;
   /* The website's controls round at 8px; a plain button that sits in a ruled list or row says so. */
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   cursor: pointer;
 }
-/* The shell's rail and module menu, and list-row titles, keep the design system's neutral hover. */
+/* The shell's rail and module menu, and list-row titles, keep the design system's neutral hover.
+   A chosen toggle keeps its own colours: the accent would paint a label in its fill (#7297). */
 button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(.tmt-ui-tab):not(
     .question-line
-  ):not(.needs-filter-button):not(.work-row-button):not(.tmt-ui-rail *, .tmt-ui-shell-open):not(
-    :disabled
-  ):hover,
+  ):not(.needs-filter-button):not(.work-row-button):not(
+    .tmt-ui-rail *,
+    .tmt-ui-shell-open,
+    .tmt-emoji-picker *
+  ):not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):hover,
 a:not(
     .tmt-ui-action,
     .tmt-ui-rail *,
@@ -94,6 +97,24 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
   left: 0;
   z-index: 20;
   padding-top: 4px;
+}
+/* The link popover (#7218): a field and its actions on a sheet, the #7202 mockup's look. */
+.tmt-block-link-popover {
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+  width: min(340px, calc(100vw - 32px));
+  padding: var(--tmt-ui-space-m);
+  border: 1px solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-sheet);
+  box-shadow: var(--tmt-ui-shadow-overlay);
+}
+.tmt-block-link-actions,
+.tmt-block-link-end {
+  display: flex;
+  gap: var(--tmt-ui-space-s);
+  align-items: center;
+  justify-content: space-between;
 }
 /* With no room under its block, the menu opens above it (#6742). */
 .tmt-block-insert[data-side='above'] {
@@ -372,22 +393,17 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--tmt-ui-color-secondary);
   font-size: 12px;
 }
+/* The page's More menu is the side rail's last control (Ben, 12-02) and takes the rail's look; on
+   the phone bar it fills its item, as the other tools do. */
 .page-header-actions {
   position: relative;
+  display: flex;
+  justify-content: center;
 }
-.page-header-actions .tmt-ui-icon-action-control {
-  width: auto;
-  min-width: 32px;
-  padding: 0 6px;
-}
-.page-header-actions .tmt-ui-icon-action-icon {
-  width: auto;
-  gap: 4px;
-}
-.page-header-actions .tmt-ui-icon-action-icon > svg {
-  width: 18px;
-  height: 18px;
-  flex: none;
+@media (max-width: 760px) {
+  .tmt-side-rail-end > .page-header-actions {
+    flex: 1;
+  }
 }
 .status {
   color: var(--c-muted);
@@ -423,13 +439,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   margin-top: 24px;
 }
 @media (max-width: 640px) {
-  .page-header-actions .tmt-ui-icon-action-control {
-    min-width: 28px;
-    padding: 0 3px;
-  }
-  .page-header-actions .tmt-ui-icon-action-icon {
-    gap: 3px;
-  }
   .page-header-meta {
     gap: 4px;
   }
@@ -439,6 +448,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
    the root, so the page and what sits outside .canvas beside it (the page title) read one value. */
 :root {
   --colab-lane: 28px;
+  --colab-outline-pinned-width: 240px;
+  /* The HTML outline strip's width (#7026); the router reads it to tell whether the strip fits. */
+  --colab-outline-strip: 36px;
+  --colab-outline-strip-width: 40px;
 }
 .canvas {
   position: relative;
@@ -461,10 +474,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 /* A page of blocks always keeps the outline's place (#6951): its outline from the first heading, and
    an empty place on a page with none, so the block column and the title start in the same place on
-   every page, beside an open or closed outline or before the strip's lane, and do not move when a
+   every page, beside an open or closed outline or after the strip's lane, and do not move when a
    heading is added or removed. */
 .structured-page-stage {
-  --colab-comment-gap: 10px;
   box-sizing: border-box;
   max-width: 1280px;
   padding-block-start: 16px;
@@ -480,14 +492,16 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   margin-inline: 0;
 }
 .structured-page-stage [data-block-id] {
-  scroll-margin-top: calc(var(--page-bar-size) + 24px);
+  scroll-margin-top: calc(var(--page-bar-size) + var(--colab-anchor-gap));
 }
-/* HTML owns the full frame width: the outline overlays the gutter or the page, never a grid column. */
+/* The compact HTML outline starts under the bar. A wide outline uses the frame’s left gutter. */
 .html-outline {
+  /* The shared button hover resolves this alias against the overlay, not the app root. */
+  --c-accent: var(--tmt-ui-color-link);
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0 0 0 auto;
   z-index: 2;
-  width: 188px;
+  width: auto;
   pointer-events: none;
 }
 /* An HTML page's outline rests below the title band, which it would cover in the gutter, so its
@@ -547,18 +561,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
       opacity: 0;
     }
   }
-  .html-outline {
-    z-index: 52;
-  }
-  body:has(.tmt-ui-panel:not([hidden])) .html-outline {
-    z-index: 2;
-  }
   .html-outline[data-compact] .page-outline {
-    top: calc((var(--page-bar-size) - 34px) / 2);
-    margin-block-start: calc(
-      -1 * ((var(--page-bar-size) + 34px) / 2 + var(--colab-work-band-size, 0px))
-    );
-    padding: 0;
+    align-items: flex-end;
+    width: auto;
+    max-width: none;
+    padding: var(--tmt-ui-space-l) 6px 0 0;
     background: transparent;
     pointer-events: none;
   }
@@ -571,15 +578,19 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
   .html-outline[data-compact] .page-outline-list {
     position: absolute;
-    top: calc(34px + (var(--page-bar-size) - 34px) / 2 + var(--tmt-ui-space-xs));
+    top: calc(var(--tmt-ui-space-l) + 34px + var(--tmt-ui-space-xs));
+    inset-inline-end: 6px;
     width: 188px;
-    max-height: calc(100dvh - var(--page-bar-size) - 2 * var(--tmt-ui-space-l));
+    max-height: calc(
+      100dvh - var(--colab-outline-bar-top) - 34px - 2 * var(--tmt-ui-space-l) -
+        var(--tmt-ui-space-xs)
+    );
     box-sizing: border-box;
     overflow-y: auto;
     margin: 0;
     padding: var(--tmt-ui-space-xs);
     border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
-    border-radius: var(--tmt-ui-radius-l);
+    border-radius: var(--tmt-ui-radius-menu);
     background: var(--tmt-ui-surface-sheet);
     box-shadow: var(--tmt-ui-shadow-overlay);
     pointer-events: auto;
@@ -628,8 +639,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .structured-page-stage .tmt-block-doc-body {
   --tmt-block-gutter: var(--colab-block-inset);
 }
-/* The text a new block annotation quotes stays marked while its window is open (#6611). */
-::highlight(colab-annotating) {
+/* The text a new block annotation quotes stays marked while its window is open (#6611), as does the
+   text the link popover is for while its field has the focus (#7218). */
+::highlight(colab-annotating),
+::highlight(tmt-block-link-target) {
   background: color-mix(in srgb, var(--tmt-ui-color-text) 16%, transparent);
   color: inherit;
 }
@@ -639,54 +652,47 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .structured-page-stage[data-annotation-mode] .tmt-block iframe {
   pointer-events: none;
 }
-.structured-annotation-markers {
+.tmt-block-doc[data-comment-lane] {
+  /* Keep the narrow editing handle inside the text edge. */
+  --tmt-block-handle-end: 8px;
+}
+.tmt-block-doc[data-comment-lane] > .tmt-block-doc-body {
+  padding-inline-end: var(--colab-comment-lane);
+}
+.structured-annotation-markers,
+.structured-comment-action {
   position: absolute;
-  inset-inline-start: 100%;
-  top: 0;
-  display: flex;
-  gap: 2px;
+  inset-inline-start: var(--colab-comment-inline, calc(100% - 8px + var(--colab-comment-gap)));
   z-index: 1;
 }
+.structured-annotation-markers {
+  inset-block-start: 0;
+}
 .structured-annotation-markers button {
+  position: absolute;
+  inset-block-start: var(--colab-comment-top, 0px);
+  inset-inline-start: 0;
   cursor: pointer;
 }
 .structured-comment-action {
-  --tmt-ui-host-icon-action-size: 24px;
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: calc(100% + var(--colab-comment-gap));
-  z-index: 1;
+  --tmt-ui-host-icon-action-size: var(--colab-comment-target);
+  inset-block-start: var(--colab-comment-top, 0px);
   display: flex;
-  visibility: hidden;
-}
-.structured-comment-action[data-fits] {
-  visibility: visible;
   opacity: 0;
   pointer-events: none;
 }
-.structured-comment-action[data-fits][data-shown],
-.structured-comment-action[data-fits]:focus-within {
+.structured-comment-action[data-shown],
+.structured-comment-action:focus-within {
   opacity: 1;
   pointer-events: auto;
 }
-/* Keep the shown action in the block document's pointer path across the empty gutter. */
-.structured-comment-action[data-fits]:not([data-inside])[data-shown]::before {
+/* Keep the pointer in the row on the way to its action, including from a nested card. */
+.structured-comment-action[data-shown]::before {
   content: '';
   position: absolute;
   inset-block: 0;
   inset-inline-end: 100%;
-  inline-size: var(--colab-comment-gap);
-}
-/* Where the gutter beside the row cannot hold the action (a column beside an open outline, about
-   901-1295px wide with the side menu open), it sits inside its row's end (#6957): the row keeps that
-   end free for as long as the gutter is too narrow, so its text never reflows on hover, and the
-   pointer never leaves the row to reach it. */
-.tmt-block:has(> .structured-comment-action[data-inside]) {
-  padding-inline-end: 32px;
-}
-.structured-comment-action[data-inside] {
-  inset-inline-start: auto;
-  inset-inline-end: 4px;
+  inline-size: var(--colab-comment-bridge, 0px);
 }
 @media (max-width: 900px) {
   .structured-comment-action {
@@ -694,15 +700,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
 }
 @media (max-width: 640px) {
-  .structured-annotation-markers {
-    inset-inline-start: auto;
-    inset-inline-end: 0;
-  }
-  /* Comment markers keep the block's end; the design system's narrow handle goes before them. */
-  .tmt-block:has(> .structured-annotation-markers > [data-colab-thread]) {
-    --tmt-block-handle-end: 32px;
-    padding-inline-end: 32px;
-  }
   :is(.tmt-ui-shell, .workspace):has(.structured-page-stage) {
     --colab-block-inset: 8px;
   }
@@ -753,10 +750,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   /* Browser page canvas stays white; theme tokens belong to the surrounding chrome. */
   background: #fff;
 }
-/* A mockup block's sandboxed frame takes the page frame's look inside the mockup stage. */
-/* The stage's sheet insets its content as the DS stage example does; the frame still hugs it. */
+/* A mockup block's sandboxed frame fills its stage; in Auto the frame centres the page itself. */
 .tmt-block-mockup-frame {
-  padding: var(--tmt-ui-space-m);
+  align-self: stretch;
   background: var(--tmt-ui-surface-paper);
 }
 /* While the frame waits for its design system, the stage says so quietly instead of a notice. */
@@ -780,11 +776,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .page-cards {
   display: contents;
 }
-/* Native controls in those cards are drawn for the same scheme as their sheet. */
-.page-cards[data-theme='light'] {
+/* Native controls on HTML page overlays follow the scheme of their sheet. */
+:is(.page-cards, .html-outline)[data-theme='light'] {
   color-scheme: light;
 }
-.page-cards[data-theme='dark'] {
+:is(.page-cards, .html-outline)[data-theme='dark'] {
   color-scheme: dark;
 }
 /* The pending page (#3976): the header holds, one spinner sits centred in the area a loaded page gets.
@@ -1120,7 +1116,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   background: var(--tmt-ui-surface-sheet);
   color: var(--c-text);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   box-shadow: none;
 }
 .management-dialog[open] {
@@ -1138,7 +1134,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   padding: 16px 22px 22px;
 }
 .management-dialog::backdrop {
-  background: #0008;
+  background: var(--tmt-ui-surface-scrim);
 }
 #management-title:focus {
   outline: none;
@@ -1183,7 +1179,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--c-text);
   background: var(--tmt-ui-surface-field);
   border: 1px solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .management-dialog button:not(.tmt-ui-command-copy) {
   margin: 4px 4px 4px 0;
@@ -1192,7 +1188,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--c-text);
   background: var(--tmt-ui-surface-sheet);
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .management-dialog button:not(.tmt-ui-command-copy):disabled {
   opacity: 0.55;
@@ -1221,31 +1217,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   gap: 8px;
 }
 
-.selection-control,
-.annotation-popover {
+.selection-control {
   position: fixed;
   z-index: 40;
-}
-.annotation-popover {
-  height: auto;
-  display: flex;
-  width: min(440px, calc(100vw - 24px));
-  /* The rounded edge clips what is inside it; the window's own menus are top-layer popovers. */
-  overflow: clip;
-  padding: 0;
-  /* A panel that floats over page content has the one-pixel rule edge every shared drawer and
-     dialog already has. Ben chose --tmt-ui-surface-rule over the darker edge role knowingly
-     (about 1.5:1, below the 3:1 floor of #3959): a deliberate exception for floating panels. */
-  border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
-  background: var(--tmt-ui-surface-annotation-panel);
-  box-shadow: var(--tmt-ui-shadow-overlay);
-}
-.annotation-popover blockquote {
-  margin: 0 0 10px;
-  color: var(--c-muted);
-  border-left: 2px solid var(--c-rule);
-  padding-left: 8px;
 }
 .selection-control {
   display: flex;
@@ -1301,18 +1275,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   min-width: 0;
 }
 
-.tmt-ui-panel[data-panel='chat'] .tmt-ui-drawer-body {
-  /* Chat fills the drawer edge to edge in one row, not the body's spaced stack. */
-  display: flex;
-  flex-direction: row;
-  gap: 0;
-  padding: 0;
-  overflow: hidden;
-}
 /* Chat, existing threads and the first annotation share one presentation shell. */
 .conversation-window,
-.conversation-turn,
-.resolved-summary {
+.conversation-turn {
   --conversation-gap: var(--tmt-ui-command-gap);
   --conversation-inset: 16px;
 }
@@ -1372,7 +1337,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .conversation-arrivals:not(:empty) {
   background: var(--c-sheet);
   border: 1px solid var(--c-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .conversation-messages {
   flex: 1 1 auto;
@@ -1415,16 +1380,12 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   z-index: 1;
   background: var(--c-paper);
 }
-/* The floating Comments composer uses the sheet surface. */
-.tmt-ui-panel .comments-panel .conversation-composer {
+/* In the side panel the Comments composer is on the panel's sheet surface. */
+.tmt-side-panel .comments-panel .conversation-composer {
   background: var(--tmt-ui-surface-sheet);
 }
 .comments-panel .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
   position: static;
-}
-/* Pinned flush with the panel's bottom edge, so it does not shift at the end of the scroll. */
-.tmt-ui-drawer-body:has(.comments-panel .conversation-composer) {
-  padding-bottom: 0;
 }
 /* Ended guidance can exceed an anchored window; keep its action scroll-reachable. */
 .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
@@ -1432,10 +1393,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   overflow: auto;
 }
 /* A tall failure card can leave only a few lines below it, even in a tall viewport. */
-.annotation-popover .conversation-window:has(.annotation-compose[data-connection='ended']) {
+.discussion-annotation .conversation-window:has(.annotation-compose[data-connection='ended']) {
   overflow: auto;
 }
-.annotation-popover .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
+.discussion-annotation .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
   flex-shrink: 0;
   overflow: visible;
 }
@@ -1684,19 +1645,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .annotation-new[hidden] {
   display: none;
 }
-.comment-thread[data-layout='anchored'] {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: 100%;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.annotation-reply-label {
-  display: none;
-}
 .comment-thread {
   background: var(--tmt-ui-surface-annotation-panel);
   border: 0;
@@ -1726,13 +1674,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 .comment-thread .conversation-body {
   margin-top: calc(var(--conversation-gap) / 2);
-}
-.resolved-summary {
-  padding: 0 var(--conversation-inset) var(--conversation-inset);
-  color: var(--tmt-ui-color-secondary);
-}
-.resolved-summary p {
-  margin: 8px 0;
 }
 /* A state is a mark plus a word; the mark takes the state's role color, the word stays muted text. */
 .ask-state {
@@ -1901,8 +1842,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 /* The Discussion view: a quiet state line when there is something to say, the thread's title (its
    passage) and the turns. Resolve and the position stand in the panel's header. */
 .discussion-status {
-  min-height: 1.5em;
-  line-height: 1.5;
+  /* The reserved row is inside the Comments scroller. A fractional height here would
+     move the sticky composer at the rounded end of the scroll range. */
+  line-height: round(nearest, 1.5em, 1px);
+  min-height: 1lh;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1975,7 +1918,6 @@ button.discussion-quote:focus-visible {
 /* Position is static; filter and arrows own navigation. */
 .discussion-position {
   color: var(--tmt-ui-color-secondary);
-  font-size: 12px;
   white-space: nowrap;
 }
 .discussion-header-slot {
@@ -2003,16 +1945,22 @@ button.discussion-quote:focus-visible {
 }
 /* The turns of the Discussion view: the name at 12px, the time at 11px quiet, the body at 13px, a
    mention as the composer's soft tag, and the delivery state one quiet 11px line. */
+/* Keep Discussion's line boxes on whole pixels. Its sticky composer reaches the thread's end
+   against an integer scroll range, so fractional line boxes can shift it at the boundary. */
+.comment-thread[data-layout='discussion'] .conversation-main .comment-byline {
+  line-height: round(nearest, calc(1em * var(--tmt-ui-host-field-line-height)), 1px);
+}
 .comment-thread[data-layout='discussion'] .conversation-main .conversation-author {
   font-size: 12px;
 }
 .comment-thread[data-layout='discussion'] .conversation-main .comment-byline time {
   color: var(--tmt-ui-color-secondary);
   font-size: 11px;
+  line-height: round(nearest, calc(1em * var(--tmt-ui-host-field-line-height)), 1px);
 }
 .comment-thread[data-layout='discussion'] .conversation-body {
   font-size: 13px;
-  line-height: 1.6;
+  line-height: round(nearest, 1.6em, 1px);
 }
 .comment-thread[data-layout='discussion'] .conversation-body .agent-chip[data-variant='chip'] {
   display: inline-flex;
@@ -2021,6 +1969,13 @@ button.discussion-quote:focus-visible {
 .comment-thread[data-layout='discussion'] .conversation-delivery,
 .comment-thread[data-layout='discussion'] .agent-activity {
   font-size: 11px;
+  line-height: round(nearest, calc(1em * var(--tmt-ui-host-field-line-height)), 1px);
+}
+.comment-thread[data-layout='discussion'] .discussion-quote > q {
+  line-height: round(nearest, 1.6em, 1px);
+}
+.comment-thread[data-layout='discussion'] .annotation-compose .annotation-hint {
+  line-height: round(nearest, 1.5em, 1px);
 }
 /* An agent's avatar is the spec's accent at 13% on the sheet (the leaf's selection fill is a shade off). */
 .comment-thread[data-layout='discussion'] .tmt-ui-avatar[data-kind='agent'] {
@@ -2037,127 +1992,78 @@ button.discussion-quote:focus-visible {
 .comment-thread[data-layout='discussion'] .conversation-composer {
   border-top: 0;
 }
-/* Mock 1: the Discussion header is one compact row with a bordered filter. */
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header {
+/* Comments' caption under the panel's tabs (#7026, mock 1): the thread's position and the bordered
+   filter, then the arrows and the thread's Resolve actions at the row's end. */
+.discussion-caption {
+  --colab-discussion-caption-tight-gap: calc(var(--tmt-ui-space-xs) / 2);
+  --colab-discussion-caption-gap: calc(
+    var(--tmt-ui-space-xs) + var(--colab-discussion-caption-tight-gap)
+  );
+  --colab-discussion-caption-height: calc(var(--tmt-ui-space-xl) + 2 * var(--tmt-ui-rule-width));
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0;
-  padding: 8px 6px 8px 14px;
-  --tmt-ui-host-icon-action-size: 26px;
-  --tmt-ui-header-icon-size: 16px;
+  gap: var(--colab-discussion-caption-gap);
+  min-height: var(--colab-discussion-caption-height);
+  --tmt-ui-host-icon-action-size: var(--colab-discussion-caption-height);
+  --tmt-ui-header-icon-size: var(--tmt-ui-space-l);
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header::after {
-  display: none;
-}
-@media (max-height: 560px) {
-  .tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header {
-    padding-block: 0;
-  }
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-heading {
-  display: flex;
-  flex: 1 1 180px;
-  align-items: center;
-  justify-content: flex-start;
-  min-width: 0;
-  gap: 0;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-heading h2 {
-  flex: none;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 620;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-caption {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  margin-left: 6px;
-}
-.tmt-ui-panel[data-panel='comments'] .discussion-position {
-  font-size: 11px;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-menu-trigger {
+.discussion-caption .tmt-ui-menu-trigger {
   min-height: 0;
-  gap: 2px;
-  padding: 3px 6px 3px 8px;
-  border: 1px solid var(--tmt-ui-surface-rule);
-  font-size: 11px;
+  gap: var(--colab-discussion-caption-tight-gap);
+  padding: calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width))
+    var(--colab-discussion-caption-gap) calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width))
+    var(--tmt-ui-space-s);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  font-size: var(--tmt-ui-caption-size);
   line-height: 1.4;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-menu-trigger > svg {
-  width: 12px;
-  height: 12px;
+.discussion-caption .tmt-ui-menu-trigger > svg {
+  width: var(--tmt-ui-space-m);
+  height: var(--tmt-ui-space-m);
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header-actions {
+.discussion-caption-actions {
   display: flex;
   align-items: center;
-  gap: 0;
+  margin-inline-start: auto;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header-actions .tmt-ui-action {
-  --tmt-ui-host-action-padding: 2px 4px;
-  --tmt-ui-host-action-gap: 2px;
-  --tmt-ui-host-action-size: 11px;
-  --tmt-ui-host-action-min-height: 26px;
+.discussion-caption-actions .tmt-ui-action {
+  --tmt-ui-host-action-padding: var(--colab-discussion-caption-tight-gap) var(--tmt-ui-space-xs);
+  --tmt-ui-host-action-gap: var(--colab-discussion-caption-tight-gap);
+  --tmt-ui-host-action-size: var(--tmt-ui-caption-size);
+  --tmt-ui-host-action-min-height: var(--colab-discussion-caption-height);
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-control {
+.discussion-caption-actions .tmt-ui-icon-action-control {
   color: var(--tmt-ui-color-secondary);
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-control:disabled {
-  opacity: 0.35;
+.discussion-caption-actions .tmt-ui-icon-action-control:disabled {
+  color: var(--tmt-ui-color-disabled-text);
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-icon > svg {
-  stroke-width: 1.75;
+.discussion-caption-actions .tmt-ui-icon-action-icon > svg {
+  stroke-width: var(--tmt-ui-header-icon-stroke);
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-tooltip {
-  overflow: visible;
-}
-.tmt-ui-panel[data-panel='comments'] .tmt-ui-drawer-header .tmt-ui-icon-action-tooltip-label {
-  position: relative;
-  padding: 7px 8px;
-  border: 0;
-  background: #26393f;
-  color: white;
-  font-size: 11px;
-  line-height: 1;
-}
-.tmt-ui-panel[data-panel='comments']
-  .tmt-ui-drawer-header
-  .tmt-ui-icon-action-tooltip-label::before {
-  position: absolute;
-  top: -4px;
-  right: 16px;
-  width: 8px;
-  height: 8px;
-  background: #26393f;
-  content: '';
-  transform: rotate(45deg);
-}
 .discussion-separator {
   flex: none;
-  width: 1px;
-  height: 16px;
-  margin: 0 3px;
+  width: var(--tmt-ui-rule-width);
+  height: var(--tmt-ui-space-l);
+  margin: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width));
   background: var(--tmt-ui-surface-rule);
 }
 
-/* The annotation window is the website's: a sans title with its close, the quoted selection under an
-   accent rule, and the field on the field surface with the radius. */
-.annotation-popover .comment-thread .conversation-window-bar {
+/* A selection's window at the top of Comments (#7026): a sans title with its close, the quoted
+   selection under an accent rule, and the field on the field surface with the radius. */
+.discussion-annotation .comment-thread .conversation-window-bar {
   padding: 14px var(--conversation-inset);
 }
-.annotation-popover .annotation-quote {
+.discussion-annotation .annotation-quote {
   display: -webkit-box;
   overflow: hidden;
   margin: var(--conversation-gap) var(--conversation-inset);
   padding: 4px 12px;
   border-inline-start: 2px solid var(--tmt-ui-color-accent);
+  border-radius: 0;
   color: var(--tmt-ui-color-secondary);
   font-size: 0.75rem;
   line-height: 1.6;
@@ -2165,7 +2071,7 @@ button.discussion-quote:focus-visible {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-.annotation-popover .annotation-quote q {
+.discussion-annotation .annotation-quote q {
   quotes: none;
 }
 .comment-thread[data-layout='discussion'] .conversation-composer {
@@ -2174,26 +2080,31 @@ button.discussion-quote:focus-visible {
 .comments-panel[data-view='discussion'] .conversation-main .comment-byline time {
   margin-inline-start: auto;
 }
-.comments-empty {
+.comments-empty,
+.tidy-empty {
   padding: 40px 10px;
   text-align: center;
   color: var(--c-muted);
 }
-.comments-empty > svg {
+.comments-empty > svg,
+.tidy-empty > svg {
   width: 25px;
   height: 25px;
   margin: 0 auto 14px;
   color: var(--tmt-ui-color-accent);
 }
-.comments-empty > svg[data-none] {
+.comments-empty > svg[data-none],
+.tidy-empty > svg {
   color: var(--tmt-ui-color-secondary);
 }
-.comments-empty h3 {
+.comments-empty h3,
+.tidy-empty h3 {
   margin: 0;
   font-size: 14px;
   font-weight: 500;
 }
-.comments-empty p {
+.comments-empty p,
+.tidy-empty p {
   margin: 9px 0 0;
   font-size: 12px;
   line-height: 1.6;
@@ -2362,132 +2273,12 @@ p.question-history,
   font-weight: 600;
 }
 
-/* Parent-owned selection mode clears drawers and anchored composers. */
-.selection-mode {
-  position: fixed;
-  z-index: 35;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-/* A block's phone sheet takes the bottom of the window over its scrim: the page's floating tools
-   step aside until it closes, so they never cover its last row (#6749). The tools' own inline
-   visibility says only whether they are placed yet, so the sheet's rule wins over it. */
-:root:has(.tmt-block-insert[data-sheet]) .selection-mode {
-  visibility: hidden !important;
-}
-/* One capsule owns the dock surface; every action keeps the same token-sized hit target. */
-.page-floating-actions {
-  --tmt-ui-host-icon-action-size: var(--tmt-ui-floating-action-size);
-  display: flex;
-  align-items: stretch;
-  gap: var(--tmt-ui-space-xs);
-  padding: var(--tmt-ui-space-xs);
-  background: var(--tmt-ui-surface-sheet);
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-pill);
-  box-shadow: var(--tmt-ui-shadow-overlay);
-}
-.page-floating-actions .tmt-ui-icon-action-control {
-  width: var(--tmt-ui-floating-action-size);
-  height: var(--tmt-ui-floating-action-size);
-  min-height: var(--tmt-ui-floating-action-size);
-  padding: 0;
-  border: 0;
-  border-radius: var(--tmt-ui-radius-pill);
-  background: transparent;
-}
-.page-tidy-action {
-  display: contents;
-}
-.page-tidy-action .tmt-ui-icon-action-tooltip-label {
-  white-space: pre-line;
-  color: var(--tmt-ui-surface-paper);
-  background: var(--tmt-ui-color-text);
-  border-color: transparent;
-}
-.page-tidy-action .tmt-ui-icon-action-tooltip-label::first-line {
-  font-weight: 600;
-}
-.dock-count {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--tmt-ui-space-xs);
-  /* A count beside an icon, in the body face with even digits (#6731). */
-  font: var(--tmt-ui-type-caption-size) var(--tmt-ui-font-body);
-  font-variant-numeric: tabular-nums;
-}
-.dock-count[data-pending] {
-  min-width: 1ch;
-}
-/* Keep the closing floating panel rendered for its motion back to the dock. */
-.tmt-ui-panel[data-floating-discussion] {
-  transition: display var(--tmt-ui-motion-base) allow-discrete;
-}
-
-.selection-mode .tmt-ui-icon-action-control[aria-pressed='true'] {
-  width: auto;
-  padding: 0 14px;
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-text-action);
-}
-.selection-mode .tmt-ui-icon-action-icon {
-  width: auto;
-  height: auto;
-  gap: var(--tmt-ui-space-xs);
-}
-.selection-mode .tmt-ui-icon-action-icon > svg {
-  width: var(--tmt-ui-header-icon-size);
-  height: var(--tmt-ui-header-icon-size);
-  stroke-width: var(--tmt-ui-header-icon-stroke);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.page-floating-actions .tmt-ui-icon-action-control[aria-expanded='true'] {
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-accent-strong);
-}
-.selection-mode-hint {
-  margin: 0;
-  max-width: min(440px, calc(100vw - 32px));
-  padding: 4px 8px;
-  border-radius: var(--tmt-ui-radius);
-  color: var(--c-muted);
-  background: var(--c-sheet);
-  font-size: 12px;
-}
-
-.archive-unsent-draft pre {
-  font: inherit;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.archive-unsent-draft .tmt-ui-action {
-  padding-inline: 0;
-}
-
-.selection-mode kbd {
-  font: inherit;
-  border: 1px solid currentColor;
-  border-radius: var(--tmt-ui-radius-s);
-  padding: 0 3px;
-}
 @media (max-height: 500px) {
-  .selection-mode [aria-pressed] .tmt-ui-icon-action-icon > span,
-  .selection-mode kbd {
-    display: none;
-  }
-  .selection-mode .tmt-ui-icon-action-control[aria-pressed='true'] {
-    width: 40px;
-    padding: 0;
-  }
   /* Tiny windows cannot fit history and composer together; keep both scroll-reachable. */
-  .annotation-popover .conversation-window {
+  .discussion-annotation .conversation-window {
     overflow: auto;
   }
-  .annotation-popover .conversation-history {
+  .discussion-annotation .conversation-history {
     flex-shrink: 0;
     min-height: 120px;
   }
@@ -2525,7 +2316,7 @@ p.question-history,
   margin: 6px 0 0 var(--chat-turn-indent);
   padding: 10px var(--chat-bubble-inline);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: 0 var(--tmt-ui-radius) var(--tmt-ui-radius) var(--tmt-ui-radius);
+  border-radius: 0 var(--tmt-ui-radius-card) var(--tmt-ui-radius-card) var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-command);
 }
 .chat-panel .conversation-turn-status,
@@ -2598,6 +2389,86 @@ p.question-history,
   }
 }
 
+/* A single grid row owns the bubble and leading controls. The controls use zero-height
+   slots so their hit targets cannot add a row between messages. */
+.chat-panel .tmt-chat-message[data-side='own']:has(.chat-turn-menu) {
+  --chat-menu-size: 34px;
+  --chat-recheck-size: 34px;
+  --chat-recheck-column: 0px;
+  grid-template-columns: minmax(0, 1fr) var(--chat-recheck-column) var(--chat-menu-size) minmax(
+      0,
+      max-content
+    );
+}
+@media (max-width: 640px) {
+  .chat-panel .tmt-chat-message[data-side='own']:has(.chat-turn-menu) {
+    --chat-recheck-size: 44px;
+  }
+}
+.chat-panel
+  .tmt-chat-message[data-side='own']:has(.chat-turn-menu):has(
+    .chat-echo-recheck,
+    .chat-delivery-actions > span:only-child > [data-chat-recheck-only]
+  ) {
+  --chat-recheck-column: var(--chat-recheck-size);
+}
+.chat-panel .tmt-chat-message[data-side='own']:has(.chat-turn-menu) > .tmt-chat-bubble {
+  grid-area: 1 / 4;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-inline-start: 0;
+}
+.chat-panel .tmt-chat-message[data-side='own']:has(.chat-turn-menu) > .tmt-chat-message-footer,
+.chat-panel .tmt-chat-message[data-side='own']:has(.chat-turn-menu) .tmt-chat-message-actions {
+  display: contents;
+}
+.chat-panel
+  .tmt-chat-message[data-side='own']:has(.chat-turn-menu)
+  :is(
+    .chat-turn-menu,
+    .chat-echo-recheck,
+    .chat-delivery-actions:has(> span:only-child > [data-chat-recheck-only])
+  ) {
+  position: relative;
+  align-self: center;
+  block-size: 0;
+}
+.chat-panel
+  .tmt-chat-message[data-side='own']:has(.chat-turn-menu)
+  :is(
+    .chat-echo-recheck,
+    .chat-delivery-actions:has(> span:only-child > [data-chat-recheck-only])
+  ) {
+  grid-area: 1 / 2;
+}
+.chat-panel .tmt-chat-message[data-side='own']:has(.chat-turn-menu) .chat-turn-menu {
+  grid-area: 1 / 3;
+  --tmt-ui-host-icon-action-size: var(--chat-menu-size);
+}
+.chat-panel .chat-turn-menu > .tmt-ui-menu,
+.chat-panel
+  .tmt-chat-message[data-side='own']:has(.chat-turn-menu)
+  .chat-delivery-actions
+  > span:only-child:has(> [data-chat-recheck-only]) {
+  position: absolute;
+  display: flex;
+  inset-inline-start: 0;
+  inset-block-start: 0;
+  transform: translateY(-50%);
+}
+.chat-panel .chat-delivery-actions [data-chat-recheck-only] {
+  display: flex;
+}
+.chat-panel
+  .tmt-chat-message[data-side='own']:has(.chat-turn-menu)
+  :is(
+    .tmt-chat-message-status,
+    .chat-delivery-actions:not(:has(> span:only-child > [data-chat-recheck-only]))
+  ) {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
 /* Every Chat identity row reserves the shared 34px message-action slot. */
 .chat-panel .comment-header-end {
   flex: 0 0 34px;
@@ -2606,7 +2477,7 @@ p.question-history,
    specificity of the global `button` rule above, which it follows, so any control that owns its look
    (the leaf's actions, tabs and menus, the list row's rule, the send button) wins with its own class
    and needs no entry here. */
-:where(.tmt-ui-drawer, .tmt-ui-panel) button {
+:where(.tmt-ui-drawer, .tmt-side-panel) button {
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -2777,7 +2648,7 @@ p.question-history,
   display: flex;
   height: 8px;
   overflow: hidden;
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-rule);
   margin-bottom: 12px;
 }
@@ -2883,6 +2754,9 @@ p.question-history,
   border-inline-start: 3px solid var(--tmt-ui-color-blocked);
   background: var(--tmt-ui-surface-blocked-soft);
 }
+.structured-diagram-problem > .tmt-ui-action {
+  justify-self: start;
+}
 .structured-diagram-message {
   margin: 0;
   font: var(--tmt-ui-caption-size) / 1.45 var(--tmt-ui-font-mono);
@@ -2911,74 +2785,296 @@ p.question-history,
   user-select: none;
 }
 
-/* Sections are progress (#6619): under a counted heading, one line of its pills and its count
-   (#6953), in the waiting or blocked tone when the section waits on the reader or is blocked. */
-.structured-section-progress {
+.canvas-structured .tmt-block-heading {
+  font-size: var(--tmt-ui-type-h3-size);
+  font-weight: var(--tmt-ui-type-h3-weight);
+}
+.canvas-structured .tmt-block-heading[data-level='3'] {
+  font-size: var(--tmt-ui-ref-size-5);
+}
+.canvas-structured .tmt-block-todo .tmt-ui-checkbox {
+  line-height: inherit;
+  margin-block-start: max(0px, calc((1lh - 1em) / 2));
+}
+.canvas-structured .tmt-block-todo[data-checked] .tmt-block-todo-text {
+  text-decoration-thickness: from-font;
+}
+
+[data-list-owner] {
+  position: absolute;
+}
+.tmt-block + [data-list-owner] + .tmt-block {
+  margin-top: var(--tmt-block-gap);
+}
+
+.structured-section-heading {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--tmt-ui-space-s);
-  margin-block-start: var(--tmt-ui-space-xs);
+}
+.structured-section-heading > .tmt-block-heading {
+  min-inline-size: 0;
+}
+.structured-section-count {
+  flex: none;
   color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
+  font-size: var(--tmt-ui-ref-size-2);
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
-.structured-section-count[data-tone='waiting'] {
-  color: var(--tmt-ui-color-waiting);
-}
 .structured-section-count[data-tone='blocked'] {
   color: var(--tmt-ui-color-blocked);
+}
+/* A topic (#7243): its H2 and every block under it, up to the next H2, share one rounded surface,
+   drawn behind the blocks, and the heading carries a Topic chip before its text. The surface layer
+   sits first in the document, so the first block keeps its flush top. */
+.tmt-block-doc-body > .structured-topic-surfaces:first-child + .tmt-block {
+  margin-top: 0;
+}
+.structured-topic-surfaces {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.structured-topic-surface {
+  position: absolute;
+  inset-inline: calc(var(--tmt-block-gutter) - 12px) -12px;
+  box-sizing: border-box;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-topic);
+}
+.structured-topic-chip {
+  flex: none;
+  align-self: center;
+  user-select: none;
 }
 
 .deleted-draft-notice {
   font-size: var(--tmt-ui-caption-size);
 }
 
-/* With the wide screen's side menu collapsed (#6833), the outline's strip takes a narrow column at
-   the page's right edge, and a page of blocks reads in a centred column as wide as it had beside the
-   side menu and the outline (about 900px at 1440), so nothing reflows much. An HTML page lays the
-   strip over the frame's right gutter. */
-.structured-layout:has(> .page-outline[data-strip]) {
-  grid-template-columns: minmax(0, 1fr) 40px;
+/* The outline and the document have independent left edges. Narrow desktop widths retain the
+   existing reading track; wide pages use the viewport center unless the outline needs the space. */
+.workspace:has(.structured-layout > .page-outline:is([data-strip], [data-inline-pinned])) {
+  --colab-outline-track: var(--colab-outline-strip-width);
+  --colab-outline-position: var(--tmt-ui-space-l);
+  --colab-reading-end: calc(var(--colab-lane) + 12px);
+  --colab-reading-min: calc(
+    var(--tmt-ui-header-padding-inline) + var(--colab-outline-track) + 40px
+  );
+  --colab-reading-start: max(
+    var(--colab-reading-min),
+    (100% + var(--colab-reading-min) - var(--colab-reading-end) - 960px) / 2
+  );
+  --colab-reading-tail: max(var(--colab-reading-end), 100% - var(--colab-reading-start) - 960px);
 }
-.structured-layout > .page-outline[data-strip] {
+.workspace:has(.structured-layout > .page-outline[data-inline-pinned]) {
+  --colab-outline-track: var(--colab-outline-pinned-width);
+  --colab-outline-position: calc(var(--colab-reading-start) - var(--colab-outline-track) - 40px);
+}
+.structured-layout:has(> .page-outline:is([data-strip], [data-inline-pinned])) {
+  grid-template-columns:
+    var(--colab-outline-position)
+    var(--colab-outline-track)
+    calc(var(--colab-reading-start) - var(--colab-outline-position) - var(--colab-outline-track))
+    minmax(0, 960px)
+    minmax(var(--colab-reading-end), 1fr);
+  column-gap: 0;
+  margin-inline: 0;
+}
+.structured-layout > .page-outline:is([data-strip], [data-inline-pinned]) {
   grid-column: 2;
   grid-row: 1;
 }
-.structured-layout:has(> .page-outline[data-strip]) > .structured-page-stage {
-  grid-column: 1;
+.structured-layout:has(> .page-outline:is([data-strip], [data-inline-pinned]))
+  > .structured-page-stage {
+  grid-column: 4;
   grid-row: 1;
-  justify-self: center;
   width: 100%;
-  max-width: 960px;
 }
-/* The title shares the centred column's measure: it starts with the column's text, after the
-   layout's start margin and half of what the column leaves of its track (the track is the width less
-   the end lane, the gap and the strip), and it ends where the column does, so a long title wraps
-   well before the strip (#6959). */
-.workspace:has(.structured-layout > .page-outline[data-strip]) > .page-mobile-title {
-  --colab-title-centre: max(
-    0px,
-    (100% - var(--tmt-ui-header-padding-inline) - var(--colab-lane) - 92px - 960px) / 2
-  );
-  padding-inline: calc(
-      var(--tmt-ui-header-padding-inline) + var(--colab-block-inset) + var(--colab-title-centre)
+.structured-layout > .page-outline[data-strip] .page-outline-float {
+  inline-size: calc(var(--colab-outline-pinned-width) + 2 * var(--tmt-ui-space-l));
+}
+.workspace:has(.structured-layout > .page-outline:is([data-strip], [data-inline-pinned]))
+  > .page-mobile-title {
+  padding-inline: calc(var(--colab-reading-start) + var(--colab-block-inset))
+    var(--colab-reading-tail);
+}
+/* The mounted desktop page has one column for blocks and its title. The working track
+   starts after the left outline and leaves the right Comment lane clear. */
+@media (min-width: 901px) {
+  .tmt-ui-shell:has(.structured-layout > .structured-page-stage[data-shell-content-column]) {
+    --colab-column-max: 960px;
+    --colab-outline-width: 188px;
+    --colab-outline-gap: 40px;
+    --colab-layout-end: calc(var(--colab-lane) + 12px);
+    --colab-track-start: calc(
+      var(--tmt-ui-header-padding-inline) + var(--colab-outline-width) + var(--colab-outline-gap)
+    );
+    --colab-track-end: var(--colab-layout-end);
+    --colab-column-slack: max(
+      0px,
+      (100% - var(--colab-track-start) - var(--colab-track-end) - var(--colab-column-max)) / 2
+    );
+    --colab-column-title-start: calc(
+      var(--colab-track-start) + var(--colab-column-slack) + var(--colab-block-inset)
+    );
+  }
+  .tmt-ui-shell:has(
+    .structured-layout .page-outline-toggle[aria-expanded='false'],
+    .structured-layout > .page-outline[data-closed]
+  ) {
+    --colab-outline-width: 34px;
+  }
+  .tmt-ui-shell
+    .workspace:has(.structured-layout > .page-outline:is([data-strip], [data-inline-pinned])) {
+    --colab-reading-min: calc(80px + var(--colab-outline-track) + 2 * var(--colab-outline-gap));
+    --colab-column-title-start: calc(var(--colab-reading-start) + var(--colab-block-inset));
+  }
+  .tmt-ui-shell
+    .structured-layout:has(> .structured-page-stage[data-shell-content-column])
+    > .structured-page-stage {
+    justify-self: center;
+    width: 100%;
+    max-width: var(--colab-column-max);
+  }
+  .tmt-ui-shell
+    .workspace:has(.structured-layout > .structured-page-stage[data-shell-content-column])
+    > .page-mobile-title {
+    padding-inline: var(--colab-column-title-start)
+      calc(var(--colab-track-end) + var(--colab-column-slack));
+  }
+  .tmt-ui-shell
+    .workspace:has(.structured-layout > .page-outline:is([data-strip], [data-inline-pinned]))
+    > .page-mobile-title {
+    padding-inline-end: var(--colab-reading-tail);
+  }
+  .tmt-ui-shell .structured-page-stage[data-shell-content-column] .tmt-block-doc-body > .tmt-block {
+    max-width: none;
+  }
+  .tmt-ui-shell
+    .structured-page-stage[data-shell-content-column]
+    .tmt-block-images[data-layout='single']
+    figure {
+    inline-size: 100%;
+  }
+  .tmt-ui-shell
+    .structured-page-stage[data-shell-content-column]
+    .tmt-block-images[data-layout='single']
+    figure
+    > button {
+    display: block;
+    inline-size: 100%;
+  }
+  .tmt-ui-shell
+    .structured-page-stage[data-shell-content-column]
+    .tmt-block-images[data-layout='single']
+    figure
+    img {
+    inline-size: auto;
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+}
+@media (min-width: 1280px) {
+  .tmt-ui-shell
+    .workspace:has(.structured-layout > .page-outline:is([data-strip], [data-inline-pinned])) {
+    --colab-outline-position: var(--tmt-ui-shell-bar-padding);
+    --colab-reading-min: calc(
+      var(--colab-outline-position) + var(--colab-outline-track) + var(--tmt-ui-space-l)
+    );
+    /* The column's content, from past the block inset to the Comment lane, is centred in the
+       space left of the side rail, or of a pushing panel (#7194). It moves right only to keep
+       clear of the outline, and never into the Comment lane. */
+    --colab-reading-start: max(
+      var(--colab-reading-min),
+      min(
+        (100% - 960px - var(--colab-block-inset) + var(--colab-lane)) / 2,
+        100% - var(--colab-reading-end) - 960px
+      )
+    );
+  }
+  .structured-layout > .page-outline[data-strip] .page-outline-float {
+    inset-inline-start: 0;
+    inline-size: calc(var(--colab-outline-pinned-width) + var(--tmt-ui-space-l));
+  }
+
+  .tmt-ui-shell .canvas[data-layout='column']:has(> .html-outline) {
+    --colab-html-outline-width: var(--colab-outline-strip);
+    --colab-html-reading-min: calc(
+      var(--tmt-ui-shell-bar-padding) + var(--colab-html-outline-width) + var(--tmt-ui-space-l)
+    );
+    /* Balance the marker lane, so the page's column is centred in the space left of the side
+       rail, or of a pushing panel (#7194). If pinning needs more room, invert the iframe's
+       16px minimum gutter and centered max width. */
+    --colab-html-frame-start: max(
+      var(--colab-lane),
+      min(
+        var(--colab-html-reading-min) - 16px,
+        2 * var(--colab-html-reading-min) - 100% + var(--colab-lane) + 1280px
+      )
+    );
+  }
+  .tmt-ui-shell
+    .canvas[data-layout='column']:has(> .html-outline > .page-outline[data-inline-pinned]) {
+    --colab-html-outline-width: var(--colab-outline-pinned-width);
+  }
+  .tmt-ui-shell .canvas[data-layout='column']:has(> .html-outline) > .frame-host {
+    margin-inline-start: var(--colab-html-frame-start);
+  }
+  .tmt-ui-shell
+    .canvas[data-layout='column']:has(> .html-outline)
+    > :is(.html-shell-column, .inline-block-layer:not(.question-inline)) {
+    inset-inline-start: var(--colab-html-frame-start);
+  }
+  .html-outline:has(> .page-outline:is([data-strip], [data-inline-pinned])) {
+    inset-inline: var(--tmt-ui-shell-bar-padding) auto;
+  }
+  .html-outline .page-outline-float {
+    inset-inline-start: 0;
+  }
+  .canvas[data-layout='column']:has(
+      > .html-outline > .page-outline:is([data-strip], [data-inline-pinned])
     )
-    calc(var(--colab-lane) + 92px + var(--colab-title-centre));
-}
-/* The shared shell moves the destination layout. Interpolating the outline tracks while
-   swapping their order can momentarily give the block column the outline's narrow track. */
-.tmt-ui-shell[data-rail-motion] .structured-layout,
-.tmt-ui-shell[data-rail-motion] .workspace:has(.structured-layout) > .page-mobile-title {
-  transition: none;
-}
-.html-outline:has(> .page-outline[data-strip]) {
-  inset: 0 var(--colab-lane) 0 auto;
-  width: 40px;
+    > .page-cards {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: var(--colab-html-frame-start) 0;
+  }
 }
 .html-outline .page-outline[data-strip] {
-  width: auto;
+  width: var(--colab-outline-strip);
   max-width: none;
   padding-inline: 0;
   background: none;
+}
+.html-outline .page-outline[data-inline-pinned] {
+  background: transparent;
+}
+.html-outline .page-outline-strip {
+  width: var(--colab-outline-strip);
+  background: var(--tmt-ui-surface-sheet);
+}
+.html-outline .page-outline-strip[aria-expanded='true'] {
+  background: var(--tmt-ui-surface-hover);
+}
+.html-outline .page-outline-strip-ticks {
+  --colab-html-tick-width: 16px;
+  padding: calc((var(--colab-outline-strip) - var(--colab-html-tick-width)) / 2);
+}
+.html-outline .page-outline-bar:not([data-level='3']) {
+  width: var(--colab-html-tick-width);
+}
+.html-outline .page-outline-bar:last-child {
+  margin-block-end: 0;
+}
+/* Plain headings still need a visible tick on the page-themed sheet. */
+.html-outline .page-outline-bar[data-plain] {
+  background: var(--tmt-ui-color-secondary);
+}
+
+/* The block and page-icon phone sheets need the rail's space while open (#6749, #7026, #7106). */
+:root:has(.tmt-block-insert[data-sheet], .page-icon-sheet) .tmt-side-rail {
+  visibility: hidden;
 }

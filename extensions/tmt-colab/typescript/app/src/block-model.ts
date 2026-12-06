@@ -29,6 +29,7 @@ export const canHold = (parent: EntryType, child: EntryType) =>
 /** Types with a text body (`text`, a Y.Text in the page document). */
 export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([
   'heading',
+  'quote',
   'paragraph',
   'list',
   'todo',
@@ -42,7 +43,16 @@ export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([
 export const INSERT_TYPES: Readonly<Record<string, BlockType>> = {
   text: 'paragraph',
   heading: 'heading',
+  'heading-3': 'heading',
+  quote: 'quote',
+  divider: 'divider',
+  callout: 'callout',
+  toggle: 'card',
   table: 'table',
+  diagram: 'diagram',
+  chart: 'chart',
+  'bulleted-list': 'list',
+  'numbered-list': 'list',
   todo: 'todo',
   question: 'question',
   code: 'code',
@@ -73,6 +83,8 @@ export interface BlockRecord {
   readonly deleted: boolean;
   /** A table row's cells by column ID, as plain text. */
   readonly cells?: Readonly<Record<string, string>>;
+  /** A cell's inline marks by column ID, when it has any (#7202). */
+  readonly cellMarks?: Readonly<Record<string, readonly Mark[]>>;
 }
 
 /** A table column: a stable ID and its header. */
@@ -131,6 +143,10 @@ export type TableAction =
       readonly text: string;
       readonly base?: string;
       readonly overlap?: 'both' | 'remote';
+      /** The serve links the bare URLs the cell's new text writes (#7202). */
+      readonly autolink?: boolean;
+      /** The serve turns the inline Markdown the cell's new text writes into marks (#7218). */
+      readonly markdown?: boolean;
     }
   | {
       readonly action: 'add-column';

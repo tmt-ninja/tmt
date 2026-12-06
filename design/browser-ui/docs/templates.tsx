@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { UiTheme } from '../src/ui/index.js';
-import { follow } from './router.js';
+import { follow, hosted } from './router.js';
 
 /*
  * The docs' page templates (#5821, #5866): one article, snippet, card and component page, used
@@ -19,7 +19,8 @@ export function Article({
 }) {
   return (
     <article className="docs-article">
-      <h1>{title}</h1>
+      {/* In a host's shell the title is the route's head row, the pill's row (#7305). */}
+      <h1 data-shell-head-row={hosted() ? '' : undefined}>{title}</h1>
       <p className="docs-lead">{lead}</p>
       {children}
     </article>

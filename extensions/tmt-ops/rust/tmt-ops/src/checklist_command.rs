@@ -2,7 +2,6 @@
 
 use crate::{
     checklist::{self, Code, Current, Error, Filter, Service, resolve_member},
-    config::Config,
     core::Core,
     membership::Outcome,
     specs,
@@ -586,7 +585,7 @@ pub fn parse(parent: &ArgMatches) -> Result<ChecklistCommand, Error> {
     })
 }
 
-pub fn run(core: &Core, config: &Config, invocation: ChecklistCommand) -> Outcome {
+pub fn run(core: &Core, invocation: ChecklistCommand) -> Outcome {
     finish((|| {
         // An agent verb acts as the caller; its room is given or the caller's own squad.
         let (room_id, member) = if invocation.own {
@@ -604,12 +603,10 @@ pub fn run(core: &Core, config: &Config, invocation: ChecklistCommand) -> Outcom
         let reading = matches!(invocation.action, "list" | "show" | "events");
         let build = |member: Option<Id>| -> Result<Service, Error> {
             match (reading, member) {
-                (true, member) => Service::reading(core, config, room_id.clone(), member)?
+                (true, member) => Service::reading(core, room_id.clone(), member)?
                     .ok_or_else(checklist::no_person),
-                (false, Some(member)) => {
-                    Service::for_conversation(core, config, room_id.clone(), member)
-                }
-                (false, None) => Service::new(core, config, room_id.clone()),
+                (false, Some(member)) => Service::for_conversation(core, room_id.clone(), member),
+                (false, None) => Service::new(core, room_id.clone()),
             }
         };
         // The member is resolved once; the service and the store see only its UUID.

@@ -31,7 +31,17 @@ import { pageHidden, addVisibilityListener, removeVisibilityListener } from './p
 const ACTIVATION_READ_LIMIT = 256;
 const ACTIVE_OBSERVATION_MS = 10 * 60 * 1000;
 const ACTIVE_READ_STEP_MS = 3000;
-const ACTIVITY_READ_INTERVAL_MS = 60_000;
+/** The controller's minimum interval between directory reads; a composer renews an older Ask
+ * destination read when it mounts (#7087). */
+export const ACTIVITY_READ_INTERVAL_MS = 60_000;
+/** The agents a read listed, as identity and presence; a change between two reads is news. */
+const agentSet = (snapshot: AskDestinations) =>
+  snapshot.machines
+    .flatMap((machine) =>
+      machine.agents.map((agent) => `${machine.id}:${agent.id}:${agent.presence}`),
+    )
+    .sort()
+    .join('\n');
 export interface AskDestinations {
   context: RemoteContext;
   machines: { id: string; name: string; online: 'online'; agents: RemoteAgent[] }[];
@@ -74,6 +84,8 @@ export interface AskControllerOptions {
  * this controller stops observing and never carries an old preview across it. */
 export class AskController {
   #destinations: AskDestinations | null = null;
+  #destinationsAt: number | undefined;
+  #destinationsChanged = new Set<() => void>();
   #sending = new Map<string, { preview: FrozenAsk; task: Promise<AskLedgerView> }>();
   #observing: Promise<void> | null = null;
   #observationWake: AbortController | null = null;
@@ -192,12 +204,29 @@ export class AskController {
   async destinations(): Promise<AskDestinations> {
     try {
       this.#destinations = await this.#readDestinations(() => {});
+      this.#destinationsAt = performance.now();
       return structuredClone(this.#destinations);
     } catch (error) {
       if (error instanceof SessionEvictedError) this.#endSession(error);
       else if (error instanceof SessionEndedError) this.#endSession();
       throw error;
     }
+  }
+  /** Whether the last Ask destination read still stands for the agents now (#7087): within the
+   * controller's minimum interval between directory reads. A composer that mounts on an older read
+   * asks for a new one, so an agent launched while no ask is in flight still shows. */
+  destinationsFresh(): boolean {
+    return (
+      this.#destinationsAt !== undefined &&
+      performance.now() - this.#destinationsAt < ACTIVITY_READ_INTERVAL_MS
+    );
+  }
+  /** Called when an activity observation lists other agents, or other presence, than the last Ask
+   * destination read (#7087). The signal carries no agents: observation still never updates the
+   * Ask destination cache, and a listener that wants the change reads `destinations()` again. */
+  onDestinationsChanged(listener: () => void): () => void {
+    this.#destinationsChanged.add(listener);
+    return () => this.#destinationsChanged.delete(listener);
   }
   /** Synchronous capture; no await can replace the parent's chosen source. */
   prepare(destination: AskDestination, options: Parameters<typeof FrozenAsk.capture>[2] = {}) {
@@ -654,6 +683,12 @@ export class AskController {
                 }),
               };
               this.options.activityObserved?.(this.#activityObservation);
+              if (
+                snapshot &&
+                this.#destinations &&
+                agentSet(snapshot) !== agentSet(this.#destinations)
+              )
+                for (const listener of this.#destinationsChanged) listener();
             }
           }
           await new Promise<void>((resolve) => {

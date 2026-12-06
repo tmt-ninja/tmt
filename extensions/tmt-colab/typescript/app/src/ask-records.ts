@@ -92,6 +92,8 @@ export interface AskLedgerView {
   intent: DecodedAsk;
   state: LedgerState;
   revision: string;
+  /** Derived while reading a signed intent with no admitted delivery state. */
+  intentOnly?: true;
   requestId: string | null;
   reason: string | null;
   reply: AskReplyRecord | null;
@@ -352,6 +354,7 @@ export async function readAskRecords(
           );
           view.reply = structuredClone(reply);
         }
+        if (view.revision === '0') view.intentOnly = true;
         views.push(view);
       } catch {
         // Malformed/unrelated content has no attribution and no effect capability.

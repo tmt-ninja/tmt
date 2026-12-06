@@ -71,10 +71,25 @@ pub(super) fn preflight<'a>(
     claim: Option<&HarnessId>,
     command: &RuntimeCommand,
     paths: &ConfigPaths,
+    file_env_changes_child: bool,
 ) -> Result<Prepared<'a>, Failure> {
+    let channel = claim.and_then(|harness| registry.channel(harness));
+    if file_env_changes_child {
+        const REASON: &str = "Provider env from providers.toml changes the child environment and is unsupported by message channels.";
+        if mode == ChannelMode::Required {
+            return Err(Failure::new("CHANNEL_UNSUPPORTED", REASON, 1));
+        }
+        if mode == ChannelMode::Default && channel.is_some_and(|port| port.enabled_by_default()) {
+            return Ok(Prepared {
+                channel: None,
+                directory: paths.channel_directory(),
+                notice: Some(REASON.into()),
+            });
+        }
+    }
     let working_directory = std::env::current_dir().ok();
     prepare(
-        claim.and_then(|harness| registry.channel(harness)),
+        channel,
         mode,
         command,
         working_directory.as_deref(),

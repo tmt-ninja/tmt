@@ -270,7 +270,7 @@ impl Controller {
                     strip::paint_left(
                         frame.buffer_mut(),
                         rect,
-                        Line::styled("   Nothing to do · a add", look.role(Role::Muted)),
+                        Line::styled("   Nothing to do · n add", look.role(Role::Muted)),
                     );
                 }
                 Visual::Kind => {
@@ -331,7 +331,11 @@ impl Controller {
                 }
                 Visual::Item(item, title, start_byte, first) => {
                     let current = selected.as_deref() == Some(item.id.as_str());
-                    let mark = if item.completed { "✓" } else { "○" };
+                    let mark = if item.completed {
+                        super::rows::DONE_MARK
+                    } else {
+                        super::rows::OPEN_MARK
+                    };
                     let prefix = if *first {
                         format!(" {} {mark} ", if current { "›" } else { " " })
                     } else {

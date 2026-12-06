@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
+import { openModuleNavigation } from '../test/home-list.js';
 
 async function mount(
   page: Page,
@@ -47,7 +48,7 @@ const search = (page: Page) => app(page).getByRole('combobox', { name: 'Search p
 const requests = (page: Page) => page.evaluate(() => window.__projectRequests);
 /** The shell's module menu: All pages, Shortcuts, then Colab settings, nested under Colab in the
  * rail (and in the phone drawer). */
-const moduleMenu = (page: Page) => app(page).locator('.tmt-ui-rail-sub:visible');
+const moduleMenu = (page: Page) => app(page).locator('nav.tmt-ui-rail:visible');
 /** A project picked from Filter is a token in the search field, the same one typing makes. */
 const scopeTrigger = (page: Page, value = 'All pages') =>
   value === 'All pages'
@@ -405,6 +406,12 @@ test('a row shows the real creator and waiting count without a repeated comments
   await expect(
     rows(page).filter({ hasText: 'Alpha plan' }).locator('.tmt-page-list-stage[data-stage=needs]'),
   ).toHaveText('Needs you · 1');
+  // Its icon before the title, and its to-dos as one continuous bar and a count (#6997).
+  await expect(metadata('Alpha plan').locator('.page-list-icon')).toHaveText('🚀');
+  const todos = metadata('Alpha plan').locator('.page-list-todos');
+  await expect(todos).toContainText('3/5');
+  await expect(todos.getByRole('img', { name: '3 of 5 to-dos done' })).toHaveCount(1);
+  await expect(metadata('Beta review').locator('.page-list-icon, .page-list-todos')).toHaveCount(0);
   // A page the owner has not summarized yet shows what the list already knows, with no placeholder.
   const gamma = metadata('Gamma notes');
   await expect(gamma).not.toContainText('comment');
@@ -520,7 +527,8 @@ test('the list keeps its filter in the address and restores it on reload', async
 
 test('Work List keeps the page list and applies an old /all link’s search', async ({ page }) => {
   await mount(page);
-  await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveText('List');
+  await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('All pages');
   await expect(app(page).getByRole('navigation', { name: 'Home views' })).toHaveCount(0);
   await expect(
     app(page).getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ }),
@@ -1077,20 +1085,22 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   page,
 }) => {
   await mount(page);
-  const menu = moduleMenu(page);
-  // Active pages shown: 4, two of which wait on the viewer.
-  await expect(menu.locator('a[data-id="all"]')).toHaveText(/All pages\s*4/);
-  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['ShortcutsManage']);
+  // A wide screen's module rows are in the menu floated from the pill (#6997).
+  const menu = await openModuleNavigation(page);
+  const all = menu.locator('a[data-id="all"]');
+  await expect(all.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+  await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
+  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Colab', 'ShortcutsManage']);
   await expect(menu.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'New shortcut' })).toHaveCount(0);
   expect(
     await menu
-      .locator('a[data-id]')
+      .locator('.tmt-ui-rail-sub a[data-id]')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id)),
-  ).toEqual(['all', 'templates', 'colab-settings']);
+  ).toEqual(['work-home', 'all', 'templates', 'colab-settings']);
   // Templates is a fixed Colab row with All pages, above the Shortcuts heading, never in its group.
   const templatesRow = (await menu.locator('a[data-id="templates"]').boundingBox())!;
-  const shortcutsHeading = (await menu.locator('.tmt-ui-rail-sub-group').first().boundingBox())!;
+  const shortcutsHeading = (await menu.getByText('Shortcuts', { exact: true }).boundingBox())!;
   expect(templatesRow.y + templatesRow.height).toBeLessThanOrEqual(shortcutsHeading.y);
   await expect(
     menu.getByRole('list', { name: 'Shortcuts' }).locator('a[data-id="templates"]'),
@@ -1102,24 +1112,30 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await expect(menu).not.toContainText('New project');
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(menu.locator('a[data-id="all"]')).toHaveAttribute('aria-current', 'page');
-  // A project scope is a filter of All pages, which stays the one selected row.
+  // A project scope is a filter of All pages, which stays the one selected row. The open menu's
+  // scrim takes presses, so Escape closes it before the list's own controls.
+  await page.keyboard.press('Escape');
   await scopeTo(page, 'design');
+  await openModuleNavigation(page);
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(menu.locator('a[data-id="all"]')).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press('Escape');
   // The ⋯ beside the project filter holds the project commands.
   await fromScopeMenu(page, 'All projects…');
   await expect(app(page).getByRole('dialog', { name: 'Manage projects' })).toBeVisible();
   // With a dashboard: the same list, Dashboards after Shortcuts, and the dashboard selects its row.
   await mount(page, 'shells');
+  await openModuleNavigation(page);
   await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText([
+    'Colab',
     'ShortcutsManage',
     'Dashboards',
   ]);
   expect(
     await menu
-      .locator('a[data-id]')
+      .locator('.tmt-ui-rail-sub a[data-id]')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id!.split(':')[0])),
-  ).toEqual(['all', 'templates', 'shell', 'colab-settings']);
+  ).toEqual(['work-home', 'all', 'templates', 'shell', 'colab-settings']);
   const shell = menu.locator('a[data-id^="shell:"]');
   await expect(shell).toHaveText('Reading shell');
   const dashboardIcon = shell.locator(':scope > svg.tmt-ui-shell-icon');
@@ -1148,6 +1164,8 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await expect(shell).toHaveAttribute('href', /#\/pages\/[0-9a-f-]+$/);
   await shell.click();
   await expect(page).toHaveURL(/#\/pages\//);
+  // The pick closed the floated menu (#6997); open it again to read its selection.
+  await openModuleNavigation(page);
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(shell).toHaveAttribute('aria-current', 'page');
 });
@@ -1163,6 +1181,7 @@ test('the module menu opens Colab settings read-only and selects only its row', 
       .locator('.tmt-ui-rail .tmt-ui-rail-item')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id)),
   ).toEqual(['home', 'colab', 'design', 'remote', 'digest', 'settings']);
+  await openModuleNavigation(page);
   await expect(moduleMenu(page).locator('a[data-id^="shell:"]')).toHaveText('Reading shell');
   await moduleMenu(page).getByRole('link', { name: 'Colab settings', exact: true }).click();
   await expect(page).toHaveURL(/#\/settings$/);
@@ -1174,6 +1193,8 @@ test('the module menu opens Colab settings read-only and selects only its row', 
     settings.getByRole('region', { name: 'Reference defaults', exact: true }),
   ).toContainText('An illustration of the current schema, not your live settings.');
   await expect(settings.locator('dd')).toHaveText(['On', '180 days']);
+  // The pick closed the floated menu; open it again to read its selection.
+  await openModuleNavigation(page);
   await expect(
     moduleMenu(page).locator('a[data-id="colab-settings"][aria-current="page"]'),
   ).toBeVisible();
@@ -1189,10 +1210,17 @@ for (const theme of ['light', 'dark'] as const) {
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme;
     }, theme);
+    await openModuleNavigation(page);
     const row = moduleMenu(page).locator('a[data-id="all"]');
-    await expect(row).toHaveText(/All pages\s*4/);
+    await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+    await expect(row.locator('.tmt-ui-shell-count')).toHaveText('4');
     // At rest: open settings so All pages is not the selected row.
     await moduleMenu(page).locator('a[data-id="colab-settings"]').click();
+    // The pick closed the floated menu (#6997); open it again, the pointer resting off the rows at
+    // the menu's inner edge.
+    await openModuleNavigation(page);
+    const menuBox = (await app(page).locator('nav.tmt-ui-rail').boundingBox())!;
+    await page.mouse.move(menuBox.x + menuBox.width - 4, menuBox.y + 8);
     await expect(row).not.toHaveAttribute('aria-current', 'page');
     // #5826: the shared attention dot replaces the former rail-specific indicator.
     const colors = await row.evaluate((element) => {
@@ -1237,6 +1265,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(before).toHaveLength(1);
     expect(before[0]!.fill).toBe('rgba(0, 0, 0, 0)');
     await row.click();
+    await openModuleNavigation(page);
     await expect(row).toHaveAttribute('aria-current', 'page');
     expect(await paint()).toEqual(before);
     await page.screenshot({ path: await capturePath(`3952-scope-menu-${theme}.png`) });
@@ -1376,23 +1405,25 @@ test('a scoped project with no page says so, and the scope names it', async ({ p
   await expect(app(page).getByText('No pages in backlog yet.')).toBeVisible();
 });
 
-test('a page opened from a scoped list shows the project it came from and links back to it', async ({
+test('a page opened from a scoped list has no project crumb, and Back returns to that list', async ({
   page,
 }) => {
   await mount(page);
   await scopeTo(page, 'design');
   await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-  const crumb = app(page).locator('.colab-scope-crumb', { hasText: /^design$/ });
-  await expect(crumb).toBeVisible();
-  await crumb.click();
+  // The bar names no project (Ben, 12-02): the page's own meta row shows its project chips.
+  await expect(app(page).locator('.page-mobile-title h1')).toHaveText('Alpha plan');
+  await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
+  await page.goBack();
   await expect(scopeTrigger(page, 'design')).toBeVisible();
   expect(addressProjects(page)).toBe('["design"]');
   await showAll(page);
   await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
-  // From the unscoped list, or by a copied link, no crumb: the page link stays clean.
+  // From the unscoped list, or by a copied link, the page link stays clean.
   await scopeTo(page, 'All pages');
   await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-  await expect(app(page).locator('.colab-scope-crumb', { hasText: /^design$/ })).toHaveCount(0);
+  await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe('');
 });
 
 test('empty spaces and filters say what is missing', async ({ page }) => {
@@ -1588,7 +1619,13 @@ test('rename is one request for every page in the project, archived included, an
   await dialog.getByRole('button', { name: 'Close Manage projects' }).click();
   // The renamed project keeps every page in the project filter.
   await scopeTo(page, 'current');
-  await expect(app(page).locator('[data-page-list-count]')).toHaveText('130 pages in this view');
+  await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
+  await expect(app(page).getByRole('tab', { name: 'All, 99+', exact: true })).toBeVisible();
+  const list = app(page).locator('[data-page-list]');
+  for (const expected of [100, 130]) {
+    await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
+    await expect(rows(page)).toHaveCount(expected);
+  }
 });
 
 test('renaming onto an existing project says it merges', async ({ page }) => {
@@ -1673,15 +1710,12 @@ for (const width of [1440, 390])
       expect(await flat()).toBe(true);
       await page.screenshot({ path: await capturePath(`3747-scoped-list-${width}-${theme}.png`) });
       await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-      // The scope leads the page's title in the bar; a phone keeps only the title.
-      const crumb = app(page).locator('.colab-scope-crumb', { hasText: /^design$/ });
-      if (width > 900) await expect(crumb).toBeVisible();
-      else await expect(crumb).toBeHidden();
+      // The bar names no project (Ben, 12-02); the page's title row names the page.
+      await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
       await expect(app(page).locator('.page-mobile-title h1')).toHaveText('Alpha plan');
       expect(await flat()).toBe(true);
       await page.screenshot({ path: await capturePath(`3747-page-crumb-${width}-${theme}.png`) });
-      if (width > 900) await crumb.click();
-      else await page.goBack();
+      await page.goBack();
       await showAll(page);
       await scopeTo(page, 'All pages');
       await expect(titles(page)).toHaveCount(4);
@@ -1784,7 +1818,7 @@ async function insideViewport(page: Page) {
   const report = await page.evaluate(() => {
     const width = document.documentElement.clientWidth;
     const column = document
-      .querySelector('#list-fixture .page-list-controls')!
+      .querySelector('#list-fixture .page-stage-tabs [data-slot="tabs"]')!
       .getBoundingClientRect();
     const outside = [...document.querySelectorAll('#list-fixture *, [role="listbox"]')]
       // Tab strips (the list's views, the phone module menu) scroll inside; their tabs may pass the
@@ -1857,7 +1891,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
-    test(`the project crumb, its menu and the page crumb stay inside ${width}px ${theme} with the longest names`, async ({
+    test(`the project filter, its menu and a page opened from it stay inside ${width}px ${theme} with the longest names`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -1899,11 +1933,8 @@ for (const width of [1440, 390, 320])
         await expect(scopeTrigger(page, long)).toBeVisible();
         expect(await inside()).toEqual({ scroll: 0, crumbInside: true, railOverflow: 0 });
         await rows(page).first().getByRole('link', { name: 'Long names' }).click();
-        // The bar's title keeps the crumb, ellipsized at its own cap, beside a long title; a phone
-        // keeps only the title, ellipsized.
-        const crumb = app(page).locator('.colab-scope-crumb', { hasText: long });
-        if (width > 900) await expect(crumb).toBeVisible();
-        else await expect(crumb).toBeHidden();
+        // The bar names no project (Ben, 12-02), however long its name.
+        await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
         const pageTitle = app(page).locator('.page-mobile-title h1');
         await expect(pageTitle).toBeVisible();
         await expect(pageTitle).toHaveText('Long names');
@@ -1916,8 +1947,7 @@ for (const width of [1440, 390, 320])
           await page.screenshot({
             path: await capturePath(`3747-page-crumb-long-${width}-${theme}.png`),
           });
-        if (width > 900) await crumb.click();
-        else await page.goBack();
+        await page.goBack();
         await showAll(page);
         await expect(scopeTrigger(page, long)).toBeVisible();
         // Projects add up; the next name is checked on its own.
@@ -1977,7 +2007,7 @@ for (const width of [1440, 390])
       expect(await operations(page)).toEqual([]);
     });
 
-test('every focusable in the shell list shows one inset frame (#3998 tab walk)', async ({
+test('every focusable in the shell list shows its one focus frame (#3998 tab walk)', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -2009,7 +2039,13 @@ test('every focusable in the shell list shows one inset frame (#3998 tab walk)',
         const outline = style.outlineStyle !== 'none' && width > 0;
         const wrong: string[] = moved ? [`a size change on focus (${moved})`] : [];
         if (style.outlineStyle === 'auto') wrong.push('a browser default ring');
-        if (outline && Number.parseFloat(style.outlineOffset) > -width)
+        const primary = element.matches(
+          '.tmt-ui-action[data-variant="primary"], [data-slot="button"][data-variant="default"]',
+        );
+        const offset = Number.parseFloat(style.outlineOffset);
+        if (primary && (!outline || width !== 2 || offset !== 2))
+          wrong.push('expected a 2px primary outline with 2px separation');
+        if (!primary && outline && offset > -width)
           wrong.push(`an outline outside its border (offset ${style.outlineOffset})`);
         if (
           style.boxShadow !== 'none' &&
@@ -2114,31 +2150,24 @@ for (const width of [1440, 390, 320])
         const entry = menuProject(page, name);
         await entry.scrollIntoViewIfNeeded();
         await entry.click();
-        const heading = app(page).locator('.tmt-ui-topbar-title-current');
-        await expect(heading).toHaveText('List');
-        const scope = app(page).locator('.colab-work-list-scope');
-        await expect(scope).toHaveText(name);
-        await expect(scope).toHaveAttribute('title', name);
+        // Work List is a top view: no top-bar crumb (#7113); the catalogue heading names the scope.
+        await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+        await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText(name);
+        await expect(app(page).locator('.colab-catalog-title')).toHaveText(name);
         const create = app(page)
           .locator('.page-list-create')
           .getByRole('button', { name: 'New page' });
         await expect(create).toBeVisible();
         const bar = await page.evaluate(() => {
-          const title = document.querySelector('#list-fixture .tmt-ui-topbar-title-current')!;
-          const controls = document.querySelector('#list-fixture .tmt-ui-topbar-controls')!;
           const button = document.querySelector(
             '#list-fixture .page-list-create button',
           ) as HTMLElement;
-          const box = title.getBoundingClientRect();
           const action = button.getBoundingClientRect();
           return {
-            // One line that ends before the bar's controls (cut with an ellipsis when it must).
-            oneLine: box.height < 40,
-            beforeControls: box.right <= controls.getBoundingClientRect().left + 0.5,
             actionInside: action.left >= 0 && action.right <= document.documentElement.clientWidth,
           };
         });
-        expect(bar).toMatchObject({ oneLine: true, beforeControls: true, actionInside: true });
+        expect(bar).toMatchObject({ actionInside: true });
         await insideViewport(page);
         await page.screenshot({
           path: await capturePath(`5144-heading-${kind}-${width}-${theme}.png`),
@@ -2147,7 +2176,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [390, 1440])
   for (const theme of ['light', 'dark'] as const)
-    test(`list actions share the stage row without overflow at ${width}px ${theme}`, async ({
+    test(`list actions share the catalogue heading without overflow at ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -2156,8 +2185,9 @@ for (const width of [390, 1440])
       await filterProject(page, 'old');
       await search(page).blur();
       await expect(app(page).locator('.page-list-hero')).toHaveCount(0);
-      const header = app(page).locator('.tmt-page-list-tabs-row');
-      const tabs = header.getByRole('tablist');
+      const header = app(page).locator('.colab-catalog-head');
+      const stage = app(page).locator('.tmt-page-list-tabs-row');
+      const tabs = stage.getByRole('tablist');
       const actions = header.locator('.page-list-actions');
       await expect(
         actions.getByRole('button', { name: 'Save as shortcut', exact: true }),
@@ -2172,29 +2202,38 @@ for (const width of [390, 1440])
       );
       await expect(tabs.getByRole('tab').first()).toContainText('99+');
       const geometry = await header.evaluate((node) => {
-        const tabs = node.querySelector('[data-slot="tabs-bar-scroller"]')!.getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        const title = node.querySelector('h2')!.getBoundingClientRect();
         const actions = node.querySelector('.page-list-actions')!.getBoundingClientRect();
-        const tab = node.querySelector<HTMLElement>('[data-slot="tabs-trigger"]')!;
-        const label = document.createRange();
-        label.selectNodeContents(tab);
-        const labelBox = label.getBoundingClientRect();
         return {
-          labelCenter: (labelBox.top + labelBox.bottom) / 2,
+          titleCenter: (title.top + title.bottom) / 2,
+          titleRight: title.right,
+          titleBottom: title.bottom,
           actionCenter: (actions.top + actions.bottom) / 2,
-          actionBottom: actions.bottom,
-          tabBottom: tabs.bottom,
-          rowBottom: node.getBoundingClientRect().bottom,
-          tabRight: tabs.right,
           actionLeft: actions.left,
-          left: node.getBoundingClientRect().left,
-          right: node.getBoundingClientRect().right,
+          actionTop: actions.top,
+          actionRight: actions.right,
+          actionBottom: actions.bottom,
+          top: box.top,
+          bottom: box.bottom,
+          left: box.left,
+          right: box.right,
           viewport: document.documentElement.clientWidth,
         };
       });
-      expect(geometry.tabBottom).toBe(geometry.rowBottom);
-      expect(geometry.rowBottom - geometry.actionBottom).toBe(4);
-      expect(Math.abs(geometry.labelCenter - geometry.actionCenter)).toBeLessThanOrEqual(1);
-      expect(geometry.tabRight).toBeLessThanOrEqual(geometry.actionLeft);
+      expect(
+        geometry.titleRight <= geometry.actionLeft || geometry.titleBottom <= geometry.actionTop,
+      ).toBe(true);
+      expect(geometry.actionLeft).toBeGreaterThanOrEqual(geometry.left);
+      expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.top);
+      expect(geometry.actionRight).toBeLessThanOrEqual(geometry.right);
+      expect(geometry.actionBottom).toBeLessThanOrEqual(geometry.bottom);
+      expect(Math.abs(geometry.titleCenter - geometry.actionCenter)).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.right - geometry.actionRight)).toBeLessThanOrEqual(1);
+      const stageBox = (await stage.boundingBox())!;
+      expect(stageBox.y).toBeGreaterThan(geometry.bottom);
+      expect(stageBox.x).toBeGreaterThanOrEqual(geometry.left);
+      expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(geometry.right);
       const saveBox = await actions.getByRole('button', { name: 'Save as shortcut' }).boundingBox();
       const createBox = await actions.getByRole('button', { name: 'New page' }).boundingBox();
       expect(saveBox).not.toBeNull();

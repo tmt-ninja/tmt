@@ -24,6 +24,7 @@ import {
   type ShellControls,
   type ShellView,
   type ShellTopBar,
+  type ShellTopBarSurface,
 } from '../src/shell.js';
 import { startShellHost, type ShellHost, type ShellRoute } from '../src/shell-host.js';
 
@@ -101,6 +102,7 @@ const destinations = [
 ] as const;
 const view: ShellView = {
   rail: {
+    paired: true,
     main: [
       { id: 'home', label: 'Home', icon: 'house', href: '/', current: true },
       { id: 'colab', label: 'Colab', icon: 'file-text', href: '/colab/', current: false },
@@ -126,9 +128,18 @@ const view: ShellView = {
 };
 
 /** The gallery adopts only when its root has installed the common controls. */
-function ReadyTopBar({ actions, identity }: { actions: ReactNode; identity: Identity }) {
+function ReadyTopBar({
+  actions,
+  identity,
+  surface,
+}: {
+  actions: ReactNode;
+  identity: Identity;
+  surface?: ShellTopBarSurface;
+}) {
   return useTopBarReady() ? (
     <BrowserTopBar
+      surface={surface}
       title={<TitleContent identity={identity} />}
       status={<span>Live</span>}
       actions={actions}
@@ -351,6 +362,7 @@ export function TopBarFrame({ params }: { params: URLSearchParams }) {
         (renderer === 'react' ? (
           <BrowserShell view={view} commonControls={common} select={() => true}>
             <ReadyTopBar
+              surface={params.get('surface') === 'flat' ? 'flat' : undefined}
               identity={identity}
               actions={
                 <BrowserIconAction

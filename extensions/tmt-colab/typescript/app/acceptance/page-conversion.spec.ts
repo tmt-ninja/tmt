@@ -1,3 +1,4 @@
+import { backToComments, discussionThread } from '../test/comments-region.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -146,11 +147,13 @@ test('a page converts in place and restores retained HTML after counted confirma
     await annotation
       .getByRole('combobox', { name: 'Message', exact: true })
       .fill('Keep this discussion.');
-    await annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
-    await expect(annotation.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
-      'Keep this discussion.',
-    );
-    await annotation.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+    await annotation
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
+    await expect(
+      discussionThread(page).getByTestId('comment-entry').locator('.comment-body'),
+    ).toHaveText('Keep this discussion.');
+    await backToComments(page).click();
     const attachment = colab(['attachment', 'attach', created.pageId, originalFile]).attachment
       .attachmentId as string;
     const convertAction = await pageAction(page, 'Convert to structured page…');

@@ -23,7 +23,8 @@ pub fn refusal(code: impl Into<String>, reason: impl std::fmt::Display) -> Failu
 /// The CLI form of a verified stop's refusal.
 pub fn stop_refusal(error: StopRefusal) -> Failure {
     match error.cause.map(|cause| *cause) {
-        Some(StopCause::Host(error)) => endpoint_failure(error),
+        Some(StopCause::Host(host)) if host.socket_permission_denied() => endpoint_failure(host),
+        Some(StopCause::Host(host)) => Failure::new(error.code, error.reason, 1).caused_by(host),
         Some(StopCause::Storage(cause)) => {
             Failure::new(error.code, error.reason, 1).caused_by(cause)
         }

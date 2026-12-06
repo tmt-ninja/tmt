@@ -153,15 +153,13 @@ function newSlot(url: string): ShellSlot {
   slotHost.id = 'spa-slot';
   const bar = document.createElement('div');
   const main = document.createElement('div');
-  const tools = { search: document.createElement('div'), chip: document.createElement('div') };
   const actions = document.createElement('div');
-  slotHost.append(bar, tools.search, tools.chip, main);
+  slotHost.append(bar, main);
   document.body.append(slotHost);
   history.replaceState(null, '', url);
   return {
     main,
     bar,
-    tools,
     topBarReady: () => false,
     setTopBar: () => {
       bar.append(actions);

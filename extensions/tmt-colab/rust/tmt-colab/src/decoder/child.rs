@@ -890,7 +890,7 @@ mod blocks_doc {
     use crate::blocks::{
         ops::Step,
         schema::ROW,
-        text::{MARKS, RichText},
+        text::{MARKS, RichText, is_flag},
     };
     use serde_json::{Map as JsonMap, Value};
     use std::{collections::HashMap, sync::Arc};
@@ -922,9 +922,10 @@ mod blocks_doc {
             };
             let mut marks = Vec::new();
             for (name, value) in chunk.attributes.iter().flat_map(|a| a.iter()) {
-                marks.push(match (name.as_ref(), value) {
-                    ("bold" | "italic" | "code", Any::Bool(true)) => (name.to_string(), None),
-                    ("link" | "agent" | "block", Any::String(v)) => {
+                let known = MARKS.contains(&name.as_ref());
+                marks.push(match value {
+                    Any::Bool(true) if known && is_flag(name) => (name.to_string(), None),
+                    Any::String(v) if known && !is_flag(name) => {
                         (name.to_string(), Some(v.to_string()))
                     }
                     _ => return Err(DecodeFault::Rejected),
@@ -1183,10 +1184,10 @@ mod blocks_doc {
                     let target = text_ref(txn, blocks, id, column.as_deref())?;
                     let current = target.get_string(txn);
                     let (start, end) = (bytes_at(&current, *from)?, bytes_at(&current, *to)?);
-                    let set = match (mark.as_str(), value) {
-                        ("bold" | "italic" | "code", Some(_)) => Any::Bool(true),
-                        (_, Some(v)) => Any::String(v.as_str().into()),
-                        (_, None) => Any::Null,
+                    let set = match value {
+                        Some(_) if is_flag(mark) => Any::Bool(true),
+                        Some(v) => Any::String(v.as_str().into()),
+                        None => Any::Null,
                     };
                     let mut attrs = Attrs::new();
                     attrs.insert(Arc::from(mark.as_str()), set);
@@ -1491,6 +1492,21 @@ mod blocks_doc {
                     other => panic!("{other} won"),
                 };
                 assert_eq!(a[bid(1)]["props"], expected, "{a}");
+            }
+        }
+
+        #[test]
+        fn paragraph_divider_markdown_converges_against_a_text_retype() {
+            let id = bid(1);
+            let base = json!([{"op":"insert","id":id,"type":"paragraph","text":"Old text"}]);
+            let divider = json!([{"op":"text","id":id,"replace":{"find":"Old text","with":"---"},"markdown":true}]);
+            let heading = json!([{"op":"retype","id":id,"type":"heading","level":3}]);
+            for (one, two) in [(&divider, &heading), (&heading, &divider)] {
+                let (a, b) = diverge(base.clone(), one.clone(), two.clone());
+                assert_eq!(a, b);
+                schema::validate(&a).unwrap();
+                assert_eq!(a[&id]["type"], "divider");
+                assert!(a[&id].get("text").is_none());
             }
         }
 
@@ -1876,6 +1892,14 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
             .as_ref()
             .is_some_and(|v| !valid_page_state(v))
         || wire
+            .icon
+            .as_ref()
+            .is_some_and(|v| !crate::page_state::valid_icon(v))
+        || wire
+            .resources
+            .as_ref()
+            .is_some_and(|v| !crate::resources::valid(v))
+        || wire
             .creator
             .as_ref()
             .is_some_and(|v| crate::question_registry::validate_creator(v).is_err())
@@ -1939,6 +1963,8 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
                 attachments: wire.attachments.as_ref(),
                 work: wire.work.as_ref(),
                 page_state: wire.page_state.as_ref(),
+                icon: wire.icon.as_ref(),
+                resources: wire.resources.as_ref(),
                 work_fields: wire.work_fields.as_ref(),
                 converted_at: wire.converted_at.as_ref(),
                 legacy_layout: wire.legacy_layout.as_ref(),
@@ -1948,7 +1974,7 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
             }
             // Work rides on an ordinary page's single baseline update, never on a shell or on the
             // chunked creation of a new page.
-            if (wire.page_state.is_some() || wire.work_fields.is_some())
+            if (wire.page_state.is_some() || wire.work_fields.is_some() || wire.resources.is_some())
                 && (shell.is_some() || chunk_bytes.is_some())
             {
                 return Err(DecodeFault::InvalidInput);
@@ -2061,6 +2087,12 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
         return Err(DecodeFault::Rejected);
     }
     if producing && projection["meta"].get("pageState") != wire.page_state.as_ref() {
+        return Err(DecodeFault::Rejected);
+    }
+    if producing
+        && (projection["meta"].get("icon") != wire.icon.as_ref()
+            || projection["meta"].get("resources") != wire.resources.as_ref())
+    {
         return Err(DecodeFault::Rejected);
     }
     if producing
@@ -2202,6 +2234,8 @@ struct BaselineMeta<'a> {
     attachments: Option<&'a tmt_colab_model::attachment::DocumentAttachments>,
     work: Option<&'a Value>,
     page_state: Option<&'a Value>,
+    icon: Option<&'a Value>,
+    resources: Option<&'a Value>,
     work_fields: Option<&'a Value>,
     converted_at: Option<&'a Value>,
     legacy_layout: Option<&'a Value>,
@@ -2223,6 +2257,8 @@ impl BaselineMeta<'_> {
             ("template", self.template),
             ("fromTemplate", self.from_template),
             ("pageState", self.page_state),
+            ("icon", self.icon),
+            ("resources", self.resources),
             ("convertedAt", self.converted_at),
             ("legacyLayout", self.legacy_layout),
         ] {
@@ -2315,6 +2351,8 @@ mod baseline_tests {
                 title,
                 &BaselineMeta {
                     page_state: None,
+                    icon: None,
+                    resources: None,
                     work_fields: None,
                     converted_at: None,
                     legacy_layout: None,

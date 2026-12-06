@@ -21,26 +21,21 @@ pub(super) struct Store {
     member_id: Option<Id>,
 }
 impl Store {
-    pub(super) fn new(
-        root: &Path,
-        room_id: Id,
-        member_id: Option<Id>,
-        subtree: &'static str,
-    ) -> Result<Self, Error> {
+    pub(super) fn new(root: &Path, room_id: Id, member_id: Option<Id>) -> Result<Self, Error> {
         if !root.is_absolute() {
             return Err(Error::storage(
                 "storage.root must return an absolute dataRoot.",
             ));
         }
-        // Aliases are allowed only in the trusted public root. The state database and the
-        // legacy checklist files below it are checked by their owners.
+        // Aliases are allowed only in the trusted public root. The state database below it
+        // is checked by its owner.
         let root = match fs::canonicalize(root) {
             Ok(root) => root,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => root.into(),
             Err(e) => return Err(Error::storage(e)),
         };
         Ok(Self {
-            extension_root: root.join(subtree),
+            extension_root: root.join("ops"),
             room_id,
             member_id,
         })
@@ -52,26 +47,16 @@ impl Store {
         self.member_id.as_ref()
     }
     fn slot(&self) -> Slot {
-        let room = self
-            .extension_root
-            .join("checklist")
-            .join(self.room_id.as_str());
         match &self.member_id {
             None => Slot {
                 kind: "checklist",
                 key: self.room_id.as_str().to_owned(),
-                legacy: room.join("items.json"),
                 limit: LIMIT,
             },
-            // Both halves are canonical UUIDs, so this key cannot equal a room's. No earlier
-            // release stored a conversation list, so its legacy file is a name nothing creates.
+            // Both halves are canonical UUIDs, so this key cannot equal a room's.
             Some(member) => Slot {
                 kind: "checklist",
                 key: format!("{}/{}", self.room_id.as_str(), member.as_str()),
-                legacy: room
-                    .join("members")
-                    .join(member.as_str())
-                    .join("items.json"),
                 limit: LIMIT,
             },
         }
@@ -96,8 +81,7 @@ impl Store {
     }
     pub(super) fn read(&self) -> Result<Option<Document>, Error> {
         let slot = self.slot();
-        let Some(mut database) =
-            Database::open_existing(&self.extension_root, &slot.legacy).map_err(refused)?
+        let Some(mut database) = Database::open_existing(&self.extension_root).map_err(refused)?
         else {
             return Ok(None);
         };
@@ -108,8 +92,7 @@ impl Store {
     /// The log of this list after `after`; an absent store reads empty and creates nothing.
     pub(super) fn events(&self, after: u64, limit: u64) -> Result<Page, Error> {
         let slot = self.slot();
-        let Some(mut database) =
-            Database::open_existing(&self.extension_root, &slot.legacy).map_err(refused)?
+        let Some(mut database) = Database::open_existing(&self.extension_root).map_err(refused)?
         else {
             return Ok(Page {
                 events: Vec::new(),

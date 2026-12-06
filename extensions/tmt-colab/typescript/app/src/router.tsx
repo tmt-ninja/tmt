@@ -1,15 +1,25 @@
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
+import { createPortal } from 'react-dom';
 import { previewTransport } from './local-pages.js';
 import { PageMenu as BrowserMenu } from './page-menu.js';
 import { useEditLockLayer } from './edit-lock-layer.js';
 import { ShellPage } from './shell-page.js';
 import { PageStateMenu, PageWorkBand, showsComputedStatus } from './work-band-live.js';
-import { htmlOutlineSections, liveSections, sectionTotals } from './section-view.js';
+import {
+  htmlOutlineSections,
+  liveSections,
+  outlineSectionCounts,
+  pageTodoGroups,
+  sectionCountLabels,
+  pageTodoCount,
+  sectionTotals,
+} from './section-view.js';
+import { isTopic } from './topics.js';
 import { MobileWorkTitle, renameOnOpen } from './work-band.js';
 import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
 import { PageStatusDetails } from './page-status-details.js';
-import { PageBarSummary } from './page-bar-summary.js';
+import { PageBarSummary, pageStatusIdentity } from './page-bar-summary.js';
 import { PageOutline } from './page-outline.js';
 import { AskTodoContext, askTodoProgress } from './ask-todo-line.js';
 import { usePageWorkflow } from './use-page-workflow.js';
@@ -31,6 +41,8 @@ import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
 import { blockTree } from './block-projection.js';
 import type { BlockRecord } from './block-model.js';
+import { blockLabel, ReplyBlockReferenceContext } from './reply-block-references.js';
+import { ThreadSendFailureProvider } from './comment-send-failures.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
 import { PagePinNotice, PageProjects } from './page-projects.js';
@@ -43,7 +55,6 @@ import {
   BrowserIconAction,
   BrowserNotice,
   BrowserNotifications,
-  BrowserTabs,
   BusyMark,
   HostedShell,
 } from '@tmt/browser-ui/react';
@@ -62,6 +73,7 @@ import {
 import {
   ArrowUpRight,
   Archive,
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -74,7 +86,7 @@ import {
   X,
 } from 'lucide-react';
 import { moreButtonRect, PageHeaderActions, type PageHeaderAction } from './page-header-actions.js';
-import { AppHeader, WorkReturnLink } from './app-header.js';
+import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { ColabHeader } from './colab-header.js';
 import { creatorName, PageAttribution } from './page-attribution.js';
@@ -93,6 +105,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -130,11 +143,9 @@ import { QuickSwitcherHost, QuickSwitcherModalPresence } from './quick-switcher-
 import {
   isListPath,
   keepListSearch,
-  rememberWorkTab,
   storedListSearch,
   WORK_HOME_PATH,
   WORK_LIST_PATH,
-  workTabPath,
   type WorkTab,
 } from './list-history.js';
 import { ColabShell, ShellHostSlot } from './colab-shell.js';
@@ -153,21 +164,21 @@ import { NeedsYouHeader } from './needs-you-header.js';
 import { shareView } from './share-view.js';
 import { pendingNeedsYou, type NeedsYouCandidate } from './needs-you.js';
 import { needsYouTarget, readNeedsYouAcknowledgements } from './needs-you-acknowledgement.js';
-import { useReplyNotifications } from './use-reply-notifications.js';
+import { REPLY_REVEAL_WAIT_MS, useReplyNotifications } from './use-reply-notifications.js';
 import { ReplyNotificationObserver } from './reply-notifications.js';
-import { ReplyNotificationContext } from './reply-notification-context.js';
+import {
+  ReplyNotificationContext,
+  threadNotificationDestination,
+  type ReplyReveal,
+} from './reply-notification-context.js';
+import type { ResourceOccurrence } from './page-resources.js';
+import { ResourcesPanel } from './resources-panel.js';
 import { AnchorGoneContext, ThreadPanel, ThreadWindow } from './thread-panel.js';
 import { ResolveAllThreads } from './resolve-all-threads.js';
-import { presentationOf } from './thread-status-presentation.js';
 import { isOpenThread, isStatusThread, openThreadCount } from './thread-status-view.js';
-import { firstThread, listedThreads, threadKey, type ThreadFilter } from './comments-listing.js';
+import { cardOrder, listedThreads, threadKey, type ThreadFilter } from './comments-listing.js';
 import { useThreadFilter } from './use-thread-filter.js';
-import {
-  anchorQuote,
-  type DiscussionRef,
-  type QuoteSelector,
-  type ThreadAnchor,
-} from './thread-records.js';
+import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
 import { WorkHome } from './work-home.js';
 import { validateWorkSearch } from './work-home-model.js';
@@ -180,9 +191,14 @@ import { ManagePage } from './manage-page.js';
 import './about-drawer.css';
 import { mountRenderer, MAX_RENDER_SOURCE_BYTES } from './renderer.js';
 import { framedLayout } from './page-layout.js';
-import type { AnchorPosition, RenderState, SelectionRect } from './renderer.js';
+import type { RenderState, SelectionRect } from './renderer.js';
 import { localTime } from './expiry.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
+import {
+  htmlOutlineStripFits,
+  pinnedOutlineFits,
+  type StructuredAnnotation,
+} from './frame-geometry.js';
 import type { ConnectionState, EndedAction } from './connection-model.js';
 import { useConnection } from './use-connection.js';
 import { terminalFailure } from './terminal-failure.js';
@@ -191,13 +207,17 @@ import { SessionEvictedError } from './ask-remote.js';
 import { SessionLimitError } from './session-limit-error.js';
 import { SessionLimitBody } from './session-limit.js';
 import { ExportPanel } from './export-panel.js';
-import { BrowserDrawer, BrowserPanel } from '@tmt/browser-ui/react';
-import { useRailCollapsed } from './use-rail.js';
+import { BrowserDrawer } from '@tmt/browser-ui/react';
+import {
+  BrowserSidePanel,
+  BrowserSideRail,
+  type BrowserSideRailItem,
+} from '@tmt/browser-ui/side-rail';
 import { AgentStatusPanel } from './agent-status-panel.js';
 import { AgentPresentation, useAgentPresentation } from './agent-directory.js';
 import { ChatPanel } from './chat-panel.js';
-import { dockPanel, useDockMotion } from './dock-motion.js';
-import { AttachmentDropPanel } from './attachment-drop.js';
+import { useTerminalSends } from './terminal-send-card.js';
+import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
 import { MetadataDialogs } from './metadata-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
@@ -210,29 +230,23 @@ import { isChatThread, threadNumbers } from './thread-records.js';
 import { PageSizeSection, usePageSize } from './page-size.js';
 import { SourceDraft } from './use-page-editor.js';
 import { PageSource } from './page-source.js';
+import { useOwnerActivity } from './owner-activity.js';
+import { PageAgentSend, TidyTodos } from './tidy-panel.js';
 import { usePagePanels } from './use-page-panels.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
 import { mayContainWorkNumber } from './ticket-links.js';
-import { usePanelMode } from './panel-mode.js';
-import { useStructuredDiscussionLayout } from './structured-discussion-layout.js';
 import './panel-layout.css';
 import { useAnnotations } from './use-annotations.js';
 import { useTaskCheckbox } from './use-task-checkbox.js';
 import { usePageRenderer } from './use-page-renderer.js';
 
-/** Controls in the page and above it that the floating actions move above, never over: the cards'
- * footers, and the open work band's controls, which can fill a phone's viewport. */
-const AVOIDED_CARDS =
-  '.question-group-footer, .structured-page-stage .tmt-block[data-kind="question"]';
-const AVOIDED_BAND =
-  '.work-band :is(button, a[href], input, select, textarea, [role="button"], [role="combobox"], [role="menuitem"])';
-
 /** The control belongs to trusted chrome; only mode is projected into author content. */
+/** The page's tools in the shell's side rail (#7026): Chat, Comments, Selection and Tidy to-dos, in
+ * that order, top to bottom on a wide window and left to right in a phone's bottom bar. */
 function PageFloatingActions({
-  host,
+  panelId,
   enabled,
-  discussionOpen,
   panel,
   toggle,
   chatUnread,
@@ -243,16 +257,24 @@ function PageFloatingActions({
   commentsButton,
   toggleComments,
   tidy,
-  onPlacement,
   canSelect,
   selectPending,
-  slots,
+  selectQueued,
   backToPage,
+  usable,
+  scope,
+  end,
 }: {
-  slots: readonly AnchorPosition[];
-  host: HTMLDivElement | null;
+  /** The side panel the Chat and Comments buttons open. */
+  panelId: string;
+  /** The page's More menu, after the tools. */
+  end?: ReactNode;
+  /** A hosted page's own box, which makes room for the rail (#7064). */
+  scope?(): HTMLElement | null;
+  /** The rail mounts with the page view, so its place (a phone's bar reserve) is final before the
+   * router restores the scroll; Chat and Comments wait, disabled, until the page can use them. */
+  usable: boolean;
   enabled: boolean;
-  discussionOpen: boolean;
   panel: PageHeaderAction | null;
   toggle(): void;
   chatUnread: boolean;
@@ -264,280 +286,117 @@ function PageFloatingActions({
   unseen: boolean;
   commentsButton: Ref<HTMLButtonElement>;
   toggleComments(): void;
-  tidy?: { disabled: boolean; send(button: HTMLButtonElement): void };
-  onPlacement(value: { right: number; bottom: number; height: number }): void;
+  /** The To-dos tab's opener (#7157): it opens and closes the tab and never sends. */
+  tidy?: { toggle(): void; button: Ref<HTMLButtonElement> };
   canSelect: boolean;
-  /** The button's place while the threads are unverified: fenced, not greyed. */
+  /** The page is visible, but discussion has not finished verifying. */
   selectPending: boolean;
+  /** A press already requested Selection mode and is waiting for verification. */
+  selectQueued: boolean;
   /** Shift+Tab from the Selection mode button: focus the page's last block; false when none. */
   backToPage?(): boolean;
 }) {
-  const element = useRef<HTMLDivElement>(null);
-  const dock = useRef<HTMLDivElement>(null);
-  const tooltipPlacement = useMemo(
-    () => ({ anchor: () => dock.current, side: 'above' as const }),
-    [],
-  );
-  const [placement, setPlacement] = useState<{
-    right: number;
-    bottom: number;
-    visibility: 'visible' | 'hidden';
-  }>({ right: 24, bottom: 24, visibility: 'hidden' });
-  useEffect(() => {
-    const workspace = host?.closest('.workspace');
-    let measured: { right: number; bottom: number; height: number; visibility: string } | undefined;
-    const place = () => {
-      const box = host?.getBoundingClientRect();
-      if (!box) return;
-      const margin = innerWidth <= 640 ? 16 : 24;
-      // These parent-owned overlays sit outside the renderer host's layout box.
-      // Their actual bounds keep the control clear without altering author geometry.
-      // A page hosted in a panel sits inside that panel's drawer; only another drawer is an overlay.
-      const drawer = [
-        ...document.querySelectorAll<HTMLDialogElement>(
-          '.tmt-ui-drawer[open]:not([data-panel="chat"])',
-        ),
-      ]
-        .find((candidate) => !candidate.contains(host))
-        ?.getBoundingClientRect();
-      // A card sits over the page's right edge and a sheet over its bottom; a column is a grid
-      // track beside the page, so the host's own box already ends before it.
-      const floating = document.querySelector<HTMLElement>(
-        '.tmt-ui-panel:not([hidden]):not([data-floating-discussion])[data-mode="card"], .tmt-ui-panel:not([hidden]):not([data-floating-discussion])[data-mode="sheet"]',
-      );
-      const over = floating?.getBoundingClientRect();
-      const right = Math.min(
-        box.right,
-        drawer?.left ?? innerWidth,
-        over && floating?.dataset.mode === 'card' ? over.left : innerWidth,
-      );
-      let bottom = Math.min(
-        innerHeight,
-        box.bottom,
-        over && floating?.dataset.mode === 'sheet' ? over.top : innerHeight,
-      );
-      const fab = element.current?.getBoundingClientRect();
-      const left = right - margin - (fab?.width ?? 0);
-      const avoided = [
-        ...(workspace?.querySelectorAll<HTMLElement>(`${AVOIDED_CARDS}, ${AVOIDED_BAND}`) ?? []),
-      ]
-        .filter((footer) => !footer.closest('[data-detached],[hidden]'))
-        .map((footer) =>
-          (footer.closest('.question-compact-block') ?? footer).getBoundingClientRect(),
-        )
-        .filter(
-          (footer) =>
-            footer.width > 0 && footer.height > 0 && footer.bottom > 0 && footer.top < innerHeight,
-        )
-        .sort((a, b) => b.top - a.top);
-      // Moving above one control can land on the next one up: settle in a few passes. With no room
-      // left above them the group hides below, as for the cards.
-      for (let pass = 0; pass < 4; pass++) {
-        let moved = false;
-        for (const footer of avoided) {
-          if (
-            left < footer.right &&
-            right - margin > footer.left &&
-            bottom - margin > footer.top &&
-            bottom - margin - (fab?.height ?? 0) < footer.bottom
-          ) {
-            bottom = footer.top + margin - 8;
-            moved = true;
-          }
-        }
-        if (!moved) break;
-      }
-      // The work band is pinned right under the page bar: above its top there is only chrome.
-      const ceiling = Math.max(
-        0,
-        workspace?.querySelector('.work-band')?.getBoundingClientRect().top ?? 0,
-      );
-      const next = {
-        right: Math.max(margin, innerWidth - right + margin),
-        bottom: innerHeight - bottom + margin,
-        visibility:
-          bottom - margin - (fab?.height ?? 0) >= ceiling + 8
-            ? ('visible' as const)
-            : ('hidden' as const),
-      };
-      const height = fab?.height ?? 0;
-      if (
-        measured?.right === next.right &&
-        measured.bottom === next.bottom &&
-        measured.visibility === next.visibility &&
-        measured.height === height
-      )
-        return;
-      measured = { ...next, height };
-      setPlacement((previous) =>
-        previous.right === next.right &&
-        previous.bottom === next.bottom &&
-        previous.visibility === next.visibility
-          ? previous
-          : next,
-      );
-      onPlacement({ right: next.right, bottom: next.bottom, height });
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    if (host) observer.observe(host);
-    if (element.current) observer.observe(element.current);
-    // The band opens and closes above the host without resizing it: the workspace's own size follows.
-    if (workspace) observer.observe(workspace);
-    for (const card of workspace?.querySelectorAll(`${AVOIDED_CARDS}, ${AVOIDED_BAND}`) ?? [])
-      observer.observe(card);
-    // Native dialog show/close happens in its own effect. Follow its actual layout,
-    // rather than depending on sibling effect order.
-    for (const drawer of document.querySelectorAll('.tmt-ui-drawer, .tmt-ui-panel'))
-      observer.observe(drawer);
-    const composer = document.querySelector('.annotation-popover');
-    if (composer) observer.observe(composer);
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, { passive: true });
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place);
-    };
-  }, [host, enabled, panel, discussionOpen, slots, onPlacement]);
+  // Chat and Comments each open in one action, and opening either leaves Selection mode (#6725).
+  // A selection's thread window opens in Comments (#7026), so both stay on the rail throughout.
+  const items: BrowserSideRailItem[] = [
+    {
+      id: 'chat',
+      label: chatUnread ? `${text.chat} · ${text.chatUnread}` : text.chat,
+      shortLabel: text.chat,
+      icon: <MessageCircle />,
+      attention: chatUnread,
+      controls: panelId,
+      expanded: panel === 'chat',
+      disabled: !usable,
+      buttonRef: chatButton,
+      // In Selection mode the page's blocks come right before the rail (#6675, #7026): back from
+      // its first tool is the last block.
+      onKeyDown: (event) => {
+        if (enabled && event.key === 'Tab' && event.shiftKey && backToPage?.())
+          event.preventDefault();
+      },
+      onActivate: (event) => {
+        if (event.isTrusted) toggleChat();
+      },
+    },
+    {
+      id: 'comments',
+      // No open thread draws no number: the name still says (0) (#6731).
+      label: `${text.comments}${comments === undefined ? '' : ` (${comments})`}${unseen ? ` · ${text.threadUnseen}` : ''}`,
+      shortLabel: text.comments,
+      icon: <MessagesSquare />,
+      count: comments,
+      attention: unseen,
+      controls: panelId,
+      expanded: panel === 'comments',
+      disabled: !usable,
+      buttonRef: commentsButton,
+      onActivate: (event) => {
+        if (event.isTrusted) toggleComments();
+      },
+    },
+  ];
+  // Only what this page can use: a reader's or an archived page's rail has no Selection or Tidy
+  // to-dos, never a disabled button in their place (#7026).
+  if (canSelect || selectPending)
+    items.push({
+      id: 'select',
+      label: text.selectionMode,
+      shortLabel: text.selectionModeShort,
+      icon: <MousePointer2 />,
+      pressed: enabled,
+      ariaKeyShortcuts: enabled ? 'c Escape' : 'c',
+      onActivate: (event) => {
+        if (event.isTrusted) toggle();
+      },
+    });
+  if (tidy)
+    items.push({
+      id: 'tidy',
+      label: text.tidyChecklists,
+      help: text.tidyChecklistsHelp,
+      icon: <ListChecks />,
+      controls: panelId,
+      expanded: panel === 'tidy',
+      disabled: !usable,
+      buttonRef: tidy.button,
+      onActivate: (event) => {
+        if (event.isTrusted) tidy.toggle();
+      },
+    });
   return (
-    <div ref={element} className="selection-mode" style={placement}>
-      {enabled && !discussionOpen && (
-        <p className="selection-mode-hint">{text.selectionModeHint}</p>
-      )}
-      <div
-        className="page-floating-actions"
-        ref={dock}
-        onKeyDown={(event) => {
-          // In Selection mode the page's blocks come right before this button (#6675).
-          if (
-            enabled &&
-            event.key === 'Tab' &&
-            event.shiftKey &&
-            event.target === dock.current?.querySelector('button') &&
-            backToPage?.()
-          )
-            event.preventDefault();
-        }}
-      >
-        {(canSelect || selectPending) && (
-          <BrowserIconAction
-            type="button"
-            variant="secondary"
-            tooltipPlacement={tooltipPlacement}
-            busy={selectPending}
-            label={text.selectionMode}
-            ariaKeyShortcuts={enabled ? 'c Escape' : 'c'}
-            pressed={enabled}
-            icon={
-              <>
-                <MousePointer2 />
-                {enabled && (
-                  <>
-                    <span>{text.selecting}</span>
-                    <kbd>Esc</kbd>
-                  </>
-                )}
-              </>
-            }
-            onActivate={(event) => {
-              if (event.isTrusted) toggle();
-            }}
-          />
-        )}
-        {/* Chat and Comments stay beside the pressed mode (#6725): each opens in one action, and
-            opening either leaves Selection mode. */}
-        {!discussionOpen && (
-          <BrowserIconAction
-            type="button"
-            variant="secondary"
-            tooltipPlacement={tooltipPlacement}
-            label={chatUnread ? `${text.chat} · ${text.chatUnread}` : text.chat}
-            buttonRef={chatButton}
-            expanded={panel === 'chat'}
-            icon={
-              <>
-                <MessageCircle />
-                {chatUnread && (
-                  <span
-                    className="chat-unread tmt-ui-attention-dot"
-                    data-placement="overlay"
-                    aria-hidden="true"
-                  />
-                )}
-              </>
-            }
-            onActivate={(event) => {
-              if (event.isTrusted) toggleChat();
-            }}
-          />
-        )}
-        {/* Chat and Comments stay beside the pressed mode (#6725): each opens in one action, and
-            opening either leaves Selection mode. */}
-        {!discussionOpen && (
-          <BrowserIconAction
-            type="button"
-            variant="secondary"
-            tooltipPlacement={tooltipPlacement}
-            label={`${text.comments}${comments === undefined ? '' : ` (${comments})`}${unseen ? ` · ${text.threadUnseen}` : ''}`}
-            buttonRef={commentsButton}
-            expanded={panel === 'comments'}
-            icon={
-              <>
-                <MessagesSquare />
-                {comments !== undefined ? (
-                  // No open thread draws no number: the name still says (0) (#6731).
-                  (comments > 0 || unseen) && (
-                    <span className="dock-count" data-unseen={unseen || undefined}>
-                      {comments}
-                      {unseen && <span aria-hidden="true">•</span>}
-                    </span>
-                  )
-                ) : (
-                  <span className="dock-count" data-pending aria-hidden="true" />
-                )}
-              </>
-            }
-            onActivate={(event) => {
-              if (event.isTrusted) toggleComments();
-            }}
-          />
-        )}
-        {!discussionOpen && tidy && (
-          <span className="page-tidy-action">
-            <BrowserIconAction
-              type="button"
-              variant="secondary"
-              tooltipPlacement={tooltipPlacement}
-              label={text.tidyChecklists}
-              tooltipLabel={`${text.tidyChecklists}\n${text.tidyChecklistsHelp}`}
-              icon={<ListChecks />}
-              disabled={tidy.disabled}
-              onActivate={(event) => {
-                if (event.isTrusted) tidy.send(event.currentTarget);
-              }}
-            />
-          </span>
-        )}
-      </div>
-    </div>
+    <BrowserSideRail
+      label={text.pageTools}
+      items={items}
+      end={end}
+      scope={scope}
+      // The hint would lie over the open panel; it returns when the panel closes.
+      callout={{
+        item: 'select',
+        content:
+          panel === 'chat' || panel === 'comments' || panel === 'tidy' || panel === 'resources'
+            ? undefined
+            : selectQueued
+              ? text.discussionPending
+              : enabled
+                ? text.selectionModeHint
+                : undefined,
+      }}
+    />
   );
 }
 
+/** The Annotate control beside a selection (#7026): it hangs from the selection's lower right
+ * corner, or beside or under it on a phone. Pressing it opens the new thread at the top of
+ * Comments; nothing else is drawn over the page. */
 function SelectionAnnotation({
   element,
   host,
   structured,
   rectangle,
   inset,
-  noticeVisible,
-  toggleVisible,
   open,
-  expanded,
   control,
-  thread,
-  arrivals,
-  children,
 }: {
   element: React.RefObject<HTMLDivElement | null>;
   host: HTMLDivElement | null;
@@ -545,249 +404,84 @@ function SelectionAnnotation({
   structured?: boolean;
   rectangle: SelectionRect | null;
   inset: number;
-  noticeVisible: boolean;
-  toggleVisible: boolean;
   open(): void;
-  /** An annotation window is shown; otherwise the Annotate control, when `control`. */
-  expanded: boolean;
   control: boolean;
-  /** The thread the window shows, so a different thread starts from its own place. */
-  thread?: string;
-  /** The records in the window's thread; an arrival after the first grows it upward, not downward. */
-  arrivals: number;
-  /** Every annotation window: the shown one, and hidden ones whose send still runs (#5816). */
-  children?: React.ReactNode;
 }) {
-  // The lower edge a thread window keeps once a record arrives in it, relative to its anchor, and
-  // the height and arrivals seen by the last placement.
-  const rise = useRef<number | null>(null);
-  const placed = useRef({ height: 0, arrivals });
-  useLayoutEffect(() => {
-    rise.current = null;
-    placed.current.arrivals = arrivals;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a different thread resets
-  }, [thread]);
-  useLayoutEffect(() => {
-    if (arrivals > placed.current.arrivals && placed.current.arrivals > 0)
-      rise.current ??= placed.current.height;
-    if (arrivals === 0) rise.current = null;
-    placed.current.arrivals = arrivals;
-  }, [arrivals]);
-  const [position, setPosition] = useState<{
-    left: number;
-    top?: number;
-    bottom?: number;
-    maxHeight: number;
-  } | null>(null);
-  /** On a phone the window opens over the page's lower part; the page then moves its quote above
-   * it, once per opening (#6731), and never fights the reader's own scrolling after. */
-  const phoneRevealed = useRef(false);
-  if (!expanded) phoneRevealed.current = false;
+  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number } | null>(
+    null,
+  );
   useEffect(() => {
-    const notice = noticeVisible
-      ? host?.parentElement?.querySelector<HTMLElement>('.tmt-ui-notice')
-      : null;
+    const size = 34;
     const place = () => {
       const frame = (structured ? host : host?.querySelector('iframe'))?.getBoundingClientRect();
-      const width = expanded ? Math.min(440, innerWidth - 24) : 34;
-      // Parent chrome reserves the toggle's bottom strip only for overlapping windows.
-      const margin = innerWidth <= 640 ? 16 : 24;
-      const leftEdge =
-        rectangle && frame
-          ? Math.max(
-              8,
-              Math.min(
-                innerWidth - width - 8,
-                frame.right - width - 8,
-                frame.left + Math.max(0, Math.min(frame.width, rectangle.x)),
-              ),
-            )
-          : (element.current?.getBoundingClientRect().left ?? innerWidth - width - 8);
-      const toggle = document.querySelector('.selection-mode')?.getBoundingClientRect();
-      const overlaps =
-        toggleVisible &&
-        expanded &&
-        toggle &&
-        leftEdge + width > toggle.left &&
-        leftEdge < toggle.right;
-      const edge = overlaps
-        ? Math.min(innerHeight, host?.getBoundingClientRect().bottom ?? innerHeight) -
-          margin -
-          40 -
-          8
-        : innerHeight - 8;
-      const placementHeight = expanded ? Math.min(480, edge - inset - 4) : 34;
-      if (expanded && innerWidth <= 640) {
-        const noticeBox = notice?.getBoundingClientRect();
-        const below = Math.max(0, edge - Math.max(inset, noticeBox?.bottom ?? inset) - 8);
-        const above = Math.max(0, (noticeBox?.top ?? inset) - inset - 16);
-        // A failure card can fill the room below the page chrome. Preserve a usable draft
-        // above it instead of collapsing the retained window to zero height beneath it.
-        setPosition(
-          above > below
-            ? {
-                left: 12,
-                top: inset + 8,
-                maxHeight: above,
-              }
-            : {
-                left: 12,
-                bottom: Math.max(8, innerHeight - edge),
-                maxHeight: below,
-              },
-        );
-        if (frame && rectangle && !phoneRevealed.current) {
-          phoneRevealed.current = true;
-          const quoteTop = frame.top + rectangle.y;
-          const quoteBottom = quoteTop + rectangle.height;
-          requestAnimationFrame(() => {
-            const box = element.current?.getBoundingClientRect();
-            if (!box || quoteBottom + 8 <= box.top) return;
-            // Move the quote just above the window, without lifting its start under the chrome.
-            const lift = Math.min(quoteBottom + 8 - box.top, quoteTop - (inset + 8));
-            if (lift > 0) window.scrollBy({ top: lift, behavior: 'instant' });
-          });
-        }
-        return;
-      }
       if (!frame || !rectangle) {
-        // Keep the failure notice readable while retaining the mounted draft.
-        const belowNotice = notice?.getBoundingClientRect().bottom;
-        setPosition((previous) => {
-          if (!expanded || !previous) return null;
-          const top =
-            belowNotice !== undefined
-              ? Math.max(inset + 4, belowNotice + 8)
-              : Math.max(
-                  inset + 4,
-                  Math.min(edge - placementHeight, element.current!.getBoundingClientRect().top),
-                );
-          return {
-            left: Math.max(8, Math.min(innerWidth - width - 8, previous.left)),
-            top,
-            maxHeight: Math.max(0, edge - top),
-          };
-        });
+        setPosition(null);
         return;
       }
+      // A phone's bar of page tools runs along the bottom: the control stays above it.
+      const bar = document.querySelector('.tmt-side-rail')?.getBoundingClientRect();
+      const edge = bar && bar.top > innerHeight / 2 ? bar.top - 8 : innerHeight - 8;
       const selectionTop = frame.top + Math.max(0, Math.min(frame.height, rectangle.y)),
         selectionBottom =
           frame.top + Math.max(0, Math.min(frame.height, rectangle.y + rectangle.height)),
         left = frame.left + Math.max(0, Math.min(frame.width, rectangle.x)),
         right = frame.left + Math.max(0, Math.min(frame.width, rectangle.x + rectangle.width));
-      if (!expanded && (selectionBottom < inset || selectionTop > innerHeight)) {
+      if (selectionBottom < inset || selectionTop > innerHeight) {
         setPosition(null);
         return;
       }
-      if (!expanded && innerWidth > 640) {
-        // The Annotate control hangs from the selection's lower right corner, with no line to the
-        // text; with no room under the selection it sits just above it. On a phone the system's own
-        // selection handles and menu occupy that corner, so the control keeps its place beside or
-        // under the selection below.
-        const below = selectionBottom + 2 + placementHeight <= edge;
+      if (innerWidth > 640) {
+        // No line to the text; with no room under the selection it sits just above it.
+        const below = selectionBottom + 2 + size <= edge;
         setPosition({
           left: Math.max(
             8,
             frame.left,
-            Math.min(innerWidth - width - 8, frame.right - width - 8, right - 6),
+            Math.min(innerWidth - size - 8, frame.right - size - 8, right - 6),
           ),
-          ...(below
-            ? { top: selectionBottom + 2, maxHeight: placementHeight }
-            : { bottom: innerHeight - selectionTop + 2, maxHeight: placementHeight }),
+          ...(below ? { top: selectionBottom + 2 } : { bottom: innerHeight - selectionTop + 2 }),
         });
         return;
       }
-      // A completed selection can end outside the viewport. Its open draft still
-      // needs bounded history and a visible composer, including when opened by C.
-      const clampAnchor = (value: number) => Math.max(inset + 4, Math.min(edge, value));
-      const top = expanded ? clampAnchor(selectionTop) : selectionTop;
-      const bottom = expanded ? clampAnchor(selectionBottom) : selectionBottom;
-      const beside = right + width + 24 <= Math.min(frame.right, innerWidth - 8);
-      const besideLeft = !beside && expanded && left - width - 24 >= Math.max(frame.left, 8);
-      const below = bottom + placementHeight + 8 <= edge;
-      // Choose the edge using stable placement clearance, not the changing content
-      // height. CSS fits the shell; first Send grows away from the same anchor edge.
-      const above =
-        expanded && !beside && !besideLeft && !below && top - placementHeight - 6 >= inset + 4;
-      const anchoredTop = Math.max(
-        inset + 4,
-        Math.min(
-          edge - placementHeight,
-          beside || besideLeft ? top : below ? bottom + 6 : top - placementHeight - 6,
-        ),
-      );
-      // A reply arriving in a thread grows the window upward: the composer keeps its viewport
-      // position and the new message appears above it. The window scrolls inside once it is tall.
-      const height = element.current?.getBoundingClientRect().height ?? 0;
-      placed.current.height = height;
-      const settledBottom = rise.current === null || above ? null : anchoredTop + rise.current;
-      const windowTop =
-        settledBottom === null ? anchoredTop : Math.max(inset + 4, settledBottom - height);
+      // On a phone the system's selection handles and menu hold the lower right corner, so the
+      // control keeps its place beside or under the selection.
+      const beside = right + size + 24 <= Math.min(frame.right, innerWidth - 8);
+      const below = selectionBottom + size + 8 <= edge;
       setPosition({
         left: Math.max(
           8,
+          Math.min(innerWidth - size - 8, frame.right - size - 8, beside ? right + 24 : left),
+        ),
+        top: Math.max(
+          inset + 4,
           Math.min(
-            innerWidth - width - 8,
-            frame.right - width - 8,
-            beside ? right + 24 : besideLeft ? left - width - 24 : left,
+            edge - size,
+            beside ? selectionTop : below ? selectionBottom + 6 : selectionTop - size - 6,
           ),
         ),
-        ...(above
-          ? { bottom: innerHeight - top + 6, maxHeight: top - 6 - inset - 4 }
-          : {
-              top: windowTop,
-              // The window never reaches below where its thread first settled: longer history scrolls inside.
-              maxHeight: Math.max(
-                0,
-                settledBottom === null ? edge - windowTop : settledBottom - (inset + 4),
-              ),
-            }),
       });
     };
     place();
-    const observer = new ResizeObserver(place);
-    if (element.current) observer.observe(element.current);
-    if (notice) observer.observe(notice);
     window.addEventListener('scroll', place, { passive: true });
     window.addEventListener('resize', place);
     return () => {
-      observer.disconnect();
       window.removeEventListener('scroll', place);
       window.removeEventListener('resize', place);
     };
-  }, [
-    element,
-    host,
-    structured,
-    rectangle,
-    inset,
-    expanded,
-    noticeVisible,
-    toggleVisible,
-    children,
-  ]);
+  }, [host, structured, rectangle, inset]);
   return (
     <div
       ref={element}
-      className={expanded ? 'annotation-popover' : 'selection-control'}
-      data-testid={expanded || !control ? undefined : 'selection-ask'}
+      className="selection-control"
+      data-testid={control ? 'selection-ask' : undefined}
       // The control never takes the pointer from the selection it annotates.
-      onPointerDown={expanded ? undefined : (event) => event.preventDefault()}
-      style={
-        {
-          ...(position
-            ? {
-                left: position.left,
-                top: position.top,
-                bottom: position.bottom,
-                maxHeight: position.maxHeight,
-              }
-            : {}),
-          visibility: position && (expanded || control) ? 'visible' : 'hidden',
-        } as React.CSSProperties
-      }
+      onPointerDown={(event) => event.preventDefault()}
+      style={{
+        ...(position ? { left: position.left, top: position.top, bottom: position.bottom } : {}),
+        visibility: position && control ? 'visible' : 'hidden',
+      }}
     >
-      {!expanded && control && (
+      {control && (
         <BrowserIconAction
           type="button"
           variant="primary"
@@ -799,7 +493,6 @@ function SelectionAnnotation({
           }}
         />
       )}
-      {children}
     </div>
   );
 }
@@ -1099,6 +792,7 @@ function PageOpenFailure({
   const retry = failure.kind === 'retry';
   return (
     <NoticeCard
+      view
       state="inactive"
       stateLabel={text.openFailedLabel}
       eyebrow={text.product}
@@ -1193,7 +887,12 @@ const root = createRootRouteWithContext<AppContext>()({
         />
         <main>
           {listFailure ? (
-            <section className="home tmt-ui-page" data-page-list data-shell-content-column="padded">
+            <section
+              className="home tmt-ui-page"
+              data-page-list
+              data-shell-content-column="padded"
+              data-shell-head-none
+            >
               <ColdPageList theme={theme} canCreate>
                 <PageListError onRetry={() => void router.invalidate()} />
               </ColdPageList>
@@ -1202,6 +901,7 @@ const root = createRootRouteWithContext<AppContext>()({
             <PageOpenFailure failure={failure} onRetry={recovery.retry} trying={recovery.trying} />
           ) : (
             <NoticeCard
+              view
               state="blocked"
               eyebrow={text.product}
               title={text.error}
@@ -1237,6 +937,7 @@ const root = createRootRouteWithContext<AppContext>()({
   notFoundComponent: () => (
     <>
       <NoticeCard
+        view
         state="blocked"
         eyebrow={text.product}
         title={text.error}
@@ -1277,7 +978,13 @@ function HomePending() {
   }, [opening]);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   return (
-    <section className="home tmt-ui-page" data-page-list data-shell-content-column="padded">
+    // A pending list has no head row yet: it keeps the bar's offset (#7305).
+    <section
+      className="home tmt-ui-page"
+      data-page-list
+      data-shell-content-column="padded"
+      data-shell-head-none
+    >
       <AppHeader workView={workView} remote={{}} />
       <ColdPageList theme={theme}>
         <PageListLoading />
@@ -1286,27 +993,10 @@ function HomePending() {
   );
 }
 
-const workTabs = [
-  { id: 'home', tabId: 'work-tab-home', panelId: 'work-panel-home', label: text.workHome.homeTab },
-  { id: 'list', tabId: 'work-tab-list', panelId: 'work-panel-list', label: text.workHome.listTab },
-] as const;
-
 function WorkTabLayout({ selected, children }: { selected: WorkTab; children: ReactNode }) {
-  const router = useRouter();
-  useEffect(() => rememberWorkTab(selected), [selected]);
   return (
     <div className="colab-work-tabs" data-work-view={selected}>
-      <BrowserTabs
-        label={text.workHome.title}
-        tabs={workTabs}
-        selected={selected}
-        onSelect={(id) => {
-          if (id !== selected)
-            void router.navigate({ to: workTabPath(id === 'list' ? 'list' : 'home') });
-        }}
-      >
-        {(tab) => tab.id === selected && children}
-      </BrowserTabs>
+      {children}
     </div>
   );
 }
@@ -1402,13 +1092,14 @@ function PageFrame() {
     listed.state === 'ready' ? listed.pages.find((row) => row.id === pageId)?.title : undefined;
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   return (
-    <div data-page-frame="" aria-busy="true">
+    // The opening frame has no head row: it keeps the bar's offset until the page draws (#7305).
+    <div data-page-frame="" aria-busy="true" data-shell-head-none>
       <ColabHeader
         page
+        pageRoute
         remoteMenu={false}
         title={title || text.loading}
         remote={{ deviceName: transport.backendName }}
-        home={(brand, name) => <WorkReturnLink name={name}>{brand}</WorkReturnLink>}
       />
       <div className="page-opening">
         <span role="status" aria-label={text.openingPage} className="page-opening-mark">
@@ -1486,6 +1177,7 @@ function ShortPageChoice() {
   const deleted = pages.length === 1 && pages[0].deleted;
   return (
     <NoticeCard
+      view
       state={deleted ? 'blocked' : 'waiting'}
       eyebrow={text.pages}
       title={deleted ? 'This page was deleted' : 'Choose a page'}
@@ -1614,6 +1306,8 @@ function Shell() {
           {/* The list names its own scope; a page draws its own header. */}
           {!isPage && !isWork && (
             <AppHeader
+              // Settings and Templates name themselves in their head row (#7305).
+              titleVisible={pathname !== '/settings' && pathname !== '/templates'}
               title={
                 pathname.startsWith('/short/')
                   ? text.openAPage
@@ -1649,10 +1343,6 @@ function Page() {
   const loaded = page.useLoaderData();
   const search = page.useSearch();
   // The list the reader came from, when it was scoped to a project: history state, not the address.
-  const fromScope = useRouterState({
-    select: (state) => (state.location.state as { scope?: unknown }).scope,
-  });
-  const scope = typeof fromScope === 'string' ? fromScope : undefined;
   const routing = useMemo(() => routePageRouting(router), [router]);
   return (
     <OpenPage
@@ -1660,32 +1350,12 @@ function Page() {
       space={space}
       loaded={loaded}
       search={search}
-      scope={scope}
       routing={routing}
     />
   );
 }
 
-/** The bar's way back while the side menu is collapsed (#6833): Work, then the page's project, each a
- * link where this page has a route; a hosted page shows them as text. */
-function PagePath({ routing, project }: { routing: PageRouting; project?: string }) {
-  const work = <span className="colab-path-work">{text.workHome.title}</span>;
-  return (
-    <>
-      {routing.home(work, text.workHome.title)}
-      {project !== undefined && (
-        <>
-          <span className="colab-title-divider" aria-hidden="true">
-            /
-          </span>
-          {routing.scopeCrumb(project) ?? <span>{project}</span>}
-        </>
-      )}
-    </>
-  );
-}
-
-/** The page route's own routing. The brand and project crumb return to the remembered Work tab. */
+/** The page route's own routing. */
 function routePageRouting(router: ReturnType<typeof useRouter>): PageRouting {
   return {
     open(route, anchor) {
@@ -1700,12 +1370,6 @@ function routePageRouting(router: ReturnType<typeof useRouter>): PageRouting {
       router.history.createHref(
         router.buildLocation({ to: '/pages/$pageId', params: { pageId }, search: hint }).publicHref,
       ),
-    home: (brand, name) => <WorkReturnLink name={name}>{brand}</WorkReturnLink>,
-    scopeCrumb: (scope) => (
-      <WorkReturnLink name={scope} project={scope}>
-        {scope}
-      </WorkReturnLink>
-    ),
   };
 }
 
@@ -1817,15 +1481,14 @@ function EmbeddedPage({
     [shipped, create, looked, opened],
   );
   const routing = useMemo<PageRouting>(() => {
-    const base: PageRouting = {
-      ...routePageRouting(router),
-      home: (brand) => brand,
-      scopeCrumb: () => null,
-    };
+    const base = routePageRouting(router);
     return hostRouting ? hostRouting(base) : base;
   }, [router, hostRouting]);
   const wrap = useRef<HTMLDivElement>(null);
-  const environment = useMemo(() => embeddedPageEnvironment(host, () => wrap.current), [host]);
+  const environment = useMemo(
+    () => embeddedPageEnvironment(host, () => wrap.current, { shellTools: design }),
+    [host, design],
+  );
   return (
     <div className="shell-embedded" ref={wrap}>
       {starting && (
@@ -1852,7 +1515,6 @@ function EmbeddedPage({
             space={space}
             loaded={loaded}
             search={anchor ? { anchor } : {}}
-            scope={undefined}
             routing={routing}
           />
         </PageEnvironmentProvider>
@@ -1866,7 +1528,6 @@ function OpenPage({
   space,
   loaded,
   search,
-  scope,
   routing,
   embedded = false,
   design = false,
@@ -1877,7 +1538,6 @@ function OpenPage({
   loaded: PageSnapshot;
   /** The reading or element a link or a shell item opened the page at. */
   search: { read?: string; anchor?: string };
-  scope: string | undefined;
   routing: PageRouting;
   /** The page is hosted in a panel of another page: its drawers and menus stay the app's, but the
    * panel already names it, so it keeps only its actions and status. */
@@ -1890,6 +1550,7 @@ function OpenPage({
   ensureDiscussion?: () => Promise<void>;
 }) {
   const environment = usePageEnvironment();
+  const terminalSends = useTerminalSends(transport.orderAgents);
   // The renderer's thread handler outlives a render, so it reads the environment through a ref.
   const environmentRef = useRef(environment);
   environmentRef.current = environment;
@@ -1906,14 +1567,14 @@ function OpenPage({
   const toolbar = useRef<HTMLElement>(null);
   const [workBandSize, setWorkBandSize] = useState(0);
   const [barLabels, setBarLabels] = useState<readonly string[]>([]);
-  // The shell's side menu, collapsed: the bar leads with the way back and the outline becomes a
-  // strip, only for the route's own page, not one hosted in a panel or Design (#6833).
-  const mountedShell = useContext(ShellHostSlot)?.main.closest('.tmt-ui-shell');
-  const railCollapsed = useRailCollapsed(mountedShell ?? undefined) && !embedded;
   const [addingSubpage, setAddingSubpage] = useState(false);
   // A phone viewer's sub-pages, opened from the page menu (#6652).
   const [viewerSheet, setViewerSheet] = useState(false);
   const compactBar = useMedia('(max-width: 900px)');
+  const wideOutline = useMedia('(min-width: 1280px)');
+  // A wide screen's menu floats over the page (#6833, #7026): the bar leads with the way back and
+  // the outline becomes a strip, only for the route's own page, not one hosted in a panel or Design.
+  const railCollapsed = !compactBar && !embedded;
   const uiTheme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const [manualStateOpen, setManualStateOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -1930,7 +1591,10 @@ function OpenPage({
   });
   const needsYouMenuFocus = useRef(false);
   const panels = usePagePanels(snapshot.id, snapshot.binding);
-  const panelMode = usePanelMode();
+  const sidePanelId = useId();
+  // While Comments is open, a selection's new thread and its window sit at the top of the tab
+  // instead of floating over the page (#7026, m3).
+  const [annotationSlot, setAnnotationSlot] = useState<HTMLDivElement | null>(null);
   // Handlers the renderer and the keys keep across renders reach the panels through a ref.
   const panelsRef = useRef(panels);
   panelsRef.current = panels;
@@ -1939,12 +1603,14 @@ function OpenPage({
     chatOpened,
     chatActivation,
     activeThread,
+    listing,
     toggle,
     show,
     close,
     closeIf,
-    clear,
+    showNewThread,
     showThread,
+    showList,
     openChat,
     settleChatActivation,
     setActiveThread,
@@ -1955,23 +1621,11 @@ function OpenPage({
     if (panel !== 'chat') chatOpener.current = null;
   }, [panel]);
   const floatingComments = useRef<HTMLButtonElement>(null);
+  const floatingTidy = useRef<HTMLButtonElement>(null);
   const discussionMarkerOpener = useRef<string | null>(null);
   useEffect(() => {
     if (panel !== 'comments') discussionMarkerOpener.current = null;
   }, [panel]);
-  const [dockPlacement, setDockPlacement] = useState({ right: 24, bottom: 24, height: 44 });
-  const updateDockPlacement = useCallback(
-    (next: { right: number; bottom: number; height: number }) => {
-      setDockPlacement((previous) =>
-        previous.right === next.right &&
-        previous.bottom === next.bottom &&
-        previous.height === next.height
-          ? previous
-          : next,
-      );
-    },
-    [],
-  );
   const closeChat = () => {
     const opener = chatOpener.current;
     (opener?.isConnected ? opener : floatingChat.current)?.focus({ preventScroll: true });
@@ -1989,7 +1643,6 @@ function OpenPage({
         if (panelsRef.current.panel === null) currentRenderer?.focusThread(marker);
       });
   };
-  useDockMotion(dockPanel(panel));
   const activateChat = useRef<() => boolean>(() => false);
 
   // The page's own projects: the picker opens from its chips and from Projects… in the More menu.
@@ -2039,6 +1692,7 @@ function OpenPage({
     archived: snapshot.archived,
     source: snapshot.source,
     title: snapshot.title,
+    icon: snapshot.icon,
     originalAuthor: snapshot.originalAuthor,
     creator: snapshot.creator,
     questions: snapshot.questions,
@@ -2069,6 +1723,22 @@ function OpenPage({
       return error instanceof Error && 'code' in error && error.code === 'COLAB_STALE_BASE'
         ? text.rename.changed
         : text.rename.failed;
+    }
+  }
+  /** Set or clear the page's icon from either owner entry point. */
+  async function setPageIcon(icon: string | null): Promise<string | undefined> {
+    const binding = snapshot.binding;
+    if (!binding?.metadataRevision || !binding.metadata) return text.pageIcon.failed;
+    const shown = latest.current;
+    if (icon === (shown.icon ?? null)) return undefined;
+    try {
+      const revision = await binding.metadataRevision(shown, 'icon');
+      await binding.metadata('page.icon', { icon }, revision);
+      return undefined;
+    } catch (error) {
+      return error instanceof Error && 'code' in error && error.code === 'COLAB_STALE_BASE'
+        ? text.pageIcon.changed
+        : text.pageIcon.failed;
     }
   }
   async function openConversion(kind: 'convert' | 'revert') {
@@ -2200,7 +1870,7 @@ function OpenPage({
     view.pageType === 'blocks' && (endedError ? endedAction !== 'pages' : archived);
   const ownerDraftStore = draftEligible ? snapshot.binding?.blockDrafts : undefined;
   const wasOwner = !!ownerDraftStore?.recoveryOwner?.();
-  const ownerReadable = !endedError && ownerDraftStore?.canOpenOwnerDrafts?.();
+  const ownerReadable = !endedError && ownerDraftStore?.ownerDraftSession?.();
   const draftStore = draftEligible
     ? ((ownerReadable ? ownerDraftStore : undefined) ?? transport.blockDrafts)
     : undefined;
@@ -2257,6 +1927,7 @@ function OpenPage({
       archived: snapshot.archived,
       source: snapshot.source,
       title: snapshot.title,
+      icon: snapshot.icon,
       originalAuthor: snapshot.originalAuthor,
       creator: snapshot.creator,
       questions: snapshot.questions,
@@ -2301,7 +1972,7 @@ function OpenPage({
   const toggleSelectionMode = useRef<() => void>(() => {});
   const escapeAnnotation = useRef<() => void>(() => {});
   const chatBusy = useRef(false);
-  const [tidySend, setTidySend] = useState<{
+  const [pageAgentSend, setPageAgentSend] = useState<{
     pageId: string;
     binding: typeof snapshot.binding;
     request: QuickChatSend;
@@ -2314,6 +1985,11 @@ function OpenPage({
   const renderer = useRef<Awaited<ReturnType<typeof mountRenderer>> | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const structuredStage = useRef<HTMLDivElement>(null);
+  const mountedBlockPage = !design && !embedded && view.pageType === 'blocks';
+  // A mounted page of either kind draws one page head (n1, #7305): its title row is the head row,
+  // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
+  // until the heading scrolls away.
+  const pageHead = !design && !embedded && view.pageType !== 'shell';
   const selectionLayer = useRef<HTMLDivElement>(null);
   /** The blocks Selection mode reaches by Tab, in page order. */
   const annotationBlocks = () => [
@@ -2332,8 +2008,13 @@ function OpenPage({
     };
   }, [design]);
   binding.current = snapshot.binding;
+  // An unsent selection is attached on the HTML revision it was captured from.
+  const htmlSource = useRef({ source: view.source, revision: 0 });
+  if (htmlSource.current.source !== view.source)
+    htmlSource.current = { source: view.source, revision: htmlSource.current.revision + 1 };
+  const htmlVersion = htmlSource.current.revision;
   const {
-    selectionMode,
+    selectionMode: selectionRequested,
     setSelectionMode,
     selector,
     currentSelector,
@@ -2362,8 +2043,11 @@ function OpenPage({
     closeAnnotation,
     closeRef,
     onSelection,
+    onContentClick,
     openThread,
     continueAnnotation,
+    annotationHandoff,
+    setAnnotationHandoff,
   } = useAnnotations({
     snapshot,
     transport,
@@ -2371,9 +2055,13 @@ function OpenPage({
     renderer,
     host,
     structuredStage,
+    htmlVersion,
     panels: {
-      clear,
+      showNewThread,
       showThread,
+      showList,
+      commentsOpen: panel === 'comments',
+      activeDiscussion: panel === 'comments' && !listing ? (activeThread ?? undefined) : undefined,
     },
   });
   useEffect(() => {
@@ -2381,18 +2069,13 @@ function OpenPage({
     setSelectionMode(false);
     closeIf('agents', 'export');
   }, [archived, closeIf, setSelectionMode]);
-  const threadOf = (value: { thread?: DiscussionRef } | undefined) =>
-    value?.thread
-      ? view.threads?.find(
-          (thread) =>
-            thread.ref.writer === value.thread!.writer && thread.ref.id === value.thread!.id,
-        )
-      : undefined;
-  const annotationThread = threadOf(annotation);
   const numbers = useMemo(() => threadNumbers(view.threads ?? []), [view.threads]);
-  // The Comments drawer shows one thread's Discussion view while a thread of this page is selected.
+  // The Comments drawer shows one thread's Discussion view while a thread of this page is selected
+  // and no selection's window leads it.
   const discussedThread =
     panel === 'comments' &&
+    !annotation &&
+    !listing &&
     activeThread !== null &&
     (view.threads ?? []).some(
       (thread) =>
@@ -2428,7 +2111,14 @@ function OpenPage({
   useEffect(() => {
     setAgentResolutionNotice(undefined);
   }, [panel, threadFilter]);
+  // A thread that leaves the list returns Comments to it without clearing a Resolve-all report: the
+  // report is about that change (#7089). Any other move between threads clears it.
+  const returnedToList = useRef(false);
   useEffect(() => {
+    if (returnedToList.current) {
+      returnedToList.current = false;
+      return;
+    }
     setBatchStatus(null);
     setBatchGeneration((generation) => generation + 1);
   }, [panel, activeThread, threadFilter]);
@@ -2438,33 +2128,120 @@ function OpenPage({
         view.threads ?? [],
         numbers,
         threadFilter,
-        activeThread,
+        // Needs you keeps the thread whose view shows; on the cards nothing shows (#7089).
+        listing ? null : activeThread,
         view.threadPresentations,
       ),
-    [view.threads, numbers, threadFilter, activeThread, view.threadPresentations],
+    [view.threads, numbers, threadFilter, listing, activeThread, view.threadPresentations],
   );
+  /** Opens the thread a direct reference names (a marker, a notification, a block's annotation or
+   * the address): one the filter does not list, such as a resolved thread under Open, widens it to
+   * All first, so its view shows and is acknowledged instead of Comments returning to its cards. */
+  const openReferenced = useRef(openThread);
+  openReferenced.current = (ref, options) => {
+    const key = `${ref.writer}:${ref.id}`;
+    if (!listed.some((item) => threadKey(item) === key)) setThreadFilter('all');
+    openThread(ref, options);
+  };
+  // Publication may acknowledge the new thread before it arrives in the admitted live projection.
+  const handoffSelected =
+    annotationHandoff !== undefined &&
+    panel === 'comments' &&
+    !listing &&
+    activeThread === annotationHandoff &&
+    !annotation &&
+    !liveError;
+  const projectedHandoff = handoffSelected
+    ? view.threads?.find((thread) => threadKey(thread) === annotationHandoff)
+    : undefined;
+  const awaitingAnnotation = handoffSelected && !projectedHandoff;
   useEffect(() => {
-    if (panel !== 'comments' || discussionPending || changingStatus) return;
-    if (activeThread && listed.some((thread) => threadKey(thread) === activeThread)) return;
-    const first = firstThread(listed, view.threadPresentations);
-    // Passive projection changes select cosmetically; only a trusted open acknowledges status.
-    if (first) setActiveThread(threadKey(first));
-    else if (activeThread) setActiveThread(null);
+    if (
+      annotationHandoff === undefined ||
+      (handoffSelected && discussionPending) ||
+      awaitingAnnotation
+    )
+      return;
+    if (projectedHandoff && !projectedHandoff.deleted) {
+      if (!listed.some((thread) => threadKey(thread) === annotationHandoff)) setThreadFilter('all');
+      binding.current?.markThreadStatusSeen?.(projectedHandoff.ref);
+      // The old composer took focus with it. Do not move focus from a control the reader chose
+      // while publication was pending.
+      if (document.activeElement === document.body) {
+        const discussion = annotationSlot?.parentElement?.querySelector<HTMLElement>(
+          '.comments-panel[data-view="discussion"]:not([hidden])',
+        );
+        const reply = discussion?.querySelector<HTMLElement>(
+          '.conversation-composer .rich-input-field',
+        );
+        (reply ?? discussion)?.focus({ preventScroll: true });
+      }
+    }
+    setAnnotationHandoff(undefined);
+  }, [
+    annotationHandoff,
+    annotationSlot,
+    awaitingAnnotation,
+    discussionPending,
+    handoffSelected,
+    projectedHandoff,
+    listed,
+    setThreadFilter,
+    setAnnotationHandoff,
+  ]);
+  useEffect(() => {
+    // Comments opens to its list (m3, #7089); a thread that leaves the list (deleted, or filtered
+    // out) returns the panel to it. A confirmed new thread gets its first projection before this check.
+    if (
+      panel !== 'comments' ||
+      discussionPending ||
+      changingStatus ||
+      annotation ||
+      handoffSelected
+    )
+      return;
+    if (activeThread && !listed.some((thread) => threadKey(thread) === activeThread)) {
+      returnedToList.current = true;
+      setActiveThread(null);
+    }
   }, [
     panel,
+    annotation,
     discussionPending,
     changingStatus,
+    handoffSelected,
     activeThread,
     listed,
-    view.threadPresentations,
     setActiveThread,
   ]);
   const position =
     activeThread === null ? -1 : listed.findIndex((t) => threadKey(t) === activeThread);
   const neighbour = (offset: -1 | 1) => (position < 0 ? undefined : listed[position + offset]);
+  // The thread a card opened (#7089), followed by the caption's arrows: Escape takes that view back
+  // to the list. A view a marker, a notification or a kept draft opened closes Comments on Escape and
+  // returns focus to its opener, as before; Back always shows the list.
+  const cardThread = useRef<string | null>(null);
+  useEffect(() => {
+    if (panel !== 'comments') cardThread.current = null;
+  }, [panel]);
+  const fromCard = !listing && activeThread !== null && activeThread === cardThread.current;
+  /** Leaves a thread's view for the list, on that thread's card (#7089). */
+  const backToList = () => {
+    const card = activeThread;
+    // The view is left: a later marker opening the same thread is not a card's.
+    cardThread.current = null;
+    showList();
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(`.tmt-thread-card[data-thread-id="${CSS.escape(card ?? '')}"]`)
+        ?.focus({ preventScroll: true }),
+    );
+  };
   const openNeighbour = (offset: -1 | 1) => {
     const thread = neighbour(offset);
-    if (thread) openThread(thread.ref);
+    if (!thread) return;
+    if (fromCard) cardThread.current = threadKey(thread);
+    openThread(thread.ref);
   };
   const openThreads = discussionPending ? undefined : openThreadCount(view.threads ?? []);
   const fileCount = view.attachments?.length ?? 0;
@@ -2472,15 +2249,17 @@ function OpenPage({
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
   const [state, setState] = useState<RenderState | 'loading'>('loading');
-  // The owner renames a ready page that is not archived, here or from More (#6709).
-  const canRename =
+  // Metadata admission precedes the body renderer's readiness. The icon tile belongs to the
+  // admitted title row, so a history restore does not first lay the row out without it.
+  const canSetIcon =
     !design &&
     !!snapshot.binding?.canMetadata?.() &&
     !!snapshot.binding?.metadata &&
     !!snapshot.binding?.metadataRevision &&
-    state === 'ready' &&
     !archived &&
     !liveError;
+  // The owner renames a ready page, here or from More (#6709).
+  const canRename = canSetIcon && state === 'ready';
   // The list's Rename… opened this page: its title starts in edit once it can be renamed.
   useEffect(() => {
     if (!canRename || renameOnOpen.page !== snapshot.id) return;
@@ -2489,6 +2268,31 @@ function OpenPage({
   }, [canRename, snapshot.id]);
   // Read once, so the annotation windows below keep its narrowing.
   const pageBinding = snapshot.binding;
+  const sidePanelOpen =
+    panel === 'comments' || panel === 'chat' || panel === 'tidy' || panel === 'resources';
+  // Closing the panel puts its window away with its draft kept; nothing floats in its place. A window
+  // whose Resolve is still in flight cannot close yet, so it goes once that settles: the panel never
+  // leaves an invisible window, its highlight and a hidden Annotate behind (#7064).
+  const sidePanelWasOpen = useRef(sidePanelOpen);
+  const closeWhenSettled = useRef(false);
+  useEffect(() => {
+    if (sidePanelWasOpen.current && !sidePanelOpen && annotationRef.current)
+      closeWhenSettled.current = true;
+    if (sidePanelOpen) closeWhenSettled.current = false;
+    sidePanelWasOpen.current = sidePanelOpen;
+    if (!closeWhenSettled.current || changingStatus) return;
+    closeWhenSettled.current = false;
+    if (annotationRef.current) closeRef.current(false);
+  }, [sidePanelOpen, changingStatus, annotationRef, closeRef]);
+  // Author loading does not block discussion: sends use the captured quote.
+  const discussionBlocked =
+    archived || !!liveError || state === 'failed' || state === 'navigation' || discussionPending;
+  const selectable =
+    view.pageType !== 'shell' &&
+    (!!snapshot.binding?.discussion || !!ensureDiscussion) &&
+    state === 'ready';
+  const canSelect = selectable && !discussionBlocked;
+  const selectionMode = canSelect && selectionRequested;
   // The Annotate control shows for a selection when no window is open.
   const annotationControl =
     !annotation && !!snapshot.binding?.ask && !selectionMode && !liveError && state === 'ready';
@@ -2520,35 +2324,80 @@ function OpenPage({
     );
     if (!thread) return;
     deepThread.current = null;
-    showThread(`${thread.ref.writer}:${thread.ref.id}`);
-    renderer.current?.scrollAnchor(`${thread.ref.writer}:${thread.ref.id}`);
-  }, [showThread, state, snapshot.id, view.threads]);
+    openReferenced.current(thread.ref, { markStatusSeen: false });
+  }, [state, snapshot.id, view.threads]);
 
-  // Author loading does not block discussion: sends use the captured quote.
-  const discussionBlocked =
-    archived || !!liveError || state === 'failed' || state === 'navigation' || discussionPending;
-  const selectable =
-    view.pageType !== 'shell' &&
-    (!!snapshot.binding?.discussion || !!ensureDiscussion) &&
-    state === 'ready';
-  const canSelect = selectable && !discussionBlocked;
-  const tidyCreator = creatorTarget(view);
-  const tidyAvailable =
+  const pageCreator = creatorTarget(view);
+  // Legacy page creation records the recipient ID and its display byline separately.
+  const diagramCreator = pageCreator && {
+    ...pageCreator,
+    label: pageCreator.label ?? view.originalAuthor,
+  };
+  const pageAgentSendAvailable =
     !discussionBlocked && !recoveryRequired && !!pageBinding?.discussion && !!pageBinding.ask;
-  const tidyRequestCurrent =
-    tidySend?.pageId === snapshot.id &&
-    tidySend.binding === pageBinding &&
-    tidySend.request.creator.agentId === tidyCreator?.agentId &&
-    tidySend.request.creator.machineId === tidyCreator?.machineId &&
+  const pageAgentSendCurrent =
+    pageAgentSend?.pageId === snapshot.id &&
+    pageAgentSend.binding === pageBinding &&
+    pageAgentSend.request.creator.agentId === pageCreator?.agentId &&
+    pageAgentSend.request.creator.machineId === pageCreator?.machineId &&
     panel === 'chat' &&
-    tidyAvailable;
+    pageAgentSendAvailable;
   useEffect(() => {
-    if (tidySend && !tidyRequestCurrent) setTidySend(undefined);
-  }, [tidySend, tidyRequestCurrent]);
+    if (pageAgentSend && !pageAgentSendCurrent) setPageAgentSend(undefined);
+  }, [pageAgentSend, pageAgentSendCurrent]);
+  // The rail's Tidy opens the To-dos tab; only the tab's Send asks the page's agent (#7157).
+  const tidyOffered = view.pageType === 'blocks' && !!pageCreator && !archived;
+  // A To-dos tab withdrawn while it shows (the page is archived, or its creator is gone) closes its
+  // panel rather than leaving a selected tab that no longer exists.
+  useEffect(() => {
+    if (!tidyOffered) closeIf('tidy');
+  }, [tidyOffered, closeIf]);
+  // One owner busy state for every action that asks the page's agent (#7157): restrictive only.
+  const ownerActivity = useOwnerActivity(
+    liveError || archived ? undefined : pageBinding?.ask,
+    pageCreator,
+    view.agentActivity,
+  );
+  // The recorded creator's name, else the name its agent row gives it.
+  const ownerName = diagramCreator?.label ?? ownerActivity?.name;
+  const ownerBusy = ownerActivity?.state === 'working' ? text.ownerBusy(ownerName) : undefined;
+  const pageAgentSendBlocked = !pageAgentSendAvailable
+    ? text.tidy.unavailable
+    : ownerBusy
+      ? ownerBusy
+      : pageAgentSend
+        ? text.tidy.sending
+        : chatUnsent
+          ? text.tidy.unsent
+          : !draftsReady
+            ? text.tidy.unavailable
+            : undefined;
+  const sendPageAgent = (body: string, opener: HTMLButtonElement) => {
+    if (chatBusy.current || pageAgentSendBlocked !== undefined || !pageCreator) return;
+    chatOpener.current = opener;
+    const id = crypto.randomUUID();
+    setPageAgentSend({
+      pageId: snapshot.id,
+      binding: pageBinding,
+      request: {
+        id,
+        body,
+        creator: pageCreator,
+        consumed: () =>
+          setPageAgentSend((current) => (current?.request.id === id ? undefined : current)),
+      },
+    });
+    openChat();
+  };
   // Selecting is offered once the threads are verified; until then its button holds its place.
   const selectPending = selectable && discussionPending && !archived && !liveError;
   activateChat.current = () => {
-    if (archived || (panel !== null && panel !== 'chat') || environment.overlayOpen('chat'))
+    // Chat and Comments are one panel's tabs (#7026): from Comments, @ moves to Chat.
+    if (
+      archived ||
+      (panel !== null && panel !== 'chat' && panel !== 'comments') ||
+      environment.overlayOpen('chat')
+    )
       return false;
     if (ensureDiscussion && !snapshot.binding?.discussion) {
       void ensureDiscussion();
@@ -2571,10 +2420,15 @@ function OpenPage({
     // Chat closes during a send like an anchored window: its composer stays mounted and keeps the
     // send (#5870).
     if (panel === 'chat') closeChat();
+    // A selection's window leads Comments (#7026): Escape anywhere in it puts it away and returns to
+    // the page first; the next one closes the panel.
+    else if (annotationRef.current) closeRef.current(true);
     else if (panel === 'comments') {
-      if (!statusBusy.current) closeComments();
-    } else if (annotationRef.current) closeRef.current(true);
-    else if (canSelect) setSelectionMode(false);
+      // A thread's view goes back to the list first (#7089); the list's Escape closes the panel.
+      if (statusBusy.current) return;
+      if (fromCard) backToList();
+      else closeComments();
+    } else if (selectionRequested) setSelectionMode(false);
   };
   toggleSelectionMode.current = () => {
     if (!canSelect) return;
@@ -2583,8 +2437,8 @@ function OpenPage({
     else setSelectionMode((enabled) => !enabled);
   };
   useEffect(() => {
-    renderer.current?.selectionMode(canSelect && selectionMode);
-  }, [canSelect, selectionMode]);
+    renderer.current?.selectionMode(selectionMode);
+  }, [selectionMode]);
   /** Reports a block, or text in it, as the selection, placed at `rect` (#6449, #6611). */
   const selectBlock = (value: string | undefined, block: HTMLElement, rect: DOMRect) => {
     const surface = host.current?.parentElement;
@@ -2613,7 +2467,6 @@ function OpenPage({
   // offers the same Annotate control an HTML page's selection does, without Selection mode (#6611).
   const blockPage = view.pageType === 'blocks';
   const workspace = useRef<HTMLDivElement>(null);
-  useStructuredDiscussionLayout(workspace, blockPage && panel === 'comments');
   useEffect(() => {
     if (!blockPage || !canSelect || selectionMode) return;
     let reported = false;
@@ -2661,7 +2514,7 @@ function OpenPage({
   }, [blockPage, annotating]);
   // The composer takes focus from the editor, which drops the selection; a decoration keeps the
   // quoted text marked while its window is open, as an HTML page's frame keeps its selection.
-  const quoting = !!annotation && !annotation.thread && blockPage;
+  const quoting = !!annotation && blockPage;
   useEffect(() => {
     const range = blockQuote.current;
     if (!quoting || !range || range.collapsed || typeof Highlight === 'undefined') return;
@@ -2700,7 +2553,7 @@ function OpenPage({
         event.key === 'Escape' &&
         !panelsRef.current.panel &&
         !annotationRef.current &&
-        !selectionMode
+        !selectionRequested
       )
         return;
       event.preventDefault();
@@ -2710,7 +2563,15 @@ function OpenPage({
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  }, [canSelect, selectionMode, annotate, annotationRef, currentSelector, currentRectangle]);
+  }, [
+    canSelect,
+    selectionMode,
+    selectionRequested,
+    annotate,
+    annotationRef,
+    currentSelector,
+    currentRectangle,
+  ]);
   const { read: readingHint, anchor } = search;
   const {
     readings,
@@ -2820,10 +2681,15 @@ function OpenPage({
       signal: AbortSignal,
       theme?: Theme,
       onReady?: () => void,
+      fit?: boolean,
+      onFitWidth?: (width: number) => void,
     ) =>
       mountRenderer(frameHost, source, {
         signal,
         fitContent: true,
+        // A mockup's frame carries no page markers: it uses its stage's whole width (#7244).
+        inlinePreview: true,
+        ...(fit ? { mockupFit: true, onFitWidth } : {}),
         theme,
         onState: () => onReady?.(),
         onLink: requestPageLink,
@@ -2875,8 +2741,12 @@ function OpenPage({
     setState,
     toolbar,
     workBandSize,
+    // A phone's bar of page tools runs along the window's bottom (#7026).
+    viewportBottom: () => {
+      const bar = document.querySelector('.tmt-side-rail')?.getBoundingClientRect();
+      return bar && bar.top > innerHeight / 2 ? Math.max(0, innerHeight - bar.top) : 0;
+    },
     // The FAB group and its margin, measured from the window's bottom.
-    dockReserve: dockPlacement.bottom + dockPlacement.height,
     // A page of blocks finds its own block from the link (#6749); the HTML renderer never looks
     // for it as a passage.
     anchor: view.pageType === 'blocks' ? undefined : anchor,
@@ -2895,6 +2765,7 @@ function OpenPage({
     handlers: {
       onTaskCheckbox: taskCheckbox.nominate,
       onSelection,
+      onContentClick,
       onAnnotate: annotate,
       onToggleSelectionMode: () => toggleSelectionMode.current(),
       onKey: (key) => {
@@ -2908,16 +2779,14 @@ function OpenPage({
           (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
         );
         if (thread) {
-          // A direct reference can name a resolved thread or one outside the current filter.
-          if (!listed.some((item) => threadKey(item) === id)) setThreadFilter('all');
           if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
-          openThread(thread.ref);
+          openReferenced.current(thread.ref);
         }
       },
       onOpenList: (id) => {
         if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
         if (annotationRef.current) closeRef.current(false);
-        panelsRef.current.show('comments');
+        panelsRef.current.showList();
       },
       onAttachmentDownload: (id) => attachmentDownload.request(id),
       onImageDownload: (image) => attachmentDownload.requestImage(image),
@@ -2990,26 +2859,37 @@ function OpenPage({
       },
     };
   }, []);
-  const [htmlGutter, setHtmlGutter] = useState(false);
-  // The collapsed side menu's outline strip needs only its own 40px of gutter (#6833).
-  const [htmlStripGutter, setHtmlStripGutter] = useState(false);
+  const [htmlCanvasWidth, setHtmlCanvasWidth] = useState(0);
+  const [htmlStripFits, setHtmlStripFits] = useState(false);
+  const [structuredPinFits, setStructuredPinFits] = useState(false);
   useEffect(() => {
-    const node = host.current;
+    const node = workspace.current;
     if (!node) return;
-    const markerLane = 28;
-    const authorColumn = 1280;
-    const outlineAndGap = 228;
-    const strip = 40;
-    const measure = () => {
-      const gutter = (node.clientWidth - markerLane - authorColumn) / 2;
-      setHtmlGutter(view.layout === 'column' && gutter >= outlineAndGap);
-      setHtmlStripGutter(view.layout === 'column' && gutter >= strip);
-    };
+    const kind = embedded ? 'structured-embedded' : 'structured-shell';
+    const measure = () => setStructuredPinFits(pinnedOutlineFits(node.clientWidth, kind));
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     measure();
     return () => observer.disconnect();
-  }, [host, view.layout]);
+  }, [embedded]);
+  useEffect(() => {
+    const canvas = host.current?.parentElement;
+    if (!canvas) return;
+    // The canvas does not shrink when the frame makes room for the outline.
+    const measure = () => {
+      const railWidth = parseFloat(
+        getComputedStyle(canvas).getPropertyValue('--tmt-ui-side-rail-width'),
+      );
+      setHtmlCanvasWidth(canvas.clientWidth);
+      setHtmlStripFits(htmlOutlineStripFits(canvas.clientWidth, railWidth));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    measure();
+    return () => observer.disconnect();
+  }, [host]);
+  const htmlOutlineAtEdge =
+    railCollapsed && view.layout === 'column' && wideOutline && htmlStripFits;
   // Resolving hides the margin marker; Reopen restores it. Resolved history stays in Comments.
   // A reply or a status change elsewhere leaves this list as it was, so the document is not told
   // to highlight again.
@@ -3044,17 +2924,70 @@ function OpenPage({
     closeRef.current(true);
     showTemplateToast(text.blockDelete.remote);
   }, [view.blocks, annotationRef, closeRef, showTemplateToast]);
-  // A structured page counts its sections from the blocks it holds (#6687): a checked to-do or a
-  // heading marked done shows at once, here and in another browser; an HTML page's come from the
+  // A structured page counts its sections from the blocks it holds (#6687): a checked to-do or an
+  // answered question shows at once, here and in another browser; an HTML page's come from the
   // serve, which reads its source.
   // The editor's drawn page includes this tab's changes still on their way to the serve.
   const [drawnBlocks, setDrawnBlocks] = useState<readonly BlockRecord[]>();
+  // The page's own status (its bar chip, details and band): on a page of blocks, the outline marks
+  // the waiting questions, so the status names the rest of the work (#6997).
+  const ownFacts = useMemo(
+    () =>
+      view.workFacts?.ownState
+        ? { ...view.workFacts, state: view.workFacts.ownState }
+        : view.workFacts,
+    [view.workFacts],
+  );
+  // A question block waits while its registered question has no answer (#6997). Keyed by the IDs, so
+  // the set (and the sections counted from it) changes only when an answer does.
+  const waitingKey = (verifiedQuestionStates(view) ?? [])
+    .filter((question) => question.state === 'open')
+    .map((question) => question.id)
+    .join('\n');
+  const waitingQuestions = useMemo(
+    () => new Set(waitingKey ? waitingKey.split('\n') : []),
+    [waitingKey],
+  );
+  // The flat shell takes the block identity only after its heading has scrolled above the bar.
+  const [headingInView, setHeadingInView] = useState(true);
+  const [scrolled, setScrolled] = useState(false);
+  // Any page that scrolls the window passes its content under the bare bar (Ben, 12-02).
+  useLayoutEffect(() => {
+    const update = () => setScrolled(window.scrollY > 0);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, []);
+  useEffect(() => {
+    const heading = workspace.current?.querySelector<HTMLElement>('.page-mobile-title h1');
+    if (!heading) {
+      setHeadingInView(false);
+      return;
+    }
+    const top = Math.round(toolbar.current?.getBoundingClientRect().bottom ?? 0);
+    const observer = new IntersectionObserver(
+      ([entry]) =>
+        setHeadingInView(pageHead ? entry!.boundingClientRect.bottom > top : entry!.isIntersecting),
+      { rootMargin: `-${top}px 0px 0px 0px` },
+    );
+    observer.observe(heading);
+    return () => observer.disconnect();
+  }, [snapshot.id, view.title, renaming, pageHead]);
+  // The page summary counts its to-dos from the visible block projection.
+  const pageTodos = useMemo(
+    () => (view.pageType === 'blocks' ? pageTodoCount(drawnBlocks ?? structuredBlocks) : undefined),
+    [view.pageType, drawnBlocks, structuredBlocks],
+  );
+  const todoGroups = useMemo(
+    () => (view.pageType === 'blocks' ? pageTodoGroups(drawnBlocks ?? structuredBlocks) : []),
+    [view.pageType, drawnBlocks, structuredBlocks],
+  );
   const pageSections = useMemo(
     () =>
       view.pageType === 'blocks'
-        ? liveSections(drawnBlocks ?? structuredBlocks, view.workFacts?.sections)
+        ? liveSections(drawnBlocks ?? structuredBlocks, view.workFacts?.sections, waitingQuestions)
         : view.workFacts?.sections,
-    [view.pageType, drawnBlocks, structuredBlocks, view.workFacts?.sections],
+    [view.pageType, drawnBlocks, structuredBlocks, view.workFacts?.sections, waitingQuestions],
   );
   const sectionsById = useMemo(
     () => new Map((pageSections ?? []).map((section) => [section.id, section])),
@@ -3064,10 +2997,30 @@ function OpenPage({
     () =>
       structuredBlocks.flatMap((block) =>
         block.type === 'heading' && block.text?.trim()
-          ? [{ id: block.id, title: block.text.trim(), level: block.props.level === 3 ? 3 : 2 }]
+          ? [
+              {
+                id: block.id,
+                title: block.text.trim(),
+                level: block.props.level === 3 ? 3 : 2,
+                ...(isTopic(block) && { topic: true }),
+              },
+            ]
           : [],
       ),
     [structuredBlocks],
+  );
+  // Display-only counts for headings past liveSections's 64-section contract cap (#7108).
+  const outlineExtraCounts = useMemo(
+    () =>
+      view.pageType === 'blocks'
+        ? outlineSectionCounts(drawnBlocks ?? structuredBlocks)
+        : undefined,
+    [view.pageType, drawnBlocks, structuredBlocks],
+  );
+  // The To-dos tab names each heading's progress as the page outline does (#7157): one count.
+  const todoCounts = useMemo(
+    () => sectionCountLabels(sectionsById.values(), outlineExtraCounts ?? []),
+    [sectionsById, outlineExtraCounts],
   );
   const locateBlockQuote = (quote: QuoteSelector) => {
     const candidates = structuredBlocks.filter((block) => {
@@ -3087,6 +3040,39 @@ function OpenPage({
     const block = structuredBlocks.find((candidate) => candidate.id === anchor.block);
     return block?.id;
   };
+  const blockDeepLink = useCallback(
+    (block: string) =>
+      new URL(
+        routing.pageHref(snapshot.id, { anchor: `block-${block}` }),
+        new URL(window.location.pathname, window.location.origin),
+      ).href,
+    [routing, snapshot.id],
+  );
+  const copyBlockLink = useCallback(
+    async (block: string) => {
+      try {
+        await navigator.clipboard.writeText(blockDeepLink(block));
+        showTemplateToast(text.blockActions.linkCopied);
+      } catch {
+        showTemplateToast(text.blockActions.linkCopyFailed);
+      }
+    },
+    [blockDeepLink, showTemplateToast],
+  );
+  const replyBlockScope = useMemo(
+    () =>
+      view.pageType === 'blocks' && view.blocks
+        ? {
+            pageId: snapshot.id,
+            blocks: new Map(structuredBlocks.map((block) => [block.id, block])),
+            rowIds: new Set(
+              Object.keys(view.blocks).filter((id) => view.blocks?.[id].type === 'row'),
+            ),
+            hrefForBlock: blockDeepLink,
+          }
+        : undefined,
+    [snapshot.id, structuredBlocks, view.pageType, view.blocks, blockDeepLink],
+  );
   // A block anchor whose block the page deleted (#6725); HTML anchors are never gone.
   const anchorGone = (anchor: ThreadAnchor) =>
     view.pageType === 'blocks' && 'block' in anchor && !!view.blocks?.[anchor.block]?.deleted;
@@ -3112,7 +3098,7 @@ function OpenPage({
   }
 
   const blockAnchors = (() => {
-    const found = new Map<string, { id: string; ordinal: number; open: boolean }[]>();
+    const found = new Map<string, StructuredAnnotation[]>();
     if (view.pageType !== 'blocks' || !view.blocks) return found;
     for (const thread of view.threads ?? []) {
       if (thread.deleted || isChatThread(thread) || !thread.anchor) continue;
@@ -3122,7 +3108,7 @@ function OpenPage({
       const ordinal = numbers.get(id);
       if (ordinal === undefined) continue;
       const list = found.get(blockId) ?? [];
-      list.push({ id, ordinal, open: !thread.resolved });
+      list.push({ id, ordinal, open: !thread.resolved, quote: anchorQuote(thread.anchor) });
       found.set(blockId, list);
     }
     return found;
@@ -3204,14 +3190,8 @@ function OpenPage({
     quietThread,
     unsentHighlights,
   ]);
-  // The passage of the thread whose window or Discussion view is open takes the page's selected look; a window for a new
-  // quote or none leaves every passage at rest. The anchors are a dependency so that a thread opened
-  // as it is created is selected once the frame holds its passage.
-  const openThreadId = annotation?.thread
-    ? `${annotation.thread.writer}:${annotation.thread.id}`
-    : discussedThread
-      ? activeThread
-      : null;
+  // The selected Discussion marks its passage as soon as the renderer has the anchor.
+  const openThreadId = discussedThread ? activeThread : null;
   useEffect(() => {
     if (state !== 'ready') return;
     renderer.current?.select(openThreadId);
@@ -3222,7 +3202,9 @@ function OpenPage({
   const endedNotice = endedError && (
     <div className="drawer-recovery" role="status" data-tone={endedPresentation?.state}>
       <span className="drawer-recovery-state">
-        <span aria-hidden="true">{endedPresentation?.state === 'inactive' ? '○ ' : '✗ '}</span>
+        <span aria-hidden="true">
+          {endedPresentation?.state === 'inactive' ? '○ ' : `${FAILED_MARK} `}
+        </span>
         {text.blocked}
       </span>
       <EndedBody
@@ -3260,17 +3242,54 @@ function OpenPage({
         ])
       : undefined,
     activate: (event) => {
-      if (panel || annotationRef.current?.thread || statusBusy.current) return false;
+      if (panel || statusBusy.current) return false;
       if (event.destination === 'Chat') {
         if (annotationRef.current) closeRef.current(false);
         openChat();
       } else if (event.destination === 'Answer') {
         return questionLayer.activateNotification(event);
-      } else if (event.thread) openThread(event.thread);
+      } else if (event.thread) openReferenced.current(event.thread);
       else return false;
       return true;
     },
   });
+  const [resourceReveal, setResourceReveal] = useState<{ page: string; request: ReplyReveal }>();
+  const resourceRequest = resourceReveal?.page === snapshot.id ? resourceReveal.request : undefined;
+  useEffect(() => {
+    if (!resourceRequest) return;
+    const timeout = setTimeout(() => {
+      setResourceReveal((current) => (current?.request === resourceRequest ? undefined : current));
+    }, REPLY_REVEAL_WAIT_MS);
+    return () => clearTimeout(timeout);
+  }, [resourceRequest]);
+  const resourceContext = useMemo(
+    () => ({
+      base: publicEntry() ? entryMount().href : location.href,
+      space: space ?? '',
+      page: snapshot.id,
+      shell: inShell(),
+      hrefForPage: (id: string, anchor?: string) =>
+        new URL(routing.pageHref(id, anchor ? { anchor } : undefined), location.href).href,
+      blockScope: replyBlockScope,
+    }),
+    [space, snapshot.id, replyBlockScope, routing],
+  );
+  const openResourceSource = (source: ResourceOccurrence) => {
+    if (statusBusy.current) return;
+    let destination: string;
+    if (source.chat) {
+      if (annotationRef.current) closeRef.current(false);
+      openChat();
+      destination = 'Chat';
+    } else if (source.thread) {
+      openReferenced.current(source.thread, { revealInPage: false });
+      destination = threadNotificationDestination(source.thread.writer, source.thread.id);
+    } else return;
+    setResourceReveal({
+      page: snapshot.id,
+      request: { id: crypto.randomUUID(), destination, recordKey: source.recordKey },
+    });
+  };
   const filterLabels: Record<ThreadFilter, string> = {
     open: text.commentsViewOpen,
     needs: text.needsYouWord,
@@ -3292,14 +3311,17 @@ function OpenPage({
         role: 'menuitemradio' as const,
         checked: key === threadFilter,
       }))}
+      // A thread's view stays while the new filter lists it on its own merits; otherwise Comments
+      // shows the list (#7089). Needs you keeps a viewed thread only once it is there.
       onSelect={(filter) => {
         setThreadFilter(filter);
-        const first = firstThread(
-          listedThreads(view.threads ?? [], numbers, filter, null, view.threadPresentations),
-          view.threadPresentations,
-        );
-        if (first) openThread(first.ref, { revealInPage: false });
-        else setActiveThread(null);
+        if (
+          activeThread !== null &&
+          !listedThreads(view.threads ?? [], numbers, filter, null, view.threadPresentations).some(
+            (thread) => threadKey(thread) === activeThread,
+          )
+        )
+          setActiveThread(null);
       }}
     />
   );
@@ -3352,7 +3374,7 @@ function OpenPage({
       owner={view.owner}
       // A viewer's sub-pages stand alone; its parent is in the page menu.
       beforeSubpages={viewer ? undefined : hierarchy.parent}
-      workFacts={view.workFacts}
+      workFacts={ownFacts}
       blockedReason={view.blocked}
       pageState={view.state === undefined ? (view.pageState ?? 'todo') : view.state}
       binding={archived || liveError ? undefined : snapshot.binding}
@@ -3409,7 +3431,7 @@ function OpenPage({
   // What the row under the title showed, now opened from the bar's status chip (#6652).
   const barDetails = (sheet: boolean, close: () => void) => (
     <PageStatusDetails
-      facts={view.workFacts}
+      facts={ownFacts}
       blocked={view.blocked}
       owner={view.owner}
       priority={view.priority}
@@ -3432,6 +3454,41 @@ function OpenPage({
       }
     />
   );
+  // The rail's Chat and Comments buttons, and the panel's tabs, open the same way (#7026).
+  const toggleTidy = () => {
+    if (selectionRequested) setSelectionMode(false);
+    toggle('tidy');
+  };
+  const toggleChat = () => {
+    if (selectionRequested) setSelectionMode(false);
+    if (ensureDiscussion && !snapshot.binding?.discussion) {
+      void ensureDiscussion();
+      return;
+    }
+    if (panel !== 'chat') chatOpener.current = floatingChat.current;
+    toggle('chat');
+  };
+  /** Comments again as it was (#7064). A thread's view that shows again is seen: like opening it,
+   * this acknowledges its new status, so its New and the rail's dot clear. A selection's window
+   * (`windowLeads`) or the cards (#7089) lead Comments instead, and acknowledge nothing; so does a
+   * thread that left the filter meanwhile (resolved under Open), since Comments returns to its
+   * cards rather than showing it. */
+  function showComments(windowLeads: boolean) {
+    panelsRef.current.show('comments');
+    if (windowLeads || panelsRef.current.listing) return;
+    const thread = listed.find((value) => threadKey(value) === panelsRef.current.activeThread);
+    if (thread) snapshot.binding?.markThreadStatusSeen?.(thread.ref);
+  }
+  const toggleComments = () => {
+    if (selectionRequested) setSelectionMode(false);
+    discussionMarkerOpener.current = null;
+    // Switching from Chat, or back to a new thread's window, keeps what Comments holds: every tab
+    // stays mounted (#7064). Otherwise the rail opens Comments on its list (m3, #7089); a marker, a
+    // notification or a kept draft's Open goes to a thread instead.
+    if (panel === 'chat' || (panel !== 'comments' && annotation)) showComments(!!annotation);
+    else if (panel === 'comments') toggle('comments');
+    else showList();
+  };
   const content = (
     <section
       className="page"
@@ -3443,7 +3500,6 @@ function OpenPage({
         suspended={
           notifications.activating ||
           panel !== null ||
-          !!annotation?.thread ||
           notifications.modalCount > 0 ||
           recoveryRequired ||
           quickSwitcher?.open === true
@@ -3462,31 +3518,37 @@ function OpenPage({
                   {text.templates.templateChip}
                 </span>
               )}
-              {/* The page's number, title, status and labels stay in the bar while it scrolls
-                  (#6611); #6520 had left only the product and the author there. */}
-              <PageBarSummary
-                facts={view.workFacts}
-                status={barStatus}
-                subpages={
-                  viewerSubpages ? workBand(false, undefined, { defaultOpen: false }) : undefined
-                }
-                labels={barLabels}
-                details={workControls ? barDetails : undefined}
-                onLabels={openProjects}
-              />
+              {(!pageHead || viewerSubpages) && (
+                <PageBarSummary
+                  facts={ownFacts}
+                  todos={pageTodos}
+                  status={barStatus}
+                  subpages={
+                    viewerSubpages ? workBand(false, undefined, { defaultOpen: false }) : undefined
+                  }
+                  labels={pageHead ? [] : barLabels}
+                  details={workControls ? barDetails : undefined}
+                  onLabels={openProjects}
+                  away={scrolled}
+                />
+              )}
             </>
-          }
-          crumb={
-            // With the side menu collapsed, the bar leads with the way back: Work, then the page's
-            // project (#6833).
-            railCollapsed ? (
-              <PagePath routing={routing} project={scope ?? barLabels[0]} />
-            ) : scope === undefined ? undefined : (
-              routing.scopeCrumb(scope)
-            )
           }
           barRef={toolbar}
           page
+          pageRoute
+          structuredPage={pageHead}
+          pillAgent={
+            ownerActivity
+              ? { name: ownerName ?? text.pageAgent, state: ownerActivity.state }
+              : undefined
+          }
+          pillSummary={
+            barStatus ? { status: pageStatusIdentity(ownFacts), progress: pageTodos } : undefined
+          }
+          titleIcon={view.icon}
+          onTitleIcon={canSetIcon ? setPageIcon : undefined}
+          titleAway={headingInView}
           title={view.title || snapshot.title || text.unknownPageTitle}
           // The page's heading is its own title below; the bar repeats it without a second h1.
           accessibleTitle={view.title || snapshot.title || text.unknownPageTitle}
@@ -3501,7 +3563,6 @@ function OpenPage({
             ) : undefined
           }
           remote={{ deviceName: transport.backendName }}
-          home={routing.home}
           status={
             <div className="page-header-meta">
               {attentionVersions.failed && <span role="status">{text.needsYouUnavailable}</span>}
@@ -3597,104 +3658,6 @@ function OpenPage({
                   />
                 </span>
               )}
-              <PageHeaderActions
-                template={
-                  transport.management &&
-                  snapshot.binding?.canMetadata?.() &&
-                  state === 'ready' &&
-                  !archived &&
-                  !liveError &&
-                  !view.pageType
-                    ? view.template
-                      ? 'template'
-                      : 'save'
-                    : undefined
-                }
-                files={fileCount}
-                readOnly={archived}
-                access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
-                canExport={!!snapshot.binding && !liveError && !archived}
-                canManage={!!transport.management}
-                canFiles={!!snapshot.binding?.files}
-                canProjects={!!transport.management}
-                canArchive={!!transport.management && !archived && !liveError}
-                canMove={
-                  !!snapshot.binding?.work &&
-                  !!snapshot.binding.canWork?.() &&
-                  !archived &&
-                  !liveError
-                }
-                canAddSubpage={
-                  !design &&
-                  !hierarchy.hasSubpages &&
-                  !!snapshot.binding?.work &&
-                  !!snapshot.binding.canWork?.() &&
-                  !archived &&
-                  !liveError
-                }
-                canSetPageState={
-                  !design &&
-                  !!snapshot.binding?.canWork?.() &&
-                  !!snapshot.binding?.canMetadata?.() &&
-                  !!snapshot.binding?.metadata &&
-                  !!snapshot.binding?.metadataRevision &&
-                  (view.state === undefined ? view.pageState : view.state) != null &&
-                  state === 'ready' &&
-                  !archived &&
-                  !liveError
-                }
-                canRename={canRename}
-                parentTitle={hierarchy.parentPage?.title}
-                subpageCount={viewerSubpages && compactBar ? hierarchy.subpageCount : undefined}
-                pin={pin}
-                creatorLabel={creatorName(view)}
-                showSource={view.pageType !== 'blocks'}
-                onConvert={
-                  snapshot.binding?.canMetadata?.() &&
-                  state === 'ready' &&
-                  !archived &&
-                  !liveError &&
-                  !view.pageType &&
-                  !view.template
-                    ? () => void openConversion('convert')
-                    : undefined
-                }
-                onRevert={
-                  snapshot.binding?.canMetadata?.() &&
-                  state === 'ready' &&
-                  !archived &&
-                  !liveError &&
-                  view.pageType === 'blocks' &&
-                  view.convertedAt !== undefined
-                    ? () => void openConversion('revert')
-                    : undefined
-                }
-                onSelect={(action) => {
-                  if (action === 'subpages') {
-                    setViewerSheet(true);
-                  } else if (action === 'open-parent' && hierarchy.parentPage) {
-                    routing.open(`/pages/${hierarchy.parentPage.id}`);
-                  } else if (action === 'add-subpage') {
-                    setAddingSubpage(true);
-                  } else if (action === 'page-state') {
-                    setManualStateOpen(true);
-                  } else if (action === 'rename') {
-                    setRenaming(true);
-                  } else if (action === 'put-under') {
-                    setChoosingParent(true);
-                  } else if (action === 'archive') {
-                    setPageOperation('page.archive');
-                  } else if (action === 'creator' || action === 'questions') {
-                    close();
-                    setMetadataDialog(action);
-                  } else if (action === 'projects') openProjects(moreButtonRect());
-                  else if (action === 'pin') requestPin('toggle');
-                  else if (action === 'template-save') setTemplateDialog('save');
-                  else if (action === 'template-settings') setTemplateDialog('settings');
-                  else if (action === 'template-remove') setTemplateDialog('remove');
-                  else toggle(action);
-                }}
-              />
             </>
           }
         />
@@ -3966,11 +3929,30 @@ function OpenPage({
                 ) : undefined
               }
               onSize={setWorkBandSize}
+              headRow={pageHead}
               rename={
                 canRename
                   ? { editing: renaming, onEditing: setRenaming, onSave: renamePage }
                   : undefined
               }
+              icon={view.icon}
+              onIcon={canSetIcon ? setPageIcon : undefined}
+              meta={{
+                author: view.creator?.agent.name ?? view.originalAuthor,
+                updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
+                nowMs: view.workFacts?.asOfMs ?? Date.now(),
+                status: pageHead && (barStatus || barLabels.length > 0) && (
+                  <PageBarSummary
+                    placement="meta"
+                    facts={ownFacts}
+                    todos={pageTodos}
+                    status={barStatus}
+                    labels={barLabels}
+                    details={barDetails}
+                    onLabels={openProjects}
+                  />
+                ),
+              }}
             />
             {/* The project picker and the Add sub-page window, opened from the bar, its sheet and
                 the page menu (#6652); neither draws anything until asked. */}
@@ -4072,14 +4054,19 @@ function OpenPage({
             <div
               ref={htmlOutline}
               className="html-outline"
-              data-compact={(!htmlGutter && !(railCollapsed && htmlStripGutter)) || undefined}
+              data-theme={pageScheme}
+              data-compact={!htmlOutlineAtEdge || undefined}
             >
               <PageOutline
                 headings={htmlHeadings}
                 locate={locateHtmlHeading}
-                compact={!htmlGutter}
+                compact
                 sections={htmlSections}
-                collapsedRail={railCollapsed && htmlStripGutter}
+                collapsedRail={htmlOutlineAtEdge}
+                inlinePinFits={
+                  htmlOutlineAtEdge && pinnedOutlineFits(htmlCanvasWidth, 'html-column')
+                }
+                waiting={waitingQuestions.size}
               />
             </div>
           )}
@@ -4088,13 +4075,19 @@ function OpenPage({
           )}
           <div className="frame-host" ref={host} hidden={view.pageType === 'blocks'} />
           {view.pageType === 'blocks' && view.blocks && (
-            <div className="structured-layout">
+            <div
+              className="structured-layout"
+              data-chrome-scrolled={mountedBlockPage && scrolled ? '' : undefined}
+            >
               <Suspense fallback={null}>
                 <PageOutline
                   headings={outlineHeadings}
                   locate={locateStructuredHeading}
                   sections={pageSections}
+                  sectionCounts={outlineExtraCounts}
                   collapsedRail={railCollapsed}
+                  inlinePinFits={structuredPinFits}
+                  waiting={waitingQuestions.size}
                 />
                 <div
                   className="structured-page-stage"
@@ -4102,8 +4095,8 @@ function OpenPage({
                   ref={structuredStage}
                   onKeyDownCapture={(event) => {
                     // Selection mode: Tab moves from block to block, never into a block's own
-                    // controls (a to-do's checkbox), and past the last block to the mode's button
-                    // (#6675).
+                    // controls (a to-do's checkbox), and past the last block to the rail's first
+                    // tool (#6675, #7026).
                     const target = event.target as HTMLElement;
                     if (
                       event.key === 'Tab' &&
@@ -4119,7 +4112,9 @@ function OpenPage({
                         next ??
                         (event.shiftKey
                           ? undefined
-                          : document.querySelector<HTMLElement>('.page-floating-actions button'));
+                          : document.querySelector<HTMLElement>(
+                              '.tmt-side-rail button:not(:disabled)',
+                            ));
                       if (to) {
                         event.preventDefault();
                         to.focus();
@@ -4141,7 +4136,7 @@ function OpenPage({
                       button.focus();
                     }
                   }}
-                  data-annotation-mode={(canSelect && selectionMode) || undefined}
+                  data-annotation-mode={selectionMode || undefined}
                 >
                   <LazyStructuredPage
                     key={snapshot.id}
@@ -4152,15 +4147,31 @@ function OpenPage({
                     blocks={view.blocks}
                     todoNumbers={view.todoNumbers}
                     seq={view.seq}
-                    annotationMode={canSelect && selectionMode}
+                    annotationMode={selectionMode}
                     sections={sectionsById}
                     annotations={blockAnchors}
                     onOpenAnnotation={(id) => {
                       const thread = latest.current.threads?.find(
                         (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
                       );
-                      if (thread) openThread(thread.ref, { revealInPage: false });
+                      if (thread) openReferenced.current(thread.ref, { revealInPage: false });
                     }}
+                    diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
+                    diagramTellBlocked={ownerBusy}
+                    onTellDiagram={
+                      pageAgentSendAvailable
+                        ? (id, report, trigger) => {
+                            const block = trigger.closest<HTMLElement>('[data-block-id]');
+                            if (block?.dataset.blockId !== id) return;
+                            blockQuote.current = null;
+                            if (!selectBlock(undefined, block, block.getBoundingClientRect()))
+                              return;
+                            if (currentSelector.current)
+                              wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                            annotate(report);
+                          }
+                        : undefined
+                    }
                     onAnnotateBlock={
                       canSelect
                         ? (value, block, whole) => {
@@ -4179,6 +4190,7 @@ function OpenPage({
                     blockPageHref={(page, block) =>
                       `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`
                     }
+                    onCopyBlockLink={embedded ? undefined : copyBlockLink}
                     pageViewSource={pageViewSource}
                     mountMockup={mountMockup}
                     imageSource={blockImageSource}
@@ -4253,258 +4265,140 @@ function OpenPage({
             </NoticeCard>
           )}
         </div>
-        <BrowserPanel
-          keepMounted
-          focusFallback={environment.focusFallback}
-          open={panel === 'comments'}
-          mode={panelMode}
-          data-floating-discussion=""
-          style={
-            {
-              '--discussion-right': `${dockPlacement.right}px`,
-              '--discussion-bottom': `calc(${dockPlacement.bottom + dockPlacement.height}px + var(--tmt-ui-space-l))`,
-            } as React.CSSProperties
-          }
-          closeLabel={text.discussionClose}
-          closeTooltipLabel={text.discussionClose}
-          title={text.discussion}
-          caption={
-            <>
-              {discussedThread && position >= 0 && (
-                <span className="discussion-position">
-                  {text.discussionPosition(position + 1, listed.length)}
-                </span>
-              )}
-              {threadFilterMenu}
-            </>
-          }
-          headerActions={
-            discussedThread && numbers.get(activeThread!) !== undefined ? (
-              <>
-                <BrowserIconAction
-                  type="button"
-                  variant="text"
-                  label={text.discussionPrevious}
-                  icon={<ChevronLeft />}
-                  disabled={!neighbour(-1)}
-                  onActivate={(event) => {
-                    if (event.isTrusted) openNeighbour(-1);
-                  }}
-                />
-                <BrowserIconAction
-                  type="button"
-                  variant="text"
-                  label={text.discussionNext}
-                  icon={<ChevronRight />}
-                  disabled={!neighbour(1)}
-                  onActivate={(event) => {
-                    if (event.isTrusted) openNeighbour(1);
-                  }}
-                />
-                <span className="discussion-separator" aria-hidden="true" />
-                <span className="discussion-header-slot" ref={setResolveSlot} />
-                <span className="discussion-header-slot" ref={setResolveAllSlot} />
-                <span className="discussion-separator" aria-hidden="true" />
-              </>
-            ) : undefined
-          }
-          data-panel="comments"
-          data-discussion={discussedThread || undefined}
-          onDismiss={(reason) => {
-            if (reason === 'close') closeComments();
-            else escapeAnnotation.current();
-          }}
-        >
-          {endedNotice && <div className="panel-notice">{endedNotice}</div>}
-          {discussionPending && !liveError && (
-            <p role="status" className="discussion-pending">
-              {text.discussionPending}
-            </p>
-          )}
-          <SavedDrafts
-            archived={archived}
-            drafts={
-              discussionPending
-                ? []
-                : [
-                    ...savedDrafts(drafts.current, view.threads),
-                    ...unconfirmedDrafts(drafts.current, 'comment'),
-                  ]
-            }
-            discard={discardDraft}
-            canRestore={(key) => !!commentRecovery(key)}
-            restore={(key) => {
-              const recovery = commentRecovery(key);
-              if (!recovery) return;
-              keepDraft(recovery.targetKey, recovery.edit);
-              discardDraft(key);
-              if (recovery.thread) {
-                if (activeThread === recovery.targetKey)
-                  setCommentRecoveryRevision((revision) => revision + 1);
-                else openThread(recovery.thread.ref, { revealInPage: false });
-              }
-            }}
-          />
-          {draftsUnsaved && (
-            <p role="status" className="annotation-hint saved-drafts-notice">
-              {text.draftsNotSaved}
-            </p>
-          )}
-          {!discussionPending && (
-            <>
-              {agentResolutionNotice && <p role="status">{agentResolutionNotice}</p>}
-              <AskTodoContext.Provider value={askTodos}>
-                <ThreadPanel
-                  connectionPresentation={connectionPresentation}
-                  archived={archived}
-                  creationRecipient={creatorTarget(view)}
-                  hideHeader
-                  numbers={numbers}
-                  key={`discussion:${snapshot.id}:${draftsReady}:${commentRecoveryRevision}`}
-                  threads={(view.threads ?? []).filter((thread) => !isChatThread(thread))}
-                  resolved={resolved}
-                  anchorsChecked={anchorsChecked}
-                  selection={anchorQuote(selector) ?? null}
-                  binding={
-                    liveError?.message === managementChanged
-                      ? undefined
-                      : snapshot.binding?.discussion
-                  }
-                  ask={liveError?.message === managementChanged ? undefined : snapshot.binding?.ask}
-                  title={view.title || snapshot.title}
-                  asks={view.asks ?? []}
-                  active={activeThread}
-                  close={closeComments}
-                  headerSlot={resolveSlot}
-                  batchStatus={
-                    batchStatus?.generation === batchGeneration ? batchStatus.content : null
-                  }
-                  showInPage={(ref) => {
-                    // The panel stays: it is beside or over the page, not a modal that hides it.
-                    const thread = view.threads?.find(
-                      (item) => item.ref.writer === ref.writer && item.ref.id === ref.id,
-                    );
-                    const block = thread?.anchor && locateBlockAnchor(thread.anchor);
-                    if (block)
-                      structuredStage.current
-                        ?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(block)}"]`)
-                        ?.scrollIntoView({ block: 'start' });
-                    else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
-                  }}
-                  presentations={view.threadPresentations}
-                  onStatusChange={
-                    statusCoordinator
-                      ? (thread, resolved) => statusCoordinator.change(thread, resolved)
-                      : undefined
-                  }
-                  onBusy={(busy) => {
-                    statusBusy.current = busy;
-                    setChangingStatus(busy);
-                  }}
-                  draft={(ref) => drafts.current.get(`${ref.writer}:${ref.id}`)}
-                  onDraft={(ref, edit) => keepDraft(`${ref.writer}:${ref.id}`, edit)}
-                  blocked={discussionBlocked}
-                />
-              </AskTodoContext.Provider>
-              <ResolveAllThreads
-                headerSlot={resolveAllSlot}
-                threads={(view.threads ?? []).filter(isOpenThread)}
-                coordinator={
-                  (view.threadPresentations ?? []).some((value) => value.status.controllable)
-                    ? statusCoordinator
-                    : undefined
-                }
-                blocked={discussionBlocked || changingStatus}
-                onReport={(content) =>
-                  setBatchStatus(content === null ? null : { generation: batchGeneration, content })
-                }
-              />
-            </>
-          )}
-        </BrowserPanel>
       </div>
-      {(canSelect || (state === 'ready' && !liveError)) && (
-        <PageFloatingActions
-          host={
-            view.pageType === 'blocks'
-              ? ((host.current?.parentElement as HTMLDivElement | null | undefined) ?? null)
-              : host.current
-          }
-          slots={inlineSlots.positions}
-          enabled={selectionMode}
-          backToPage={() => {
-            const last = annotationBlocks().at(-1);
-            last?.focus();
-            return !!last;
-          }}
-          discussionOpen={!!annotation}
-          panel={panel === 'reference' ? null : panel}
-          toggle={() => toggleSelectionMode.current()}
-          chatUnread={notifications.chatUnread}
-          chatButton={floatingChat}
-          toggleChat={() => {
-            if (selectionMode) setSelectionMode(false);
-            if (ensureDiscussion && !snapshot.binding?.discussion) {
-              void ensureDiscussion();
-              return;
-            }
-            if (panel !== 'chat') chatOpener.current = floatingChat.current;
-            toggle('chat');
-          }}
-          comments={openThreads}
-          unseen={unseenThreads}
-          commentsButton={floatingComments}
-          toggleComments={() => {
-            if (selectionMode) setSelectionMode(false);
-            discussionMarkerOpener.current = null;
-            const selected = (view.threads ?? []).find(
-              (thread) =>
-                !thread.deleted && !isChatThread(thread) && threadKey(thread) === activeThread,
-            );
-            const target = selected ?? firstThread(listed, view.threadPresentations);
-            if (panel !== 'comments' && target) openThread(target.ref, { revealInPage: false });
-            else toggle('comments');
-          }}
-          tidy={
-            view.pageType === 'blocks' && tidyCreator && !archived
-              ? {
-                  disabled: !tidyAvailable || !draftsReady || !!tidySend || chatUnsent,
-                  send(button) {
-                    if (
-                      chatBusy.current ||
-                      !tidyAvailable ||
-                      !draftsReady ||
-                      tidySend ||
-                      chatUnsent
-                    )
-                      return;
-                    if (selectionMode) setSelectionMode(false);
-                    chatOpener.current = button;
-                    const id = crypto.randomUUID();
-                    setTidySend({
-                      pageId: snapshot.id,
-                      binding: pageBinding,
-                      request: {
-                        id,
-                        body: text.tidyChecklistsPrompt,
-                        creator: tidyCreator,
-                        consumed: () =>
-                          setTidySend((current) =>
-                            current?.request.id === id ? undefined : current,
-                          ),
-                      },
-                    });
-                    openChat();
-                  },
-                }
-              : undefined
-          }
-          onPlacement={updateDockPlacement}
-          canSelect={canSelect}
-          selectPending={selectPending}
-        />
-      )}
-      {pageBinding?.discussion && (annotations.length > 0 || annotationControl) && (
+      <PageFloatingActions
+        // The page's More menu is the rail's last control (Ben, 12-02): the column's foot on a
+        // wide window, the phone bar's last item. Routes without the rail keep their own menu; a
+        // Design page is only the renderer, annotations and Chat, so it has none.
+        end={
+          design ? undefined : (
+            <PageHeaderActions
+              template={
+                transport.management &&
+                snapshot.binding?.canMetadata?.() &&
+                state === 'ready' &&
+                !archived &&
+                !liveError &&
+                !view.pageType
+                  ? view.template
+                    ? 'template'
+                    : 'save'
+                  : undefined
+              }
+              files={fileCount}
+              readOnly={archived}
+              access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
+              canExport={!!snapshot.binding && !liveError && !archived}
+              canManage={!!transport.management}
+              canFiles={!!snapshot.binding?.files}
+              canProjects={!!transport.management}
+              canArchive={!!transport.management && !archived && !liveError}
+              canMove={
+                !!snapshot.binding?.work &&
+                !!snapshot.binding.canWork?.() &&
+                !archived &&
+                !liveError
+              }
+              canAddSubpage={
+                !design &&
+                !hierarchy.hasSubpages &&
+                !!snapshot.binding?.work &&
+                !!snapshot.binding.canWork?.() &&
+                !archived &&
+                !liveError
+              }
+              canSetPageState={
+                !design &&
+                !!snapshot.binding?.canWork?.() &&
+                !!snapshot.binding?.canMetadata?.() &&
+                !!snapshot.binding?.metadata &&
+                !!snapshot.binding?.metadataRevision &&
+                (view.state === undefined ? view.pageState : view.state) != null &&
+                state === 'ready' &&
+                !archived &&
+                !liveError
+              }
+              canRename={canRename}
+              parentTitle={hierarchy.parentPage?.title}
+              subpageCount={viewerSubpages && compactBar ? hierarchy.subpageCount : undefined}
+              pin={pin}
+              creatorLabel={creatorName(view)}
+              showSource={view.pageType !== 'blocks'}
+              onConvert={
+                snapshot.binding?.canMetadata?.() &&
+                state === 'ready' &&
+                !archived &&
+                !liveError &&
+                !view.pageType &&
+                !view.template
+                  ? () => void openConversion('convert')
+                  : undefined
+              }
+              onRevert={
+                snapshot.binding?.canMetadata?.() &&
+                state === 'ready' &&
+                !archived &&
+                !liveError &&
+                view.pageType === 'blocks' &&
+                view.convertedAt !== undefined
+                  ? () => void openConversion('revert')
+                  : undefined
+              }
+              onSelect={(action) => {
+                if (action === 'subpages') {
+                  setViewerSheet(true);
+                } else if (action === 'open-parent' && hierarchy.parentPage) {
+                  routing.open(`/pages/${hierarchy.parentPage.id}`);
+                } else if (action === 'add-subpage') {
+                  setAddingSubpage(true);
+                } else if (action === 'page-state') {
+                  setManualStateOpen(true);
+                } else if (action === 'rename') {
+                  setRenaming(true);
+                } else if (action === 'put-under') {
+                  setChoosingParent(true);
+                } else if (action === 'archive') {
+                  setPageOperation('page.archive');
+                } else if (action === 'creator' || action === 'questions') {
+                  close();
+                  setMetadataDialog(action);
+                } else if (action === 'projects') openProjects(moreButtonRect());
+                else if (action === 'pin') requestPin('toggle');
+                else if (action === 'template-save') setTemplateDialog('save');
+                else if (action === 'template-settings') setTemplateDialog('settings');
+                else if (action === 'template-remove') setTemplateDialog('remove');
+                else toggle(action);
+              }}
+            />
+          )
+        }
+        panelId={sidePanelId}
+        scope={environment.toolsScope}
+        usable={canSelect || (state === 'ready' && !liveError)}
+        enabled={selectionMode}
+        backToPage={() => {
+          const last = annotationBlocks().at(-1);
+          last?.focus();
+          return !!last;
+        }}
+        panel={panel === 'reference' ? null : panel}
+        toggle={() => {
+          if (selectPending) setSelectionMode(true);
+          else toggleSelectionMode.current();
+        }}
+        chatUnread={notifications.chatUnread}
+        chatButton={floatingChat}
+        toggleChat={toggleChat}
+        comments={openThreads}
+        unseen={unseenThreads}
+        commentsButton={floatingComments}
+        toggleComments={toggleComments}
+        tidy={tidyOffered ? { toggle: toggleTidy, button: floatingTidy } : undefined}
+        canSelect={canSelect}
+        selectPending={selectPending}
+        selectQueued={selectPending && selectionRequested}
+      />
+      {pageBinding?.discussion && annotationControl && (
         <SelectionAnnotation
           element={selectionLayer}
           host={
@@ -4513,138 +4407,106 @@ function OpenPage({
               : host.current
           }
           structured={view.pageType === 'blocks'}
-          rectangle={annotation?.rectangle ?? rectangle}
+          rectangle={rectangle}
           inset={toolbar.current?.offsetHeight ?? 0}
-          noticeVisible={state === 'navigation' || state === 'failed'}
-          toggleVisible={canSelect}
           open={annotate}
-          expanded={!!annotation}
           control={annotationControl}
-          thread={annotationThread?.threadId}
-          arrivals={
-            annotationThread
-              ? annotationThread.comments.length +
-                (view.asks ?? []).filter(
-                  (ask) => ask.thread === annotationThread.threadId && ask.reply !== undefined,
-                ).length
-              : 0
-          }
-        >
-          {annotations.map((item) => {
-            const shown = item.key === annotation?.key;
-            const itemThread = shown ? annotationThread : threadOf(item);
-            return (
-              <section
-                key={item.key}
-                className="annotation-new"
-                role="dialog"
-                aria-label="Annotate selection"
-                hidden={!shown}
-                ref={shown ? popover : undefined}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === 'Escape' &&
-                    event.isTrusted &&
-                    !event.defaultPrevented &&
-                    !event.repeat &&
-                    !event.nativeEvent.isComposing &&
-                    event.keyCode !== 229 &&
-                    !event.altKey &&
-                    !event.ctrlKey &&
-                    !event.metaKey &&
-                    !event.shiftKey
-                  ) {
-                    event.preventDefault();
-                    escapeAnnotation.current();
-                  }
-                }}
-              >
-                <ThreadWindow
-                  connectionPresentation={connectionPresentation}
-                  archived={archived}
-                  thread={itemThread}
-                  number={
-                    itemThread
-                      ? numbers.get(`${itemThread.ref.writer}:${itemThread.threadId}`)
-                      : undefined
-                  }
-                  anchor={item.selector ?? undefined}
-                  wholeBlock={
-                    !!item.selector && wholeBlocks.current.has(JSON.stringify(item.selector))
-                  }
-                  layout="anchored"
-                  attached={
-                    view.pageType === 'blocks' && !item.thread
-                      ? !!item.selector && !!locateBlockAnchor(item.selector)
-                      : resolved.includes(
-                          item.thread ? `${item.thread.writer}:${item.thread.id}` : '',
-                        )
-                  }
-                  anchorsChecked={anchorsChecked}
-                  selection={anchorQuote(selector) ?? null}
-                  binding={pageBinding.discussion}
-                  ask={pageBinding.ask}
-                  asks={view.asks ?? []}
-                  title={view.title || snapshot.title}
-                  close={() => {
-                    if (annotationRef.current?.key === item.key) closeAnnotation(true);
-                  }}
-                  blocked={discussionBlocked}
-                  observationUnavailable={view.askUnavailable}
-                  status={
-                    itemThread
-                      ? presentationOf(view.threadPresentations, itemThread.ref)?.status
-                      : undefined
-                  }
-                  onStatusChange={
-                    itemThread && statusCoordinator
-                      ? (resolved) => statusCoordinator.change(itemThread, resolved)
-                      : undefined
-                  }
-                  onBusy={(busy) => {
-                    if (annotationRef.current?.key !== item.key) return;
-                    statusBusy.current = busy;
-                    setChangingStatus(busy);
-                  }}
-                  composer={
-                    <>
-                      {item.restored !== undefined && <p className="annotation-hint">Draft kept</p>}
-                      {draftsUnsaved && <p className="annotation-hint">{text.draftsNotSaved}</p>}
-                      {itemThread && <p className="annotation-reply-label">Reply</p>}
-                      <AnnotationInput
-                        connectionPresentation={connectionPresentation}
-                        archived={archived}
-                        creationRecipient={creatorTarget(view)}
-                        binding={pageBinding.ask}
-                        discussion={pageBinding.discussion}
-                        anchor={itemThread ? itemThread.anchor : item.selector}
-                        thread={itemThread}
-                        asks={view.asks ?? []}
-                        title={view.title || snapshot.title}
-                        blocked={discussionBlocked || changingStatus || !!itemThread?.deleted}
-                        recoveryRequired={
-                          recoveryRequired && !changingStatus && !itemThread?.deleted
-                        }
-                        initialEdit={item.restored}
-                        onDraft={(_value, edit) => {
-                          // A hidden window's composer still owns its draft (a failed row's text).
-                          if (annotationRef.current?.key === item.key)
-                            annotationDraft.current = edit;
-                          keepDraft(annotationKey(item), edit);
-                        }}
-                        onBusy={(busy) => annotationSending(item.key, busy)}
-                        onRecorded={() => annotationRecorded(item.key)}
-                        cancel={() => closeAnnotation(true)}
-                        committed={(ref, nextDraft) => continueAnnotation(item.key, ref, nextDraft)}
-                      />
-                    </>
-                  }
-                />
-              </section>
-            );
-          })}
-        </SelectionAnnotation>
+        />
       )}
+      {/* Each selection's thread window lives at the top of Comments (#7026, m3), mounted even
+          while the panel is closed so a send in flight and its draft survive; nothing floats. */}
+      {pageBinding?.discussion &&
+        annotationSlot &&
+        annotations.map((item) => {
+          const shown = item.key === annotation?.key;
+          const annotationWindow = (
+            <section
+              key={item.key}
+              className="annotation-new"
+              role="dialog"
+              aria-label="Annotate selection"
+              hidden={!shown}
+              ref={shown ? popover : undefined}
+              onKeyDown={(event) => {
+                if (
+                  event.key === 'Escape' &&
+                  event.isTrusted &&
+                  !event.defaultPrevented &&
+                  !event.repeat &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229 &&
+                  !event.altKey &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  !event.shiftKey
+                ) {
+                  event.preventDefault();
+                  escapeAnnotation.current();
+                }
+              }}
+            >
+              <ThreadWindow
+                connectionPresentation={connectionPresentation}
+                archived={archived}
+                anchor={item.selector ?? undefined}
+                wholeBlock={
+                  !!item.selector && wholeBlocks.current.has(JSON.stringify(item.selector))
+                }
+                attached={
+                  view.pageType === 'blocks'
+                    ? !!item.selector && !!locateBlockAnchor(item.selector)
+                    : item.htmlAtSelection === htmlVersion
+                }
+                anchorsChecked={anchorsChecked}
+                selection={anchorQuote(selector) ?? null}
+                binding={pageBinding.discussion}
+                ask={pageBinding.ask}
+                asks={view.asks ?? []}
+                title={view.title || snapshot.title}
+                close={() => {
+                  if (annotationRef.current?.key === item.key) closeAnnotation(true);
+                }}
+                blocked={discussionBlocked}
+                observationUnavailable={view.askUnavailable}
+                composer={
+                  <>
+                    {draftsUnsaved && <p className="annotation-hint">{text.draftsNotSaved}</p>}
+                    <AnnotationInput
+                      connectionPresentation={connectionPresentation}
+                      archived={archived}
+                      creationRecipient={item.diagramReport ? diagramCreator : pageCreator}
+                      binding={pageBinding.ask}
+                      discussion={pageBinding.discussion}
+                      anchor={item.selector}
+                      asks={view.asks ?? []}
+                      title={view.title || snapshot.title}
+                      blocked={discussionBlocked || changingStatus}
+                      recoveryRequired={recoveryRequired && !changingStatus}
+                      initialEdit={item.restored}
+                      diagramReport={item.diagramReport}
+                      activation={
+                        item.diagramReport && !diagramCreator && !item.restored && shown
+                          ? { id: item.key, insertMention: true, consumed() {} }
+                          : undefined
+                      }
+                      onDraft={(_value, edit) => {
+                        // A hidden window's composer still owns its draft (a failed row's text).
+                        if (annotationRef.current?.key === item.key) annotationDraft.current = edit;
+                        keepDraft(annotationKey(item), edit);
+                      }}
+                      onBusy={(busy) => annotationSending(item.key, busy)}
+                      onRecorded={() => annotationRecorded(item.key)}
+                      cancel={() => closeAnnotation(true)}
+                      card
+                      committed={(ref, nextDraft) => continueAnnotation(item.key, ref, nextDraft)}
+                    />
+                  </>
+                }
+              />
+            </section>
+          );
+          return createPortal(annotationWindow, annotationSlot, item.key);
+        })}
       {snapshot.binding?.files && (
         <FilesSurface
           notice={endedNotice}
@@ -4697,102 +4559,418 @@ function OpenPage({
           focusFallback={environment.focusFallback}
         />
       )}
-      <AttachmentDropPanel key={`chat-drop:${snapshot.id}`} target="chat" active={panel === 'chat'}>
-        <BrowserPanel
-          keepMounted
-          focusFallback={() => floatingChat.current ?? environment.focusFallback()}
-          open={panel === 'chat'}
-          mode={panelMode}
-          data-floating-discussion=""
-          data-panel="chat"
-          style={
-            {
-              '--discussion-right': `${dockPlacement.right}px`,
-              '--discussion-bottom': `calc(${dockPlacement.bottom + dockPlacement.height}px + var(--tmt-ui-space-l))`,
-            } as React.CSSProperties
-          }
-          title="Chat"
-          caption={text.chatVisible}
-          onDismiss={(reason) => {
-            if (reason === 'close') closeChat();
-            else escapeAnnotation.current();
-          }}
-        >
-          {archived && endedNotice && <div className="panel-notice">{endedNotice}</div>}
-          {chatOpened && discussionPending && !liveError && (
-            <p role="status" className="discussion-pending">
-              {text.discussionPending}
-            </p>
-          )}
-          {chatOpened && !discussionPending && (
-            <ChatPanel
-              connectionPresentation={connectionPresentation}
-              archived={archived}
-              creationRecipient={creatorTarget(view)}
-              key={`chat:${snapshot.id}:${draftsReady}`}
-              initialEdit={drafts.current.get(CHAT_DRAFT)}
-              activation={
-                panel === 'chat' &&
-                draftsReady &&
-                chatActivation &&
-                !discussionBlocked &&
-                !chatBusy.current
-                  ? {
-                      ...chatActivation,
-                      consumed: () => settleChatActivation(chatActivation.id),
+      <BrowserSidePanel
+        id={sidePanelId}
+        open={sidePanelOpen}
+        label={text.tidy.panel}
+        tabs={[
+          {
+            id: 'chat',
+            label: text.chat,
+            tabId: `${sidePanelId}-chat`,
+            panelId: `${sidePanelId}-chat-panel`,
+          },
+          {
+            id: 'comments',
+            label: text.comments,
+            count: openThreads || undefined,
+            tabId: `${sidePanelId}-comments`,
+            panelId: `${sidePanelId}-comments-panel`,
+          },
+          ...(tidyOffered
+            ? [
+                {
+                  id: 'tidy',
+                  label: text.tidy.tab,
+                  tabId: `${sidePanelId}-tidy`,
+                  panelId: `${sidePanelId}-tidy-panel`,
+                },
+              ]
+            : []),
+          {
+            id: 'resources',
+            label: text.resources.tab,
+            tabId: `${sidePanelId}-resources`,
+            panelId: `${sidePanelId}-resources-panel`,
+          },
+        ]}
+        current={panel === 'comments' || panel === 'tidy' || panel === 'resources' ? panel : 'chat'}
+        onTab={(next) => {
+          if (next === panel) return;
+          if (next === 'chat') toggleChat();
+          else if (next === 'tidy') toggleTidy();
+          else if (next === 'resources') show('resources');
+          else toggleComments();
+        }}
+        closeLabel={text.discussionClose}
+        scope={environment.toolsScope}
+        focusFallback={() =>
+          (panel === 'comments'
+            ? floatingComments.current
+            : panel === 'tidy'
+              ? floatingTidy.current
+              : floatingChat.current) ?? environment.focusFallback()
+        }
+        onDismiss={(reason) => {
+          if (panel === 'tidy' || panel === 'resources') close();
+          else if (reason === 'escape') escapeAnnotation.current();
+          else if (panel === 'comments') closeComments();
+          else closeChat();
+        }}
+      >
+        {(tab) => {
+          if (tab.id === 'resources')
+            return {
+              body:
+                panel === 'resources' ? (
+                  <ResourcesPanel
+                    key={snapshot.id}
+                    context={resourceContext}
+                    view={view}
+                    binding={pageBinding}
+                    blocked={archived || !!liveError}
+                    openLink={(href) =>
+                      requestPageLink(
+                        {
+                          type: 'colab.render.link',
+                          renderId: crypto.randomUUID(),
+                          href,
+                          newTab: false,
+                        },
+                        true,
+                      )
                     }
-                  : undefined
-              }
-              onBusy={(busy) => {
-                chatBusy.current = busy;
-              }}
-              quickChatSend={tidyRequestCurrent ? tidySend.request : undefined}
-              onUnsent={setChatUnsent}
-              recovered={chatRecovery}
-              onDraft={(edit) => keepDraft(CHAT_DRAFT, edit)}
-              unsaved={draftsUnsaved}
-              recovery={
-                unconfirmedDrafts(drafts.current, 'chat').length ? (
-                  <SavedDrafts
-                    drafts={unconfirmedDrafts(drafts.current, 'chat')}
-                    discard={discardDraft}
-                    archived={archived}
-                    restore={
-                      archived
-                        ? undefined
-                        : (key) => {
-                            const edit = drafts.current.get(key);
-                            if (!edit) return;
-                            setChatRecovery({
-                              id: key,
-                              edit: structuredClone(edit),
-                              consumed: () => {
-                                discardDraft(key);
-                                setChatRecovery(undefined);
-                              },
-                            });
-                          }
-                    }
-                    restoreDisabled={chatUnsent}
+                    openOriginal={openResourceSource}
                   />
-                ) : undefined
+                ) : null,
+              footer:
+                pageCreator && !archived ? (
+                  <PageAgentSend
+                    label={text.resources.askAgent}
+                    disabled={pageAgentSendBlocked !== undefined}
+                    reason={pageAgentSendBlocked}
+                    send={(button) =>
+                      sendPageAgent(text.resources.updatePrompt, floatingChat.current ?? button)
+                    }
+                  />
+                ) : undefined,
+            };
+          return tab.id === 'tidy'
+            ? {
+                body: <TidyTodos groups={todoGroups} counts={todoCounts} />,
+                // A page without to-dos still offers Send: the agent tidies the whole page (Ben, #7157).
+                footer: (
+                  <PageAgentSend
+                    label={text.tidy.send(ownerName)}
+                    disabled={pageAgentSendBlocked !== undefined}
+                    reason={pageAgentSendBlocked}
+                    send={(button) =>
+                      sendPageAgent(text.tidyChecklistsPrompt, floatingTidy.current ?? button)
+                    }
+                  />
+                ),
               }
-              observationUnavailable={view.askUnavailable}
-              threads={view.threads ?? []}
-              asks={view.asks ?? []}
-              binding={liveError?.message === managementChanged ? undefined : snapshot.binding?.ask}
-              discussion={
-                liveError?.message === managementChanged ? undefined : snapshot.binding?.discussion
-              }
-              title={view.title || snapshot.title}
-              blocked={discussionBlocked}
-              recoveryRequired={recoveryRequired}
-              close={closeChat}
-              escape={() => escapeAnnotation.current()}
-            />
-          )}
-        </BrowserPanel>
-      </AttachmentDropPanel>
+            : tab.id === 'chat'
+              ? {
+                  body: (
+                    <AttachmentDropPanel
+                      key={`chat-drop:${snapshot.id}`}
+                      target="chat"
+                      active={panel === 'chat'}
+                    >
+                      <AttachmentDropRegion className="discussion-region" data-panel="chat">
+                        {archived && endedNotice && (
+                          <div className="panel-notice">{endedNotice}</div>
+                        )}
+                        {chatOpened && discussionPending && !liveError && (
+                          <p role="status" className="discussion-pending">
+                            {text.discussionPending}
+                          </p>
+                        )}
+                        {chatOpened && !discussionPending && (
+                          <ChatPanel
+                            terminalSends={terminalSends}
+                            connectionPresentation={connectionPresentation}
+                            archived={archived}
+                            creationRecipient={creatorTarget(view)}
+                            key={`chat:${snapshot.id}:${draftsReady}`}
+                            initialEdit={drafts.current.get(CHAT_DRAFT)}
+                            activation={
+                              panel === 'chat' &&
+                              draftsReady &&
+                              chatActivation &&
+                              !discussionBlocked &&
+                              !chatBusy.current
+                                ? {
+                                    ...chatActivation,
+                                    consumed: () => settleChatActivation(chatActivation.id),
+                                  }
+                                : undefined
+                            }
+                            onBusy={(busy) => {
+                              chatBusy.current = busy;
+                            }}
+                            quickChatSend={pageAgentSendCurrent ? pageAgentSend.request : undefined}
+                            onUnsent={setChatUnsent}
+                            recovered={chatRecovery}
+                            onDraft={(edit) => keepDraft(CHAT_DRAFT, edit)}
+                            unsaved={draftsUnsaved}
+                            recovery={
+                              unconfirmedDrafts(drafts.current, 'chat').length ? (
+                                <SavedDrafts
+                                  drafts={unconfirmedDrafts(drafts.current, 'chat')}
+                                  discard={discardDraft}
+                                  archived={archived}
+                                  restore={
+                                    archived
+                                      ? undefined
+                                      : (key) => {
+                                          const edit = drafts.current.get(key);
+                                          if (!edit) return;
+                                          setChatRecovery({
+                                            id: key,
+                                            edit: structuredClone(edit),
+                                            consumed: () => {
+                                              discardDraft(key);
+                                              setChatRecovery(undefined);
+                                            },
+                                          });
+                                        }
+                                  }
+                                  restoreDisabled={chatUnsent}
+                                />
+                              ) : undefined
+                            }
+                            observationUnavailable={view.askUnavailable}
+                            threads={view.threads ?? []}
+                            asks={view.asks ?? []}
+                            binding={
+                              liveError?.message === managementChanged
+                                ? undefined
+                                : snapshot.binding?.ask
+                            }
+                            discussion={
+                              liveError?.message === managementChanged
+                                ? undefined
+                                : snapshot.binding?.discussion
+                            }
+                            title={view.title || snapshot.title}
+                            blocked={discussionBlocked}
+                            recoveryRequired={recoveryRequired}
+                            close={closeChat}
+                            escape={() => escapeAnnotation.current()}
+                          />
+                        )}
+                      </AttachmentDropRegion>
+                    </AttachmentDropPanel>
+                  ),
+                }
+              : {
+                  caption: (
+                    <div className="discussion-caption">
+                      {/* A thread's view goes back to the list (m3, #7089). */}
+                      {discussedThread && (
+                        <BrowserIconAction
+                          type="button"
+                          variant="text"
+                          label={text.discussionBack}
+                          icon={<ArrowLeft />}
+                          onActivate={(event) => {
+                            if (event.isTrusted) backToList();
+                          }}
+                        />
+                      )}
+                      {discussedThread && position >= 0 && (
+                        <span className="discussion-position">
+                          {text.discussionPosition(position + 1, listed.length)}
+                        </span>
+                      )}
+                      {threadFilterMenu}
+                      {discussedThread && numbers.get(activeThread!) !== undefined ? (
+                        <span className="discussion-caption-actions">
+                          <BrowserIconAction
+                            type="button"
+                            variant="text"
+                            label={text.discussionPrevious}
+                            icon={<ChevronLeft />}
+                            disabled={!neighbour(-1)}
+                            onActivate={(event) => {
+                              if (event.isTrusted) openNeighbour(-1);
+                            }}
+                          />
+                          <BrowserIconAction
+                            type="button"
+                            variant="text"
+                            label={text.discussionNext}
+                            icon={<ChevronRight />}
+                            disabled={!neighbour(1)}
+                            onActivate={(event) => {
+                              if (event.isTrusted) openNeighbour(1);
+                            }}
+                          />
+                          <span className="discussion-separator" aria-hidden="true" />
+                          <span className="discussion-header-slot" ref={setResolveSlot} />
+                          <span className="discussion-header-slot" ref={setResolveAllSlot} />
+                        </span>
+                      ) : (
+                        // The list resolves every open thread from the same caption (#7089).
+                        <span className="discussion-caption-actions">
+                          <span className="discussion-header-slot" ref={setResolveAllSlot} />
+                        </span>
+                      )}
+                    </div>
+                  ),
+                  body: (
+                    <div
+                      className="discussion-region"
+                      data-panel="comments"
+                      data-discussion={discussedThread || undefined}
+                    >
+                      {endedNotice && <div className="panel-notice">{endedNotice}</div>}
+                      <div ref={setAnnotationSlot} className="discussion-annotation" />
+                      {(discussionPending || awaitingAnnotation) && !liveError && (
+                        <p role="status" className="discussion-pending">
+                          {text.discussionPending}
+                        </p>
+                      )}
+                      <SavedDrafts
+                        archived={archived}
+                        drafts={
+                          discussionPending
+                            ? []
+                            : [
+                                ...savedDrafts(
+                                  drafts.current,
+                                  view.threads,
+                                  annotation
+                                    ? annotationKey(annotation)
+                                    : (activeThread ?? undefined),
+                                ),
+                                ...unconfirmedDrafts(drafts.current, 'comment'),
+                              ]
+                        }
+                        discard={discardDraft}
+                        canRestore={(key) => !!commentRecovery(key)}
+                        restore={(key) => {
+                          const recovery = commentRecovery(key);
+                          if (!recovery) return;
+                          keepDraft(recovery.targetKey, recovery.edit);
+                          discardDraft(key);
+                          if (recovery.thread) {
+                            if (activeThread === recovery.targetKey)
+                              setCommentRecoveryRevision((revision) => revision + 1);
+                            else openThread(recovery.thread.ref, { revealInPage: false });
+                          }
+                        }}
+                      />
+                      {draftsUnsaved && (
+                        <p role="status" className="annotation-hint saved-drafts-notice">
+                          {text.draftsNotSaved}
+                        </p>
+                      )}
+                      {!discussionPending && !awaitingAnnotation && (
+                        <>
+                          {agentResolutionNotice && <p role="status">{agentResolutionNotice}</p>}
+                          <AskTodoContext.Provider value={askTodos}>
+                            <ThreadPanel
+                              connectionPresentation={connectionPresentation}
+                              archived={archived}
+                              creationRecipient={creatorTarget(view)}
+                              hideHeader
+                              numbers={numbers}
+                              key={`discussion:${snapshot.id}:${draftsReady}:${commentRecoveryRevision}`}
+                              threads={(view.threads ?? []).filter(
+                                (thread) => !isChatThread(thread),
+                              )}
+                              resolved={resolved}
+                              anchorsChecked={anchorsChecked}
+                              selection={anchorQuote(selector) ?? null}
+                              binding={
+                                liveError?.message === managementChanged
+                                  ? undefined
+                                  : snapshot.binding?.discussion
+                              }
+                              ask={
+                                liveError?.message === managementChanged
+                                  ? undefined
+                                  : snapshot.binding?.ask
+                              }
+                              title={view.title || snapshot.title}
+                              asks={view.asks ?? []}
+                              observationUnavailable={view.askUnavailable}
+                              active={activeThread}
+                              concealed={!!annotation || listing}
+                              listed={cardOrder(listed, view.asks)}
+                              onOpen={(thread) => {
+                                cardThread.current = threadKey(thread);
+                                openThread(thread.ref, { revealInPage: false });
+                              }}
+                              blockText={(id) => {
+                                const block = replyBlockScope?.blocks.get(id);
+                                return block && blockLabel(block);
+                              }}
+                              // Escape in a card's thread goes back to the list (#7089).
+                              close={fromCard ? backToList : closeComments}
+                              headerSlot={resolveSlot}
+                              batchStatus={
+                                batchStatus?.generation === batchGeneration
+                                  ? batchStatus.content
+                                  : null
+                              }
+                              showInPage={(ref) => {
+                                // The panel stays: it is beside or over the page, not a modal that hides it.
+                                const thread = view.threads?.find(
+                                  (item) =>
+                                    item.ref.writer === ref.writer && item.ref.id === ref.id,
+                                );
+                                const block = thread?.anchor && locateBlockAnchor(thread.anchor);
+                                if (block)
+                                  structuredStage.current
+                                    ?.querySelector<HTMLElement>(
+                                      `[data-block-id="${CSS.escape(block)}"]`,
+                                    )
+                                    ?.scrollIntoView({ block: 'start' });
+                                else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
+                              }}
+                              presentations={view.threadPresentations}
+                              onStatusChange={
+                                statusCoordinator
+                                  ? (thread, resolved) => statusCoordinator.change(thread, resolved)
+                                  : undefined
+                              }
+                              onBusy={(busy) => {
+                                statusBusy.current = busy;
+                                setChangingStatus(busy);
+                              }}
+                              draft={(ref) => drafts.current.get(`${ref.writer}:${ref.id}`)}
+                              onDraft={(ref, edit) => keepDraft(`${ref.writer}:${ref.id}`, edit)}
+                              blocked={discussionBlocked}
+                            />
+                          </AskTodoContext.Provider>
+                          <ResolveAllThreads
+                            headerSlot={resolveAllSlot}
+                            threads={(view.threads ?? []).filter(isOpenThread)}
+                            coordinator={
+                              (view.threadPresentations ?? []).some(
+                                (value) => value.status.controllable,
+                              )
+                                ? statusCoordinator
+                                : undefined
+                            }
+                            blocked={discussionBlocked || changingStatus}
+                            onReport={(content) =>
+                              setBatchStatus(
+                                content === null ? null : { generation: batchGeneration, content },
+                              )
+                            }
+                          />
+                        </>
+                      )}
+                    </div>
+                  ),
+                };
+        }}
+      </BrowserSidePanel>
     </section>
   );
   const creatorScope = JSON.stringify([
@@ -4805,12 +4983,15 @@ function OpenPage({
       <ReplyNotificationContext
         value={{
           ...notifications.context,
+          reveal: resourceRequest ?? notifications.context.reveal,
+          current: (id) => resourceRequest?.id === id || notifications.context.current(id),
+          revealed: (id) => {
+            if (resourceRequest?.id === id) setResourceReveal(undefined);
+            else notifications.context.revealed(id);
+          },
           headerBottom: () => toolbar.current?.getBoundingClientRect().bottom ?? 0,
           blockSurface:
-            notifications.modalCount ||
-            annotation?.thread ||
-            recoveryRequired ||
-            quickSwitcher?.open
+            notifications.modalCount || recoveryRequired || quickSwitcher?.open
               ? 'covered'
               : panel === 'comments'
                 ? 'comments'
@@ -4831,11 +5012,14 @@ function OpenPage({
                   <AppHeader
                     page
                     title={view.title || snapshot.title}
+                    // The dashboard names itself in its head row (#7305).
+                    titleVisible={false}
                     remote={{ deviceName: transport.backendName }}
                   />
                   <main className="canvas">
                     {(view.shell || !endedError) && (
                       <ShellPage
+                        title={view.title || snapshot.title}
                         shell={view.shell}
                         embed={embedded ? undefined : (pageId) => <EmbeddedPage pageId={pageId} />}
                       />
@@ -4851,7 +5035,11 @@ function OpenPage({
                       : undefined
                   }
                 >
-                  {content}
+                  <ReplyBlockReferenceContext value={replyBlockScope}>
+                    <ThreadSendFailureProvider key={snapshot.id}>
+                      {content}
+                    </ThreadSendFailureProvider>
+                  </ReplyBlockReferenceContext>
                 </PendingMessageContext>
               )}
             </AgentActivityProvider>
@@ -5030,6 +5218,9 @@ export function createAppRouter(
     // place, so a new visit to the same address starts at the top as before.
     scrollRestoration: inShell(),
     getScrollRestorationKey: (location) => location.state.__TSR_key ?? location.href,
+    // Design scrolls its workspace, which stays across its pages: a new page starts at its top
+    // instead of keeping the last page's place, and Back still returns to that place (#7113).
+    scrollToTopSelectors: ['.design-workspace'],
     // In the TMT app the router's paths sit under /colab/, or at the root when the shell mounted
     // this module for Design at /design/ (#5873), where its /design routes match as they are.
     ...(inShell() ? { basepath: designBase() === '/design' ? '/' : '/colab' } : {}),

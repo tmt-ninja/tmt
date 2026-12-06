@@ -55,6 +55,8 @@ $ tmt upgrade --unpin                # follow the channel again
 
 The result shows changed or attention-needed components with labels such as `updated`, `needs approval` or `failed`, groups current components under **Up to date:**, and lists actions under **Next:**. An independent extension failure keeps completed updates; inspect the result before retrying. Application data is kept. Skills warnings and integration items needing approval remain visible.
 
+During an interactive upgrade, one progress screen lists components in plan order. Extension downloads can overlap, and each extension activates when its own download finishes.
+
 ### Shell completion
 
 `tmt completion` checks your shell's startup file and prints the one line to add. Name `bash`, `zsh` or `fish` to check another shell. It reads the file, so it can't tell whether completion is already loaded in the shell you're in now.

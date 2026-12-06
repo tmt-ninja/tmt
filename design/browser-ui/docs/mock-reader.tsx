@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
   AtSign,
@@ -20,7 +20,12 @@ import {
   Plus,
   RotateCcw,
 } from 'lucide-react';
-import { BrowserTopBar, useTopBarReady } from '../src/react.js';
+import { BrowserIconAction, BrowserTopBar, useTopBarReady } from '../src/react.js';
+import {
+  BrowserSidePanel,
+  BrowserSideRail,
+  type BrowserSidePanelRegion,
+} from '../src/side-rail/index.js';
 import {
   Alert,
   AlertDescription,
@@ -49,11 +54,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  FloatingAction,
-  FloatingActions,
-  FloatingDock,
-  FloatingWindow,
-  FloatingWindowAction,
   Separator,
   Surface,
   Textarea,
@@ -742,12 +742,13 @@ function ResolveAllDialog({ open }: { open: Thread[] }) {
 }
 
 /**
- * The reader's floating dock (#5821 D), on the design-system FloatingDock: the actions capsule and
- * the one window it opens. Comments opens straight into one thread (no list view, no title): the
- * counter, the filter, Previous and Next, Resolve or Reopen and Resolve all, then Close. Esc and
- * Close share the window's close path and return focus to the action that opened it.
+ * The reader's page tools (#7026), composed from the design system's side rail and panel: Select,
+ * Chat and Comments on the rail at the window's end, and Chat and Comments as tabs of one panel.
+ * Comments opens straight into one thread: its caption holds the counter, the filter, Previous and
+ * Next, Resolve or Reopen and Resolve all; the panel's tab row holds Close. Escape and Close end the
+ * panel and return focus to its opener.
  */
-function ReaderDock({ selected, unread }: { selected: boolean; unread: boolean }) {
+function ReaderTools({ selected, unread }: { selected: boolean; unread: boolean }) {
   const query = useQuery();
   const dock = query.get('dock');
   const filter = (query.get('filter') ?? 'open') as Filter;
@@ -759,6 +760,8 @@ function ReaderDock({ selected, unread }: { selected: boolean; unread: boolean }
   const loading = query.get('loading') === '1';
   const step = (by: number) => setQuery({ thread: String(listed[position + by]!.n), shown: null });
   const close = () => setQuery({ dock: null, thread: null, shown: null });
+  const panelId = useId();
+  const tabIds = useId();
   const [reply, setReply] = useState<RichInputValue>(emptyRichInputValue);
   const [message, setMessage] = useState<RichInputValue>(emptyRichInputValue);
   const mentions = [
@@ -791,196 +794,212 @@ function ReaderDock({ selected, unread }: { selected: boolean; unread: boolean }
       <ArrowUp aria-hidden="true" />
     </Button>
   );
+  const action = (label: string, icon: ReactNode, onActivate: () => void, disabled = false) => (
+    <BrowserIconAction
+      type="button"
+      variant="text"
+      label={label}
+      icon={icon}
+      disabled={disabled}
+      onActivate={onActivate}
+    />
+  );
+  const commentsCaption = (
+    <div className="reader-caption">
+      {active && (
+        <span className="reader-counter">
+          {position + 1} / {listed.length}
+        </span>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="xs" aria-label="Thread filter">
+            {filterLabels[filter]} <ChevronDown aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuRadioGroup
+            value={filter}
+            onValueChange={(value) =>
+              setQuery({ filter: value === 'open' ? null : value, thread: null, shown: null })
+            }
+          >
+            {(['open', 'needs', 'all'] as const).map((key) => (
+              <DropdownMenuRadioItem key={key} value={key}>
+                {filterLabels[key]}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <span className="reader-grow" />
+      {active && (
+        <>
+          {action('Previous', <ChevronLeft />, () => step(-1), position <= 0)}
+          {action('Next', <ChevronRight />, () => step(1), position >= listed.length - 1)}
+          {active.resolved
+            ? action('Reopen', <RotateCcw />, () => undefined)
+            : action('Resolve', <Check />, () => undefined)}
+          {action(
+            `Resolve all open (${open.length})`,
+            <CheckCheck />,
+            () => setQuery({ confirm: '1' }),
+            open.length === 0,
+          )}
+        </>
+      )}
+    </div>
+  );
+  const comments: BrowserSidePanelRegion = {
+    caption: commentsCaption,
+    body: (
+      <>
+        {query.get('report') === '1' && (
+          <Alert variant="destructive" className="reader-report">
+            <AlertDescription>
+              1 comment could not be resolved. Not notified: @sample-2
+            </AlertDescription>
+          </Alert>
+        )}
+        {loading ? (
+          <p role="status" className="reader-quiet">
+            Loading comments…
+          </p>
+        ) : (
+          <>
+            {drafts === 'saved' && (
+              <Surface level="sheet" className="reader-draft">
+                <q className="reader-thread-quote">Counts keep the same radius</q>
+                <p className="reader-quiet">Select this quote again to continue.</p>
+                <Button type="button" variant="ghost" size="xs">
+                  Discard draft
+                </Button>
+              </Surface>
+            )}
+            {drafts === 'unsaved' && (
+              <p role="status" className="reader-quiet">
+                Drafts are not saved on this device.
+              </p>
+            )}
+            {active ? (
+              <ThreadView thread={active} selected={selected} shown={query.get('shown') === '1'} />
+            ) : (
+              <p className="reader-quiet">Nothing waiting here. You are caught up in this view.</p>
+            )}
+          </>
+        )}
+        {query.get('confirm') === '1' && <ResolveAllDialog open={open} />}
+      </>
+    ),
+    footer:
+      active && !active.resolved && !loading ? (
+        <div className="reader-composer-stack">
+          <RichInput
+            shape="multi"
+            label={`Reply to comment ${active.n}`}
+            placeholder="Write a message…"
+            value={reply}
+            onChange={setReply}
+            onSubmit={() => setReply(emptyRichInputValue)}
+            suggestions={mentions}
+            toolbar={composerTools}
+            trailing={sendAction}
+          />
+          <p className="reader-quiet reader-hint">
+            Comment only, no agent is asked · Enter to send
+          </p>
+        </div>
+      ) : undefined,
+  };
+  const chat: BrowserSidePanelRegion = {
+    caption: 'With @sample-lead · everyone with access to this page can read it',
+    body: (
+      <>
+        <Turn
+          who="sample-1"
+          time="10:12"
+          text="Looks much calmer. What happens to the amber counts?"
+        />
+        <Turn who="sample-2" time="10:14" text="They stay amber: status is never the accent." />
+        {unread && <p className="reader-new">New</p>}
+        <Turn
+          who="sample-lead"
+          time="10:15"
+          text="Ship B as the default once the Colab pages are swept."
+        />
+      </>
+    ),
+    footer: (
+      <RichInput
+        shape="multi"
+        label="Message"
+        placeholder="Message @sample-lead…"
+        value={message}
+        onChange={setMessage}
+        onSubmit={() => setMessage(emptyRichInputValue)}
+        suggestions={mentions}
+        toolbar={composerTools}
+        trailing={sendAction}
+      />
+    ),
+  };
+  const tab = dock === 'chat' ? 'chat' : 'comments';
   return (
-    <FloatingDock top={62}>
-      {dock === 'comments' && (
-        <FloatingWindow
-          key="comments"
-          open
-          label="Discussion"
-          onClose={close}
-          header={
-            <>
-              {active && (
-                <span className="reader-counter">
-                  {position + 1} / {listed.length}
-                </span>
-              )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="ghost" size="xs" aria-label="Thread filter">
-                    {filterLabels[filter]} <ChevronDown aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuRadioGroup
-                    value={filter}
-                    onValueChange={(value) =>
-                      setQuery({
-                        filter: value === 'open' ? null : value,
-                        thread: null,
-                        shown: null,
-                      })
-                    }
-                  >
-                    {(['open', 'needs', 'all'] as const).map((key) => (
-                      <DropdownMenuRadioItem key={key} value={key}>
-                        {filterLabels[key]}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <span className="reader-grow" />
-              {active && (
-                <>
-                  <FloatingWindowAction
-                    label="Previous"
-                    icon={<ChevronLeft />}
-                    disabled={position <= 0}
-                    onClick={() => step(-1)}
-                  />
-                  <FloatingWindowAction
-                    label="Next"
-                    icon={<ChevronRight />}
-                    disabled={position >= listed.length - 1}
-                    onClick={() => step(1)}
-                  />
-                  <FloatingWindowAction
-                    label={active.resolved ? 'Reopen' : 'Resolve'}
-                    icon={active.resolved ? <RotateCcw /> : <Check />}
-                  />
-                  <FloatingWindowAction
-                    label={`Resolve all open (${open.length})`}
-                    icon={<CheckCheck />}
-                    disabled={open.length === 0}
-                    onClick={() => setQuery({ confirm: '1' })}
-                  />
-                </>
-              )}
-            </>
-          }
-          footer={
-            active && !active.resolved && !loading ? (
-              <div className="reader-composer-stack">
-                <RichInput
-                  shape="multi"
-                  label={`Reply to comment ${active.n}`}
-                  placeholder="Write a message…"
-                  value={reply}
-                  onChange={setReply}
-                  onSubmit={() => setReply(emptyRichInputValue)}
-                  suggestions={mentions}
-                  toolbar={composerTools}
-                  trailing={sendAction}
-                />
-                <p className="reader-quiet reader-hint">
-                  Comment only, no agent is asked · Enter to send
-                </p>
-              </div>
-            ) : undefined
-          }
-        >
-          {query.get('report') === '1' && (
-            <Alert variant="destructive" className="reader-report">
-              <AlertDescription>
-                1 comment could not be resolved. Not notified: @sample-2
-              </AlertDescription>
-            </Alert>
-          )}
-          {loading ? (
-            <p role="status" className="reader-quiet">
-              Loading comments…
-            </p>
-          ) : (
-            <>
-              {drafts === 'saved' && (
-                <Surface level="sheet" className="reader-draft">
-                  <q className="reader-thread-quote">Counts keep the same radius</q>
-                  <p className="reader-quiet">Select this quote again to continue.</p>
-                  <Button type="button" variant="ghost" size="xs">
-                    Discard draft
-                  </Button>
-                </Surface>
-              )}
-              {drafts === 'unsaved' && (
-                <p role="status" className="reader-quiet">
-                  Drafts are not saved on this device.
-                </p>
-              )}
-              {active ? (
-                <ThreadView
-                  thread={active}
-                  selected={selected}
-                  shown={query.get('shown') === '1'}
-                />
-              ) : (
-                <p className="reader-quiet">
-                  Nothing waiting here. You are caught up in this view.
-                </p>
-              )}
-            </>
-          )}
-          {query.get('confirm') === '1' && <ResolveAllDialog open={open} />}
-        </FloatingWindow>
-      )}
-      {dock === 'chat' && (
-        <FloatingWindow
-          key="chat"
-          open
-          label="Chat"
-          onClose={close}
-          header={<span className="reader-counter">@sample-lead</span>}
-          footer={
-            <RichInput
-              shape="multi"
-              label="Message"
-              placeholder="Message @sample-lead…"
-              value={message}
-              onChange={setMessage}
-              onSubmit={() => setMessage(emptyRichInputValue)}
-              suggestions={mentions}
-              toolbar={composerTools}
-              trailing={sendAction}
-            />
-          }
-        >
-          <Turn
-            who="sample-1"
-            time="10:12"
-            text="Looks much calmer. What happens to the amber counts?"
-          />
-          <Turn who="sample-2" time="10:14" text="They stay amber: status is never the accent." />
-          {unread && <p className="reader-new">New</p>}
-          <Turn
-            who="sample-lead"
-            time="10:15"
-            text="Ship B as the default once the Colab pages are swept."
-          />
-        </FloatingWindow>
-      )}
-      <FloatingActions label="Page actions">
-        <FloatingAction
-          label="Select to comment"
-          icon={<MousePointer2 />}
-          onClick={() => setQuery({ composer: '1' })}
-        />
-        <FloatingAction
-          label={unread && dock !== 'chat' ? 'Chat · Unread' : 'Chat'}
-          icon={<MessageCircle />}
-          attention={unread && dock !== 'chat'}
-          expanded={dock === 'chat'}
-          onClick={() => setQuery({ dock: dock === 'chat' ? null : 'chat' })}
-        />
-        <FloatingAction
-          label={`Comments (${open.length})`}
-          icon={<MessagesSquare />}
-          count={open.length}
-          expanded={dock === 'comments'}
-          onClick={() => setQuery({ dock: dock === 'comments' ? null : 'comments', thread: null })}
-        />
-      </FloatingActions>
-    </FloatingDock>
+    <>
+      <BrowserSideRail
+        label="Page tools"
+        items={[
+          {
+            id: 'chat',
+            label: unread && dock !== 'chat' ? 'Chat · Unread' : 'Chat',
+            shortLabel: 'Chat',
+            icon: <MessageCircle />,
+            attention: unread && dock !== 'chat',
+            controls: panelId,
+            expanded: dock === 'chat',
+            onActivate: () => setQuery({ dock: dock === 'chat' ? null : 'chat' }),
+          },
+          {
+            id: 'comments',
+            label: `Comments (${open.length})`,
+            shortLabel: 'Comments',
+            icon: <MessagesSquare />,
+            count: open.length,
+            controls: panelId,
+            expanded: dock === 'comments',
+            onActivate: () =>
+              setQuery({ dock: dock === 'comments' ? null : 'comments', thread: null }),
+          },
+          {
+            id: 'select',
+            label: 'Select',
+            icon: <MousePointer2 />,
+            onActivate: () => setQuery({ composer: '1' }),
+          },
+        ]}
+      />
+      <BrowserSidePanel
+        id={panelId}
+        open={dock === 'chat' || dock === 'comments'}
+        label="Discussion"
+        tabs={[
+          { id: 'chat', label: 'Chat', tabId: `${tabIds}-chat`, panelId: `${tabIds}-chat-panel` },
+          {
+            id: 'comments',
+            label: 'Comments',
+            count: open.length,
+            tabId: `${tabIds}-comments`,
+            panelId: `${tabIds}-comments-panel`,
+          },
+        ]}
+        current={tab}
+        onTab={(next) => setQuery({ dock: next })}
+        closeLabel="Close discussion"
+        onDismiss={close}
+      >
+        {(current) => (current.id === 'chat' ? chat : comments)}
+      </BrowserSidePanel>
+    </>
   );
 }
 
@@ -1246,7 +1265,7 @@ export function ReaderScreen({ globals }: { globals: ReactNode }) {
           </p>
         </section>
       </div>
-      <ReaderDock selected={selected} unread={unread} />
+      <ReaderTools selected={selected} unread={unread} />
       {query.get('add') === '1' && <AddDialog />}
       <StatePanel controls={controls}>{globals}</StatePanel>
     </TooltipProvider>

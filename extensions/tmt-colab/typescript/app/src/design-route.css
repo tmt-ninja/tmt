@@ -1,9 +1,6 @@
-/* The crumb's menu opens below the bar, so the title slot must not clip it. */
-.design-header-title .tmt-ui-topbar-title-current {
-  overflow: visible;
-}
 .design-workspace {
-  height: calc(100dvh - var(--design-header-height, var(--tmt-ui-header-height)));
+  box-sizing: border-box;
+  height: var(--tmt-ui-scroll-under-height, var(--tmt-ui-shell-content-height));
   overflow: auto;
   min-width: 0;
 }
@@ -19,21 +16,29 @@
   white-space: nowrap;
 }
 .design-user-system {
+  /* The page tree's column, which the column beside it reads for its scroll-under gutter (#7113). */
+  --design-tree-width: 240px;
+  /* The overview's column (n6), which its scroll-under gutter also reads. */
+  --design-overview-max: 960px;
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: var(--design-tree-width) minmax(0, 1fr);
+  align-items: start;
+  box-sizing: border-box;
   min-height: 100%;
+  padding-block-start: var(--tmt-ui-space-l);
 }
 .design-page-tree {
+  grid-area: 1 / 1;
   border-right: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   /* The docs nav's box and type (design/browser-ui/docs/docs.css .docs-nav), so Design reads as 5100. */
-  padding: var(--tmt-ui-ref-space-6) var(--tmt-ui-ref-space-4);
+  padding: var(--tmt-ui-space-l) var(--tmt-ui-ref-space-4);
   font-size: var(--tmt-ui-ref-size-3);
   /* The nav is its own scroller, as on the docs site: scrolling a page leaves it where it is. */
   position: sticky;
-  top: 0;
+  top: calc(var(--tmt-ui-shell-bar-height, 0px) + var(--tmt-ui-space-l));
   align-self: start;
   box-sizing: border-box;
-  max-height: calc(100dvh - var(--design-header-height, var(--tmt-ui-header-height)));
+  max-height: calc(var(--tmt-ui-shell-content-height) - var(--tmt-ui-space-l));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -62,7 +67,7 @@
   padding: var(--tmt-ui-ref-space-1) var(--tmt-ui-ref-space-2);
   color: var(--tmt-ui-color-secondary);
   text-decoration: none;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .design-page-tree a:hover {
   color: var(--tmt-ui-color-text);
@@ -73,22 +78,123 @@
   font-size: var(--tmt-ui-type-caption-size);
   color: var(--tmt-ui-color-secondary);
 }
-.design-page-tree a[aria-current] {
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-text);
+.design-workspace :is(.design-page-tree, .docs-nav) a[aria-current='page'] {
+  background: var(--tmt-ui-color-accent-fill);
+  color: var(--tmt-ui-color-on-accent);
   font-weight: 600;
 }
-.design-page {
+.design-workspace :is(.design-page-tree, .docs-nav) a[aria-current='page']:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-on-accent);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+.design-page-tree a[aria-current='page'] .design-page-tree-tag {
+  color: inherit;
+}
+
+.design-system-main {
+  grid-area: 1 / 2;
   min-width: 0;
 }
-/* The page title sits as far below the bar above it as 5100's (.docs-main's top padding: 32 px,
-   24 px at 760 px and under); at 900 px and under the Pages button's own margin counts toward it.
-   The embedded shell is display: contents, so the page section carries the space. */
-.design-user-system > .shell-embedded {
-  min-width: 0;
+/* The overview has no tree: its head, tabs and cards share one centred column (n6). */
+.design-user-system[data-overview] {
+  grid-template-columns: minmax(0, 1fr);
 }
-.design-user-system > .shell-embedded > .page {
-  padding-top: var(--tmt-ui-ref-space-6);
+.design-user-system[data-overview] > .design-system-main {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: calc(var(--design-overview-max) + 2 * var(--tmt-ui-space-l));
+  margin-inline: auto;
+  padding-inline: var(--tmt-ui-space-l);
+}
+/* The system's head row: its name and version, its actions at the row's end. */
+.design-system-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
+}
+/* Beside the tree, the head row and tabs start where the page's own text does. */
+.design-user-system:not([data-overview]) .design-system-head,
+.design-user-system:not([data-overview]) .design-system-main [role='tablist'] {
+  margin-inline: var(--tmt-ui-space-l);
+}
+.design-system-title {
+  margin: 0;
+  font: var(--tmt-ui-page-title-weight) var(--tmt-ui-page-title-size) /
+    var(--tmt-ui-page-title-line-height) var(--tmt-ui-font-display);
+  letter-spacing: var(--tmt-ui-page-title-tracking);
+}
+.design-version-chip {
+  padding: 2px var(--tmt-ui-space-s);
+  border-radius: var(--tmt-ui-radius-badge);
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.design-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: var(--tmt-ui-space-s);
+  margin-inline-start: auto;
+}
+.design-system-main [role='tablist'] {
+  margin-block: var(--tmt-ui-space-l);
+}
+.design-overview-text {
+  max-inline-size: 640px;
+  margin: 0;
+}
+.design-overview-versions {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.design-overview-versions li {
+  display: flex;
+  gap: var(--tmt-ui-space-m);
+  align-items: baseline;
+}
+.design-overview-versions li[aria-current] b::after {
+  content: ' · shown';
+  color: var(--tmt-ui-color-secondary);
+  font-weight: 400;
+}
+.design-overview-versions span {
+  color: var(--tmt-ui-color-secondary);
+}
+.design-overview-canvas iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+  color-scheme: light;
+}
+/* The shell sets the article's top. The docs tree remains sticky below the floating bar. */
+.tmt-ui-shell[data-hosted-topbar] .design-user-system {
+  padding-block-start: 0;
+}
+.tmt-ui-shell[data-hosted-topbar] .design-user-system > .design-system-main {
+  --tmt-ui-scroll-under-gutter: calc(var(--design-tree-width) + var(--tmt-ui-space-l));
+}
+.tmt-ui-shell[data-hosted-topbar] .design-user-system[data-overview] > .design-system-main {
+  --tmt-ui-scroll-under-gutter: max(
+    var(--tmt-ui-space-l),
+    calc((100vi - var(--design-overview-max)) / 2)
+  );
+}
+.tmt-ui-shell[data-hosted-topbar] .design-page-tree {
+  margin-block-start: calc(
+    var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-head-top) + var(--tmt-ui-space-l)
+  );
+  max-height: calc(
+    100dvh - var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-lead) - var(--tmt-ui-space-l)
+  );
 }
 .design-page-renderer {
   min-width: 0;
@@ -97,101 +203,49 @@
   display: none;
 }
 @media (max-width: 900px) {
+  /* One column: the head row, then the open Pages tree right under it, then the tabs and page. */
   .design-user-system {
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
+    display: flex;
+    flex-direction: column;
+    /* The tabs are an inline-size container: they take the column's width, not their content's. */
+    align-items: stretch;
+  }
+  .design-user-system:not([data-overview]) > .design-system-main {
+    display: contents;
+  }
+  .design-user-system:not([data-overview]) .design-system-main > :not(.design-system-head) {
+    order: 2;
   }
   .design-nav-toggle {
     display: block;
-    margin: var(--tmt-ui-ref-space-2);
-  }
-  .design-user-system > .shell-embedded > .page {
-    padding-top: calc(var(--tmt-ui-ref-space-6) - var(--tmt-ui-ref-space-2));
+    margin-inline-start: auto;
   }
   .design-page-tree:not([data-open]) {
     display: none;
   }
-  /* On a phone the open nav is a menu over the page's top: it stays put and scrolls itself. */
-  .design-page-tree {
-    z-index: 1;
+  .tmt-ui-shell[data-hosted-topbar] .design-page-tree {
+    margin-block-start: var(--tmt-ui-space-s);
     max-height: 60dvh;
+  }
+  .design-page-tree {
+    order: 1;
+    z-index: 1;
+    top: 0;
+    max-height: 60dvh;
+    margin-block-start: var(--tmt-ui-space-s);
     border-right: 0;
     border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
     background: var(--tmt-ui-surface-paper);
   }
 }
 
-.design-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: end;
-  gap: var(--tmt-ui-space-s);
-}
 .design-page-renderer iframe {
   display: block;
   width: 100%;
   border: 0;
   color-scheme: light;
 }
-@media (max-width: 900px) {
-  .tmt-ui-topbar:has(.design-header-title) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    height: auto;
-    min-height: var(--tmt-ui-header-height);
-    padding-block: var(--tmt-ui-space-s);
-  }
-  .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-controls {
-    display: contents;
-  }
-  .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-common {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  /* One row on a phone: the actions sit beside the common controls, and New design system shows
-   * only its icon (its label stays the accessible name). */
-  .tmt-ui-topbar:has(.design-header-title) {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-  .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-actions {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  /* A selected system adds Open in Colab and Publish, which do not fit beside the title on a
-   * phone: the actions take their own row, so they never cover the system menu. */
-  .tmt-ui-topbar:has(.design-header-actions > :nth-child(2)) {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .tmt-ui-topbar:has(.design-header-actions > :nth-child(2)) .tmt-ui-topbar-actions {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-self: end;
-  }
-  /* The notice takes the row below the actions, at the page's right edge as they are. */
-  .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-status {
-    grid-column: 1 / -1;
-    justify-self: end;
-  }
-  /* Over the action's mark-and-label grid (browser-ui action.css), which keeps a label's width. */
-  .design-new-system .tmt-ui-action.tmt-ui-action:has(> .tmt-ui-action-label) {
-    display: inline-flex;
-  }
-  .design-new-system .tmt-ui-action-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-
 .design-live-frame {
   width: 100%;
   min-width: 0;
-}
-@media (max-width: 760px) {
-  .design-user-system > .shell-embedded > .page {
-    padding-top: calc(var(--tmt-ui-ref-space-5) - var(--tmt-ui-ref-space-2));
-  }
 }

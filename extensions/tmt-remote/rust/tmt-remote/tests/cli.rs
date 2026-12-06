@@ -1,5 +1,4 @@
 use serde_json::Value;
-use std::os::unix::fs::OpenOptionsExt;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -17,65 +16,22 @@ use std::{
     },
     time::{Duration, Instant},
 };
-#[path = "support/deploy_fixture.rs"]
-mod deploy_fixture;
 #[path = "support/executable_fixture.rs"]
 mod executable_fixture;
-#[path = "cli/sync_commands.rs"]
-mod sync_commands;
 #[path = "../src/serve/test_isolation.rs"]
 mod test_isolation;
-use tmt_remote::{deploy_record::DeployRecordStore, error::RemoteError};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_tmt-remote");
-#[path = "cli/activation.rs"]
-mod activation;
-#[path = "cli/cloud_message.rs"]
-mod cloud_message;
 #[path = "cli/member_commands.rs"]
 mod member_commands;
 #[path = "cli/member_failures.rs"]
 mod member_failures;
 #[path = "cli/member_reads.rs"]
 mod member_reads;
-#[path = "cli/squad_reads.rs"]
-mod squad_reads;
 /// Bound on a `serve` child reporting readiness. Startup runs freshly written
 /// fake-core executables, whose first exec waits behind the same assessment
 /// queue as the fixture probe.
 const STARTUP: Duration = executable_fixture::COMPLETION_WINDOW;
-// A parallel fork can briefly retain a writer-lock descriptor until exec.
-// This fixture wait models that possibility; it is not a deployment retry.
-const DEPLOY_WRITER_RELEASE_WAIT: Duration = Duration::from_secs(3);
-const DEPLOY_WRITER_RELEASE_POLL: Duration = Duration::from_millis(5);
-fn wait_for_deploy_writer<T>(
-    deadline: Instant,
-    mut reopen: impl FnMut() -> Result<T, RemoteError>,
-) -> Result<T, RemoteError> {
-    let started = Instant::now();
-    loop {
-        match reopen() {
-            Ok(writer) => {
-                eprintln!(
-                    "deploy fixture writer release wait: {} ns",
-                    started.elapsed().as_nanos()
-                );
-                return Ok(writer);
-            }
-            Err(error) if error.code == "REMOTE_DEPLOY_BUSY" => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Err(error);
-                }
-                std::thread::sleep(remaining.min(DEPLOY_WRITER_RELEASE_POLL));
-                if Instant::now() >= deadline {
-                    return Err(error);
-                }
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 struct Pilot {
     root: PathBuf,
@@ -1405,7 +1361,7 @@ fn control_stop_closes_listeners_releases_state_and_is_idempotent() {
         let available = TcpListener::bind(("127.0.0.1", port)).unwrap();
         assert_eq!(
             status_json(&pilot),
-            serde_json::json!({"running":false,"lastPort":port,"signIn":{"state":"none","expiresAtMs":null}})
+            serde_json::json!({"running":false,"lastPort":port})
         );
         let state = stopped_files(&pilot);
         assert_eq!(stop_json(&pilot), serde_json::json!({"running":false}));
@@ -1466,7 +1422,7 @@ fn status_does_not_create_remote_state_and_help_needs_no_core() {
     assert!(!pilot.root.join("calls").exists());
     assert_eq!(
         status_json(&pilot),
-        serde_json::json!({"running":false,"lastPort":null,"signIn":{"state":"none","expiresAtMs":null}})
+        serde_json::json!({"running":false,"lastPort":null})
     );
     assert!(!pilot.root.join("state").exists());
     assert_eq!(
@@ -1504,7 +1460,7 @@ fn default_port_and_exact_live_status_survive_restart_without_status_mutations()
         let database = fs::read(pilot.root.join("state/remote/remote.db")).unwrap();
         assert_eq!(
             status_json(&pilot),
-            serde_json::json!({"running":true,"origin":origin,"path":path,"signIn":{"state":"none","expiresAtMs":null}})
+            serde_json::json!({"running":true,"origin":origin,"path":path})
         );
         assert_eq!(
             fs::read(pilot.root.join("state/remote/remote.db")).unwrap(),
@@ -1514,7 +1470,7 @@ fn default_port_and_exact_live_status_survive_restart_without_status_mutations()
         let files = stopped_files(&pilot);
         assert_eq!(
             status_json(&pilot),
-            serde_json::json!({"running":false,"lastPort":port,"signIn":{"state":"none","expiresAtMs":null}})
+            serde_json::json!({"running":false,"lastPort":port})
         );
         assert_eq!(
             machine_status_json(&pilot),
@@ -1571,7 +1527,7 @@ fn busy_remembered_port_refuses_without_changing_origin_and_recovers_after_freei
         assert!(!pilot.root.join("state/remote/control.sock").exists());
         assert_eq!(
             status_json(&pilot),
-            serde_json::json!({"running":false,"lastPort":port,"signIn":{"state":"none","expiresAtMs":null}})
+            serde_json::json!({"running":false,"lastPort":port})
         );
         drop(occupied);
         let next: Value = serde_json::from_str(&start_door(&mut pilot, &[], false)).unwrap();
@@ -1585,19 +1541,19 @@ fn remote_settings_are_private_persistent_and_do_not_open_remote_storage() {
     for (args, expected) in [
         (
             vec!["settings", "--json"],
-            serde_json::json!({"open":true,"source":"default","sessionsPerDevice":null,"sessionsPerDeviceSource":"default","defaultRemote":"local","defaultRemoteSource":"default","remoteName":null}),
+            serde_json::json!({"open":true,"source":"default","sessionsPerDevice":null,"sessionsPerDeviceSource":"default","remoteName":null}),
         ),
         (
             vec!["settings", "open", "off", "--json"],
-            serde_json::json!({"open":false,"source":"settings.json","sessionsPerDevice":null,"sessionsPerDeviceSource":"default","defaultRemote":"local","defaultRemoteSource":"default","remoteName":null}),
+            serde_json::json!({"open":false,"source":"settings.json","sessionsPerDevice":null,"sessionsPerDeviceSource":"default","remoteName":null}),
         ),
         (
             vec!["settings", "--json"],
-            serde_json::json!({"open":false,"source":"settings.json","sessionsPerDevice":null,"sessionsPerDeviceSource":"default","defaultRemote":"local","defaultRemoteSource":"default","remoteName":null}),
+            serde_json::json!({"open":false,"source":"settings.json","sessionsPerDevice":null,"sessionsPerDeviceSource":"default","remoteName":null}),
         ),
         (
             vec!["settings", "open", "on", "--json"],
-            serde_json::json!({"open":true,"source":"settings.json","sessionsPerDevice":null,"sessionsPerDeviceSource":"default","defaultRemote":"local","defaultRemoteSource":"default","remoteName":null}),
+            serde_json::json!({"open":true,"source":"settings.json","sessionsPerDevice":null,"sessionsPerDeviceSource":"default","remoteName":null}),
         ),
     ] {
         let answer = pilot.command().args(args).output().unwrap();
@@ -1657,7 +1613,6 @@ fn remote_name_settings_show_local_value_and_reject_invalid_names() {
     );
     let value: Value = serde_json::from_slice(&set.stdout).unwrap();
     assert_eq!(value["remoteName"], "Studio's Remote");
-    assert_eq!(value["defaultRemote"], "local");
     assert_eq!(value["open"], true);
     let path = pilot.root.join("state/remote/settings.json");
     let before = fs::read(&path).unwrap();
@@ -1731,7 +1686,7 @@ fn explicit_zero_ignores_the_remembered_port_and_explicit_busy_does_not_fallback
     );
     assert_eq!(
         status_json(&pilot),
-        serde_json::json!({"running":false,"lastPort":port,"signIn":{"state":"none","expiresAtMs":null}})
+        serde_json::json!({"running":false,"lastPort":port})
     );
     let random: Value =
         serde_json::from_str(&start_door(&mut pilot, &["--port", "0"], false)).unwrap();
@@ -1755,7 +1710,7 @@ fn explicit_zero_ignores_the_remembered_port_and_explicit_busy_does_not_fallback
     terminate(pilot.child.take().unwrap());
     assert_eq!(
         status_json(&pilot),
-        serde_json::json!({"running":false,"lastPort":port,"signIn":{"state":"none","expiresAtMs":null}})
+        serde_json::json!({"running":false,"lastPort":port})
     );
 }
 #[test]
@@ -1909,7 +1864,7 @@ fn session_limit_settings_show_source_and_preserve_open() {
     let value: Value = serde_json::from_slice(&shown.stdout).unwrap();
     assert_eq!(
         value,
-        serde_json::json!({"open":true,"source":"settings.json","sessionsPerDevice":2,"sessionsPerDeviceSource":"settings.json","defaultRemote":"local","defaultRemoteSource":"default","remoteName":null})
+        serde_json::json!({"open":true,"source":"settings.json","sessionsPerDevice":2,"sessionsPerDeviceSource":"settings.json","remoteName":null})
     );
     let plain = pilot.command().arg("settings").output().unwrap();
     let text = String::from_utf8(plain.stdout).unwrap();
@@ -2308,7 +2263,7 @@ fn restart_failed_bind_is_unconfirmed_and_keeps_the_exact_port() {
     assert_eq!(occupied.local_addr().unwrap().port(), port);
     assert_eq!(
         status_json(&pilot),
-        serde_json::json!({"running":false,"lastPort":port,"signIn":{"state":"none","expiresAtMs":null}})
+        serde_json::json!({"running":false,"lastPort":port})
     );
     let diagnostic: Value = serde_json::from_slice(
         &fs::read(pilot.root.join("state/remote/serve-error.json")).unwrap(),
@@ -3236,7 +3191,7 @@ fn machine_status_is_root_local_and_never_initializes_a_stopped_machine() {
         );
         assert_eq!(
             status_json(&pilot),
-            serde_json::json!({"running":true,"origin":origin,"path":path,"signIn":{"state":"none","expiresAtMs":null}})
+            serde_json::json!({"running":true,"origin":origin,"path":path})
         );
         assert_eq!(
             fs::read(pilot.root.join("state/remote/remote.db")).unwrap(),
@@ -3480,373 +3435,6 @@ fn object_status_is_opt_in_live_only_and_preserves_strict_ordinary_discovery() {
 
 #[path = "cli/object_negative.rs"]
 mod object_negative;
-fn status_run(pilot: &Pilot, args: &[&str]) -> std::process::Output {
-    pilot.command().args(args).output().unwrap()
-}
-fn status_answer(pilot: &Pilot, args: &[&str]) -> Value {
-    let result = status_run(pilot, args);
-    assert!(
-        result.status.success(),
-        "{args:?}: {} {}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    serde_json::from_slice(&result.stdout).unwrap()
-}
-fn member_keys(value: &Value) -> Vec<String> {
-    value.as_object().unwrap().keys().cloned().collect()
-}
-#[test]
-fn status_layers_is_opt_in_and_empty_until_firestore_exists() {
-    let mut pilot = Pilot::new();
-    start_door(&mut pilot, &[], false);
-    let (run, json, keys) = (status_run, status_answer, member_keys);
-    let ordinary = json(&pilot, &["status", "--json"]);
-    assert_eq!(keys(&ordinary), ["running", "origin", "path", "signIn"]);
-    let layers = json(&pilot, &["status", "--layers", "--json"]);
-    assert_eq!(
-        keys(&layers),
-        ["running", "origin", "path", "firestoreLayers"]
-    );
-    assert_eq!(layers["firestoreLayers"], serde_json::json!([]));
-    assert_eq!(layers["origin"], ordinary["origin"]);
-    // Plain human status stays one running line plus the address; --layers adds the layer lines.
-    let human = String::from_utf8(run(&pilot, &["status"]).stdout).unwrap();
-    assert!(!human.contains("Firestore"), "{human}");
-    let with = String::from_utf8(run(&pilot, &["status", "--layers"]).stdout).unwrap();
-    assert!(with.starts_with(&human), "{with}");
-    assert!(with.contains("Firestore is not configured"), "{with}");
-    assert!(!with.contains("One Remote home deploys"), "{with}");
-    assert!(!with.contains("tmt remote deploy"), "{with}");
-    assert!(!human.contains("One Remote home"), "{human}");
-    // The three optional projections are exclusive.
-    for args in [
-        ["status", "--layers", "--machine", "--json"],
-        ["status", "--layers", "--objects", "--json"],
-    ] {
-        assert!(!run(&pilot, &args).status.success(), "{args:?}");
-    }
-    terminate(pilot.child.take().unwrap());
-    let stopped = json(&pilot, &["status", "--layers", "--json"]);
-    assert_eq!(keys(&stopped), ["running", "lastPort", "firestoreLayers"]);
-    assert!(
-        String::from_utf8(run(&pilot, &["status", "--layers"]).stdout)
-            .unwrap()
-            .contains("not running")
-    );
-}
-
-#[test]
-fn status_budget_is_opt_in_and_static() {
-    let mut pilot = Pilot::new();
-    start_door(&mut pilot, &[], false);
-    let ordinary = status_answer(&pilot, &["status", "--json"]);
-    let budget = status_answer(&pilot, &["status", "--budget", "--json"]);
-    assert_eq!(
-        member_keys(&budget),
-        ["running", "origin", "path", "firestoreBudget"]
-    );
-    assert_eq!(budget["origin"], ordinary["origin"]);
-    let fixture: Value = serde_json::from_slice(
-        &std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/firestore_budget/limits-member.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(budget["firestoreBudget"], fixture);
-    // Plain human status stays one running line plus the address; --budget adds the table.
-    let human = String::from_utf8(status_run(&pilot, &["status"]).stdout).unwrap();
-    assert!(!human.contains("free-plan"), "{human}");
-    let with = String::from_utf8(status_run(&pilot, &["status", "--budget"]).stdout).unwrap();
-    assert!(with.starts_with(&human), "{with}");
-    assert!(with.contains("Document reads"), "{with}");
-    assert!(with.contains("50,000 per day"), "{with}");
-    assert!(with.contains("check it in the Firebase console"), "{with}");
-    // The optional projections are exclusive.
-    for args in [
-        ["status", "--budget", "--layers", "--json"],
-        ["status", "--budget", "--machine", "--json"],
-        ["status", "--budget", "--objects", "--json"],
-    ] {
-        assert!(!status_run(&pilot, &args).status.success(), "{args:?}");
-    }
-    terminate(pilot.child.take().unwrap());
-    let stopped = status_answer(&pilot, &["status", "--budget", "--json"]);
-    assert_eq!(member_keys(&stopped), ["running", "lastPort"]);
-    assert!(
-        String::from_utf8(status_run(&pilot, &["status", "--budget"]).stdout)
-            .unwrap()
-            .contains("not running")
-    );
-}
-
-#[test]
-fn deploy_writer_wait_observes_a_gated_copied_lock_release_without_changing_the_record() {
-    let root = deploy_fixture::Root::new();
-    let layout = root.layout();
-    let path = root.remote().join("deployments/demo-remote-1/deploy.json");
-    let before = serde_json::to_vec(&serde_json::json!({
-        "version": 1,
-        "record": tmt_remote::deploy_run::DeployRecord::new(deploy_fixture::ID),
-    }))
-    .unwrap();
-    // Seed valid private bytes before the copied-holder scenario.
-    drop(DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture").unwrap());
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .unwrap()
-        .write_all(&before)
-        .unwrap();
-    // Model a copy of the same locked open description, not an identified CI child.
-    let original = layout.file("deploy.lock").unwrap();
-    wait_for_deploy_writer(Instant::now() + DEPLOY_WRITER_RELEASE_WAIT, || {
-        original.try_lock().map_err(|error| match error {
-            std::fs::TryLockError::WouldBlock => RemoteError::new(
-                "REMOTE_DEPLOY_BUSY",
-                "The fixture's seed writer is still locked.",
-            ),
-            std::fs::TryLockError::Error(error) => error.into(),
-        })
-    })
-    .expect("seed writer did not release within the fixture bound");
-    let copy = original.try_clone().unwrap();
-    drop(original);
-    std::thread::scope(|scope| {
-        let (release, wait) = mpsc::channel();
-        let mut release = Some(release);
-        let holder = scope.spawn(move || {
-            // Dropping the sender on assertion unwind also releases and joins this owner.
-            let _ = wait.recv_timeout(DEPLOY_WRITER_RELEASE_WAIT);
-            drop(copy);
-        });
-        let result = wait_for_deploy_writer(Instant::now() + DEPLOY_WRITER_RELEASE_WAIT, || {
-            let result = DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture");
-            if matches!(&result, Err(error) if error.code == "REMOTE_DEPLOY_BUSY")
-                && let Some(release) = release.take()
-            {
-                release.send(()).unwrap();
-            }
-            result
-        });
-        assert!(release.is_none(), "the copied holder was not observed busy");
-        drop(result.expect("copied descriptor did not release within the fixture bound"));
-        holder.join().unwrap();
-    });
-    assert_eq!(fs::read(path).unwrap(), before);
-}
-
-#[test]
-fn deploy_writer_wait_still_refuses_a_held_writer_at_its_absolute_deadline() {
-    let root = deploy_fixture::Root::new();
-    let layout = root.layout();
-    let writer = DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture").unwrap();
-    let deadline = Instant::now() + DEPLOY_WRITER_RELEASE_POLL * 2;
-    let result = wait_for_deploy_writer(deadline, || {
-        DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture")
-    });
-    assert!(matches!(result, Err(error) if error.code == "REMOTE_DEPLOY_BUSY"));
-    assert!(Instant::now() >= deadline);
-    drop(writer);
-    drop(
-        wait_for_deploy_writer(Instant::now() + DEPLOY_WRITER_RELEASE_WAIT, || {
-            DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture")
-        })
-        .expect("released writer was not available"),
-    );
-}
-
-#[test]
-fn deploy_writer_wait_propagates_non_busy_errors_after_one_attempt() {
-    let mut calls = 0;
-    let result = wait_for_deploy_writer(Instant::now() + DEPLOY_WRITER_RELEASE_WAIT, || {
-        calls += 1;
-        Err::<DeployRecordStore, _>(RemoteError::new(
-            "REMOTE_STATE_UNSAFE",
-            "fixture unsafe state",
-        ))
-    });
-    assert!(
-        matches!(result, Err(error) if error.code == "REMOTE_STATE_UNSAFE" && error.message == "fixture unsafe state")
-    );
-    assert_eq!(calls, 1);
-}
-
-#[test]
-fn status_stop_and_serve_diagnostics_preserve_the_deploy_record_while_its_writer_is_locked() {
-    use tmt_remote::{deploy_record::DeployRecordStore, deploy_run::DeployRecord, state::Layout};
-    let mut pilot = Pilot::new();
-    let layout = Layout::open(&pilot.root.join("state")).unwrap();
-    let mut writer =
-        DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture").unwrap();
-    writer
-        .persist(&DeployRecord::new("3f2b8c1e-5d4a-4e7b-9c1d-2a6f8e0b4c11"))
-        .unwrap();
-    let path = layout
-        .directory
-        .join("deployments/demo-remote-1/deploy.json");
-    let before = fs::read(&path).unwrap();
-    assert_eq!(status_json(&pilot)["running"], false);
-    assert_eq!(stop_json(&pilot)["running"], false);
-    start_door(&mut pilot, &["--background", "--port", "0"], false);
-    assert_eq!(status_json(&pilot)["running"], true);
-    assert_eq!(fs::read(&path).unwrap(), before);
-    assert_eq!(stop_json(&pilot)["stopped"], true);
-    assert_eq!(status_json(&pilot)["running"], false);
-    assert_eq!(fs::read(&path).unwrap(), before);
-    drop(writer);
-    drop(
-        wait_for_deploy_writer(Instant::now() + DEPLOY_WRITER_RELEASE_WAIT, || {
-            DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture")
-        })
-        .expect("deploy writer leaked its lock"),
-    );
-}
-
-#[test]
-fn running_layer_status_reads_atomic_deploy_snapshots_without_the_writer_lock() {
-    use tmt_remote::{
-        deploy_record::DeployRecordStore,
-        deploy_run::{DeployBinding, DeployRecord, Run, RunState, StepRecord, StepState},
-        state::Layout,
-    };
-    let mut pilot = Pilot::new();
-    let layout = Layout::open(&pilot.root.join("state")).unwrap();
-    let mut writer =
-        DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture").unwrap();
-    let mut record = DeployRecord::new("3f2b8c1e-5d4a-4e7b-9c1d-2a6f8e0b4c11");
-    writer.persist(&record).unwrap();
-    start_door(&mut pilot, &[], false);
-    assert_eq!(
-        status_answer(&pilot, &["status", "--layers", "--json"])["firestoreLayers"],
-        serde_json::json!([])
-    );
-    record.binding = Some(DeployBinding {
-        plan_digest: "a".repeat(64),
-        project: "demo-remote-1".into(),
-        completed_at_ms: 1,
-    });
-    record.run = Some(Run {
-        storage: None,
-        plan_digest: "a".repeat(64),
-        account: "secret-owner@example.test".into(),
-        authorized_at_ms: 1,
-        state: RunState::Complete,
-        rules_attempted: true,
-        hosting: None,
-        steps: ["database", "sign-in:anonymous", "rules", "verify"]
-            .into_iter()
-            .map(|id| StepRecord {
-                cause: None,
-                id: id.into(),
-                state: StepState::Done,
-            })
-            .collect(),
-    });
-    writer.persist(&record).unwrap();
-    let path = layout
-        .directory
-        .join("deployments/demo-remote-1/deploy.json");
-    let snapshot = fs::read(&path).unwrap();
-    let layers = status_answer(&pilot, &["status", "--layers", "--json"]);
-    let sharing = &layers["firestoreLayers"][0];
-    assert_eq!(sharing["state"], "unknown");
-    for index in 0..3 {
-        assert_eq!(sharing["prerequisites"][index]["state"], "enabled");
-    }
-    assert_eq!(sharing["prerequisites"][3]["state"], "unknown");
-    for index in 4..6 {
-        assert_eq!(sharing["prerequisites"][index]["state"], "enabled");
-    }
-    assert!(!layers.to_string().contains("secret-owner"));
-    assert!(!layers.to_string().contains("demo-remote-1"));
-    assert_eq!(
-        member_keys(&status_answer(&pilot, &["status", "--json"])),
-        ["running", "origin", "path", "signIn"]
-    );
-    assert_eq!(fs::read(&path).unwrap(), snapshot);
-    // The same private snapshot can satisfy the guarded requirements without quota I/O.
-    record.run.as_mut().unwrap().steps.insert(
-        2,
-        StepRecord {
-            cause: None,
-            id: format!("composite-index:log:{}", "b".repeat(64)),
-            state: StepState::Done,
-        },
-    );
-    writer.persist(&record).unwrap();
-    let complete_snapshot = fs::read(&path).unwrap();
-    let complete_layers =
-        status_answer(&pilot, &["status", "--layers", "--json"])["firestoreLayers"].clone();
-    assert_eq!(complete_layers[0]["state"], "enabled");
-    let note = "Page sharing is enabled. Each client stops itself before the free-plan limits. TMT does not check the project's remaining quota, so Firebase may still refuse requests.";
-    let human = pilot
-        .command()
-        .args(["status", "--layers"])
-        .output()
-        .unwrap();
-    assert!(human.status.success());
-    // Shared CLI style omits only the final period of one-line outcomes.
-    assert!(
-        String::from_utf8_lossy(&human.stdout).contains(note.trim_end_matches('.')),
-        "{}",
-        String::from_utf8_lossy(&human.stdout)
-    );
-    assert_eq!(fs::read(&path).unwrap(), complete_snapshot);
-    // Same running process, new atomic publication, no cached allow.
-    record.run.as_mut().unwrap().state = RunState::Partial;
-    record.run.as_mut().unwrap().steps.last_mut().unwrap().state = StepState::Unknown;
-    writer.persist(&record).unwrap();
-    let snapshot = fs::read(&path).unwrap();
-    let partial = status_answer(&pilot, &["status", "--layers", "--json"]);
-    assert_eq!(partial["firestoreLayers"][0]["state"], "not-enabled");
-    assert_eq!(
-        partial["firestoreLayers"][0]["prerequisites"][2]["reason"],
-        "partial"
-    );
-    assert_eq!(fs::read(&path).unwrap(), snapshot);
-    assert_eq!(stop_json(&pilot)["stopped"], true);
-    let stopped = status_answer(&pilot, &["status", "--layers", "--json"]);
-    assert_eq!(
-        member_keys(&stopped),
-        ["running", "lastPort", "firestoreLayers"]
-    );
-    assert_eq!(stopped["firestoreLayers"], partial["firestoreLayers"]);
-    assert_eq!(fs::read(&path).unwrap(), snapshot);
-    record.run.as_mut().unwrap().state = RunState::Complete;
-    record.run.as_mut().unwrap().steps.last_mut().unwrap().state = StepState::Done;
-    writer.persist(&record).unwrap();
-    let complete_snapshot = fs::read(&path).unwrap();
-    assert_eq!(
-        status_answer(&pilot, &["status", "--layers", "--json"])["firestoreLayers"],
-        complete_layers
-    );
-    let human = pilot
-        .command()
-        .args(["status", "--layers"])
-        .output()
-        .unwrap();
-    assert!(human.status.success());
-    // Shared CLI style omits only the final period of one-line outcomes.
-    assert!(
-        String::from_utf8_lossy(&human.stdout).contains(note.trim_end_matches('.')),
-        "{}",
-        String::from_utf8_lossy(&human.stdout)
-    );
-    assert_eq!(fs::read(&path).unwrap(), complete_snapshot);
-    drop(writer);
-    drop(
-        wait_for_deploy_writer(Instant::now() + DEPLOY_WRITER_RELEASE_WAIT, || {
-            DeployRecordStore::open(&layout, "demo-remote-1", "retry deploy fixture")
-        })
-        .expect("deploy writer leaked its lock"),
-    );
-}
-
 #[test]
 fn removed_devices_refuses_before_core_or_state_discovery() {
     let pilot = Pilot::new();
@@ -3866,38 +3454,4 @@ fn removed_devices_refuses_before_core_or_state_discovery() {
         assert!(!pilot.root.join("calls").exists());
         assert!(!pilot.root.join("state/remote").exists());
     }
-}
-
-#[test]
-fn native_pairing_requires_a_terminal_before_core_or_state_discovery() {
-    let pilot = Pilot::new();
-    for arguments in [
-        vec!["invite", "--json"],
-        vec!["join", "private-invite", "--json"],
-    ] {
-        let output = pilot
-            .command()
-            .args(arguments)
-            .env("TMT_AGENT", "fixture")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        assert!(output.stderr.is_empty());
-        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(value["error"]["code"], "REMOTE_CONFIRMATION_REQUIRED");
-        assert!(
-            !String::from_utf8(output.stdout)
-                .unwrap()
-                .contains("private-invite")
-        );
-    }
-    assert!(
-        !pilot.root.join("calls").exists(),
-        "refused before any Core query"
-    );
-    assert!(
-        !pilot.root.join("state").exists(),
-        "refused before serve bootstrap or state discovery"
-    );
 }

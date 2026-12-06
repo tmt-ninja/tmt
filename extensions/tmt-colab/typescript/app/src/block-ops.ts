@@ -1,5 +1,5 @@
 import { markOps, marksThrough, typedMarks } from './block-marks.js';
-import { RETYPE_TYPES } from './blocks.js';
+import { isFlag, RETYPE_TYPES } from './blocks.js';
 import {
   type BlockOp,
   type BlockRecord,
@@ -290,6 +290,7 @@ export type TurnInto =
   | 'heading-3'
   | 'list'
   | 'todo'
+  | 'quote'
   | 'callout'
   | 'code';
 
@@ -303,7 +304,16 @@ export function retypeBlock(tree: BlockTree, id: string, into: TurnInto): BlockO
   const type = (into.startsWith('heading') ? 'heading' : into) as BlockType;
   const level = into === 'heading-3' ? 3 : into === 'heading-2' ? 2 : undefined;
   if (block.type === type && (level === undefined || block.props.level === level)) return [];
-  if (block.type === type) return [{ op: 'props', id, set: { level }, unset: [] }];
+  // A topic is an H2 (#7243): turning one into an H3 clears its mark in the same step.
+  if (block.type === type)
+    return [
+      {
+        op: 'props',
+        id,
+        set: { level },
+        unset: level === 3 && block.props.topic !== undefined ? ['topic'] : [],
+      },
+    ];
   // No props: the serve keeps those both types have as it holds them, so a change another writer
   // made to one meanwhile stays (#6742).
   return [{ op: 'retype', id, type, ...(level !== undefined && { level }) }];
@@ -382,7 +392,7 @@ export function inverseOps(before: BlockTree, ops: readonly BlockOp[]): BlockOp[
               return [];
             // The mark cleared on the range, then set back where it was.
             const { from, to, mark } = op.format;
-            const valued = mark === 'link' || mark === 'agent' || mark === 'block';
+            const valued = !isFlag(mark);
             return [
               { op: 'text', id: op.id, format: { from, to, mark, value: valued ? null : false } },
               ...(before.get(op.id)?.marks ?? [])
@@ -515,11 +525,11 @@ export function listNumber(tree: BlockTree, id: string): number {
   let number = 1;
   for (let at = tree.indexOf(id) - 1; at >= 0; at--) {
     const before = siblings[at]!;
-    if (before.type !== 'list') break;
+    if (before.type !== 'list' && before.type !== 'todo') break;
     const indent = indentOf(before);
     if (indent < level) break;
     if (indent > level) continue;
-    if (before.props.style !== 'number') break;
+    if (before.type !== 'list' || before.props.style !== 'number') break;
     number++;
   }
   return number;

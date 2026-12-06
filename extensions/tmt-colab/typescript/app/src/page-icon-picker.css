@@ -1,0 +1,78 @@
+/* The page's icon (#6997, Ben's C1): a 64px tile before the title, the emoji at 36px. */
+.page-icon-tile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-hover);
+  color: inherit;
+  font: 36px / 1 var(--tmt-ui-font-body);
+}
+button.page-icon-tile,
+.page-icon-bar {
+  cursor: pointer;
+}
+button.page-icon-tile:hover {
+  background: var(--tmt-ui-surface-rule-soft);
+}
+button.page-icon-tile[data-placeholder] {
+  border: var(--tmt-ui-rule-width) dashed var(--tmt-ui-color-edge);
+  background: transparent;
+  color: var(--tmt-ui-color-secondary);
+}
+button.page-icon-tile[data-placeholder]:hover,
+.page-icon-bar:hover {
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-text);
+}
+.page-icon-tile > svg {
+  width: 24px;
+  height: 24px;
+}
+.page-icon-bar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: transparent;
+  color: var(--tmt-ui-color-secondary);
+  font: 15px / 1 var(--tmt-ui-font-body);
+}
+.page-icon-bar > svg {
+  width: 16px;
+  height: 16px;
+}
+button.page-icon-tile:focus-visible,
+.page-icon-bar:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  /* One focus frame: inside the box, as every control draws it. */
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+.page-icon-picker {
+  width: 368px;
+}
+
+.page-icon-sheet {
+  padding: var(--tmt-ui-space-l);
+  padding-block-end: max(var(--tmt-ui-space-l), env(safe-area-inset-bottom));
+}
+@media (max-width: 640px) {
+  .page-icon-tile {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--tmt-ui-radius-field);
+    font-size: 28px;
+  }
+  .page-title-row[data-icon] > h1 {
+    min-height: 48px;
+  }
+}

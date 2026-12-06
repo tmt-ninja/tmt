@@ -295,7 +295,6 @@ it('passes only the declared runtime connection variables to sandbox children', 
     'DBUS_SYSTEM_BUS_ADDRESS',
     'GNOME_KEYRING_CONTROL',
     'XDG_RUNTIME_DIR',
-    'FIREBASE_AUTH_EMULATOR_HOST',
     'TMT_TEST_BROWSER_CHANNEL',
   ];
   for (const key of excludedKeys) vi.stubEnv(key, 'unrelated parent value');

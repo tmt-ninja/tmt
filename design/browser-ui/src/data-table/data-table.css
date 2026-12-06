@@ -11,8 +11,8 @@
   container: tmt-data-table / inline-size;
   min-width: 0;
   border: var(--tmt-foundation-rule-width) solid var(--tmt-foundation-border);
-  border-radius: var(--tmt-foundation-radius);
-  background: var(--tmt-foundation-background);
+  border-radius: var(--tmt-foundation-radius-card);
+  background: var(--tmt-foundation-card);
   color: var(--tmt-foundation-foreground);
   font: var(--tmt-foundation-command-size) / 1.4 var(--tmt-foundation-font-body);
 }
@@ -35,8 +35,8 @@
   top: var(--tmt-data-table-sticky-top, 0);
   z-index: 1;
   border-bottom: var(--tmt-foundation-rule-width) solid var(--tmt-foundation-border);
-  border-radius: var(--tmt-foundation-radius) var(--tmt-foundation-radius) 0 0;
-  background: var(--tmt-foundation-background);
+  border-radius: var(--tmt-foundation-radius-card) var(--tmt-foundation-radius-card) 0 0;
+  background: var(--tmt-foundation-card);
   color: var(--tmt-foundation-muted-foreground);
   font-size: var(--tmt-foundation-caption-size);
 }

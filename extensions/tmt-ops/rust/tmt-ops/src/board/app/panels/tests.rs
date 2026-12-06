@@ -93,7 +93,7 @@ fn failed_save_keeps_draft_and_opening_expected_and_success_closes() {
 #[test]
 fn real_overlay_paints_and_owns_keys_while_closed_frames_are_unchanged() {
     use ratatui::{Terminal, backend::TestBackend};
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         for width in [60, 100, 160] {
             let mut app = board();
             app.shell.tab = tab;
@@ -172,10 +172,10 @@ fn mouse_toggle_uses_fresh_painted_rows_and_matches_plain_key() {
         crossterm::event::{MouseButton, MouseEvent, MouseEventKind},
     };
     let mut mouse = board();
-    mouse.shell.tab = OpsTab::Digest;
+    mouse.shell.tab = OpsTab::Activity;
     mouse.open_panels();
     let mut keys = board();
-    keys.shell.tab = OpsTab::Digest;
+    keys.shell.tab = OpsTab::Activity;
     keys.open_panels();
     let mut terminal = Terminal::new(TestBackend::new(100, 36)).unwrap();
     {
@@ -212,7 +212,7 @@ fn mouse_toggle_uses_fresh_painted_rows_and_matches_plain_key() {
 }
 #[test]
 fn hidden_chart_refusal_is_the_usage_controls_actions() {
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         let mut app = board();
         app.shell.tab = tab;
         let prefs = &mut app

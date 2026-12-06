@@ -1,6 +1,6 @@
 name: Native release bundle
 
-# One pipeline for one product: build and verify the four targets, assemble the
+# One pipeline for one product: build and verify the three targets, assemble the
 # authoritative manifest, verify the final bundle on matching hosts and, for a draft
 # release, attach it, evaluate the publication gates, publish it and check the published
 # release. Called once per draft by `native-release.yml`, which owns the per-tag concurrency
@@ -68,7 +68,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Check the draft release
         id: check
         env:
@@ -124,7 +124,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       # #5743: one bounded retry; a second download failure remains visible.
       - uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -156,7 +156,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Record the failure on the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -291,7 +291,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Publish the draft under the product's policy
         env:
           GH_TOKEN: ${{ github.token }}
@@ -319,7 +319,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Check immutability, flags, tag and attestation of the published release
         id: verify
         env:

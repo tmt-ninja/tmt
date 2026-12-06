@@ -8,7 +8,7 @@
   margin: 0;
   overflow: hidden;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-rule);
   color: var(--tmt-ui-color-text);
   font-family: var(--tmt-ui-font-body);

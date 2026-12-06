@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/settings.mdx
-sourceRevision: 8ebeb12ce2a45ce41c3cd9d4a15e0ab2eb9cf7b5
+sourceRevision: 8707730b6aa8afa3e82b753a9bbbf420bc8bdf54
 title: 设置与故障排查
 ---
 
@@ -63,6 +63,8 @@ $ tmt upgrade --unpin                # follow the channel again
 `--yes` 会批准组件更新及缺失的官方 extension 和附带技能，但绝不会批准新 provider 的 hook 或 Core 技能设置范围。请以交互方式批准这些范围，或使用输出的 setup 命令。JSON、管道和 agent 运行不会询问：未加 `--yes` 时，CLI 更新和之前已记录的集成刷新仍可进行，但 extension 变更需要同意，缺失项目只会报告。
 
 结果以 `updated`、`needs approval` 或 `failed` 等标签显示已变更或需要处理的组件，将已是最新的组件归在 **Up to date:** 下，并在 **Next:** 列出后续操作。某个独立 extension 失败不会撤销已完成的更新；重试前请检查结果。应用数据会保留，技能警告和需要批准的集成项目也会继续显示。
+
+交互式升级在同一个进度界面按计划顺序列出组件。多个 extension 可以同时下载，每个 extension 在自己的下载完成后即可启用。
 
 <Mdx.h3 id="shell-completion">Shell 补全</Mdx.h3>
 

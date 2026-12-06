@@ -162,9 +162,10 @@ pub(super) fn schema_rows() -> tmt_tui::binding::Schema {
 
 fn mark(view: &JobView) -> (&'static str, Role) {
     match view.job.state() {
-        "on" => ("●", Role::Working),
+        // ● is for working only (#7256): a job that is on reads ✓.
+        "on" => ("✓", Role::Working),
         "paused" => ("○", Role::Dim),
-        _ => ("✗", Role::Blocked),
+        _ => ("✕", Role::Blocked),
     }
 }
 

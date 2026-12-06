@@ -255,6 +255,7 @@ pub(super) fn apply_pending_with(
             Some((previous, selected)),
             Some(release),
             &observe,
+            None,
         ),
         None => super::list_upgrade::upgrade_at_observed(
             product,

@@ -151,9 +151,8 @@ test('a tab click removes a stage: still typed in the draft, so there is one sta
   await mount(page);
   await search(page).click();
   await page.keyboard.type('stage:done');
-  // The suggestions open over the tab strip, which stays put under them: a click outside them (the
-  // list's count line) closes them and keeps the draft.
-  await app(page).locator('[data-page-list-count]').click();
+  // A click outside the suggestions (on the list heading) closes them and keeps the draft.
+  await app(page).getByRole('heading', { name: 'All pages' }).click();
   await expect(app(page).getByRole('listbox')).toBeHidden();
   await tab(page, 'Discussion, 1').click();
   await expect(tab(page, 'Discussion, 1')).toHaveAttribute('aria-selected', 'true');

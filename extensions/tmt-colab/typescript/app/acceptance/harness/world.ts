@@ -9,7 +9,7 @@ import {
   PrivateTmuxRefused,
   type PrivateTmux,
 } from '../../../../../../typescript/test/support/private-tmux.js';
-import { alive, OwnedProcess, until } from './process.js';
+import { alive, OwnedProcess, paneLeader, until } from './process.js';
 import { serveLockOwners, signalServeLockOwner } from './serve-lock.js';
 import { recordWorld } from './world-registry.js';
 
@@ -569,7 +569,13 @@ export class AcceptanceWorld {
     fs.rmSync(path.join(this.barrierDirectory, 'barrier.json'), { force: true });
   }
   /** Every real core launch by Remote/Colab children, in order. */
-  coreCalls(): Array<{ operation: string | null; operationId: string | null; atMs?: number }> {
+  coreCalls(): Array<{
+    operation: string | null;
+    operationId: string | null;
+    /** A launch other than `api`, by its arguments (`list --json` is Remote's agent list). */
+    command?: string | null;
+    atMs?: number;
+  }> {
     const file = path.join(this.barrierDirectory, 'calls.jsonl');
     return fs.existsSync(file)
       ? fs
@@ -632,6 +638,8 @@ export class AcceptanceWorld {
     // Keep tmux alive until its pane children finish: server exit is not proof that
     // tmt run has reaped the provider and recorded session completion.
     for (const pane of this.agentPanes) {
+      // Set while a live pane's leader has been asked to stop and has not finished.
+      let unfinished = 0;
       await attempt(`agent pane ${pane}`, async () => {
         const state = () =>
           this.runTmux(['list-panes', '-a', '-F', '#{pane_id} #{pane_dead} #{pane_pid}'])
@@ -644,9 +652,8 @@ export class AcceptanceWorld {
         if (!current) return;
         const [, dead, pid] = current;
         if (dead !== '1') {
-          const leader = Number(pid);
-          if (!Number.isSafeInteger(leader) || leader <= 0)
-            throw new Error(`Invalid agent pane leader: ${pid}`);
+          const leader = paneLeader(String(pid));
+          unfinished = leader;
           try {
             process.kill(leader, 'SIGTERM');
           } catch (error) {
@@ -661,7 +668,12 @@ export class AcceptanceWorld {
           `agent pane ${pane} completion`,
           5_000,
         );
+        unfinished = 0;
       });
+      if (unfinished) {
+        const leader = unfinished;
+        await attempt(`agent pane ${pane}`, () => this.hangUp(pane, leader));
+      }
     }
     this.lifecycle('processes');
     for (const owned of this.processes) await attempt(owned.label, () => owned.stop());
@@ -692,6 +704,28 @@ export class AcceptanceWorld {
       fs.rmSync(this.root, { recursive: true, force: true });
     this.lifecycle('complete', leaks.length);
     return leaks;
+  }
+
+  /**
+   * End a pane that did not finish the way a closing terminal does, while the server still runs.
+   * The pane stays reported as unfinished. Left to the server's exit, its leader would still be
+   * in its own exit path, calling tmux through the world's wrapper (which recreates the root),
+   * when the survivors are read. The leader's process group holds the tmt run wrapper and the
+   * provider it started; a group that outlives the hangup is killed and reported.
+   */
+  private async hangUp(pane: string, leader: number): Promise<void> {
+    this.runTmux(['kill-pane', '-t', pane]);
+    try {
+      await until(() => !alive(-leader), `agent pane ${pane} hangup`, 5_000);
+    } catch {
+      try {
+        process.kill(-leader, 'SIGKILL');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+      await until(() => !alive(-leader), `agent pane ${pane} forced exit`, 5_000);
+      throw new Error('process group outlived its hangup');
+    }
   }
 
   /**

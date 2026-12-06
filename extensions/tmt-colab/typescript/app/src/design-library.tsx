@@ -1,10 +1,20 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
-import { BrowserAction, BrowserMenu } from '@tmt/browser-ui/react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import type { ShellMenu } from '@tmt/browser-ui/shell';
+import { BrowserAction, BrowserMenu, BrowserTabs } from '@tmt/browser-ui/react';
 import type { PageTransport } from './transport.js';
 import {
   draftSource,
   listDesignSystems,
+  pageDesignSystems,
   pinDesignTree,
   publishNext,
   type DesignSystemEntry,
@@ -14,6 +24,13 @@ import { DesignSystemDialog } from './design-system-ui.js';
 import { DesignHeader } from './design-header.js';
 import { DesignPage, designPageHref } from './design-page.js';
 import { builtInDesign, type BuiltInDesign } from './design-built-in.js';
+import {
+  DesignOverview,
+  designTabs,
+  isDesignTab,
+  pageTab,
+  type DesignTab,
+} from './design-overview.js';
 import { ShownReleaseContext } from './embedded-page.js';
 const DesignDocs = lazy(() =>
   import('@tmt/browser-ui/docs-embed').then((module) => ({
@@ -21,6 +38,7 @@ const DesignDocs = lazy(() =>
   })),
 );
 import { designBase } from './entry.js';
+import { DesignLibraryLoading } from './design-library-loading.js';
 import { browserUiClasses } from '@tmt/browser-ui/static';
 /** How long a Publish notice stays in the header: as long as the page's other status lines. */
 const NOTICE_MS = 6000;
@@ -42,7 +60,7 @@ function Tree({
   root = false,
 }: {
   node: DesignTreeNode;
-  /** The tree's root: the header already names the system, so the root reads Introduction (#6060). */
+  /** The tree's root: the head row already names the system, so the root reads Overview (#7113). */
   root?: boolean;
   current: string;
   system: DesignSystemEntry;
@@ -82,7 +100,7 @@ function Tree({
       </li>
     );
   const href = designPageHref(system, base, node);
-  const label = root ? 'Introduction' : node.title;
+  const label = root ? 'Overview' : node.title;
   // A page titled by its own tag (tmt-tui's `tui-mark`) draws it once, not as title and tag.
   const tag = node.tag && `${prefix}-${node.tag}`;
   return (
@@ -129,12 +147,18 @@ export function DesignLibrary({
   path,
   anchor,
   navigate,
+  shell,
 }: {
   transport: PageTransport;
   path: string;
   /** The open page's anchor, if the link named one. */
   anchor?: string;
   navigate(href: string): void;
+  shell(
+    menu: ShellMenu,
+    content: ReactNode,
+    select: (id: string, href: string) => boolean,
+  ): ReactNode;
 }) {
   const base = designBase();
   const [systems, setSystems] = useState<DesignSystemEntry[]>();
@@ -149,21 +173,6 @@ export function DesignLibrary({
   // The release the header shows for each system in place of its draft (#5967).
   const [shown, setShown] = useState<Readonly<Record<string, string>>>({});
   const workspace = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const section = workspace.current;
-    const bar = section?.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
-    if (!section || !bar) return;
-    // The phone header wraps its actions. The content owns scrolling below its actual height.
-    const resize = () =>
-      section.style.setProperty(
-        '--design-header-height',
-        `${bar.getBoundingClientRect().height}px`,
-      );
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, []);
   const read = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
     read.current?.abort();
@@ -200,9 +209,12 @@ export function DesignLibrary({
       live = false;
     };
   }, []);
-  const guiPath = path === `${base}/ds/gui` || path.startsWith(`${base}/ds/gui/`);
+  // The route's path, apart from its query: an overview names its tab as `?tab=` (#7113).
+  const where = path.replace(/[?#].*$/, '');
+  const asked = new URLSearchParams(path.slice(where.length).replace(/#.*$/, '')).get('tab');
+  const guiPath = where === `${base}/ds/gui` || where.startsWith(`${base}/ds/gui/`);
   // Design opens at the tmt GUI, as the docs site does.
-  const atRoot = path === base || path === `${base}/`;
+  const atRoot = where === base || where === `${base}/`;
   useEffect(() => {
     if (atRoot) navigate(`${base}/ds/gui`);
   }, [atRoot, base, navigate]);
@@ -210,12 +222,12 @@ export function DesignLibrary({
     (guiPath ? builtIn?.entry : undefined) ??
     systems?.find(
       (entry) =>
-        path === `${base}/systems/${encodeURIComponent(entry.id)}` ||
-        path.startsWith(`${base}/systems/${encodeURIComponent(entry.id)}/`),
+        where === `${base}/systems/${encodeURIComponent(entry.id)}` ||
+        where.startsWith(`${base}/systems/${encodeURIComponent(entry.id)}/`),
     );
-  const userPath = path.startsWith(`${base}/systems/`);
+  const userPath = where.startsWith(`${base}/systems/`);
   const pagePart = selected
-    ? path
+    ? where
         .slice(
           selected.builtIn
             ? `${base}/ds/gui`.length
@@ -232,6 +244,20 @@ export function DesignLibrary({
         )
       : selected.tree
     : undefined;
+  // An overview's tab is its query's; a page's is where it lives (#7113). Read before any memo, as
+  // pageTab reads the system.
+  const systemBase =
+    selected &&
+    (selected.builtIn ? `${base}/ds/gui` : `${base}/systems/${encodeURIComponent(selected.id)}`);
+  const overview = !!selected && page === selected.tree;
+  const tab: DesignTab | undefined =
+    selected && page
+      ? overview
+        ? isDesignTab(asked)
+          ? asked
+          : 'components'
+        : pageTab(selected, page)
+      : undefined;
   const builtin = path.startsWith(`${base}/ds/tui`) ? 'tui' : 'gui';
   const current =
     selected && !selected.builtIn ? `user:${selected.id}` : userPath ? 'unknown' : builtin;
@@ -310,112 +336,138 @@ export function DesignLibrary({
     (system: string) => (system === selected?.id ? shownVersion : undefined),
     [selected?.id, shownVersion],
   );
+  // The bundles Design shows, as a Design page reads them: the overview's cards draw with them too.
+  const shownFor = selected?.id;
+  const designSystems = useMemo(
+    () =>
+      pageDesignSystems(transport, (system) => (system === shownFor ? shownVersion : undefined)),
+    [transport, shownFor, shownVersion],
+  );
   const go = (href: string) => {
     setNavOpen(false);
     open(href);
   };
-  return (
-    <>
-      <DesignHeader
-        system={current}
-        systems={[
-          { id: 'gui', name: 'tmt GUI' },
-          { id: 'tui', name: 'tmt TUI' },
+  const systemsMenu: ShellMenu = {
+    title: 'Design',
+    groups: [
+      {
+        leading: true,
+        label: 'Design system',
+        items: [
+          { id: 'gui', label: 'tmt GUI', href: `${base}/ds/gui` },
+          { id: 'tui', label: 'tmt TUI', href: `${base}/ds/tui` },
           ...(userPath && !selected
             ? [
                 {
                   id: 'unknown',
-                  name: loading ? 'Loading design system…' : 'Unknown design system',
+                  label: loading ? 'Loading design system…' : 'Unknown design system',
+                  href: path,
+                  disabled: true,
                 },
               ]
             : []),
-          ...(systems ?? []).map((entry) => ({ id: `user:${entry.id}`, name: entry.name })),
-        ]}
-        onSelect={(id) =>
-          go(
-            id.startsWith('user:')
-              ? `${base}/systems/${encodeURIComponent(id.slice(5))}`
-              : `${base}/ds/${id}`,
-          )
-        }
-        status={
-          notice && notice.system === selected?.id ? (
+          ...(systems ?? []).map((entry) => ({
+            id: `user:${entry.id}`,
+            label: entry.name,
+            href: `${base}/systems/${encodeURIComponent(entry.id)}`,
+          })),
+        ].map((item) => ({ ...item, current: item.id === current })),
+        add: transport.management
+          ? {
+              label: 'New design system',
+              onActivate: () => {
+                setNotice(undefined);
+                setCreating(true);
+              },
+              disabledReason: publishing || loading ? 'Design systems are updating.' : undefined,
+            }
+          : undefined,
+      },
+    ],
+  };
+  // The system's head row (#7113, n6): its name, the version Design shows and its actions. It is the
+  // pill's row; the tabs under it lead to the overview's cards and text.
+  const systemHead = selected && (
+    <header className="design-system-head" data-shell-head-row>
+      <h2 className="design-system-title">{selected.name}</h2>
+      {!overview && (
+        <button
+          type="button"
+          className="design-nav-toggle"
+          aria-expanded={navOpen}
+          onClick={() => setNavOpen(!navOpen)}
+        >
+          Pages
+        </button>
+      )}
+      {selected.builtIn ? (
+        <span className="design-version-chip">{`built-in · ${selected.version ?? selected.next}`}</span>
+      ) : (
+        <BrowserMenu
+          label="Shown version"
+          variant="crumb"
+          valueLabel={shownVersion ? `Release ${shownVersion}` : 'Draft'}
+          items={[
+            {
+              key: '',
+              label: 'Draft',
+              role: 'menuitemradio' as const,
+              checked: !shownVersion,
+            },
+            ...[...selected.config.releases].reverse().map((release) => ({
+              key: release.version,
+              label: `Release ${release.version}`,
+              role: 'menuitemradio' as const,
+              checked: release.version === shownVersion,
+            })),
+          ]}
+          onSelect={(version) => {
+            const { [selected.id]: _left, ...rest } = shown;
+            setShown(version ? { ...rest, [selected.id]: version } : rest);
+          }}
+        />
+      )}
+      {!selected.builtIn && (
+        <div className="design-header-actions">
+          {notice?.system === selected.id && (
             <span className="design-notice" role="status">
               {notice.text}
             </span>
-          ) : undefined
-        }
-        actions={
-          <>
-            {selected && !selected.builtIn && (
-              <BrowserMenu
-                label="Shown version"
-                valueLabel={shownVersion ? `Release ${shownVersion}` : 'Draft'}
-                items={[
-                  {
-                    key: '',
-                    label: 'Draft',
-                    role: 'menuitemradio' as const,
-                    checked: !shownVersion,
-                  },
-                  ...[...selected.config.releases].reverse().map((release) => ({
-                    key: release.version,
-                    label: `Release ${release.version}`,
-                    role: 'menuitemradio' as const,
-                    checked: release.version === shownVersion,
-                  })),
-                ]}
-                onSelect={(version) => {
-                  const { [selected.id]: _left, ...rest } = shown;
-                  setShown(version ? { ...rest, [selected.id]: version } : rest);
-                }}
-              />
-            )}
-            {page && !selected?.builtIn && (
-              <a
-                className={browserUiClasses.action}
-                data-variant="text"
-                href={new URL(`/colab/pages/${encodeURIComponent(page.id)}`, location.href).href}
-              >
-                Open in Colab
-              </a>
-            )}
-            {transport.management ? (
-              <>
-                <span className="design-new-system">
-                  <BrowserAction
-                    type="button"
-                    variant="secondary"
-                    label="New design system"
-                    leadingIcon={<Plus aria-hidden="true" />}
-                    disabled={publishing || loading}
-                    onActivate={() => {
-                      setNotice(undefined);
-                      setCreating(true);
-                    }}
-                  />
-                </span>
-                {selected && !selected.builtIn && !unchanged && (
-                  <BrowserAction
-                    type="button"
-                    variant="primary"
-                    label={`Publish ${selected.next}`}
-                    disabled={publishing || loading || error !== undefined}
-                    busy={publishing}
-                    onActivate={() => void publish()}
-                  />
-                )}
-              </>
-            ) : undefined}
-          </>
-        }
-      />
+          )}
+          {page && (
+            <a
+              className={browserUiClasses.action}
+              data-variant="text"
+              href={new URL(`/colab/pages/${encodeURIComponent(page.id)}`, location.href).href}
+            >
+              Open in Colab
+            </a>
+          )}
+          {transport.management && !unchanged && (
+            <BrowserAction
+              type="button"
+              variant="primary"
+              presentation="compact"
+              label={`Publish ${selected.next}`}
+              disabled={publishing || loading || error !== undefined}
+              busy={publishing}
+              onActivate={() => void publish()}
+            />
+          )}
+        </div>
+      )}
+    </header>
+  );
+  const content = (
+    <>
       <section
         ref={workspace}
         className="design-workspace"
+        data-shell-scroll-under
         data-shell-content-column
         aria-label="Design system library"
       >
+        <DesignHeader />
         {error && (
           <p className="design-feedback" role="alert">
             {error}{' '}
@@ -452,57 +504,91 @@ export function DesignLibrary({
         )}
         {userPath || guiPath || atRoot || selected ? (
           <>
-            {userPath && loading && <p role="status">Loading design systems…</p>}
+            {/* A state with no system head keeps the bar's offset (#7305). */}
+            {userPath && loading && (
+              <p role="status" data-shell-head-none>
+                Loading design systems…
+              </p>
+            )}
             {userPath && !loading && !error && !selected && (
-              <p role="alert">This design system is not in the space’s Design trees.</p>
+              <p role="alert" data-shell-head-none>
+                This design system is not in the space’s Design trees.
+              </p>
             )}
             {selected && (
-              <div className="design-user-system">
-                <button
-                  type="button"
-                  className="design-nav-toggle"
-                  aria-expanded={navOpen}
-                  onClick={() => setNavOpen(!navOpen)}
-                >
-                  Pages
-                </button>
-                <nav
-                  className="design-page-tree"
-                  data-open={navOpen || undefined}
-                  aria-label={`${selected.name} pages`}
-                >
-                  <ul>
-                    <Tree
-                      root
-                      node={selected.tree}
-                      current={page?.id ?? ''}
-                      system={selected}
-                      base={base}
-                      navigate={go}
-                    />
-                  </ul>
-                </nav>
-                {page ? (
-                  <ShownReleaseContext.Provider value={shownRelease}>
-                    <DesignPage
-                      key={`${page.id}@${shownVersion ?? 'draft'}`}
-                      transport={transport}
-                      pageId={page.id}
-                      shipped={selected.builtIn ? builtIn?.page(page.id) : undefined}
-                      system={selected}
-                      base={base}
-                      anchor={anchor}
-                      navigate={go}
-                    />
-                  </ShownReleaseContext.Provider>
-                ) : (
-                  <p role="alert">This page is not in the selected design-system tree.</p>
+              <div className="design-user-system" data-overview={overview || undefined}>
+                {!overview && (
+                  <nav
+                    className="design-page-tree"
+                    data-open={navOpen || undefined}
+                    aria-label={`${selected.name} pages`}
+                  >
+                    <ul>
+                      <Tree
+                        root
+                        node={selected.tree}
+                        current={page?.id ?? ''}
+                        system={selected}
+                        base={base}
+                        navigate={go}
+                      />
+                    </ul>
+                  </nav>
                 )}
+                <div className="design-system-main">
+                  {systemHead}
+                  {page && tab ? (
+                    <BrowserTabs
+                      label={`${selected.name} sections`}
+                      variant="flat"
+                      presentation="compact"
+                      tabs={designTabs}
+                      selected={tab}
+                      // A tab opens its part of the overview, from a page too: that is the way back.
+                      onSelect={(id) =>
+                        go(id === 'components' ? systemBase! : `${systemBase}?tab=${id}`)
+                      }
+                    >
+                      {(item) =>
+                        item.id !== tab ? null : overview ? (
+                          <DesignOverview
+                            // A switch of system starts afresh: no card draws from the last
+                            // system's bundle while the new one's draft is read.
+                            key={selected.id}
+                            system={selected}
+                            tab={tab}
+                            designSystems={designSystems}
+                            shownVersion={shownVersion}
+                            open={(node) => go(designPageHref(selected, base, node))}
+                            href={(node) => designPageHref(selected, base, node)}
+                          />
+                        ) : (
+                          <div className="design-page">
+                            <ShownReleaseContext.Provider value={shownRelease}>
+                              <DesignPage
+                                key={`${page.id}@${shownVersion ?? 'draft'}`}
+                                transport={transport}
+                                pageId={page.id}
+                                shipped={selected.builtIn ? builtIn?.page(page.id) : undefined}
+                                system={selected}
+                                base={base}
+                                anchor={anchor}
+                                navigate={go}
+                              />
+                            </ShownReleaseContext.Provider>
+                          </div>
+                        )
+                      }
+                    </BrowserTabs>
+                  ) : (
+                    <p role="alert">This page is not in the selected design-system tree.</p>
+                  )}
+                </div>
               </div>
             )}
           </>
         ) : (
-          <Suspense fallback={<p role="status">Loading design library…</p>}>
+          <Suspense fallback={<DesignLibraryLoading />}>
             <DesignDocs base={base} path={path} navigate={open} />
           </Suspense>
         )}
@@ -522,4 +608,9 @@ export function DesignLibrary({
       )}
     </>
   );
+  return shell(systemsMenu, content, (id, href) => {
+    if (!systemsMenu.groups[0]?.items.some((item) => item.id === id)) return false;
+    if (id !== current) go(href);
+    return true;
+  });
 }

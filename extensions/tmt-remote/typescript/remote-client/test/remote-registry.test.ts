@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'vite-plus/test';
+import { test, vi } from 'vite-plus/test';
+import * as browserStore from '../src/browser-store.js';
 import {
   parseCatalog,
   parseHandoff,
@@ -8,6 +9,7 @@ import {
   mergeImport,
   reference,
   registryView,
+  remoteRegistry,
 } from '../src/remote-registry.js';
 
 const a = {
@@ -53,6 +55,23 @@ test('registry reuses closed public references; it rejects private fields and pa
     }),
     /at most 16 remotes/,
   );
+  const retired = {
+    name: 'retired',
+    kind: 'firestore',
+    url: 'https://retired.test/pair',
+    project: 'retired',
+  };
+  const mixed = { version: 1, entries: [a, retired, b] };
+  await assert.rejects(parseCatalog(mixed), 'new imports reject retired references');
+  const read = vi.spyOn(browserStore, 'readRegistry').mockResolvedValue(JSON.stringify(mixed));
+  const write = vi.spyOn(browserStore, 'writeRegistry');
+  try {
+    assert.deepEqual(await remoteRegistry.list(), catalog);
+    assert.equal(write.mock.calls.length, 0, 'observing bookmarks never rewrites saved data');
+  } finally {
+    read.mockRestore();
+    write.mockRestore();
+  }
 });
 
 test('handoff is public-only, bounded and targeted', async () => {
@@ -114,7 +133,7 @@ test('door addresses reject pairing fragments', async () => {
   await assert.rejects(reference('studio', `${a.url}pair#one-time-secret`));
 });
 
-test('native catalog fixture and public Firebase descriptor share their single owners', async () => {
+test('browser registry fixture preserves public address and name grammar', async () => {
   const { readFileSync } = await import('node:fs');
   const fixture = JSON.parse(
     readFileSync(
@@ -125,33 +144,6 @@ test('native catalog fixture and public Firebase descriptor share their single o
   assert.deepEqual(await parseCatalog(fixture.catalog), fixture.catalog);
   for (const alias of fixture.validNames) assert.equal((await reference(alias, a.url)).name, alias);
   for (const alias of fixture.invalidNames) await assert.rejects(reference(alias, a.url));
-  const { base64url } = await import('../src/canonical-bytes.js');
-  const descriptor = JSON.parse(
-    readFileSync(
-      new URL(
-        '../../../rust/tmt-remote/tests/fixtures/remote_link/descriptor-v1.json',
-        import.meta.url,
-      ),
-      'utf8',
-    ),
-  );
-  const canonical = (value: unknown): string => {
-    if (!value || typeof value !== 'object') return JSON.stringify(value);
-    const r = value as Record<string, unknown>;
-    return `{${Object.keys(r)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(r[key])}`)
-      .join(',')}}`;
-  };
-  const link = `https://demo-remote-1.web.app/pair#${base64url(new TextEncoder().encode(canonical(descriptor)))}`;
-  const hosted = await reference('tenant', link);
-  assert.equal(hosted.project, 'demo-remote-1');
-  assert.equal(hosted.kind, 'firestore');
-  assert.equal(await buildHandoff(hosted, catalog), link);
-  await assert.rejects(
-    parseCatalog({ version: 1, entries: [{ ...hosted, project: 'another-project' }] }),
-  );
-  await assert.rejects(reference('tenant', link.slice(0, -1) + 'A'));
 });
 
 test('entire encoded handoff is bounded and duplicate members cannot collapse into valid data', async () => {
@@ -219,19 +211,12 @@ test('an empty remembered catalog still projects this machine first, with no inv
   assert.equal(view.current.thisMachine, true);
   assert.equal(view.current.reference, null);
   assert.equal(view.current.url, 'http://localhost:9001/');
-  assert.equal(view.current.backend, 'Local');
   assert.equal(view.current.roleLabel, 'Role unknown');
   assert.equal(view.current.role, undefined);
 });
 
 test('one source deduplicates this machine and keeps foreign roles and connections unchecked', () => {
-  const hosted = {
-    name: 'cloud',
-    kind: 'firestore',
-    url: 'https://demo.web.app/pair#public',
-    project: 'demo',
-  } as const;
-  const saved = { version: 1, entries: [b, a, hosted] } as const;
+  const saved = { version: 1, entries: [b, a] } as const;
   const view = registryView(saved, {
     pageUrl: `${a.url}settings`,
     address: a.url,
@@ -240,7 +225,7 @@ test('one source deduplicates this machine and keeps foreign roles and connectio
   });
   assert.deepEqual(
     view.rows.map((row) => row.name),
-    ['studio', 'desk', 'cloud'],
+    ['studio', 'desk'],
   );
   assert.equal(view.current.reference, a);
   assert.equal(view.current.thisMachine, true);
@@ -253,8 +238,7 @@ test('one source deduplicates this machine and keeps foreign roles and connectio
     assert.equal(row.role, undefined);
     assert.equal(row.connection.text, 'Not checked');
   }
-  assert.equal(view.rows[2]!.backend, 'Firebase');
-  assert.deepEqual(saved.entries, [b, a, hosted]);
+  assert.deepEqual(saved.entries, [b, a]);
   const offline = registryView(
     { version: 1, entries: [a] },
     { pageUrl: `${a.url}settings`, state: 'Offline', role: 'user' },

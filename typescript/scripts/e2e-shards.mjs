@@ -4,7 +4,7 @@ const E2E_DIRECTORY = new URL('../test/e2e/', import.meta.url);
 const WEIGHTS = new URL('../test/e2e/shard-weights.json', import.meta.url);
 
 /** Shards of the full Docker E2E run. The workflow declares one job per shard, so this is fixed. */
-export const FULL_E2E_SHARDS = 2;
+export const FULL_E2E_SHARDS = 3;
 
 export function loadShardWeights(text = readFileSync(WEIGHTS, 'utf8')) {
   const weights = JSON.parse(text);
@@ -62,15 +62,12 @@ export function splitE2eFiles(files, count, weights = loadShardWeights()) {
 }
 
 /**
- * The E2E files each of the two Docker E2E jobs runs for a native scope. `full`
+ * The E2E files each Docker E2E job runs for a native scope. `full`
  * splits every retained scenario file; a scoped component runs only its own file list in the
- * first shard (the second is skipped); `none` runs nothing.
+ * first shard (the others are skipped); `none` runs nothing.
  */
 export function e2eShardFiles(scope, scopedFiles, files = listE2eFiles()) {
-  if (scope === 'full') {
-    const [first, second] = splitE2eFiles(files, FULL_E2E_SHARDS);
-    return [first.files, second.files];
-  }
-  if (scope === 'none' || scope === '') return [[], []];
-  return [[...scopedFiles], []];
+  if (scope === 'full') return splitE2eFiles(files, FULL_E2E_SHARDS).map((shard) => shard.files);
+  if (scope === 'none' || scope === '') return [[], [], []];
+  return [[...scopedFiles], [], []];
 }

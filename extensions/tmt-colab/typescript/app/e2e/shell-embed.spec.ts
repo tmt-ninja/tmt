@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
+import { chatRegion } from '../test/comments-region.js';
 import { text } from '../src/strings.js';
 
 /**
@@ -79,7 +80,7 @@ test('Decide here hosts the page in the panel without touching the tab title', a
   // A viewport-fixed control of the page stays inside the panel, never over the shell beside it, and
   // the panel's actions line up with its content edge.
   const frame = (await panel(page).boundingBox())!;
-  const floating = page.locator('.page-floating-actions');
+  const floating = page.locator('.tmt-side-rail');
   for (let index = 0; index < (await floating.count()); index += 1) {
     const box = await floating.nth(index).boundingBox();
     if (box) {
@@ -95,6 +96,34 @@ test('Decide here hosts the page in the panel without touching the tab title', a
   await panel(page).getByRole('button', { name: t.backToSummary }).click();
   await expect(panel(page).locator('.shell-panel-needs li').first()).toBeVisible();
   await expect(panel(page).locator('section.page')).toHaveCount(0);
+});
+
+// The hosted page's rail and panel mark the page's own box, never the dashboard's shell: the
+// dashboard behind the drawer keeps its place, and the hosted page makes room for its rail (#7064).
+test('a hosted page makes room for its own rail and its Chat never moves the dashboard', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openShell(page);
+  const shell = page.locator('.tmt-ui-shell').first();
+  const dashboard = page.locator('.tmt-ui-shell-main').first();
+  const before = (await dashboard.boundingBox())!;
+  await trigger(page).click();
+  await panel(page).getByRole('button', { name: t.decideHere }).click();
+  const hosted = panel(page).locator('section.page');
+  await expect(hosted).toBeVisible();
+  const rail = panel(page).locator('.tmt-side-rail');
+  await expect(rail).toBeVisible();
+  await expect(shell).not.toHaveAttribute('data-side-rail');
+  expect(await dashboard.boundingBox()).toEqual(before);
+  const railBox = (await rail.boundingBox())!;
+  const content = (await hosted.boundingBox())!;
+  expect(content.x + content.width).toBeLessThanOrEqual(railBox.x + 1);
+  // Its Chat lies over the hosted page; the dashboard still keeps its place.
+  await rail.getByRole('button', { name: /^Chat/ }).click();
+  await expect(chatRegion(page)).toBeVisible();
+  await expect(shell).not.toHaveAttribute('data-side-panel');
+  expect(await dashboard.boundingBox()).toEqual(before);
 });
 
 test('the panel owns one live binding and gives it up before the full page opens its own', async ({
@@ -152,22 +181,30 @@ test('a page drawer opened from the embedded page sits at the right edge, closes
   await expect(more).toBeFocused();
 });
 
-test('the More menu from the embedded bar anchors to its trigger and stays inside the viewport', async ({
+test('the More menu on the embedded page’s rail anchors to its trigger and stays inside the viewport', async ({
   page,
 }) => {
   await decideHere(page);
-  const more = panel(page).getByRole('button', { name: text.more });
+  // The hosted page's More is its own rail's last control (Ben, 12-02), inside the panel.
+  const more = panel(page).locator('.tmt-side-rail').getByRole('button', { name: text.more });
   await more.click();
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();
   const trigger = (await more.boundingBox())!;
+  // The menu places itself after it shows, above or under its trigger, never far from it.
+  const distance = async () => {
+    const placed = (await menu.boundingBox())!;
+    return Math.min(
+      Math.abs(placed.y - (trigger.y + trigger.height)),
+      Math.abs(placed.y + placed.height - trigger.y),
+    );
+  };
+  await expect.poll(distance).toBeLessThan(80);
   const shown = (await menu.boundingBox())!;
   const viewport = page.viewportSize()!;
   expect(shown.x).toBeGreaterThanOrEqual(0);
   expect(shown.x + shown.width).toBeLessThanOrEqual(viewport.width);
   expect(shown.y + shown.height).toBeLessThanOrEqual(viewport.height);
-  // Beside or under the trigger, never far from it.
-  expect(Math.abs(shown.y - (trigger.y + trigger.height))).toBeLessThan(80);
   await capture(page, 'menu');
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
@@ -207,11 +244,13 @@ test('with the page in the panel, @ opens the embedded page’s Chat and Esc clo
   // an open overlay to it, and a dashboard has no document to select from (so C does nothing there).
   await panel(page).getByRole('link', { name: t.openFullPage }).focus();
   await page.keyboard.type('@');
-  const chat = page.getByRole('complementary', { name: text.chat });
+  // Chat is the embedded page's side panel tab (#7026).
+  const chat = chatRegion(page);
   await expect(chat).toBeVisible();
   await expect(chat).toHaveCount(1);
   // The Chat that opened is the embedded page's: it sits inside the panel, not beside it.
-  await expect(panel(page).getByRole('complementary', { name: text.chat })).toBeVisible();
+  await expect(panel(page).locator('.tmt-side-panel:not([hidden])')).toHaveCount(1);
+  await expect(panel(page).getByTestId('chat-panel')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(chat).toBeHidden();
   await expect(panel(page)).toBeVisible();

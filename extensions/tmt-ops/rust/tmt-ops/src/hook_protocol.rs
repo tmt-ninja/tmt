@@ -32,7 +32,9 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
     match operation.as_str() {
         "capabilities" => print_capabilities(),
         "context" => {
-            let Some(budget) = reminder::Budget::start() else {
+            let trace = reminder::Trace::from_env();
+            trace.gate("context-start", None, "not-attempted");
+            let Some(budget) = reminder::Budget::start(trace) else {
                 return ExitCode::SUCCESS;
             };
             let mut input = Vec::new();
@@ -45,9 +47,10 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
                 .filter(|_| input.len() as u64 <= INPUT_LIMIT)
                 .and_then(|_| context_identity(&input))
             else {
+                trace.gate("context-input", None, "not-attempted");
                 return ExitCode::from(2);
             };
-            let summary = reminder::summary(&identity, budget.deadline);
+            let summary = reminder::summary(&identity, budget.deadline, trace);
             let reply = serde_json::json!({"summary": summary}).to_string();
             let mut stdout = tmt_cli_style::stream::stdout(true);
             match stdout
@@ -55,7 +58,10 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
                 .and_then(|()| stdout.flush())
             {
                 Ok(()) => ExitCode::SUCCESS,
-                Err(_) => ExitCode::FAILURE,
+                Err(_) => {
+                    trace.gate("context-output", None, "unknown");
+                    ExitCode::FAILURE
+                }
             }
         }
         "observe" => {

@@ -53,7 +53,7 @@
   align-items: center;
   white-space: nowrap;
   padding: 3px 7px;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-working-soft);
   font-size: 10px;
 }
@@ -88,7 +88,7 @@
   padding: 12px;
   min-width: 0;
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
 }
 .agent-status-health dt {

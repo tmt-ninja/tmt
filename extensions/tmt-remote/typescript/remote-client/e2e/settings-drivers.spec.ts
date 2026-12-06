@@ -29,7 +29,7 @@ for (const width of [1440, 390])
       await open(page, 'injected', width, theme);
       await expect(
         page.getByRole('heading', {
-          name: 'TMT settings / Drivers & hooks',
+          name: 'Drivers & hooks',
           exact: true,
           level: 1,
         }),
@@ -110,7 +110,7 @@ for (const state of ['unavailable', 'empty', 'refused', 'failed', 'observed'])
       await expect(
         page.getByRole('heading', {
           level: 1,
-          name: 'TMT settings / Drivers & hooks',
+          name: 'Drivers & hooks',
           exact: true,
         }),
       ).toBeVisible();

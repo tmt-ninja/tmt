@@ -4,8 +4,10 @@ use crate::checklist::{
     model::{Id, Stamp},
 };
 
-/// The first line's mark for an open item; ticked items leave the list.
-pub(super) const OPEN_MARK: &str = "○";
+/// The first line's mark for an open item, a box to tick; ○ stays "off" (#7256).
+pub(super) const OPEN_MARK: &str = "□";
+/// The mark of a done item.
+pub(super) const DONE_MARK: &str = "✓";
 /// The mark before a link on the second line, so a link never rests on its colour alone.
 pub(super) const LINK_MARK: &str = "↗";
 

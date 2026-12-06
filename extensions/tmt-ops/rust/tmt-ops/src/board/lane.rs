@@ -43,6 +43,7 @@ pub(super) enum Job {
     IdleAlert(super::idle_alert_editor::Task),
     Orchestration(super::orchestration::write::Task),
     Open(Opening),
+    ReadProviders,
     /// Save the header's token-rate window with no settings overlay open.
     TokenWindow(String),
     ViewState(super::view_state::Writer),
@@ -54,6 +55,11 @@ pub(super) enum Job {
     Skills(super::skills::Task),
     /// Read the running versions once, at start.
     Versions,
+    DriverKeys {
+        driver: crate::config::KeyDriver,
+        anchor: Option<ratatui::layout::Rect>,
+    },
+    SaveDriverKey(Box<crate::hotkeys::SaveKey>),
     /// List, open or close a built-in member's extra terminals.
     Terminals(super::member_terminals::Task),
     /// Read the built-in capture once, or relaunch one offline member; the dialog shows it.
@@ -67,6 +73,7 @@ impl Job {
         !matches!(
             self,
             Self::Recovery(_)
+                | Self::Act(Request::KeptShow { .. })
                 | Self::TokenWindow(_)
                 | Self::ViewState(_)
                 | Self::LocalUnread(_)
@@ -74,6 +81,8 @@ impl Job {
                 | Self::Notes(_)
                 | Self::Skills(_)
                 | Self::Versions
+                | Self::ReadProviders
+                | Self::DriverKeys { .. }
                 | Self::OfflineResume(_)
                 | Self::Standalone(_)
         ) && !matches!(self, Self::Terminals(task) if task.progress().is_none())
@@ -91,7 +100,10 @@ impl Job {
             Self::AcknowledgeAnswers(_) => "Acknowledging answers…",
             Self::Notes(_) => "Reading the checklist…",
             Self::Skills(_) => "Reading skills…",
+            Self::ReadProviders => "Reading providers…",
             Self::Versions => "Reading the versions…",
+            Self::DriverKeys { .. } => "Reading the keys…",
+            Self::SaveDriverKey(_) => "Saving the key…",
             Self::Terminals(task) => task.progress().unwrap_or("Reading terminals…"),
             Self::OfflineResume(_) => "Resuming offline members…",
             Self::Recovery(_) => "Reading or applying the selected workspace snapshot…",
@@ -152,6 +164,13 @@ pub(super) fn run(core: &Core, labels: Option<&Refresh>, job: Job) -> BoardEvent
         }
         Job::Skills(task) => BoardEvent::SkillsRead(super::skills::complete(core, task)),
         Job::Versions => BoardEvent::VersionsRead(super::versions::Versions::read(core)),
+        Job::DriverKeys { driver, anchor } => BoardEvent::DriverKeysRead {
+            anchor,
+            result: crate::hotkeys::observe_driver(core, driver),
+        },
+        Job::SaveDriverKey(task) => {
+            BoardEvent::DriverKeySaved(crate::hotkeys::save_key(core, &task))
+        }
         Job::Terminals(task) => {
             BoardEvent::TerminalsDone(super::member_terminals::complete(core, task))
         }
@@ -194,7 +213,8 @@ pub(super) fn run(core: &Core, labels: Option<&Refresh>, job: Job) -> BoardEvent
         Job::Act(request) => {
             let jump = matches!(request, Request::Jump(_));
             let sends = request.sends();
-            let digest = matches!(request, Request::Digest(_) | Request::DigestSwitch(_));
+            let digest = matches!(request, Request::Digest(_) | Request::DigestSwitch(_))
+                || matches!(&request, Request::Held(_) if sends);
             let outcome = execute(core, request);
             // What the extension supplies changed: read it now, not at the next tick.
             if let (true, Ok(_), Some(labels)) = (digest, &outcome, labels) {
@@ -206,6 +226,7 @@ pub(super) fn run(core: &Core, labels: Option<&Refresh>, job: Job) -> BoardEvent
                 outcome,
             }
         }
+        Job::ReadProviders => BoardEvent::ProvidersRead(super::settings::read_providers(core)),
         Job::Open(opening) => {
             let board_pane = matches!(&opening, Opening::HostAction(_))
                 .then(|| {

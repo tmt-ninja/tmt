@@ -22,6 +22,7 @@ import {
 } from 'lexical';
 import { resolveMessageMentions } from '../message-recipient.js';
 import type { AgentDestination } from '../live-ask.js';
+import { blockReferenceRanges, type ReplyBlockScope } from '../reply-block-references.js';
 import type { ComposerEdit, RecipientKey } from './message-composer-edit.js';
 
 /** What a mention chip keeps: the recipient it routes to, and whether it is the creator default. */
@@ -41,13 +42,28 @@ const mention = (node: RichInputChipNode) => node.getData() as MentionData;
 
 export { $richInputText as $messageText } from '@tmt/browser-ui/rich-input';
 
-export function $replaceMessage(value: string, mentions: ComposerEdit['mentions'] = []) {
+export function $createBlockCitation(value: string) {
+  return new RichInputChipNode('block-reference', value);
+}
+
+export function $replaceMessage(
+  value: string,
+  mentions: ComposerEdit['mentions'] = [],
+  scope?: ReplyBlockScope,
+) {
   $replaceRichInput(
     value,
-    mentions.map((mention) => ({
-      range: mention.range,
-      create: (token) => $createMention(token, mention.key, mention.defaultCreator === true),
-    })),
+    [
+      ...mentions.map((mention) => ({
+        range: mention.range,
+        create: (token: string) =>
+          $createMention(token, mention.key, mention.defaultCreator === true),
+      })),
+      ...(scope ? blockReferenceRanges(value, scope) : []).map(({ start, end }) => ({
+        range: { start, end },
+        create: $createBlockCitation,
+      })),
+    ].sort((left, right) => left.range.start - right.range.start),
   );
 }
 

@@ -9,13 +9,8 @@ import {
   type Ref,
   type RefCallback,
 } from 'react';
-import {
-  BrowserHeader,
-  BrowserMenu,
-  BrowserTopBar,
-  useShellBar,
-  useShellTools,
-} from '@tmt/browser-ui/react';
+import { BrowserHeader, BrowserMenu, BrowserTopBar, useShellBar } from '@tmt/browser-ui/react';
+import type { ShellPillAgent, ShellPillSummary } from '@tmt/browser-ui/shell';
 import { createPortal } from 'react-dom';
 import { text } from './strings.js';
 import './colab-header.css';
@@ -24,6 +19,7 @@ import { SharedTopBar } from './shared-top-bar.js';
 import { getThemeChoice, subscribeTheme } from './theme.js';
 import { setStoredTheme, THEMES } from '@tmt/browser-ui/theme';
 import { Sun } from 'lucide-react';
+import { PageIconButton, type PageIconChange } from './page-icon-picker.js';
 
 const captionId = 'colab-header-caption';
 
@@ -124,10 +120,10 @@ export function ColabHeader({
   phoneTitle,
   caption,
   actions,
-  home,
   headerRef,
   barRef,
   page = false,
+  pageRoute = false,
   status,
   remote,
   remoteMenu = true,
@@ -139,6 +135,12 @@ export function ColabHeader({
   embedded = false,
   reader = false,
   brandOnly = false,
+  titleIcon,
+  onTitleIcon,
+  titleAway = false,
+  structuredPage = false,
+  pillSummary,
+  pillAgent,
 }: {
   title: string;
   /** Shown in the title's place in a phone's shared bar while a passing state lasts (Reconnecting…,
@@ -149,13 +151,14 @@ export function ColabHeader({
   titleVisible?: boolean;
   caption?: string;
   actions?: ReactNode;
-  /** Wraps the brand in the page's home link; `name` is its accessible name and tooltip. */
-  home?: (brand: ReactNode, name: string) => ReactNode;
   headerRef?: Ref<HTMLElement>;
   /** The sticky chrome the page measures from (the header; in the shared bar, the bar itself). */
   barRef?: Ref<HTMLElement>;
   /** The title names a page: in the shared bar its crumb (the scope) leads it, not the module. */
   page?: boolean;
+  /** A page route (an open page, its opening frame, a shell page): its bar reserves no background
+   * and no rule, at rest or scrolled (Ben, 12-02). Section and Work routes keep the standard bar. */
+  pageRoute?: boolean;
   status?: ReactNode;
   remote?: { deviceName?: string };
   remoteMenu?: boolean;
@@ -173,6 +176,17 @@ export function ColabHeader({
   embedded?: boolean;
   reader?: boolean;
   brandOnly?: boolean;
+  /** The page's icon (#6997), small before its title in the shared bar. */
+  titleIcon?: string;
+  onTitleIcon?: PageIconChange;
+  /** The page's own heading is in view (#6997, Ben's D3): a wide bar leaves the title to it and
+   * names the page only once the heading scrolls under the bar. */
+  titleAway?: boolean;
+  /** A mounted block page: its identity joins the pill once its own heading scrolls away. */
+  structuredPage?: boolean;
+  pillSummary?: ShellPillSummary;
+  /** The page owner's agent state in the pill, at rest and joined (#7157). */
+  pillAgent?: ShellPillAgent;
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
   const deviceName = remote?.deviceName?.trim();
@@ -182,8 +196,10 @@ export function ColabHeader({
       ? undefined
       : text.brandIdentity(deviceName ? `local · ${deviceName}` : 'local');
   const bar = useShellBar();
-  const tools = useShellTools();
   const shared = useContext(SharedTopBar) && bar !== null;
+  // A page route whose title sits in the bar (an HTML or shell page) joins it into the pill once the
+  // window scrolls, so nothing unbacked sits over the content passing under the bare bar (12-02).
+  const scrolled = useWindowScrolled(pageRoute && !structuredPage);
   if (embedded)
     return (
       <header className="colab-embedded-bar" ref={headerRef} aria-label={title}>
@@ -191,9 +207,6 @@ export function ColabHeader({
         {status}
       </header>
     );
-  // In the shell the rail names the module and the search and the presence chip sit in the bar's
-  // own cluster; the header keeps the page's title, status and actions.
-  const clustered = !shared && bar !== null && tools !== null;
   useLayoutEffect(() => {
     if (!shared) return;
     assign(barRef, bar);
@@ -229,20 +242,18 @@ export function ColabHeader({
       caption={caption}
       captionId={caption === undefined ? undefined : captionId}
       brandLink={
-        home
-          ? (brand) => home(<BrandParts>{brand}</BrandParts>, identity ?? text.home)
-          : identity === undefined
-            ? (brand) => <BrandParts>{brand}</BrandParts>
-            : (brand) => (
-                <span className="colab-brand" role="group" aria-label={identity} title={identity}>
-                  <BrandParts>{brand}</BrandParts>
-                </span>
-              )
+        identity === undefined
+          ? (brand) => <BrandParts>{brand}</BrandParts>
+          : (brand) => (
+              <span className="colab-brand" role="group" aria-label={identity} title={identity}>
+                <BrandParts>{brand}</BrandParts>
+              </span>
+            )
       }
       actions={
         shared || brandOnly ? undefined : (
           <>
-            {!clustered && !reader && <QuickSwitcherControl />}
+            {!reader && <QuickSwitcherControl />}
             {reader && <ReaderTheme />}
             {actions}
             {remoteMenu && !reader && (
@@ -254,9 +265,9 @@ export function ColabHeader({
         )
       }
       status={
-        shared ? undefined : (!clustered && chip) || status !== undefined ? (
+        shared ? undefined : chip || status !== undefined ? (
           <>
-            {!clustered && chip}
+            {chip}
             {status}
           </>
         ) : undefined
@@ -268,67 +279,98 @@ export function ColabHeader({
   const TitleElement = accessibleTitle ? 'div' : 'h1';
   if (shared)
     // Routes with a content heading use a short bar label; other routes keep their heading here.
+    // A module's top page (`titleVisible === false`) shows no crumb at all (#7113).
     return (
       <BrowserTopBar
+        // A page reserves no bar background (Ben, 12-02): no fill and no rule behind the bar, at
+        // rest or scrolled, for block and HTML pages alike; only the pill keeps its own fill.
+        surface="flat"
+        pillAgent={pillAgent}
+        pillTitle={
+          (structuredPage ? !titleAway : pageRoute && scrolled)
+            ? { title, icon: titleIcon, ticket: workNumber, summary: pillSummary }
+            : undefined
+        }
         title={
-          // The connection identity names the title's group for assistive technology, as the
-          // module's own header names itself; nothing of it shows.
-          <div
-            className="colab-topbar-identity"
-            role="group"
-            aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
-          >
-            <TitleElement
-              className={accessibleTitle ? 'colab-topbar-label' : undefined}
-              ref={(node) => assign(headerRef, node)}
-              aria-describedby={caption === undefined ? undefined : captionId}
+          titleVisible || headingSuffix !== undefined || caption !== undefined ? (
+            // The connection identity names the title's group for assistive technology, as the
+            // module's own header names itself; nothing of it shows.
+            <div
+              className="colab-topbar-identity"
+              role="group"
+              aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
+              data-title-away={titleAway ? '' : undefined}
+              data-block-title={structuredPage ? '' : undefined}
             >
-              {page && lead !== undefined ? (
-                <span className="tmt-ui-topbar-title-prefix">{lead}</span>
-              ) : (
-                (!page || crumb !== undefined) && (
-                  <span className="tmt-ui-topbar-title-prefix">
-                    <CrumbGroup>{page ? crumb : text.product}</CrumbGroup>
+              {titleVisible && (
+                <TitleElement
+                  className={accessibleTitle ? 'colab-topbar-label' : undefined}
+                  ref={(node) => assign(headerRef, node)}
+                  aria-describedby={caption === undefined ? undefined : captionId}
+                >
+                  {page && lead !== undefined ? (
+                    <span className="tmt-ui-topbar-title-prefix">{lead}</span>
+                  ) : (
+                    crumb !== undefined && (
+                      <span className="tmt-ui-topbar-title-prefix">
+                        <CrumbGroup>{crumb}</CrumbGroup>
+                      </span>
+                    )
+                  )}
+                  {onTitleIcon && (!structuredPage || !titleAway) && (
+                    <PageIconButton icon={titleIcon} onChange={onTitleIcon} placement="bar" />
+                  )}
+                  <span className="tmt-ui-topbar-title-current" title={title}>
+                    {!onTitleIcon && titleIcon && (
+                      <span className="colab-topbar-icon" aria-hidden="true">
+                        {titleIcon}
+                      </span>
+                    )}
+                    {workNumber && (
+                      <>
+                        <CopyWorkNumber number={workNumber} />{' '}
+                      </>
+                    )}
+                    {title}
                   </span>
-                )
+                  {phoneTitle !== undefined && (
+                    <span className="colab-topbar-phone-title" aria-hidden="true">
+                      {phoneTitle}
+                    </span>
+                  )}
+                </TitleElement>
               )}
-              <span className="tmt-ui-topbar-title-current" title={title}>
-                {workNumber && (
-                  <>
-                    <CopyWorkNumber number={workNumber} />{' '}
-                  </>
-                )}
-                {title}
-              </span>
-              {phoneTitle !== undefined && (
-                <span className="colab-topbar-phone-title" aria-hidden="true">
-                  {phoneTitle}
-                </span>
+              {(headingSuffix !== undefined || caption !== undefined) && (
+                <div className="tmt-ui-topbar-title-chips">
+                  {headingSuffix}
+                  {caption !== undefined && (
+                    <span className="tmt-ui-caption" id={captionId} title={caption}>
+                      {caption}
+                    </span>
+                  )}
+                </div>
               )}
-            </TitleElement>
-            {(headingSuffix !== undefined || caption !== undefined) && (
-              <div className="tmt-ui-topbar-title-chips">
-                {headingSuffix}
-                {caption !== undefined && (
-                  <span className="tmt-ui-caption" id={captionId} title={caption}>
-                    {caption}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
+            </div>
+          ) : undefined
         }
         status={status}
         actions={actions}
       />
     );
-  return (
-    <>
-      {createPortal(header, bar)}
-      {tools && createPortal(<QuickSwitcherControl />, tools.search)}
-      {tools && chip && createPortal(chip, tools.chip)}
-    </>
-  );
+  return createPortal(header, bar);
+}
+
+/** Whether the window has scrolled from its top, read only while `enabled`. */
+function useWindowScrolled(enabled: boolean) {
+  const [scrolled, setScrolled] = useState(false);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const update = () => setScrolled(window.scrollY > 0);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, [enabled]);
+  return enabled && scrolled;
 }
 
 /** A crumb before the title, with its own separator after it. */

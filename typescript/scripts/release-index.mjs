@@ -24,12 +24,12 @@ const PREVIOUS_BASES = [
   [releaseBase(PREVIOUS_REPOSITORY), RELEASE_BASE],
   [indexBase(PREVIOUS_REPOSITORY), INDEX_BASE],
 ];
-const TARGETS = [
+export const RELEASE_TARGETS = Object.freeze([
   'aarch64-apple-darwin',
   'aarch64-unknown-linux-musl',
-  'x86_64-apple-darwin',
   'x86_64-unknown-linux-musl',
-];
+]);
+const LEGACY_INTEL_TARGET = 'x86_64-apple-darwin';
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -95,11 +95,15 @@ export function validateReleaseRecord(record) {
   );
   asset(record.manifest, 'dist-manifest.json', record.tag, 4 * 1024 * 1024);
   assert(
-    object(record.archives) && Object.keys(record.archives).length === 4,
-    'Release index requires four native targets'
+    object(record.archives) &&
+      RELEASE_TARGETS.every((target) => Object.hasOwn(record.archives, target)),
+    'Release index requires all three supported native targets'
   );
   for (const [target, archive] of Object.entries(record.archives)) {
-    assert(TARGETS.includes(target), 'Unsupported release-index target');
+    assert(
+      RELEASE_TARGETS.includes(target) || target === LEGACY_INTEL_TARGET,
+      'Unsupported release-index target'
+    );
     asset(
       archive,
       `${archivePrefix(record.product)}-${target}.tar.gz`,
@@ -150,7 +154,10 @@ export function parseChannelPointer(bytes) {
 }
 
 /** Reuses the bounded native manifest/selection owner; does not extract or execute archives. */
-export function createReleaseRecord({ product, tag, releaseId, sourceSha, directory }) {
+export function createReleaseRecord(
+  { product, tag, releaseId, sourceSha, directory },
+  { historical = false } = {}
+) {
   const manifestFile = path.join(directory, 'dist-manifest.json');
   const bytes = readBoundedFile(manifestFile, 4 * 1024 * 1024);
   const manifest = JSON.parse(bytes);
@@ -166,7 +173,10 @@ export function createReleaseRecord({ product, tag, releaseId, sourceSha, direct
     if (entry.kind !== 'executable-zip') continue;
     assert.equal(entry.target_triples?.length, 1, 'Release record requires one target per archive');
     const target = entry.target_triples[0];
-    assert(TARGETS.includes(target), 'Unsupported release-index target');
+    assert(
+      RELEASE_TARGETS.includes(target) || (historical && target === LEGACY_INTEL_TARGET),
+      'Unsupported release-index target'
+    );
     assert.equal(
       name,
       `${archivePrefix(product)}-${target}.tar.gz`,
@@ -210,7 +220,9 @@ export function releaseRecordBytes(record) {
 /** Compare every required field with fresh verified local bytes; additive fields remain allowed. */
 export function verifyReleaseRecord({ recordBytes, ...input }) {
   const actual = parseReleaseRecord(recordBytes);
-  const expected = createReleaseRecord(input);
+  const expected = createReleaseRecord(input, {
+    historical: Object.hasOwn(actual.archives, LEGACY_INTEL_TARGET),
+  });
   for (const key of ['schemaVersion', 'product', 'version', 'tag', 'releaseId', 'sourceSha'])
     assert.deepEqual(actual[key], expected[key], `Release record ${key} mismatch`);
   const compare = (actualAsset, expectedAsset) => {

@@ -42,14 +42,20 @@ impl Window {
             Self::Lifetime => "lifetime",
         }
     }
-    /// The width of one `series` bucket, as `usage report` buckets the same window:
-    /// hourly for a day, daily beyond. Lifetime has no series.
-    pub fn bucket(self) -> Option<u64> {
-        match self {
-            Self::Day => Some(super::DAY / 24),
-            Self::Week | Self::Month => Some(super::DAY),
-            Self::Lifetime => None,
-        }
+    /// The width of one `series` bucket. Without `buckets`, as `usage report` buckets
+    /// the same window: hourly for a day, daily beyond. With `buckets` (1 through
+    /// [`MAX_BUCKETS`]), Core's rollup grid for `maxBuckets`: whole five-minute steps,
+    /// so saved and used bars line up when both are asked for the same count.
+    /// Lifetime has no series.
+    pub fn bucket(self, buckets: Option<u64>) -> Option<u64> {
+        let duration = self.duration()?;
+        Some(match buckets {
+            Some(buckets) => {
+                (duration / super::FIVE_MINUTES).div_ceil(buckets.max(1)) * super::FIVE_MINUTES
+            }
+            None if matches!(self, Self::Day) => super::DAY / 24,
+            None => super::DAY,
+        })
     }
     pub fn duration(self) -> Option<u64> {
         match self {

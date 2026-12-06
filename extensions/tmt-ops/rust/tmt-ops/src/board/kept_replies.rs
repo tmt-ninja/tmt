@@ -1,5 +1,7 @@
 //! Kept replies in one-to-one Talk: Core API projection, selection by key, and clipped hits.
-use crate::core::Core;
+use crate::core::{Core, SquadError};
+
+pub(in crate::board) mod keep_picker;
 use ratatui::layout::Rect;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -55,7 +57,7 @@ impl KeepReplyMark {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::board) struct KeptReplySummary {
+pub(crate) struct KeptReplySummary {
     pub key: String,
     pub member_id: String,
     pub source: Source,
@@ -76,9 +78,25 @@ pub(crate) struct KeptReplyDetail {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::board) struct RowHit {
     pub area: Rect,
+    pub toggle: Rect,
     pub unpin: Option<Rect>,
     pub member_id: String,
     pub key: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAction {
+    Jump,
+    Toggle,
+    Unpin,
+}
+
+#[derive(Debug)]
+pub(super) struct Jump {
+    pub identity: super::conversation::ConversationKey,
+    pub item: KeptReplySummary,
+    pub cursor: Option<super::recent_responses::Cursor>,
+    pub pages: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -112,16 +130,35 @@ pub(in crate::board) struct KeptRepliesState {
     pub selected_key: Option<String>,
     pub expanded_key: Option<String>,
     pub reader: Option<KeptReplyDetail>,
+    pub(super) jump: Option<Jump>,
+    pub(super) collapsed: bool,
+    pub(super) collapsed_hit: std::cell::Cell<Option<Rect>>,
     pub pending_keep_requests: std::collections::HashSet<String>,
     pub notified_unkept: std::collections::HashSet<String>,
     pub pressed_unpin: Option<UnpinPress>,
     pub expanded_projection: RefCell<Option<ExpandedProjection>>,
     pub hits: RefCell<Vec<RowHit>>,
+    /// Whether Core can keep an existing reply (`keptReplies.add`).
+    pub add_supported: Option<bool>,
+    /// The reply under the pointer, keyed as Core keeps it.
+    pub hover: Option<String>,
+    /// Painted replies that can be kept, with their keep button when it fits.
+    pub keep_hits: RefCell<Vec<KeepHit>>,
+    pub picker: Option<keep_picker::Picker>,
+}
+
+/// A painted reply the pointer can keep: its rows, and the `⚑ keep` button on its header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::board) struct KeepHit {
+    pub rows: Rect,
+    pub button: Option<Rect>,
+    pub key: String,
 }
 
 impl KeptRepliesState {
     pub(in crate::board) fn invalidate_hits(&self) {
         self.hits.borrow_mut().clear();
+        self.collapsed_hit.set(None);
     }
 
     pub(in crate::board) fn clear_for_switch(&mut self, member_id: Option<String>) {
@@ -133,10 +170,32 @@ impl KeptRepliesState {
             self.selected_key = None;
             self.expanded_key = None;
             self.reader = None;
+            self.jump = None;
+            self.collapsed = false;
             self.pressed_unpin = None;
             *self.expanded_projection.borrow_mut() = None;
+            self.hover = None;
+            self.picker = None;
+            self.keep_hits.borrow_mut().clear();
             self.invalidate_hits();
         }
+    }
+
+    /// Merge the item Core just kept, newest first like `keptReplies.list`.
+    pub(in crate::board) fn add_confirmed(&mut self, item: KeptReplySummary) -> bool {
+        if self.member_id.as_deref() != Some(item.member_id.as_str()) {
+            return false;
+        }
+        self.items.retain(|kept| kept.key != item.key);
+        let at = self
+            .items
+            .iter()
+            .position(|kept| kept.at_ms < item.at_ms)
+            .unwrap_or(self.items.len());
+        self.items.insert(at, item);
+        self.hover = None;
+        self.reconcile_selection();
+        true
     }
 
     pub(in crate::board) fn publish(&mut self, member_id: &str, items: Vec<KeptReplySummary>) {
@@ -144,6 +203,13 @@ impl KeptRepliesState {
             return;
         }
         self.items = items;
+        if self
+            .jump
+            .as_ref()
+            .is_some_and(|jump| !self.items.iter().any(|item| item.key == jump.item.key))
+        {
+            self.jump = None;
+        }
         if let Some(expanded) = self.expanded_key.as_deref()
             && !self.items.iter().any(|item| item.key == expanded)
         {
@@ -158,6 +224,8 @@ impl KeptRepliesState {
         if self.items.is_empty() {
             self.focused = false;
             self.unpin_focused = false;
+            self.collapsed = false;
+            self.jump = None;
             self.selected_key = None;
             self.expanded_key = None;
             self.reader = None;
@@ -194,6 +262,15 @@ impl KeptRepliesState {
     pub(in crate::board) fn unfocus(&mut self) {
         self.focused = false;
         self.unpin_focused = false;
+    }
+
+    fn show(&mut self) -> bool {
+        if !self.focus() {
+            return false;
+        }
+        self.collapsed = false;
+        self.collapsed_hit.set(None);
+        true
     }
 
     pub(in crate::board) fn move_selection(&mut self, delta: isize) -> bool {
@@ -246,12 +323,7 @@ impl KeptRepliesState {
         true
     }
 
-    pub(in crate::board) fn hit_at(
-        &self,
-        member_id: &str,
-        column: u16,
-        row: u16,
-    ) -> Option<(String, bool)> {
+    fn hit_at(&self, member_id: &str, column: u16, row: u16) -> Option<(String, RowAction)> {
         self.hits
             .borrow()
             .iter()
@@ -263,10 +335,15 @@ impl KeptRepliesState {
                     && row < hit.area.bottom()
             })
             .map(|hit| {
-                let on_unpin = hit
-                    .unpin
-                    .is_some_and(|rect| rect.contains((column, row).into()));
-                (hit.key.clone(), on_unpin)
+                let point = (column, row).into();
+                let action = if hit.unpin.is_some_and(|rect| rect.contains(point)) {
+                    RowAction::Unpin
+                } else if hit.toggle.contains(point) {
+                    RowAction::Toggle
+                } else {
+                    RowAction::Jump
+                };
+                (hit.key.clone(), action)
             })
     }
 }
@@ -274,6 +351,37 @@ impl KeptRepliesState {
 pub(in crate::board) fn capability_supported(operations: &[Value]) -> bool {
     let has = |name: &str| operations.iter().any(|op| op.as_str() == Some(name));
     has("keptReplies.list") && has("keptReplies.show") && has("keptReplies.remove")
+}
+
+/// Core can keep a reply that already arrived, not only the next one.
+pub(in crate::board) fn add_supported(operations: &[Value]) -> bool {
+    capability_supported(operations)
+        && operations
+            .iter()
+            .any(|op| op.as_str() == Some("keptReplies.add"))
+}
+
+pub(in crate::board) fn add(core: &Core, key: &str) -> Result<KeptReplySummary, SquadError> {
+    let document = core.api("keptReplies.add", json!({ "key": key }))?;
+    parse_list_items(&json!({ "items": [document] }))
+        .pop()
+        .ok_or_else(|| SquadError::new("KEPT_REPLY_INVALID", "Core did not return the kept reply."))
+}
+
+/// What a refused keep tells the person, by Core's error code.
+fn keep_refusal(error: &SquadError, agent: &str) -> String {
+    match error.code.as_str() {
+        "KEPT_REPLY_NOT_FOUND" => "Can't keep it: that message has expired.".into(),
+        "KEPT_REPLY_NOT_YOURS" => {
+            "Can't keep it: that reply answered someone else's message.".into()
+        }
+        "KEPT_REPLY_NO_ANSWER" => {
+            format!("Nothing to keep yet: {agent} hasn't answered that message.")
+        }
+        "KEEP_REPLY_LIMIT" => "Kept replies is full (64). Unpin one to keep another.".into(),
+        "API_INPUT_INVALID" => "This Core can't keep earlier messages. Upgrade tmt.".into(),
+        _ => error.message.clone(),
+    }
 }
 
 pub(in crate::board) fn parse_list_items(document: &Value) -> Vec<KeptReplySummary> {
@@ -355,8 +463,146 @@ pub(in crate::board) fn remove(core: &Core, key: &str) -> Result<String, String>
 }
 
 impl super::app::App {
+    fn jump_to_kept(&mut self, item: KeptReplySummary) -> super::app::Effect {
+        let Some(identity) = self.conversation.borrow().active.clone() else {
+            return super::app::Effect::None;
+        };
+        self.kept_replies.jump = Some(Jump {
+            identity,
+            item,
+            cursor: None,
+            pages: 0,
+        });
+        self.advance_kept_jump().unwrap_or(super::app::Effect::None)
+    }
+
+    fn toggle_kept_inline(&mut self, member_id: String, key: String) -> super::app::Effect {
+        self.kept_replies.jump = None;
+        if self.kept_replies.expanded_key.as_deref() == Some(key.as_str()) {
+            self.kept_replies.expanded_key = None;
+            self.kept_replies.reader = None;
+            *self.kept_replies.expanded_projection.borrow_mut() = None;
+            super::app::Effect::None
+        } else {
+            super::app::Effect::Act(super::app::Request::KeptShow { member_id, key })
+        }
+    }
+
     pub(in crate::board) fn keep_reply_capable(&self) -> bool {
         self.kept_replies.supported.unwrap_or(false)
+    }
+
+    /// Hover keep, `K` and their hints exist only when Core can keep an existing reply.
+    pub(in crate::board) fn keep_message_capable(&self) -> bool {
+        self.keep_reply_capable() && self.kept_replies.add_supported == Some(true)
+    }
+
+    /// Keys of `member`'s kept replies, sorted; empty for another agent.
+    pub(in crate::board) fn kept_reply_keys(&self, member: &str) -> Vec<String> {
+        if self.kept_replies.member_id.as_deref() != Some(member) {
+            return Vec::new();
+        }
+        let mut keys: Vec<String> = self
+            .kept_replies
+            .items
+            .iter()
+            .map(|item| item.key.clone())
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    fn conversation_agent_name(&self) -> String {
+        self.conversation_target()
+            .and_then(|target| {
+                self.target_row(&target)?["name"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "the agent".into())
+    }
+
+    /// A press on the hovered reply's `⚑ keep` button keeps that reply.
+    pub(in crate::board) fn keep_click(
+        &mut self,
+        event: ratatui::crossterm::event::MouseEvent,
+    ) -> Option<super::app::Effect> {
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+        if event.kind != MouseEventKind::Down(MouseButton::Left) || !self.keep_message_capable() {
+            return None;
+        }
+        let point = ratatui::layout::Position::new(event.column, event.row);
+        let member_id = self.conversation_member_id()?;
+        let key = self
+            .kept_replies
+            .keep_hits
+            .borrow()
+            .iter()
+            .find(|hit| {
+                hit.button.is_some_and(|button| button.contains(point))
+                    && self.kept_replies.hover.as_deref() == Some(hit.key.as_str())
+            })
+            .map(|hit| hit.key.clone())?;
+        Some(super::app::Effect::Act(super::app::Request::KeptAdd {
+            member_id,
+            key,
+        }))
+    }
+
+    /// The reply under a pointer move becomes the hovered one; nothing else changes.
+    pub(in crate::board) fn keep_hover(&mut self, event: ratatui::crossterm::event::MouseEvent) {
+        let point = ratatui::layout::Position::new(event.column, event.row);
+        let hover = self
+            .keep_message_capable()
+            .then(|| {
+                self.kept_replies
+                    .keep_hits
+                    .borrow()
+                    .iter()
+                    .find(|hit| hit.rows.contains(point))
+                    .map(|hit| hit.key.clone())
+            })
+            .flatten();
+        self.kept_replies.hover = hover;
+    }
+
+    pub(in crate::board) fn finished_kept_add(
+        &mut self,
+        member_id: &str,
+        result: Result<KeptReplySummary, SquadError>,
+    ) {
+        self.kept_replies.picker = None;
+        let agent = self.conversation_agent_name();
+        match result {
+            Ok(item) => {
+                let at_ms = item.at_ms;
+                if item.member_id == member_id && self.kept_replies.add_confirmed(item) {
+                    let time = i64::try_from(at_ms).ok().and_then(|at| {
+                        super::local_time::time_in(
+                            at,
+                            i64::try_from(crate::status::now_ms()).unwrap_or(i64::MAX),
+                            self.local_zone.as_ref().unwrap_or(&jiff::tz::TimeZone::UTC),
+                        )
+                    });
+                    let notice = match time {
+                        Some(time) => format!(
+                            "✓ Kept {agent}'s {time} reply. It stays in Kept replies until you unpin it."
+                        ),
+                        None => format!(
+                            "✓ Kept {agent}'s reply. It stays in Kept replies until you unpin it."
+                        ),
+                    };
+                    self.set_notice(Some(notice), false);
+                }
+            }
+            Err(error) => {
+                if error.code == "API_INPUT_INVALID" {
+                    self.kept_replies.add_supported = Some(false);
+                    self.kept_replies.hover = None;
+                }
+                self.set_notice(Some(keep_refusal(&error, &agent)), true);
+            }
+        }
     }
 
     pub(in crate::board) fn conversation_member_id(&self) -> Option<String> {
@@ -381,15 +627,20 @@ impl super::app::App {
             })
     }
 
-    pub(in crate::board) fn toggle_keep_reply(&mut self) -> super::app::Effect {
-        let focused_talk = self
-            .composer_projection()
-            .is_some_and(|projection| projection.focused)
+    pub(in crate::board) fn owns_keep_reply_key(&self) -> bool {
+        !self.modal_open()
+            && self.workspace_input_owner() == super::shell::OpsInputOwner::Composer
+            && self
+                .composer_projection()
+                .is_some_and(|projection| projection.focused)
             && self.input.as_ref().is_some_and(|input| {
                 matches!(input.compose, super::app::Compose::Talk { .. })
                     && super::composer::shell_prefix(input.text.as_str()).is_none()
-            });
-        if !focused_talk {
+            })
+    }
+
+    pub(in crate::board) fn toggle_keep_reply(&mut self) -> super::app::Effect {
+        if !self.owns_keep_reply_key() {
             return self
                 .say("Keep reply is only available while composing a one-to-one Talk message.");
         }
@@ -421,11 +672,12 @@ impl super::app::App {
             return None;
         }
         if !self.kept_replies.focused {
-            if key.code == KeyCode::Up
-                && key.modifiers.is_empty()
-                && self.scrolls.offset(crate::config::Pane::Replies) == 0
-                && self.kept_replies.focus()
-            {
+            let show = match key.code {
+                KeyCode::Up => self.scrolls.offset(crate::config::Pane::Replies) == 0,
+                KeyCode::Enter => self.kept_replies.collapsed_hit.get().is_some(),
+                _ => false,
+            };
+            if show && key.modifiers.is_empty() && self.kept_replies.show() {
                 return Some(super::app::Effect::None);
             }
             return None;
@@ -433,11 +685,13 @@ impl super::app::App {
         match (key.code, key.modifiers) {
             (KeyCode::Up, KeyModifiers::NONE) => {
                 self.kept_replies.move_selection(-1);
+                self.kept_replies.jump = None;
                 self.kept_replies.unpin_focused = false;
                 Some(super::app::Effect::None)
             }
             (KeyCode::Down, KeyModifiers::NONE) => {
                 self.kept_replies.move_selection(1);
+                self.kept_replies.jump = None;
                 self.kept_replies.unpin_focused = false;
                 Some(super::app::Effect::None)
             }
@@ -453,29 +707,25 @@ impl super::app::App {
             }
             (KeyCode::Esc, KeyModifiers::NONE) => {
                 self.kept_replies.unfocus();
+                self.kept_replies.jump = None;
                 Some(super::app::Effect::None)
             }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
+            (code @ (KeyCode::Enter | KeyCode::Char('x')), KeyModifiers::NONE) => {
                 let item = self.kept_replies.selected_item()?;
-                if self.kept_replies.unpin_focused {
+                if code == KeyCode::Char('x') || self.kept_replies.unpin_focused {
                     return Some(super::app::Effect::Act(super::app::Request::KeptRemove {
                         member_id,
                         key: item.key.clone(),
                     }));
                 }
-                if self.kept_replies.expanded_key.as_deref() == Some(item.key.as_str()) {
-                    self.kept_replies.expanded_key = None;
-                    self.kept_replies.reader = None;
-                    *self.kept_replies.expanded_projection.borrow_mut() = None;
-                    return Some(super::app::Effect::None);
-                }
-                Some(super::app::Effect::Act(super::app::Request::KeptShow {
-                    member_id,
-                    key: item.key.clone(),
-                }))
+                Some(self.jump_to_kept(item.clone()))
             }
-            // Swallow single-letter keys while the kept strip has focus so
-            // board-level member actions (like `x` close) cannot fire.
+            (KeyCode::Char(' '), KeyModifiers::NONE) if !self.kept_replies.unpin_focused => {
+                let key = self.kept_replies.selected_item()?.key.clone();
+                Some(self.toggle_kept_inline(member_id, key))
+            }
+            // Swallow other single-letter keys while the kept strip has focus
+            // so board-level member actions cannot fire.
             (KeyCode::Char(_), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
                 Some(super::app::Effect::None)
             }
@@ -501,13 +751,24 @@ impl super::app::App {
                 if !in_pane {
                     return None;
                 }
-                let (key, on_unpin) =
+                if self.kept_replies.member_id.as_deref() == Some(member_id.as_str())
+                    && self
+                        .kept_replies
+                        .collapsed_hit
+                        .get()
+                        .is_some_and(|rect| rect.contains(point))
+                    && self.kept_replies.show()
+                {
+                    self.focus_at(event.column, event.row);
+                    return Some(super::app::Effect::None);
+                }
+                let (key, action) =
                     self.kept_replies
                         .hit_at(&member_id, event.column, event.row)?;
                 self.kept_replies.focused = true;
                 self.kept_replies.selected_key = Some(key.clone());
-                self.kept_replies.unpin_focused = on_unpin;
-                if on_unpin {
+                self.kept_replies.unpin_focused = action == RowAction::Unpin;
+                if action == RowAction::Unpin {
                     self.kept_replies.pressed_unpin = Some(UnpinPress {
                         member_id,
                         key,
@@ -516,16 +777,11 @@ impl super::app::App {
                     });
                     return Some(super::app::Effect::None);
                 }
-                if self.kept_replies.expanded_key.as_deref() == Some(key.as_str()) {
-                    self.kept_replies.expanded_key = None;
-                    self.kept_replies.reader = None;
-                    *self.kept_replies.expanded_projection.borrow_mut() = None;
-                    return Some(super::app::Effect::None);
+                if action == RowAction::Toggle {
+                    return Some(self.toggle_kept_inline(member_id, key));
                 }
-                Some(super::app::Effect::Act(super::app::Request::KeptShow {
-                    member_id,
-                    key,
-                }))
+                let item = self.kept_replies.selected_item()?.clone();
+                Some(self.jump_to_kept(item))
             }
             MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Moved => {
                 if let Some(press) = &mut self.kept_replies.pressed_unpin {
@@ -551,10 +807,10 @@ impl super::app::App {
                 if !in_pane {
                     return None;
                 }
-                let (key, on_unpin) =
+                let (key, action) =
                     self.kept_replies
                         .hit_at(&member_id, event.column, event.row)?;
-                if !on_unpin || key != press.key {
+                if action != RowAction::Unpin || key != press.key {
                     return None;
                 }
                 Some(super::app::Effect::Act(super::app::Request::KeptRemove {
@@ -619,6 +875,7 @@ impl super::app::App {
                         usize::from(body_width),
                         INDENT,
                         look,
+                        false,
                     )
             {
                 strip_spans.insert(0, Span::raw(" ".repeat(INDENT)));
@@ -650,11 +907,16 @@ impl super::app::App {
         member_id: &str,
         result: Result<KeptReplyDetail, String>,
     ) {
-        if self.conversation_member_id().as_deref() != Some(member_id) {
+        if self.conversation_member_id().as_deref() != Some(member_id)
+            || self.kept_replies.collapsed
+        {
             return;
         }
         match result {
             Ok(detail) => {
+                if self.kept_replies.selected_key.as_deref() != Some(detail.key.as_str()) {
+                    return;
+                }
                 self.kept_replies.expanded_key = Some(detail.key.clone());
                 self.kept_replies.reader = Some(detail);
                 *self.kept_replies.expanded_projection.borrow_mut() = None;
@@ -702,6 +964,7 @@ pub(in crate::board) mod tests {
         "kept-reply-draft",
         "kept-reply-list",
         "kept-reply-expanded",
+        "kept-reply-jumped",
         "kept-reply-unpin",
         "kept-reply-not-kept",
         "kept-reply-yield",
@@ -792,6 +1055,59 @@ pub(in crate::board) mod tests {
                     app.kept_replies.unpin_focused = true;
                 }
             }
+            "kept-reply-jumped" => {
+                use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+                let request = "req_77777777-7777-4777-8777-777777777777";
+                app.loading_since = None;
+                app.selected_request = crate::board::refresh::SelectedRequest::Unmanaged;
+                app.focus = 1;
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 36)).unwrap();
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                let selected = app.conversation_finals().unwrap();
+                let at_ms = now_ms.saturating_sub(120_000);
+                app.apply_sent(
+                    crate::board::home_leads::SentKey {
+                        sender: selected.sender,
+                        agent: selected.agent,
+                    },
+                    Ok(vec![
+                        serde_json::json!({
+                            "requestId": "req_66666666-6666-4666-8666-666666666666",
+                            "preparedAtMs": at_ms.saturating_sub(60_000),
+                            "text": "Check the protocol decision."
+                        }),
+                        serde_json::json!({
+                            "requestId": request,
+                            "preparedAtMs": at_ms,
+                            "text": "Can you confirm the 64-entry cap?",
+                            "keepReply": "kept"
+                        }),
+                    ]),
+                );
+                app.kept_replies.clear_for_switch(Some(member_id.clone()));
+                app.kept_replies.publish(
+                    &member_id,
+                    vec![KeptReplySummary {
+                        key: request.into(),
+                        member_id: member_id.clone(),
+                        source: Source::Request,
+                        at_ms,
+                        excerpt: "Protocol decision: use 64-entry cap per person.".into(),
+                    }],
+                );
+                app.kept_replies.focus();
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                assert_eq!(
+                    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                    crate::board::app::Effect::None
+                );
+                assert!(app.kept_replies.collapsed);
+            }
             "kept-reply-not-kept" => {
                 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
                 app.loading_since = None;
@@ -879,26 +1195,42 @@ pub(in crate::board) mod tests {
         let state = KeptRepliesState::default();
         state.hits.borrow_mut().push(RowHit {
             area: Rect::new(10, 5, 20, 1),
+            toggle: Rect::new(10, 5, 2, 1),
             unpin: None,
             member_id: "m1".into(),
             key: "k1".into(),
         });
-        assert_eq!(state.hit_at("m1", 10, 5), Some(("k1".into(), false)));
+        assert_eq!(
+            state.hit_at("m1", 10, 5),
+            Some(("k1".into(), RowAction::Toggle))
+        );
+        assert_eq!(
+            state.hit_at("m1", 12, 5),
+            Some(("k1".into(), RowAction::Jump))
+        );
         assert_eq!(state.hit_at("m1", 30, 5), None);
         assert_eq!(state.hit_at("m2", 15, 5), None);
     }
 
     #[test]
     fn named_action_parses_and_capability_gates_toggle_and_send() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
         assert_eq!(
             crate::action::OpsUiAction::parse("keep-reply"),
             Some(crate::action::OpsUiAction::KeepReply)
         );
         let mut app = crate::board::app::workspace::tests::board();
-        assert_eq!(app.composer_keep_reply_key().as_deref(), Some("^T"));
+        assert_eq!(app.composer_keep_reply_key().as_deref(), Some("^K"));
+        let keep_key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(app.key(keep_key), crate::board::app::Effect::None);
+        assert!(
+            app.notice.is_none(),
+            "the Agents list does not own Keep reply"
+        );
         app.focus_composer();
         // Without Core capability, toggling explains the requirement and leaves keep_reply false.
-        let _ = app.toggle_keep_reply();
+        let _ = app.key(keep_key);
         assert!(!app.input.as_ref().unwrap().keep_reply);
         assert!(
             app.notice
@@ -908,16 +1240,58 @@ pub(in crate::board) mod tests {
 
         // Enable capability, toggle on, then disable capability: sending must refuse unmarked send.
         app.kept_replies.supported = Some(true);
-        let _ = app.toggle_keep_reply();
+        let _ = app.key(keep_key);
         assert!(app.input.as_ref().unwrap().keep_reply);
         app.kept_replies.supported = Some(false);
         app.input.as_mut().unwrap().text = "hello".into();
-        let effect = app.key(ratatui::crossterm::event::KeyEvent::new(
-            ratatui::crossterm::event::KeyCode::Enter,
-            ratatui::crossterm::event::KeyModifiers::NONE,
-        ));
+        let effect = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(effect, crate::board::app::Effect::None);
         assert!(app.input.as_ref().unwrap().keep_reply);
+    }
+
+    #[test]
+    fn kept_replies_keyboard_walk_paints_the_selected_row_at_each_width() {
+        use ratatui::{
+            Terminal,
+            backend::TestBackend,
+            crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+        };
+
+        for width in [160, 100, 80, 60] {
+            let look = crate::look::Look::default();
+            let mut app = home_scene("kept-reply-list", look, crate::status::now_ms());
+            let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+            for (code, expected) in [
+                (KeyCode::Up, "k2"),
+                (KeyCode::Down, "k1"),
+                (KeyCode::Down, "k1"),
+                (KeyCode::Up, "k2"),
+            ] {
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                assert_eq!(
+                    app.key(KeyEvent::new(code, KeyModifiers::NONE)),
+                    crate::board::app::Effect::None,
+                    "{code:?} at {width} columns"
+                );
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                assert_eq!(app.kept_replies.selected_key.as_deref(), Some(expected));
+                assert!(app.kept_replies.focused);
+                let hits = app.kept_replies.hits.borrow();
+                let row = hits
+                    .iter()
+                    .find(|hit| hit.key == expected)
+                    .unwrap_or_else(|| panic!("selected reply must be drawn at {width} columns"));
+                let cell = &terminal.backend().buffer()[(row.area.x, row.area.y)];
+                assert_eq!(
+                    cell.bg,
+                    look.role(tmt_cli_style::Role::Selection).bg.unwrap()
+                );
+            }
+        }
     }
 
     #[test]
@@ -932,6 +1306,8 @@ pub(in crate::board) mod tests {
         app.focus = 1;
         app.scrolls.restore([(crate::config::Pane::Replies, 0)]);
 
+        let unpin_key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(app.kept_replies_key(unpin_key), None);
         assert_eq!(
             app.kept_replies_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
             Some(crate::board::app::Effect::None)
@@ -945,15 +1321,12 @@ pub(in crate::board) mod tests {
         );
         assert_eq!(app.kept_replies.selected_key.as_deref(), Some("k1"));
 
-        // Enter on row fetches detail to expand inline (no full-screen reader).
         assert_eq!(
-            app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            Some(crate::board::app::Effect::Act(
-                crate::board::app::Request::KeptShow {
-                    member_id: member_id.clone(),
-                    key: "k1".into(),
-                }
-            ))
+            app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            crate::board::app::Effect::Act(crate::board::app::Request::KeptShow {
+                member_id: member_id.clone(),
+                key: "k1".into(),
+            })
         );
         app.finished_kept_show(
             &member_id,
@@ -969,21 +1342,25 @@ pub(in crate::board) mod tests {
         assert!(app.row_details.reader.is_none());
         assert_eq!(app.kept_replies.expanded_key.as_deref(), Some("k1"));
 
-        // Enter again collapses inline.
         assert_eq!(
-            app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            Some(crate::board::app::Effect::None)
+            app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            crate::board::app::Effect::None
         );
         assert_eq!(app.kept_replies.expanded_key, None);
         assert!(app.kept_replies.reader.is_none());
 
-        // Single-letter board keys like `x` must not fire while the kept strip is focused.
-        assert_eq!(
-            app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
-            crate::board::app::Effect::None
-        );
+        let remove = crate::board::app::Effect::Act(crate::board::app::Request::KeptRemove {
+            member_id: member_id.clone(),
+            key: "k1".into(),
+        });
+        assert_eq!(app.key(unpin_key), remove);
         assert!(!app.modal_open());
         assert_eq!(app.kept_replies.items.len(), 2);
+
+        // Failed remove leaves the selected reply visible.
+        app.finished_kept_remove(&member_id, "k1", Err("not found".into()));
+        assert_eq!(app.kept_replies.items.len(), 2);
+        assert_eq!(app.kept_replies.selected_key.as_deref(), Some("k1"));
 
         // Right focuses the unpin button; Enter unpins.
         assert_eq!(
@@ -993,16 +1370,8 @@ pub(in crate::board) mod tests {
         assert!(app.kept_replies.unpin_focused);
         assert_eq!(
             app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            Some(crate::board::app::Effect::Act(
-                crate::board::app::Request::KeptRemove {
-                    member_id: member_id.clone(),
-                    key: "k1".into(),
-                }
-            ))
+            Some(remove)
         );
-
-        // Failed remove keeps the item intact.
-        app.finished_kept_remove(&member_id, "k1", Err("not found".into()));
         assert_eq!(app.kept_replies.items.len(), 2);
 
         // Confirmed remove drops only k1 and emits the unpin notice.
@@ -1018,6 +1387,12 @@ pub(in crate::board) mod tests {
         );
         assert!(!app.kept_replies.focused);
         assert!(!app.kept_replies.unpin_focused);
+        assert_eq!(app.kept_replies_key(unpin_key), None);
+
+        app.focus_composer();
+        assert_eq!(app.key(unpin_key), crate::board::app::Effect::None);
+        assert_eq!(app.input.as_ref().unwrap().text.as_str(), "x");
+        assert_eq!(app.kept_replies.items.len(), 1);
     }
 
     #[test]
@@ -1062,10 +1437,7 @@ pub(in crate::board) mod tests {
             "passthrough": { "state": "no_answer", "folded": false }
         })];
         app.apply_sent(key.clone(), Ok(sent.clone()));
-        assert_eq!(
-            app.notice.as_deref(),
-            Some("Reply not kept: no answer. ^T retries.")
-        );
+        assert_eq!(app.notice.as_deref(), Some("Reply not kept: no answer."));
         // Repeating the same refresh does not re-emit the notice once cleared.
         app.set_notice(None, false);
         app.apply_sent(key, Ok(sent));

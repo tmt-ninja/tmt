@@ -11,13 +11,10 @@ import { deriveSpaceId, encodeBinary } from '@tmt/colab-client';
 import { readerUrl, parseReaderFragment } from '../src/reader-link.js';
 afterEach(() => vi.unstubAllGlobals());
 it('accepts exactly the public display-entry grammar on a Remote door only', () => {
-  const door = 'https://door.test';
   for (const path of ['/colab', '/colab/', '/p/12345678', '/read/abcd-ef'])
-    expect(publicEntry(path, door)).toBe(true);
+    expect(publicEntry(path)).toBe(true);
   for (const path of ['/', '/p/abc', '/p/abcd/', '/read/abcd?seed=x', '/r/abcd', '/p/abcd/extra'])
-    expect(publicEntry(path, door)).toBe(false);
-  // The hosted static origin has no Remote mount to name.
-  expect(publicEntry('/read/abcd-ef', 'https://demo-colab-reader.web.app')).toBe(false);
+    expect(publicEntry(path)).toBe(false);
 });
 it('uses only the Remote-supplied same-origin canonical mount at public entries', () => {
   vi.stubGlobal('location', { pathname: '/p/12345678', origin: 'https://door.test' });
@@ -38,6 +35,8 @@ it('names the paired mount a module script was loaded from, and nothing else', (
   const script = `${door}/r/abcdefghijklmnop/x/colab/assets/colab-module.js`;
   expect(mountOfModule(script, door)?.href).toBe(`${door}/r/abcdefghijklmnop/x/colab/`);
   expect(mountOfModule(new URL(script), door)?.href).toBe(`${door}/r/abcdefghijklmnop/x/colab/`);
+  const versioned = script.replace('/assets/', `/assets/${'ab'.repeat(32)}/`);
+  expect(mountOfModule(versioned, door)?.href).toBe(`${door}/r/abcdefghijklmnop/x/colab/`);
   for (const other of [
     // The dev server, another module's script, another origin, a script outside any mount.
     `${door}/src/colab-module.tsx`,

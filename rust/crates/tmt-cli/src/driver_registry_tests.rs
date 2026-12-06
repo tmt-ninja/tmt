@@ -16,6 +16,7 @@ static DESCRIPTOR: DriverDescriptor = DriverDescriptor {
     hooks: Some(HookFormat::SessionHooksJson),
     hue: Hue::Magenta,
     support: Support::Full,
+    captures_replies: false,
     folds_queued_text: false,
 };
 

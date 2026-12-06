@@ -36,11 +36,24 @@ pub(in crate::board) struct Row {
     pub shell: Option<String>,
     /// The foreground program's name, only while `busy` and Core knows it.
     pub program: Option<String>,
+    pub name: Option<String>,
 }
 
 impl Row {
     pub(in crate::board) fn title(&self) -> String {
-        format!("Terminal {}", self.number)
+        self.name
+            .clone()
+            .unwrap_or_else(|| format!("Terminal {}", self.number))
+    }
+
+    /// The state word shown for the terminal, from Core's list: a foreground program runs while
+    /// it is busy; an idle shell waits at its prompt (#7189).
+    pub(in crate::board) fn state(&self) -> &'static str {
+        match (self.ended, self.busy) {
+            (true, _) => "ended",
+            (false, true) => "running",
+            (false, false) => "idle",
+        }
     }
 }
 
@@ -53,6 +66,7 @@ pub(in crate::board) struct Listed {
     pub created_ms: u64,
     pub shell: Option<String>,
     pub program: Option<String>,
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +81,11 @@ pub(in crate::board) enum List {
 pub(in crate::board) enum Task {
     List(Vec<String>),
     Open(String),
+    Rename {
+        identity: String,
+        terminal: String,
+        name: Option<String>,
+    },
     Close {
         identity: String,
         terminal: String,
@@ -80,6 +99,7 @@ impl Task {
         match self {
             Self::List(_) => None,
             Self::Open(_) => Some("Opening a terminal…"),
+            Self::Rename { .. } => Some("Renaming the terminal…"),
             Self::Close { .. } => Some("Closing the terminal…"),
         }
     }
@@ -91,6 +111,11 @@ pub(in crate::board) enum Completed {
     Opened {
         identity: String,
         outcome: Result<Listed, String>,
+    },
+    Renamed {
+        identity: String,
+        terminal: String,
+        outcome: Result<Option<String>, String>,
     },
     Closed {
         identity: String,
@@ -122,8 +147,13 @@ pub(in crate::board) struct Terminals {
     queued: VecDeque<Task>,
     /// A task is on the lane; the next waits for its result.
     out: bool,
-    /// Every member was listed once after the board started.
+    /// Every member was listed once after the board started; cleared to list them all again
+    /// for a terminal a message named that no list has shown (#7189).
     swept: bool,
+    /// Those named terminals and where their list of every member stands.
+    asked: BTreeMap<String, Asked>,
+    /// Named terminals that list of every member did not show.
+    absent: std::collections::BTreeSet<String>,
     /// Core is asked on its own: the start sweep and the selected member's re-list. Always on
     /// in production; the test default turns it off so a strict stand-in lane sees only the
     /// jobs a test asks for (#6301).
@@ -132,6 +162,17 @@ pub(in crate::board) struct Terminals {
     typing: Option<String>,
     /// The selected terminal panel painted in the latest frame.
     panel: RefCell<Option<(String, ratatui::layout::Rect)>>,
+}
+
+/// A named terminal no list has shown, waiting on a list of every member (#7189).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// Not yet in a list.
+    Waiting,
+    /// In the list that is out; still missing when it answers, it is called ended.
+    Out,
+    /// Its list failed: still unknown, asked again once each member's list is due.
+    Failed,
 }
 
 impl Default for Terminals {
@@ -143,6 +184,8 @@ impl Default for Terminals {
             queued: VecDeque::new(),
             out: false,
             swept: false,
+            asked: BTreeMap::new(),
+            absent: std::collections::BTreeSet::new(),
             automatic: !cfg!(test),
             typing: None,
             panel: RefCell::new(None),
@@ -180,6 +223,13 @@ impl Terminals {
         self.rows(identity).iter().find(|row| row.id == terminal)
     }
 
+    /// Every listed terminal row with its member, members in id order and rows oldest first.
+    pub(in crate::board) fn all(&self) -> impl Iterator<Item = (&str, &Row)> {
+        self.members.iter().flat_map(|(identity, member)| {
+            member.rows.iter().map(move |row| (identity.as_str(), row))
+        })
+    }
+
     /// The member and row of `terminal`, wherever it is listed.
     pub(in crate::board) fn find(&self, terminal: &str) -> Option<(&str, &Row)> {
         self.members.iter().find_map(|(identity, member)| {
@@ -203,6 +253,19 @@ impl Terminals {
         self.queued.push_back(Task::Open(identity.to_owned()));
     }
 
+    pub(in crate::board) fn rename(
+        &mut self,
+        identity: String,
+        terminal: String,
+        name: Option<String>,
+    ) {
+        self.queued.push_back(Task::Rename {
+            identity,
+            terminal,
+            name,
+        });
+    }
+
     pub(in crate::board) fn close(&mut self, identity: &str, terminal: &str, force: bool) {
         self.queued.push_back(Task::Close {
             identity: identity.to_owned(),
@@ -221,6 +284,27 @@ impl Terminals {
         before != member.rows.len()
     }
 
+    /// A message named this terminal and no list has shown it: list every member once for it.
+    /// An id already asked about, listed or found absent asks nothing.
+    pub(in crate::board) fn ask(&mut self, terminal: &str) {
+        if self.find(terminal).is_some()
+            || self.absent.contains(terminal)
+            || self.asked.contains_key(terminal)
+        {
+            return;
+        }
+        self.asked.insert(terminal.to_owned(), Asked::Waiting);
+        self.swept = false;
+    }
+
+    /// Terminals the board saw end or found absent; a mention of one reads `terminal ended`.
+    pub(in crate::board) fn ended(&self) -> impl Iterator<Item = &str> {
+        self.all()
+            .filter(|(_, row)| row.ended)
+            .map(|(_, row)| row.id.as_str())
+            .chain(self.absent.iter().map(String::as_str))
+    }
+
     /// The next Core call for the lane, if one is due: what the person asked for first, then one
     /// list of every member after start, then the selected member's list when it is old.
     pub(in crate::board) fn offer(
@@ -236,8 +320,19 @@ impl Terminals {
             if !self.automatic {
                 return None;
             }
-            if !self.swept && !members.is_empty() {
+            // After a failed list, the next waits on the members' own list timers.
+            let due = !self.asked.values().any(|asked| *asked == Asked::Failed)
+                || members.iter().all(|identity| {
+                    self.members
+                        .get(identity)
+                        .and_then(|member| member.listed_ms)
+                        .is_none_or(|at| now_ms >= at + SELECTED_FOR_MS)
+                });
+            if !self.swept && !members.is_empty() && due {
                 self.swept = true;
+                for asked in self.asked.values_mut() {
+                    *asked = Asked::Out;
+                }
                 return Some(Task::List(members.to_vec()));
             }
             let identity = selected?;
@@ -258,8 +353,30 @@ impl Terminals {
         self.out = false;
         match completed {
             Completed::Listed(lists) => {
+                let failed = lists
+                    .iter()
+                    .any(|(_, list)| matches!(list, List::Failed(_)));
                 for (identity, list) in lists {
                     self.listed(&identity, list, now_ms);
+                }
+                // Only the list of every member is out while an asked terminal waits on it.
+                let answered: Vec<_> = self
+                    .asked
+                    .iter()
+                    .filter(|(_, asked)| **asked == Asked::Out)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in answered {
+                    if self.find(&id).is_some() {
+                        self.asked.remove(&id);
+                    } else if failed {
+                        // Core did not answer: the id stays unknown and the next list asks again.
+                        self.asked.insert(id, Asked::Failed);
+                        self.swept = false;
+                    } else {
+                        self.asked.remove(&id);
+                        self.absent.insert(id);
+                    }
                 }
                 Applied::default()
             }
@@ -282,6 +399,33 @@ impl Terminals {
                 Applied {
                     select: None,
                     notice: Some(message),
+                }
+            }
+            Completed::Renamed {
+                identity,
+                terminal,
+                outcome,
+            } => {
+                self.expire(&identity);
+                let notice = match outcome {
+                    Ok(name) => {
+                        if let Some(member) = self.members.get_mut(&identity)
+                            && let Some(row) = member
+                                .rows
+                                .iter_mut()
+                                .find(|row| row.id == terminal && !row.ended)
+                        {
+                            row.name = name;
+                            Some(format!("Terminal name: {}.", row.title()))
+                        } else {
+                            None
+                        }
+                    }
+                    Err(message) => Some(message),
+                };
+                Applied {
+                    select: None,
+                    notice,
                 }
             }
             Completed::Closed {
@@ -319,6 +463,9 @@ impl Terminals {
                 member.unavailable_ms = None;
                 for row in &mut member.rows {
                     row.ended = !listed.iter().any(|terminal| terminal.id == row.id);
+                    if row.ended {
+                        row.name = None;
+                    }
                 }
                 for terminal in listed {
                     self.add(identity, terminal);
@@ -333,9 +480,10 @@ impl Terminals {
             }
             // Kept as last seen; asked again when it is due.
             List::Failed(_) => {
-                if let Some(member) = self.members.get_mut(identity) {
-                    member.listed_ms = Some(now_ms);
-                }
+                self.members
+                    .entry(identity.to_owned())
+                    .or_default()
+                    .listed_ms = Some(now_ms);
             }
         }
     }
@@ -347,6 +495,7 @@ impl Terminals {
             row.ended = false;
             row.shell = terminal.shell.or(row.shell.take());
             row.program = terminal.program;
+            row.name = terminal.name;
             return;
         }
         member.numbered += 1;
@@ -358,6 +507,7 @@ impl Terminals {
             ended: false,
             shell: terminal.shell,
             program: terminal.program,
+            name: terminal.name,
         });
     }
 }
@@ -397,6 +547,38 @@ pub(in crate::board) fn complete(core: &Core, task: Task) -> Completed {
                     listed(&value).ok_or_else(|| "Core's answer named no terminal.".to_owned())
                 });
             Completed::Opened { identity, outcome }
+        }
+        Task::Rename {
+            identity,
+            terminal,
+            name,
+        } => {
+            let outcome = core
+                .api_within(
+                    "terminal.rename",
+                    serde_json::json!({"terminalId": terminal, "name": name}),
+                    ACT_WITHIN,
+                )
+                .map_err(|error| crate::board::notes::single_line(&error.message))
+                .and_then(|answer| {
+                    if answer["terminalId"] != terminal.as_str() {
+                        return Err("The terminal name could not be confirmed.".into());
+                    }
+                    match answer.get("name") {
+                        Some(serde_json::Value::Null) => Ok(None),
+                        Some(serde_json::Value::String(text)) => {
+                            tmt_pty_protocol::display_name(text)
+                                .map(Some)
+                                .ok_or_else(|| "The terminal name could not be confirmed.".into())
+                        }
+                        _ => Err("The terminal name could not be confirmed.".into()),
+                    }
+                });
+            Completed::Renamed {
+                identity,
+                terminal,
+                outcome,
+            }
         }
         Task::Close {
             identity,
@@ -479,6 +661,9 @@ fn listed(value: &serde_json::Value) -> Option<Listed> {
         created_ms: value["createdMs"].as_u64().unwrap_or(0),
         shell: name(&value["shell"]),
         program: name(&value["program"]).filter(|_| value["busy"] == true),
+        name: value["name"]
+            .as_str()
+            .and_then(tmt_pty_protocol::display_name),
     })
 }
 
@@ -501,7 +686,7 @@ pub(in crate::board) mod panel;
 #[cfg(test)]
 pub(in crate::board) mod scenes;
 
-pub(in crate::board) use keys::is_terminal_key;
+pub(in crate::board) use keys::{RenameForm, is_terminal_key};
 
 #[cfg(test)]
 mod tests;

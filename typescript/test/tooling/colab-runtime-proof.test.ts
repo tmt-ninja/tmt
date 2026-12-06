@@ -6,13 +6,7 @@ import childProcess from 'node:child_process';
 import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
-import { createHash } from 'node:crypto';
-import {
-  appEntries,
-  expectedFiles,
-  verifyColabApp,
-  verifyColabHosting,
-} from '../../scripts/colab-runtime-proof.mjs';
+import { appEntries, expectedFiles, verifyColabApp } from '../../scripts/colab-runtime-proof.mjs';
 import { colabFixtureBinary } from '../support/colab-runtime-fixture.js';
 
 const { nativeHostTarget, verifyNativeRuntime } = await import(
@@ -34,6 +28,7 @@ beforeAll(() => {
   writeFileSync(path.join(app, 'reader.html'), '<!doctype html>tiny reader\n');
   writeFileSync(path.join(app, 'assets/app.js'), "console.log('embedded fixture');\n");
   writeFileSync(path.join(app, 'assets/app.css'), 'body { color: blue; }\n');
+  writeFileSync(path.join(app, 'assets/colab-module.js'), 'export const fixture = true;\n');
   writeFileSync(path.join(app, 'THIRD-PARTY-NOTICES.txt'), 'Tiny app attribution\n');
   colabFixtureBinary(root);
 }, 30_000);
@@ -197,7 +192,7 @@ describe('relocated native Colab app proof', () => {
     ).rejects.toThrow('embedded skill mismatch');
   });
 
-  it('runs a native fixture with exact embedded HTML, assets and notices through the shared archive proof', async () => {
+  it('proves the digest-versioned owner entry and its assets in archive and public smoke', async () => {
     await verifyNativeRuntime({
       executable: path.join(root, 'colab-fixture'),
       target: nativeHostTarget(),
@@ -217,9 +212,20 @@ describe('relocated native Colab app proof', () => {
     });
   });
 
+  it('still accepts a legacy unversioned entry in public smoke', async () => {
+    await verifyColabApp({
+      executable: path.join(root, 'colab-fixture'),
+      args: ['--fixture-variant', 'LEGACY_INDEX'],
+      notices,
+      version: '0.1.0-alpha.1',
+    });
+  });
+
   it.each([
     ['PLACEHOLDER', 'placeholder or incomplete app'],
     ['CORRUPT_ASSET', 'embedded bytes differ: /assets/app.js'],
+    ['WRONG_DIGEST', 'embedded index differs from the digest-versioned build'],
+    ['MISSING_VERSIONED_ASSET', 'Colab asset unavailable: /assets/3fbb2b730'],
     ['STARTUP_FAILURE', 'COLAB_APP_UNAVAILABLE'],
     ['LEAK_SOCKET', 'did not clean up its socket'],
   ])('fails the %s mutation after the positive control passes', async (variant, message) => {
@@ -254,6 +260,7 @@ describe('declared app entries', () => {
       '/THIRD-PARTY-NOTICES.txt',
       '/assets/app.css',
       '/assets/app.js',
+      '/assets/colab-module.js',
       '/index.html',
       '/reader.html',
       '/renderer.html',
@@ -276,125 +283,5 @@ describe('declared app entries', () => {
       rmSync(path.join(incomplete, missing));
       expect(() => expectedFiles(incomplete), missing).toThrow('Expected app is incomplete');
     }
-  });
-});
-
-describe('plain Colab hosting manifest', () => {
-  let nextHosting = 0;
-  function inventory() {
-    const directory = path.join(root, `hosting-${nextHosting++}`);
-    mkdirSync(path.join(directory, 'dist-hosted'), { recursive: true });
-    const executable = path.join(directory, 'tmt-colab');
-    writeFileSync(executable, 'fixture executable');
-    const file = path.join(directory, 'dist-hosted/index.html');
-    const bytes = Buffer.from('hosted entry');
-    const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-    const hosting = {
-      version: 1,
-      files: [
-        {
-          path: '/index.html',
-          sha256: hash(bytes),
-          length: bytes.length,
-          contentType: 'text/html',
-          csp: "default-src 'none'",
-        },
-      ],
-    };
-    writeFileSync(file, bytes);
-    return {
-      executable,
-      file,
-      declaration: { hosting },
-      bundle: {
-        version: 1,
-        manifestDigest: hash(JSON.stringify(hosting)),
-        files: [{ ...hosting.files[0], path: fs.realpathSync(file) }],
-      },
-    };
-  }
-  it('proves the declared manifest against its executable-relative plain files', () => {
-    const { bundle, declaration, executable } = inventory();
-    const calls: { args: string[]; options: { maxBuffer?: number } }[] = [];
-    verifyColabHosting(
-      { executable, cwd: '/', env: {}, notices: '' },
-      (_executable: string, args: string[], options: { maxBuffer?: number }) => {
-        calls.push({ args, options });
-        return JSON.stringify(
-          args[0] === 'hosting-bundle'
-            ? bundle
-            : {
-                version: 1,
-                declaration: JSON.stringify(declaration),
-                declarationDigest: createHash('sha256')
-                  .update(JSON.stringify(declaration))
-                  .digest('hex'),
-              }
-        );
-      }
-    );
-    expect(calls.map(({ args }) => args)).toEqual([
-      ['hosting-bundle', '--json'],
-      ['deploy-declaration', '--json'],
-    ]);
-    expect(calls[0].options.maxBuffer).toBe(256 * 1024);
-    expect(calls[1].options.maxBuffer).toBeUndefined();
-  });
-  it.each([
-    'absent',
-    'empty',
-    'csp',
-    'bytes',
-    'length',
-    'path',
-    'digest',
-    'notices',
-    'extra',
-    'declaration-digest',
-  ])('rejects an incomplete or mismatched inventory: %s', (drift) => {
-    const { bundle, declaration, executable, file } = inventory();
-    if (drift === 'absent') delete (declaration as Partial<typeof declaration>).hosting;
-    if (drift === 'empty') bundle.files = [];
-    if (drift === 'extra') Object.assign(declaration.hosting, { unexpected: true });
-    if (drift === 'csp') declaration.hosting.files[0].csp += '; img-src data:';
-    if (drift === 'bytes') writeFileSync(file, 'hosted Entry');
-    if (drift === 'length') {
-      declaration.hosting.files[0].length++;
-      bundle.files[0].length++;
-    }
-    if (drift === 'path') bundle.files[0].path = '/wrong.html';
-    if (drift === 'digest') bundle.manifestDigest = '0'.repeat(64);
-    if (drift === 'notices') {
-      declaration.hosting.files[0].path = '/sdk/THIRD-PARTY-NOTICES-remote.txt';
-      const target = path.join(
-        path.dirname(executable),
-        'dist-hosted/sdk/THIRD-PARTY-NOTICES-remote.txt'
-      );
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, 'hosted entry');
-      bundle.files[0].path = fs.realpathSync(target);
-    }
-    if (!['absent', 'digest'].includes(drift))
-      bundle.manifestDigest = createHash('sha256')
-        .update(JSON.stringify(declaration.hosting))
-        .digest('hex');
-    expect(() =>
-      verifyColabHosting(
-        { executable, cwd: '/', env: {}, notices: '' },
-        (_executable: string, args: string[]) =>
-          JSON.stringify(
-            args[0] === 'hosting-bundle'
-              ? bundle
-              : {
-                  version: 1,
-                  declaration: JSON.stringify(declaration),
-                  declarationDigest:
-                    drift === 'declaration-digest'
-                      ? '0'.repeat(64)
-                      : createHash('sha256').update(JSON.stringify(declaration)).digest('hex'),
-                }
-          )
-      )
-    ).toThrow();
   });
 });

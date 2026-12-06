@@ -9,7 +9,7 @@ function Card({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="card"
       className={cn(
-        'tmt:box-border tmt:font-body tmt:flex tmt:flex-col tmt:gap-4 tmt:rounded-surface tmt:border-solid tmt:border-(length:--tmt-foundation-rule-width) tmt:border-border tmt:bg-card tmt:shadow-elevation-1 tmt:py-4 tmt:text-card-foreground',
+        'tmt:box-border tmt:font-body tmt:flex tmt:flex-col tmt:gap-4 tmt:[border-radius:var(--tmt-foundation-radius-card)] tmt:border-solid tmt:border-(length:--tmt-foundation-rule-width) tmt:border-border tmt:bg-card tmt:shadow-elevation-1 tmt:py-4 tmt:text-card-foreground',
         className,
       )}
       {...props}

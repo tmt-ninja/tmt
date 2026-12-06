@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { moreAction, pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 
@@ -31,37 +31,43 @@ async function capture(page: Page, name: string) {
   mkdirSync(directory, { recursive: true });
   await page.screenshot({ path: `${directory}/${name}.png` });
 }
-/** The shared top bar's Remote control: Colab draws no chip, tooltip or More entry of its own. */
-const remoteLink = (page: Page, name: string) =>
-  page.locator('#remote-header-fixture .tmt-ui-topbar-common').getByRole('button', { name });
+/** The menu's pairing line (#7026) carries Remote's count: Colab draws no chip, tooltip or More entry
+ * of its own. The closed menu keeps it in the tree, so its text reads without opening it. */
+const pairing = (page: Page) => page.locator('#remote-header-fixture .tmt-ui-rail-pairing');
+async function openMenu(page: Page) {
+  const pill = page
+    .locator('#remote-header-fixture')
+    .getByRole('button', { name: /^tmt · / })
+    .locator('visible=true')
+    .first();
+  if ((await pill.getAttribute('aria-expanded')) !== 'true') await pill.click();
+  await expect(pairing(page)).toBeVisible();
+  return pairing(page);
+}
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {
-    test(`the bar's Remote control counts live sessions and opens Remote settings ${width} ${theme}`, async ({
+    test(`the menu's pairing line counts live sessions and opens Remote ${width} ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await fixture(page, { home: true });
-      const link = remoteLink(page, 'Remote: 3 live sessions');
-      await expect(link).toBeVisible();
-      await expect(link.locator('.tmt-ui-count')).toHaveText('3');
+      await expect(pairing(page)).toHaveText('Paired · 3 live sessions');
       await expect.poll(() => readCount(page)).toBe(1);
-      await capture(page, `count-3-${width}-${theme}`);
-      // One Remote control, drawn by the bar: no chip, no tooltip rows, no second link.
+      // One Remote count, in the menu: no chip, no tooltip rows, no Remote control in the bar.
       await expect(
         page.locator('#remote-header-fixture').getByRole('button', { name: /^Remote:/ }),
-      ).toHaveCount(1);
+      ).toHaveCount(0);
       await expect(page.locator('#remote-header-fixture .remote-header-chip')).toHaveCount(0);
-      await link.hover();
+      const line = await openMenu(page);
+      await capture(page, `count-3-${width}-${theme}`);
+      await line.hover();
       await expect(page.getByText('This browser · 1 session · active now')).toHaveCount(0);
       expect(await readCount(page)).toBe(1);
       await page.route('**/settings', (route) =>
         route.fulfill({ body: '<h1>Remote settings destination</h1>', contentType: 'text/html' }),
       );
-      await link.click();
-      const modal = page.getByRole('dialog', { name: 'Remote', exact: true });
-      await expect(modal).toContainText('Remote: 3 live sessions');
-      await modal.getByRole('link', { name: 'Remote settings' }).click();
+      await line.click();
       await expect(page).toHaveURL(new URL('/settings', page.url()).href);
     });
     test(`zero, one, unconfirmed and hidden stay distinct ${width} ${theme}`, async ({ page }) => {
@@ -69,28 +75,21 @@ for (const width of [1440, 390])
       await page.emulateMedia({ colorScheme: theme });
       for (const count of [0, 1]) {
         await fixture(page, { count, home: true });
-        const link = remoteLink(
-          page,
-          count ? 'Remote: 1 live session' : 'Remote: no live sessions',
-        );
-        await expect(link).toBeVisible();
-        // A positive count draws a badge; zero draws only the Remote glyph.
-        if (count) await expect(link.locator('.tmt-ui-count')).toHaveText(String(count));
-        else await expect(link.locator('.tmt-ui-count')).toBeHidden();
+        const settings = new URL('/settings', page.url()).href;
+        // A confirmed count, even zero, says this browser is paired; a positive count is named.
+        // Either way the line opens Remote's settings, where the sessions are listed.
+        await expect(pairing(page)).toHaveText(count ? 'Paired · 1 live session' : 'Paired');
+        await expect(await openMenu(page)).toHaveAttribute('href', settings);
         await capture(page, `count-${count}-${width}-${theme}`);
       }
-      // Without a confirmed count (the read failed, or there is no Remote source) the link is the
-      // rail's Remote, with no badge and its own name.
+      // Without a confirmed count (the read failed, or there is no Remote source) Colab cannot say
+      // this browser is paired, and the line opens the rail's Remote instead of its settings.
       for (const input of [{ unconfirmed: true }, { hidden: true }]) {
         await fixture(page, { ...input, home: true });
-        const link = remoteLink(page, 'Remote: session count unconfirmed');
-        await expect(link).toBeVisible();
-        await expect(link.locator('.tmt-ui-count')).toBeHidden();
-        await link.click();
-        const modal = page.getByRole('dialog', { name: 'Remote', exact: true });
-        await expect(modal.getByRole('link', { name: 'Remote settings' })).toHaveAttribute(
+        await expect(pairing(page)).toHaveText('Not paired');
+        await expect(await openMenu(page)).toHaveAttribute(
           'href',
-          /\/remote\/settings$/,
+          new URL('/remote/', page.url()).href,
         );
         await page.keyboard.press('Escape');
         await capture(page, `unconfirmed-${Object.keys(input)[0]}-${width}-${theme}`);
@@ -104,7 +103,7 @@ test('mount and visible are the only triggers, and concurrent triggers join one 
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixture(page, { home: true });
-  await expect(remoteLink(page, 'Remote: 3 live sessions')).toBeVisible();
+  await expect(pairing(page)).toHaveText('Paired · 3 live sessions');
   expect(await readCount(page)).toBe(1);
   await page.evaluate(async () => {
     const path = '/test/remote-header-browser.tsx';
@@ -122,21 +121,22 @@ test('mount and visible are the only triggers, and concurrent triggers join one 
     f.visibility(true);
   });
   await expect.poll(() => readCount(page)).toBe(2);
-  // Hovering the link reads nothing: the bar's control has no tooltip of rows to refresh.
-  await remoteLink(page, 'Remote: 3 live sessions').hover();
+  // Hovering the line reads nothing: it has no tooltip of rows to refresh.
+  await (await openMenu(page)).hover();
   expect(await readCount(page)).toBe(2);
+  await page.keyboard.press('Escape');
   await page.evaluate(async () => {
     const path = '/test/remote-header-browser.tsx';
     (await import(path)).resume();
   });
-  await expect(remoteLink(page, 'Remote: 1 live session')).toBeVisible();
+  await expect(pairing(page)).toHaveText('Paired · 1 live session');
   await page.evaluate(async () => {
     const path = '/test/remote-header-browser.tsx';
     const f = await import(path);
     f.refuse();
     f.visibility(true);
   });
-  await expect(remoteLink(page, 'Remote: session count unconfirmed')).toBeVisible();
+  await expect(pairing(page)).toHaveText(/^(Paired|Not paired)$/);
   expect(await readCount(page)).toBe(3);
 });
 
@@ -154,8 +154,8 @@ test('a pending snapshot does not replace the open More menu or its focused row'
     const path = '/test/remote-header-browser.tsx';
     (await import(path)).resume();
   });
-  // The count reaches the bar's control, not the open menu, which has no Remote entry to replace.
-  await expect(remoteLink(page, 'Remote: 3 live sessions')).toBeVisible();
+  // The count reaches the pill's menu, not the open More menu, which has no Remote entry to replace.
+  await expect(pairing(page)).toHaveText('Paired · 3 live sessions');
   await expect(page.getByRole('menuitem', { name: /^Remote:/ })).toHaveCount(0);
   await expect(source).toBeFocused();
   expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
@@ -167,8 +167,8 @@ test('page-action lookup finds an entry of the modal More that is already open',
 }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await fixture(page);
-  const bar = page.locator('#remote-header-fixture .tmt-ui-topbar');
-  const more = bar.getByRole('button', { name: 'More', exact: true });
+  // More is the side rail's last control (Ben, 12-02).
+  const more = moreAction(page.locator('#remote-header-fixture'));
   await more.click();
   await expect(await pageAction(page, 'Source')).toBeVisible();
   await expect(
@@ -197,9 +197,10 @@ for (const width of [1440, 390])
     await page.setViewportSize({ width, height: 900 });
     await fixture(page);
     const bar = page.locator('#remote-header-fixture .tmt-ui-topbar');
-    await expect(remoteLink(page, 'Remote: 3 live sessions')).toBeVisible();
+    await expect(pairing(page)).toHaveText('Paired · 3 live sessions');
     await expect(bar.locator('.page-attention')).toHaveCount(0);
-    await bar.getByRole('button', { name: 'More', exact: true }).click();
+    await expect(bar.getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
+    await moreAction(page.locator('#remote-header-fixture')).click();
     const items = page.getByRole('menuitem');
     await expect(items.nth(0)).toHaveText(/^Share…/);
     await expect(items.nth(1)).toHaveText('Questions…');

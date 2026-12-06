@@ -304,6 +304,9 @@ pub(super) fn answer_refusal<E>(
     {
         return Ok(Some(ResponseRejection::NotRequired));
     }
+    if records.is_terminal_send(&attempt.request_id)? {
+        return Ok(Some(ResponseRejection::AllowOrDenyRequired));
+    }
     Ok(first_final_refusal(attempt, now))
 }
 
@@ -353,6 +356,64 @@ fn validate_proof<E>(
         }
     }
     Ok(())
+}
+
+/// What became of a captured final offered as a request's reply (#7126).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapturedReply {
+    /// Stored as the request's ordinary final.
+    Recorded,
+    /// The request already had a final; the first one is kept.
+    AlreadyAnswered,
+    /// The final could not be kept as the reply; the code says why.
+    NotRecorded(&'static str),
+}
+
+/// A capture-only reply (#7126): the final of the turn a request's exact typed text started is
+/// that request's reply, stored as an ordinary final in the capture's own transaction. The first
+/// final wins: a reply already submitted (by `tmt reply`, or an earlier capture) is kept. A final
+/// too large for a reply, or a request that can no longer be answered, records nothing and says
+/// why, so the caller can keep that reason where the person sees it.
+pub fn record_captured_final<E>(
+    records: &mut dyn RequestRecords<Error = E>,
+    request_id: &str,
+    body: &str,
+    now: u64,
+) -> Result<CapturedReply, RequestError<E>> {
+    if records.find_response(request_id)?.is_some() {
+        return Ok(CapturedReply::AlreadyAnswered);
+    }
+    let Some(attempt) = records.find_request(request_id)? else {
+        return Ok(CapturedReply::NotRecorded("closed"));
+    };
+    if validate_exact_text(body.as_bytes()).is_err() {
+        return Ok(CapturedReply::NotRecorded("too_large"));
+    }
+    if answer_refusal(records, &attempt, now)?.is_some() {
+        return Ok(CapturedReply::NotRecorded("closed"));
+    }
+    store_final(records, &attempt, body.to_owned(), now).map(|_| CapturedReply::Recorded)
+}
+
+/// The person's Allow or Deny, as the terminal send's final (#7184). It is the one answer the
+/// ordinary reply refusal leaves open; every other acceptance rule still applies. A request
+/// that already has a final, or no longer takes one, is reported as not recorded.
+pub fn record_terminal_send_final<E>(
+    records: &mut dyn RequestRecords<Error = E>,
+    request_id: &str,
+    body: &str,
+    now: u64,
+) -> Result<CapturedReply, RequestError<E>> {
+    if records.find_response(request_id)?.is_some() {
+        return Ok(CapturedReply::AlreadyAnswered);
+    }
+    let Some(attempt) = records.find_request(request_id)? else {
+        return Ok(CapturedReply::NotRecorded("closed"));
+    };
+    if first_final_refusal(&attempt, now).is_some() {
+        return Ok(CapturedReply::NotRecorded("closed"));
+    }
+    store_final(records, &attempt, body.to_owned(), now).map(|_| CapturedReply::Recorded)
 }
 
 /// Record the first final of an open request and give its originator the attention

@@ -68,6 +68,7 @@ interface Head {
   seq: bigint;
   hash: Uint8Array;
 }
+export type PreparedUpdate = () => Promise<AdmittedUpdate>;
 function priorCutKey(epoch: string, cut: ReturnType<typeof streamCut.decode>): string {
   return [
     epoch,
@@ -83,6 +84,7 @@ function priorCutKey(epoch: string, cut: ReturnType<typeof streamCut.decode>): s
  * Authenticated plaintext carries its namespace and writer into the isolated fold. */
 export class Objects {
   #heads = new Map<string, Head>();
+  #preparing = new Map<string, Head>();
   #ownSigningKeys = new Map<string, Uint8Array>();
   #ownerWriters = new Map<string, boolean>();
   #ownerOnlyContent = true;
@@ -102,6 +104,25 @@ export class Objects {
     readonly admission: Admission,
     readonly epoch = admission.epoch,
   ) {}
+  /** Move the last applied stream state to the new admission without changing the retired
+   * connection's authority. The new transport owns future writes. */
+  continueWith(admission: Admission): Objects {
+    const next = new Objects(admission);
+    next.#heads = new Map(this.#heads);
+    next.#ownSigningKeys = new Map(this.#ownSigningKeys);
+    next.#ownerWriters = new Map(this.#ownerWriters);
+    next.#ownerOnlyContent = this.#ownerOnlyContent;
+    next.#seen = new Map(this.#seen);
+    next.#positions = new Map(this.#positions);
+    for (const [stream, prefix] of this.#prefixes)
+      next.#prefixes.set(stream, { head: prefix.head, checkpoints: new Map(prefix.checkpoints) });
+    next.#anchors = new Map(this.#anchors);
+    next.#priorAnchors = new Map(this.#priorAnchors);
+    next.#priorProven = new Set(this.#priorProven);
+    next.#unseen = new Map(this.#unseen);
+    next.ownData = this.ownData;
+    return next;
+  }
   head(stream: string) {
     const h = this.#heads.get(stream);
     return { seq: h?.seq ?? 0n, hash: h?.hash.slice() ?? new Uint8Array(32) };
@@ -271,6 +292,22 @@ export class Objects {
     kind: 'update' | 'checkpoint' = 'update',
     namespace?: Namespace,
   ): Promise<AdmittedUpdate | null> {
+    const prepared = await this.#prepare(stream, entry, kind, namespace);
+    return prepared ? prepared() : null;
+  }
+  /** Prepare an in-order live broadcast without committing any stream state. A previous
+   * authenticated envelope can prove the next link while its plaintext is still opening. */
+  prepareBroadcast(stream: string, entry: ReceivedEntry, signal: AbortSignal) {
+    return this.#prepare(stream, entry, 'update', undefined, signal);
+  }
+  async #prepare(
+    stream: string,
+    entry: ReceivedEntry,
+    kind: 'update' | 'checkpoint',
+    namespace?: Namespace,
+    signal?: AbortSignal,
+  ): Promise<PreparedUpdate | null> {
+    signal?.throwIfAborted();
     exactKeys(entry, ['seq', 'envelopeHash', 'envelope']);
     generatedId(stream);
     const seq = decimal(entry.seq),
@@ -320,7 +357,7 @@ export class Objects {
     );
     const ns = c.namespace;
     const name = `${stream}:${seq}`,
-      head = this.head(stream);
+      head = (signal && this.#preparing.get(stream)) || this.head(stream);
     let replay = false;
     if (kind === 'checkpoint') {
       const prefix = this.#prefixes.get(stream);
@@ -342,51 +379,93 @@ export class Objects {
       if (prior) {
         requireValue(equal(prior, hash));
         replay = true;
-      } else
+      } else {
+        // A notice can be a duplicate of a prepared but not committed broadcast.
+        // Resolve such a notice on the ordinary ordered path.
+        if (signal && seq <= head.seq) return null;
         requireValue(
           seq === head.seq + 1n &&
             equal(c.prevHash, head.hash) &&
             this.#seen.size < READ_TAIL_UPDATES + 256 &&
             (this.#heads.has(stream) || this.#heads.size < 256),
         );
+      }
     }
     if (replay) {
-      if (ns === 'own') this.ownData = true;
+      if (!signal && ns === 'own') this.ownData = true;
       return null;
     }
     requireValue(this.#positions.has(`${stream}:${ns}`) || this.#positions.size < 256);
-    const plaintext = await env.open(c, a.readRoot(this.epoch), key, fold ? stream : undefined);
-    if (plaintext.length > (kind === 'checkpoint' ? STATE_BYTES : UPDATE_BYTES)) {
-      plaintext.fill(0);
-      throw new Error('Checkpoint decoder capacity');
+    signal?.throwIfAborted();
+    const opening = env.open(c, a.readRoot(this.epoch), key, fold ? stream : undefined);
+    const preparedHead = { seq, hash };
+    const consumed = new AbortController();
+    if (signal) {
+      this.#preparing.set(stream, preparedHead);
+      // WebCrypto cannot cancel an open already submitted. Wipe its result on shutdown,
+      // including when the ordered consumer never reaches this entry.
+      void opening.then(
+        (plaintext) => {
+          if (signal.aborted) plaintext.fill(0);
+          else
+            signal.addEventListener('abort', () => plaintext.fill(0), {
+              once: true,
+              signal: consumed.signal,
+            });
+        },
+        () => {},
+      );
     }
-    if (kind === 'checkpoint') {
-      let prefix = this.#prefixes.get(stream);
-      if (!prefix) {
-        prefix = { head: { seq, hash: c.prevHash.slice() }, checkpoints: new Map() };
-        this.#prefixes.set(stream, prefix);
-        this.#heads.set(stream, prefix.head);
-        this.#seen.set(name, prefix.head.hash);
+    return async () => {
+      const plaintext = await opening;
+      consumed.abort();
+      try {
+        signal?.throwIfAborted();
+        if (signal) {
+          const committed = this.head(stream);
+          requireValue(
+            seq === committed.seq + 1n &&
+              equal(c.prevHash, committed.hash) &&
+              this.#seen.size < READ_TAIL_UPDATES + 256 &&
+              (this.#heads.has(stream) || this.#heads.size < 256) &&
+              (this.#positions.has(`${stream}:${ns}`) || this.#positions.size < 256),
+          );
+          if (this.#preparing.get(stream) === preparedHead) this.#preparing.delete(stream);
+        }
+        if (plaintext.length > (kind === 'checkpoint' ? STATE_BYTES : UPDATE_BYTES))
+          throw new Error('Checkpoint decoder capacity');
+        if (kind === 'checkpoint') {
+          let prefix = this.#prefixes.get(stream);
+          if (!prefix) {
+            prefix = { head: { seq, hash: c.prevHash.slice() }, checkpoints: new Map() };
+            this.#prefixes.set(stream, prefix);
+            this.#heads.set(stream, prefix.head);
+            this.#seen.set(name, prefix.head.hash);
+          }
+          prefix.checkpoints.set(ns, hash);
+        } else {
+          this.#seen.set(name, hash);
+          this.#heads.set(stream, { seq, hash });
+        }
+        this.#positions.set(`${stream}:${ns}`, {
+          streamId: stream,
+          namespace: ns,
+          seq: entry.seq,
+          envelopeHash: entry.envelopeHash,
+        });
+        if (ns === 'content' && !ownerDevice) this.#ownerOnlyContent = false;
+        if (ns === 'own') {
+          this.ownData = true;
+          // The writer of an own record is the covered device, so its key is the one that vouches.
+          this.#ownSigningKeys.set(stream, (coveredKey ?? key).slice());
+          this.#ownerWriters.set(stream, (this.#ownerWriters.get(stream) ?? true) && ownerDevice);
+        }
+        return { namespace: ns, writer: stream, update: plaintext };
+      } catch (error) {
+        plaintext.fill(0);
+        throw error;
       }
-      prefix.checkpoints.set(ns, hash);
-    } else {
-      this.#seen.set(name, hash);
-      this.#heads.set(stream, { seq, hash });
-    }
-    this.#positions.set(`${stream}:${ns}`, {
-      streamId: stream,
-      namespace: ns,
-      seq: entry.seq,
-      envelopeHash: entry.envelopeHash,
-    });
-    if (ns === 'content' && !ownerDevice) this.#ownerOnlyContent = false;
-    if (ns === 'own') {
-      this.ownData = true;
-      // The writer of an own record is the covered device, so its key is the one that vouches.
-      this.#ownSigningKeys.set(stream, (coveredKey ?? key).slice());
-      this.#ownerWriters.set(stream, (this.#ownerWriters.get(stream) ?? true) && ownerDevice);
-    }
-    return { namespace: ns, writer: stream, update: plaintext };
+    };
   }
   /** An anchor frame: the covered stream's update envelope at n, which a fold that follows is
    * checked against. It is signed by an owner-member device within what its revoke cut allows,

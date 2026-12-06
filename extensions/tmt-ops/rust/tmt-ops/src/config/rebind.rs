@@ -1,7 +1,7 @@
 //! Changing the key of one workspace action: the `keys` group on the settings page and
 //! `config set keys.<action> <key>`. The stored form is `[bind] NEW = "<action>"`, plus for the old
 //! key `unbound` when it was a default or no entry when it was authored; one draft, one CAS write.
-use super::workspace::{OpsKeyScope, WorkspaceKeys, defaults};
+use super::workspace::{OpsKeyScope, WorkspaceKeys, default_bindings};
 use super::*;
 use crate::action::valid_event;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,7 @@ pub(super) struct KeyRow {
     pub keys: String,
     pub source: String,
     pub description: String,
+    pub editable: bool,
 }
 
 impl Config {
@@ -29,7 +30,7 @@ impl Config {
     fn rebindable() -> BTreeMap<String, crate::action::Action> {
         OpsKeyScope::ALL
             .into_iter()
-            .flat_map(|scope| defaults(scope).into_values())
+            .flat_map(|scope| default_bindings(scope).values().cloned())
             .map(|action| (action.text.clone(), action))
             .collect()
     }
@@ -54,6 +55,7 @@ impl Config {
             .into_values()
             .map(|action| {
                 let held = Self::holders(&scopes, &action.text);
+                let editable = Self::single_holder(&scopes, &action.text, &held).is_ok();
                 let sources: BTreeSet<_> = held.values().map(String::as_str).collect();
                 let source = match (held.len(), sources.len()) {
                     (0, _) => "unbound".to_owned(),
@@ -69,6 +71,7 @@ impl Config {
                     description: action.description(),
                     action: action.text,
                     source,
+                    editable,
                 }
             })
             .collect())
@@ -81,24 +84,32 @@ impl Config {
         }
         let scopes = self.scope_keys()?;
         let held = Self::holders(&scopes, action);
+        Self::single_holder(&scopes, action, &held).map(|key| key.map(str::to_owned))
+    }
+
+    fn single_holder<'a>(
+        scopes: &[(OpsKeyScope, WorkspaceKeys)],
+        action: &str,
+        held: &'a BTreeMap<String, String>,
+    ) -> Result<Option<&'a str>, SquadError> {
         if held.len() > 1 {
             return Err(invalid(format!(
                 "`{action}` has several keys; edit them in ops.toml."
             )));
         }
-        let Some(old) = held.into_keys().next() else {
+        let Some(old) = held.keys().next() else {
             return Ok(None);
         };
         if scopes.iter().any(|(_, keys)| {
             keys.bindings
-                .get(&old)
+                .get(old)
                 .is_some_and(|bound| bound.text != action)
         }) {
             return Err(invalid(format!(
                 "`{old}` runs different actions in different places; edit it in ops.toml."
             )));
         }
-        Ok(Some(old))
+        Ok(Some(old.as_str()))
     }
 
     /// The draft that moves `action` to `key`. Nothing is written here.
@@ -128,7 +139,7 @@ impl Config {
             }
             if OpsKeyScope::ALL
                 .into_iter()
-                .any(|scope| defaults(scope).contains_key(&old))
+                .any(|scope| default_bindings(scope).contains_key(&old))
             {
                 draft = draft.preview_binding(&global, &old, Some("unbound"))?;
             }
@@ -144,9 +155,9 @@ impl Config {
         }
         let default_keys: BTreeSet<String> = OpsKeyScope::ALL
             .into_iter()
-            .flat_map(defaults)
+            .flat_map(default_bindings)
             .filter(|(_, bound)| bound.text == action)
-            .map(|(key, _)| key)
+            .map(|(key, _)| key.clone())
             .collect();
         let global = BindingLocation::Global;
         let mut draft = self.clone();
@@ -199,21 +210,21 @@ mod tests {
         let (path, mut config) = file("default", "# mine\n[board]\nrefresh = '1m'\n");
         assert!(config.can_edit_setting("keys.member-checklist", None));
         config
-            .set_setting(None, "keys.member-checklist", "K")
+            .set_setting(None, "keys.member-checklist", "Y")
             .unwrap();
         let written = fs::read_to_string(&path).unwrap();
         assert!(
             written.starts_with("# mine\n[board]\nrefresh = '1m'\n"),
             "{written}"
         );
-        assert!(written.contains("K = \"member-checklist\""), "{written}");
-        assert!(written.contains("C = \"unbound\""), "{written}");
+        assert!(written.contains("Y = \"member-checklist\""), "{written}");
+        assert!(written.contains("ctrl-l = \"unbound\""), "{written}");
         let reread = Config::read(path.clone()).unwrap();
         for scope in [OpsKeyScope::Member, OpsKeyScope::Reader] {
             let keys = reread.workspace_keys(scope, None, None).unwrap();
-            assert_eq!(keys.bindings["K"].text, "member-checklist", "{scope:?}");
-            assert_eq!(keys.sources["K"], "bind.K");
-            assert!(!keys.bindings.contains_key("C"), "{scope:?}");
+            assert_eq!(keys.bindings["Y"].text, "member-checklist", "{scope:?}");
+            assert_eq!(keys.sources["Y"], "bind.Y");
+            assert!(!keys.bindings.contains_key("ctrl-l"), "{scope:?}");
         }
         let row = reread
             .key_rows()
@@ -221,7 +232,8 @@ mod tests {
             .into_iter()
             .find(|row| row.action == "member-checklist")
             .unwrap();
-        assert_eq!((row.keys.as_str(), row.source.as_str()), ("K", "bind.K"));
+        assert_eq!((row.keys.as_str(), row.source.as_str()), ("Y", "bind.Y"));
+        assert!(row.editable);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -229,7 +241,7 @@ mod tests {
     fn moving_an_authored_key_replaces_its_entry() {
         let (path, mut config) = file(
             "authored",
-            "[bind]\nK = 'member-checklist'\nC = 'unbound'\n",
+            "[bind]\nY = 'member-checklist'\nctrl-l = 'unbound'\n",
         );
         config
             .set_setting(None, "keys.member-checklist", "L")
@@ -238,12 +250,12 @@ mod tests {
         assert!(!written.contains("K ="), "{written}");
         assert!(written.contains("L = \"member-checklist\""), "{written}");
         assert!(
-            written.contains("C = 'unbound'"),
+            written.contains("ctrl-l = 'unbound'"),
             "the default stays unbound: {written}"
         );
         let keys = member_keys(&Config::read(path.clone()).unwrap());
         assert_eq!(keys.bindings["L"].text, "member-checklist");
-        assert!(!keys.bindings.contains_key("K") && !keys.bindings.contains_key("C"));
+        assert!(!keys.bindings.contains_key("Y") && !keys.bindings.contains_key("ctrl-l"));
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -265,7 +277,7 @@ mod tests {
         }
         assert!(
             !config
-                .set_setting(None, "keys.member-checklist", "C")
+                .set_setting(None, "keys.member-checklist", "ctrl-l")
                 .unwrap(),
             "the current key is valid and changes nothing"
         );
@@ -283,6 +295,7 @@ mod tests {
         let rows = config.key_rows().unwrap();
         let row = rows.iter().find(|row| row.action == "scroll-up").unwrap();
         assert_eq!(row.keys, "k, up");
+        assert!(!row.editable);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -290,17 +303,17 @@ mod tests {
     fn reset_brings_the_default_back_and_drops_every_trace() {
         let (path, mut config) = file("reset", "# mine\n");
         config
-            .set_setting(None, "keys.member-checklist", "K")
+            .set_setting(None, "keys.member-checklist", "Y")
             .unwrap();
         assert!(config.reset_rebind("member-checklist").unwrap());
         let written = fs::read_to_string(&path).unwrap();
         assert!(
-            !written.contains("K =") && !written.contains("C ="),
+            !written.contains("K =") && !written.contains("ctrl-l ="),
             "{written}"
         );
         let keys = member_keys(&Config::read(path.clone()).unwrap());
-        assert_eq!(keys.bindings["C"].text, "member-checklist");
-        assert_eq!(keys.sources["C"], "workspace default");
+        assert_eq!(keys.bindings["ctrl-l"].text, "member-checklist");
+        assert_eq!(keys.sources["ctrl-l"], "workspace default");
         assert!(!config.reset_rebind("member-checklist").unwrap());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -312,7 +325,7 @@ mod tests {
         let changed = fs::read(&path).unwrap();
         let document = config.document.to_string();
         for attempt in [
-            config.set_setting(None, "keys.member-checklist", "K"),
+            config.set_setting(None, "keys.member-checklist", "Y"),
             config.reset_rebind("refresh").map(|_| true),
         ] {
             assert_eq!(attempt.unwrap_err().code, "SQUAD_CONFIG_CHANGED");

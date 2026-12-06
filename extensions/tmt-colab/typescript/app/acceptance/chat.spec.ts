@@ -1,3 +1,4 @@
+import { discussionThread } from '../test/comments-region.js';
 import { pageAction } from '../test/page-actions.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -117,14 +118,31 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     const input = panel.getByRole('combobox', { name: 'Message' });
     await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
     await expect(panel.locator('.annotation-compose details')).toHaveCount(0);
+    // Chat names no audience under its tabs (Ben, #7194).
     await expect(
-      first.locator('.tmt-ui-panel[data-panel=chat]:not([hidden]) .tmt-ui-drawer-caption'),
-    ).toHaveText('○ Everyone with access');
+      first.locator(
+        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]) .tmt-side-panel-caption',
+      ),
+    ).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Delete thread', exact: true })).toHaveCount(0);
-    expect(await first.locator('iframe').boundingBox()).toEqual(before);
+    // From 1280px the panel pushes the page (#7026): the frame keeps its place and loses the
+    // panel's width.
+    const panelWidth = await first.evaluate((): number =>
+      parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--tmt-ui-side-panel-width'),
+      ),
+    );
+    expect(panelWidth).toBe(384);
+    expect(await first.locator('iframe').boundingBox()).toEqual({
+      ...before!,
+      width: before!.width - panelWidth,
+    });
     const opening = '<script>private Chat turn</script> Explain this page.';
     await input.fill(opening);
-    await first.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await first
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await openChat(first);
     await expect(input).toHaveText(opening, { useInnerText: true });
     expect(agent.received()).toHaveLength(0);
@@ -146,8 +164,9 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
       'data-ledger-state',
       'accepted',
     );
-    await expect(askEntry(first, sent.operationId).getByTestId('ask-state')).toHaveText(
-      '✓ Delivered',
+    await expect(askEntry(first, sent.operationId).getByTestId('ask-state')).toHaveCount(0);
+    await expect(panel.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText(
+      'Delivered',
     );
     const requestId = agent.received()[0].requestId as string;
     fs.writeFileSync(`${agent.gate}/${requestId}.release`, '');
@@ -156,7 +175,11 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(askEntry(first, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
     const exchange = askEntry(first, sent.operationId);
     const userTurn = exchange.locator('.conversation-turn[data-turn-role=user]');
-    await expect(userTurn.locator('header')).toContainText('You · just now');
+    // The viewer's own bubble names them and its time for assistive technology only; its side
+    // already says who wrote it (#7026).
+    await expect(userTurn.locator('.tmt-chat-bubble > .tmt-ui-visually-hidden')).toHaveText(
+      'You · just now',
+    );
     await expect(exchange.getByTestId('ask-state')).toHaveCount(0);
     await expect(exchange).toHaveAttribute('data-ledger-state', 'accepted');
     // One quiet menu holds Delete for one's own message; no disclosure of the sent bytes exists.
@@ -168,7 +191,9 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(userTurn.locator('details')).toHaveCount(0);
     await expect(panel).not.toContainText('Show exactly what');
     await expect(exchange.locator('.conversation-turn[data-turn-role=agent]')).toHaveCount(1);
-    await expect(exchange.getByTestId('ask-reply-attribution')).toContainText(agent.name);
+    await expect(exchange.locator('[data-turn-role="agent"] .tmt-chat-bubble-meta')).toContainText(
+      agent.name,
+    );
     await expect(exchange.locator('.conversation-turn[data-turn-role=agent] details')).toHaveCount(
       0,
     );
@@ -197,7 +222,12 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
         await menu.press('Escape');
         await expect(first.getByRole('menuitem')).toHaveCount(0);
         await input.fill('@');
-        const option = first.getByRole('option');
+        // The agent's own option. The list also offers the person's own identity once it has been
+        // read again after the first send; that row is tracked in #7122.
+        const option = first.getByRole('option', {
+          name: `@${agent.name} · This machine`,
+          exact: true,
+        });
         await expect(option).toBeInViewport();
         await expect
           .poll(() =>
@@ -227,7 +257,9 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect
       .poll(() =>
         first
-          .locator('.tmt-ui-panel[data-panel=chat]:not([hidden])')
+          .locator(
+            '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+          )
           .evaluate((node) => node.matches(':modal')),
       )
       .toBe(false);
@@ -298,7 +330,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
   });
 });
 
-test('one trusted Tidy checklists click sends the fixed Chat message to the page creator', async () => {
+test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat message to the page creator', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const creator = await world.startAgent('board-agent', { gated: true });
@@ -325,6 +357,16 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
       'Review release notes',
       '--json',
     ]);
+    run(world, world.binaries.colab, [
+      'block',
+      'insert',
+      created.pageId,
+      '--type',
+      'todo',
+      '--text',
+      'Draft the upgrade notes',
+      '--json',
+    ]);
     const page = await openPage(door, browser, created);
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(
@@ -335,27 +377,23 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
     const input = panel.getByRole('combobox', { name: 'Message' });
     const draft = 'A different unsent draft.';
     await input.fill(draft);
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
 
-    const tidy = page.getByRole('button', {
-      name: '整理待辦',
-      exact: true,
-    });
+    const tidy = page.getByRole('button', { name: 'Tidy to-dos', exact: true });
     await expect(tidy).toBeVisible();
     await expect(tidy).toBeEnabled();
-    await tidy.dispatchEvent('click');
-    await expect(panel).not.toBeVisible();
-    expect(creator.received()).toHaveLength(0);
-
     const prompt =
-      '請照 Colab 原則整理這頁的 checklist：每個章節（標題）底下放它自己的待辦，不要散在別處；要問我的事用問答元件放在那個章節裡。保留每項待辦的文字、勾選、負責人和期限。';
+      "Tidy this page's checklists by the Colab rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.";
     const captureDirectory = process.env.COLAB_6996_CAPTURE_DIR;
     await tidy.hover();
-    const help = page.locator('.page-tidy-action .tmt-ui-icon-action-tooltip-label');
+    const help = page.locator(
+      '.tmt-side-rail-item[data-id="tidy"] .tmt-ui-icon-action-tooltip-label',
+    );
     await expect(help).toBeVisible();
-    await expect(help).toHaveText('整理待辦\n請這頁的 agent 照原則整理 checklist', {
-      useInnerText: true,
-    });
+    await expect(help).toHaveText("Tidy to-dos\nShow this page's to-dos", { useInnerText: true });
     if (captureDirectory) {
       fs.mkdirSync(captureDirectory, { recursive: true });
       await page.screenshot({
@@ -363,19 +401,34 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
         animations: 'disabled',
       });
     }
+    // The rail only opens and closes the To-dos tab (#7157): pressing it again and again sends nothing.
+    const sidePanel = page.locator('.tmt-side-panel');
+    const todos = sidePanel.getByRole('region', { name: 'Review release notes', exact: true });
+    for (let press = 0; press < 3; press += 1) {
+      await tidy.click();
+      await expect(tidy).toHaveAttribute('aria-expanded', 'true');
+      await expect(todos).toContainText('Draft the upgrade notes');
+      await tidy.click();
+      await expect(tidy).toHaveAttribute('aria-expanded', 'false');
+    }
     await tidy.click();
+    const send = sidePanel.getByRole('button', { name: /^Send to / });
+    await expect(send).toBeEnabled();
+    // An untrusted press is ignored; the trusted-click gate stays (#7040).
+    await send.dispatchEvent('click');
+    await expect(todos).toBeVisible();
+    expect(creator.received()).toHaveLength(0);
+    await send.click();
     await expect(panel).toBeVisible();
     await expect(input).toHaveText(draft);
     await expect(panel.getByText(prompt, { exact: false })).toHaveCount(1);
     await until(() => creator.received().length === 1, 'one checklist Chat request');
     expect(creator.received()[0].message).toContain(prompt);
     expect(other.received()).toHaveLength(0);
-    // The plain fixture agent has no activity telemetry. Chat labels its accepted, unreplied
-    // delivery "Delivered" and keeps it in the waiting state.
-    const waiting = panel.locator(
-      '[data-testid="ask-state"][data-state="accepted"] .ask-state[data-tone="waiting"]',
-    );
-    await expect(waiting).toContainText('Delivered');
+    await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
+    await expect(panel.getByTestId('ask-state')).toHaveCount(0);
+    const waiting = panel.getByTestId('chat-agent-placeholder').getByRole('status');
+    await expect(waiting).toHaveText('Delivered');
 
     if (captureDirectory) {
       await page.screenshot({
@@ -395,5 +448,106 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
     await expect(input).toHaveText(draft);
     expect(creator.received()).toHaveLength(1);
     expect(other.received()).toHaveLength(0);
+  });
+});
+
+test('human and agent Chat and annotation citations follow a block through delete and restore', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('citation-agent', { gated: true });
+    const browser = await pairBrowser(world, 'citation-author', { talk: true });
+    const cli = (args: string[], callerPane?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], undefined, callerPane));
+    world.linkExtensions();
+    const created = cli(['page', 'create', '--title', 'Cited blocks', '--no-open'], agent.pane);
+    const insert = (type: string, value: string) =>
+      cli(['block', 'insert', created.pageId, '--type', type, '--text', value])
+        .blockIds[0] as string;
+    const target = insert('heading', 'Release criteria');
+    const annotated = insert('paragraph', 'Could we check the launch checklist?');
+    const { reference } = cli(['block', 'link', created.pageId, target], agent.pane);
+    const unknown = crypto.randomUUID();
+    const foreign = `colab://block/${crypto.randomUUID()}/${target}`;
+    const body = `See the criteria.
+
+${reference}
+
+colab://block/${created.pageId}/${unknown}
+
+${foreign}`;
+    const page = await openPage(door, browser, created);
+    const cited = `[data-block-reference="${target}"]`;
+    const part = (panel: ReturnType<typeof page.locator>, role: 'agent' | 'user') =>
+      panel.locator(`[data-turn-role="${role}"] ${cited}`);
+    const release = async (index: number, panel: ReturnType<typeof page.locator>) => {
+      await until(() => agent.received().length === index + 1, 'citation request received');
+      const file = path.join(agent.gate, `${agent.received()[index].requestId}.release`);
+      fs.writeFileSync(`${file}.pending`, body);
+      fs.renameSync(`${file}.pending`, file);
+      const shown = part(panel, 'agent');
+      await expect(shown).toHaveText('Release criteria');
+      await expect(shown).toHaveAccessibleName('Jump to Release criteria');
+      await expect(shown).toHaveAttribute('data-state', 'live');
+      await expect(panel.locator(`[data-block-reference="${unknown}"]`)).toHaveAttribute(
+        'data-state',
+        'deleted',
+      );
+      await expect(panel.getByTestId('ask-reply')).toContainText(foreign);
+    };
+
+    const chat = page.getByTestId('chat-panel');
+    const chatMessage = `Where should I look?\n\n${reference}`;
+    const sent = await composeChat(page, agent, chatMessage);
+    await sendChat(page, sent);
+    await release(0, chat);
+    expect(sent.delivered()).toContain(reference);
+    const human = part(chat, 'user');
+    const agentChip = part(chat, 'agent');
+    await expect(human).toHaveText('Release criteria');
+    await expect(human).toHaveAccessibleName('Jump to Release criteria');
+    await expect(human).toHaveAttribute('data-state', 'live');
+    await human.focus();
+    await page.keyboard.press('Enter');
+    const heading = page.locator(`[data-block-id="${target}"]`);
+    await expect(heading).toHaveAttribute('data-arrived', '');
+    await expect(heading).toBeInViewport();
+    cli(['block', 'delete', created.pageId, target]);
+    for (const chip of [human, agentChip]) {
+      await expect(chip).toHaveAttribute('data-state', 'deleted');
+      await expect(chip).toHaveText('Deleted block');
+      await expect(chip).toBeDisabled();
+    }
+    cli(['block', 'restore', created.pageId, target]);
+    for (const chip of [human, agentChip]) {
+      await expect(chip).toHaveAttribute('data-state', 'live');
+      await expect(chip).toHaveText('Release criteria');
+      await expect(chip).toHaveAccessibleName('Jump to Release criteria');
+    }
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
+
+    const paragraph = page.locator(`[data-block-id="${annotated}"]`);
+    await paragraph.hover();
+    await paragraph.getByRole('button', { name: 'Comment on block', exact: true }).click();
+    const popover = page.getByRole('dialog', { name: 'Annotate selection' });
+    const input = await annotationInput(popover, agent.name);
+    await input.fill(`@${agent.name} Which block has the criteria?\n\n${reference}`);
+    await popover
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
+    await expect(popover).toHaveCount(0);
+    const discussion = discussionThread(page);
+    await release(1, discussion);
+    await expect(part(discussion, 'user')).toHaveText('Release criteria');
+    await expect(part(discussion, 'user')).toHaveAccessibleName('Jump to Release criteria');
+    await expect(heading).not.toHaveAttribute('data-arrived', '');
+    await part(discussion, 'agent').click();
+    await expect(heading).toHaveAttribute('data-arrived', '');
+    await expect(heading).toBeInViewport();
+    const replies = () => agent.rows().filter((entry) => entry.event === 'replied');
+    await until(() => replies().length === 2, 'both signed replies recorded');
+    expect(replies().map((entry) => entry.body)).toEqual([body, body]);
   });
 });

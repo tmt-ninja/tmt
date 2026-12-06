@@ -31,9 +31,10 @@ interface PageRecord {
 export async function mountDesign(
   url = '/colab/design/',
   owner = true,
-  options: { terminal?: boolean } = {},
+  options: { terminal?: boolean; holdHome?: boolean } = {},
 ) {
   const controls = {
+    releaseHome: undefined as (() => void) | undefined,
     failUpload: false,
     holdCreate: false,
     createStarted: false,
@@ -41,6 +42,9 @@ export async function mountDesign(
     refuseCreate: false,
     unknownCreate: false,
   };
+  // Once the fixture is set up, the space's page list can wait until the case releases it, so
+  // Design shows its loading state.
+  let homeHeld: Promise<void> | undefined;
   const pages = new Map<string, PageRecord>();
   const batches = new Map<
     string,
@@ -233,11 +237,14 @@ export async function mountDesign(
         listWatchers.delete(changed);
       };
     },
-    spaceHome: async () => ({
-      title: 'Private Design fixture',
-      projects: [...new Set([...pages.values()].flatMap((page) => page.projects))],
-      pages: [...pages.keys()].map(snapshot),
-    }),
+    spaceHome: async () => {
+      await homeHeld;
+      return {
+        title: 'Private Design fixture',
+        projects: [...new Set([...pages.values()].flatMap((page) => page.projects))],
+        pages: [...pages.keys()].map(snapshot),
+      };
+    },
     management: {
       setProjects: async (changes: { pageId: string; projects: string[] }[]) => {
         // As the real client refuses: one request lists its pages in ID order.
@@ -254,6 +261,7 @@ export async function mountDesign(
   await import('@tmt/browser-ui/docs-embed');
   const home = make('Notes');
   const initial = await createDesignSystem(transport, { name: 'Acme', prefix: 'acme' });
+  if (options.holdHome) homeHeld = new Promise<void>((resolve) => (controls.releaseHome = resolve));
   if (!owner) delete (transport as { management?: unknown }).management;
   /** A system shaped like tmt-tui's in a space: no CSS of its own, and component pages titled by
    * their own tag, which the header and tree draw again. */

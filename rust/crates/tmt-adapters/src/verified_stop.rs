@@ -1,11 +1,12 @@
 //! The one verified stop of a bound member's agent, shared by `tmt stop`, by a
 //! move (`resume --move`, a driver switch) and by the extension API. The agent is
 //! stopped only when it is a private main process proven by PID and start under a
-//! verified pane ownership, with one TERM, a 3 s allowance, no KILL and no retry.
+//! verified pane ownership. Explicit stop can escalate; move sends one TERM.
 //! A shared server, a nested runtime, the pane process or unknown evidence refuses
 //! before anything is signalled. The remove guard beside it never deletes an
 //! identity whose agent is alive or not proven ended.
 
+mod explicit;
 mod identity;
 
 pub use identity::{
@@ -39,7 +40,7 @@ pub const STOP_ALLOWANCE: Duration = Duration::from_secs(3);
 pub struct StopRefusal {
     pub code: &'static str,
     pub reason: String,
-    /// A TERM was, or may have been, sent.
+    /// A TERM or KILL was, or may have been, sent.
     pub signalled: bool,
     pub cause: Option<Box<StopCause>>,
 }
@@ -235,6 +236,44 @@ pub fn request<'r>(
         Instant,
     ) -> Result<Recheck, StorageError>,
 ) -> Result<RuntimeStop<'r, UnixCommandRunner>, StopRefusal> {
+    with_verified_source(storage, host, source, changed, extra, |deadline| {
+        if source.agent_alive() {
+            verify_private_process(runner, source, lifecycle, deadline)?;
+        }
+        request_runtime_stop(runner, &source.key.incarnation, deadline).map_err(request_failed)
+    })
+}
+
+fn verify_private_process(
+    runner: &UnixCommandRunner,
+    source: &Source<'_>,
+    lifecycle: &dyn RuntimeLifecycle,
+    deadline: Instant,
+) -> Result<(), StopRefusal> {
+    if lifecycle
+        .movable_process(runner, source.old, &source.captured.preferences, deadline)
+        .as_ref()
+        != Some(&source.key.incarnation)
+    {
+        return Err(StopRefusal::new(
+            "RUNTIME_CONFLICT",
+            "The old agent's exclusive foreground proof changed before the stop.",
+        ));
+    }
+    Ok(())
+}
+
+fn with_verified_source<T>(
+    storage: &mut Storage,
+    host: &Host,
+    source: &Source<'_>,
+    changed: &'static str,
+    extra: impl FnOnce(
+        &dyn BindingRecords<Error = StorageError>,
+        Instant,
+    ) -> Result<Recheck, StorageError>,
+    action: impl FnOnce(Instant) -> Result<T, StopRefusal>,
+) -> Result<T, StopRefusal> {
     let (old, captured) = (source.old, source.captured);
     storage
         .with_binding_transaction::<_, StorageError>(|records| {
@@ -268,21 +307,7 @@ pub fn request<'r>(
             if !source_matches {
                 return Ok(Some(Err(StopRefusal::new("RUNTIME_CONFLICT", changed))));
             }
-            if source.agent_alive()
-                && lifecycle
-                    .movable_process(runner, old, &captured.preferences, stop_deadline)
-                    .as_ref()
-                    != Some(&source.key.incarnation)
-            {
-                return Ok(Some(Err(StopRefusal::new(
-                    "RUNTIME_CONFLICT",
-                    "The old agent's exclusive foreground proof changed before the stop.",
-                ))));
-            }
-            Ok(Some(
-                request_runtime_stop(runner, &source.key.incarnation, stop_deadline)
-                    .map_err(request_failed),
-            ))
+            Ok(Some(action(stop_deadline)))
         })
         .map_err(StopRefusal::storage)?
         .ok_or_else(|| {

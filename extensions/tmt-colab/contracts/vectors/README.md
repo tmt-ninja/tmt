@@ -34,8 +34,9 @@ native `blocks::html` writes it (`TMT_BLESS_VECTORS=1 cargo test -p tmt-colab bl
 `renderBlocks` must match it byte for byte.
 
 `sections-v1.json` holds structured pages' `blocks` with the counted sections they make (#6619,
-#6687): nesting by level, counted and uncounted headings, manual `done` and `off`, to-dos, waiting
-questions, blocked callouts, pull request links (decided by the fold alone, `unchecked` when their
+#6687): nesting by level, counted and uncounted headings, `off` and a retired `done` that counts
+nothing (#6997), to-dos, waiting questions (a case's `waiting` lists the question blocks still
+unanswered, #6997), blocked callouts, pull request links (decided by the fold alone, `unchecked` when their
 facts would change the answer), deleted and card blocks, the 256-byte title cut and the 64-section
 bound. The serve's `sections.rs` and the open page's `liveSections` both run every case.
 
@@ -155,10 +156,7 @@ frozen envelopes use random AEAD nonces, so regeneration (`cargo test --test bri
 log (`member.add`, `bridge.add` and, per case, a `device.revoke` of the signer or of the covered
 device), the signer's and the covered device's owner-member chains, and catch-up frames (an anchor
 frame, then a fold frame), each case marked `admit` or `reject`. The browser test
-`test/fold-own.test.ts` replays every frame through `Admission` and `Objects`. Its `cloudCases`
-reuse those originals as log anchors and chunked folds through `HostedPageReader`; bootstrap
-requires a namespace pair. Native cloud inbound installs the same pair and anchor (see the
-contract's native cloud bootstrap), proved by its own tests. Native
+`test/fold-own.test.ts` replays every frame through `Admission` and `Objects`. Native
 `src/fold_vectors.rs` (a unit test, since signing a certificate is crate-private) replays the part
 the model decides: each fold's header and covered device, the anchor check, whether the signer's
 `device.revoke` lists the fold, and that a reader of today's thirteen-element header refuses a fold
@@ -226,25 +224,6 @@ local write/status DTOs. Rust consumes the frozen vectors without Python; runnin
 oracle checks them, and `--write` regenerates after review. These pure codec vectors do
 not establish transaction, authority, route, Save/CLI or recovery admission.
 
-`deploy-declaration-reference.py` (stdlib only) independently rebuilds the
-`tmt colab deploy-declaration --json` line from `../../firestore/declaration.json` and
-`admission.rules`: it pins `admission.digest` and compares `deploy-declaration-v1.json`, which the
-native command must print byte for byte. `deploy-declaration-v1.{firestore.rules,firestore.indexes.json,plan.json}`
-are the composed goldens Remote's `compose_firestore` example writes from it; Remote's mirror test
-and the Rules emulator suite read them. Run the oracle without `--write` to verify, and with
-`--write` after a reviewed source edit (then regenerate the goldens, see the colab skill's
-Firestore Rules emulator section).
-
-The members `holders` discovery declares an integer `seq` the Rules pin to `1` (a declaration-grammar
-constant, not a sequence), and the composed Rules admit a link wrap to a member whose row names the link.
-
-`deploy-declaration-v1.hosting.json` is the same reply for an executable that embeds a hosted
-inventory: the declaration gains a last top-level `hosting` key holding the canonical manifest
-verbatim, and the declaration digest covers it. `deploy-declaration-v1.hosting.manifest.json` is
-that manifest (path-sorted `{path, sha256, length, contentType, csp}`, compact, five fixture
-files including Remote's three SDK routes). The oracle builds both from a fixed fixture, so no
-digest is typed by hand; the Rust unit test equals the vector and Remote's mirror reads it.
-
 `page-markup-v1.json` holds the shared cases of the page markup check (colab-v1, "Page markup
 check"). A case is a `source` (lines joined with a newline), the `admitted` questions,
 groups and review sections the page shows (`reviews` is omitted when a case has none), and the
@@ -262,3 +241,8 @@ is the oracle.
 (`projects::valid`) and the browser (`projectNameError`) each read it, so the two cannot drift: the
 grammar is Unicode `White_Space` (not JavaScript `\s`, which also takes U+FEFF) and Unicode
 control characters. Edit the cases by hand and run both tests.
+
+`page-icon-v1.json` holds the page icon grammar (#6997, colab-v1 "Page icon"): one emoji of at
+most 32 UTF-8 bytes, with VS16, skin tones, ZWJ sequences, flag pairs, keycaps and subdivision
+flags, and the near misses each side must refuse. The serve's decoder (`page_state::valid_icon`)
+and the browser's fold (`validPageIcon`) each read it. Edit the cases by hand and run both tests.

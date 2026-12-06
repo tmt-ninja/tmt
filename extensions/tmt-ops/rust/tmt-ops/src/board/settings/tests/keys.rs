@@ -36,7 +36,7 @@ fn text(f: &Fixture) -> String {
 fn the_group_lists_each_key_with_where_it_comes_from_and_whether_it_can_change() {
     let f = fixture("keys-list", "");
     let checklist = row(&f, ROW);
-    assert_eq!(checklist.value, json!("C"));
+    assert_eq!(checklist.value, json!("ctrl-l"));
     assert_eq!(checklist.source, "workspace default");
     assert!(checklist.editable);
     let scroll = row(&f, "keys.scroll-up");
@@ -48,22 +48,22 @@ fn the_group_lists_each_key_with_where_it_comes_from_and_whether_it_can_change()
 #[test]
 fn a_key_is_changed_saved_shown_and_restored_with_one_write_each() {
     let mut f = fixture("keys-round-trip", "");
-    edit(&mut f.app, ROW, "K");
+    edit(&mut f.app, ROW, "Y");
     assert_eq!(std::fs::read_to_string(&f.path).unwrap(), f.original);
     assert_eq!(press(&mut f.app, KeyCode::Enter), Effect::SaveSetting);
     assert!(f.app.settings.as_mut().unwrap().save());
     let written = std::fs::read_to_string(&f.path).unwrap();
     assert!(written.starts_with(&f.original), "{written}");
-    assert!(written.contains("K = \"member-checklist\""), "{written}");
-    assert!(written.contains("C = \"unbound\""), "{written}");
-    assert_eq!(row(&f, ROW).value, json!("K"));
-    assert_eq!(row(&f, ROW).source, "bind.K");
+    assert!(written.contains("Y = \"member-checklist\""), "{written}");
+    assert!(written.contains("ctrl-l = \"unbound\""), "{written}");
+    assert_eq!(row(&f, ROW).value, json!("Y"));
+    assert_eq!(row(&f, ROW).source, "bind.Y");
     assert!(
         !overlay(&f).overrides.contains(ROW) && overlay(&f).rebound.contains(ROW),
         "a key is not a squad override"
     );
     let shown = text(&f);
-    assert!(shown.contains("bind.K · r reset"), "{shown}");
+    assert!(shown.contains("bind.Y · r reset"), "{shown}");
     f.app
         .settings
         .as_mut()
@@ -74,7 +74,7 @@ fn a_key_is_changed_saved_shown_and_restored_with_one_write_each() {
     assert_eq!(press(&mut f.app, KeyCode::Char('r')), Effect::ResetSetting);
     assert!(f.app.settings.as_mut().unwrap().reset());
     assert_eq!(std::fs::read_to_string(&f.path).unwrap(), f.original);
-    assert_eq!(row(&f, ROW).value, json!("C"));
+    assert_eq!(row(&f, ROW).value, json!("ctrl-l"));
     assert_eq!(row(&f, ROW).source, "workspace default");
 }
 
@@ -100,13 +100,13 @@ fn a_taken_key_is_noticed_while_typing_and_nothing_is_written() {
 #[test]
 fn esc_leaves_the_editor_with_nothing_written() {
     let mut f = fixture("keys-esc", "");
-    edit(&mut f.app, ROW, "K");
+    edit(&mut f.app, ROW, "Y");
     assert!(f.app.settings.as_ref().unwrap().draft.is_some());
     press(&mut f.app, KeyCode::Esc);
     let overlay = f.app.settings.as_ref().unwrap();
     assert!(!overlay.editing() && overlay.draft.is_none());
     assert_eq!(std::fs::read_to_string(&f.path).unwrap(), f.original);
-    assert_eq!(row(&f, ROW).value, json!("C"));
+    assert_eq!(row(&f, ROW).value, json!("ctrl-l"));
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn a_row_with_several_keys_says_it_is_read_only() {
 #[test]
 fn a_file_changed_underneath_refuses_the_save_and_stays_intact() {
     let mut f = fixture("keys-cas", "");
-    edit(&mut f.app, ROW, "K");
+    edit(&mut f.app, ROW, "Y");
     assert_eq!(press(&mut f.app, KeyCode::Enter), Effect::SaveSetting);
     let elsewhere = format!("# edited elsewhere\n{}", f.original);
     std::fs::write(&f.path, &elsewhere).unwrap();
@@ -152,7 +152,7 @@ fn a_file_changed_underneath_refuses_the_save_and_stays_intact() {
 #[test]
 fn saving_the_unchanged_key_writes_nothing() {
     let mut f = fixture("keys-unchanged", "");
-    edit(&mut f.app, ROW, "C");
+    edit(&mut f.app, ROW, "ctrl-l");
     assert!(f.app.settings.as_ref().unwrap().draft.is_some(), "valid");
     let before = std::fs::read(&f.path).unwrap();
     assert_eq!(press(&mut f.app, KeyCode::Enter), Effect::SaveSetting);

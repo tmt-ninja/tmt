@@ -625,7 +625,7 @@ const tabs: BrowserTab[] = [
     tabId: 'blocked',
     panelId: 'blocked',
     label: 'Blocked',
-    state: { mark: '✗', word: 'Blocked', tone: 'blocked' },
+    state: { mark: '✕', word: 'Blocked', tone: 'blocked' },
   },
 ];
 
@@ -821,7 +821,7 @@ const tones: [BrowserNoticeTone, string, string][] = [
   ['waiting', '◆', 'Waiting'],
   ['working', '●', 'Working'],
   ['review', '◐', 'Review'],
-  ['blocked', '✗', 'Blocked'],
+  ['blocked', '✕', 'Blocked'],
   ['muted', '○', 'Idle'],
 ];
 

@@ -283,7 +283,7 @@ pub(in crate::board) mod tests {
             .squad_looks
             .clear();
         app.focus = 1;
-        press_l(&mut app);
+        press_v(&mut app);
         let read_ms = NOW - 3_000;
         let live = "\u{1b}[1m$ cargo test\u{1b}[0m\n\
             \u{1b}[32m   Compiling\u{1b}[0m tmt-ops v0.1.0\n\
@@ -343,8 +343,8 @@ pub(in crate::board) mod tests {
             .collect::<Vec<_>>()
             .join("\n")
     }
-    fn press_l(app: &mut App) {
-        app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+    fn press_v(app: &mut App) {
+        app.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
     }
     fn screen(text: &str, read_ms: u64) -> Observation {
         let rows = foreign::parse(text);
@@ -367,24 +367,24 @@ pub(in crate::board) mod tests {
             app.selected_read(),
             Some(SelectedRead::PaneScreen(..))
         ));
-        press_l(&mut app);
+        press_v(&mut app);
         assert!(app.screen_mode());
         assert_eq!(
             app.selected_read(),
             Some(SelectedRead::PaneScreen(key_of(&app), 0))
         );
         assert!(draw(&app).contains("Live screen"));
-        press_l(&mut app);
+        press_v(&mut app);
         assert!(!app.screen_mode());
         assert!(!draw(&app).contains("Live screen"));
     }
 
     #[test]
-    fn a_bound_l_keeps_its_binding() {
+    fn a_bound_v_keeps_its_binding() {
         let mut app = reader();
         let path =
             std::env::temp_dir().join(format!("ops-screen-bind-{}.toml", std::process::id()));
-        std::fs::write(&path, "[bind]\nl = 'run recorder {id}'\n").unwrap();
+        std::fs::write(&path, "[bind]\nv = 'run recorder {id}'\n").unwrap();
         let config = crate::config::Config::read(path.clone()).unwrap();
         app.view
             .as_mut()
@@ -396,15 +396,15 @@ pub(in crate::board) mod tests {
             .configure(&config)
             .unwrap();
         std::fs::remove_file(path).unwrap();
-        press_l(&mut app);
-        assert!(!app.screen_mode(), "an authored l wins");
+        press_v(&mut app);
+        assert!(!app.screen_mode(), "an authored v wins");
     }
 
     #[test]
     fn a_read_is_due_once_a_second_and_only_while_the_screen_is_shown() {
         let mut app = reader();
         crate::status::with_now_ms(10_000, || {
-            press_l(&mut app);
+            press_v(&mut app);
             let key = key_of(&app);
             app.apply_pane_screen(key.clone(), 0, screen("hello", 10_000));
             // Read, not yet due again: nothing to ask for, and a wait of a second.
@@ -421,7 +421,7 @@ pub(in crate::board) mod tests {
                 "due a second after the last read"
             );
         });
-        press_l(&mut app);
+        press_v(&mut app);
         assert_eq!(app.pane_screen_read(), None);
         assert_eq!(
             app.screen_wait(),
@@ -436,7 +436,7 @@ pub(in crate::board) mod tests {
         let view = app.view.as_mut().unwrap();
         view.look = crate::look::Look::default();
         view.home.as_mut().unwrap().workspace.squad_looks.clear();
-        press_l(&mut app);
+        press_v(&mut app);
         app.apply_pane_screen(
             key_of(&app),
             0,
@@ -465,7 +465,7 @@ pub(in crate::board) mod tests {
     #[test]
     fn a_wide_screen_is_clipped_to_the_pane_and_says_so() {
         let mut app = reader();
-        press_l(&mut app);
+        press_v(&mut app);
         app.apply_pane_screen(key_of(&app), 0, screen(&"x".repeat(400), 1));
         let text = draw(&app);
         assert!(text.contains("clipped"), "{text}");
@@ -476,7 +476,7 @@ pub(in crate::board) mod tests {
     #[test]
     fn a_gone_pane_and_an_unreadable_screen_each_say_what_to_do() {
         let mut app = reader();
-        press_l(&mut app);
+        press_v(&mut app);
         app.apply_pane_screen(key_of(&app), 0, Observation::Gone);
         let text = draw(&app);
         assert!(
@@ -484,7 +484,7 @@ pub(in crate::board) mod tests {
             "{text}"
         );
         let mut app = reader();
-        press_l(&mut app);
+        press_v(&mut app);
         app.apply_pane_screen(
             key_of(&app),
             0,
@@ -496,7 +496,7 @@ pub(in crate::board) mod tests {
     #[test]
     fn a_failed_read_keeps_the_last_screen_marked_stale_and_backs_off() {
         let mut app = reader();
-        press_l(&mut app);
+        press_v(&mut app);
         let key = key_of(&app);
         let mut round = 0;
         let mut at = 10_000;

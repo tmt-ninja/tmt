@@ -22,6 +22,7 @@ mod session_tests;
 mod shell;
 mod skills;
 mod terminal;
+pub mod terminal_send;
 mod timeline;
 mod user;
 pub use user::configured_person;
@@ -68,6 +69,7 @@ const OPS: &[&str] = &[
     "keptReplies.list",
     "keptReplies.show",
     "keptReplies.remove",
+    "keptReplies.add",
     "requests.sendNow",
     "requests.ack",
     "responses.recent",
@@ -79,7 +81,11 @@ const OPS: &[&str] = &[
     "terminal.open",
     "terminal.run",
     "terminal.list",
+    "terminal.rename",
+    "terminal.read",
     "terminal.close",
+    "terminalSends.list",
+    "terminalSends.answer",
     "terminal.command.target",
     "terminal.command.run",
     "terminal.command.keep",
@@ -132,7 +138,7 @@ pub struct Fault {
 #[derive(Debug)]
 enum FaultDetail {
     MetadataConflicts(tmt_core::identity_metadata::MetadataConflicts),
-    /// For an `identity.stop` refusal: whether a TERM was, or may have been, sent.
+    /// For an `identity.stop` refusal: whether a TERM or KILL was, or may have been, sent.
     Signalled(bool),
     TerminalOpenId(String),
 }
@@ -296,6 +302,22 @@ pub enum Request {
         terminal_id: String,
         command: String,
     },
+    /// One line into a member's extra terminal (#7184). Built only by `tmt terminal send`
+    /// from its own caller evidence; no JSON operation decodes it.
+    TerminalSend {
+        sender_id: String,
+        terminal_id: String,
+        line: String,
+    },
+    /// The lines waiting for the person's Allow or Deny.
+    TerminalSendsList,
+    /// The person's Allow or Deny for one waiting line.
+    TerminalSendsAnswer {
+        send_id: String,
+        allow: bool,
+        /// Where the person answered: a short label the client gives (a Remote device's name).
+        via: Option<String>,
+    },
     /// Opens an extra terminal under a member on any host (#6301).
     TerminalOpen {
         identity_id: String,
@@ -316,6 +338,15 @@ pub enum Request {
     FormsAnswer {
         form_id: String,
         answer: forms::Answer,
+    },
+    /// Changes the display name held by one live extra terminal.
+    TerminalRename {
+        terminal_id: String,
+        name: Option<String>,
+    },
+    /// Read-only: one live extra terminal's visible screen as plain text.
+    TerminalRead {
+        terminal_id: String,
     },
     /// Closes one extra terminal, ending a running program only with `force`.
     TerminalClose {
@@ -547,7 +578,7 @@ pub fn decode(body: &str) -> Result<Request, Fault> {
         op if op.starts_with("digest.") => digest::decode(op, input)?,
         "requests.list" => Request::History(requests::decode_list(input)?),
         "requests.show" => Request::Detail(requests::decode_show(input)?),
-        "keptReplies.list" | "keptReplies.show" | "keptReplies.remove" => {
+        "keptReplies.list" | "keptReplies.show" | "keptReplies.remove" | "keptReplies.add" => {
             Request::KeptReplies(requests::decode_kept(&wire.operation, input)?)
         }
         "requests.sendNow" => Request::SendNow {
@@ -568,6 +599,10 @@ pub fn decode(body: &str) -> Result<Request, Fault> {
         "terminal.run" => terminal::decode_run(input)?,
         "terminal.list" => terminal::decode_list(input)?,
         "terminal.close" => terminal::decode_close(input)?,
+        "terminal.rename" => terminal::decode_rename(input)?,
+        "terminal.read" => terminal::decode_read(input)?,
+        "terminalSends.list" => terminal_send::decode_list(input)?,
+        "terminalSends.answer" => terminal_send::decode_answer(input)?,
         "terminal.command.target"
         | "terminal.command.run"
         | "terminal.command.keep"
@@ -743,6 +778,12 @@ impl Session {
         if matches!(request, Request::ConsumptionLimits) {
             return consumption::limits(&paths.global_dir);
         }
+        if let Request::TerminalRename { terminal_id, name } = &request {
+            return terminal::rename(paths, terminal_id, name.as_deref());
+        }
+        if let Request::TerminalRead { terminal_id } = &request {
+            return terminal::read(paths, terminal_id);
+        }
         if let Request::TerminalClose { terminal_id, force } = &request {
             return terminal::close(paths, terminal_id, *force);
         }
@@ -775,6 +816,7 @@ impl Session {
         let settings = if matches!(
             request,
             Request::Dispatch { .. }
+                | Request::TerminalSend { .. }
                 | Request::JobRun { .. }
                 | Request::SendNow { .. }
                 | Request::UserIdentity
@@ -814,6 +856,8 @@ impl Session {
             | Request::ConsumptionLimits
             | Request::DriverModels
             | Request::TerminalClose { .. }
+            | Request::TerminalRename { .. }
+            | Request::TerminalRead { .. }
             | Request::WorkspaceCapture
             | Request::ExtensionUse { .. }
             | Request::SkillsInstall { .. }
@@ -844,6 +888,24 @@ impl Session {
                 terminal_id,
                 command,
             } => terminal::run(paths, storage, &identity_id, &terminal_id, &command),
+            Request::TerminalSend {
+                sender_id,
+                terminal_id,
+                line,
+            } => terminal_send::send(
+                paths,
+                storage,
+                settings.as_ref().expect("terminal send settings"),
+                &sender_id,
+                &terminal_id,
+                &line,
+            ),
+            Request::TerminalSendsList => terminal_send::list(paths, storage),
+            Request::TerminalSendsAnswer {
+                send_id,
+                allow,
+                via,
+            } => terminal_send::answer(paths, storage, &send_id, allow, via.as_deref()),
             Request::SavedTerminal(request) => shell::execute_saved(
                 paths,
                 storage,
@@ -988,11 +1050,12 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn shell_run_admits_only_a_bounded_command_and_exact_identity() {
+    fn shell_run_admits_only_a_bounded_script_and_exact_identity() {
         let id = "11111111-1111-4111-8111-111111111111";
         let request =
             |input| json!({"version":1,"operation":"shell.run","input":input}).to_string();
         assert!(decode(&request(json!({"identityId":id,"command":"pwd"}))).is_ok());
+        assert!(decode(&request(json!({"identityId":id,"command":"cd src\n\tpwd"}))).is_ok());
         assert!(
             decode(&request(
                 json!({"identityId":id,"command":"x".repeat(4096)})
@@ -1003,7 +1066,8 @@ mod tests {
         for input in [
             json!({"identityId":"missing","command":"pwd"}),
             json!({"identityId":id,"command":""}),
-            json!({"identityId":id,"command":"a\nb"}),
+            json!({"identityId":id,"command":"a\rb"}),
+            json!({"identityId":id,"command":" \n\t"}),
             json!({"identityId":id,"command":"x".repeat(4097)}),
             json!({"identityId":id,"command":"a\u{202e}b"}),
             json!({"identityId":id,"command":"pwd","cwd":"/tmp"}),

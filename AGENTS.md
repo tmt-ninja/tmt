@@ -86,11 +86,12 @@ reference, with side-by-side captures; its findings block the merge.
 
 ## Durable guidance
 
-Living documents hold current definitions, contracts, results and clearly labeled
-proposals. History, rejected alternatives and run or review evidence belong in
-issues and PRs. Each definition has one owner: link rather than copy. Preserve
-non-obvious invariants and fixture provenance. A move deletes its source in the
-same change. Never remove a safety gate or present a plan as shipped.
+Keep definitions, contracts, results and labeled proposals current. Put history,
+rejected alternatives and run or review evidence in issues and PRs.
+Each definition has one owner: link rather than copy. Preserve invariants and
+fixture provenance. Moves delete their sources in the same change.
+Never remove a safety gate or present a plan as shipped. AGENTS.md cannot grow
+in a PR.
 
 Follow the [architecture maintenance contract](ARCHITECTURE.md#maintenance-contract).
 Update affected guidance in the same PR or explain why it remains accurate; a

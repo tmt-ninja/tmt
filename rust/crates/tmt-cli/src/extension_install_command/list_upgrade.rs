@@ -103,7 +103,7 @@ pub(super) fn upgrade_at_observed(
     progress: native_install::ProgressObserver<'_>,
 ) -> Result<Outcome, Failure> {
     upgrade_at_prefetched_observed(
-        product, prefix, channel, to, unpin, selected, None, progress,
+        product, prefix, channel, to, unpin, selected, None, progress, None,
     )
 }
 
@@ -117,6 +117,7 @@ pub(super) fn upgrade_at_prefetched_observed(
     selected: Option<(&str, &str)>,
     prefetched: Option<native_install::PrefetchedRelease>,
     progress: native_install::ProgressObserver<'_>,
+    mut deferred: Option<&mut Option<native_install::DeferredRestart>>,
 ) -> Result<Outcome, Failure> {
     let name = product.as_str();
     let current = native_install::inspect_product_prefix(product, prefix)
@@ -163,6 +164,7 @@ pub(super) fn upgrade_at_prefetched_observed(
             &error,
             Some(&current.state.version.to_string()),
             before,
+            deferred.as_deref_mut(),
         );
         notice.retain(failure("EXTENSION_UPGRADE_FAILED", error))
     })?;
@@ -171,6 +173,7 @@ pub(super) fn upgrade_at_prefetched_observed(
         &report.installation,
         Some(&current.state.version.to_string()),
         before,
+        deferred,
     );
     let version = report.installation.version.clone();
     let human = if report.skipped_pinned {

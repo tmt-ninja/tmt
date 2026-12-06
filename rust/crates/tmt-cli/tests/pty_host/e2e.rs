@@ -19,13 +19,14 @@ fn received(world: &World, name: &str, text: &str) -> usize {
         .count()
 }
 
-/// A member that logs every line it is given, and answers a pasted request the way a
-/// cooperating agent does. The log shows a replayed request twice.
+/// A member that logs every line it is given, quits on Claude's typed `/exit` unless told to
+/// ignore it, and answers a pasted request the way a cooperating agent does. The log shows a replayed request twice. Its pid file is
+/// renamed into place, so a reader never sees it truncated and not yet written (#7131).
 pub(super) fn replying_script(world: &World, name: &str) -> String {
     let root = world.root.display();
     let executable = quote(env!("CARGO_BIN_EXE_tmt"));
     format!(
-        r#"printf '%s' "$$" > '{root}/{name}.pid'; printf 'provider-ready\n'; while IFS= read -r line; do printf '%s\n' "$line" >> '{root}/{name}.lines'; case "$line" in quit) exit 0;; *"tmt reply req_"*) set -- $line; while [ "$1" != tmt ]; do shift; done; {executable} reply "$3" --receipt "$5" --message {name}-processed;; esac; done"#
+        r#"printf '%s' "$$" > '{root}/{name}.pid.tmp'; /bin/mv '{root}/{name}.pid.tmp' '{root}/{name}.pid'; printf 'provider-ready\n'; while IFS= read -r line; do printf '%s\n' "$line" >> '{root}/{name}.lines'; case "$line" in quit) exit 0;; */exit) [ -e '{root}/{name}.ignore-quit' ] || exit 0;; *"tmt reply req_"*) set -- $line; while [ "$1" != tmt ]; do shift; done; {executable} reply "$3" --receipt "$5" --message {name}-processed;; esac; done"#
     )
 }
 

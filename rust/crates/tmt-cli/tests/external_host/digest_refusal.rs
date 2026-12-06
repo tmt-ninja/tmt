@@ -7,181 +7,213 @@ use tmt_core::{binding::BindingRepository, endpoint::ProcessIncarnation};
 
 /// The live child is not enough: a qualified main start releases one due range,
 /// and a replay cannot renew Idle or erase a later turn/approval.
-#[test]
-fn a_qualified_launch_releases_input_without_overwriting_later_activity() {
-    for (provider, resume) in [
-        ("claude", false),
-        ("claude", true),
-        ("pi", false),
-        ("pi", true),
-    ] {
-        register();
-        let fixture = Fixture::delivering(&format!("startup-ready-{provider}-{resume}"));
-        bind(&fixture, fixture.approve());
-        let agent = worker(&fixture.json(&["ls", "--json"]))["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        if resume {
-            use tmt_core::binding::session::{HarnessId, ProviderSessionId, RuntimeMode};
-            let mut storage = Storage::open(fixture.state().join("tmt.db")).unwrap();
-            storage
-                .with_binding_transaction::<_, tmt_adapters::storage::StorageError>(|rows| {
-                    let mut preferences = rows.session_preferences(&agent)?;
-                    let driver = HarnessId::new(provider).unwrap();
-                    preferences.launched(&driver);
-                    preferences.remember(
-                        driver,
-                        RuntimeMode::new("default").unwrap(),
-                        ProviderSessionId::new("11111111-1111-4111-8111-111111111111").unwrap(),
-                    );
-                    rows.set_session_preferences(&agent, &preferences)
-                })
-                .unwrap();
-            storage.close().unwrap();
-            if provider == "pi" {
-                // Pi's exact-resume check requires its known private transcript.
-                let sessions = fixture.root.join("home/.pi/agent/sessions/project");
-                fs::create_dir_all(&sessions).unwrap();
-                fs::write(sessions.join("fixture_11111111-1111-4111-8111-111111111111.jsonl"), "{\"type\":\"session\",\"version\":3,\"id\":\"11111111-1111-4111-8111-111111111111\"}\n").unwrap();
-            }
-        }
-        let mut peer = SteppedProvider::start_managed(&fixture, provider, "startup-steps", resume);
-        let pid = peer.provider_pid();
-        support::with_launch_failure_packet(
-            &fixture.state().join("tmt.db"),
-            &[u64::from(peer.child.id()), pid],
-            || {
-                wait_until("the real launcher admits its exact child", || {
-                    let db = rusqlite::Connection::open_with_flags(
-                        fixture.state().join("tmt.db"),
-                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                    )
-                    .unwrap();
-                    db.query_row("SELECT runtime_state='running' AND runtime_pid=? AND launch_owner_pid=? FROM bindings WHERE identity_id=?", rusqlite::params![i64::try_from(pid).unwrap(),peer.child.id(),agent], |row| row.get::<_,bool>(0)).unwrap()
-                })
-            },
-        );
-        let launch: HookLaunch =
-            serde_json::from_slice(&fs::read(peer.steps.join("launch")).unwrap()).unwrap();
-        assert!(
-            launch.startup_input,
-            "the real launcher qualified this empty interactive command"
-        );
-        let person = fixture.json(&["identity", "create", "owner", "--json"])["identity"]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        fixture.json(&[
-            "identity",
-            "meta",
-            "set",
-            "user",
-            "true",
-            "--identity",
-            "owner",
-            "--json",
-        ]);
-        fixture.json(&["identity", "create", "sender", "--json"]);
-        let api = |operation, input| passthrough::api(&fixture, "ok", operation, input);
-        api(
-            "digest.policy.set",
-            serde_json::json!({"identityId":agent,"ownerIdentityId":person,"setterIdentityId":person,"expectedRevision":0,"untilMs":tmt_adapters::request_runtime::wall_time_ms()+60_000}),
-        );
-        let held = fixture.json(&[
-            "talk",
-            "worker",
-            "startup-brief",
-            "--identity",
-            "sender",
-            "--detach",
-            "--json",
-        ]);
-        assert_eq!(held["digest"], true, "{held:#}");
-        api(
-            "digest.checklist.dueNow",
-            serde_json::json!({"identityId":agent}),
-        );
-        let flush = || {
-            api(
-                "digest.checklist.flush",
-                serde_json::json!({"identityId":agent}),
-            )
-        };
-        let activity = || worker(&fixture.json(&["ls", "--json"]))["session"]["activity"].clone();
-        assert_eq!(flush()["state"], "not_idle");
-        assert!(fixture.requests("prompted").is_empty());
-        let start = if provider == "claude" {
-            serde_json::json!({"hook_event_name":"SessionStart","session_id":"11111111-1111-4111-8111-111111111111","source":if resume { "resume" } else { "startup" }})
-        } else {
-            serde_json::json!({"event":"session_start","session_id":"11111111-1111-4111-8111-111111111111","reason":"startup","startup_ready":true})
-        };
-        let started = peer.hook_command(start.clone(), &[]);
-        assert!(started.2.is_empty(), "{provider} startup: {started:?}");
-        assert_eq!(activity()["state"], "idle", "{provider}");
+/// One case per provider and start, so the four independent worlds run side by side.
+mod a_qualified_launch_releases_input_without_overwriting_later_activity {
+    #[test]
+    fn claude_fresh() {
+        super::qualified_launch("claude", false);
+    }
+    #[test]
+    fn claude_resume() {
+        super::qualified_launch("claude", true);
+    }
+    #[test]
+    fn pi_fresh() {
+        super::qualified_launch("pi", false);
+    }
+    #[test]
+    fn pi_resume() {
+        super::qualified_launch("pi", true);
+    }
+}
+
+fn qualified_launch(provider: &'static str, resume: bool) {
+    register();
+    let fixture = Fixture::delivering(&format!("startup-ready-{provider}-{resume}"));
+    bind(&fixture, fixture.approve());
+    let agent = worker(&fixture.json(&["ls", "--json"]))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    if resume {
+        use tmt_core::binding::session::{HarnessId, ProviderSessionId, RuntimeMode};
+        let mut storage = Storage::open(fixture.state().join("tmt.db")).unwrap();
+        storage
+            .with_binding_transaction::<_, tmt_adapters::storage::StorageError>(|rows| {
+                let mut preferences = rows.session_preferences(&agent)?;
+                let driver = HarnessId::new(provider).unwrap();
+                preferences.launched(&driver);
+                preferences.remember(
+                    driver,
+                    RuntimeMode::new("default").unwrap(),
+                    ProviderSessionId::new("11111111-1111-4111-8111-111111111111").unwrap(),
+                );
+                rows.set_session_preferences(&agent, &preferences)
+            })
+            .unwrap();
+        storage.close().unwrap();
         if provider == "pi" {
-            startup_hook(
-                &mut peer,
-                serde_json::json!({"event":"ui_prompt_start","session_id":"11111111-1111-4111-8111-111111111111","startup_ready":true}),
-            );
-            let waiting = activity();
-            assert_eq!(waiting["state"], "waiting");
-            startup_hook(&mut peer, start.clone());
-            assert_eq!(activity(), waiting, "a start cannot erase a startup dialog");
-            assert_eq!(flush()["state"], "not_idle");
-            startup_hook(
-                &mut peer,
-                serde_json::json!({"event":"ui_prompt_end","session_id":"11111111-1111-4111-8111-111111111111","idle":true}),
-            );
-            assert_eq!(activity()["state"], "idle");
+            // Pi's exact-resume check requires its known private transcript.
+            let sessions = fixture.root.join("home/.pi/agent/sessions/project");
+            fs::create_dir_all(&sessions).unwrap();
+            fs::write(sessions.join("fixture_11111111-1111-4111-8111-111111111111.jsonl"), "{\"type\":\"session\",\"version\":3,\"id\":\"11111111-1111-4111-8111-111111111111\"}\n").unwrap();
         }
-        assert_eq!(flush()["state"], "delivered", "{provider}");
-        let typed = fixture.requests("prompted");
-        assert_eq!(typed.len(), 1);
-        let text = typed[0]["text"].as_str().unwrap();
+    }
+    let mut peer = SteppedProvider::start_managed(&fixture, provider, "startup-steps", resume);
+    let pid = peer.provider_pid();
+    support::with_launch_failure_packet(
+        &fixture.state().join("tmt.db"),
+        &[u64::from(peer.child.id()), pid],
+        || {
+            wait_until("the real launcher admits its exact child", || {
+                let db = rusqlite::Connection::open_with_flags(
+                    fixture.state().join("tmt.db"),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .unwrap();
+                db.query_row("SELECT runtime_state='running' AND runtime_pid=? AND launch_owner_pid=? FROM bindings WHERE identity_id=?", rusqlite::params![i64::try_from(pid).unwrap(),peer.child.id(),agent], |row| row.get::<_,bool>(0)).unwrap()
+            })
+        },
+    );
+    let launch: HookLaunch =
+        serde_json::from_slice(&fs::read(peer.steps.join("launch")).unwrap()).unwrap();
+    assert!(
+        launch.startup_input,
+        "the real launcher qualified this empty interactive command"
+    );
+    let person = fixture.json(&["identity", "create", "owner", "--json"])["identity"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fixture.json(&[
+        "identity",
+        "meta",
+        "set",
+        "user",
+        "true",
+        "--identity",
+        "owner",
+        "--json",
+    ]);
+    fixture.json(&["identity", "create", "sender", "--json"]);
+    let api = |operation, input| passthrough::api(&fixture, "ok", operation, input);
+    api(
+        "digest.policy.set",
+        serde_json::json!({"identityId":agent,"ownerIdentityId":person,"setterIdentityId":person,"expectedRevision":0,"untilMs":tmt_adapters::request_runtime::wall_time_ms()+60_000}),
+    );
+    let held = fixture.json(&[
+        "talk",
+        "worker",
+        "startup-brief",
+        "--identity",
+        "sender",
+        "--detach",
+        "--json",
+    ]);
+    assert_eq!(held["digest"], true, "{held:#}");
+    api(
+        "digest.checklist.dueNow",
+        serde_json::json!({"identityId":agent}),
+    );
+    let flush = || {
+        api(
+            "digest.checklist.flush",
+            serde_json::json!({"identityId":agent}),
+        )
+    };
+    let activity = || worker(&fixture.json(&["ls", "--json"]))["session"]["activity"].clone();
+    assert_eq!(flush()["state"], "not_idle");
+    assert!(fixture.requests("prompted").is_empty());
+    let start = if provider == "claude" {
+        serde_json::json!({"hook_event_name":"SessionStart","session_id":"11111111-1111-4111-8111-111111111111","source":if resume { "resume" } else { "startup" }})
+    } else {
+        serde_json::json!({"event":"session_start","session_id":"11111111-1111-4111-8111-111111111111","reason":"startup","startup_ready":true})
+    };
+    let started = peer.hook_command(start.clone(), &[]);
+    assert!(started.2.is_empty(), "{provider} startup: {started:?}");
+    assert_eq!(activity()["state"], "idle", "{provider}");
+    if provider == "pi" {
+        startup_hook(
+            &mut peer,
+            serde_json::json!({"event":"ui_prompt_start","session_id":"11111111-1111-4111-8111-111111111111","startup_ready":true}),
+        );
+        let waiting = activity();
+        assert_eq!(waiting["state"], "waiting");
+        startup_hook(&mut peer, start.clone());
+        assert_eq!(activity(), waiting, "a start cannot erase a startup dialog");
+        assert_eq!(flush()["state"], "not_idle");
+        startup_hook(
+            &mut peer,
+            serde_json::json!({"event":"ui_prompt_end","session_id":"11111111-1111-4111-8111-111111111111","idle":true}),
+        );
+        assert_eq!(activity()["state"], "idle");
+    }
+    assert_eq!(flush()["state"], "delivered", "{provider}");
+    let typed = fixture.requests("prompted");
+    assert_eq!(typed.len(), 1);
+    let text = typed[0]["text"].as_str().unwrap().to_owned();
+    // Claude's own prompt hook hands the checklist over, so only its wake line is typed;
+    // it is submitted below as that turn's prompt (#6985).
+    if provider == "claude" {
+        assert!(
+            text.starts_with("▚ TMT Digest · 1 item waiting · "),
+            "{text}"
+        );
+        assert!(!text.contains("startup-brief"), "{text}");
+    } else {
         assert!(text.contains("startup-brief"));
         assert!(text.contains(held["requestId"].as_str().unwrap()));
-        let idle = activity();
-        startup_hook(&mut peer, start.clone());
-        assert_eq!(activity(), idle, "duplicate start cannot renew readiness");
-        assert_eq!(flush()["state"], "nothing_due");
-        assert_eq!(fixture.requests("prompted").len(), 1);
-        let turn = if provider == "claude" {
-            serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"11111111-1111-4111-8111-111111111111","prompt":"first input"})
-        } else {
-            serde_json::json!({"event":"before_agent_start","session_id":"11111111-1111-4111-8111-111111111111"})
-        };
-        startup_hook(&mut peer, turn);
-        let working = activity();
-        assert_eq!(working["state"], "working");
-        startup_hook(&mut peer, start.clone());
-        assert_eq!(activity(), working, "start after turn cannot erase Working");
-        let mut stale = launch.clone();
-        stale.owner_start = "different-owner-incarnation".into();
-        let refused = peer.hook_command(
-            start.clone(),
-            &[(
-                "TMT_LAUNCH_OBSERVATION",
-                serde_json::to_string(&stale).unwrap().as_bytes(),
-            )],
-        );
-        assert!(
-            refused.1.is_empty() || refused.1 == "{}",
-            "stale launch emits no context: {refused:?}"
-        );
-        assert!(refused.2.contains("unavailable"), "{refused:?}");
-        assert_eq!(activity(), working, "stale launch cannot grant readiness");
-        let waiting = if provider == "claude" {
-            serde_json::json!({"hook_event_name":"Notification","session_id":"11111111-1111-4111-8111-111111111111","notification_type":"permission_prompt"})
-        } else {
-            serde_json::json!({"event":"ui_prompt_start","session_id":"11111111-1111-4111-8111-111111111111"})
-        };
-        startup_hook(&mut peer, waiting);
-        let blocked = activity();
-        assert_eq!(blocked["state"], "waiting");
-        startup_hook(&mut peer, start);
-        assert_eq!(activity(), blocked, "start cannot erase a pending approval");
     }
+    let idle = activity();
+    startup_hook(&mut peer, start.clone());
+    assert_eq!(activity(), idle, "duplicate start cannot renew readiness");
+    assert_eq!(flush()["state"], "nothing_due");
+    assert_eq!(fixture.requests("prompted").len(), 1);
+    if provider == "claude" {
+        let turn = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"11111111-1111-4111-8111-111111111111","prompt":text});
+        let submitted = peer.hook_command(turn, &[]);
+        assert!(submitted.2.is_empty(), "{submitted:?}");
+        let context: Value = serde_json::from_str(&submitted.1).unwrap();
+        let context = context["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(context.contains("startup-brief"), "{context}");
+        assert!(context.contains(held["requestId"].as_str().unwrap()));
+    } else {
+        startup_hook(
+            &mut peer,
+            serde_json::json!({"event":"before_agent_start","session_id":"11111111-1111-4111-8111-111111111111"}),
+        );
+    }
+    let working = activity();
+    assert_eq!(working["state"], "working");
+    startup_hook(&mut peer, start.clone());
+    assert_eq!(activity(), working, "start after turn cannot erase Working");
+    let mut stale = launch.clone();
+    stale.owner_start = "different-owner-incarnation".into();
+    let refused = peer.hook_command(
+        start.clone(),
+        &[(
+            "TMT_LAUNCH_OBSERVATION",
+            serde_json::to_string(&stale).unwrap().as_bytes(),
+        )],
+    );
+    assert!(
+        refused.1.is_empty() || refused.1 == "{}",
+        "stale launch emits no context: {refused:?}"
+    );
+    assert!(refused.2.contains("unavailable"), "{refused:?}");
+    assert_eq!(activity(), working, "stale launch cannot grant readiness");
+    let waiting = if provider == "claude" {
+        serde_json::json!({"hook_event_name":"Notification","session_id":"11111111-1111-4111-8111-111111111111","notification_type":"permission_prompt"})
+    } else {
+        serde_json::json!({"event":"ui_prompt_start","session_id":"11111111-1111-4111-8111-111111111111"})
+    };
+    startup_hook(&mut peer, waiting);
+    let blocked = activity();
+    assert_eq!(blocked["state"], "waiting");
+    startup_hook(&mut peer, start);
+    assert_eq!(activity(), blocked, "start cannot erase a pending approval");
 }
 
 fn startup_hook(peer: &mut SteppedProvider, payload: Value) {
@@ -605,6 +637,7 @@ fn the_public_wake_step_keeps_sleep_pending_then_uses_the_existing_host_send() {
 #[test]
 fn a_uuid_pinned_flush_defers_a_busy_summary_even_with_when_busy_then_delivers_at_idle() {
     let mut digest = DueDigest::start("digest-summary-pinned", live_owner(), false, false);
+    digest.fixture.stamp_driver_ops();
     let request = digest.hold_summary();
     digest.release_summary();
     ok(digest
@@ -634,7 +667,12 @@ fn a_uuid_pinned_flush_defers_a_busy_summary_even_with_when_busy_then_delivers_a
         "digest.checklist.flush",
         serde_json::json!({"identityId":digest.agent,"whenBusy":true}),
     );
-    assert_eq!(idle["state"], "delivered", "{idle:#}");
+    assert_eq!(
+        idle["state"],
+        "delivered",
+        "{idle:#}; {}",
+        digest.fixture.driver_ops()
+    );
     assert_eq!(idle["identityId"], digest.agent);
     let prompted = digest.fixture.requests("prompted");
     assert_eq!(prompted.len(), 1);

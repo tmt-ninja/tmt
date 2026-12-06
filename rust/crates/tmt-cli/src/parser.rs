@@ -479,8 +479,6 @@ fn translate(path: &[&str], m: &ArgMatches) -> Result<Invocation, String> {
             plan: text(m, "plan"),
             member_query: text(m, "member"),
         }),
-        ["orch","job","import"]=>Invocation::Orch(OrchOperation::ImportJobs { file:required(m,"file").into(),source_id:required(m,"source-id"),digest:required(m,"digest"),yes:flag(m,"yes") }),
-        ["orch","job","import-receipt"]=>Invocation::Orch(OrchOperation::ImportReceipt { source_id:required(m,"source-id") }),
         ["orch","job","send"]=>Invocation::Orch(OrchOperation::SendJob {job:required(m,"job"),identity:text(m,"identity"),operation_id:text(m,"operation-id"),yes:flag(m,"yes")}),
         ["orch","job","ls"]=>Invocation::Orch(OrchOperation::Jobs {owner:text(m,"owner"),room:text(m,"squad-room"),limit:*m.get_one::<u16>("limit").expect("default limit"),cursor:text(m,"cursor")}),
         ["orch","job","show"]=>Invocation::Orch(OrchOperation::ShowJob {job:required(m,"job")}),
@@ -548,6 +546,16 @@ fn translate(path: &[&str], m: &ArgMatches) -> Result<Invocation, String> {
             before: m.get_one::<u64>("before").copied(),
             limit: *m.get_one::<u16>("limit").expect("default limit"),
         }),
+        ["terminal", "ls"] => Invocation::Terminal(TerminalOperation::List {
+            member: required(m, "member"),
+        }),
+        ["terminal", "read"] => Invocation::Terminal(TerminalOperation::Read {
+            terminal: required(m, "terminal"),
+        }),
+        ["terminal", "send"] => Invocation::Terminal(TerminalOperation::Send {
+            terminal: required(m, "terminal"),
+            line: required(m, "line"),
+        }),
         ["room", "create"] => Invocation::Room(RoomOperation::Create(required(m, "name"))),
         ["room", "ls"] => Invocation::Room(RoomOperation::List),
         ["room", "show"] => Invocation::Room(RoomOperation::Show(required(m, "room"))),
@@ -606,33 +614,6 @@ fn translate(path: &[&str], m: &ArgMatches) -> Result<Invocation, String> {
             old: required(m, "old"),
             new: required(m, "new"),
         },
-        ["talk"] if text(m, "remote").is_some() => {
-            if flag(m, "passthrough")
-                || flag(m, "urgent")
-                || flag(m, "no-preamble")
-                || supplied(m, "timeout")
-                || supplied(m, "delay")
-                || supplied(m, "room")
-                || supplied(m, "kind")
-            {
-                return Err("--remote sends one request through Remote and returns at once; it takes no --passthrough, --urgent, --no-preamble, --timeout, --delay, --room or --kind.".into());
-            }
-            let target = required(m, "target");
-            let expect_name = text(m, "expect-name");
-            if tmt_core::dispatch::canonical_id(&target) != expect_name.is_some() {
-                return Err("A UUID target needs --expect-name <name>, and --expect-name is only for a UUID target.".into());
-            }
-            Invocation::TalkRemote {
-                remote: required(m, "remote"),
-                target,
-                expect_name,
-                message: required(m, "message"),
-                originator: text(m, "identity"),
-            }
-        }
-        ["talk"] if text(m, "expect-name").is_some() => {
-            return Err("--expect-name pins a UUID target on a Remote peer and needs --remote.".into());
-        }
         ["talk"] => {
             let timeout = text(m, "timeout")
                 .map(|value| duration(&value))
@@ -755,6 +736,7 @@ fn translate(path: &[&str], m: &ArgMatches) -> Result<Invocation, String> {
             prefix: text(m, "prefix"),
             check: flag(m, "check"),
         }),
+        ["providers", "show"] => Invocation::ProvidersShow,
         ["config"] | ["config", "show"] => Invocation::Config(ConfigRequest::Show),
         ["config", "set"] => Invocation::Config(ConfigRequest::Set {
             key: required(m, "key"),

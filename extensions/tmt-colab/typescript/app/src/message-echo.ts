@@ -1,4 +1,5 @@
 import { createContext } from 'react';
+import type { AskDestination } from './ask-intent.js';
 import type { PageAsk } from './ask-panel.js';
 import { canTransition, type LedgerState } from './ask-records.js';
 import type { CommentView, DiscussionRef } from './thread-records.js';
@@ -22,11 +23,16 @@ export type MessageEcho = {
   body: string;
   at: number;
   attachments: readonly EchoAttachment[];
-  /** Captured display labels reserve the final recipient-status footprint from the first frame. */
-  recipients: readonly string[];
+  recipients: readonly Pick<AskDestination, 'machine' | 'agent' | 'agentName'>[];
+  /** Chat can show the recipient's placeholder before the draft is safe to echo in history. */
+  awaitingRetention?: true;
   sending: boolean;
   /** Outcomes of this explicit send; only admitted records may replace its pending turn. */
-  deliveries: readonly { operationId: string; state: LedgerState }[];
+  deliveries: readonly {
+    operationId: string;
+    state: LedgerState;
+    recipient: Pick<AskDestination, 'machine' | 'agent'>;
+  }[];
   /** The recorded message, once the write returned; its verified record replaces the echo. */
   message?: DiscussionRef;
   /** Present when the send failed before it was recorded: the row then holds the draft. */
@@ -47,7 +53,7 @@ export const MessageEchoContext = createContext<MessageEchoHost | undefined>(und
 export function messageEcho(
   body: string,
   attachments: readonly EchoAttachment[] = [],
-  recipients: readonly string[] = [],
+  recipients: MessageEcho['recipients'] = [],
 ): MessageEcho {
   return {
     local: crypto.randomUUID(),

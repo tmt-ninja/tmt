@@ -192,7 +192,6 @@ function ListBar({ needs }: { needs: boolean }) {
     <BrowserTopBar
       title={
         <h1>
-          <span className="tmt-ui-topbar-title-prefix">Colab / </span>
           <span className="tmt-ui-topbar-title-current">All pages</span>
         </h1>
       }

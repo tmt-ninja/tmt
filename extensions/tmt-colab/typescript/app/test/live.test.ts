@@ -15,6 +15,8 @@ import {
   type Registration,
 } from '../src/registration.js';
 import { Live, sameDescriptors } from '../src/live.js';
+import { ResumeRejected, SYNC_DISCONNECTED } from '../src/connection-state.js';
+import type { Connection, RetainedFold } from '../src/connection.js';
 import * as discussionRecords from '../src/thread-records.js';
 import { text } from '../src/strings.js';
 import { RecoveryRequiredError } from '../src/session-recovery.js';
@@ -28,10 +30,13 @@ import {
 } from '../src/save.js';
 import { digest, encodeBinary, text as bytesOf } from '@tmt/colab-client';
 
+type ReconnectOptions = ConstructorParameters<typeof Connection>[9];
+
 const connections = vi.hoisted(
   () =>
     [] as {
       failed(error: Error): void;
+      reconnectOptions?: ReconnectOptions;
       publish(value: PageView): void;
       close: ReturnType<typeof vi.fn>;
       send: ReturnType<typeof vi.fn>;
@@ -119,6 +124,9 @@ vi.mock('../src/admission.js', () => ({
       readonly registration: Registration,
     ) {}
     async restore() {}
+    retainAuthors() {
+      return true;
+    }
     statements() {
       return this.witness && retryFixture.pageChanged
         ? [{ payload: { value: { pageId: this.page } } }]
@@ -166,6 +174,11 @@ vi.mock('../src/connection.js', () => ({
       _sharing: string,
       readonly publish: (value: PageView) => void,
       readonly failed: (error: Error) => void,
+      _protocols: unknown,
+      _reading: unknown,
+      _readBudget: unknown,
+      _diagnostics?: boolean,
+      readonly reconnectOptions?: ReconnectOptions,
     ) {
       retryFixture.witnessNext = false;
       connections.push(this);
@@ -356,6 +369,167 @@ it('successful catchup resets reconnect failures across the page lifetime', asyn
     live.close();
   }
 });
+
+it.each(['position pruned', 'revoked during recovery'] as const)(
+  'drops the saved fold and fences recovery when %s',
+  async (scenario) => {
+    connections.length = 0;
+    const close = vi.fn();
+    const revoked = scenario === 'revoked during recovery';
+    let rejectDiagnosis: (reason: Error) => void = () => {};
+    const remote = revoked
+      ? ({
+          listAgents: () =>
+            new Promise((_resolve, reject) => {
+              rejectDiagnosis = reject;
+            }),
+        } as unknown as RemoteClient)
+      : null;
+    const reconnect = vi.fn(async () => {
+      expect(close).not.toHaveBeenCalled();
+      throw new ReopenFailedError('revoked');
+    });
+    const live = new Live(
+      new URL('https://example.test/colab/'),
+      { space: 'space', owner: new Uint8Array(32), pageIds: [], pages: [] } as unknown as Bootstrap,
+      {
+        deviceId: 'device',
+        keys: { sign: {}, signPublic: new Uint8Array(32) },
+      } as unknown as Registration,
+      {
+        pageId: '10000000-0000-4000-8000-000000000001',
+        epoch: '1',
+        sharing: 'private',
+      } as PageInfo,
+      undefined,
+      remote,
+      { reconnect },
+    );
+    const failed = vi.fn();
+    live.subscribe(() => {}, failed);
+    try {
+      await live.snapshot();
+      const first = connections[0]!;
+      const held = {
+        objects: { admission: first.admission },
+        fold: { close },
+        baseline: null,
+      } as unknown as RetainedFold;
+      first.reconnectOptions!.retain(held);
+      expect(close).not.toHaveBeenCalled();
+      if (revoked) {
+        first.failed(new Error(SYNC_DISCONNECTED));
+        expect(close).not.toHaveBeenCalled();
+        rejectDiagnosis(new SessionEndedError('REMOTE_SEQUENCE_UNAVAILABLE'));
+        await vi.waitFor(() => expect(reconnect).toHaveBeenCalledOnce());
+        await expect(live.snapshot()).rejects.toThrow('REMOTE_REOPEN_REVOKED');
+        expect(reconnect).toHaveBeenCalledOnce();
+        expect(connections).toHaveLength(1);
+        expect(failed).toHaveBeenCalledWith(expect.objectContaining({ reason: 'revoked' }));
+      } else {
+        connectionPlans.push({
+          get ready() {
+            return Promise.reject(new ResumeRejected());
+          },
+          constructed: () => {},
+          closed: () => {},
+        });
+        first.failed(new Error(SYNC_DISCONNECTED));
+        expect((await live.snapshot()).source).toBe('verified');
+        expect(connections).toHaveLength(3);
+        expect(connections[1]!.reconnectOptions?.resume).toBe(held);
+        expect(connections[2]!.reconnectOptions?.resume).toBeUndefined();
+      }
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      live.close();
+    }
+  },
+);
+
+it.each(['admitted', 'refused', 'unreachable while online'] as const)(
+  'guards cursor reuse when readmission is %s after an offline outage',
+  async (result) => {
+    connections.length = 0;
+    const browser = { onLine: false };
+    vi.stubGlobal('navigator', browser);
+    const registration = { deviceId: 'device' } as Registration;
+    const reconnect = vi.fn(async () => ({ registration, remote: null }));
+    for (let i = 0; i < 4; i++)
+      reconnect.mockRejectedValueOnce(new ReopenFailedError('unreachable'));
+    if (result === 'refused') reconnect.mockRejectedValueOnce(new ReopenFailedError('revoked'));
+    if (result === 'unreachable while online') {
+      reconnect.mockRejectedValueOnce(new ReopenFailedError('unreachable'));
+    }
+    const open = () =>
+      new Live(
+        new URL('https://example.test/colab/'),
+        {
+          space: 'space',
+          owner: new Uint8Array(32),
+          pageIds: [],
+          pages: [],
+        } as unknown as Bootstrap,
+        registration,
+        {
+          pageId: '10000000-0000-4000-8000-000000000001',
+          epoch: '1',
+          sharing: 'private',
+        } as PageInfo,
+        undefined,
+        null,
+        { reconnect },
+      );
+    const live = open();
+    const close = vi.fn();
+    const failed = vi.fn();
+    live.subscribe(() => {}, failed);
+    try {
+      await live.snapshot();
+      const first = connections[0]!;
+      const cursors = [
+        { streamId: 'writer', namespace: 'content', seq: '4', envelopeHash: 'hash' },
+      ];
+      const held = {
+        objects: { admission: first.admission, cursors: () => cursors },
+        fold: { close },
+        baseline: null,
+      } as unknown as RetainedFold;
+      first.reconnectOptions!.retain(held);
+      first.failed(new SessionEndedError('REMOTE_SEQUENCE_UNAVAILABLE'));
+      await expect(live.snapshot()).rejects.toBeInstanceOf(RecoveryRequiredError);
+      for (let i = 1; i < 4; i++) expect(await live.reconnect()).toBe(false);
+      expect(reconnect).toHaveBeenCalledTimes(4);
+      expect(connections).toHaveLength(1);
+      expect(close).not.toHaveBeenCalled();
+
+      browser.onLine = true;
+      expect(await live.reconnect()).toBe(result === 'admitted');
+      expect(reconnect).toHaveBeenCalledTimes(5);
+      if (result === 'admitted') {
+        expect(connections).toHaveLength(2);
+        expect(connections[1]!.reconnectOptions?.resume?.objects.cursors()).toEqual(cursors);
+        expect(close).not.toHaveBeenCalled();
+      } else {
+        expect(connections).toHaveLength(1);
+        expect(close).toHaveBeenCalledOnce();
+        if (result === 'refused') {
+          expect(failed).toHaveBeenLastCalledWith(expect.objectContaining({ reason: 'revoked' }));
+          expect(await live.reconnect()).toBe(false);
+        }
+        const fresh = open();
+        try {
+          await fresh.snapshot();
+          expect(connections[1]!.reconnectOptions?.resume?.objects.cursors() ?? []).toEqual([]);
+        } finally {
+          fresh.close();
+        }
+      }
+    } finally {
+      live.close();
+    }
+  },
+);
 
 it('tunnel disconnects and resyncs preserve the Session and Remote without reopening or stopping another page', async () => {
   asks.instances.length = 0;
@@ -3273,14 +3447,16 @@ it('a burst of admitted page observations coalesces details reads and rejects th
   const pageId = '10000000-0000-4000-8000-000000000001';
   const pending: ((response: Response) => void)[] = [];
   const fetch = vi.fn(() => new Promise<Response>((resolve) => pending.push(resolve)));
-  let facts = { known: false, state: 'unknown' };
+  let facts: Record<string, unknown> = { known: false, state: 'unknown' };
   let factReads = 0;
+  let factsFail = false;
   vi.stubGlobal('fetch', (input: URL | RequestInfo) => {
     if (!String(input).includes('/api/work-facts')) {
       expect(String(input)).toBe(`https://example.test/colab/api/pages/${pageId}/summary-details`);
       return fetch();
     }
     factReads++;
+    if (factsFail) return Promise.reject(new Error('offline'));
     return Promise.resolve(
       new Response(JSON.stringify({ pageId, ...facts, pulls: [], activity: null, asOfMs: 0 })),
     );
@@ -3348,6 +3524,14 @@ it('a burst of admitted page observations coalesces details reads and rejects th
     facts = { known: true, state: 'working' };
     view('settled');
     await vi.waitFor(() => expect(published.at(-1)!.workFacts?.state).toBe('working'));
+    // A failed read makes the page's own status unknown too (#6997): no older `ownState` stays.
+    facts = { known: true, state: 'needs-you', ownState: 'working' };
+    view('questions');
+    await vi.waitFor(() => expect(published.at(-1)!.workFacts?.ownState).toBe('working'));
+    factsFail = true;
+    view('offline');
+    await vi.waitFor(() => expect(published.at(-1)!.workFacts?.state).toBe('unknown'));
+    expect(published.at(-1)!.workFacts).not.toHaveProperty('ownState');
   } finally {
     unsubscribe();
     live.close();

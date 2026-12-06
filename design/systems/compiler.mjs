@@ -218,7 +218,12 @@ export function nearestTag(tag, prefix, tags) {
  * `{tag, attrs}`; `pin` is the page's `tmt-ds` pin or null; `bundle` is the pinned bundle or null
  * when it cannot be read. `pageElements` lists the host's own page elements, which belong to no
  * design system; Colab passes its contract list (contracts/vectors/page-elements-v1.json). Each
- * finding is `{code, tag, attribute?, index}`.
+ * finding is `{code, tag, attribute?, index}`. A `style` element carries its CSS as `text`.
+ *
+ * Besides its components, a pinned page is checked for what draws nothing or paints the wrong
+ * theme (#7244): a `data-tmt-ds-scope` stage is a size container, so one whose own style sets no
+ * height collapses to nothing; and a `--tmt-ui-*` property the release never names falls back to
+ * whatever the author wrote after it, a light colour in a dark stage.
  */
 export function checkElements(elements, pin, bundle, pageElements = []) {
   const own = new Set(pageElements);
@@ -270,7 +275,69 @@ export function checkElements(elements, pin, bundle, pageElements = []) {
       });
     }
   }
+  const tokens = releaseTokens(bundle);
+  const sized = sizedSelectors(elements);
+  elements.forEach(({ tag, attrs, text }, index) => {
+    if (
+      Object.hasOwn(attrs, 'data-tmt-ds-scope') &&
+      !sizesItself(attrs.style) &&
+      !(attrs.class ?? '').split(/\s+/).some((name) => name && sized.has(`.${name}`)) &&
+      !(attrs.id && sized.has(`#${attrs.id}`))
+    )
+      findings.push({ code: 'ds-scope-unsized', tag, index, system });
+    // A system whose CSS names no `--tmt-ui-*` property has no such tokens to check against.
+    if (!tokens.size) return;
+    const css = `${attrs.style ?? ''}\n${tag === 'style' ? (text ?? '') : ''}`;
+    for (const token of new Set([...css.matchAll(TOKEN_USE)].map((match) => match[1]))) {
+      if (tokens.has(token)) continue;
+      const near = nearestTag(token, '--tmt-ui-', [...tokens]);
+      findings.push({ code: 'unknown-ds-token', tag, index, system, token, ...(near ? { near } : {}) });
+    }
+  });
   return findings;
+}
+
+/** The properties that give a stage a block size of its own. */
+const STAGE_SIZES = new Set(['height', 'block-size', 'min-height', 'min-block-size', 'aspect-ratio']);
+/** Values that leave a stage with no size of its own (#7287). */
+const NO_SIZE = new Set(['', 'auto', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
+/** Whether some declarations (a `style` attribute or a rule's body) give an element a block size:
+ * a size property with a real value. `sizes_itself` in the Rust page check is the same rule. */
+const sizesItself = (style = '') =>
+  style.split(';').some((declaration) => {
+    const colon = declaration.indexOf(':');
+    if (colon <= 0 || !STAGE_SIZES.has(declaration.slice(0, colon).trim().toLowerCase()))
+      return false;
+    const value = declaration
+      .slice(colon + 1)
+      .replace(/!\s*important\s*$/i, '')
+      .trim()
+      .toLowerCase();
+    return !NO_SIZE.has(value);
+  });
+/** The `.class` and `#id` selectors the page's own `<style>` rules size (#7287): a rule's selector
+ * list entry must be exactly one class or one ID. `sized_selectors` in the Rust page check. */
+const sizedSelectors = (elements) => {
+  const sized = new Set();
+  for (const { tag, text } of elements) {
+    if (tag !== 'style' || !text) continue;
+    const css = text.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!sizesItself(body)) continue;
+      for (const selector of selectors.split(',')) {
+        const simple = selector.trim();
+        if (/^[.#][A-Za-z_-][\w-]*$/.test(simple)) sized.add(simple);
+      }
+    }
+  }
+  return sized;
+};
+/** A `var()` read of a `--tmt-ui-*` property. */
+const TOKEN_USE = /var\(\s*(--tmt-ui-[A-Za-z0-9_-]+)/g;
+/** Every `--tmt-ui-*` property a release's CSS defines or reads: the tokens a page may read. */
+export function releaseTokens(bundle) {
+  const css = [bundle.tokensCss, ...bundle.components.map((component) => component.css)].join('\n');
+  return new Set(css.match(/--tmt-ui-[A-Za-z0-9_-]+/g) ?? []);
 }
 
 /** The finding texts both page checks render (#6716): this file's frame lines and the CLI's

@@ -104,6 +104,35 @@ fn call(
     // Drop disconnects immediately on success and error; no unread output client survives.
 }
 
+/// Whether the member's supervisor types `tmt stop` quit keys (#7252). An older supervisor
+/// refuses the unknown probe and acts on nothing, which reads as no.
+pub(crate) fn stop_keys(socket: &str, pane: &str, deadline: Instant) -> bool {
+    matches!(
+        call(socket, pane, Control::Features, deadline),
+        Ok(ControlReply::Features(bits)) if bits & tmt_pty_protocol::FEATURE_STOP_KEYS != 0
+    )
+}
+
+/// Types one quit key through the member's supervisor, which proves `process` leads the
+/// terminal's foreground group first. Any reply but `Typed` typed nothing.
+pub(crate) fn stop_key(
+    socket: &str,
+    pane: &str,
+    process: &tmt_core::endpoint::ProcessIncarnation,
+    key: tmt_pty_protocol::StopKey,
+    deadline: Instant,
+) -> Result<tmt_pty_protocol::StopKeyResult, HostError> {
+    let request = Control::StopKey {
+        pid: process.pid(),
+        start: process.start_identity().to_owned(),
+        key,
+    };
+    match call(socket, pane, request, deadline)? {
+        ControlReply::StopKeyed(result) => Ok(result),
+        _ => Err(error("the supervisor did not answer the stop key")),
+    }
+}
+
 struct State {
     server_pid: u64,
     pane_pid: u64,
@@ -1395,6 +1424,8 @@ mod tests {
                         terminal: false,
                         terminal_detail: false,
                         terminal_run: false,
+                        terminal_rename: false,
+                        terminal_script: false,
                     },
                     Control::Resume => ControlReply::Applied(true),
                     other => panic!("unexpected {other:?}"),
@@ -1426,6 +1457,8 @@ mod tests {
                 terminal: false,
                 terminal_detail: false,
                 terminal_run: false,
+                terminal_rename: false,
+                terminal_script: false,
             },
             ControlReply::Applied(true),
         ] {
@@ -1477,6 +1510,8 @@ mod tests {
                 terminal: false,
                 terminal_detail: false,
                 terminal_run: false,
+                terminal_rename: false,
+                terminal_script: false,
             },
             Control::Relaunch { .. } => relaunch,
             Control::Inspect => ControlReply::State {

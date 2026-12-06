@@ -27,8 +27,9 @@ manual dispatch. Under the serialized `release-cut` group, a push proceeds only
 when no admitted live cut started within the preceding 55 minutes. The gate reads
 `release.yml` runs created within the preceding three hours through bounded,
 paginated REST requests, so accumulated older history does not grow request cost.
-Within that window, schedule and live dispatch runs count, as do pushes with the successful `Admit live release cut`
-step. Dry dispatches and cadence-skipped pushes do not count. A cancelled push
+Within that window, schedule and live owner dispatch runs count, as do pushes with the successful
+`Admit live release cut` step and deferred cuts at their actual admission time.
+Dry dispatches and cadence-skipped pushes do not count. A cancelled push
 with a complete zero-job attempt never reached admission and does not count;
 other missing or ambiguous job evidence still fails closed. Dispatch run names
 record dry/live mode because the runs API does not expose dispatch inputs. A
@@ -37,9 +38,15 @@ The current run and pending runs that have not started are excluded. API errors,
 missing evidence or incomplete pagination fail the push closed with a clear
 message; no draft or native dispatch follows. A recent live cut instead exits
 successfully as `cadence`, reports the skip in the summary and skips cut work.
-Skipped work remains unallocated and is picked up by the next push, schedule or
-dispatch. The last merges of a quiet period wait for that next trigger; cadence
-admission creates no timer or delayed run.
+Only a successful cadence skip on main enqueues a deferred run. Its push summary
+links the run and the `release-cut-deferred-main` key. A second skip joins the
+existing pending run with its original timer. The protected `release-deferred`
+environment waits 55 minutes outside the cut lock, without holding a runner.
+After the wait the run acquires `release-cut`, verifies the environment and the
+origin's exact successful skip attempt, and independently checks 55 elapsed minutes.
+A newer live admission supersedes it. Otherwise it reads fresh main and uses the
+usual allocation path, including the no-change exit. Missing protection or
+incomplete history fails closed.
 Schedule and owner dispatch keep their existing behavior and bypass push cadence.
 
 An admitted run captures main HEAD, complete
@@ -75,10 +82,9 @@ The native build planner and host safety hook share a byte-oriented stdin reader
 `EAGAIN` on non-blocking pipes. EOF ends input; other descriptor errors propagate
 through each caller's existing error path. Planning uses the shared Node pin.
 
-The persistent `release-version-injection.yml` PR check proves CLI, Ops, Remote and Colab on
-four native hosts. Callers provide pinned Node through `setup-tooling`, selecting
-x64 for Intel verification. `.github/actions/inject-release-version` consumes that
-Node without reinstalling it or changing its architecture. The proof reuses the
+The persistent `release-version-injection.yml` check uses Linux on PRs and all three
+native hosts on main pushes and scheduled runs. Callers provide pinned Node through
+`setup-tooling`; the injection action uses that Node as provided. The proof reuses the
 action, fetches locked dependencies, captures the source/version contract, proves full locked
 metadata rejects a changed-version stale lock, updates only implied entries
 offline, then verifies the source, dist plan/build and extracted binary. Tagless
@@ -107,9 +113,8 @@ never maps tags through those parents.
 For authorized local proof, follow the shared-host build/disk rules and use one
 Cargo target. Build `tmt-release-tool` first; Node finds its `release-version`
 binary at that target's `debug/` (or default `rust/target/debug/`).
-The TOML helper uses the module's 60-second process bound to allow cold Rosetta
+The TOML helper uses the module's 60-second process bound to allow cold process
 startup; timeout, signal and nonzero-exit failures still fail the source gate.
-Include cold helper startup when rehearsing the Intel-host upgrade proof.
 Run
 `release-version-injection.mjs prepare <checkout> <snapshot-outside-checkout>
 <product> <tag>`; an empty tag selects the shared non-publishing preparation version. When
@@ -136,7 +141,7 @@ cuts continue independently. The hourly minute-17 cut allocates both products
 automatically once a supporting CLI is published; retain its public-smoke
 acceptance before product publication. No manual dispatch is needed.
 
-Use the same four-host archive, installation, upgrade and public-smoke gates as
+Use the same three-host archive, installation, upgrade and public-smoke gates as
 other extensions. The first release has no previous version to upgrade; later
 cuts use the newest lower published product version. Both remain prereleases
 with `latest=false`. Remote archives carry its executable and the three shared
@@ -322,7 +327,7 @@ publication remains newer than every published release of its product), `migrati
 `BREAKING CHANGE:` footer; outside the alpha channel the component's migration list, named in
 `.github/components.json`, also has no more entries than at the product's last published
 release, while an alpha publishes new entries and the gate's summary only reports them) and
-`upgrade` (four-host installation and real-archive acceptance, including CLI adapter
+`upgrade` (three-host installation and real-archive acceptance, including CLI adapter
 state migration under #575; the first release of a product has nothing to upgrade from). A failed gate does
 not make the draft a failed build. The draft gets `publication-held.json` (`tag`, `sha`,
 `gate`, `reason`, `runUrl`, `recordedAt`), and later runs list it as held and leave it alone.
@@ -405,7 +410,7 @@ tag. Persistent failures remain loud; publication itself is never repeated or ro
 (`.github/workflows/native-release-smoke.yml`, also run by hand with `product` and `tag`, for
 the newest published CLI/extension release or an exact published driver tag: CLI and
 extension acquisition uses current public entry points, while a driver uses its versioned
-archive URLs. A failed run reports on the issue like any other). On the four hosts of the upgrade proof, in an isolated home, state directory
+archive URLs. A failed run reports on the issue like any other). On the three hosts of the upgrade proof, in an isolated home, state directory
 and prefix, the highest CLI alpha goes through the public
 `releases/latest/download/install.sh`; an older independent cut uses its versioned
 installer: the installer names the tag's version, the installed `tmt`
@@ -436,9 +441,9 @@ The CLI latest-installer read retries only an older alpha than the highest just-
 tag, every 15 seconds until a 5-minute deadline (GitHub's latest pointer can lag publication by
 minutes, #1745), and the check's result reports the lag; lag past the deadline fails, while malformed versions and download errors fail immediately. A newer valid
 alpha selects the candidate's versioned installer for its exact installation proof. Install jobs have a 25-minute bound and
-read-only contents permissions; a separate issue writer reports failures with all four
+read-only contents permissions; a separate issue writer reports failures with all three
 host artifacts. Exhausted rate limits fail smoke; there is no deferred rate-limit retry
-workflow. Use PR-only four-host proof against published releases for tooling changes,
+workflow. Use PR-only three-host proof against published releases for tooling changes,
 never a publishing dispatch. Historical anonymous rate-limit issues remain visible
 to the release monitor and are not automatically closed.
 

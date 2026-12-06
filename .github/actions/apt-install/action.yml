@@ -10,6 +10,9 @@ inputs:
   packages:
     description: Space-separated package names.
     required: true
+  archive-output:
+    description: Optional directory for the downloaded package archives before unpack.
+    required: false
 runs:
   using: composite
   steps:
@@ -18,6 +21,7 @@ runs:
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
+        ARCHIVE_OUTPUT: ${{ inputs.archive-output }}
         APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources
         APT_MIRRORS: /etc/apt/apt-mirrors.txt
       run: |
@@ -40,6 +44,14 @@ runs:
         # larger package list. Kill stuck children too.
         apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
         install_options=(install --no-install-recommends -y)
+        archive_options=()
+        # Start with no unrelated archives when this caller will capture the download set.
+        if [ -n "$ARCHIVE_OUTPUT" ] &&
+           archives=$(mktemp -d "$RUNNER_TEMP/tmt-apt-archives.XXXXXXXX") && chmod 755 "$archives"; then
+          archive_options=(-o "Dir::Cache::archives=$archives")
+        else
+          ARCHIVE_OUTPUT=
+        fi
         update_state=$(mktemp)
         download_state=$(mktemp)
         unpack_state=$(mktemp)
@@ -130,7 +142,15 @@ runs:
         # shellcheck disable=SC2086
         "$retry" 3 5 bash -eu -c "$with_mirror_fallback" \
           apt-install "$download_state" "$APT_SOURCES" "$APT_MIRRORS" \
-          sudo timeout --verbose --kill-after=10s 120s apt-get "${apt_options[@]}" "${install_options[@]}" --download-only $PACKAGES
+          sudo timeout --verbose --kill-after=10s 120s apt-get "${apt_options[@]}" "${archive_options[@]}" "${install_options[@]}" --download-only $PACKAGES
+        if [ -n "$ARCHIVE_OUTPUT" ]; then
+          shopt -s nullglob
+          debs=("$archives"/*.deb)
+          if (( ${#debs[@]} > 0 )) && mkdir -p -- "$ARCHIVE_OUTPUT" &&
+             cp -- "${debs[@]}" "$ARCHIVE_OUTPUT/"; then
+            touch "$ARCHIVE_OUTPUT/.complete" || true
+          fi
+        fi
         # A failed unpack attempt can leave dpkg interrupted; repair it before the retry.
         # shellcheck disable=SC2086
         "$retry" 2 5 bash -eu -c '
@@ -142,4 +162,4 @@ runs:
           printf failed > "$state"
           "$@"
         ' apt-install "$unpack_state" \
-          sudo timeout --verbose --kill-after=10s 240s apt-get "${apt_options[@]}" "${install_options[@]}" --no-download $PACKAGES
+          sudo timeout --verbose --kill-after=10s 240s apt-get "${apt_options[@]}" "${archive_options[@]}" "${install_options[@]}" --no-download $PACKAGES

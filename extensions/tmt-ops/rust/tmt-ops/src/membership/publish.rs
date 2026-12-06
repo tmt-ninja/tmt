@@ -38,6 +38,54 @@ impl Preview {
         self.0.clone()
     }
     pub fn text(&self) -> String {
+        self.describe(vec![
+            "Squad changed. Core leads not updated yet.".into(),
+            "Replace Core's global leads with all active Ops squad leads.".into(),
+            "Core-only leads below will be removed. Declining keeps the squad change.".into(),
+        ])
+        .join("\n")
+    }
+
+    pub(crate) fn deletion_lines(&self) -> Vec<String> {
+        let before = self.0["before"].as_array().expect("validated preview");
+        let after = self.0["after"].as_array().expect("validated preview");
+        let changed_names = |from: &[Value], against: &[Value]| {
+            let names: Vec<_> = from
+                .iter()
+                .filter(|row| {
+                    !against
+                        .iter()
+                        .any(|other| row["identityId"] == other["identityId"])
+                })
+                .map(|row| row["name"].as_str().unwrap_or("retired lead"))
+                .collect();
+            (names.join(", "), names.len())
+        };
+        let (removed, removed_count) = changed_names(before, after);
+        let (added, added_count) = changed_names(after, before);
+        let mut changes = Vec::new();
+        if removed_count > 0 {
+            let verb = if removed_count == 1 {
+                "leaves"
+            } else {
+                "leave"
+            };
+            let remaining = if after.is_empty() { " (none left)" } else { "" };
+            changes.push(format!("{removed} {verb} Core's leads{remaining}"));
+        }
+        if added_count > 0 {
+            let verb = if added_count == 1 { "joins" } else { "join" };
+            changes.push(format!("{added} {verb} Core's leads"));
+        }
+        let publish = if changes.is_empty() {
+            "Delete and publish: Core's leads stay as they are.".into()
+        } else {
+            format!("Delete and publish: {}.", changes.join(" and "))
+        };
+        vec![publish, "Delete: Core's leads stay as they are.".into()]
+    }
+
+    fn describe(&self, mut lines: Vec<String>) -> Vec<String> {
         let before = self.0["before"].as_array().expect("validated preview");
         let after = self.0["after"].as_array().expect("validated preview");
         let contains = |rows: &[Value], id: &Value| rows.iter().any(|row| row["identityId"] == *id);
@@ -45,23 +93,18 @@ impl Preview {
             Some(name) => format!("{name} · {}", row["identityId"].as_str().unwrap_or("?")),
             None => format!("{} · retired", row["identityId"].as_str().unwrap_or("?")),
         };
-        let mut lines = vec![
-            "Squad changed. Core leads not updated yet.".into(),
-            "Replace Core's global leads with all active Ops squad leads.".into(),
-            "Core-only leads below will be removed. Declining keeps the squad change.".into(),
-            format!(
-                "Core revision {} · {} removed · {} added",
-                self.0["preview"]["configurationRevision"],
-                before
-                    .iter()
-                    .filter(|row| !contains(after, &row["identityId"]))
-                    .count(),
-                after
-                    .iter()
-                    .filter(|row| !contains(before, &row["identityId"]))
-                    .count()
-            ),
-        ];
+        lines.push(format!(
+            "Core revision {} · {} removed · {} added",
+            self.0["preview"]["configurationRevision"],
+            before
+                .iter()
+                .filter(|row| !contains(after, &row["identityId"]))
+                .count(),
+            after
+                .iter()
+                .filter(|row| !contains(before, &row["identityId"]))
+                .count(),
+        ));
         for row in before
             .iter()
             .filter(|row| !contains(after, &row["identityId"]))
@@ -82,7 +125,7 @@ impl Preview {
         if after.is_empty() {
             lines.push("No Ops leads: Core's leads list will be empty.".into());
         }
-        lines.join("\n")
+        lines
     }
     fn apply_input(&self) -> Value {
         let raw = &self.0["preview"];
@@ -112,7 +155,17 @@ impl Preview {
     }
 }
 
+pub(crate) fn preview_after_delete(core: &Core, room_id: &str) -> Result<Preview, SquadError> {
+    let (mutation, leads) = lead_intent(core, Some(room_id))?;
+    prepare_intent(core, mutation, leads)
+}
+
 fn prepare(core: &Core) -> Result<Preview, SquadError> {
+    let (mutation, leads) = lead_intent(core, None)?;
+    prepare_intent(core, mutation, leads)
+}
+
+fn lead_intent(core: &Core, exclude: Option<&str>) -> Result<(Value, Vec<Value>), SquadError> {
     // Publication needs a complete replacement inventory. Keep this stricter admission
     // local: ordinary board/CLI readers deliberately tolerate incomplete optional fields.
     let listed = core.json(&["room", "list"])?;
@@ -133,6 +186,9 @@ fn prepare(core: &Core) -> Result<Preview, SquadError> {
         let id = room["id"]
             .as_str()
             .ok_or_else(|| invalid("Core returned no squad room ID."))?;
+        if Some(id) == exclude {
+            continue;
+        }
         let prefix = format!("squad.{name}.");
         let roster = core.api("rooms.roster", json!({"room":id,"metadataPrefix":prefix}))?;
         let members = roster["members"]
@@ -188,14 +244,11 @@ fn prepare(core: &Core) -> Result<Preview, SquadError> {
     if let Some(actor) = actor {
         mutation["actorId"] = json!(actor);
     }
-    prepare_intent(
-        core,
-        mutation,
-        leads
-            .into_iter()
-            .map(|(id, name)| json!({"identityId":id,"name":name}))
-            .collect(),
-    )
+    let leads = leads
+        .into_iter()
+        .map(|(id, name)| json!({"identityId":id,"name":name}))
+        .collect();
+    Ok((mutation, leads))
 }
 
 fn same_intent(left: &Value, right: &Value) -> bool {
@@ -296,6 +349,25 @@ pub(crate) fn refresh(core: &Core, preview: &Preview) -> Outcome {
         preview.0["after"].as_array().unwrap().clone(),
     ) {
         Ok(preview) => json!({"coreLeads":preview.document()}).into(),
+        Err(error) => Outcome {
+            document: json!({"coreLeads":failure(&error)}),
+            complete: false,
+        },
+    }
+}
+
+pub(crate) fn apply_after_delete(core: &Core, preview: &Preview) -> Outcome {
+    let checked = lead_intent(core, None).and_then(|(mutation, _)| {
+        if same_intent(&preview.0["preview"]["mutation"], &mutation) {
+            Ok(())
+        } else {
+            Err(invalid(
+                "Squad leads changed. Review the current leads before publishing.",
+            ))
+        }
+    });
+    match checked {
+        Ok(()) => apply(core, preview),
         Err(error) => Outcome {
             document: json!({"coreLeads":failure(&error)}),
             complete: false,

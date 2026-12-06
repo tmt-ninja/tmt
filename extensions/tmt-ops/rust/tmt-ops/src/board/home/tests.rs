@@ -21,6 +21,7 @@ fn authored_home_labels_use_only_registered_spaced_marks_and_structural_typograp
             app.view.as_ref().unwrap().home.as_ref().unwrap(),
             width,
             app.look(),
+            tmt_cli_style::Glyphs::Unicode,
         );
         assert_eq!(glyph_error(&summary.to_string()), None);
         app.tabs = std::iter::once(ALL.to_owned())
@@ -83,7 +84,7 @@ fn workspace_action_rows_join_global_panes_without_replacing_roster_metadata() {
     };
     let member = &snapshot.rows[&target];
     assert_eq!(
-        super::super::overview::actions::host(member, true),
+        super::super::overview::actions::host(member, crate::config::KeyDriver::Tmux),
         Ok("worker")
     );
     assert_eq!(member["state"], "blocked");

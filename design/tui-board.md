@@ -7,7 +7,7 @@ marks. Keep state and keyboard actions understandable without color.
 
 The [full-screen interaction rules](cli-style.md#full-screen-interaction),
 [Ops board reference](../.agents/skills/tmt-ops-dev/references/board.md) and
-[shipped controls](../extensions/tmt-ops/skills/tmt-ops/SKILL.md#board-appearance)
+[shipped controls](../extensions/tmt-ops/skills/tmt-ops/references/appearance.md#board-appearance)
 own behavior. This spec describes their presentation; it adds no renderer,
 configuration key, action, permission or persistence contract. Effective bindings
 supply shortcut hints; user bindings and host-specific actions take precedence
@@ -39,7 +39,7 @@ belong in painters. Surface distinctions do not require invented token names.
 | Waits on the user | Small attention mark, ordinary body text                      | `◆` and the waiting state/request                              |
 | Working           | Small working mark                                            | `●` and reported state                                         |
 | Review/testing    | Small review mark                                             | `◐` and reported state                                         |
-| Blocked/failed    | Small failure mark and reason                                 | `✗` plus actionable explanation                                |
+| Blocked/failed    | Small failure mark and reason                                 | `✕` plus actionable explanation                                |
 | Idle              | Quiet state mark                                              | `◌` and reported idle state                                    |
 | Offline           | Muted observed presence/name                                  | `○` in presence-based CLI lists; `offline` in board state text |
 | Missing value     | Quiet explicit absence                                        | `–` or a named unavailable state, never fabricated zero        |
@@ -71,7 +71,7 @@ readable state words. Conversation selection follows its own source owner. Secti
 and composer/read reservations are not selected content. Repeated UUIDs retain
 occurrence identity; only the selected occurrence expands or composes.
 
-Focus is drawn on the pane, not the row. A framed pane (the Digest tab's Digest and Details, the
+Focus is drawn on the pane, not the row. A framed pane (the Activity tab's panes, the
 narrow conversation, the squad and Common pool pane) has all four sides heavy in the bright
 neutral with a bold `▸` title when it has focus, and light dim lines with a secondary title
 otherwise; content keeps full contrast. Where the layout has no boxes (the two Agents columns),
@@ -128,7 +128,7 @@ squad workspace and the selected target as Talk (conversation) or Measure (summa
 cells, soonest timers, Digest table, who talks to whom);
 Digest keeps the same exact identity context and Core policy controls, and shows an Allowance
 block under its summary: each sampled provider's weekly window with the even burn that lasts to the
-reset and what the last 3h, 6h, 1d, tokens and since-reset rates leave there, `✗ <weekday hh:mm>` where
+reset and what the last 3h, 6h, 1d, tokens and since-reset rates leave there, `✕ <weekday hh:mm>` where
 a rate empties the window first. A section
 label never creates membership or a send audience. Both use the selected
 squad's appearance.
@@ -201,7 +201,7 @@ selected squad addresses only its observed lead; an agent retains its exact
 membership. The existing owner still admits message, host and guarded effects.
 One scroll owner paints clipped rows and `↓ N more` when they overflow. The shared
 filter bar, section rule, team strip, state cell and key hints have one board owner
-for later Agents reuse. Only ◆ and ✗ carry attention color. Search interaction is
+for later Agents reuse. Only ◆ and ✕ carry attention color. Search interaction is
 separate from the idle field presentation. Details stays read-only.
 With nothing selected the default Timers key opens the explicit all-room context. An authored
 selected-scope `timers` action keeps its admission and refuses to widen a missing
@@ -253,7 +253,7 @@ working role above 40% remaining, waiting from 15% through 40%, and blocked belo
 15%; Text over neutral Track marks the unfilled part. NO_COLOR reverses fill and
 underlines track. Only depletion before reset adds reset time, positive measured
 pace `~N%/h` and eligible trend; insufficient/stale history omits the trend.
-Warning `! ~duration` becomes `✗ ~duration` at or within 12 hours, independently
+Warning `! ~duration` becomes `✕ ~duration` at or within 12 hours, independently
 of remaining-balance colour. Preserve the meter owner's bounded observation,
 coverage and disclosure contracts; paint/input acquire nothing.
 
@@ -323,7 +323,7 @@ new default board section or assigned shortcut. Its list distinguishes completio
 assignment and archive filters; selection does not assign or complete an item.
 Use its existing details, preview/Confirm, initially focused Cancel for Delete,
 retained drafts and explicit conflict review. Completion changes neither agent
-state nor request attention. The [shipped Checklist controls](../extensions/tmt-ops/skills/tmt-ops/SKILL.md#use-the-board-checklist)
+state nor request attention. The [shipped Checklist controls](../extensions/tmt-ops/skills/tmt-ops/references/checklists.md#use-the-board-checklist)
 own exact actions and authority.
 
 Cron remains separate from member focus. Use the selected room UUID for the job list and owner prefill; keep

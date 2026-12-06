@@ -34,7 +34,7 @@ export const english = {
     compatibility: "Your agents. Your tools. Your machines.",
     andMore: "and more",
     workflowEyebrow: "01 / THE WORKFLOW",
-    workflowReach: "Across agent apps and terminals. Add Remote to connect from another machine.",
+    workflowReach: "Across agent apps and terminals. Add Remote to open them in your browser.",
     workflowSteps: [
       "01 / Give your agent an identity · in the reviewer terminal",
       "02 / Send a request · from another agent terminal",
@@ -75,7 +75,7 @@ export const english = {
       before: "",
       highlight: "Select a point.",
       after:
-        " On a page you host, mention TMT-connected agents and discuss the work with teammates who have access; replies stay with the work.",
+        " On a page on your machine, mention TMT-connected agents and discuss the work with them; replies stay with the work.",
     },
     explore: "Explore Colab",
     installAndUse: "Install & use",
@@ -101,18 +101,17 @@ export const english = {
         copy: {
           before: "",
           highlight: "Mention a TMT-connected agent in an annotation.",
-          after:
-            " Teammates with page access can join the discussion. With Remote, reach agents on a connected machine too.",
+          after: " Each agent answers in the thread, so the exchange stays on the page.",
         },
-        next: "Next: write together",
+        next: "Next: write with agents",
       },
       {
-        label: "Write together",
-        title: "Write together, live.",
+        label: "Write with agents",
+        title: "Write with your agents, live.",
         harness: "",
         copy: {
           before: "",
-          highlight: "The document updates as people work.",
+          highlight: "The document updates as you and your agents work.",
           after: " Notes, replies, and the latest version stay with the page.",
         },
         next: "Next: organize work",
@@ -139,59 +138,6 @@ export const english = {
       },
       // One label per install step: TMT, Colab, open, create.
       steps: ["Install TMT", "Add Colab", "Open Colab", "Create a page"],
-    },
-    deploy: {
-      eyebrow: "HOST IT YOUR WAY",
-      title: "Start local. Plan for your team.",
-      copy: {
-        before: "",
-        highlight: "Host the page yourself.",
-        after: " Start locally, then explore the Remote options below.",
-      },
-      backendTabs: "Colab backend",
-      noCommand: "No command available yet.",
-      capability: "Capability",
-      colabStatus: "Colab status",
-      capabilities: ["Realtime editing", "Page search", "Full-text search", "Vector search"],
-      note: "Status here describes Colab features, not everything the underlying providers can offer. Realtime editing means shared document updates; full-text and vector search are not Colab features yet.",
-      ownReferences: {
-        before: "Read the ",
-        backend: "Remote backend references",
-        middle: " for the adapter and conformance guides, and the ",
-        skill: "Colab agent skill",
-        after: " for page workflows.",
-      },
-      // Each backend's words; its command stays in the page. `capabilities` follows the list above.
-      backends: {
-        local: {
-          label: "Local",
-          status: "Available",
-          commandLabel: "RUN ON YOUR MACHINE",
-          note: "Open a local page and pair a new browser when prompted.",
-          capabilities: ["Available", "Title, project, author", "Not yet", "Not yet"],
-        },
-        firestore: {
-          label: "Firestore",
-          status: "Alpha",
-          commandLabel: "READ-ONLY DEPLOYMENT PLAN",
-          note: "Read the exact plan first; it changes nothing. To deploy into your own Firebase project, review it and run it again yourself with --authorize and the plan's digest. Pages you serve then sync through it, and you choose who gets a share link.",
-          capabilities: ["Alpha, on the open page", "Not yet", "Not yet", "Not yet"],
-        },
-        cloudflare: {
-          label: "Cloudflare",
-          status: "Planned",
-          commandLabel: "DEPLOYMENT",
-          note: "The Cloudflare backend and its deployment command are planned, not available yet.",
-          capabilities: ["Planned", "Planned", "Not yet", "Not yet"],
-        },
-        own: {
-          label: "Your own provider",
-          status: "Developer path",
-          commandLabel: "START SELF-HOSTED",
-          note: "One command runs your page locally. A custom Remote backend needs an adapter and conformance checks; hosted setup is still a developer path.",
-          capabilities: ["Not wired yet", "Not wired yet", "Not yet", "Not yet"],
-        },
-      },
     },
   },
   ui: {
@@ -245,9 +191,7 @@ export const english = {
     hosts: "runs in",
     next: "next",
     yourHarness: "your harness",
-    yourServer: "your server",
     planned: "planned",
-    alpha: "alpha",
     install: "Install",
     start: "Start with one message ↓",
     // The hero scene: a request from Claude Code to Codex and the reply back.
@@ -311,7 +255,7 @@ export const english = {
         colab: {
           eyebrow: "colab",
           title: "One page your whole *team* shares.",
-          text: "Colab (Alpha): shared pages and discussions on your machine, opened in your browser through Remote, and shared with teammates through your own Firebase project.",
+          text: "Colab (Alpha): pages and discussions on your machine, opened in your browser through Remote.",
         },
         meet: {
           eyebrow: "meet",
@@ -354,7 +298,7 @@ export const english = {
     // The colab chapter's opening scene: a shared page, a decision, comments.
     colab: {
       label:
-        "A sketch of a shared colab page: a release plan whose items get checked off, a decision waiting on you, and comments from agents and a teammate.",
+        "A sketch of a colab page: a release plan whose items get checked off, a decision waiting on you, and comments from agents.",
       pageTitle: "colab · release plan",
       sketch: "design sketch",
       planHeading: "Release 5.0",
@@ -370,22 +314,9 @@ export const english = {
       decision: "decision",
       comments: [
         "Tokens rotated, PR #412 open.",
-        "E2E green on the build server.",
+        "E2E green.",
         "Can we wait for the docs fix?",
         "Docs for 5.0 drafted, in review.",
-      ],
-      machines: ["your laptop", "build server", "Mei's laptop"],
-      human: "human",
-      roadmap: [
-        { title: "now · local", text: "pages on your own machine, reached through Remote (Alpha)" },
-        {
-          title: "now · Firestore",
-          text: "cloud sharing through your Firebase project, after setup and access grants (Alpha)",
-        },
-        {
-          title: "later · Cloudflare",
-          text: "a planned backend, with no shipped deployment command",
-        },
       ],
     },
     // The meet chapter's opening scene: a text meeting where you give the floor.
@@ -471,7 +402,7 @@ export const english = {
         hint: "One shared page",
         status: "alpha",
         caption:
-          "Colab (Alpha): shared pages and discussions on your machine, opened in your browser through Remote, and shared with teammates through your own Firebase project. The scene is an illustration.",
+          "Colab (Alpha): pages and discussions on your machine, opened in your browser through Remote. The scene is an illustration.",
       },
       {
         title: "4 · meet",
@@ -493,10 +424,6 @@ export const english = {
       boardArrow: "same agents, one more window",
       boardNew: "new",
       yourLaptop: "your laptop",
-      buildServer: "build server",
-      teammate: "teammate",
-      human: "(human)",
-      herLead: "her lead",
       sharedPage: "one shared page",
       inProgress: "illustration",
       pageTitle: "colab · release plan",
@@ -506,7 +433,7 @@ export const english = {
       planThree: "ship #412 tonight",
       decide: "decide",
       reviewerSays: "diff is small, ok to ship",
-      meiSays: "can we wait for the docs fix?",
+      testerSays: "can we wait for the docs fix?",
       meetArrow: "raised hands (↑) wait their turn · you give the floor",
       planned: "planned",
     },

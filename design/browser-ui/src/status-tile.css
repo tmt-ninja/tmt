@@ -12,7 +12,7 @@
   margin: 0;
   padding: var(--tmt-ui-space-m) var(--tmt-ui-space-l);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-text);
 }

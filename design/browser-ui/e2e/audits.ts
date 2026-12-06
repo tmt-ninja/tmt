@@ -100,15 +100,16 @@ export function textAtSurfaceEdge(page: Page, scope: string) {
   }, scope);
 }
 
-/** Every field, action, icon action and menu trigger takes the one radius token; the token itself
- * is returned so a test can pin its value. */
+/** Each control takes its named field, card or badge radius. */
 export function controlRadii(page: Page, scope: string) {
   return page.evaluate((root) => {
-    const probe = document.createElement('div');
-    probe.style.borderRadius = 'var(--tmt-ui-radius)';
-    document.body.append(probe);
-    const token = getComputedStyle(probe).borderTopLeftRadius;
-    probe.remove();
+    const rootStyle = getComputedStyle(document.documentElement);
+    const roles = Object.fromEntries(
+      ['field', 'card', 'badge'].map((role) => [
+        role,
+        rootStyle.getPropertyValue(`--tmt-ui-radius-${role}`).trim(),
+      ]),
+    );
     const selector = [
       '.tmt-ui-field-control',
       '.tmt-ui-action',
@@ -125,7 +126,12 @@ export function controlRadii(page: Page, scope: string) {
       if (element.closest('.tmt-ui-chip, .tmt-ui-tabs, [data-tmt-ui]')) continue;
       const style = getComputedStyle(element);
       if (style.display === 'none') continue;
-      const localToken = style.getPropertyValue('--tmt-ui-radius').trim() || token;
+      const role = element.matches('.tmt-ui-count-chip, .tmt-ui-chips-add')
+        ? 'badge'
+        : element.matches('.tmt-ui-menu-trigger')
+          ? 'card'
+          : 'field';
+      const localToken = style.getPropertyValue(`--tmt-ui-radius-${role}`).trim() || roles[role];
       if (
         style.borderTopLeftRadius !== localToken ||
         style.borderTopRightRadius !== localToken ||
@@ -137,7 +143,7 @@ export function controlRadii(page: Page, scope: string) {
           style.borderTopLeftRadius,
         );
     }
-    return { token, off: [...off] };
+    return { roles, off: [...off] };
   }, scope);
 }
 

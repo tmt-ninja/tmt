@@ -38,9 +38,7 @@ pub(in crate::board) fn legacy_line(
         if index > 0 {
             spans.push(Span::styled(separator.to_owned(), look.role(Role::Muted)));
         }
-        if let Some((key, label)) = hint.split_once(' ')
-            && key != "◆"
-        {
+        if let Some((key, label)) = hint.split_once(' ') {
             spans.push(Span::styled(
                 key.to_owned(),
                 key_style.add_modifier(Modifier::BOLD),

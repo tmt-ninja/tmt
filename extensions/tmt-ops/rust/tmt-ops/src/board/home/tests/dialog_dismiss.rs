@@ -133,10 +133,17 @@ fn close_rule_test(overlay: Overlay) -> &'static str {
         Overlay::Checklist => "checklist::tests::the_squad_checklist_follows_the_close_rule",
         Overlay::QuotaDetails => "home::tests::light_dismiss::every_peek_follows_the_close_rule",
         Overlay::EstimateBasis => "home::tests::light_dismiss::every_peek_follows_the_close_rule",
+        Overlay::ActivityJob => {
+            "board::activity_tab::tests::the_activity_job_follows_the_close_rule"
+        }
+        Overlay::ActivityPlan => {
+            "orchestration::plan_form::tests::the_activity_plan_follows_the_close_rule"
+        }
         Overlay::OrchestrationWhy => {
             "home::tests::light_dismiss::every_peek_follows_the_close_rule"
         }
         Overlay::Unread => "unread_overlay::tests::the_unread_window_follows_the_close_rule",
+        Overlay::Held => "digest::held::tests::the_held_panel_follows_the_close_rule",
         Overlay::Discovery => "discovery::tests::the_discovery_window_follows_the_close_rule",
         Overlay::MemberSession => {
             "member_session::tests::the_session_window_follows_the_close_rule"
@@ -155,6 +162,12 @@ fn close_rule_test(overlay: Overlay) -> &'static str {
         Overlay::Confirm => "confirm::tests::the_confirm_follows_the_close_rule",
         Overlay::ProviderAnswer => {
             "app::workspace::tests::the_provider_answer_follows_the_close_rule"
+        }
+        Overlay::TerminalRename => {
+            "member_terminals::tests::board::terminal_rename_follows_the_close_rule"
+        }
+        Overlay::TerminalKeys => {
+            "terminal_keys::tests::the_terminal_keys_guide_follows_the_close_rule"
         }
         Overlay::PastePreview => "home::tests::light_dismiss::every_peek_follows_the_close_rule",
         Overlay::OfflineResume => {

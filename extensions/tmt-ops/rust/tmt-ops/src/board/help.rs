@@ -235,7 +235,7 @@ impl Help {
 fn entry(id: &str, keys: &str, description: impl Into<String>) -> KeyHelpEntry {
     KeyHelpEntry {
         id: id.into(),
-        keys: keys.into(),
+        keys: super::view::footer::short_keys(keys),
         description: description.into(),
     }
 }
@@ -348,7 +348,7 @@ pub(super) fn model(app: &App) -> KeyHelp {
     ];
     if matches!(
         app.shell.tab,
-        super::shell::OpsTab::Agents | super::shell::OpsTab::Digest
+        super::shell::OpsTab::Agents | super::shell::OpsTab::Activity
     ) {
         sections.push(section("usage-chart", "usage chart", &[
             ("controls", "focus the chart control with its effective binding; ↑↓ change the control, ←→ choose a value or bar, Enter opens Range or Each and applies; Esc closes"),
@@ -359,7 +359,7 @@ pub(super) fn model(app: &App) -> KeyHelp {
     }
     if matches!(
         app.shell.tab,
-        super::shell::OpsTab::Agents | super::shell::OpsTab::Digest
+        super::shell::OpsTab::Agents | super::shell::OpsTab::Activity
     ) && super::home::limits_enabled(app)
         && app.limits.as_ref().is_none_or(|values| !values.is_empty())
     {
@@ -402,10 +402,13 @@ pub(super) fn model(app: &App) -> KeyHelp {
         ("coverage", "— means unavailable; known zero is 0. (N of M) counts included members. A null 30d percentage stays unavailable until Core has full gap-free coverage."),
         ("unit", "Click the estimate, choose Savings unit in the Actions menu, or press a key bound to savings-unit, to cycle tokens, percent of input and cost; the choice is shared by Agents views; Digest u changes window totals only and its chart stays TOK. In Agents, click the TOK or ≈$ word of the column heading (hover shows the unit it switches to), or any TOK figure, to switch the column between tokens and cost; the sort for that column is the one mark cell before the word. Percent is not available for all time. Cost is an estimate at list price for uncached input, never money saved or a bill; Estimate basis lists the price table behind it."),
     ]));
-    sections.push(section("digest-tab", "Digest tab", &[
+    sections.push(section("activity-tab", "Activity tab", &[
         ("chart", "TOK used plus estimated saved input; Per bar combines whole hourly (1d) or daily (7d/30d) buckets. No dollar bars or invented finer data."),
-        ("panel", "One selected-agent panel: Delivery, Saved, Models and Timers; Estimate basis opens sources. All is read-only. Next eligible is not a send promise."),
-        ("o mode", "Up/Down field, Left/Right value, Enter apply or open chooser, Esc discard. Auto caps and Interval use the public Digest writer; Use default removes the override. Workspace switches stay in settings."),
+        ("areas", "Tab and Shift+Tab move between the chart, Agents, who can talk to whom, and the bottom deck; only drawn areas are reached. ↑↓, Home and End stop at the first and last row."),
+        ("context", "The panel under the matrix explains the selection: an agent's non-default settings and the rule that set each, a matrix cell, or a rule."),
+        ("agents", "h opens HELD, w opens Why, i shows the estimate basis."),
+        ("matrix", "✓ N can send (N this hour), ◷ N waits for a batch, ✕ blocked. s switches squad, Esc returns to the agent, a allows once, r releases a held pair."),
+        ("deck", "[ and ] switch Rules, Jobs and Owner. In Rules, Enter edits a rule, n makes one and Space toggles it; verify the preview before confirming. c opens Owner."),
     ]));
     sections.push(section("chat-delivery", "chat delivery", &[
         ("direct message", "A person's eligible message goes straight to the agent's pane. Core settles the oldest open request after delivery; capture hooks do not decide eligibility."),
@@ -419,14 +422,14 @@ pub(super) fn model(app: &App) -> KeyHelp {
         ]));
     }
     sections.push(section("editor", "message editor", &[
-        ("Enter", "while typing, send to the displayed recipient; while the @ or tmt/ picker is open, Enter/Tab insert the selected agent instead"),
+        ("Enter", "while typing, send to the displayed recipient; while the @ or tmt/ picker is open, Enter/Tab insert the selected agent or terminal instead"),
         ("Shift+Enter / Ctrl+N", "Ctrl+N always inserts a new line; Alt+Enter and Ctrl+J do too; Shift+Enter needs enhanced key reporting (in tmux: extended-keys on and extended-keys-format csi-u)"),
         ("Esc", "leave the editor and keep its draft; drafts and folded pastes are session-only and do not survive restart"),
         ("arrows / Home / End", "move by grapheme or wrapped line; Shift selects; Ctrl-A/E: line edges"),
-        ("Ctrl+X", "cut the selected Talk draft text; Cmd+X also works when the terminal forwards it"),
+        ("Ctrl+X / Cmd+X", "cut the selected Talk draft text; tmux may send Cmd+X as Alt+X"),
         ("click / drag", "place the caret or select text; terminal IME commits arrive as ordinary input"),
         ("paste / Ctrl-P", "bracketed paste never sends; large pastes fold, Ctrl-P previews the range at the caret, Backspace/Delete removes a folded range"),
-        ("@ / tmt/", "at a word start, pick an agent to mention; the draft keeps who it is, the sent text is tmt/<name> and never broadcasts"),
+        ("@ / tmt/", "at a word start, pick an agent or a member terminal to mention; the sent text is tmt/<name> or tmt/terminal/<id>, shown as member > name, and never broadcasts"),
         ("response: s", "select exact response source with Shift-arrows or drag; y copies, a attaches its request and byte range to a draft without acknowledging it"),
         ("Alt-Backspace", "delete the word before the draft cursor"),
         ("native selection", "use the terminal emulator's selection override modifier, or use source selection inside the response reader"),

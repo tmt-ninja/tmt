@@ -84,7 +84,10 @@ impl World {
         command
     }
     fn start(&mut self, args: &[&str]) -> usize {
-        let child = self.command(args).spawn().unwrap();
+        self.start_command(self.command(args))
+    }
+    fn start_command(&mut self, mut command: Command) -> usize {
+        let child = command.spawn().unwrap();
         self.commands.push(Some(child));
         self.commands.len() - 1
     }
@@ -1346,6 +1349,8 @@ mod member_terminals;
 mod paused;
 #[path = "pty_host/relaunch.rs"]
 mod relaunch;
+#[path = "pty_host/terminal_send.rs"]
+mod terminal_send;
 #[path = "pty_host/terminal_stream.rs"]
 mod terminal_stream;
 
@@ -1783,4 +1788,63 @@ fn form_hooks_decide_nothing_when_storage_fails() {
             "{input}: no decision: {output:?}"
         );
     }
+}
+
+#[test]
+fn provider_config_show_and_builtin_preflight_do_not_start_a_member() {
+    let mut world = World::new();
+    let state = support::state_dir(&world.root);
+    let config = state.join("providers.toml");
+    let provider = |shown: &Value| {
+        shown["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["provider"] == "agy")
+            .unwrap()
+            .clone()
+    };
+
+    let unset = world.json(&["providers", "show", "--json"]);
+    assert_eq!(
+        provider(&unset),
+        serde_json::json!({
+            "provider": "agy",
+            "command": {"value": ["agy"], "source": "detected"},
+            "env": {}
+        })
+    );
+    assert!(!state.exists(), "inspection does not open storage");
+
+    let configured = "[agy]\ncommand = ['wrapper', 'two words']\n[agy.env]\nLIMIT = '500000'\n";
+    fs::create_dir_all(&state).unwrap();
+    fs::write(&config, configured).unwrap();
+    let shown = world.json(&["providers", "show", "--json"]);
+    assert_eq!(
+        provider(&shown),
+        serde_json::json!({
+            "provider": "agy",
+            "command": {"value": ["wrapper", "two words"], "source": "file"},
+            "env": {"LIMIT": {"value": "500000", "source": "file"}}
+        })
+    );
+    assert_eq!(fs::read_to_string(&config).unwrap(), configured);
+    assert!(!state.join("tmt.db").exists());
+
+    fs::write(&config, "[unknown]\n").unwrap();
+    let output = world.run(&["run", "--host", "pty", "worker", "agy"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("providers.toml:1:2: unknown provider"),
+        "{error}"
+    );
+    assert!(
+        !state.join("pty").exists(),
+        "invalid input must fail before PTY startup"
+    );
+    assert!(
+        !state.join("tmt.db").exists(),
+        "invalid input must fail before storage opens"
+    );
 }

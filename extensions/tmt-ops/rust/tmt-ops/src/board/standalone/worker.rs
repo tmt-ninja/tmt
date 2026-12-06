@@ -146,7 +146,9 @@ impl Worker {
                 self.stop();
                 return;
             }
-            Task::Target(..) | Task::Saved(_) => unreachable!("not a session request"),
+            Task::Target(..) | Task::DiscardAndTarget(..) | Task::Saved(_) => {
+                unreachable!("not a session request")
+            }
         };
         let _ = self.requests.send(request);
     }

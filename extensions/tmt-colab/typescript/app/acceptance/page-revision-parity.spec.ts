@@ -141,7 +141,10 @@ test('a document file still downloads and previews after another browser combine
     for (const question of ['first', 'second', 'third'])
       await sendChat(other, await composeChat(other, agent, `Question ${question}`));
     await expect(other.getByTestId('chat-panel').getByTestId('ask-entry')).toHaveCount(3);
-    await other.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await other
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await (await pageAction(other, 'About this page')).click();
     const section = other.locator('.page-size');
     await section.getByRole('button', { name: 'Compact page' }).click();

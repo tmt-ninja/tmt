@@ -26,8 +26,8 @@ for (const width of [1440, 390])
         await expect(chip).toHaveCSS('border-top-width', variant === 'chip' ? '1px' : '0px');
         if (variant === 'chip')
           await expect(chip).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-        // The chip form rounds at the small radius token (the website's chips: 5 to 7px).
-        await expect(chip).toHaveCSS('border-radius', variant === 'chip' ? '2px' : '0px');
+        // The bordered chip uses the field radius. The inline chip stays square.
+        await expect(chip).toHaveCSS('border-radius', variant === 'chip' ? '10px' : '0px');
         if (variant === 'chip')
           expect(await chip.evaluate((node) => getComputedStyle(node).backgroundColor)).toMatch(
             /\/ 0\.13\)$/,

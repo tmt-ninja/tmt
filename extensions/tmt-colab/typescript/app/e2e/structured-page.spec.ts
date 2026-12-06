@@ -68,12 +68,366 @@ test('the empty page insert control opens the normal block menu', async ({ page 
   await expect(menu).toHaveCount(0);
   expect(await page.evaluate(() => window.sent)).toHaveLength(0);
   await host.getByRole('button', { name: 'Insert block' }).click();
-  await menu.getByRole('option', { name: /Heading/ }).click();
+  await menu.locator('#block-insert-heading').click();
   await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
   expect((await page.evaluate(() => window.sent))[0]).toMatchObject({
     op: 'insert',
     type: 'heading',
   });
+});
+
+for (const width of [1440, 390]) {
+  test(`#7104 insert menu has the exact document groups, rows and keys at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'spec');
+    const id = 'e0000000-0000-4000-8000-000000000004';
+    await page.evaluate(
+      (id) =>
+        window.agentBatch([
+          { op: 'insert', id, type: 'paragraph', parent: 'root', after: 'l2', text: '' },
+        ]),
+      id,
+    );
+    await host.locator(`[data-block-id="${id}"]`).click();
+    const editor = host.locator(`[data-block-id="${id}"] [contenteditable="true"]`);
+    await editor.press('/');
+    const menu = host.getByRole('listbox', { name: 'Insert a block' });
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('[data-slot="block-menu-group"]')).toHaveText([
+      'Basic',
+      'Structure',
+      'Media',
+    ]);
+    const options = menu.getByRole('option');
+    await expect(options).toHaveCount(16);
+    expect(
+      await options.evaluateAll((rows) =>
+        rows.map((row) => [
+          row.querySelector('.tmt-block-menu-label')?.firstChild?.textContent,
+          row.querySelector('kbd')?.textContent,
+        ]),
+      ),
+    ).toEqual([
+      ['Text', '/text'],
+      ['Heading 2', '##'],
+      ['Heading 3', '###'],
+      ['Bulleted list', '-'],
+      ['Numbered list', '1.'],
+      ['To-do', '[]'],
+      ['Quote', '>'],
+      ['Divider', '---'],
+      ['Callout', '!!'],
+      ['Toggle', '/toggle'],
+      ['Table', '/table'],
+      ['Code', '```'],
+      ['Question', '/q'],
+      ['Diagram', '/diagram'],
+      ['Chart', '/chart'],
+      ['Image or file', '/file'],
+    ]);
+    if (process.env.COLAB_CAPTURE_DIR) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`7104-menu-${width}-${theme}.png`) });
+      }
+    }
+  });
+}
+
+for (const [marker, kind] of [
+  ['## ', 'heading'],
+  ['### ', 'heading'],
+  ['- ', 'list-item'],
+  ['* ', 'list-item'],
+  ['1. ', 'list-item'],
+  ['[] ', 'todo'],
+  ['> ', 'quote'],
+  ['--- ', 'divider'],
+  ['```', 'code'],
+  ['!! ', 'callout'],
+] as const) {
+  test(`#7104 typing ${JSON.stringify(marker)} makes ${kind} and undo restores the literal`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page);
+    const block = host.locator('[data-block-id="e"]');
+    await block.click();
+    const editor = block.locator('[contenteditable="true"]');
+    await editor.pressSequentially(marker);
+    const converted = host.locator(`[data-block-id][data-kind="${kind}"]`);
+    if (kind === 'divider') {
+      await expect(converted).toHaveCount(1);
+      await expect(converted.locator('hr')).toBeVisible();
+      await expect(block).toHaveCount(0);
+      await expect(converted).toBeFocused();
+      await converted.press('ControlOrMeta+z');
+    } else {
+      await expect(block).toHaveAttribute('data-kind', kind);
+      await expect(editor).toBeEmpty();
+      await editor.press('ControlOrMeta+z');
+    }
+    await expect(block).toHaveAttribute('data-kind', 'text');
+    await expect(editor).toBeFocused();
+    await expect.poll(() => editor.evaluate((node) => node.textContent)).toBe(marker);
+    if (kind === 'divider') {
+      await editor.press('ControlOrMeta+Shift+z');
+      await expect(converted).toHaveCount(1);
+      await expect(block).toHaveCount(0);
+    }
+  });
+}
+
+test('#7104 Toggle opens and closes with Enter and Space without replacing its child', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const id = 'e0000000-0000-4000-8000-000000000005';
+  const child = 'e0000000-0000-4000-8000-000000000006';
+  await page.evaluate(
+    ({ id, child }) =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id,
+          type: 'card',
+          parent: 'root',
+          after: 'e',
+          props: { title: 'Details', collapsible: true, collapsed: true },
+        },
+        {
+          op: 'insert',
+          id: child,
+          type: 'paragraph',
+          parent: id,
+          after: null,
+          text: 'Nested detail',
+        },
+      ]),
+    { id, child },
+  );
+  const details = host.locator(`[data-block-id="${id}"] details`);
+  const summary = details.locator('summary');
+  await expect(summary).toHaveText('Details');
+  const chevron = summary.locator('.tmt-block-toggle-chevron');
+  await expect(chevron).toBeVisible();
+  await expect(chevron).toHaveCSS('transform', 'none');
+  const detail = details.locator(`[data-block-id="${child}"]`);
+  await expect(detail).toBeHidden();
+  await summary.focus();
+  await summary.press('Enter');
+  await expect(summary).toHaveCSS('outline-style', 'solid');
+  const focusMatchesTokens = await summary.evaluate((element) => {
+    const reference = document.createElement('span');
+    reference.style.outline = 'var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus)';
+    reference.style.borderRadius = 'var(--tmt-ui-radius-field)';
+    element.append(reference);
+    const actual = getComputedStyle(element);
+    const expected = getComputedStyle(reference);
+    const matches =
+      actual.outlineColor === expected.outlineColor &&
+      actual.outlineWidth === expected.outlineWidth &&
+      actual.borderRadius === expected.borderRadius;
+    reference.remove();
+    return matches;
+  });
+  expect(focusMatchesTokens).toBe(true);
+  await expect(detail).toHaveText('Nested detail');
+  await expect(detail).toBeVisible();
+  await expect(chevron).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)');
+  await summary.press('Space');
+  await expect(detail).toHaveCount(1);
+  await expect(detail).toBeHidden();
+  await expect(summary).toBeFocused();
+  await summary.evaluate((element) => element.blur());
+  await summary.click();
+  await expect(summary).toHaveCSS('outline-style', 'none');
+  await expect(detail).toBeVisible();
+});
+
+test('#7104 keyboard selection skips a closed Toggle and Delete leaves its child intact', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const id = 'e0000000-0000-4000-8000-000000000011';
+  const child = 'e0000000-0000-4000-8000-000000000012';
+  await page.evaluate(
+    ({ id, child }) =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id,
+          type: 'card',
+          parent: 'root',
+          after: 'p',
+          props: { title: 'Details', collapsible: true, collapsed: true },
+        },
+        { op: 'insert', id: child, type: 'paragraph', parent: id, after: null, text: 'Keep me' },
+      ]),
+    { id, child },
+  );
+  const before = host.locator('[data-block-id="p"]');
+  const toggle = host.locator(`[data-block-id="${id}"]`);
+  const detail = host.locator(`[data-block-id="${child}"]`);
+  const after = host.locator('[data-block-id="e"]');
+  const summary = toggle.locator('summary');
+  const selectToggle = async () => {
+    await before.click();
+    await before.locator('[contenteditable="true"]').press('Escape');
+    await page.keyboard.press('ArrowDown');
+    await expect(toggle).toBeFocused();
+  };
+  await expect(detail).toBeHidden();
+  await selectToggle();
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(after).toBeFocused();
+  await expect(toggle).toHaveAttribute('data-selected', '');
+  await expect(after).toHaveAttribute('data-selected', '');
+  await page.keyboard.press('ArrowUp');
+  await expect(toggle).toBeFocused();
+
+  // The reader's local open state, independent of the saved collapsed prop, controls the order.
+  await summary.click();
+  await expect(detail).toBeVisible();
+  await selectToggle();
+  await page.keyboard.press('ArrowDown');
+  await expect(detail).toBeFocused();
+  await summary.click();
+  await expect(detail).toBeHidden();
+  await selectToggle();
+  await page.keyboard.press('ArrowDown');
+  await expect(after).toBeFocused();
+  await page.keyboard.press('Delete');
+  await expect(after).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'delete')))
+    .toEqual([{ op: 'delete', id: 'e' }]);
+  await summary.click();
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveText('Keep me');
+});
+
+for (const [query, kind, count] of [
+  ['toggle', 'card', 2],
+  ['quote', 'quote', 1],
+] as const) {
+  test(`#7104 undo and redo a slash ${query} insert restores the original IDs`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page);
+    const original = host.locator('[data-block-id="e"]');
+    await original.click();
+    await original.locator('[contenteditable="true"]').pressSequentially(`/${query}`);
+    await page.keyboard.press('Enter');
+
+    const replacements = () => page.evaluate(() => window.sent.filter((op) => op.op === 'insert'));
+    await expect.poll(async () => (await replacements()).length).toBe(count);
+    const inserted = await replacements();
+    const ids = inserted.map((op) => op.id);
+    const block = (id: string) => host.locator(`[data-block-id="${id}"]`);
+    await expect(original).toHaveCount(0);
+    await expect(block(ids[0]!)).toHaveAttribute('data-kind', kind);
+    if (query === 'toggle') {
+      expect(inserted[1]).toMatchObject({ parent: ids[0], type: 'paragraph' });
+      await expect(block(ids[0]!).locator(`[data-block-id="${ids[1]}"]`)).toBeVisible();
+    }
+    await page.keyboard.press('ControlOrMeta+z');
+    for (const id of ids) await expect(block(id)).toHaveCount(0);
+    await expect(original).toBeVisible();
+    const beforeRedo = await page.evaluate(() => window.sent.length);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect(original).toHaveCount(0);
+    for (const id of ids) await expect(block(id)).toBeVisible();
+    await expect
+      .poll(() => page.evaluate((at) => window.sent.slice(at), beforeRedo))
+      .toEqual([
+        { op: 'restore', id: ids[0] },
+        { op: 'delete', id: 'e' },
+        ...ids.slice(1).map((id) => ({ op: 'restore', id })),
+      ]);
+  });
+}
+
+test('#7104 Enter on a selected divider keeps selection and arrow navigation', async ({ page }) => {
+  const host = await mountFixture(page);
+  const empty = host.locator('[data-block-id="e"]');
+  await empty.click();
+  await empty.locator('[contenteditable="true"]').pressSequentially('--- ');
+  const divider = host.locator('[data-block-id][data-kind="divider"]');
+  await expect(divider).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(divider).toBeFocused();
+  await expect(divider).toHaveAttribute('data-selected', '');
+  await expect(host.locator('[contenteditable="true"]')).toHaveCount(0);
+  await page.keyboard.press('ArrowUp');
+  await expect(host.locator('[data-block-id="p"]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(divider).toBeFocused();
+});
+
+test('#7104 quote, divider and Toggle draw together', async ({ page }) => {
+  const host = await mountFixture(page, 'empty');
+  const ids = ['007', '008', '009', '010'].map(
+    (last) => `e0000000-0000-4000-8000-000000000${last}`,
+  );
+  await page.evaluate(
+    ([quote, divider, toggle, child]) =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id: quote!,
+          type: 'quote',
+          parent: 'root',
+          after: null,
+          text: 'Make the change easy to review.',
+        },
+        { op: 'insert', id: divider!, type: 'divider', parent: 'root', after: quote!, props: {} },
+        {
+          op: 'insert',
+          id: toggle!,
+          type: 'card',
+          parent: 'root',
+          after: divider!,
+          props: { title: 'Additional context', collapsible: true },
+        },
+        {
+          op: 'insert',
+          id: child!,
+          type: 'paragraph',
+          parent: toggle!,
+          after: null,
+          text: 'A detail inside the toggle.',
+        },
+      ]),
+    ids,
+  );
+  const quote = host.locator('blockquote');
+  await expect(quote).toHaveText('Make the change easy to review.');
+  const hasPrimaryColor = () =>
+    quote.evaluate((element) => {
+      const expected = document.createElement('span');
+      expected.style.color = 'var(--tmt-ui-color-text)';
+      element.append(expected);
+      const equal = getComputedStyle(element).color === getComputedStyle(expected).color;
+      expected.remove();
+      return equal;
+    });
+  expect(await hasPrimaryColor()).toBe(true);
+  await expect(host.getByRole('separator')).toHaveCount(1);
+  await expect(host.locator('details summary')).toHaveText('Additional context');
+  await expect(host.getByText('A detail inside the toggle.', { exact: true })).toBeVisible();
+  if (process.env.COLAB_CAPTURE_DIR) {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`7104-blocks-${width}-${theme}.png`) });
+      }
+    }
+  }
 });
 
 test('a refused first insert keeps the text for retry', async ({ page }) => {
@@ -394,15 +748,27 @@ test('/ in an empty paragraph opens the insert menu, which filters and inserts',
   await editor.press('/');
   const menu = page.getByRole('listbox', { name: 'Insert a block' });
   await expect(menu.getByRole('option')).toHaveText([
-    /Paragraph/,
-    /Heading/,
-    /Table/,
-    /To-do/,
-    /Question/,
-    /Code/,
+    'TextPlain text/text',
+    'Heading 2Section heading##',
+    'Heading 3Subsection heading###',
+    'Bulleted listUnordered items-',
+    'Numbered listItems in order1.',
+    'To-doItems to check off[]',
+    'QuoteQuoted passage>',
+    'DividerSeparate sections---',
+    'CalloutDraw attention to a note!!',
+    'ToggleCollapsible section/toggle',
+    'TableColumns and rows/table',
+    'CodeA file or a command```',
+    'QuestionChoices or a short answer/q',
+    'DiagramDraw from Mermaid source/diagram',
+    'ChartVisualize data/chart',
   ]);
   await editor.pressSequentially('to', { delay: 20 });
-  await expect(menu.getByRole('option')).toHaveText([/To-do/]);
+  await expect(menu.getByRole('option')).toHaveText([
+    'To-doItems to check off[]',
+    'ToggleCollapsible section/toggle',
+  ]);
   // Esc closes and keeps what was typed.
   await editor.press('Escape');
   await expect(menu).toHaveCount(0);
@@ -411,7 +777,9 @@ test('/ in an empty paragraph opens the insert menu, which filters and inserts',
   for (let i = 0; i < 3; i++) await editor.press('Backspace');
   await editor.press('/');
   await editor.pressSequentially('he', { delay: 20 });
-  await expect(menu.getByRole('option', { selected: true })).toHaveText(/Heading/);
+  await expect(menu.getByRole('option', { selected: true })).toHaveText(
+    'Heading 2Section heading##',
+  );
   await editor.press('Enter');
   await expect(menu).toHaveCount(0);
   // The heading replaced the slash paragraph and holds the editor.
@@ -495,6 +863,258 @@ test('typing in a block draws it pixel for pixel as at rest, in valid markup', a
   expect(errors.filter((error) => error.includes('cannot be a descendant'))).toEqual([]);
 });
 
+test('Copy link to block copies one canonical URL by pointer and keyboard', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const clipboard: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => void clipboard.push(value),
+        readText: async () => clipboard.join('\n'),
+      },
+    });
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('plan', { copyBlockLink: true });
+  });
+  const block = page.locator('[data-block-id="p"]');
+  const menu = page.getByRole('menu', { name: 'Block actions', exact: true });
+  const copy = menu.getByRole('menuitem', { name: 'Copy link to block', exact: true });
+  const href = 'https://colab.example/p/page#anchor=block-p';
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await block.hover();
+  await block.getByRole('button', { name: 'Block actions', exact: true }).click();
+  await expect(copy).toHaveCount(1);
+  await copy.click();
+  await expect.poll(clipboard).toBe(href);
+  await expect(menu).toHaveCount(0);
+  await block.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(copy).toBeVisible();
+  await page.keyboard.press('Home');
+  await expect(menu).toHaveAttribute('aria-activedescendant', 'block-action-copy-link');
+  await page.keyboard.press('Enter');
+  await expect.poll(clipboard).toBe(`${href}\n${href}`);
+  await expect(menu).toHaveCount(0);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+/** The colour the page paints at one point, read from a screenshot: what shows, not a token. */
+async function paintedAt(page: import('@playwright/test').Page, x: number, y: number) {
+  const png = (
+    await page.screenshot({ clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 } })
+  ).toString('base64');
+  return page.evaluate(async (png) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    return Array.from(context.getImageData(0, 0, 1, 1).data.subarray(0, 3));
+  }, png);
+}
+/** A computed `rgb()` colour as its channels. */
+const channels = (colour: string) => colour.match(/\d+/g)!.slice(0, 3).map(Number);
+// Within one step a channel: the topic tint is only 3 steps from the selection in the light theme.
+const near = (a: number[], b: number[]) => a.every((value, at) => Math.abs(value - b[at]!) <= 1);
+
+test('an H2 becomes a topic after its confirm, ⌘Z takes it back, and Remove topic asks nothing (#7243)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'topics');
+  const menu = page.getByRole('menu', { name: 'Block actions' });
+  const block = (id: string) => host.locator(`[data-block-id="${id}"]`);
+  const open = async (id: string) => {
+    // The hovered block's own handle: a block the keys selected keeps its handle too.
+    await block(id).hover();
+    await block(id).getByRole('button', { name: 'Block actions' }).click();
+    await expect(menu).toBeVisible();
+  };
+  const sent = () => page.evaluate(() => window.sent.length);
+  const lastProps = () => page.evaluate(() => window.sent.filter((op) => op.op === 'props').at(-1));
+  const surfaces = host.locator('.structured-topic-surface:not([hidden])');
+  await expect(surfaces).toHaveCount(1);
+  // An H3 is never a topic; an H2 offers the mark, and a topic its removal, beside its progress.
+  await open('details');
+  await expect(menu.getByRole('menuitem', { name: /topic/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await open('search');
+  await expect(menu.getByRole('menuitem', { name: 'Remove topic' })).toHaveCount(0);
+  await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
+  const ask = page.getByRole('dialog', { name: 'Mark “Search revamp” as a topic?' });
+  await expect(ask).toBeVisible();
+  await expect(ask).toContainText('a Topic chip goes before its title');
+  await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  // Cancel and Escape write nothing and go back to the heading.
+  const before = await sent();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(block('search')).toBeFocused();
+  await open('search');
+  await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
+  await expect(ask).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(block('search')).toBeFocused();
+  expect(await sent()).toBe(before);
+  await expect(block('search')).not.toHaveAttribute('data-topic');
+  // Confirmed: one props op marks it; the group says topic, the chip stands before its text, and
+  // it and every block up to Billing share a second surface.
+  await open('search');
+  await menu.getByRole('menuitem', { name: 'Mark as topic' }).click();
+  await ask.getByRole('button', { name: 'Mark as topic' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect.poll(lastProps).toMatchObject({ id: 'search', set: { topic: true } });
+  await expect(host.getByRole('group', { name: /^topic: Search revamp/ })).toHaveCount(1);
+  await expect(block('search').locator('.structured-topic-chip')).toHaveText('Topic');
+  for (const id of ['search', 'find', 'details', 'notes'])
+    await expect(block(id)).toHaveAttribute('data-topic', 'search');
+  await expect(block('intro')).not.toHaveAttribute('data-topic');
+  await expect(block('outside')).not.toHaveAttribute('data-topic');
+  await expect(surfaces).toHaveCount(2);
+  // ⌘Z takes the mark back in one step.
+  await expect(block('search')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(block('search').locator('.structured-topic-chip')).toHaveCount(0);
+  await expect(block('find')).not.toHaveAttribute('data-topic');
+  await expect(surfaces).toHaveCount(1);
+  // Turn into H3 on a topic clears it in the same op, with no dialog.
+  await open('billing');
+  await menu.getByRole('menuitem', { name: 'Turn into' }).click();
+  await menu.getByRole('menuitem', { name: 'Heading 3' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect
+    .poll(lastProps)
+    .toEqual({ op: 'props', id: 'billing', set: { level: 3 }, unset: ['topic'] });
+  await expect(surfaces).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(surfaces).toHaveCount(1);
+  // Remove topic asks nothing.
+  await open('billing');
+  await menu.getByRole('menuitem', { name: 'Remove topic' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(lastProps).toMatchObject({ id: 'billing', unset: ['topic'] });
+  await expect(block('billing').locator('.structured-topic-chip')).toHaveCount(0);
+  await expect(surfaces).toHaveCount(0);
+});
+
+test('a topic surface follows a block moved in and out within a frame, under selection and drag (#7243)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'topics');
+  // Every write to the surfaces, counted from the start: measuring settles after each change.
+  await page.evaluate(() => {
+    const counted = window as unknown as { surfaceWrites: number };
+    counted.surfaceWrites = 0;
+    new MutationObserver((records) => (counted.surfaceWrites += records.length)).observe(
+      document.querySelector('.structured-topic-surfaces')!,
+      { subtree: true, attributes: true },
+    );
+  });
+  const frames = () =>
+    page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+  const writes = () =>
+    page.evaluate(() => (window as unknown as { surfaceWrites: number }).surfaceWrites);
+  const settles = async () => {
+    await frames();
+    const now = await writes();
+    await frames();
+    await frames();
+    expect(await writes()).toBe(now);
+  };
+  const block = (id: string) => host.locator(`[data-block-id="${id}"]`);
+  const surface = host.locator('.structured-topic-surface[data-topic="billing"]');
+  // It runs from Billing's heading to its last block, 12px past each.
+  const edges = async (last: string) => {
+    const area = (await surface.boundingBox())!;
+    const top = (await block('billing').boundingBox())!;
+    const end = (await block(last).boundingBox())!;
+    return [top.y - area.y, area.y + area.height - (end.y + end.height)].map(Math.round);
+  };
+  await expect.poll(() => edges('audit')).toEqual([12, 12]);
+  // Moving Outside up into the topic, then back down out of it: the frame after the block lands,
+  // the surface already ends 12px under the topic's new last block.
+  const follow = (joins: boolean) =>
+    page.evaluate((joins) => {
+      const body = document.querySelector('.tmt-block-doc-body')!;
+      (window as unknown as { follow: Promise<number> }).follow = new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          const outside = document.querySelector<HTMLElement>('[data-block-id="outside"]')!;
+          if ((outside.dataset.topic === 'billing') !== joins) return;
+          observer.disconnect();
+          requestAnimationFrame(() => {
+            const last = joins ? outside : document.querySelector('[data-block-id="audit"]')!;
+            const area = document
+              .querySelector('.structured-topic-surface[data-topic="billing"]')!
+              .getBoundingClientRect();
+            resolve(Math.round(area.bottom - last.getBoundingClientRect().bottom));
+          });
+        });
+        observer.observe(body, { subtree: true, attributeFilter: ['data-topic'] });
+      });
+    }, joins);
+  const followed = () =>
+    page.evaluate(() => (window as unknown as { follow: Promise<number> }).follow);
+  await follow(true);
+  await block('outside').hover();
+  await block('outside').getByRole('button', { name: 'Block actions' }).click();
+  await page
+    .getByRole('menu', { name: 'Block actions' })
+    .getByRole('menuitem', { name: /Move up/ })
+    .click();
+  expect(await followed()).toBe(12);
+  await expect(block('outside')).toHaveAttribute('data-topic', 'billing');
+  await follow(false);
+  await expect(block('outside')).toBeFocused();
+  await page.keyboard.press('Alt+Shift+ArrowDown');
+  expect(await followed()).toBe(12);
+  await expect(block('outside')).not.toHaveAttribute('data-topic');
+  await expect.poll(() => edges('audit')).toEqual([12, 12]);
+  await settles();
+  expect(await writes()).toBeLessThanOrEqual(8);
+  // A selected block inside the topic shows its selection, not the surface under it.
+  await block('audit').hover();
+  await block('audit').getByRole('button', { name: 'Block actions' }).click();
+  await page.keyboard.press('Escape');
+  await expect(block('audit')).toHaveAttribute('data-selected', '');
+  const audit = (await block('audit').boundingBox())!;
+  const selection = channels(
+    await block('audit').evaluate((node) => getComputedStyle(node).backgroundColor),
+  );
+  // Clear of the block's rounded corners and of its text, which ends well short of the column.
+  const inside = await paintedAt(page, audit.x + audit.width - 12, audit.y + audit.height / 2);
+  expect(inside, `selection ${selection}`).toEqual(selection);
+  // Dragging Find within the topic: the drop line paints over the surface.
+  await block('find').hover();
+  const grip = block('find').locator('[data-grip]');
+  const from = (await grip.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 4, audit.y + audit.height - 2, { steps: 8 });
+  const line = host.locator('[data-slot="block-drop"]');
+  await expect(line).toHaveCount(1);
+  const drop = (await line.boundingBox())!;
+  const accent = channels(await line.evaluate((node) => getComputedStyle(node).backgroundColor));
+  expect(
+    near(await paintedAt(page, drop.x + drop.width / 2, drop.y + drop.height / 2), accent),
+  ).toBe(true);
+  await page.mouse.up();
+  // A surface whose topic has no block left hides once, and its own writes wake nothing.
+  await settles();
+  const before = await writes();
+  await page.evaluate(() => {
+    for (const node of document.querySelectorAll('.tmt-block[data-topic="billing"]'))
+      node.removeAttribute('data-topic');
+  });
+  await expect(surface).toBeHidden();
+  await settles();
+  expect((await writes()) - before).toBeLessThanOrEqual(2);
+});
+
 test('the handle opens the block menu, moves and duplicates, and its grip drags a block', async ({
   page,
 }) => {
@@ -550,7 +1170,9 @@ test('the handle opens the block menu, moves and duplicates, and its grip drags 
   await expect.poll(ids).toEqual(['p', 'e', 'h', 't']);
   await expect(host.locator('[data-slot="block-drop"]')).toHaveCount(0);
   await expect(ghost).toHaveCount(0);
-  // A heading's menu also sets its section (#6619): Mark as done, then back to automatic.
+  // A heading's menu also sets its section (#6619): out of progress, then back to automatic. A
+  // section is counted from its to-dos, so nothing marks it done (#6997). An H2 can also become a
+  // topic (#7243).
   await heading.hover();
   await host.getByRole('button', { name: 'Block actions' }).click();
   await expect(menu.getByRole('menuitem')).toHaveText([
@@ -559,16 +1181,16 @@ test('the handle opens the block menu, moves and duplicates, and its grip drags 
     /Duplicate/,
     'Turn into',
     /Delete/,
-    'Mark as done',
+    'Mark as topic',
     'Not progress',
   ]);
-  await menu.getByRole('menuitem', { name: 'Mark as done' }).click();
+  await menu.getByRole('menuitem', { name: 'Not progress' }).click();
   await expect
     .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'props').at(-1)))
-    .toMatchObject({ id: 'h', set: { progress: 'done' } });
+    .toMatchObject({ id: 'h', set: { progress: 'off' } });
   await heading.hover();
   await host.getByRole('button', { name: 'Block actions' }).click();
-  await expect(menu.getByRole('menuitem').filter({ hasText: /Mark as done/ })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem').filter({ hasText: /Not progress/ })).toHaveCount(0);
   await menu.getByRole('menuitem', { name: 'Count automatically' }).click();
   await expect
     .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'props').at(-1)))
@@ -600,6 +1222,7 @@ test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z 
     'Heading 3',
     'List',
     'To-do',
+    'Quote',
     'Callout',
     'Code',
   ]);
@@ -714,7 +1337,7 @@ test('the insert menu keeps the keys’ row under a resting pointer and takes a 
   await editor.press('/');
   const insert = page.getByRole('listbox', { name: 'Insert a block' });
   await restingHover(insert.getByRole('option', { name: /Table/ }));
-  await expect(insert.getByRole('option', { selected: true })).toHaveText(/Paragraph/);
+  await expect(insert.getByRole('option', { selected: true })).toHaveText('TextPlain text/text');
   await insert.getByRole('option', { name: /Table/ }).hover();
   await expect(insert.getByRole('option', { selected: true })).toHaveText(/Table/);
 });
@@ -1454,17 +2077,469 @@ test('marks draw at rest, toggle with the format keys and link a pasted URL', as
   await expect(rest.getByRole('link')).toHaveCount(0);
 });
 
+test('a bare URL links on a space, on Enter and on paste, and undo takes the link back first (#7202)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const first = plan.locator('[data-block-id="p"]');
+  await first.click();
+  const editor = first.locator('[contenteditable="true"]');
+  await editor.press('End');
+  const links = () =>
+    page.evaluate(() => window.sent.filter((op) => 'format' in op && op.format.mark === 'link'));
+  const link = (id: string, from: number, to: number, value: string | null) => ({
+    op: 'text',
+    id,
+    format: { from, to, mark: 'link', value },
+  });
+  // The space after the URL links it, without the sentence's full stop.
+  await editor.pressSequentially(' See https://example.com/a.', { delay: 20 });
+  await editor.press('Space');
+  await expect.poll(links).toEqual([link('p', 20, 41, 'https://example.com/a')]);
+  await expect(editor.getByText('https://example.com/a', { exact: true })).toHaveCSS(
+    'text-decoration-line',
+    'underline',
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. See https://example.com/a. ');
+  // ⌘Z takes the link back and keeps the text.
+  await editor.press('ControlOrMeta+z');
+  await expect
+    .poll(links)
+    .toEqual([link('p', 20, 41, 'https://example.com/a'), link('p', 20, 41, null)]);
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. See https://example.com/a. ');
+  // Enter after a URL links it in the block it stays in; the URL taken back stays plain.
+  const blocks = plan.locator('[data-block-id]');
+  const count = await blocks.count();
+  await editor.press('End');
+  await editor.pressSequentially('and http://b.example', { delay: 20 });
+  await editor.press('Enter');
+  await expect
+    .poll(links)
+    .toEqual([
+      link('p', 20, 41, 'https://example.com/a'),
+      link('p', 20, 41, null),
+      link('p', 47, 63, 'http://b.example'),
+    ]);
+  await expect(blocks).toHaveCount(count + 1);
+  const next = blocks.nth(2);
+  const id = (await next.getAttribute('data-block-id'))!;
+  await expect(next.locator('[contenteditable="true"]')).toBeFocused();
+  // A URL pasted at the caret is linked too.
+  await next.locator('[contenteditable="true"]').evaluate((node) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'docs: https://c.example/x');
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect
+    .poll(() => page.evaluate((one) => window.serveText(one), id))
+    .toBe('docs: https://c.example/x');
+  await expect
+    .poll(async () => (await links()).at(-1))
+    .toEqual(link(id, 6, 25, 'https://c.example/x'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(first.getByRole('link')).toHaveText(['http://b.example']);
+  await expect(next.getByRole('link')).toHaveText(['https://c.example/x']);
+});
+
+test('a narrow table never breaks a column heading inside a word (#7235)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const host = await mountFixture(page);
+  await page.evaluate(() =>
+    window.agentBatch([
+      {
+        op: 'insert',
+        id: 'options',
+        type: 'table',
+        parent: 'root',
+        after: null,
+        props: {
+          columns: [
+            { id: 'option', name: 'Option' },
+            { id: 'phone', name: 'Phone' },
+            { id: 'cost', name: 'Cost' },
+          ],
+        },
+      },
+      ...[
+        ['List', 'Reads well', 'Small'],
+        ['Grid', 'Two columns, cramped', 'Medium'],
+        ['List and grid toggle', 'Reads well', 'Large'],
+      ].map(([option, phone, cost], index) => ({
+        op: 'table' as const,
+        id: 'options',
+        action: 'add-row' as const,
+        row: `option-${index}`,
+        cells: { option: option!, phone: phone!, cost: cost! },
+      })),
+    ]),
+  );
+  const headings = host.locator('[data-block-id="options"] thead th:not([data-row-actions])');
+  // Each column name lies on one line box: the column is never narrower than its word.
+  const lines = () =>
+    headings.evaluateAll((cells) =>
+      cells.map((cell) => {
+        const name = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode()!;
+        const range = document.createRange();
+        range.selectNodeContents(name);
+        return {
+          text: name.textContent,
+          lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+        };
+      }),
+    );
+  const named = (...names: string[]) => names.map((text) => ({ text, lines: 1 }));
+  await expect.poll(lines).toEqual(named('Option', 'Phone', 'Cost'));
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    expect(await lines()).toEqual(named('Option', 'Phone', 'Cost'));
+    // A cell still wraps between its words.
+    await expect(
+      host.locator(
+        '[data-block-id="options"] [data-cell-row="option-2"][data-cell-column="option"]',
+      ),
+    ).toHaveText('List and grid toggle');
+    if (process.env.COLAB_CAPTURE_DIR)
+      await host
+        .locator('[data-block-id="options"]')
+        .screenshot({ path: capturePath(`table-heading-390-${colorScheme}.png`) });
+  }
+  // A heading word wider than the table scrolls the table sideways inside its own frame.
+  await page.evaluate(() =>
+    window.agentBatch([
+      {
+        op: 'props',
+        id: 'options',
+        set: {
+          columns: [
+            { id: 'option', name: 'Option' },
+            { id: 'phone', name: 'Internationalisation_configuration_identifier' },
+            { id: 'cost', name: 'Cost' },
+          ],
+        },
+        unset: [],
+      },
+    ]),
+  );
+  await expect
+    .poll(lines)
+    .toEqual(named('Option', 'Internationalisation_configuration_identifier', 'Cost'));
+  const frame = host.locator('[data-block-id="options"] .tmt-block-table');
+  const fits = await frame.evaluate((element) => ({
+    scrolls: element.scrollWidth > element.clientWidth,
+    inside: element.getBoundingClientRect().right <= document.documentElement.clientWidth,
+    page: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+  }));
+  expect(fits).toEqual({ scrolls: true, inside: true, page: true });
+});
+
+test('a table cell draws its marks, and a URL typed into it links once the cell is saved (#7202)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page, 'spec');
+  const table = host.locator('[data-block-id="table"]');
+  const cell = (row: string) => table.locator(`[data-cell-row="${row}"][data-cell-column="use"]`);
+  await expect(cell('r3').locator('strong')).toHaveText('唯一');
+  await expect(cell('r3').locator('em')).toHaveText('其他');
+  await expect(cell('r3').locator('code')).toHaveText('區塊');
+  await expect(cell('r3')).toHaveText('唯一能放其他區塊的區塊');
+  await table.getByText('一般文字').click();
+  const editor = table.locator('[contenteditable="true"]');
+  await editor.press('End');
+  await editor.pressSequentially(' https://example.com/cell.', { delay: 20 });
+  await editor.press('Escape');
+  await expect
+    .poll(() => page.evaluate(() => window.sent.at(-1)))
+    .toEqual({
+      op: 'table',
+      id: 'table',
+      action: 'set-cell',
+      row: 'r2',
+      column: 'use',
+      text: '一般文字 https://example.com/cell.',
+      base: '一般文字',
+      overlap: 'both',
+      autolink: true,
+      markdown: true,
+    });
+  await expect(editor).toHaveCount(0);
+  const link = cell('r2').getByRole('link');
+  await expect(link).toHaveText('https://example.com/cell');
+  await expect(link).toHaveAttribute('href', 'https://example.com/cell');
+  await expect(cell('r2')).toHaveText('一般文字 https://example.com/cell.');
+});
+
+test('typed Markdown converts on its closing delimiter, ⌘⇧S strikes, and undo gives the literal back (#7218)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  const formats = () => page.evaluate(() => window.sent.filter((op) => 'format' in op));
+  const serve = () => page.evaluate(() => window.serveText('p'));
+  // The second `*` of the closer converts: the delimiters go and the word is bold, as one step
+  // after the typing.
+  await editor.press('End');
+  await editor.pressSequentially(' **go*', { delay: 20 });
+  await expect.poll(formats).toEqual([]);
+  await editor.pressSequentially('*', { delay: 20 });
+  await expect.poll(serve).toBe('Ship the stack. go');
+  await expect
+    .poll(formats)
+    .toEqual([{ op: 'text', id: 'p', format: { from: 16, to: 18, mark: 'bold', value: true } }]);
+  await expect(editor.locator('strong')).toHaveText('go');
+  // Typing on after it is plain text again.
+  await editor.pressSequentially(' and ~~old~~', { delay: 20 });
+  await expect.poll(serve).toBe('Ship the stack. go and old');
+  await expect
+    .poll(async () => (await formats()).at(-1))
+    .toEqual({ op: 'text', id: 'p', format: { from: 23, to: 26, mark: 'strike', value: true } });
+  await expect(editor.getByText('old', { exact: true })).toHaveCSS(
+    'text-decoration-line',
+    'line-through',
+  );
+  // ⌘Z gives the literal characters back, then takes the typing.
+  await editor.press('ControlOrMeta+z');
+  await expect.poll(serve).toBe('Ship the stack. go and ~~old~~');
+  await expect(editor).toHaveText('Ship the stack. go and ~~old~~');
+  await expect(editor.locator('strong')).toHaveText('go');
+  // A snake_case word and a lone asterisk stay as typed.
+  await editor.press('End');
+  await editor.pressSequentially(' snake_case_name 2 * 3', { delay: 20 });
+  await expect.poll(serve).toBe('Ship the stack. go and ~~old~~ snake_case_name 2 * 3');
+  // ⌘⇧S strikes the selection; again takes it off.
+  await editor.press('Home');
+  for (let i = 0; i < 4; i++) await editor.press('Shift+ArrowRight');
+  await editor.press('ControlOrMeta+Shift+s');
+  await expect
+    .poll(async () => (await formats()).at(-1))
+    .toEqual({ op: 'text', id: 'p', format: { from: 0, to: 4, mark: 'strike', value: true } });
+  await expect(editor.getByText('Ship', { exact: true })).toHaveCSS(
+    'text-decoration-line',
+    'line-through',
+  );
+  await editor.press('ControlOrMeta+Shift+s');
+  await expect
+    .poll(async () => (await formats()).at(-1))
+    .toEqual({ op: 'text', id: 'p', format: { from: 0, to: 4, mark: 'strike', value: false } });
+  // At rest the bold word draws as it did in the editor.
+  await editor.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(block.locator('strong')).toHaveText('go');
+  await expect(block.locator('s')).toHaveCount(0);
+});
+
+test('typed Markdown keeps up with keys typed while a save is on its way (#7218)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  await editor.press('End');
+  // The serve holds every commit: both closers and the keys after them wait behind one save.
+  await page.evaluate(() => window.holdServe(true));
+  await editor.pressSequentially(' `a` `b` x', { delay: 20 });
+  await page.evaluate(() => window.holdServe(false));
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the stack. a b x');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.sent.flatMap((op) =>
+          'format' in op && op.format.mark === 'code' ? [op.format] : [],
+        ),
+      ),
+    )
+    .toEqual([
+      { from: 16, to: 17, mark: 'code', value: true },
+      { from: 18, to: 19, mark: 'code', value: true },
+    ]);
+  // The caret stayed where the person was typing.
+  await editor.pressSequentially('Y', { delay: 20 });
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. a b xY');
+  await expect(editor.locator('code')).toHaveText(['a', 'b']);
+});
+
+test('⌘K adds, edits, removes and opens a link, refuses a script URL, and Escape returns to the text (#7218)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  const dialog = plan.getByRole('dialog', { name: 'Link' });
+  const field = dialog.getByRole('textbox', { name: 'Link' });
+  const links = () =>
+    page.evaluate(() => window.sent.filter((op) => 'format' in op && op.format.mark === 'link'));
+  const link = (value: string | null) => ({
+    op: 'text',
+    id: 'p',
+    format: { from: 9, to: 14, mark: 'link', value },
+  });
+  // The popover's states for the visual review, at both widths in both themes.
+  const shoot = async (state: string) => {
+    if (!process.env.COLAB_CAPTURE_DIR) return;
+    const size = page.viewportSize()!;
+    for (const width of [1440, 390])
+      for (const theme of ['light', 'dark']) {
+        await page.setViewportSize({ width, height: 700 });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: capturePath(`link-popover-${state}-${width}-${theme}.png`) });
+      }
+    await page.setViewportSize(size);
+    await page.evaluate(() => delete document.documentElement.dataset.theme);
+  };
+  // The caret outside any link: ⌘K does nothing.
+  await editor.press('Home');
+  await editor.press('ControlOrMeta+k');
+  await expect(dialog).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  // On "stack": the field takes the focus; a script URL is refused and writes nothing.
+  await editor.press('End');
+  await editor.press('ArrowLeft');
+  for (let i = 0; i < 5; i++) await editor.press('Shift+ArrowLeft');
+  await editor.press('ControlOrMeta+k');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('');
+  // The text it is for stays marked while the field has the focus.
+  const target = () =>
+    page.evaluate(() =>
+      [...(CSS.highlights.get('tmt-block-link-target') ?? [])].map((range) => range.toString()),
+    );
+  await expect.poll(target).toEqual(['stack']);
+  await expect(dialog.getByRole('button', { name: 'Remove link' })).toHaveCount(0);
+  await field.fill('javascript:alert(1)');
+  await field.press('Enter');
+  await expect(dialog.getByText('A link starts with https://, http:// or mailto:')).toBeVisible();
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  expect(await links()).toEqual([]);
+  await shoot('refused');
+  // Escape closes it and gives the text its focus and selection back.
+  await field.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(target).toEqual([]);
+  await expect(editor).toBeFocused();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('stack');
+  // Apply links the selection.
+  await editor.press('ControlOrMeta+k');
+  await field.fill('https://example.com/stack');
+  await shoot('add');
+  await field.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(links).toEqual([link('https://example.com/stack')]);
+  await expect(editor).toBeFocused();
+  await expect(editor.getByText('stack', { exact: true })).toHaveCSS(
+    'text-decoration-line',
+    'underline',
+  );
+  // The caret in the link: ⌘K selects it and edits it in place.
+  await editor.press('ArrowLeft');
+  await editor.press('ArrowRight');
+  await editor.press('ControlOrMeta+k');
+  await expect(field).toHaveValue('https://example.com/stack');
+  await shoot('edit');
+  await field.fill('https://example.com/v2');
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await expect
+    .poll(links)
+    .toEqual([link('https://example.com/stack'), link('https://example.com/v2')]);
+  // Open goes through the page's trusted path.
+  await editor.press('ArrowLeft');
+  await editor.press('ArrowRight');
+  await editor.press('ControlOrMeta+k');
+  await dialog.getByRole('button', { name: 'Open' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.opened))
+    .toEqual([{ href: 'https://example.com/v2', newTab: true }]);
+  // Remove link takes it off.
+  await editor.click();
+  await editor.press('End');
+  await editor.press('ArrowLeft');
+  await editor.press('ArrowLeft');
+  await editor.press('ControlOrMeta+k');
+  await dialog.getByRole('button', { name: 'Remove link' }).click();
+  await expect
+    .poll(links)
+    .toEqual([link('https://example.com/stack'), link('https://example.com/v2'), link(null)]);
+  await editor.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(block.getByRole('link')).toHaveCount(0);
+  await expect(block).toHaveText('Ship the stack.');
+});
+
+test('pasted Markdown and spans draw every new mark from its token in light and dark (#7218)', async ({
+  page,
+}) => {
+  const plan = await mountFixture(page);
+  const block = plan.locator('[data-block-id="p"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  await editor.press('End');
+  await editor.evaluate((node) => {
+    const data = new DataTransfer();
+    data.setData(
+      'text/plain',
+      ' [red]{.color-red} [lit]{.highlight-yellow} [under]{.underline} ~~gone~~ `**kept**`',
+    );
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. red lit under gone **kept**');
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.sent.flatMap((op) => ('format' in op ? [op.format] : []))),
+    )
+    .toEqual([
+      { from: 16, to: 19, mark: 'color', value: 'red' },
+      { from: 20, to: 23, mark: 'highlight', value: 'yellow' },
+      { from: 24, to: 29, mark: 'underline', value: true },
+      { from: 30, to: 34, mark: 'strike', value: true },
+      { from: 35, to: 43, mark: 'code', value: true },
+    ]);
+  await editor.press('Escape');
+  await page.keyboard.press('Escape');
+  const red = block.locator('[data-color="red"]');
+  const lit = block.locator('mark[data-highlight="yellow"]');
+  await expect(red).toHaveText('red');
+  await expect(lit).toHaveText('lit');
+  await expect(block.locator('u')).toHaveText('under');
+  await expect(block.locator('s')).toHaveText('gone');
+  await expect(block.locator('code')).toHaveText('**kept**');
+  for (const [theme, color, surface] of [
+    ['light', 'rgb(179, 58, 42)', 'rgb(248, 237, 201)'],
+    ['dark', 'rgb(236, 138, 122)', 'rgb(68, 56, 24)'],
+  ] as const) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await expect(red).toHaveCSS('color', color);
+    await expect(lit).toHaveCSS('background-color', surface);
+  }
+});
+
 test('numbered lists count their runs, Tab indents, and a to-do ticks', async ({ page }) => {
   const host = await mountFixture(page, 'spec');
   const marker = (id: string) =>
     host.locator(`[data-block-id="${id}"] .tmt-block-list-marker`).textContent();
-  expect(await Promise.all(['n1', 'n2', 'n3', 'n4'].map(marker))).toEqual(['1.', '1.', '2.', '2.']);
+  expect(await Promise.all(['n1', 'n2', 'n3', 'n4'].map(marker))).toEqual(['1.', 'a.', 'b.', '2.']);
   // Shift+Tab takes n3 out to the top level: it becomes 2 and n4 becomes 3.
   await host.locator('[data-block-id="n3"]').click();
   await host.locator('[data-block-id="n3"] [contenteditable="true"]').press('Shift+Tab');
   await expect
     .poll(() => Promise.all(['n1', 'n2', 'n3', 'n4'].map(marker)))
-    .toEqual(['1.', '1.', '2.', '3.']);
+    .toEqual(['1.', 'a.', '2.', '3.']);
   await expect
     .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'props')))
     .toEqual([{ op: 'props', id: 'n3', set: {}, unset: ['indent'] }]);
@@ -1481,6 +2556,256 @@ test('numbered lists count their runs, Tab indents, and a to-do ticks', async ({
   await expect
     .poll(() => page.evaluate(() => window.sent))
     .toEqual([{ op: 'props', id: 't', set: { checked: true }, unset: [] }]);
+});
+
+for (const width of [1440, 390]) {
+  test(`nested list levels and shared indent at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'spec');
+    const rows = ['n1', 'n2', 'n3', 'n4'].map((id) => host.locator(`[data-block-id="${id}"]`));
+    const [parent, child, next, sibling] = rows;
+    await child!.click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Shift+ArrowDown');
+    await expect(child!).toHaveAttribute('data-selected', '');
+    await expect(next!).toHaveAttribute('data-selected', '');
+    await page.keyboard.press('Tab');
+    await expect(child!).toHaveAttribute('aria-level', '3');
+    await expect(next!).toHaveAttribute('aria-level', '3');
+    await expect(child!.locator('.tmt-block-list-marker')).toHaveText('i.');
+    await expect(next!.locator('.tmt-block-list-marker')).toHaveText('ii.');
+    await expect(sibling!.locator('.tmt-block-list-marker')).toHaveText('2.');
+    await expect(child!).toHaveAttribute('role', 'listitem');
+    const owners = await host
+      .locator('[data-list-owner]')
+      .evaluateAll((lists) =>
+        lists.map((node) => node.getAttribute('aria-owns')?.split(' ') ?? []),
+      );
+    const itemIds = await Promise.all(rows.map((row) => row.getAttribute('id')));
+    expect(owners).toContainEqual(itemIds);
+    expect(await host.ariaSnapshot()).toMatch(/listitem[^\n]*level=3/);
+    const insets = await Promise.all(
+      [parent!, child!].map((row) =>
+        row
+          .locator('.tmt-block-list')
+          .evaluate((node) => getComputedStyle(node).paddingInlineStart),
+      ),
+    );
+    expect(insets).toEqual(['0px', width === 390 ? '32px' : '48px']);
+    await page.keyboard.press('Shift+Tab');
+    await expect(child!).toHaveAttribute('aria-level', '2');
+    await expect(next!).toHaveAttribute('aria-level', '2');
+    await next!.click();
+    const editor = next!.locator('[contenteditable="true"]');
+    await editor.press('ControlOrMeta+a');
+    await editor.press('Backspace');
+    await expect(editor).toHaveText('');
+    await expect.poll(() => page.evaluate(() => window.serveText('n3'))).toBe('');
+    await editor.press('Tab');
+    await expect(next!).toHaveAttribute('aria-level', '3');
+    await editor.press('Enter');
+    await expect(next!).toHaveAttribute('aria-level', '2');
+    await editor.press('Backspace');
+    await expect(next!).toHaveAttribute('aria-level', '1');
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveText('');
+
+    const captures = process.env.COLAB_LIST_CAPTURE_DIR;
+    if (captures) {
+      await mountFixture(page, 'spec');
+      await next!.click();
+      await editor.press('Tab');
+      await expect(next!.locator('.tmt-block-list-marker')).toHaveText('i.');
+      await editor.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(host.locator('[data-selected]')).toHaveCount(0);
+      await parent!.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+      await page.mouse.move(0, 0);
+      await page.screenshot({
+        path: `${captures}/list-levels-${width}.png`,
+        animations: 'disabled',
+      });
+    }
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`three bullet levels, aligned to-dos and numbering restart at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'lists');
+    const numbers = host.locator('[data-marker="number"] .tmt-block-list-marker');
+    await expect(numbers).toHaveText(['1.', 'a.', 'i.', 'b.', '2.', 'a.']);
+    const color = await numbers.first().evaluate((marker) => getComputedStyle(marker).color);
+    const bullets = await host
+      .locator('[data-marker="bullet"] .tmt-block-list-marker')
+      .evaluateAll((markers) =>
+        markers.map((marker) => {
+          const shape = getComputedStyle(marker, '::before');
+          return {
+            color: shape.color,
+            width: shape.width,
+            height: shape.height,
+            radius: shape.borderTopLeftRadius,
+            fill: shape.backgroundColor,
+            borderColor: shape.borderTopColor,
+            stroke: parseFloat(shape.borderTopWidth),
+          };
+        }),
+      );
+    const [solid, hollow, square] = bullets;
+    expect(bullets).toHaveLength(3);
+    expect(solid).toMatchObject({
+      color,
+      width: '6px',
+      height: '6px',
+      radius: '50%',
+      fill: color,
+      stroke: 0,
+    });
+    expect(hollow).toMatchObject({
+      color,
+      width: '7px',
+      height: '7px',
+      radius: '50%',
+      fill: 'rgba(0, 0, 0, 0)',
+      borderColor: color,
+    });
+    expect(hollow!.stroke).toBeGreaterThanOrEqual(1);
+    expect(square).toMatchObject({
+      color,
+      width: '5px',
+      height: '5px',
+      radius: '0px',
+      fill: color,
+      stroke: 0,
+    });
+
+    const checkboxStart = async (name: string) =>
+      (await host.getByRole('checkbox', { name, exact: true }).boundingBox())!.x;
+    const root = await checkboxStart('Prepare the release');
+    const one = await checkboxStart('Verify the example');
+    const two = await checkboxStart('Check the phone layout');
+    const step = width === 390 ? 16 : 24;
+    expect(one - root).toBeCloseTo(step);
+    expect(two - one).toBeCloseTo(step);
+    const captures = process.env.COLAB_LIST_CAPTURE_DIR;
+    if (captures) await page.screenshot({ path: `${captures}/lists-and-todos-${width}.png` });
+
+    const row = host.locator('[data-block-id="compare"]');
+    const column = host.locator('.tmt-block-doc-body');
+    await row.click();
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    const ring = await row.evaluate((block) => {
+      const rect = block.getBoundingClientRect();
+      const parent = block.closest('.tmt-block-doc-body')!;
+      const measure = parent.getBoundingClientRect();
+      const style = getComputedStyle(block);
+      const parentStyle = getComputedStyle(parent);
+      const offset = parseFloat(style.outlineOffset);
+      const stroke = parseFloat(style.outlineWidth);
+      const columnLeft = measure.left + parseFloat(parentStyle.paddingLeft);
+      const columnRight = measure.right - parseFloat(parentStyle.paddingRight);
+      return {
+        style: style.outlineStyle,
+        offset,
+        stroke,
+        columnLeft,
+        columnRight,
+        ringLeft: rect.left - offset - stroke,
+        ringRight: rect.right + offset + stroke,
+      };
+    });
+    await expect(column).toBeVisible();
+    expect(ring.style).toBe('solid');
+    expect(ring.stroke).toBeGreaterThan(0);
+    console.log(`list focus ring ${width}px ${JSON.stringify(ring)}`);
+    if (captures) await page.screenshot({ path: `${captures}/list-focus-${width}.png` });
+  });
+}
+
+for (const [marker, style] of [
+  ['-', 'bullet'],
+  ['*', 'bullet'],
+  ['1.', 'number'],
+] as const) {
+  test(`typed ${marker} creates a ${style} list and Undo restores it as text`, async ({ page }) => {
+    const host = await mountFixture(page);
+    const row = host.locator('[data-block-id="p"]');
+    await row.click();
+    const editor = row.locator('[contenteditable="true"]');
+    await editor.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home');
+    await editor.pressSequentially(marker + ' ');
+    await expect(row).toHaveAttribute('data-kind', 'list-item');
+    await expect(row.locator('.tmt-block-list')).toHaveAttribute('data-marker', style);
+    await expect(editor).toHaveText('Ship the stack.');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(row).toHaveAttribute('data-kind', 'text');
+    await expect
+      .poll(() => page.evaluate(() => window.serveText('p')))
+      .toBe(marker + ' Ship the stack.');
+  });
+}
+
+for (const [label, shortcut, style] of [
+  ['Bulleted list', '-', 'bullet'],
+  ['Numbered list', '1.', 'number'],
+] as const) {
+  test(`the insert menu creates a ${label.toLowerCase()}`, async ({ page }) => {
+    const host = await mountFixture(page);
+    await host.locator('[data-block-id="e"]').click();
+    const editor = host.locator('[data-block-id="e"] [contenteditable="true"]');
+    await editor.pressSequentially('/' + shortcut);
+    const menu = host.getByRole('listbox', { name: 'Insert a block' });
+    await expect(menu.getByRole('option', { selected: true })).toHaveText(new RegExp(label));
+    await editor.press('Enter');
+    await expect(menu).toHaveCount(0);
+    await expect(host.locator(`.tmt-block-list[data-marker="${style}"]`)).toHaveCount(1);
+    await expect
+      .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'insert')))
+      .toMatchObject([{ type: 'list', props: { style } }]);
+  });
+}
+
+test('nested HTML paste assigns a checkbox only to its own item', async ({ page }) => {
+  const host = await mountFixture(page);
+  const row = host.locator('[data-block-id="e"]');
+  await row.click();
+  const editor = row.locator('[contenteditable="true"]');
+  await editor.evaluate((element) => {
+    const data = new DataTransfer();
+    data.setData(
+      'text/html',
+      '<ul><li>Plan<ol><li>Links<ul><li><input type="checkbox" checked>Verify</li></ul></li></ol></li></ul>',
+    );
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(host.getByRole('listitem', { name: 'list: Plan' })).toHaveAttribute(
+    'aria-level',
+    '1',
+  );
+  await expect(host.getByRole('listitem', { name: 'list: Links' })).toHaveAttribute(
+    'aria-level',
+    '2',
+  );
+  const todo = host.getByRole('listitem', { name: 'todo: Verify' });
+  await expect(todo).toHaveAttribute('aria-level', '3');
+  await expect(todo.getByRole('checkbox', { name: 'Verify' })).toBeChecked();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.sent.filter((op) => op.op === 'insert').map(({ type, props }) => [type, props]),
+      ),
+    )
+    .toEqual([
+      ['list', { style: 'bullet' }],
+      ['list', { style: 'number', indent: 1 }],
+      ['todo', { checked: true, indent: 2 }],
+    ]);
 });
 
 test('a work bundle and page views draw owner data only while the page is owner-only', async ({
@@ -2068,6 +3393,20 @@ test("a diagram's source is edited in place: Enter is a line feed, and a fixed s
   await expect(hint).toHaveCount(0);
 });
 
+test('a refused diagram shows its reason without loading Mermaid (#7025)', async ({ page }) => {
+  const drawer = /diagram-draw|mermaid|dompurify/;
+  const loaded: string[] = [];
+  page.on('request', (request) => {
+    if (drawer.test(request.url())) loaded.push(request.url());
+  });
+  const host = await mountFixture(page, 'unsupported-diagram');
+  const diagram = host.locator('[data-block-id="other"]');
+  await expect(diagram.getByRole('status')).toHaveText(text.diagram.kind);
+  await expect(diagram.locator('.structured-diagram')).toHaveAttribute('data-state', 'refused');
+  await expect(diagram.locator('svg')).toHaveCount(0);
+  expect(loaded).toEqual([]);
+});
+
 test('a page without a diagram never loads the diagram drawer (#6746)', async ({ page }) => {
   const loaded: string[] = [];
   page.on('request', (request) => {
@@ -2112,30 +3451,37 @@ test('a mockup renders only in an opaque sandboxed frame, never in the page', as
   await expect.poll(async () => (await frame.boundingBox())!.height).toBeGreaterThan(40);
   expect((await frame.boundingBox())!.height).toBeLessThan(400);
   await expect(host.locator('[contenteditable="true"]')).toHaveCount(0);
-  // The stage's theme control paints the frame: Light and Dark are the stage's, Viewer the app's.
+  // The stage's theme control paints the frame: Light and Dark are the stage's; the pressed one
+  // pressed again follows the app (#7244).
   const html = mock.frameLocator('iframe').locator('html');
   await expect(html).toHaveAttribute('data-theme', 'light');
-  await mock.getByRole('button', { name: 'Mockup settings', exact: true }).click();
   const themes = mock.getByRole('group', { name: 'Theme' });
+  // The same frame takes the new theme: it is not drawn again.
+  await frame.evaluate((node) => (node.dataset.probe = 'first'));
   await themes.getByRole('button', { name: 'Dark' }).click();
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await expect(html).toHaveAttribute('data-colab-scheme', 'dark');
+  await expect(mock.locator('iframe[data-probe="first"]')).toHaveCount(1);
   await themes.getByRole('button', { name: 'Light' }).click();
   await expect(html).toHaveAttribute('data-theme', 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(html).toHaveAttribute('data-theme', 'light');
-  await themes.getByRole('button', { name: 'Viewer' }).click();
+  await themes.getByRole('button', { name: 'Light' }).click();
+  await expect(themes.getByRole('button', { name: 'Light' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
   await expect(html).toHaveAttribute('data-theme', 'dark');
-  // The sheet insets its content, as the DS stage does.
-  const sheet = await mock.locator('.tmt-block-mockup-frame').boundingBox();
+  // The frame fills its stage: the page inside draws to the stage's edges.
+  const sheet = await mock.locator('.tmt-block-mockup-stage').boundingBox();
   const inner = await frame.boundingBox();
-  expect(inner!.x - sheet!.x).toBeGreaterThanOrEqual(8);
-  expect(sheet!.y + sheet!.height - (inner!.y + inner!.height)).toBeGreaterThanOrEqual(8);
+  expect(inner!.x).toBeCloseTo(sheet!.x, 0);
+  expect(inner!.width).toBeCloseTo(sheet!.width, 0);
 });
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`a mockup lines up with the text, folds its settings, and opens at full size when scaled past reading at ${width} ${theme} (#6749)`, async ({
+    test(`a mockup is a card in line with the text, its toolbar always showing, and opens full screen at ${width} ${theme} (#7244)`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -2146,33 +3492,35 @@ for (const width of [1440, 390])
       const heading = (frame: import('@playwright/test').Locator) =>
         frame.frameLocator('iframe').getByRole('heading', { name: '手機上的區塊選單' });
       await expect(heading(mock)).toBeVisible();
-      // The preview's edges are the text column's, at any stage width.
+      // The card's edges are the text column's, at any stage width.
       const edges = async (locator: import('@playwright/test').Locator) => {
         const box = (await locator.boundingBox())!;
         return [Math.round(box.x), Math.round(box.x + box.width)];
       };
       const paragraph = host.locator('.tmt-block-doc-body > .tmt-block[data-kind="text"]').first();
       const column = await edges(paragraph);
+      // The card fills the block's content box, as the text does its own (8px block padding).
+      const card = mock.locator('.tmt-block-mockup');
+      const inset = (box: number[]) => [box[0]! + 8, box[1]! - 8];
       expect(await edges(mock)).toEqual(column);
-      // Read first: one settings control, and the toolbar under it on request.
-      const settings = mock.getByRole('button', { name: 'Mockup settings', exact: true });
-      const themes = mock.getByRole('group', { name: 'Theme' });
-      await expect(themes).toBeHidden();
-      // The control is a 24px target at least, with the design system's focus ring, and the
-      // keyboard reaches it before the stage's frame.
-      const target = (await settings.boundingBox())!;
-      expect(target.width).toBeGreaterThanOrEqual(24);
-      expect(target.height).toBeGreaterThanOrEqual(24);
-      await mock.locator('.tmt-block-mockup-viewport').evaluate((node) => {
+      expect(await edges(card)).toEqual(inset(column));
+      // The toolbar shows without asking; the keyboard reaches it before the stage's frame, with
+      // the design system's focus ring.
+      const toolbar = mock.getByRole('toolbar', { name: 'Mockup settings' });
+      await expect(toolbar).toBeVisible();
+      const open = toolbar.getByRole('button', { name: 'Full screen' });
+      await expect(open).toBeVisible();
+      await mock.locator('.tmt-block-mockup-well').evaluate((node) => {
         const stop = document.createElement('button');
         stop.dataset.probe = '';
         node.closest('[data-block-id]')!.before(stop);
         stop.focus();
       });
       await page.keyboard.press('Tab');
-      await expect(settings).toBeFocused();
+      const auto = toolbar.getByRole('button', { name: 'Auto' });
+      await expect(auto).toBeFocused();
       expect(
-        await settings.evaluate((node) => {
+        await auto.evaluate((node) => {
           const style = getComputedStyle(node);
           const ring = getComputedStyle(document.documentElement).getPropertyValue(
             '--tmt-ui-focus-width',
@@ -2198,28 +3546,27 @@ for (const width of [1440, 390])
         });
       };
       await shot('read');
-      await settings.click();
-      await expect(settings).toHaveAttribute('aria-expanded', 'true');
-      await expect(themes).toBeVisible();
-      // A 390 stage reads at its size, or nearly on a phone: no full-size view.
-      const open = mock.getByRole('button', { name: 'Open at full size' });
-      await expect(open).toHaveCount(0);
-      await mock.getByRole('button', { name: '1440' }).click();
-      expect(await edges(mock)).toEqual(column);
+      // 1440 scales to the column and keeps to it; its viewport is the scaled stage exactly.
+      await toolbar.getByRole('button', { name: '1440' }).click();
+      expect(await edges(card)).toEqual(inset(column));
+      await expect
+        .poll(() =>
+          mock.locator('.tmt-block-mockup-viewport').evaluate((viewport) => {
+            const frame = viewport.querySelector('iframe')!;
+            const scale = viewport.getBoundingClientRect().width / 1440;
+            return Math.abs(viewport.getBoundingClientRect().height - frame.offsetHeight * scale);
+          }),
+        )
+        .toBeLessThan(1);
       if (width === 1440) {
         // On a stage wider than the prose measure (the layout fixture's 1100px), the text keeps
-        // its measure and the preview keeps to it.
+        // its measure and the card keeps to it.
         await host.evaluate((node) => (node.style.maxWidth = '1100px'));
         await expect.poll(() => paragraph.evaluate((node) => node.clientWidth)).toBe(720);
-        expect(await edges(mock)).toEqual(await edges(paragraph));
+        expect(await edges(card)).toEqual(inset(await edges(paragraph)));
         await host.evaluate((node) => (node.style.maxWidth = '720px'));
       }
-      // 1440 in the column is scaled past reading: the full-size view draws it at its own width.
-      await expect(open).toBeVisible();
-      await shot('settings');
-      await settings.click();
-      await expect(themes).toBeHidden();
-      await expect(open).toBeVisible();
+      await shot('1440');
       await open.click();
       const view = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
       await expect(heading(view)).toBeVisible();
@@ -2234,7 +3581,7 @@ for (const width of [1440, 390])
         .poll(() =>
           view.locator('.tmt-block-mockup-stage').evaluate((node) => {
             const frame = node.querySelector('iframe')!;
-            return frame.offsetHeight > 40 && node.clientHeight >= frame.offsetHeight;
+            return frame.offsetHeight > 40 && node.clientHeight === frame.offsetHeight;
           }),
         )
         .toBe(true);
@@ -2244,16 +3591,305 @@ for (const width of [1440, 390])
         await mock.locator('.tmt-block-mockup-viewport iframe').getAttribute('sandbox'),
       );
       expect(sandbox).not.toContain('allow-same-origin');
-      await expect(view.getByRole('button', { name: 'Close full-size view' })).toBeFocused();
+      await expect(view.getByRole('button', { name: 'Close full screen' })).toBeFocused();
       await shot('full', view);
       await page.keyboard.press('Escape');
       await expect(view).toHaveCount(0);
       await expect(open).toBeFocused();
-      // Closing removes the full-size frame: the block's is the page's only one.
+      // Closing removes the full-screen frame: the block's is the page's only one.
       await expect(page.locator('iframe')).toHaveCount(1);
       await expect(mock.locator('iframe')).toHaveCount(1);
       await expect(heading(mock)).toBeVisible();
     });
+
+/** The height inside a mockup's frame and of the stage that holds it. */
+async function mockupHeights(mock: import('@playwright/test').Locator) {
+  return mock.locator('.tmt-block-mockup-viewport').evaluate((viewport) => ({
+    viewport: Math.round(viewport.getBoundingClientRect().height),
+    frame: viewport.querySelector('iframe')!.offsetHeight,
+  }));
+}
+
+test('a stored mockup with no preset draws Auto: its markup at its natural size, centred, and no taller than it is (#7244)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      // A legacy height the page no longer reads; a card, a full-width root and a flex row whose
+      // children have no width of their own.
+      mockup: {
+        height: 900,
+        markup:
+          '<style>body{margin:0}</style><div id="card" style="width:240px;height:60px">Card</div><div id="full" style="width:100%;height:20px">Full</div><div id="row" style="display:flex;gap:8px"><div style="flex:1;height:20px;background:#888"></div><div style="flex:1;height:20px;background:#888"></div></div>',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  const frame = mock.frameLocator('iframe');
+  await expect(frame.locator('#card')).toBeVisible();
+  await expect(mock.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(frame.locator('html')).toHaveAttribute('data-colab-mockup-fit', '');
+  // The frame marks the flex row, whose children have no width of their own, to take the whole
+  // width; the card keeps its own.
+  await expect(frame.locator('#row')).toHaveAttribute('data-colab-fill', '');
+  await expect(frame.locator('#card')).not.toHaveAttribute('data-colab-fill');
+  const laid = await frame.locator('body').evaluate((body) => {
+    const width = body.getBoundingClientRect().width;
+    const rect = (id: string) => body.querySelector(`#${id}`)!.getBoundingClientRect();
+    return {
+      card: [Math.round(rect('card').left), Math.round(width - rect('card').right)],
+      full: Math.round(rect('full').width) === Math.round(width),
+      row: Math.round(rect('row').width) === Math.round(width),
+    };
+  });
+  expect(Math.abs(laid.card[0]! - laid.card[1]!)).toBeLessThanOrEqual(1);
+  expect(laid.full).toBe(true);
+  expect(laid.row).toBe(true);
+  // As tall as the markup (60 + 20 + 20), not the stored 900.
+  await expect.poll(() => mockupHeights(mock)).toEqual({ viewport: 100, frame: 100 });
+});
+
+for (const [name, markup, widths] of [
+  [
+    'a root',
+    '<div id="wide" style="width:700px;height:80px;background:#888">Wide</div>',
+    { wide: 700 },
+  ],
+  // A size container hides its content's width from a min-content measure (board 50164c36).
+  [
+    'a design-system stage',
+    '<div id="wide" data-tmt-ds-scope style="height:80px;display:flex;gap:28px">' +
+      '<div id="side" style="width:240px;background:#888">Side</div>' +
+      '<div id="main" style="width:432px;background:#888">Main</div></div>',
+    { wide: 700, side: 240, main: 432 },
+  ],
+] as const)
+  test(`Auto scales ${name} wider than the column down to fit, whole, at 390 (#7244)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await servePageRuntime(page);
+    await page.goto('/');
+    await page.evaluate(async (markup) => {
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('spec', {
+        mockup: { markup: `<style>body{margin:0}</style>${markup}` },
+      });
+    }, markup);
+    const mock = page.locator('[data-block-id="mock"]');
+    const frame = mock.frameLocator('iframe');
+    await expect(frame.locator('#wide')).toBeVisible();
+    // The stage lays the page out at its 700px and scales it to the well, aspect kept.
+    await expect(mock.getByLabel(/^Scaled \d+%$/)).toBeVisible();
+    const fit = await mock.locator('.tmt-block-mockup-well').evaluate((well) => {
+      const inner = well.getBoundingClientRect().width - 32;
+      const drawn = well.querySelector('iframe')!.getBoundingClientRect();
+      return { inner, width: drawn.width, height: drawn.height };
+    });
+    expect(fit.width).toBeCloseTo(fit.inner, 0);
+    expect(fit.height).toBeCloseTo((80 * fit.inner) / 700, 0);
+    // Inside the frame every part keeps its own width, and the whole root lies within the page:
+    // nothing is squeezed or clipped.
+    for (const [id, width] of Object.entries(widths))
+      expect(
+        await frame.locator(`#${id}`).evaluate((node) => (node as HTMLElement).offsetWidth),
+      ).toBe(width);
+    expect(
+      await frame.locator('#wide').evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= document.documentElement.clientWidth;
+      }),
+    ).toBe(true);
+  });
+
+test('markup that paints its own colours draws once, with the themes off (#7244)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockup: {
+        theme: 'both',
+        markup: '<main style="background:#fff;color:#222;padding:16px"><h2>Own colours</h2></main>',
+        // The page's own words, the toolbar's name and the reason included.
+        toolbarLabels: 'Fit,Day,Night,Pair,Expand,Collapse,Preview settings,Colours are fixed here',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  await expect(
+    mock.frameLocator('iframe').getByRole('heading', { name: 'Own colours' }),
+  ).toBeVisible();
+  // A stored Both would only draw the same light page twice under a Dark caption.
+  await expect(mock.locator('iframe')).toHaveCount(1);
+  await expect(mock.locator('figcaption')).toHaveCount(0);
+  await expect(mock.getByRole('toolbar', { name: 'Preview settings' })).toBeVisible();
+  const themes = mock.getByRole('group', { name: 'Theme' });
+  await expect(themes).toHaveAttribute('title', 'Colours are fixed here');
+  // Off, yet reachable: the keyboard lands on each, and its description gives the reason.
+  for (const name of ['Day', 'Night', 'Pair']) {
+    const button = themes.getByRole('button', { name });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAccessibleDescription('Colours are fixed here');
+    await button.focus();
+    await expect(button).toBeFocused();
+  }
+  // A pointer click on a disabled control: Playwright would wait for it to enable.
+  await themes.getByRole('button', { name: 'Night' }).dispatchEvent('click');
+  await expect(mock.locator('iframe')).toHaveCount(1);
+  await expect(themes.getByRole('button', { name: 'Night' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+});
+
+test('an open fixed dialog draws whole, at its own height (#7244)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    const lines = Array.from({ length: 10 }, (_, index) => `<p>Dialog line ${index + 1}</p>`);
+    (await import(path)).mount('spec', {
+      mockup: {
+        preset: '390',
+        markup: `<p>Behind the dialog.</p><dialog class="tmt-ui-dialog" open><div style="padding:16px">${lines.join('')}</div></dialog>`,
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  const frame = mock.frameLocator('iframe');
+  await expect(frame.getByText('Dialog line 1', { exact: true })).toBeVisible();
+  expect(
+    await frame.locator('dialog').evaluate((dialog) => getComputedStyle(dialog).position),
+  ).toBe('fixed');
+  // The page behind is one line, yet the frame grows to the dialog: every line shows, inside the
+  // dialog and inside the frame, and the dialog scrolls nothing away.
+  await expect
+    .poll(() =>
+      frame.locator('dialog').evaluate((dialog) => {
+        const rect = dialog.getBoundingClientRect();
+        const last = dialog.querySelector('p:last-child')!.getBoundingClientRect();
+        return (
+          rect.top >= 0 &&
+          rect.bottom <= innerHeight + 0.5 &&
+          last.bottom <= rect.bottom + 0.5 &&
+          dialog.scrollHeight <= dialog.clientHeight + 1 &&
+          innerHeight >= 300
+        );
+      }),
+    )
+    .toBe(true);
+});
+
+test('Auto keeps a page sized by the viewport at scale 1 (#7244)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockup: {
+        // Body margins on top of a viewport-wide header: adding them to the fit width would widen
+        // the stage by them on every report.
+        markup:
+          '<style>body{margin:8px 12px}</style><header id="bar" style="width:100vw;height:40px;background:#888">Header</header>',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  await expect(mock.frameLocator('iframe').locator('#bar')).toBeVisible();
+  // The first report carries the fit width with the height: once the frame is the header's height
+  // (plus the body's margins), its width has been applied too.
+  await expect
+    .poll(() => mock.locator('iframe').evaluate((frame) => frame.getBoundingClientRect().height))
+    .toBeGreaterThanOrEqual(40);
+  await expect(mock.getByLabel(/^Scaled \d+%$/)).toHaveCount(0);
+  // The stage is the column's width, unscaled: no width was added on top of the viewport's.
+  const fit = await mock.locator('.tmt-block-mockup-well').evaluate((well) => ({
+    inner: well.getBoundingClientRect().width - 32,
+    frame: well.querySelector('iframe')!.offsetWidth,
+  }));
+  expect(fit.frame).toBeCloseTo(fit.inner, 0);
+});
+
+test('a design-system stage with no height draws its content, and the frame names it (#7244)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockup: {
+        preset: '390',
+        markup:
+          '<div id="stage" data-tmt-ds-scope style="width:320px"><p id="inside">Inside the stage</p><tmt-ui-button>Save</tmt-ui-button></div>',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]');
+  const frame = mock.frameLocator('iframe');
+  await expect(frame.getByRole('button', { name: 'Save' })).toBeVisible();
+  await expect(frame.locator('#stage')).toHaveAttribute('data-colab-scope-fallback', '');
+  const stage = await frame.locator('#stage').evaluate((node) => ({
+    height: Math.round(node.getBoundingClientRect().height),
+    content: Math.round(node.scrollHeight),
+  }));
+  expect(stage.height).toBeGreaterThan(40);
+  expect(stage.height).toBe(stage.content);
+  await expect(frame.getByRole('status', { name: 'Design system check' })).toContainText(
+    '<div>: A data-tmt-ds-scope stage has no height of its own, so it draws nothing.',
+  );
+});
+
+test('an outline badge reads in a light stage and in a dark one (#7244)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    const stage = (theme: string) =>
+      `<div class="stage" data-tmt-ds-scope data-theme="${theme}" style="height:80px;padding:16px;background:var(--tmt-ui-surface-paper);color:var(--tmt-ui-color-text)"><tmt-ui-badge variant="outline">Draft</tmt-ui-badge></div>`;
+    (await import(path)).mount('spec', {
+      mockup: { preset: '390', markup: stage('light') + stage('dark') },
+    });
+  });
+  const frame = page.locator('[data-block-id="mock"]').frameLocator('iframe');
+  await expect(frame.locator('[data-slot="badge"]')).toHaveCount(2);
+  const contrast = await frame.locator('.stage').evaluateAll((stages) => {
+    const rgb = (color: string) =>
+      color
+        .match(/[\d.]+/g)!
+        .slice(0, 3)
+        .map(Number);
+    const luminance = (color: string) => {
+      const [r, g, b] = rgb(color).map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    return stages.map((stage) => {
+      const badge = stage.querySelector('[data-slot="badge"]')!;
+      const [a, b] = [
+        luminance(getComputedStyle(badge).color),
+        luminance(getComputedStyle(stage).backgroundColor),
+      ].sort((x, y) => y - x);
+      return Math.round(((a! + 0.05) / (b! + 0.05)) * 10) / 10;
+    });
+  });
+  expect(contrast[0]).toBeGreaterThanOrEqual(4.5);
+  expect(contrast[1]).toBeGreaterThanOrEqual(4.5);
+});
 
 test('a mockup shows loading until its design system draws', async ({ page }) => {
   await servePageRuntime(page);
@@ -2331,6 +3967,8 @@ test('a table cell edits in place, Tab walks the cells and adds a row, and the t
     text: '一般文字和清單',
     base: '一般文字',
     overlap: 'both',
+    autolink: true,
+    markdown: true,
   });
   // An agent edits the same cell while the person types: both edits are kept.
   await editor.pressSequentially('！', { delay: 20 });
@@ -2565,28 +4203,6 @@ async function selectQuestionInFixture(page: import('@playwright/test').Page) {
   await expect(question).toHaveAttribute('data-selected', '');
   return { host, question };
 }
-
-test('Backspace stays in an empty mockup width field (#6966)', async ({ page }) => {
-  const { host } = await selectQuestionInFixture(page);
-  await page.keyboard.press('ArrowDown');
-  const mockup = host.locator('[data-block-id="mock"]');
-  await expect(mockup).toHaveAttribute('data-selected', '');
-  await mockup.getByRole('button', { name: 'Mockup settings', exact: true }).press('Enter');
-  await mockup.getByRole('button', { name: 'Custom', exact: true }).click();
-  const width = mockup.getByRole('spinbutton', { name: 'Stage width' });
-  await width.focus();
-  // The controlled input clamps empty values on change. Put the native field into the empty
-  // state without committing a resize so this exercises key ownership.
-  await width.evaluate((field: HTMLInputElement) => {
-    field.value = '';
-  });
-  await expect(width).toHaveValue('');
-  const before = await page.evaluate(() => window.sent);
-  await page.keyboard.press('Backspace');
-  await expect(width).toBeFocused();
-  await expect(mockup).toHaveAttribute('data-selected', '');
-  expect(await page.evaluate(() => window.sent)).toEqual(before);
-});
 
 test('Backspace keeps focus in the selected question’s Other answer (#6966)', async ({ page }) => {
   const { host, question } = await selectQuestionInFixture(page);
@@ -2856,31 +4472,37 @@ for (const width of [1440, 390])
       // on its own, in view.
       await host.locator('[data-block-id="mock"]').scrollIntoViewIfNeeded();
       await page.mouse.move(0, 0);
-      // Each stage theme: Viewer (the app's), then the stage's own Light and Dark.
+      // Each stage theme: the viewer's (the app's), then the stage's own Light and Dark.
       const mock = host.locator('[data-block-id="mock"]');
-      await mock.getByRole('button', { name: 'Mockup settings', exact: true }).click();
       const toolbar = await mock.locator('.tmt-block-mockup-toolbar').boundingBox();
       const stage = await mock.locator('.tmt-block-mockup-viewport').boundingBox();
-      expect(stage!.y - (toolbar!.y + toolbar!.height)).toBe(8);
+      // The well's 16px inset under the toolbar's rule (#7244).
+      expect(Math.round(stage!.y - (toolbar!.y + toolbar!.height))).toBe(16);
       const html = mock.frameLocator('iframe').locator('html');
       for (const stage of ['Viewer', 'Light', 'Dark'] as const) {
-        await mock
-          .getByRole('group', { name: 'Theme' })
-          .getByRole('button', { name: stage })
-          .click();
+        if (stage !== 'Viewer')
+          await mock
+            .getByRole('group', { name: 'Theme' })
+            .getByRole('button', { name: stage })
+            .click();
         // The frame paints the theme once its page's scheme follows it.
         const painted = stage === 'Viewer' ? theme : stage.toLowerCase();
         await expect(html).toHaveAttribute('data-theme', painted);
         await expect(html).toHaveAttribute('data-colab-scheme', painted);
+        await expect
+          .poll(() => mock.locator('iframe').evaluate((node) => (node as HTMLElement).offsetHeight))
+          .toBeGreaterThan(40);
         await page.mouse.move(0, 0);
         await mock.screenshot({
           path: capturePath(`structured-${width}-${theme}-mockup-${stage.toLowerCase()}.png`),
         });
       }
+      // Dark pressed again follows the viewer once more.
       await mock
         .getByRole('group', { name: 'Theme' })
-        .getByRole('button', { name: 'Viewer' })
+        .getByRole('button', { name: 'Dark' })
         .click();
+      await expect(html).toHaveAttribute('data-theme', theme);
       await page.evaluate(() => scrollTo(0, 0));
       await expect(host.locator('[contenteditable="true"]')).toHaveCount(0);
       await page.screenshot({
@@ -2958,9 +4580,14 @@ async function insertQuestion(page: import('@playwright/test').Page) {
   await expect(editor).toHaveText('');
   await editor.press('/');
   await editor.pressSequentially('q', { delay: 20 });
-  await expect(
-    page.getByRole('listbox', { name: 'Insert a block' }).getByRole('option'),
-  ).toHaveText([/Question/]);
+  const menu = page.getByRole('listbox', { name: 'Insert a block' });
+  await expect(menu.getByRole('option')).toHaveText([
+    'QuestionChoices or a short answer/q',
+    'QuoteQuoted passage>',
+  ]);
+  await expect(menu.getByRole('option', { selected: true })).toHaveText(
+    'QuestionChoices or a short answer/q',
+  );
   await editor.press('Enter');
   const edit = host.getByRole('group', { name: 'Edit question' });
   await expect(edit.getByLabel('Question')).toBeFocused();
@@ -3210,7 +4837,10 @@ for (const width of [1440, 390])
       // Any other source: never fetched, an honest not-found tile in the image's slot, no Retry.
       await expect(tile('外部圖片')).toHaveText('Image not shown on this page');
       await expect(tile('外部圖片').getByRole('button')).toHaveCount(0);
-      expect(await slot(tile('外部圖片'))).toBe(await slot(drawn.first()));
+      // The failed tile is a frame as tall as an image's frame (#7310).
+      expect(await slot(tile('外部圖片'))).toBe(
+        await slot(pics.locator('figure > button').first()),
+      );
       expect((await page.evaluate(() => window.imageReads)).sort()).toEqual([
         'a1b2c3d4-0000-4000-8000-000000000001',
         'b2c3d4e5-0000-4000-8000-000000000002',
@@ -3239,6 +4869,39 @@ for (const width of [1440, 390])
           getComputedStyle(node).fontWeight,
         ]),
       ).toEqual(['12px', '400']);
+      // Every image tile wears the mockup block's frame, its border, radius and edge, and holds its
+      // image as the mockup's well holds its stage: the same inset and surface. The caption sits
+      // below the frame (#7310).
+      const frame = (locator: import('@playwright/test').Locator) =>
+        locator.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return [
+            style.borderTopWidth,
+            style.borderTopStyle,
+            style.borderTopColor,
+            style.borderBottomColor,
+            style.borderTopLeftRadius,
+          ];
+        });
+      const well = (locator: import('@playwright/test').Locator) =>
+        locator.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return [style.paddingTop, style.paddingLeft, style.backgroundColor];
+        });
+      const mock = host.locator('[data-block-id="mock"]');
+      const mockup = await frame(mock.locator('.tmt-block-mockup'));
+      const inset = await well(mock.locator('.tmt-block-mockup-well'));
+      expect(mockup[0]).toBe('1px');
+      expect(inset[0]).toBe('16px');
+      for (const framed of [pics.locator('figure > button').first(), tile('外部圖片')]) {
+        expect(await frame(framed)).toEqual(mockup);
+        expect(await well(framed)).toEqual(inset);
+      }
+      const first = pics.locator('figure').first();
+      const shown = (await first.locator('> button').boundingBox())!;
+      expect((await first.locator('figcaption').boundingBox())!.y).toBeGreaterThanOrEqual(
+        shown.y + shown.height,
+      );
       await shot('grid');
       // A carousel with a failed read in the middle, and a file the page does not hold.
       await page.evaluate(
@@ -3268,9 +4931,9 @@ for (const width of [1440, 390])
       await expect(tile('讀不到的圖')).toContainText('× Failed to load');
       await expect(tile('不在這頁')).toHaveText('File not found');
       await expect(tile('不在這頁').getByRole('button')).toHaveCount(0);
-      // Each failed tile keeps the slot of the images beside it.
+      // Each failed tile keeps the slot of the images beside it: one frame height.
       await expect(pics.locator('img')).toHaveCount(2);
-      const height = await slot(pics.locator('img').first());
+      const height = await slot(pics.locator('figure > button').first());
       expect(await slot(tile('讀不到的圖'))).toBe(height);
       expect(await slot(tile('不在這頁'))).toBe(height);
       // Retry is the DS button at its small size, under the copy.
@@ -3763,6 +5426,46 @@ for (const how of ['drop', 'paste'] as const)
     await addFiles(page, blocks[0]!, [{ name: 'notes.txt', text: 'Ship the stack.\n' }], how);
     await expect(host.getByText(text.blockFiles.unavailable)).toBeVisible();
     expect(await topLevel(host)).toEqual(blocks);
+  });
+
+for (const theme of ['light', 'dark'] as const)
+  test(`the question answer field uses one soft-to-strong edge in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const fixture = '/test/structured-page-browser.tsx';
+      (await import(fixture)).mount('spec', { questionKind: 'short' });
+    });
+    const answer = page.locator(`[data-block-id="${QUESTION}"]`).getByRole('textbox', {
+      name: 'Your answer',
+    });
+    await expect(answer).toBeEnabled();
+    await answer.scrollIntoViewIfNeeded();
+    const colors = await answer.evaluate((node) => {
+      const probe = document.createElement('span');
+      node.parentElement!.append(probe);
+      try {
+        return ['surface-rule', 'color-edge', 'color-focus'].map((role) => {
+          probe.style.color = `var(--tmt-ui-${role})`;
+          return getComputedStyle(probe).color;
+        });
+      } finally {
+        probe.remove();
+      }
+    });
+    const [rule, edge, focus] = colors;
+    expect(new Set(colors).size).toBe(3);
+    await page.mouse.move(0, 0);
+    await expect(answer).toHaveCSS('border-top-color', rule!);
+    await answer.hover();
+    await expect(answer).toHaveCSS('border-top-color', edge!);
+    await answer.focus();
+    await answer.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(answer).toBeFocused();
+    await expect(answer).toHaveCSS('border-top-color', focus!);
+    await expect(answer).toHaveCSS('border-top-width', '1px');
+    await expect(answer).toHaveCSS('outline-style', 'none');
   });
 
 for (const kind of ['single', 'multiple', 'short'] as const) {

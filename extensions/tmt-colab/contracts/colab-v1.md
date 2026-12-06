@@ -312,9 +312,7 @@ but can withhold a newer revocation the client has never seen. “Latest verifie
 MUST NOT be described as globally current. Machine-local grants independently
 fence agent effects.
 
-Local acceptance precedes Firestore, then Cloudflare. Background service mode,
-a per-page dashboard record store and official installation/release registration
-are outside v1. `serve` runs in the foreground.
+Local acceptance verifies the mounted browser and owner-only socket.
 
 ## Canonical values and cryptographic suite
 
@@ -421,8 +419,7 @@ Locally (the store, the sync socket and the browser), an object envelope is bina
 signature, then the ciphertext with its tag (at least 16 bytes, within the kind's plaintext
 limit). The nonce is not stored: the suite fixes it at 12 zero bytes, and the signature input and
 envelope hash below still include them, so a v1 and a v2 envelope of one object have the same
-hash and signature. The v1 JSON form is used only where it is signed or not yet moved: Firestore
-rows, attachment objects, signed write packets (their packet hash binds the exact v1 bytes, and
+hash and signature. The v1 JSON form is retained for legacy attachment objects, signed write packets (their packet hash binds the exact v1 bytes, and
 admission stores the v2 form) and frozen vectors. Schema 22 rewrites every stored v1 object
 envelope (receipts, checkpoints, baselines) as v2 when the serve opens the store, in the migration
 transaction and after the `.pre-v21.bak` copy; a row whose hash would change is left as it was.
@@ -829,7 +826,7 @@ stroke 1.75 and size 16 unless the page passes its own prop, is `aria-hidden` un
 `scripts/generate-runtime-theme.mjs` (`--check` runs in the app build): the `browser.*` colour roles as colour
 names (`bg-paper`, `text-text`, `border-rule`, ... , without the annotation and mention roles) that follow the app
 theme through `[data-theme=dark]`, so a page needs no author code; no default Tailwind palette; the radius of
-`browser.metric.radius` on every `rounded-*` scale; no shadows; the system part of the token font stacks; and one
+`browser.metric.radius-card` on every `rounded-*` scale; no shadows; the system part of the token font stacks; and one
 focus outline of `browser.metric.focus-width` in the focus colour. It is source for a `<style type="text/tailwindcss">`
 block, so it never contains `@import`. All are ordinary inventory files, and the chunks and
 `/assets/colab-runtime.css` are on the anonymous list above so a reader can load them. Every page loads the `base` and the
@@ -913,11 +910,17 @@ The response `sandbox allow-scripts` MUST also make a directly opened renderer
 opaque; it MUST NOT depend only on the embedding iframe attribute. A missing
 renderer makes the app inventory incomplete, following the default/explicit
 startup behavior above. Renderer bytes remain build-owned, not author content.
-App/static responses retain `Cache-Control: no-store`, `Referrer-Policy:
-no-referrer` and `X-Content-Type-Options: nosniff`. The one exception is a runtime chunk, whose name
-carries its content hash: it is served with `Cache-Control: public, max-age=31536000, immutable`. The
-shells that name the chunks, and the unhashed theme, stay `no-store`. Non-app responses retain the
-existing restrictive placeholder/API policy.
+App/static responses retain `Referrer-Policy: no-referrer` and
+`X-Content-Type-Options: nosniff`. A public runtime chunk whose name carries its
+content hash is served with `Cache-Control: public, max-age=31536000, immutable`.
+On the native owner mount, Colab computes SHA-256 from the admitted asset names and
+bytes. The owner app entry references that asset directory by digest, and the fixed
+module entry redirects to it. Relative module and worker imports inherit the same
+directory. Only JavaScript in that exact directory receives
+`Cache-Control: private, max-age=31536000, immutable`; another digest cannot resolve
+to this build's bytes. The entry HTML, module redirect, unversioned app assets,
+unhashed theme and non-app responses retain `Cache-Control: no-store`. Hosted
+packaging keeps its separate cache policy.
 
 ### Mounted read-only reader sessions (#1310)
 
@@ -1033,10 +1036,9 @@ positive decimal, `st`, `seed` and `root` unpadded base64url of 32 bytes, `role`
 before `root` and `role` existed, or more than 512 bytes, is not a reader link (the longest
 form is about 300 bytes; the entry names a well-formed pre-`root` link as out of date and says to
 ask the owner for a new one, without any request). `root` is the owner's root public key: every reader rejects a link
-whose `root` does not derive `space`. `role` is only a hint for the one self-admission create of
-a hosted reader; the capability comes from the signed link statements. A verified, live editor
+whose `root` does not derive `space`. `role` is a display hint; capability comes from the signed link statements. A verified, live editor
 may send edit requests through its own stream for the owner to apply while Colab is running;
-it never seals page content. Viewer and commenter hosted readers remain read-only. `share link add --role viewer|commenter|editor` (default `viewer`)
+it never seals page content. Viewer and commenter links remain read-only. `share link add --role viewer|commenter|editor` (default `viewer`)
 chooses the role the link statement carries, and `share link reset` keeps the replaced link's role.
 A link whose `role` is `editor` makes the `/read` entry offer the owner page's Source drawer and mark itself
 "Can edit" instead of "Read-only": a save is an `edit-request` record that the link's device seals into its own
@@ -1481,9 +1483,8 @@ results. Door writers and their tab channel are scoped to the verified page, epo
 so a request prepared before an epoch change cannot be republished in the replacement epoch.
 Source edit requests retain their existing publication and source-observation semantics. No
 approval queue or pending-owner-approval state is added.
-Viewers/commenters keep the owner-only line without CLI guidance. Both door and hosted readers
-consume the same verified records. `vectors/editor-metadata-v1.json` pins request/result grammar;
-metadata UI and integrated door/hosted proofs belong to B, not this native slice.
+Viewers/commenters keep the owner-only line without CLI guidance. The share-link reader consumes the same verified records. `vectors/editor-metadata-v1.json` pins request/result grammar;
+The browser acceptance suite covers the integrated metadata flow.
 
 ### Own-stream discussion records (#1427)
 
@@ -1752,7 +1753,7 @@ recent epochs (the current epoch plus 63 earlier, the same bound as public
 `publishedKeys`); older epochs are not wrapped to later joiners, and the share
 UI says that history before that point is not shared. One join is delivered as
 one or more wrap lists of at most 512 entries each, all committed in the same
-owner transition (one local SQLite, Firestore or DO storage transaction), so a
+owner transition (one local SQLite transaction), so a
 join either receives every bounded wrap or none. Store admission evaluates
 history at the wrap's join revision; a current-history join rejects earlier
 epochs, while existing holders keep their previously admitted history. Acceptance includes a page at
@@ -1775,8 +1776,7 @@ per-link-holder history reset.
 
 An epoch advance generates a fresh secret and wraps it only to remaining
 recipients eligible under the resulting sharing mode. Commit statement, baseline, wraps, page epoch
-and removed-writer edge projections together: one local SQLite transaction,
-Firestore transaction or DO storage transaction. Before commit the old epoch
+and removed-writer edge projections together: one local SQLite transaction. Before commit the old epoch
 remains valid; after commit stale writes reject and clients fetch the higher
 revision before writing. Reads, subscriptions, appends, compaction and scoped
 acks MUST recheck applicable admission when authority changes. A revoked device's
@@ -1805,8 +1805,7 @@ creates the fresh baseline/epoch before joining its optional replacement. Shared
 joins and replacements use the same bounded history wrap lists as members.
 
 Private pages admit named members only. Link pages additionally admit
-link-certified devices at the link role. Public mode is loopback-only in v1;
-Firestore and Cloudflare MUST reject public mode and key publication. Going
+link-certified devices at the link role. Public mode is loopback-only. Going
 public first advances the epoch with a baseline, then publishes the new current
 epoch key in an owner-signed statement, with bounded earlier keys under shared
 history. Every later public-page rotation publishes its new key in that same
@@ -1997,7 +1996,7 @@ retained while historical checkpoints may be superseded, so a new checkpoint and
 unconfirmed tail remain publishable without storing every historical checkpoint.
 Missing bootstrap bytes or a noncontiguous tail refuses with `ResyncRequired`; a wrong
 binding, uid, hash or epoch cannot advance progress. This bounded metadata lives in the
-existing Store, copies no payloads and enables no cloud sync or serve wiring by itself.
+existing Store, copies no payloads and does not start serving.
 Retain the existing update hash/receipt ledger, pinned checkpoints and the full
 tail from `n+1` in both namespaces for chain verification and exact retries.
 Never delete another namespace's payload solely because its sequence falls in
@@ -2044,107 +2043,6 @@ Crash before deletion retains replay-safe redundant data; concurrent tail
 updates survive. A gone device's stream remains as signed data within quotas.
 There is no cross-writer compaction checkpoint in v1 except the
 [owner fold](#owner-fold-3983); the epoch baseline above is a distinct owner-authorized reset.
-
-#### Stream position and native cloud bootstrap
-
-A stream's **position** is its latest sequence and the hash it has there. The Store defines it in
-one place, `position` in `store.rs`, and no other code reads the receipts table for it: it is the
-latest receipt or, when later, the head that the stream's latest checkpoint binds. A stream built by
-appends and checkpoints has a receipt at its checkpoint's sequence (the Store refuses a checkpoint
-without one), so for it the two are the same; only a bootstrap leaves a checkpoint without its
-receipt. An update must follow the position: the next sequence, citing its hash.
-
-When this machine holds nothing of a foreign stream (no receipt and no checkpoint), native cloud
-inbound starts it from the cloud's latest paired checkpoint, ordinary or an owner fold, if the
-provider no longer holds the stream's log from sequence 1 or holds no log of it at all. It lists
-the page's checkpoints once per pass, only for a stream that needs one, and takes the stream's latest
-sequence. Both namespaces must be there with one signed head; for a fold the anchor is read by
-exact ID from the log. A pair that is not whole yet, or no checkpoint at all, changes nothing and is
-looked for again only when the page's records change. Each object is admitted by the code that reads
-a stored checkpoint or fold (signature, role, epoch, a revoked device's signed cut, a fold's signer
-list and anchor), and the Store installs the pair in one transaction: both checkpoints and, for a
-fold, its anchor as the receipt at its sequence. The page's activity time is refreshed as for any
-admitted update. The same pair again is a replay. A stream that holds a receipt or a checkpoint is
-never joined to a pruned prefix, and a frozen stream takes nothing: both stay stopped with the
-visible line. The tail then follows from the next sequence under ordinary continuity, the serve
-announces each stored checkpoint as for a local compact, and nothing is queued for publication. A
-pair that is not admitted, a malformed record or a missing anchor stops that writer, and no other,
-with its line.
-
-Authority reductions commit the exact checkpoint envelope hash, checkpoint
-sequence and tail head/hash. A revoked device's newly signed replacement cannot
-be admitted solely because it cites the old head. Checkpoint signatures do not
-prove current authority. Dependency/delete-set preservation, concurrent
-compaction and revocation cuts need Rust/browser interop evidence. Load cost
-must be bounded and measured in L3/L4 before a performance promise. Compare decoded state-vector client clocks, not
-encoding byte order; declare all schema root types before projection.
-
-| Default limit                                | Value                                         |
-| -------------------------------------------- | --------------------------------------------- |
-| Exact HTML source / snapshot source          | 2 MiB each                                    |
-| Message body                                 | 16 KiB UTF-8                                  |
-| Threads per page                             | 1,000                                         |
-| Update-envelope plaintext                    | 256 KiB                                       |
-| Automatic combine of a device's own stream   | 50 updates or 1 MiB tail, after a write       |
-| Per-device append rate                       | 10/s sustained, burst 50                      |
-| Per-page decoder concurrency                 | 1                                             |
-| Rust decoder batch deadline                  | 2 seconds                                     |
-| Browser decoder time budget, per command     | 2 seconds, plus 1 second per MiB of input     |
-| Updates after checkpoints a write accepts    | 200 updates, 4 MiB                            |
-| CLI page patch, whole source                 | 2 MiB; within the tail above                  |
-| Browser Save, whole source                   | 2 MiB; the same tail and page budget          |
-| Browser Save upload window                   | 10 s from the `save` frame, at most 64 chunks |
-| Native compaction trigger, per device stream | 50 updates or 1 MiB                           |
-| New page source, per published update        | 192 KiB of text                               |
-| Page budget (browser load, gzipped)          | 5,000,000 bytes                               |
-| Rust decoder new-baseline source             | 2 MiB                                         |
-| Rust decoder read state (all bytes)          | 24 MiB, at most 5,000 updates                 |
-| Rust decoder input/output streams            | 208 MiB each                                  |
-| Linux decoder address-space limit            | 512 MiB                                       |
-| Spark deletion budget                        | 500/page/day                                  |
-
-The read caps are derived once, from measurement (#1627), not from the write caps.
-Decoding peaked near 9 bytes of child memory per state byte, so 24 MiB of state stays
-inside the address-space limit. A stream frame is sized for the worst case, a state of
-control characters that JSON escapes to six bytes each, plus base64. Decode time grows
-with the size of the largest text block times the number of updates appended to it
-(about 0.6 ms per MiB per update), not with raw size alone: a 2 MiB block with 1,000
-appends decoded in 1.15 s, an 8 MiB block with 1,000 appends exceeded the 2 second
-deadline. Compaction removes that cost: the same 8 MiB block with 1,000 appends, merged
-in steps of 50 appends, decodes as one checkpoint in 91 ms, and each merge step takes about
-0.27 s (2 MiB: 0.07 s). A page that exceeds a read cap
-or the deadline fails alone with `COLAB_CAPACITY`, naming the page, the limit and the next
-step; `ls` and `show` list the other pages. Reads accept these caps, but a write refuses
-once one more update would take the updates after the devices' checkpoints past the
-200-update/4 MiB write budget, or the whole page past the read caps or past 5,000,000 bytes
-gzipped as one stream: `page patch` fails with `COLAB_CAPACITY` naming the page, the limit and
-the way out (`tmt colab export`, then `tmt colab page create --file`), and the page stays
-readable. Browser read admission matches the native read caps.
-
-Native compaction follows the compaction rules above. After a write, `tmt-colab` combines the
-local device's own stream once it holds 50 updates or 1 MiB after its last checkpoint: the
-decoder child merges only that stream's updates with `merge_updates_v1` (a device's stream may
-depend on structs another device wrote, so the merge does not build or project the page), the
-device seals a checkpoint per namespace at its stream head, and the store prunes the covered
-prefix when both namespaces are paired. Other devices' streams are never touched. Combining is
-best effort and repeatable. The serve tells live subscribers which checkpoints it
-stored (`checkpoint` notice, see the sync frames); an open browser settles that
-before a read fenced by the page revision. Before publishing either checkpoint, the owner decodes the page with
-the candidate merged streams and requires its HTML, complete metadata and every writer's own
-projection to equal the current page. A mismatch or decoder failure publishes nothing and leaves
-the write durable and every update in place.
-
-Linux sets and verifies its address-space limit before reading child input;
-failure rejects the job. On macOS and platforms without enforced memory limits,
-run with deadline/output containment and report `memory limit unavailable`: in JSON
-page receipts and in `serve --json` (`memoryLimit`). Human output never repeats it.
-
-These are pinned v1 defaults; tuning MUST preserve cryptographic ceilings and
-bounded admission. Enforce bounds before allocating/decoding, not only after
-merge. L2/L4 must prove serialized checkpoint/chunk budgets, bounded gap/queue
-accounting and durable prune/receipt behavior with the wire below. #830's
-in-memory fixture does not establish these durable properties. Budget exhaustion backpressures
-or rejects explicitly; it MUST NOT silently discard accepted durable data.
 
 ### Owner fold (#3983)
 
@@ -2244,24 +2142,6 @@ anything is pruned.
   object (`too-large`); or when its changes did not merge into exactly the same page (`refused`).
   The report gains `folded` (each `{stream, through, mergedObjects}`), `left` (each `{stream, why}`)
   and `unfolded` (a count); the keys are absent when empty.
-- **Cloud.** The publisher creates the exact signed anchor as a `log` document at the covered
-  stream's original sequence, before the paired namespace folds in `checkpoints` chunks. The
-  document's `uid` names the authenticated publisher, not the signing device. Existing Rules
-  check identity, shape and continuity (the space owner can bootstrap the anchor without its
-  predecessor); readers independently verify authority and signatures. The signer and covered
-  device's chains precede the objects, even when the signer has no data stream to publish.
-  The chosen fold batch carries its signer proofs, so a concurrent newer fold cannot substitute them.
-  Publication advances only after the anchor and both complete namespace originals are confirmed;
-  an uncertain result is reconciled by exact ID, never by resealing or choosing different bytes.
-  The hosted reader validates complete chunks and their object IDs, admits the anchor-only frame,
-  then the fold pair under the covered stream, then its contiguous n+1 tail. It applies nothing
-  from the anchor. Missing or invalid anchors, chains or pairs refuse without applying their data.
-  Existing discovery supplies the anchor on first load; a newly discovered fold on a later wake
-  can use a bounded, budget-charged exact-ID log read. Neither Rules nor declaration changes.
-  Native cloud inbound starts a stream it holds nothing of from the fold pair and its anchor
-  ([native cloud bootstrap](#stream-position-and-native-cloud-bootstrap)); a stream it holds a prefix
-  of stays stopped with its visible line, directing the reader to keep editing on the machine that
-  created the page.
 
 Frozen vectors, replayed by native and browser admission, ship with the code and must cover: a fold
 admitted; an unlisted fold from a revoked signer refused; a listed fold from a revoked signer
@@ -2503,7 +2383,7 @@ controller, read steps are capped at three seconds (two, then three seconds).
 Reads never extend this active window. It is ephemeral per controller; a Session
 replacement restarts observation from the fast step without carrying the window.
 Polling pauses hidden pages and stops after the unchanged two-hour operation
-horizon. Annotations and Chat then keep a static status, the accepted ledger state and read-only re-check action; activity is presentation only, as defined below.
+horizon. Annotations and Chat then keep a static status, the accepted ledger state and read-only re-check action; activity is presentation only, apart from the restrictive owner busy state defined below.
 Closing the asking browser delays page publication until it
 reopens; it never cancels work. Synchronization and other viewers cannot perform
 result reads as the asking Remote device.
@@ -2577,6 +2457,16 @@ uncertain and failed outcomes keep their existing delivery actions. A verified r
 including an empty reply, replaces the line. Presence and runningDriver never prove
 working, delivery, completion or admission, and no activity observation dispatches.
 
+The page creator's agent row is also the page's one owner busy state (#7157). While its
+`activity.state` reads `working`, actions that would ask that agent again (the rail panel's
+To-dos Send and a diagram block's Tell) stay disabled, with the reason, and the shell pill shows
+the agent as working; `idle`, `unknown` and `ended` show that state in its own colour. Unknown,
+ended, missing, refused or unread telemetry holds nothing back, and the pill shows nothing for a
+missing, refused or unread row. The state only restricts: it never admits, sends or retries,
+and an action it held back needs a new trusted press once the agent is idle. Between Asks, one
+read of the agent rows runs while the page is visible, no more often than the Ask observation's
+activity floor (60 s); during an Ask the observation's own read is used when it is newer.
+
 Phase times belong to the owner's wall clock. The anchor for an explicit Send is
 `observedAtMs` from the latest pre-Send directory read if it is younger than twice
 the current Ask cadence interval; otherwise one directory read is made at Send.
@@ -2649,7 +2539,7 @@ With a state the line is one symbol, Core's `reason.text` with its first letter 
 for a `batched` message with a remainder ` · in m:ss`, counted down by the page clock from the
 remainder at the read and never below `0:00`: `○` sent, `◌` batched, `✓` delivered, the working
 spinner for `working` (followed by the agent's elapsed `m:ss` when the activity observation has
-it), `?` unconfirmed, `✗` not sent. Only `✓` and the spinner use the working colour and `✗` the
+it), `?` unconfirmed, `✕` not sent. Only `✓` and the spinner use the working colour and `✕` the
 blocked colour; all text stays neutral. Colab's own states are not Core's and are unchanged:
 `dispatching`, `held` (waiting for approval on the machine, never `batched`), `uncertain` (the
 Remote send outcome is unknown) and the refused, failed, cancelled, expired and abandoned
@@ -2690,11 +2580,6 @@ no action, only Check again. "Your machine did not answer. Nothing was sent." (R
 or answer) offers "Try again". The ticking countdown and the
 agent's elapsed time are hidden from the status live region, so a screen reader announces a
 change of the state and not every second of it.
-
-Hosted currently has no `agents.list` operation and adds no call or native fallback;
-missing observation stays `Sent`. A future hosted inventory cadence is no faster
-than 60 seconds, with a 120-second freshness bound and the same Ask horizon. These
-cost bounds are policy, not a measurement of billed Firestore requests.
 
 ## Renderer and live anchors
 
@@ -2746,8 +2631,7 @@ plaintext per render; aliases share one read/charge. Unknown, ambiguous, non-ras
 and over-budget references produce inert alt-text placeholders, never a fetch fallback. Scope or
 binding changes clear display copies and suppress late replies. The same admission and bounds apply
 to attachment images inserted later by a design-system component; inserting an image does not give
-its component an attachment read capability. The Local object backend supports
-this path; Firebase MVP has no blob resource and displays the not-here placeholder. `data:` is
+its component an attachment read capability. The local object backend supports this path. `data:` is
 reserved in author guidance for tiny icons, not a workaround for the 2 MiB HTML cap.
 An image or file block may request a download of a `colab-attachment:` reference. The parent
 matches it uniquely against the current page's verified descriptors and presents the filename in
@@ -2827,7 +2711,8 @@ newer update supersedes an older one. No page-supplied message grants authority.
 After the bootstrap document loads, the parent sends exactly one source-init
 message containing `type:"colab.render.bind"`, `renderId`, `sourceDigest`,
 `source` and `theme` (`"light"` or `"dark"`), and optionally `layout` (`"column"`,
-`"full"`, `"canvas"` or `"freeform"`; absent is `freeform`) and `runtime`, plus one MessagePort. The renderer accepts only these exact fields,
+`"full"`, `"canvas"` or `"freeform"`; absent is `freeform`), `runtime`, `ds`,
+`taskCheckboxes: true`, `inlinePreview: true` and `mockupFit: true`, plus one MessagePort. The renderer accepts only these exact fields,
 valid UUIDv4/digest metadata and source at most 2 MiB UTF-8, from
 `event.source === window.parent`; origin is not an admission predicate for this
 opaque channel. Direct top-level opening cannot initialize source. Invalid or
@@ -2999,7 +2884,14 @@ with `!important` still wins: the frame is a cosmetic projection like the theme 
 code may tamper with it. Every page, whatever its layout, also reserves the marker lane in
 that stylesheet: `<html>` gets a 28 px `padding-inline-end` (`--colab-lane`) from the first
 paint, so a comment's marker never stands on text and the first thread moves none; the
-column above is the width left of the lane. `canvas`, `freeform` and an absent layout set
+column above is the width left of the lane. A mockup's frame binds with `inlinePreview: true`
+and uses the whole width of its stage, with no lane; an Auto stage's also binds with
+`mockupFit: true`, and the frame lays its page out at its natural width, centred, giving a root
+that would collapse there the whole width (#7244). Its `colab.render.height` messages also carry
+`width`: the narrowest width the page fits in, its body's min-content width with its margins. The
+parent admits it only from a frame it bound with `mockupFit`, at most 4096. Any frame draws a `data-tmt-ds-scope` element that
+measures no height while it holds something with `container-type: inline-size`, so it hugs its
+content. `canvas`, `freeform` and an absent layout set
 nothing else: no `data-colab-layout` and no column. The frame's own spacers are not blocks, and the parent draws its bands
 and question lines on the same column. The layout is the page's verified `meta.layout`; the
 browser binds the frame from the live view, so a change that arrives without a new source
@@ -3134,6 +3026,17 @@ Escape consumes one level: a nested menu or mention list, then the active window
 Alt+Enter still explicitly requests the annotation view with exactly
 `type:"colab.render.annotate",renderId`; it cannot send. A trusted parent action captures
 the quote. Page-wide comments have null anchors.
+After the reader's own wheel, touch, key or pointer press inside it, the frame sends exactly
+`type:"colab.render.input",renderId`, at most once every 250 ms: a cosmetic notice that ends the
+parent's anchor reveal, so a reader scrolling a growing page is never moved back. It grants nothing.
+After a plain press in the content (trusted, primary button, no modifier, not moved, under 500 ms,
+the selection still collapsed, on no highlight, badge, reference chip or editing target, outside
+selection mode), the frame sends exactly `type:"colab.render.content-click",renderId` (#7266). The
+parent admits it only from the bound frame's window with the current `renderId`, with exactly those
+two keys, while that render is bound; anything else is ignored. Page content can send it too, so it
+is cosmetic: its only effect is to close an open saved annotation window, as a press on the page
+around the frame does, keeping its unsent draft for the thread. A press that starts or extends a
+selection sends nothing. It grants nothing.
 
 The parent highlight request on the bound MessagePort contains exactly
 `type:"colab.render.highlight"`, `renderId`, `requestId`, `anchors`, `threadCount`, `draft`,
@@ -3208,6 +3111,13 @@ Detached threads retain their quote and require a fresh selection plus explicit
 parent confirmation to reattach. Re-resolve against every fresh render and epoch;
 absent own history is never recreated automatically.
 
+Structured documents reserve one 28 px comment lane at their inline end from first paint. A
+24 px target starts 4 px beyond the text measure. Hover, publishing and resolving a comment
+leave every row's text measure unchanged. A structured marker follows the first rendered line
+of its exact quote within the anchored block. Whole-block comments and missing or ambiguous quote
+matches use the block start. Targets that would overlap are spaced down the lane, and the desktop
+Comment action uses the first available target position.
+
 ### Structured pages (#6004)
 
 A structured page keeps its content as blocks, not authored HTML. Each addition to this section
@@ -3228,7 +3138,7 @@ leaves it out). A dashboard has no HTML and no such root. Ordinary pages and
 dashboards keep `{html, meta}`.
 
 A page of blocks keeps the metadata of an ordinary page under the same schemas: `meta.title`,
-`creator`, `questions`, `pageState`, `work` ([Work](#work-4050)), `attachments`, `fromTemplate`,
+`creator`, `questions`, `pageState`, `work` ([Work](#work-4050)), `resources`, `attachments`, `fromTemplate`,
 and the creation fields. It never has `meta.template` (it cannot be a template) or `meta.layout`
 and `meta.layoutReason` (the app draws its blocks). It alone may have `meta.convertedAt`, the
 time in milliseconds it was converted in place from HTML (set with the conversion, removed with a
@@ -3254,7 +3164,7 @@ below; any other key, type or shape is refused.
 
 | Key       | Value                                                                                                                                                            |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`    | One of the fifteen types below, or the internal `row`; changes only by `retype` between the six [retype types](#retype-6742)                                     |
+| `type`    | One of the types below, or the internal `row`. Changes by [retype](#retype-6742) or through a paragraph Markdown marker (#7104)                                  |
 | `parent`  | `root` or the ID of a `card`; a card never holds a card; a `row`'s parent is its table                                                                           |
 | `pos`     | Fractional sort key: 1 to 64 characters of `0-9A-Za-z`, never ending in `0`; siblings order by `(pos, id)`, so two writers that pick one key keep a stable order |
 | `props`   | Nested `Y.Map` of plain values; only the keys of the type's schema                                                                                               |
@@ -3268,7 +3178,9 @@ back with it on `restore`.
 | Type          | Text  | Props (all optional unless noted)                                                                                                                              |
 | ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `paragraph`   | rich  | `tone` `default\|muted`                                                                                                                                        |
-| `heading`     | rich  | `level` 2 or 3, `progress` `done\|off` (absent: its section counts automatically, #6619)                                                                       |
+| `quote`       | rich  | None. Drawn as a quoted passage.                                                                                                                               |
+| `divider`     | none  | None. Drawn as a horizontal rule.                                                                                                                              |
+| `heading`     | rich  | `level` 2 or 3, `progress` `off` (absent: its section counts automatically, #6619; a stored `done` counts nothing, #6997), `topic` (H2 only, #7243)            |
 | `list`        | rich  | `style` `bullet\|number`, `indent` 0-2                                                                                                                         |
 | `todo`        | rich  | `checked`, `assignee` (128 bytes), `due` (`YYYY-MM-DD`), `thread` (the comment thread whose Ask made it, #6474), `indent` 0-2                                  |
 | `table`       | none  | `label`, `columns` (at most 32 of `{id, name, width?, hideNarrow?}`; column IDs are stable), `header`, `density` `roomy\|compact`                              |
@@ -3277,7 +3189,7 @@ back with it on `restore`.
 | `callout`     | rich  | `tone` `working\|waiting\|review\|blocked`, `label`, `heading`                                                                                                 |
 | `code`        | plain | `language`, `filename`                                                                                                                                         |
 | `image`       | none  | `images` (at most 100 of `{src, alt?, caption?, tag?, filename?, status?}`), `files`, `layout` `carousel\|grid\|single`, `size` `s\|m\|l`, `variant`           |
-| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `390\|1440\|custom`, `width`, `height`, `toolbarLabels`                                                |
+| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (legacy), `toolbarLabels`    |
 | `work-bundle` | none  | `page` (required page ID), `number`, `work`, `editable`, `tickets` (at most 20, `https://github.com/` links only)                                              |
 | `page-view`   | none  | `label`, `rows` (at most 200, 24 KiB), `filters`, `columns`, `sort` `updated\|title`, `limit` 1-200, `groupBy`, `state`, `density`, `selected`, `selectable`   |
 | `chart`       | none  | `kind` (required) `bar\|stacked-bar\|meter`, `title` (required, 128 bytes), `categories` (required), `series` (required), `max`, `decimals` 0-3                |
@@ -3295,6 +3207,23 @@ percent of it with the same places, after the series name ("Left 55%"). A `bar` 
 its bar where it fits. The export writes a chart as its data, a `<figure data-chart>` whose table has a
 row per series, each value with exactly `decimals` places (`60.0`), and `—` for no value.
 
+A `mockup` (#7244) draws in a card with an always-visible toolbar. It opens at `preset`, `auto` when
+absent: Auto draws the markup at its natural width, centred in the column, and a flex, grid or table
+root, or one that measures nothing wide, takes the whole width instead of collapsing. Markup whose
+narrowest width (its min-content width) is wider than the column is laid out at that width and scaled
+down to fit, its aspect kept: Auto never clips. `390`, `1440` and
+`custom` (with `width`) draw a stage of that width, scaled down to the column. Every stage is as tall as
+its content: a stored `height` is legacy, accepted and never read. `theme` paints the stage `light` or
+`dark`, or draws one of each (`both`), side by side when each keeps 11/14 of its size (an Auto stage
+320 px) and Light above Dark otherwise; absent follows the viewer. Built-in `tmt-gui` markup that
+reads no `--tmt-ui-*` token and uses no `tmt-ui-` tag or class paints its own colours: it draws once,
+and Light, Dark and Both are off, each described by the reason. A space system's markup always offers
+them, since its names are known only to its bundle. `toolbarLabels` is the toolbar's words in the
+page's language, one comma list in the order Auto, Light, Dark, Both, Full screen, Close full screen,
+Mockup settings (the toolbar's name), This mockup sets its own colours: all eight or none, so any
+other count keeps English. The toolbar changes only the viewer's view and
+never writes the page.
+
 A `diagram` (#6746) holds its Mermaid source as plain text. The block stores any text, so typing through
 a half-written source is never refused; the page draws a source only when its first line that is neither
 blank nor a `%%` comment names one of five kinds: `flowchart` or `graph`, `sequenceDiagram`,
@@ -3311,6 +3240,16 @@ case), since `excludes` makes Mermaid walk every task day by day. A node's `:::c
 kind but sequence. A left-out line stays as a blank one, and a Gantt chart gets `todayMarker off` after
 its last line, so Mermaid's line numbers are the source's and a drawing never depends on today. A
 sequence's `rect` and `box` keep their grouping in the design system's sheet, whatever colour they name.
+Native block writes check each diagram source added or changed by the batch's final projection.
+A refusal reports `COLAB_INPUT_INVALID` with a `findings` array. Each finding has the one-based
+`operation` and source `line`, block `id`, reason `code`, `message`, and `limit` (null if absent).
+The entire batch is refused before writing. `page check` warns with the same reason codes and the
+line of the diagram's HTML code element. These checks cover whether Colab can attempt a draw.
+Mermaid checks actual syntax when the browser draws. Existing unsupported content stays editable.
+On a failed draw, a person can open a diagnostic draft anchored to the block. It defaults to the
+page's agent creator when known, otherwise opens the agent picker with no recipient. The usual
+trusted Send requires a visible, admitted recipient. A draw itself never creates or sends an Ask.
+
 The design system draws every diagram alike. Anything else shows why, or Mermaid's line and message,
 above the numbered source, and is never a blank. The browser draws a diagram with Mermaid 11.17.2,
 loaded as one lazy chunk with all five kinds only when a page shows a diagram, in strict mode with SVG
@@ -3323,10 +3262,16 @@ its source, `<figure data-diagram>` with the title as `<figcaption>`, the source
 class="language-mermaid">` and the sentence "Open this page in Colab to see the diagram drawn.". A
 drawing depends on the browser and the theme, and the export is the same bytes from every renderer.
 
-Rich text carries the marks `bold`, `italic` and `code` (value `true`), `link` (an `http://`,
-`https://` or `mailto:` target of at most 2048 bytes without whitespace), `agent` (a label of at most
-128 bytes without whitespace) and `block` (a block ID on this page, or `<pageId>/<blockId>` for a block on
-another page, both generated IDs), as `Y.Text` attributes and nothing else. Plain
+Rich text carries the marks `bold`, `italic`, `code`, `strike` and `underline` (value `true`), `link`
+(an `http://`, `https://` or `mailto:` target of at most 2048 bytes without whitespace), `agent` (a
+label of at most 128 bytes without whitespace), `block` (a block ID on this page, or
+`<pageId>/<blockId>` for a block on another page, both generated IDs), and `color` and `highlight`
+(#7218), each one of the palette names `grey`, `brown`, `orange`, `yellow`, `green`, `blue`, `purple`,
+`pink` and `red`, as `Y.Text` attributes and nothing else. A page never carries a colour value of its
+own: a renderer draws a name from its design token (`browser.color.mark-<name>` for text,
+`browser.surface.highlight-<name>` for a highlight) in the viewer's theme, and any other value (a hex or
+CSS colour, another name, another case) is refused with the whole batch. An older binary refuses a page
+that carries the four newer marks. Plain
 text (`code`, `question`) carries no marks. Text holds no control character but line feed and tab.
 A table row is a `row` block whose cells are rich text.
 
@@ -3339,6 +3284,49 @@ attachment ID. A `javascript:` or `data:` URL, a relative URL, a different case 
 with a space are refused with the whole batch, so neither renderer ever writes one into `<img src>` or
 `<a href>`. A work bundle's tickets stay `https://github.com/` links. `blocks-v1.json` holds the
 refusals (`an image source …`, `a file link …`).
+
+Autolinking (#7202) turns a bare URL into a `link` mark when its text is written. A URL is a token of
+non-space, non-control characters that starts with lower-case `https://` or `http://`, after any
+opening `(`, `[`, `<` or quote. Trailing `.,;:!?*>` and quotes, and a `)` or `]` without its opener in
+the URL, stay out of it. It must pass the link mark's rule and overlap no `link` or `code` mark;
+`mailto:` is not autolinked. `RichText::autolinks` (`blocks/text.rs`) and `autolinks` (`blocks.ts`)
+implement it, and `blocks-v1.json` (`autolink`) holds the shared cases. An op with `autolink: true`
+links each such URL that overlaps the text it wrote, with `format` steps in the same batch; the command
+line sets it on every op that writes text unless the op says otherwise. The browser links a URL when a
+space or Enter is typed right after it (the link is its own undo step) and the URLs in pasted text.
+Stored text is not rewritten: an older bare URL is linked when an edit writes it again.
+
+Inline Markdown (#7218) turns the Markdown a writer types into marks when its text is written:
+`**bold**`, `*italic*` and `_italic_`, `~~strike~~`, `` `code` `` (its content literal) and
+`[text](url)` when the URL passes the link mark's rule. Pandoc's bracketed span covers the marks
+Markdown lacks: `[text]{.underline}`, `[text]{.color-<name>}` and `[text]{.highlight-<name>}`, with a
+palette name, combinable as `[text]{.underline .color-red}`, each kind at most once; any other class
+leaves the span literal. A delimiter run counts only at its exact length (one `*`, `_` or backtick, two
+`*` or `~`) and a closer matches its opener's run. An opener is followed by a non-space and a closer is
+preceded by one, `_` never opens or closes inside a word (`snake_case`, `__init__` stay literal),
+content nests (`**a *b* c**`) and nothing crosses a line feed. A backslash before one of ``\ * _ ` ~ [ ]
+{ } ( )`` keeps that character literal and is removed. Only a construct with a character in the text
+the op wrote converts, and none with a character under a `code` mark, so literal asterisks in older
+text stay. Its delimiters and escape backslashes are removed and its marks set, in scalar offsets.
+`RichText::markdown` (`blocks/markdown.rs`) and `inlineMarkdown` (`block-markdown.ts`) implement it,
+and `blocks-v1.json` (`markdown`) holds the shared cases. An op with `markdown: true` converts after
+the merge, with `splice` steps that remove the delimiters (last first) and then `format` steps, in the
+same batch; autolinking then runs on the written text where the conversion moved it. The command line
+sets `markdown` on every op that writes text unless the op says otherwise (`--no-markdown`,
+`"markdown": false`). The browser converts a construct when its closing delimiter is typed (the
+conversion is its own undo step), the inline Markdown in pasted plain text (a pasted Markdown list keeps its own parser's bold, italic, code and links, and strike and spans in its items stay as typed), and a table cell's typing;
+nothing converts in a plain block. A rendering (`blocks::html`, `renderBlocks`) writes `<s>`, `<u>`,
+`<span data-color="<name>">` and `<mark data-highlight="<name>">`, and Colab's editorial layer draws
+the names from the tokens.
+
+A paragraph insert or text write with `markdown: true` also admits two structural markers (#7104).
+A leading `> ` with nonblank content makes a rich-text `quote`. Its payload uses the same inline
+rule and written offsets. A standalone `---` makes a text-free `divider`. The marker must overlap
+text the op wrote after merge and must be outside code marks. Other block types, table cells and
+escaped markers keep their structure. The CLI default and its opt-outs are the same as for inline
+marks. A conversion preserves the block ID and its landed place. The text edit for a divider
+replaces its block record as a unit, so changes to the old record by a concurrent writer do not
+attach text to the divider.
 
 #### Limits
 
@@ -3392,15 +3380,15 @@ doubt. Without `appliedThrough` (an older serve) the tab waits for the reply's
 revision as before. A batch that has not completed after 2 s, or waits behind one that has not, says
 so in the page's status line until it does.
 
-| Op                  | Shape                                                                                                                                                                                                |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `insert`            | `{id, type, parent?, after?, props?, text?}`; `parent` defaults to `root`; `after` absent = last, `null` = first, else a child of `parent`; `row` is never insertable                                |
-| `move`              | `{id, parent, after?}`: the subtree moves; the last move wins                                                                                                                                        |
-| `props`             | `{id, set?: {key: value}, unset?: [key]}`: per key, checked against the type's schema                                                                                                                |
-| `text`              | `{id, cell?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`      |
-| `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                          |
-| `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's |
-| `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`                    |
+| Op                  | Shape                                                                                                                                                                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `insert`            | `{id, type, parent?, after?, props?, text?, autolink?, markdown?}`; `parent` defaults to `root`; `after` absent = last, `null` = first, else a child of `parent`; `row` is never insertable                                                  |
+| `move`              | `{id, parent, after?}`: the subtree moves; the last move wins                                                                                                                                                                                |
+| `props`             | `{id, set?: {key: value}, unset?: [key]}`: per key, checked against the type's schema                                                                                                                                                        |
+| `text`              | `{id, cell?, autolink?, markdown?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`                        |
+| `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                                                                  |
+| `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's                                         |
+| `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`; `add-row` and `set-cell` take `autolink?` and `markdown?` |
 
 The receipt lists `ops` (`{op, id}` for each op) and `droppedHunks` (`{id, from, to, text}`; empty when
 nothing overlapped). A batch with an attachment change also lists `attachments` (`{set, remove}`,
@@ -3414,12 +3402,24 @@ Two blocks have a side effect that the batch carries in the same publication:
 
 - A `question` block is registered as a `<tmt-question>` is: the batch that adds it also adds its
   entry to `meta.questions` (`{id: <block id>, state: "open", attribution}`, no `agent`, so it follows
-  the page's creator). More than 50 registered questions on a page is `COLAB_CAPACITY`. Editing the
-  block leaves the entry, and deleting it does too, as removing a `<tmt-question>` from HTML does.
+  the page's creator). A block batch may add live questions only if the resulting page has at most 50. `COLAB_CAPACITY` names the limit and the current and requested live counts. Questions under
+  deleted cards or sections and deleted questions do not count. The registry keeps at most 50
+  entries. To register live questions, it evicts inactive entries only when it needs room, oldest
+  first. An evicted entry has no live question block: the block was deleted, is under a deleted
+  card or section, or is absent, as with a legacy HTML entry. Eviction removes registration
+  metadata only. It preserves live entries, answer records and threads.
   Answers, state and routing are the existing [question metadata](#question-metadata-5052).
 - A `mockup` block's `markup` passes the page check (`tmt colab page check`) when the batch adds or
-  changes it: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The parent admits it before the
-  decoder is asked to prepare the batch, as it does an HTML page's source.
+  changes it, or its `system` or `lock`: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The
+  markup is checked as the frame draws it, with the block's pin written in (#7244), so for the built-in
+  `tmt-gui` the design-system findings refuse it too, among them a `data-tmt-ds-scope` stage with no
+  height (`ds-scope-unsized`: neither its own `style` nor a rule of the page's `<style>` whose selector
+  is exactly one of its classes or its `#id` sets a height, a block size or an aspect ratio, and
+  `auto`, `initial`, `inherit`, `unset`, `revert` or `revert-layer` sets none, #7287) and a
+  `var(--tmt-ui-…)` the release never names
+  (`unknown-ds-token`). Another system's release is not at hand, so its markup is checked when drawn.
+  The parent admits it before the decoder is asked to prepare the batch, as it does an HTML page's
+  source.
 
 #### Attachments on a page of blocks
 
@@ -3497,11 +3497,11 @@ tombstone still restores, and the question registry and state come across).
 
 #### Retype (#6742)
 
-A block of one of the six retype types, `paragraph`, `heading`, `list`, `todo`, `callout` and `code`,
+A block of one of the retype types, `paragraph`, `heading`, `list`, `todo`, `quote`, `callout` and `code`,
 turns into another of them in place with the `retype` op (`tmt colab block retype`, and Turn into in
 the block actions menu). It keeps its ID, its `parent` and `pos`, and its `Y.Text`, so what points at
 the block stays: discussion threads anchored to it, `block` mention marks on this or other pages, Work
-orders and to-do numbers keyed `pageId:blockId`. Any other type never changes. The op sets `type` and
+orders and to-do numbers keyed `pageId:blockId`. The explicit `retype` op accepts only those types. It sets `type` and
 the props, as one gesture:
 
 | From → to       | Props after the op                                                          |
@@ -3542,6 +3542,23 @@ made it, so builds from before `retype` keep working with retyped blocks, races 
   as before;
 - a CLI of this build prepares its own update, so its `retype` lands on a page that an older serve
   holds, and that serve admits it like any other valid update.
+
+#### Topics (#7243)
+
+A topic is an H2 marked as the page's big ticket: `heading` prop `topic: true`. It is not a new
+type, so its ID, threads and section progress are unchanged. Only an H2 can be one: a write that
+leaves `topic: true` on a level-3 heading is refused (`COLAB_INPUT_INVALID`), and a retype to
+another type drops it with every other prop but `level`.
+
+In the browser, the heading's block menu marks an H2 ("Mark as topic", after a confirm dialog) and
+unmarks a topic with no dialog. Turn into H3 on a topic clears it in the same change. Each is one
+undoable step. A topic and every block after it, up to the next H2, draw as one tinted surface edged with a rule with
+a Topic chip before the heading's text and its progress after. In the outline strip, a topic and
+its sub-headings form one tinted group with a longer, thicker tick; in the outline menu, topic rows
+sit on the same tint with the chip and the progress. The export writes a topic and the blocks under it,
+up to the next H2, as one `<section data-topic>` that opens with `<h2 data-topic>`. Its starter layer
+draws the section tinted, rounded and edged with a rule, with a Topic chip before the heading, so the reader and an
+exported copy show the same surface as the page.
 
 #### Block text merge
 
@@ -3674,7 +3691,7 @@ HTML-only source operations refuse a dashboard with `COLAB_INPUT_INVALID` rather
 than erase it. Export writes `shell.json` beside the usual metadata, never
 `page.html`. The owner app draws a dashboard as a greeting, three counts and numbered chapters (one
 per distinct, available, non-archived source page) joined by hairlines, with older pages in a list;
-the shared and hosted readers open it with a neutral notice explaining
+the shared reader opens it with a neutral notice explaining
 `tmt colab dashboard read`. Everything shown is computed from the space list and the owner chapter
 details, never stored: the greeting and the first count are the sum of the pages' needs-you counts;
 a page not waiting and edited within seven days is in progress; waiting chapters come first, then
@@ -3711,6 +3728,71 @@ Page progress is derived at read time and never stored in the page or used to ch
 
 `tmt colab page state PAGE todo|in-progress|done [--json]` writes a manual state; `tmt colab show PAGE --json` returns state and progress; `tmt colab ls --json` returns state. Owner page-list rows likewise carry state, not the progress buckets, to stay within the bounded discovery response. The existing owner-only per-page summary-details read carries the state and progress pair when its projection is fresh; pending, unreadable, or shell projections yield no progress. Mounted page reads return this bounded projection when available. A share reader gets its state from the encrypted fold and progress `null`. `ls --state` selects known pages in an explicit state and never matches shells. It succeeds when a page is unreadable and reports those page IDs in the top-level `stateUnavailable` array (and in text output), so callers know the filtered result may be incomplete. The list's stage (below) is derived from the same direct sub-pages.
 
+### Page resources (#7322)
+
+An HTML page or a page of blocks may carry `meta.resources` in its encrypted content document.
+It is a closed value `{version:1,entries}`. An entry key is `url:`, `colab:` or `attachment:`
+followed by a 64-character lowercase hexadecimal SHA-256 digest of the UTF-8 canonical resource
+identity. For an admitted web link with an ordinary ASCII DNS host, concatenate the
+lowercased scheme, `://`, the lowercased host, the port when it is present and nondefault,
+the normalized path, and the authored query and fragment. The port is `:` followed by its
+decimal value without leading zeroes. The default is `80` for HTTP or `443` for HTTPS.
+An absent path becomes `/`. Split the path after its initial slash at literal slashes,
+preserving empty segments. A segment that becomes `.` or `..` when case-insensitive
+`%2e` is replaced by `.` is omitted. A `..` also removes the preceding retained segment,
+if any. A final dot segment leaves a trailing slash. All other segment bytes, including
+non-ASCII characters and percent escapes, are kept as authored. The query and fragment
+include their original `?` and `#` delimiters, even when empty. Their bytes are kept as
+authored, with no decoding or re-encoding.
+
+An ordinary host consists of nonempty ASCII alphanumeric or hyphen labels separated by dots,
+with an optional final dot. Labels beginning with `xn--` and hosts whose last label is decimal
+digits or `0x` followed by zero or more hexadecimal digits are not ordinary. Other admitted
+spellings, including internationalized and numeric hosts, use the exact authored URL before
+Markdown or browser URL normalization. The key spelling does not change how the link opens.
+Local Colab links use the compact JSON tuple of space, page reference and anchor. A reference
+matching the open page uses its full ID. A reference to another page uses its prefix or full ID
+as written. An attachment uses its admitted attachment ID. See
+[resource key vectors](vectors/resource-keys-v1.json).
+
+Each entry holds at least one of `title`, `pinned:true`, `removed:true`, `agentTitle`, or `status`. A title is
+nonempty, has no surrounding whitespace or control characters, and occupies at most 128 UTF-8
+bytes. False flags, empty entries, unknown fields and unsupported versions are refused. The
+map has at most 512 entries (including tombstones) and at most 65,536 bytes of canonical compact
+JSON. An absent field is empty and an empty map is omitted. Dashboard shells cannot carry it.
+Source edits and epoch baselines preserve the field. The native decoder and browser fold exercise
+the same metadata cases in [the page vectors](vectors/blocks-page-v1.json).
+
+The owner device changes one entry through the expected-revision metadata action
+`page.resource {key,op,title?}`. Operations are `rename` (requires `title`), `clearTitle`,
+`pin`, `unpin`, `remove`, and `restore` (each forbids `title`). A stale revision or a capacity
+refusal leaves the existing value intact. Only explicit restore clears the removal flag. Pinning,
+renaming, and the appearance of another occurrence leave a removal in place. The existing page
+publication receipts and admissions apply. The CLI verbs `rename`, `pin`, `remove` and
+`restore` follow the owner-device trust model: any caller with access to that device's
+local Colab CLI can run them. Removing a resource clears its agent title and status while
+retaining owner overrides and the removal flag.
+
+An identified local agent with the existing CLI write access can use
+`tmt colab resource update PAGE KEY --title TITLE --status STATUS` with either or both flags.
+It requires a running Colab door and a key present in the visible resource index at the
+revision it checks. It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
+with the caller's Core ID and observed display name. The fixed statuses are `open`, `in-progress`,
+`ci-running`, `merged`, and `closed`. The native action derives provenance from the admitted
+write's display attribution. The action body cannot supply it, and the browser owner metadata
+verb does not accept this operation. The owner title takes precedence over the agent title,
+which takes precedence over the title derived from the occurrence. Agent updates leave owner
+title, pin and removal intact. Only an admitted occurrence can add a destination to the index.
+
+The visible index derives from admitted Chat and Comments in the current epoch.
+`tmt colab resource ls PAGE --json` returns the page ID, the revision of that same snapshot,
+and resources with their keys, effective titles, groups, destinations, and first and latest
+provenance. It requires a running Colab door so native classification can use the same
+origin and mount path as the browser, and omits removed resources. The native and browser
+readers use the same key vectors. A removal
+survives a rotation even when its older occurrence is no longer in the index. A new
+occurrence in the new epoch is still hidden until explicit restore.
+
 ### Page title (#6709)
 
 `meta.title` is set at create and changes after it only through the owner-device structured
@@ -3733,6 +3815,24 @@ More).
   page list, search, sub-page rows and `ls` follow when the serve folds the change into
   [`page_titles`](#local-management-cli-1307) (schema 16). Messages already sent (comments, Ask and Chat
   requests, notifications) keep the title they were sent with.
+
+### Page icon (#6997)
+
+`meta.icon` is the page's optional icon: one emoji of at most 32 UTF-8 bytes. That is one
+pictographic character (optionally with VS16 and one skin tone), a ZWJ sequence of them, a
+regional-indicator flag pair, a keycap, or a black flag with its subdivision tags; text, spaces and
+two emoji side by side are refused. `vectors/page-icon-v1.json` holds the cases that the native
+decoder (`page_state::valid_icon`) and the browser fold (`validPageIcon`) both run.
+
+- **Writing it.** Only the owner-device structured `page.icon` action `{icon}` sets it, on the same
+  expected-revision path as `page.title`; `{icon: null}` removes the key. The owner's CLI
+  (`tmt colab page icon PAGE EMOJI|--clear [--expected-revision R] [--json]`) and paired browser
+  (the title row's icon and its picker) use it. A share reader or non-owner writer has neither.
+- **Compatibility.** Decoders refuse unknown meta keys, so a build earlier than #6997 refuses a page
+  that carries `meta.icon`; the owner's serve, CLI and app ship together.
+- **Where it appears.** The page's title row shows it as a 64px tile before the title (48px on a
+  phone), a scrolled bar shows it small before the title, and the page list and Work home show it
+  before the title, from the list summary's `icon`.
 
 ### Work (#4050)
 
@@ -4218,7 +4318,7 @@ The parent exposes an ordered `{id,title,state}` projection (`unread` or `read`)
 Jump and `Next ↓` only scroll and highlight a currently resolved heading; they never open a
 thread or publish. `read=<canonical UUID>` is an optional navigation hint on the existing owner
 fragment. It survives full/short-page routing, waits for the current heading resolution, and is
-inert when missing or stale. It is not accepted on hosted reader links. Explicit Ask capture
+inert when missing or stale. Explicit Ask capture
 recognizes only that exact owner-page hint and removes it from the admitted page URL; other
 query/fragment members remain refused rather than being stripped.
 
@@ -4668,7 +4768,7 @@ uses the ordinary conflict checks, and is never sent or merged automatically.
 
 ### Owner page and space-home header
 
-Owner page and space-home header presentation follows the [page-chrome reference](../../../.agents/skills/tmt-colab/references/page-chrome.md): one row with the title, an original-author caption next to it, and compact actions in More (inside the TMT web shell the row sits in the shell's header slot and draws the title alone, because the rail carries the mark and names the module; a standalone row starts with the TMT mark and Colab, below 480px the mark only, the wordmark kept in the brand link's name). The display-only Remote identity (`local · <device>`) is in the header's accessible name (the brand link's name and title in a standalone row); it never supplies connection state or authority, and the connection chip retains its existing owner (below 480px its words lead the More menu as a non-interactive line instead of a visible header chip).
+Owner page and space-home header presentation follows the [page-chrome reference](../../../.agents/skills/tmt-colab/references/page-chrome.md): one row with the title, an original-author caption next to it, and compact actions in More (inside the TMT web shell the row sits in the shell's header slot and draws the title alone, because the rail carries the mark and names the module; a standalone row starts with the TMT mark and Colab, below 480px the mark only, the wordmark kept in the brand's name). The display-only Remote identity (`local · <device>`) is in the header's accessible name (the brand link's name and title in a standalone row); it never supplies connection state or authority, and the connection chip retains its existing owner (below 480px its words lead the More menu as a non-interactive line instead of a visible header chip).
 
 ### Transient reply notifications (#2726, #2727)
 
@@ -4758,10 +4858,33 @@ threads share one turn component and attribution: each reply has one agent-name,
 agent-role and time byline followed by plain reply text. Pending, held and failed
 outcomes appear as a quiet mark-plus-word line in the requester turn; delivery state
 and recheck/abandon controls disappear when a reply exists, including an empty reply.
+A verified reply can cite a structured block with a bare
+`colab://block/PAGE_UUID/BLOCK_UUID` token. `tmt colab block link PAGE BLOCK` prints
+that token, or `{pageId, blockId, reference}` with `--json`, after local owner page
+resolution and the same live non-row check as `page open --block`. It performs
+no write, network lookup or browser handoff. The token is host-independent and grants
+no authority. HTML pages, deleted blocks, table rows and unknown IDs cannot be minted.
+
+The block menu copies a single HTTP(S) deep link for a visible structured block.
+Opening that link uses ordinary page admission and the existing block anchor to scroll
+to and briefly highlight its live target. A Chat or comment draft can represent either
+the bare token or the same-page deep link as a block chip while retaining plain text
+for send, drafts and CLI read output. In Chat and annotation history, the trusted parent
+projects up to 16 distinct canonical same-page references in human or agent Markdown
+text into `{blockId,label,state}`. Code and formatted links retain literal text, as
+do cross-page, malformed and over-budget references. HTML pages and table rows do not
+participate. The
+current visible structured projection supplies the heading text, the first 40
+characters of other block text, or the block type. Never use a title supplied by a
+reply. An absent block resolves to a muted, inert Deleted block chip and becomes live
+again if restored. A live reference is an input to the panel's local jump behavior,
+which must recheck the current block; reference parsing never authorizes navigation,
+a write, or sending data into the author-code iframe.
+
 A turn in Chat or in a thread leads with the shared avatar, then the name and the muted time.
-Chat uses the shared panel header with `Chat`, a `○ Everyone with access` caption and
-a `Close Chat` action; a Chat turn's identity row places the time at the right, and its text is a
-filled bubble under the name, indented past the avatar, the same whoever wrote it.
+Chat uses the shared panel header with `Chat` and a `Close Chat` action, and no caption; a Chat
+turn's identity row places the time at the right, and its text is a filled bubble under the name,
+indented past the avatar, the same whoever wrote it.
 Spacing separates turns, while local-day headings derive only from admitted
 timestamps. An empty Chat shows `No messages yet` and teaches `@` only where
 that action is admitted. The pinned composer is one bordered box: the field, then the existing
@@ -4769,8 +4892,15 @@ Attach and recipient controls at the start of its row and a primary `Send` (the 
 `Posts as a comment.` appears only without a recipient. In Chat, a manually edited
 draft without the creator mention hides the creator-default toggle; a fresh default-only
 draft shows it again. The stored preference and send decision are unchanged. Failed delivery shows
-`✗ Not delivered` and the existing ask-again action labelled `Retry`; waiting,
-held and uncertain states retain their existing recovery and announcements.
+`✕ Not delivered` and the existing ask-again action labelled `Retry` on the message.
+Chat shows pending agent delivery once, at the end of the conversation: one three-dot
+placeholder keyed by the machine and agent, including during the initial send and an
+approval hold. It updates in place through delivery and keeps the ordinary turn spacing.
+Replies still appear under their original messages. The placeholder disappears when that
+agent has no remaining pending messages. Recovery actions stay bound to their original
+operation, and the optimistic display does not admit a delivery or release a draft.
+An owned Chat bubble has its message menu on its leading side. The control is
+reachable by keyboard and takes no vertical space outside the bubble's normal turn.
 Thread actions retain their existing Lucide icons and accessible labels. Agent activity follows the bounded working-state observation above; after its two-hour horizon the status is static and keeps its accepted ledger state and read-only recheck action. No
 elapsed time authorizes a resend or changes durable ordering. Chat text never enters
 the author-code renderer; highlights carry only anchor IDs, quote selectors and bounded paint-only ordinals.
@@ -4876,6 +5006,28 @@ the latest paired prefix checkpoint and retained tail.
 If compaction invalidates a cursor during catchup, catchup stops with
 `RESYNC_REQUIRED` instead of silently skipping data. Store preserves the durable
 receipt ledger, so pruning never permits accepting a sequence again.
+An owner tab reconnecting to the same local Colab page MAY send the existing
+nonzero `hello.cursors` with the last verified membership revision. It MAY do so
+only if it still holds in memory the verified page fold and the exact stream and
+namespace positions that fold has applied, for the same space, page, epoch,
+owner key and registered device. Position advancement and fold completion MUST
+agree. The replacement connection runs the normal Remote origin admission and
+Colab owner admission again, then verifies membership and key material through
+the ordinary catch-up path before using the retained fold. A baseline sent by
+that path MUST match the verified baseline of the retained fold before the tab
+can reuse it. The server resolves each cursor to its exact retained payload and
+sends the missing tail under the existing rules.
+
+If the retained state is incompatible, incomplete or over the cursor bound, the
+tab discards it and opens with empty cursors. If a resume attempt cannot prove
+its baseline or receives `RESYNC_REQUIRED` for its position, the tab discards
+that state and tries full catch-up with empty cursors at most once for that
+reconnect. A typed unreachable error during offline session replacement MAY leave the fold
+inert until a fresh admission succeeds. An admission refusal or revocation MUST
+drop the retained fold from memory. A new
+tab or reload starts with full catch-up. No retained state is written to storage,
+and resume replays no object-channel operations.
+
 An admission check or catchup that cannot read the store because SQLite stays busy or locked past
 its 2 s timeout answers `RESYNC_REQUIRED`, never `DENIED` (#2956): it says nothing about the
 device, and the client resyncs. A refusal the store answered keeps its code.
@@ -5004,8 +5156,12 @@ the root-local operation record by (page, root-local stream, `operationId`). A r
 `operationId` with different bytes is `COLAB_OPERATION_CONFLICT`, and so is one whose recorded
 outcome exists when the new save would change nothing (an operation ID answers only for the
 save that used it, never `unchanged` for another, including a different attachment change). The browser never resends a
-save: an unanswered status names the original ID, and a later Save is a new operation. The
-browser refuses a source over 2 MiB before sending, naming its size and the limit.
+save: an unanswered status names the original ID, and a later Save is a new operation.
+The browser queues concurrent save, work, blocks, metadata and status requests in admission order
+on one connection. Each retains its operation ID, base and deadline. Closing the connection or
+expiring a request before it sends leaves that request unsent. A sent request keeps the status
+recovery described above. The browser refuses a source over 2 MiB before sending, naming its
+size and the limit.
 Measured with incompressible fixtures through the real door: a fully different 1.5 MiB source
 replaces a 1.5 MiB page repeatedly, exactly 2 MiB saves onto a small page, and 80 consecutive
 8 KiB-growth saves each land. Replacement of a page by a fully different 2 MiB source is bounded
@@ -5312,8 +5468,7 @@ one-second writes. L2 must pin product caps separately, with positive large-
 update/chunk controls, strict framing, gap errors and slow-subscriber closure;
 these fixture numbers are not production capacity promises. An overflowing
 subscriber is explicitly closed with RESYNC_REQUIRED and must catch up; accepted
-durable payloads/receipts survive. Firestore listeners implement the same scoped
-immutable-object/cursor semantics without pretending to be a WebSocket server.
+durable payloads and receipts survive.
 
 Local storage uses extension SQLite/files and `colab-sync-v2` WebSocket. Colab's
 local listener is only its owner-only socket `<dataRoot>/colab/door.sock`, which
@@ -5597,408 +5752,9 @@ survive and a reader never sees a half-written file; one that cannot get the loc
 seconds fails naming the file and the exact retry, and a file past 4,096 bytes is refused, never
 replaced.
 
-### Firestore deployment declaration
+<a id="firestore-deployment-declaration"></a>
 
-`tmt colab deploy-declaration --json` is a fixed machine entry: `tmt remote deploy firestore`
-runs it through the installed `tmt`, and no person needs it, so it is hidden from help. It prints
-one line, the six-field envelope of [`remote-channel-v1.md`](../../../contracts/remote-channel-v1.md)
-in this order: `version:1`, `extension:"colab"`, `backend:"firestore"`, `declaration`,
-`declarationDigest`, `artifact`. `declaration` and `artifact` are JSON strings holding the exact
-UTF-8 texts of `extensions/tmt-colab/firestore/declaration.json` and `admission.rules`, compiled
-into the binary so the release checksum and receipt cover them; the digest is SHA-256 of the
-declaration's bytes and the declaration's `admission.digest` is SHA-256 of the Rules bytes. The
-reply is a pure function of the binary: it reads no Colab state, door, network, clock, directory
-or environment, so it works on a machine that never started Colab. A reply that cannot be
-produced (a text over 64 KiB, a digest that disagrees with the Rules, a failed write) is
-`COLAB_UNAVAILABLE`, exit 1, never `COLAB_INPUT_INVALID`: Remote reads that code as "no
-declaration" because an older Colab answers an unknown command with it. Only a malformed
-invocation, which Remote never sends, can still produce it.
-
-`contracts/vectors/deploy-declaration-v1.json` is that line byte for byte, with the composed
-goldens (`deploy-declaration-v1.firestore.rules`, `.firestore.indexes.json`, `.plan.json`) Remote's
-`compose_firestore` example writes from it. `deploy-declaration-reference.py` independently rebuilds
-the line and pins `admission.digest`; run it without `--write` to verify and with `--write` after a
-reviewed edit, then regenerate the goldens into a staging directory, review the diff and copy them.
-Remote's `deploy_vectors` test parses the vector with Remote's own owners, so either grammar
-drifting fails a build. Any change to the Rules or declaration is a visible vector, digest and
-golden change; adding attachments later is a new reviewed declaration, not a silent edit.
-
-**Tenancy.** A Firebase project may serve several homes under the one declared root `x/colab/`.
-Exactly one home deploys, because the live Rules carry that home's marker; the others are tenants.
-Owner separation is Colab's: declared paths are literal collection names, so tenancy lives in the
-document ID and fields. Every document carries `space` (and `page`, `epoch`, `stream` where they
-apply), its ID is those fields joined by `_`, and every condition looks up the admission documents
-of that same space and page. The Rules text is identical for every tenant. An emulator test proves
-that owner A can neither read, list nor write owner B's space, and the reverse, including crafted
-IDs, a missing `space` field and queries that omit a filter.
-
-| Resource (path) | Kind       | Document ID                         | Holds                                                                                                                                                                                                                     |
-| --------------- | ---------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `spaces`        | checkpoint | `space`                             | the owner uid: first writer of a space ID owns it; never updated or deleted                                                                                                                                               |
-| `pages`         | checkpoint | `space_page`                        | the owner-written admission row: current `epoch`, `state` (`open` or `archived`), `objectFormat` (the integer `2`), `expiresAt`; deleting it denies every read and write of the page; the owner and any member may get it |
-| `links`         | checkpoint | `space_page_link`                   | an owner-written enrollment secret and role for a share link; holders cannot read it                                                                                                                                      |
-| `members`       | checkpoint | `space_page_uid`                    | who may read or write and in which role (`viewer`, `commenter`, `editor`, `bridge`)                                                                                                                                       |
-| `log`           | log        | `space_page_epoch_stream_seq`       | one immutable encrypted envelope: `uid` (the writer), `hash`, `envelope` (the v2 bytes as a bytesValue, 1 to 264,192 bytes), `expiresAt`                                                                                  |
-| `checkpoints`   | checkpoint | `space_page_epoch_object_index`     | one immutable 256 KiB bytesValue chunk of an encrypted v2 object (a content checkpoint or an epoch's baseline): `uid` (the writer), `index` of `count` (at most 65)                                                       |
-| `authority`     | checkpoint | `space_page_epoch_kind_subject_seq` | owner-written exact signed membership statements, key wraps and certificate chains, in immutable chunks                                                                                                                   |
-
-**Object rows (#5876).** A log `envelope` and a checkpoint chunk's `bytes` are bytesValue fields
-holding the binary envelope v2 bytes: REST carries them as padded standard base64, Firestore stores
-them at 1.0x. Every nonfinal chunk of an object is exactly 262,144 bytes, so a 3 MB checkpoint is
-12 documents; the REST form of a chunk fits the 393,216-byte sync document. `authority` pieces stay
-32 KiB base64url stringValues. The page row's `objectFormat: 2` makes a reader from before this
-format refuse the page as an unknown field instead of misreading a row. The cloud carries v2 only:
-a stringValue envelope or chunk is refused by readers and by the Rules.
-
-There is no `blob` resource and no presence resource: Awareness stores nothing on Firestore, and
-cloud attachments are #2165's. The admission collections are declared ordinary resources so the
-owner-approved plan shows everything the Rules read.
-
-**Sealed-document mapping.** Each resource declares `sync.fields` as the exact canonical REST
-`Document.fields` key set, with the restricted string/integer/boolean/null/timestamp/bytes Value
-codec, `spaceField`, `uidField`, `writeModes` and optional `query`. These are provider routing and
-codec facts, not a signature or role grant. Rules still admit each mutation. `spaces` declares
-create; `pages` and `members` create/put/delete; `links`, `log` and `authority` create/delete;
-`checkpoints` create/put/delete. Put is whole-fields and unconditional; create is create-only.
-Only `spaces` binds the publisher through `uidField:owner`; the other resources use null so a
-blanket creator-uid equality cannot deny owner maintenance of someone else's admitted record.
-
-Members have one seven-field shape: `space,page,uid,role,link,token,seq`. Owner-written rows carry
-`link:null,token:null`; self-enrollment carries the exact non-null strings checked against the
-link secret and role. `seq` is a declaration-grammar constant, not a sequence: Rules pin it to the
-integer `1` on every create and put, because the declaration's discovery needs an integer field.
-Rows without it are refused; nothing has been deployed and no migration is introduced. The
-`holders` discovery (owner-only list, equality on `space,page,link`) is how the owner finds the
-rows a link enrolled. All other resource field sets are pinned by the declaration.
-
-A page row is readable by an exact get to the owner and to any member, and never listed: it holds
-only `space,page,epoch,state,expiresAt`, routing and lifetime hints that a hosted reader uses to
-name the current epoch and the truthful "not in the cloud" state. They are never authority; the
-signed membership, epoch advance and wrap verification decide everything.
-
-The `log` regular shape binds `space,page,epoch,stream`, orders the integer `seq` ascending and
-uses the same stream's logical cursor. Its `writers` discovery binds only `space,page,epoch`,
-with no stream/cursor or first-sequence restriction. Only the space owner may bootstrap a log
-at an arbitrary original sequence after pre-cloud compaction; members retain predecessor-uid
-continuity, and consumers verify the signed checkpoint cut and contiguous tail. It returns real
-documents in a complete bounded run; an opaque within-run continuation is not a stream cursor.
-Late writers are found by repeated runs, even when another writer is far ahead. Checkpoints map `object` as their
-stream field and **`seq = index + 1`** as the positive chunk sequence; the existing index-based
-ID and first-chunk writer ownership do not change. Their `objects` discovery drops only object.
-Checkpoint and authority limits declare `chunkBytes:32768`; all previous planning bounds remain.
-
-**Epoch baselines.** From the second epoch on, the owner publishes that epoch's exact signed `html`
-baseline original through the same `checkpoints` carrier, chunked like any checkpoint object, with
-the object ID the lowercase hex of the `objectEnvelopeHash` its signed `epoch.advance` names, and
-confirms it before that epoch's wraps. The first epoch has none. A reader finds the object from the
-verified membership log, reassembles every chunk in order and verifies the hash, the signed
-descriptor and the signatures itself; the rows grant no authority and add no collection or Rules.
-
-Authority has exactly three kinds: `membership` (the original signed statement), `wrap` (the
-original signed key-wrap envelope), and `chain` (the original certificate-chain JSON).
-A baseline descriptor is represented only inside its signed EpochAdvance statement, never a
-new standalone signature. Object envelopes name an author device but do not contain its chain.
-Chain subjects therefore use the digest of the exact original chain bytes, not a device ID that
-can acquire a replacement chain. The chain's issuerStatement and version are transport selectors;
-the existing verifier resolves them against the signed membership statement before admitting
-the issuer signature. Cloud bytes and unsigned routing fields are never authority on their own.
-
-For every authority record, `subject` is lowercase SHA-256 of its complete exact original bytes.
-Split those bytes in order into at most eleven 32 KiB pieces for membership, one for chain or
-wrap; encode each as canonical unpadded base64url `bytes`. `seq` is the 1-based piece position,
-`count` is the original piece count, and `uid` is the owner writer. Reassemble within the existing
-kind-specific verifier caps, check count/order/digest and then signatures; do not reserialize,
-truncate or infer authority from a partial record. IDs bind the page as well as space/epoch/kind/
-subject/seq. Every field is immutable; even the owner cannot put or refresh an authority record.
-Owner deletion cleans only expired records or records of an expired/deleted page. Physical TTL
-is not provisioned.
-
-Authority's regular query scope is `space,page,epoch,kind,recipient,subject`, ordered by `seq`;
-its `records` discovery removes only subject. Membership/chain require `recipient:""` and are
-readable to current page members. Wraps carry an owner-written recipient projection of one of two
-forms: the reading uid, or `link:` and a link ID. A wrap is readable only to its recipient **and**
-current page membership, with no owner exception: a uid wrap to that uid, a link wrap to a member
-whose `members` row names that link (an owner row has no link and matches none). A wrap discovery
-names the recipient, either the caller's uid or `link:<its link>`; omitting recipient or naming
-another is refused. The existing wrap verifier still checks the cryptographic recipient/context;
-this projection supplies no key authority. An owner's second machine reads its own wrap as
-recipient. Queries do not disclose another recipient's wraps.
-
-The native sealed-document codecs map these seven resources to canonical REST fields and
-page-bound IDs. One dormant client shares the object bus reader and ordered request counter;
-Changed notices coalesce as hints, and a terminal interest keeps its slot until confirmed
-cancellation or generation close. Transport checksums do not authenticate payloads. Neither
-the declaration nor these codecs enable cloud sync by themselves. The serve runs one worker per
-object-channel generation: it asks Remote to activate, binds, and publishes the most recently
-active page (opened in a browser or written by the CLI) first. Every other page touched in the
-serve's life, by an edit, a browser or a management change such as a link, member or policy, is
-remembered in a queue keyed by page and published after it, one bounded pass per step, so a page
-left for another needs no new touch. The queue outlives sessions and is as large as the page
-catalog, so it never drops a page; at each session start it also takes every page whose own
-streams (this machine's writer and registered devices) hold updates after the cloud-confirmed
-position, one bounded Store query, so updates left unpublished across a serve restart go out. It
-creates the owner's `spaces`, `pages` and own `members` rows, then one `links` row for each live
-link of the page that has an admission token and the signed membership, chain and wrap originals,
-the wraps addressed to those links among them, then each local original in sequence, always
-authority before data; a position is recorded only after the exact original was created or read back
-identical. A page whose publication stopped is reported once for the serve's lifetime and is not
-tried again at that epoch; Remote declining to activate prints nothing, so a machine without cloud
-sync stays local, and a restarted Remote is asked again.
-
-The worker also ends a link in the cloud. A link it published that has since ended (removed,
-reset, or sharing turned off) loses its `links` row first, so nobody can enroll through it, then
-every `members` row the `holders` discovery finds for it, a bounded number per pass; only then is
-the link forgotten. The owner Store records the (page, link) pair before the row is first written
-(`link_publications`), so a restart finishes the removal. A refused delete of a row that is not
-there reads as already gone, because Rules read the row being deleted. A change made through the
-serve (a link added, removed or reset, a member or a policy change) wakes the worker for the pages
-it concerns, without waiting for an edit. Until the removal completes, a removed link's holder may
-still read the page's routing, authority and ciphertext records; it can decrypt nothing past the
-epoch advance the removal made.
-
-The same worker reads the active page back from the cloud; Changed notices only wake it, and the
-Store's receipts are the position. A read is due when the page is first watched, after a notice,
-and while a read is unfinished; a local write publishes and reads nothing. A change of the page's
-membership records reads the membership log and the device chains again. A change of its log or
-checkpoints reads the writers' tails and reads the chains again at most once per minute, because
-the authority interest watches membership records only and this machine's own publications raise
-the same notice: a writer that joins without a membership change is found within 60 seconds. A
-read first compares the cloud's membership log with the owner
-log on this machine, which must equal or be a prefix of it: a cloud log with revisions this
-machine lacks, one that differs from it at the same revision, and one that is not a chain from the
-owner are three separate refusals that stop the page, and neither is merged or replaced. It then
-follows each stream whose chain the cloud holds and this machine did not write, from the Store's
-own head for that stream. An original is admitted by the fold that reads stored objects (the
-author's chain, its role, the epoch, the namespace, the signature) and applied by the serve's own
-append path, so connected browsers receive it; the writer's verified chain is kept in the Store
-(as a retained chain, not as one of this machine's devices) so a browser that opens the page
-later can verify what the writer wrote. An original that is refused, a malformed cloud
-record or a sequence the provider no longer holds stops that writer on that page and epoch only,
-with one line on the serve's stderr, and every other writer continues. What arrived from the
-cloud is never queued for publication. The stopped state lives in the serve's memory, shown by "Cloud sync stopped for
-page" and "Cloud sync resumed for page" lines; no command or route reads it. Not implemented:
-attachments, importing a checkpoint pair (a page the provider no longer holds from its start
-needs a fresh copy), adopting a cloud-only membership log or choosing between forks, and
-enrolling a second machine's own identity; two machines of one owner share the owner key and
-state. Live convergence covers the active page only. V1 cloud sync does
-not refresh log expiry: the existing Rules permit an owner expiry-only refresh, but the log
-mapping deliberately exposes no put, so entries age out at their `expiresAt`. A long-lived
-page needing log refresh requires a Remote follow-up, not a hidden compatibility path.
-
-**What the Rules do.** Rules have no hash function and cannot verify Ed25519, so they admit
-ciphertext, never authority; clients still verify every statement, chain and envelope.
-
-- _Read_: the uid has a member row for that `space` and `page`, and the page's `expiresAt` is in
-  the future; a `get` also requires the entry's own `expiresAt`. Revoking, archiving writes,
-  advancing the epoch and deleting the page all change the one admission row each request
-  rechecks, so they take effect on the next request. Old-epoch entries stay readable by members.
-- _Append_ (`log`, `checkpoints`): create-only; `space`, `page` and `epoch` equal the page row
-  (`state` is `open`); the writer's member row is not `viewer`; the ID equals the fields it is
-  built from; the entry's `uid` is the writer's own; `seq` is at most 2^53−1 and the previous
-  `seq` of that stream exists and carries the same `uid` (`getAfter`; a gap or another writer's stream is refused); a checkpoint chunk after index 0 requires
-  chunk 0 of its object to carry the same `uid`; the field set and sizes are exactly those
-  declared; payload strings are ASCII, so their size bounds count bytes exactly; `expiresAt` is
-  in the future and at most 365 days from the request, independent of the
-  page deadline. Sequence zero and
-  ciphertext updates are refused. The owner may refresh only `expiresAt` within its own 365-day
-  ceiling, preserving every other field. Owner cleanup may delete an expired entry or an entry
-  of an expired or removed page; live entries of live pages cannot be cleaned up.
-  Commenters and bridges may write checkpoints because each device seals checkpoints over its own stream (the compaction rules
-  above); the role check keeps viewers out, and clients still verify every checkpoint's signed
-  descriptor against the writer's cut.
-- _Admission rows_ (`pages`, `links`, `members`): written only by the owner uid recorded on the
-  space row. A link holder creates its own `members` row only by equality of `token` with the
-  secret in the link's row, with that link's role (the secret is separate from every content key
-  and never leaves the owner's row). It cannot update, promote or delete the row.
-
-**Stated limits.**
-
-- A space ID is first-writer-wins, so someone who knows an unused ID can squat it: an availability
-  attack, because clients verify the owner signature chain against the space ID.
-- Whoever creates `seq` 1 of a stream (or chunk 0 of an object) owns the rest of it: stream and
-  object IDs are random or content-derived, so an admitted writer can only squat one it already
-  knows before its owner writes it, an availability attack that clients detect by the signed
-  chain and freeze. The uid binds the stream to one Firebase uid; it is not the signing device.
-- A list query is admitted by membership and the page's expiry only: Firestore cannot compare an
-  entry's own `expiresAt` with `request.time` in a query, so a query can return an entry past its
-  own `expiresAt` while its page is live. Clients drop it. Physical TTL is not provisioned
-  (Remote records `not-provisioned`); expiry is enforced in Rules, and removal is cleanup.
-- Remote's [backend ceilings](../../../contracts/remote-channel-v1.md#backend-ceilings) bound the declared
-  limits; they are the owner-approved plan's numbers, not enforcement. Page expiry is finite and at most
-  `request.time + duration.value(365, 'd')` on create and update; entry create and owner expiry refresh enforce the same ceiling independently of
-  the page deadline. The declaration digest covers these Rules without adding a declaration field.
-
-**What Rules do not bound.** Rules enforce admission and per-document size bounds, not per-uid,
-per-space or project-wide usage counters. Remote's resource limits remain planning bounds,
-not enforced aggregate limits. Anonymous uids permit Sybil abuse, and a shared project's free
-storage and daily-write quota are not protected. Rows leave only when the owner deletes them;
-expiry denies access but does not remove stored rows. There is no free-plan TTL setting
-(#2467 is on hold), so no automatic aging out is promised.
-
-The Rules emulator suite (`tests/emulator/suite.mjs`, Docker image of the pinned firebase-tools,
-Java 21, no network inside) loads the composed golden, not the bare fragment. It has no skip path
-and runs locally; see [references/development.md](../../../.agents/skills/tmt-colab/references/development.md#firestore-rules-emulator).
-
-### `tmt colab hosting-bundle --json`
-
-This public release command emits a manifest for plain hosted files beside the installed
-executable, not embedded asset bytes. It takes no digest or output-directory argument, copies
-nothing, discovers no Core, opens no state and uses no network. A dev Cargo debug/release binary
-points to the checkout's `typescript/app/dist-hosted`; an installed/relocated executable points
-to its release's sibling `dist-hosted`. Without compiled hosted metadata it exits 1 with
-`COLAB_UNAVAILABLE`; the separate embedded native app does not satisfy this command.
-
-Success is exactly `{version:1,manifestDigest,files}`, bounded to 256 KiB. Each entry contains
-its canonical absolute filesystem `path`, `sha256`, raw byte `length`, bare `contentType`, CSP
-and optional `immutable:true`, in portable route order. There are no Base64 bytes or root claim.
-The digest hashes the portable manifest with site-root route paths: field order `version,files`,
-then `path,sha256,length,contentType,csp,immutable` with omitted optional fields absent.
-The declaration embeds only this portable metadata; installation paths never affect its identity.
-Remote derives its own trusted root from the resolved executable and checks paths/type/integrity.
-
-The ordinary hosted frontend build writes the three SDK routes into `dist-hosted/sdk`:
-`remote-v1.js` from Remote's committed asset, plus `remote-firebase-v1.js` and
-`THIRD-PARTY-NOTICES-remote.txt` from Remote's pinned hosted-only build. Both pinned files must
-match the exact SHA-256/length entries of `remote-client/firebase-build-pin.json`; missing,
-malformed, reshaped or mismatched output refuses. Native compilation verifies these files
-against those sources and embeds only the manifest. The archive carries the same `dist-hosted`
-tree beside the executable, and installation records/verifies every file's hash in the release
-receipt. Mounted-app embedding remains independent. Historical archives without the tree remain
-readable; installing the new archive layout requires a CLI with hosted-tree inventory support.
-
-Hosted routes include `/index.html`, `/reader.html`, `/renderer.html`, notices and `/assets/...`.
-The shell retains absolute `/assets/` URLs and no `<base>`. Its hosted entry starts the hosted
-reader or connection guide; paired-app Design and preview routes are not part of that entry. Unsafe/reserved paths and SDK
-substitution fail the build. There is no half-of-Remote rule or product file/count/total cap.
-Only `/assets/` filenames whose final hash segment is the first 16 lowercase hex digits of
-the file SHA-256 carry `immutable:true`; mismatched marks and other paths remain no-cache.
-The build preserves renderer CSP and refuses metadata exceeding the existing declaration JSON
-bound, independently of asset sizes/counts. `deploy-declaration --json` appends this canonical
-manifest as its last `hosting` key; a build without hosted metadata keeps the static declaration
-unchanged. The independent declaration vector remains a portable fixed fixture.
-
-**Compatibility.** Rules and the declaration change additively first. A client at release N−1
-keeps working with the Rules of release N. A Rules tightening ships only after the client that no
-longer needs the old shape has been the deployed bundle for one release; the bundle and the Rules
-deploy together under one plan, in the order Remote's deploy defines, and open or cached clients
-may run the previous bundle against the new Rules.
-
-The hosted entry glue, Firebase connect origins and short-route behavior remain with the hosted
-app; this command supplies only the release file manifest.
-
-### Hosted page consumer (#2452 B4, #3122)
-
-On a Firebase Hosting origin the app opens its hosted reader, never the local sample preview or
-`/api/serve-release`. A fresh entry offers Firestore sign-in and asks for a Colab share link.
-The existing reader-link parser consumes the nine-key fragment; it is erased before asynchronous
-effects, the root must derive the space, and the seed is consumed by the shared link/device key
-owner before the first provider request. The link role is a Rules-checked enrollment hint, never signed
-page authority. A verified editor link may send own-stream edit requests through the shared Source
-drawer; it never seals content. Owner/member editing, Ask and cloud attachments remain absent.
-Colab's own-record codec/preparation and fresh author accessor own admission; no hosted module
-reimplements link-author or edit-request validation. Viewer and commenter links show read-only
-copy and marks; editor links offer edit requests, whose sending is not owner application.
-
-The entry fetches one exact `/tmt/declarations/colab.json`, hashes those raw bytes and passes them
-to Remote's `firebaseRemote.connect(firebaseRemote.originLink(), declaration)`; the SDK owns
-origin/config validation and Firebase. The same release declaration supplies all discovery caps.
-After explicit sign-in, enrollment is one bounded create of the holder's
-`members` row `{space,page,uid,role,link,token,seq:1}`. The token comes from Colab's link model;
-existing enrollment is read, never replaced, and an uncertain create gets one exact readback,
-never another enrollment write. The one-attempt memo survives recovery and hidden-tab resume for that
-page and uid. The following exact `pages` get supplies epoch/expiry hints only; the verified owner
-log selects the epoch. From epoch 2 on, the reader selects exactly one complete original from the
-already-required bounded checkpoints discovery by the signed epoch advance's `objectEnvelopeHash`
-(lowercase hex carrier object ID). Existing field/chunk/digest admission precedes the baseline
-codec, Catchup/openBaseline/Admission.baseline and Worker commitment/source checks; only that exact
-signed `html` original becomes the baseline, never also a checkpoint. Every other object keeps
-ordinary checkpoint admission, including its header object ID. Zero or several matching originals,
-or any unavailable or unverifiable baseline, retain `COLAB_HOSTED_RESHARE_REQUIRED`: “This page
-changed its sharing since this link was made. Ask the owner to share it again.” Historical wraps
-pass through the existing ordered wrap admission to select the current root. The baseline is
-initialized once per fresh reader; log wakes reuse its encrypted original and admitted state,
-without another checkpoints read or budget path. A signed epoch change ends the old generation
-before fresh bounded bootstrap; cancellation, deadline, expiry, revocation and budget refusals stay
-unchanged. A checkpoint is never synthesized into a baseline.
-
-One active page owns exactly three interests: log, checkpoints and membership authority.
-Subscriptions attach before bounded discovery. Notices only wake the consumer, which retains
-its own verified positions and reconstructs original documents with the reviewed mapping.
-Admission verifies the signed owner log and link pin, addressed `link:<id>` wraps, device chains,
-paired checkpoints, revocation cuts and contiguous merged stream order before Objects/Catchup
-and the existing fold publish any plaintext. Initial and recovery catch-up discover the log and checkpoints. Later log wakes discover the
-bounded authority-chain inventory and query its candidate streams, known writers and checkpoint
-writers from their admitted heads, without re-listing retained log history. Chains route reads;
-only observed writers enter existing author verification. An empty candidate is checked again on
-later wakes, so a dormant device's first write needs no membership notice or timer. Cost still
-grows with chain count (each dormant candidate costs one empty 4-read query per refresh), new
-originals and checkpoint chunks, rather than retained history on ordinary wakes. A failed or
-partial finite page publishes nothing.
-
-**Several holders of one editor link.** Every hosted holder derives the link's one `hosted` device
-and writes its one stream with cloud log creates. Each holder signs in with an anonymous uid of its
-own and enrolls a `members` row of its own by the link's secret. The Rules continue a stream
-(`seq > 1`) for the uid that wrote its predecessor, or for a uid whose member row names the same
-link as the predecessor writer's row. A row's `link` is set only by the link's secret and a holder
-cannot edit it, so equal links mean one secret; an owner-enrolled row names no link and never
-matches, and neither does a holder of another link. This is a tested Rules fact (the Colab Rules
-suite): two uids of one link both continue the stream, every other writer is refused, and ending the
-link removes the rows of all of its holders.
-
-Holders are not told apart. They share one device, so the owner sees one link device and an applied
-request carries no per-person attribution (a per-holder device would need registration rows, which
-the link model does not have). A holder that loses a race for the next sequence has sent nothing:
-Firestore answers an occupied ID with `ALREADY_EXISTS` (409, which the SDK reads back) or a Rules
-refusal (403), and the client treats both alike. The draft stays, Save stays enabled and the reading
-is the not-sent notice; the next deliberate Save catches up and sends one new original at the new head,
-and nothing resends by itself. A continuation after another uid of the same link costs one more
-billed lookup in the Rules (that writer's member row, five distinct documents against four); a
-same-uid continuation, a first entry and an owner append cost what they did. These counts are derived
-from the Rules text, not measured. A deployment still on the earlier Rules refuses a second uid (403,
-not sent) until its owner redeploys. The door side is unaffected: the owner's serve applies appends,
-every door holder shares the `door` stream, and a race for its next sequence is refused with nothing
-frozen (Own-stream edit requests).
-
-**Link-device authors.** A device chain issued by a link (`issuerKind:"link"`) is admitted by the
-rules native author admission applies, never as a member and never in place of one. The issuer is
-the link recipient the signed owner log's `link.add` created: the chain cites that statement's
-hash, its signature verifies under that statement's `linkSignKey`, and its `membershipRevision`
-lies from that statement up to the log head. A chain that names the other issuer kind is refused:
-a member chain claiming a link, and a link chain claiming the owner member. An original of such a
-device is admitted when, in the membership state at the revision it names, the link exists and
-covers the page, the page is writable and link-shared at the envelope's epoch, and the link's role
-is `commenter` or `editor` for `own` and `editor` alone for `content` (a viewer link is never an
-author; in practice a link writes `own` only, since the owner applies edit requests). A
-`link.remove` of that link, like a `device.revoke` of the device, ends its stream at the cut it
-signed: originals past the cut are excluded, and a removal at or before the revision refuses the
-original. Historical admission ignores current expiry, as it does for members. The device is
-never an owner-device author, so its records carry no status authority.
-`vectors/link-author-v1.json` pins these cases for native and browser.
-
-Page selection and visibility changes fence the old generation immediately, close its interests,
-and join reads, folds and guard work before any successor opens. Hidden pages hold no interests;
-returning to the tab performs fresh verified catch-up. An elapsed idle `next` deadline keeps the
-same interest; cancellation retires it. Transport/catch-up recovery has at most three attempts
-under one deadline with cancellation-aware backoff. Rules/access, budget/rate, identity and
-application refusals stop without automatic re-enrollment or a fresh listener; stopped and
-recovering views never label retained content Live.
-
-The caller-owned advisory guard shares ten percent of Remote's free daily reads per browser
-origin, serialized across tabs with Web Locks and one IndexedDB record. Remote's budget model
-owns the daily reset and warning/refusal percentages. Mutation shapes, own-log reservations,
-bounds and the four publication outcomes follow Remote's
-[hosted guard](../../../contracts/remote-channel-v1.md#hosted-own-record-publication-guard-3122),
-including exactly one same-ID readback and no reseal/resend. The Source drawer keeps an
-unconfirmed draft for a deliberate user decision and does not substitute requested text for
-admitted content. A lost race for the next sequence keeps the draft, leaves Save enabled and reads as
-not sent. Listener starts reserve
-no guessed tail: the SDK reports every complete
-initial server snapshot and later document-change batch, including own changes, and the guard
-counts those raw documents before exposing a notice. A delivered batch that crosses refusal
-remains charged and closes the reader. Corrupt/unavailable storage refuses; the guard is advisory,
-not the Firebase project's aggregate counter. The hosted parent CSP permits only self and the
-three Firebase hosts defined by Remote's transport; native parent and opaque renderer policies
-retain their existing boundaries.
+The former deployment declaration is retired.
 
 ### `tmt colab stop` (#1594)
 
@@ -6035,71 +5791,21 @@ manual `tmt remote status --json` check; it never claims the owned door stopped.
 mode clears the previous record at startup and records unconfirmed cleanup before releasing
 its lock. There is no required successful-completion record and no new socket message.
 
-The local space is loopback-only: there is no `--bind`, LAN or other
-non-loopback mode. Other people's machines reach a page only through a cloud
-backend (Firestore, then Cloudflare). L2 verifies owner-only socket admission,
-body/acquisition caps and timeout/shutdown behavior; Host allowlisting is
-remote's.
-
-Firestore uses Hosting, Anonymous Auth for link holders/bridge connector and
-named Google sign-in for named members, Spark by default. Rules admit uid,
-the owner's member projection and link enrollment by equality with an
-owner-written secret (Rules cannot hash a join proof); enforce create-only
-scoped sequence, current epoch and expiry. The
-[declaration subsection](#firestore-deployment-declaration) is the
-implemented subset. No public
-mode is allowed in cloud v1. Checkpoints are chunked Firestore documents,
-without Cloud Storage or Functions; attachments over Firestore are not in the
-first declaration (#2165), so a page's attachments stay local-only. A Function may be introduced only for a
-specifically justified check Rules cannot express. F1 MUST prove admission, epoch
-fences and deletion refusals in emulators; anonymous UIDs permit Sybil abuse. Owners can disable links/remove devices; App Check is
-optional and not a general authority guarantee.
-
-Cloudflare uses a static-asset Worker and one hibernating WebSocket PageRoom DO
-per page with the same sync wire, SQLite rows at most 2 MB, retention alarms and
-optional R2. Join proof or Access admits ciphertext; client log verification
-still decides authority. Real account/deployment actions require separate owner
-authorization. Tests use demo Firestore emulators and local workerd/Miniflare
-only, no cloud accounts, billing or deployments.
+The local space is loopback-only: there is no `--bind`, LAN or other non-loopback mode.
+Remote owns browser access and Host allowlisting. Local acceptance verifies owner-only socket
+admission, body and acquisition caps, timeouts and shutdown.
 
 ## Retention and management
 
 Local reclaim preserves the retained objects described below; its storage accounting and explicit
 owner-only cleanup are specified in [Local storage and reclaim](#local-storage-and-reclaim-5283).
+Pruning uses the local paired checkpoint and preserves pinned checkpoints and fold anchors.
+Legacy publication cursors remain stored without limiting local pruning or recovery.
 
-**Channel boundary: split.** Page expiry policy and warnings stay; backend enforcement uses remote-provisioned resources that colab declares.
-
-Cloud lifetime defaults to 30 days from the last activity refresh. Owner overrides
-are 1 through 365 days, with a maximum of 365 days from refresh; cloud lifetime
-has no forever option. The default and override selection are client policy;
-Firestore Rules enforce the finite 365-day admission ceiling, not the default.
-The Rules admit owner-only expiry refresh of logs and checkpoint chunks, each at most 365 days from the request, without
-changing ciphertext, routing fields or writer identity. An owner may delete
-expired entries and entries of expired or removed pages, preserving live entries
-of live pages and other tenants' data. Physical TTL remains eventual and is not
-required for logical expiry.
-
-The serve's cloud-sync worker applies the lifetime. A page's row carries `expiresAt` of
-its retention days from the write: the policy's 30 days by default, an owner override of
-1 through 365, and 365 for a page kept forever locally, since the cloud lifetime has no
-forever option. The row is written again at once when its epoch, state or lifetime
-changes (a log create is checked against the row's epoch and `open` state), and on
-activity after at most one day, or half of a one-day lifetime. An activity refresh
-updates only the page row. A row that lapsed while the owner was away is written again
-by the next pass after the page is reopened from local, and its entries, which keep their
-own deadlines, read again. Each confirmed write of the page row is recorded as the page's
-cloud expiry, which the owner's page list shows (see [Local management CLI](#local-management-cli-1307)).
-Renewal of entries near their own expiry awaits its own slice.
-Logs and checkpoint chunks have independent deadlines and need renewal only near their
-own expiry horizon, avoiding a rewrite of every entry on each page edit. Entries may
-outlive their page, but page expiry still denies every content read. The binding must
-renew needed entries before their own expiry and map expired-but-present cloud data to
-absence.
 Local expiry never deletes local data: existing local warnings begin seven days
 ahead in the browser and `ls/show`, and expired local pages remain readable and
 writable unless signed archive/delete policy forbids it. Local retention accepts
-its existing positive day count or forever; this is separate from the finite
-cloud lifetime. Local page data (content, comments and their revisions, the receipt ledger) is never
+its existing positive day count or forever; this is separate from signed archive or deletion. Local page data (content, comments and their revisions, the receipt ledger) is never
 automatically deleted; an attachment object that no retained reference reaches is removed 30 days
 after this machine first saw it unreferenced ([Unreferenced attachments](#unreferenced-attachments-5284)).
 
@@ -6125,12 +5831,7 @@ of now or already past. Human `show` and `retention` add `last activity` and `au
 (`never`, `in 12 days`, `◷ in 4 days` within seven days, `due now`, or `N days after last activity
 (none recorded yet)`). Reading never refreshes the evidence.
 
-Firestore Rules deny expired reads; owner cleanup of expired cloud data is admitted.
-The browser/CLI cleanup caller is part of the pending relay binding. Optional Blaze
-TTL is eventual physical cleanup, not timely revocation.
-Spark compaction and expiry share the daily per-page delete budget; exhaustion
-backs off and keeps data longer, never loses live data. DO alarms delete page
-storage and R2 objects; R2 lifecycle cleans orphan staging only. Archive hides
+Archive hides
 and freezes; delete ceases access and removes ciphertext. Neither promises
 secure erasure or recalls offline copies. The local owner engine signs retention
 changes without scheduling expiry. Archive allows reads/catchup but denies writes;
@@ -6480,7 +6181,7 @@ Links created or reset by this v1 CLI always have the viewer role. Removal/Reset
 capture complete verified assignments, as do member removal and role changes.
 Member addition assigns only the initiating page. Its raw Ed25519/X25519 public
 keys and canonical member UUID are caller-supplied; this is advanced or scripted
-use. Member invitation flows come with the Firestore stage. Editors can change
+use. Editors can change
 page scripts for every viewer; member access never grants agent access.
 
 Retention without a value reads verified policy without folding content. Day
@@ -6578,37 +6279,11 @@ stays within its 2 MiB bound; one that no longer fits is left out, never the cat
 summary it appears only in this owner list, not in a reader link's or a member's views, and not in
 the CLI's `show`; the owner's `ls` uses it as described above. Every consumer treats it as untrusted text.
 
-Retention defaults to 30 days; forever is null. The expiry shown is the cloud copy's and is
-never derived from local activity: `expiresAtMs` is the `expiresAt` of the page's owner row as
-the cloud last confirmed it for the page's current epoch. The serve's cloud-sync worker records
-it when its write of the row is confirmed (Store schema 11: one row per page holding the epoch
-and that expiry, replaced by each confirmation and removed with the page's data), so an edit or
-a retention override moves it only once a later write of the row is confirmed. A page with no
-confirmed row for its current epoch has a null `expiresAtMs`. A page kept forever locally still
-reports its confirmed row's expiry and the same warnings, since losing the cloud copy ends sharing;
-with no confirmed row it has a null expiry and no warning. At most one expiry warning is emitted: `expires-soon` when the confirmed expiry is in
-the future and at most seven days away; `not-in-cloud` when it is at or before now, or when the
-page has no confirmed row for its current epoch (never confirmed, or the epoch moved) on a
-machine that has confirmed a page row for some page. A machine that never has is local only:
-null expiry and no warning. Otherwise warnings are empty, apart from a separate
-`title-unavailable` CLI hint. JSON retains exact UTC milliseconds. Human `ls`, `show` and
-retention reads use whole relative elapsed time, sampled once per result: `last edit 2 min
-ago`, `expiry in 30 days`, and a dim `expires in 30 days` line under each list link. Finite
-expiry within seven days has a `◷` waiting mark; a page that is not in the cloud reads
-`not in the cloud`, and a local-only page `local only`. Expiry intervals use days, hours or less
-than an hour, matching browser retention hints rather than UTC calendar dates. The footer says
-"Expiry never deletes your local copy." CLI state values are lowercase UX display copy:
-`kept forever`, `local only` and `not in the cloud`; a page kept forever locally with a confirmed
-row reads `kept forever here · cloud copy expires in 6 days` (or `kept forever here · not in the
-cloud`). They omit redundant type labels and final
-periods; browser hints keep their sentence form. `expires-soon` prints one stderr line,
-`<id>: <expiry> · Expiry never deletes your local copy`, and so does `not-in-cloud` with a
-non-null `expiresAtMs`: a page that was in the cloud and whose confirmed expiry has passed.
-`not-in-cloud` with a null `expiresAtMs` (a page not yet put in the cloud for its current epoch:
-never published, or the epoch moved and the new one is not confirmed yet) is shown in the list
-and in detail but prints no line, so a syncing machine does not repeat a warning for pages
-nothing is wrong with. Human reads never change the projection, policy or stored time; JSON
-still exposes the exact configured day count.
+Retention defaults to 30 days; forever is null. Existing stores can expose the last
+confirmed expiry for the current epoch as `expiresAtMs` (schema 11). The local serve does not
+refresh this historical value. It is null if there was no confirmation for that epoch. JSON
+keeps exact UTC milliseconds. The age and expiry hints never change stored time, grant authority
+or delete data.
 
 One verified owner-log projection supplies these hints to CLI and `/api/pages`.
 Discovery metadata never grants signed policy or write authority. Local expiry
@@ -6758,9 +6433,13 @@ still be ranked and assigned there (#6688). When Remote's describe request names
 Colab's description claims Home with `homePage: "/work"`.
 
 The owner browser may POST `{pageId}` to `/api/work-facts` only while its owner sync connection
-for that page is open. The reply is `{pageId,known,pulls,state,activity,asOfMs,sections}`: `pulls` holds
+for that page is open. The reply is `{pageId,known,pulls,state,ownState?,activity,asOfMs,sections}`: `pulls` holds
 only admitted PR URLs and bounded derived facts, `activity` is a bounded local owner-agent observation
-or null, and `lastActivityAtMs` is the page's owner-local admitted activity time or null. A page
+or null, and `lastActivityAtMs` is the page's owner-local admitted activity time or null.
+`ownState` (#6997) is present only for a page of blocks whose waiting questions alone make `state`
+`needs-you`: it is the state computed without them, which the page's own status (its bar chip,
+details and band) shows, since its outline marks the questions. `state` keeps them, so the page
+list and Work home's Needs you still find the page; a to-do's facts carry no `ownState`. A page
 with no retained receipts or checkpoints in any epoch has no links or to-dos and is discussing;
 unavailable written pages remain unknown. Activity is read from `identities.status` for the admitted
 owner on page open, visibility, owner sync events and PR refresh, after comparing `changes.cursor`;
@@ -6943,7 +6622,7 @@ The CLI has `pin PAGE` and `unpin PAGE` (`--json` prints `{spaceId, pageId, pinn
 ### Page summary (#2588)
 
 Each page in the owner-served `GET /api/pages` list may carry a display-only `summary` the
-The home page list shows with its title: `{comments, waiting, needsYou, author?, work?, parent?, fields?}`. Like projects it is **not signed**,
+The home page list shows with its title: `{comments, waiting, needsYou, author?, work?, parent?, fields?, icon?, todoCount?}`. Like projects it is **not signed**,
 is never an owner-log statement and never enters a page's content or any stream, and it
 appears only in this owner list: not in a reader link's or a member's views, and not in the
 CLI's `ls`/`show`. A client treats it as untrusted text.
@@ -6961,6 +6640,12 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   A review waits unless person-closed or its latest device change request is still waiting for an
   agent reply. Agent prose, device labels and publisher clocks cannot substitute for provenance.
 - `waiting` is exactly `needsYou > 0`, not a separate definition.
+- `icon` (#6997) is the page's [icon](#page-icon-6997) when its `meta.icon` is valid, omitted
+  otherwise. `todoCount` (#6997) is `{done, total}`: a page of blocks' visible to-do blocks, checked
+  and in all, or an HTML page's saved task checkboxes (the inputs section progress counts, without
+  the sections); omitted when the page has none. Both come from the page alone, so the page list,
+  Work home, the list's search and `tmt colab ls --json --work` read the same values; neither is
+  written by an agent.
 - `author` is the effective creator's bounded display label ([question metadata](#question-metadata-5052)), falling back to `originalAuthor` for legacy display only. That label alone is never a creator, routing reference, identity proof or the last editor.
 - `fields`, when present, is the owner fold's `{owner?, priority?, next?, blocked?}` using the
   admitted work-field bounds. It is display-only and may be omitted when it does not fit the
@@ -7022,12 +6707,15 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
     `todosOmitted: true` instead of some of them. The times live in the owner's store
     (`work_observed`), so another device reads the same ones.
   - `sections` (#6619) lists the page's counted sections in document order, after the to-dos within
-    the same bound: `{id, title, level, done, total, state, manual?}`. A section is a heading and
+    the same bound: `{id, title, level, done, total, state, questions?}`. A section is a heading and
     what follows it up to the next heading of the same or a higher level, so a heading nests under
     the nearest heading of a lower level and its counts include its sub-sections'. It counts when it
     holds a to-do, a pull request link or a question still waiting, unless the heading's `progress`
-    prop is `off`; `done` counts it as done by hand while `done`/`total` keep the real to-do count.
-    `state` uses the page status vocabulary in its order (done; blocked, from a callout with
+    prop is `off`. Progress is counted, never marked (#6997): `done`/`total` are its checked and all
+    to-dos, and a `progress: done` stored by an earlier build is read and counts nothing. A question
+    block waits while its registered question has no answer (the page's pending answers; an open
+    page, its verified question states), never from the block's props; `questions` is how many wait
+    in the section, omitted at zero. `state` uses the page status vocabulary in its order (done; blocked, from a callout with
     `tone: blocked`; needs-you, from a waiting question; then what its pull requests say) and then
     the to-dos: `working` when some are checked, `not-started` when none are. The list's state is
     what the fold alone decides, else `unchecked`; the page's `/api/work-facts` reply carries the
@@ -7746,7 +7434,7 @@ or ambiguous ranges and exhausted matching budgets use the floating chip instead
 the renderer never substitutes a different passage. Geometry reports are cosmetic,
 bound to the current frame and lock request, restricted to admitted lock IDs and
 validated rectangles. Range chips follow internal frame scrolling; teardown clears
-paint and listeners. The shared identity chip stays in the trusted parent. Reader and hosted-reader
+paint and listeners. The shared identity chip stays in the trusted parent. Reader
 projections use the same owner-member provenance filter; readers with no public
 directory observation keep holder presence unknown.
 
@@ -8150,6 +7838,9 @@ no severity; `message` may change, `code` is stable). `page check` reports them 
 when none) and prints each as a `hint:` line on stderr; `page create` reports the same array as
 `hints` in its JSON result and prints the lines after its warnings. A hint never changes the exit
 code, never counts as a finding and `--strict` ignores it. For a JSON block batch, `page check` returns the `block-ops-input` hint explaining that it checks HTML.
+`page check` on a JSON block batch and a successful `block insert` or `block batch` report
+`list-marker-paragraph` when an inserted paragraph starts with a typed list marker. The hint
+recommends a list block and leaves the written text intact.
 The `own-style-only` hint means the
 page styles itself (a `<style>` element or a `style` attribute) and carries neither the page-style
 starter (`tmt-starter`, or both `--ink:` and `--paper:` of its earlier form) nor a design-system
@@ -8267,7 +7958,7 @@ also carries `pageType:"shell"`; ordinary HTML exports omit it. A [page of
 blocks](#structured-pages-6004) exports `blocks.json`, its canonical `blocks` value, first and then
 `page.html`, a deterministic rendering of its live blocks (deleted blocks left out, siblings in
 `(pos, id)` order, adjacent list items nested, every authored string escaped, a mockup's markup as
-stored); the manifest row of `page.html` carries `derivedFrom:"blocks.json"` and the manifest
+stored, a [topic](#topics-7243) and the blocks under it as one `<section data-topic>` that opens with `<h2 data-topic>`); the manifest row of `page.html` carries `derivedFrom:"blocks.json"` and the manifest
 `pageType:"blocks"`. The native `blocks::html` and the browser's `renderBlocks` produce the same
 bytes and run [`blocks-html-v1.json`](vectors/blocks-html-v1.json); the rendering passes the page
 check. A rendering starts with a `tmt-starter` layer `<style>` (the same marker a page's starter
@@ -8909,9 +8600,7 @@ retry and no duplicate wake. Use an injected core port plus a real built TMT,
 isolated home/private tmux and deterministic agent; observe durable core reply in
 the page. L6 proves management, expiry, archive/delete, loopback public disclosure
 and public-to-private subscriptions. Acceptance browser suites run
-twice with child/socket/state leak checks. Cloud acceptance is later: demo
-Firestore emulators with two isolated TMT homes, then local workerd/Miniflare
-alarms/R2; injected clocks cover TTL that emulators do not implement.
+twice with child, socket and state leak checks.
 
 Each slice has its own issue and reviewable PR below 1,500 changed lines;
 dependents wait for merge. Workspace/lockfile/component changes require the two

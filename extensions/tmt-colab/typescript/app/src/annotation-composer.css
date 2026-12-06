@@ -2,7 +2,7 @@
    window: one field on the sheet surface with the toolbar inside it, and one helper line under it. */
 .annotation-compose .rich-input-surface[data-accessory] {
   border: var(--tmt-ui-field-border-width) solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
 }
 .annotation-compose .rich-input-field {
@@ -18,12 +18,23 @@
 .annotation-compose .rich-input-accessory {
   padding: 0;
 }
+/* Inside Chat's frame the frame supplies the inline inset, as it does for the design system's
+   RichInput: the text starts on the frame's padding, in line with its pending files and actions.
+   The field keeps its block padding, the room a mention's remove badge reaches into. */
+.annotation-compose .tmt-chat-composer-editor .rich-input-field {
+  padding-inline: 0;
+}
+/* The frame's own padding starts the text: the listbox's block margin, which spaces a standalone
+   field from its neighbours, would reserve an empty band above the first line (Ben, 12-02). */
+.annotation-compose .tmt-chat-composer-editor .tmt-listbox {
+  margin-block-start: 0;
+}
 /* A short viewport (the on-screen keyboard, a landscape phone) keeps a thread's or an annotation
    window's field to one line, so the messages keep their room. Chat's composer stays as it is and its
    history yields. */
 @media (max-height: 560px) {
   .comments-panel .annotation-compose .rich-input-field,
-  .annotation-popover .annotation-compose .rich-input-field {
+  .discussion-annotation .annotation-compose .rich-input-field {
     min-height: calc(1lh + 14px);
   }
 }
@@ -37,9 +48,13 @@
 .annotation-compose .rich-input-field:focus-visible {
   outline: none;
 }
-/* A failed row holds the draft: the empty composer is inert and looks exactly as when empty (R2). */
+/* A failed row holds the draft: the empty composer is inert and looks exactly as when empty (R2):
+   its own sheet field, or none inside Chat's frame, which draws the field (#7026). */
 .annotation-compose[data-unsent] .rich-input-surface[data-disabled] {
   color: var(--tmt-ui-color-text);
+  background: transparent;
+}
+.annotation-compose[data-unsent] .rich-input-surface[data-accessory][data-disabled] {
   background: var(--tmt-ui-surface-sheet);
 }
 .annotation-compose[data-unsent] .rich-input-field {
@@ -108,9 +123,9 @@
   min-height: round(up, calc(var(--tmt-ui-caption-size) * 1.5 + 8px), 1px);
   padding-inline: 12px;
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+  box-shadow: var(--tmt-ui-shadow-overlay);
   font-size: var(--tmt-ui-caption-size);
   line-height: 1.5;
 }

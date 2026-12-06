@@ -12,11 +12,29 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   migrate), `sqlite .backup` before the first write, the same busy timeout and
   IMMEDIATE writes as native, `@tmt.` option namespace, restore step on the
   Ben page; binary renamed `tmt` only at merge.
+- Out of scope (Ben, 2026-12-05 via PM): Firestore and the Remote relay paths
+  are not ported. Core and GUI remove them from native (#7263); any item that
+  only serves them is dropped, not tracked here.
 - [x] Unicode: Go width measurement and painting match Rust for the three Unicode 16
   emoji (U+1FAE9, U+1FAC6, U+1FA89). Name folding (stream-safe CGJ, final sigma)
   is GO1-01 and GO1-02.
 
 ## go-1 (core, storage)
+
+- [ ] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
+  - Go embeds the exact native DDL and migration names. The 101-to-103 fixture
+    preserves legacy capture defaults and checks the new constraints, cursor
+    changes, terminal indexes, and request cascades. The trial opener remains
+    exact-schema and provision-free.
+  - Schema 102 starts the capture with the exact typed prompt and uses the
+    legacy message fallback for old rows. Settlement records the first
+    full final under a savepoint, keeps a bounded captured copy, and
+    projects the native reply-not-recorded state on refusal. Routing
+    callers still need to invoke the capture start methods.
+  - Schema 103 stores terminal sends with their request, applies the native
+    rate and pending limits, and records the first final on Deny, expiry or
+    typing result. Ordinary replies cannot settle terminal sends. go-2 owns
+    terminal-send CLI/API and terminal I/O, including request-detail projection.
 
 - [x] Trial-switch storage. Only the `nativecompat,trial` build selects
   strict native-root storage. Open uses the existing regular database in
@@ -3640,12 +3658,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   state directory and excludes recorded former shared targets. The isolated
   CLI/API refusal fixtures pin consent and force bypasses and unchanged
   namespaces. Handoff: go-1/isolation-wip, hosted verification pending.
-- [ ] Isolated Ops hotkeys delegation. The installed Ops companion receives
+- [x] Isolated Ops hotkeys delegation. The installed Ops companion receives
   the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
   can still modify shared tmux configuration and load keys on a selected
   live server. The Go dispatcher does not own those effects. Ops owns
-  `extensions/tmt-ops/rust/tmt-ops/src/hotkeys.rs`; the lead is taking this
-  cross-squad isolation limit to Ben. No companion behavior changes here.
+  `extensions/tmt-ops/rust/tmt-ops/src/hotkeys.rs`. Decided (Ben, 2026-12-05,
+  Colab tracker): delegate as native in every build, including isolated and
+  trial; the Go dispatcher does not refuse these subcommands. No companion
+  behavior changes here.
 - [ ] `CLI-43 interactive install offer`. Native
   `extension_command/missing.rs::execute` offers an official PATH miss only
   to a verified human terminal caller. Only merged Go offers it; isolated
@@ -5117,8 +5137,10 @@ both runtimes after receiving sync was added.
         refused bind's created identity retired, the name reusable), which is
         NOT PORTED (GO1-03); :143 too (see the trial below).
       - performance-baseline:270 and large-session:113 assert native timing
-        and tmux fan-out budgets. Listing them needs a decision on whether
-        Go must match native call counts.
+        and tmux fan-out budgets. Decided (Ben, 2026-12-06): Go must match
+        native call counts, so both become required allowlist cases
+        (performance-baseline also needs TMT_PERFORMANCE_BASELINE=1 in the
+        typescript-parity job). Area: Core.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a

@@ -100,6 +100,8 @@ fn shell_baseline_preserves_structured_content_and_checks_its_commitment() {
     }});
     let view = || BaselineInput {
         page_state: None,
+        icon: None,
+        resources: None,
         work_fields: None,
         converted_at: None,
         legacy_layout: None,
@@ -156,6 +158,8 @@ fn shell_actions_prepare_replayable_updates_without_changing_the_admitted_base()
     use tmt_colab::decoder::{ContentBatch, ContentEdit, StructuredEdit, StructuredKind};
     let view = || BaselineInput {
         page_state: None,
+        icon: None,
+        resources: None,
         work_fields: None,
         converted_at: None,
         legacy_layout: None,
@@ -256,6 +260,8 @@ fn registry_metadata_survives_baselines_edits_and_preserves_content_authority() 
         .produce_page(
             BaselineInput {
                 page_state: None,
+                icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,
@@ -322,6 +328,8 @@ fn registry_metadata_survives_baselines_edits_and_preserves_content_authority() 
         .produce_baseline(
             BaselineInput {
                 page_state: None,
+                icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,
@@ -524,6 +532,8 @@ fn template_marks_survive_baselines_and_edits_and_the_mark_is_set_and_cleared_by
 fn work_view<'a>(source: &'a [u8], work: Option<&'a serde_json::Value>) -> BaselineInput<'a> {
     BaselineInput {
         page_state: None,
+        icon: None,
+        resources: None,
         work_fields: None,
         converted_at: None,
         legacy_layout: None,
@@ -1575,6 +1585,8 @@ fn view<'a>(source: &'a [u8], title: &'a str) -> BaselineInput<'a> {
     use sha2::{Digest, Sha256};
     BaselineInput {
         page_state: None,
+        icon: None,
+        resources: None,
         work_fields: None,
         converted_at: None,
         legacy_layout: None,
@@ -1656,6 +1668,8 @@ fn baseline_exact_vectors_materialize_and_concurrent_clients_converge() {
             .produce_baseline(
                 BaselineInput {
                     page_state: None,
+                    icon: None,
+                    resources: None,
                     work_fields: None,
                     converted_at: None,
                     legacy_layout: None,
@@ -1736,6 +1750,8 @@ fn baseline_digest_commitment_and_materialization_mismatches_return_no_result() 
     gone(baseline.child_pid);
     let wrong_digest = BaselineInput {
         page_state: None,
+        icon: None,
+        resources: None,
         work_fields: None,
         converted_at: None,
         legacy_layout: None,
@@ -1955,6 +1971,8 @@ fn publisher_metadata_updates_and_unknown_cli_edits_clear_it() {
         .produce_baseline(
             BaselineInput {
                 page_state: None,
+                icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,
@@ -2078,6 +2096,8 @@ fn a_page_source_larger_than_one_update_is_produced_as_ordered_updates_that_rebu
         .produce_page(
             BaselineInput {
                 page_state: None,
+                icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,
@@ -2200,6 +2220,8 @@ fn creation_recipient_survives_chunked_baselines_and_known_or_unknown_source_edi
             .produce_page(
                 BaselineInput {
                     page_state: None,
+                    icon: None,
+                    resources: None,
                     work_fields: None,
                     converted_at: None,
                     legacy_layout: None,
@@ -2687,6 +2709,8 @@ fn content_batch_preserves_creation_recipient_through_replay_and_noop() {
             .produce_page(
                 BaselineInput {
                     page_state: None,
+                    icon: None,
+                    resources: None,
                     work_fields: None,
                     converted_at: None,
                     legacy_layout: None,
@@ -2787,6 +2811,8 @@ fn prepared_edit(decoder: &mut Decoder, old: &str, new: &str) -> (Vec<u8>, Vec<V
         .produce_baseline(
             BaselineInput {
                 page_state: None,
+                icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,
@@ -3067,6 +3093,115 @@ fn page_state_metadata_accepts_only_the_three_explicit_values() {
 }
 
 #[test]
+fn resource_removal_survives_a_new_baseline_and_only_the_restore_update_clears_it() {
+    use serde_json::json;
+    use tmt_colab::decoder::{ContentBatch, StructuredEdit, StructuredKind};
+
+    let source = b"<p>Source remains identical.</p>";
+    let key = format!("url:{:064x}", 1);
+    let mut decoder = owner();
+    let mut baseline = decoder
+        .produce_baseline(work_view(source, None), None)
+        .unwrap();
+    gone(baseline.child_pid);
+    let batch = batch_for_baseline(&baseline.update);
+    let before = decoder
+        .decode(batch_for_baseline(&baseline.update), Role::Editor, None)
+        .unwrap();
+    gone(before.child_pid);
+    let too_long = StructuredEdit {
+        kind: StructuredKind::Resources,
+        action: "page.resource".into(),
+        body: json!({"key": key, "op": "rename", "title": "é".repeat(65)}),
+        attribution: json!({"writerId": WRITER, "timeMs": 1000}),
+    };
+    assert!(matches!(
+        decoder.prepare_structured_batch(batch, &before.projection, &too_long, None),
+        Err(DecodeFault::Capacity)
+    ));
+    let agent = json!({"id": "50000000-0000-1000-8000-000000000001", "name": "Agent"});
+    let agent_title = json!({"value": "Agent title", "agent": agent});
+    let status = json!({"value": "ci-running", "agent": agent});
+    for op in ["pin", "agentUpdate", "remove", "restore"] {
+        let batch = || UpdateBatch {
+            namespace: Namespace::Content,
+            baseline: &baseline.update,
+            updates: &[],
+        };
+        let before = decoder.decode(batch(), Role::Editor, None).unwrap();
+        gone(before.child_pid);
+        let (body, attribution) = if op == "agentUpdate" {
+            (
+                json!({"key": key, "op": op, "title": "Agent title", "status": "ci-running"}),
+                json!({"writerId": WRITER, "timeMs": 1000, "displayAgent": agent}),
+            )
+        } else {
+            (
+                json!({"key": key, "op": op}),
+                json!({"writerId": WRITER, "timeMs": 1000}),
+            )
+        };
+        let edit = StructuredEdit {
+            kind: StructuredKind::Resources,
+            action: "page.resource".into(),
+            body,
+            attribution,
+        };
+        let prepared = decoder
+            .prepare_structured_batch(batch(), &before.projection, &edit, None)
+            .unwrap();
+        let ContentBatch::Updates(updates) = prepared.batch else {
+            panic!("expected a resource update for {op}");
+        };
+        let refs = updates.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let after = decoder
+            .decode(
+                UpdateBatch {
+                    updates: &refs,
+                    ..batch()
+                },
+                Role::Editor,
+                None,
+            )
+            .unwrap();
+        gone(after.child_pid);
+        let entry = match op {
+            "pin" => json!({"pinned": true}),
+            "agentUpdate" => json!({"pinned": true, "agentTitle": agent_title, "status": status}),
+            "remove" => json!({"removed": true, "pinned": true}),
+            "restore" => json!({"pinned": true}),
+            _ => unreachable!(),
+        };
+        let mut expected = before.projection;
+        expected["meta"]["resources"] = json!({"version": 1, "entries": {(&key): entry}});
+        assert_eq!(after.projection, expected);
+        baseline = decoder
+            .produce_baseline(
+                BaselineInput {
+                    resources: after.projection["meta"].get("resources"),
+                    ..work_view(source, None)
+                },
+                None,
+            )
+            .unwrap();
+        gone(baseline.child_pid);
+        let rotated = decoder
+            .decode(batch_for_baseline(&baseline.update), Role::Editor, None)
+            .unwrap();
+        gone(rotated.child_pid);
+        assert_eq!(rotated.projection, expected);
+    }
+}
+
+fn batch_for_baseline(baseline: &[u8]) -> UpdateBatch<'_> {
+    UpdateBatch {
+        namespace: Namespace::Content,
+        baseline,
+        updates: &[],
+    }
+}
+
+#[test]
 fn page_state_and_title_actions_preserve_source_and_state_remains_in_the_next_baseline() {
     use tmt_colab::decoder::{ContentBatch, StructuredEdit, StructuredKind};
     let source = b"<p>the page</p>";
@@ -3125,6 +3260,8 @@ fn page_state_and_title_actions_preserve_source_and_state_remains_in_the_next_ba
         .produce_baseline(
             BaselineInput {
                 page_state: after.projection["meta"].get("pageState"),
+                icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,
@@ -3258,6 +3395,8 @@ fn a_restore_after_the_purge_is_not_found_and_resurrects_nothing() {
 
     let view = || BaselineInput {
         page_state: None,
+        icon: None,
+        resources: None,
         work_fields: None,
         converted_at: None,
         legacy_layout: None,
@@ -3759,6 +3898,8 @@ fn a_baseline_of_a_page_of_blocks_keeps_its_metadata() {
     let attachments = tmt_colab_model::attachment::DocumentAttachments::default();
     let plain = || BaselineInput {
         page_state: Some(&state),
+        icon: None,
+        resources: None,
         work_fields: None,
         creator: None,
         questions: None,

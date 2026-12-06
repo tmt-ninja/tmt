@@ -303,7 +303,7 @@ export async function openAttachment(
     equal(header(admitted, v.objectId), header(expected, v.objectId)) &&
       BigInt(raw.length) === decimal(v.payloadBytes),
   );
-  const env = Envelope.fromJson(raw),
+  const env = Envelope.fromBytesOrJson(raw),
     h = decodeHeader(env.header());
   requireValue(BigInt(env.ciphertext().length) === decimal(v.plaintextBytes, true) + 16n);
   requireValue(

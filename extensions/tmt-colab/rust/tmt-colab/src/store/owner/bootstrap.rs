@@ -149,19 +149,6 @@ impl OwnerTransaction<'_> {
         // revoked author's objects themselves; a chain is never live authority.
         Ok(device.chain)
     }
-    /// The chains of the unrevoked devices link `id` certified, which a holder of the link may
-    /// write streams for. They are published beside the writers' chains so the stream is found.
-    pub(crate) fn link_device_chains(&self, id: &str) -> Result<Vec<Vec<u8>>> {
-        let mut chains = Vec::new();
-        for device in self.devices()? {
-            let chain = certificate::Chain::from_json(&device.chain)?;
-            let cert = chain.certificate()?;
-            if !device.revoked && cert.issuer_kind == "link" && cert.issuer_id == id {
-                chains.push(device.chain);
-            }
-        }
-        Ok(chains)
-    }
     pub(crate) fn wrap_page(
         &self,
         page: &str,
@@ -708,109 +695,5 @@ impl OwnerTransaction<'_> {
         Ok(
             serde_json::json!({"pageIds":page_ids,"spaceId":self.space,"ownerKey":values::encode_binary(self.root),"revision":self.head().map_or(0,|h| h.revision).to_string(),"projects":self.projects()?,"projectPins":project_pins,"pages":lead.into_iter().chain(pages.into_values()).collect::<Vec<_>>()}),
         )
-    }
-}
-
-/// At most this many 32 KiB pieces carry one membership statement in the cloud mapping.
-const MEMBERSHIP_PIECES: usize = 11;
-impl OwnerTransaction<'_> {
-    /// Every signed membership statement up to the head, exactly as stored. Consumers verify
-    /// them in order against the space owner; nothing here is reserialized.
-    pub(crate) fn membership_originals(&self, target: &statement::Head) -> Result<Vec<Vec<u8>>> {
-        if target.revision > 4096 {
-            return Err(OwnerFault::Capacity.into());
-        }
-        let mut out = Vec::new();
-        for revision in 1..=target.revision {
-            let bytes: Vec<u8> = self
-                .tx
-                .query_row(
-                    "SELECT envelope FROM membership_log WHERE revision=?",
-                    [sequence(revision)],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .ok_or(super::super::Fault::ResyncRequired)?;
-            if bytes.is_empty() || bytes.len() > MEMBERSHIP_PIECES * crate::limits::CHUNK_BYTES {
-                return Err(OwnerFault::Capacity.into());
-            }
-            out.push(bytes);
-        }
-        Ok(out)
-    }
-    /// The signed key wraps addressed to the owner member for the page, exactly as stored:
-    /// what the owner's own other machine reads with the owner's keys.
-    pub(crate) fn owner_member_wraps(
-        &self,
-        page: &str,
-        epoch: u64,
-        target: &statement::Head,
-    ) -> Result<Vec<Vec<u8>>> {
-        let mut query = self.tx.prepare(
-            "SELECT envelope FROM wraps WHERE page=?1 AND epoch<=?2 AND revision<=?3
-             AND kind='member' AND recipient=?4 ORDER BY epoch,revision LIMIT 65",
-        )?;
-        let rows = query.query_map(
-            params![
-                page,
-                sequence(epoch),
-                sequence(target.revision),
-                target.owner_member.id
-            ],
-            |r| r.get::<_, Vec<u8>>(0),
-        )?;
-        let mut out = Vec::new();
-        for row in rows {
-            let bytes = row?;
-            if bytes.is_empty() || bytes.len() > 2048 {
-                return Err(OwnerFault::Capacity.into());
-            }
-            out.push(bytes);
-        }
-        if out.len() > 64 {
-            return Err(OwnerFault::Capacity.into());
-        }
-        Ok(out)
-    }
-    /// The signed key wraps addressed to a link for the page, exactly as stored, oldest epoch first:
-    /// what a holder of the link reads, beside the owner's own.
-    pub(crate) fn owner_link_wraps(
-        &self,
-        page: &str,
-        epoch: u64,
-        target: &statement::Head,
-        link: &str,
-    ) -> Result<Vec<Vec<u8>>> {
-        let mut query = self.tx.prepare(
-            "SELECT envelope FROM wraps WHERE page=?1 AND epoch<=?2 AND revision<=?3
-             AND kind='link' AND recipient=?4 ORDER BY epoch,revision LIMIT 65",
-        )?;
-        let rows = query.query_map(
-            params![page, sequence(epoch), sequence(target.revision), link],
-            |r| r.get::<_, Vec<u8>>(0),
-        )?;
-        let mut out = Vec::new();
-        for row in rows {
-            let bytes = row?;
-            if bytes.is_empty() || bytes.len() > 2048 {
-                return Err(OwnerFault::Capacity.into());
-            }
-            out.push(bytes);
-        }
-        if out.len() > 64 {
-            return Err(OwnerFault::Capacity.into());
-        }
-        Ok(out)
-    }
-    /// Whether this machine writes the stream of device `id`, which is what makes it ours to
-    /// publish and not the cloud's to hand back. `writer` is the root-local writer this
-    /// machine's keyring names (it seals every CLI write and every browser Save and has no
-    /// registration row); any other local device is one this machine registered. A device whose
-    /// chain was imported from the cloud has neither, and stays foreign.
-    pub(crate) fn is_local_device(&self, writer: &str, id: &str) -> Result<bool> {
-        if id == writer {
-            return Ok(self.device(id)?.is_some_and(|device| !device.revoked));
-        }
-        Ok(self.registration(id)?.is_some_and(|row| !row.revoked))
     }
 }

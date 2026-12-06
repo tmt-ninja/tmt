@@ -58,7 +58,6 @@ pub(super) fn mutate(item: &str, revision: u64, mutation: model::Mutation) -> Re
 pub(crate) struct Fixture {
     pub root: PathBuf,
     pub core: Core,
-    pub config: Config,
 }
 impl Fixture {
     pub fn new() -> Self {
@@ -148,15 +147,14 @@ save();print(json.dumps(out))
             ),
         );
         let core = Core::at(executable);
-        let config = Config::read(root.join("ops.toml")).unwrap();
-        Self { root, core, config }
+        Self { root, core }
     }
     pub fn service(&self) -> Service {
-        Service::new(&self.core, &self.config, id(ROOM)).unwrap()
+        Service::new(&self.core, id(ROOM)).unwrap()
     }
     /// One member's conversation list in the fixture room.
     pub fn conversation(&self, member: &str) -> Service {
-        Service::for_conversation(&self.core, &self.config, id(ROOM), id(member)).unwrap()
+        Service::for_conversation(&self.core, id(ROOM), id(member)).unwrap()
     }
     /// The stored checklist keys, sorted: a room's own, and `<room>/<member>` for a conversation.
     pub fn keys(&self) -> Vec<String> {

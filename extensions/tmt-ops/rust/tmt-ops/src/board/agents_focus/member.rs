@@ -42,12 +42,20 @@ pub(super) fn render_header(
         .and_then(|snapshot| super::super::workspace::member_target_row(&snapshot.roster, target))
         .and_then(|row| app.activity_label(&row))
         .map_or_else(
-            || neutral("?", look),
+            || {
+                neutral(
+                    format!("{} unknown", state_cell::glyph(None, app.glyphs)),
+                    look,
+                )
+            },
             |label| {
                 let mark = if label.state == "working" {
-                    Span::styled("●", look.role(Role::Working))
+                    Span::styled(
+                        state_cell::glyph(Some(label.state), app.glyphs),
+                        look.role(Role::Working),
+                    )
                 } else {
-                    state_cell::mark(Some(label.state), look)
+                    state_cell::mark(Some(label.state), look, app.glyphs)
                 };
                 Line::from(vec![
                     mark,
@@ -56,7 +64,9 @@ pub(super) fn render_header(
             },
         );
     let count = app.unread_target(target);
-    let mut unread = state_cell::unread(count, look).unwrap_or_else(|| neutral("○ 0 unread", look));
+    // No unread answer has no mark (#7256).
+    let mut unread =
+        state_cell::unread(count, look, app.glyphs).unwrap_or_else(|| neutral("0 unread", look));
     let kept_count = if app.kept_replies.member_id.as_deref() == Some(identity_id.as_str()) {
         app.kept_replies.items.len()
     } else {
@@ -66,7 +76,10 @@ pub(super) fn render_header(
     if kept_count > 0 {
         status.spans.push(Span::styled(" · ", look.role(Role::Dim)));
         status.spans.push(Span::styled(
-            format!("⚑ {kept_count} kept"),
+            format!(
+                "{} {kept_count} kept",
+                tmt_cli_style::mark::Mark::KeepReply.glyph(app.glyphs)
+            ),
             look.role(Role::Waiting),
         ));
     }
@@ -237,7 +250,7 @@ pub(super) fn render_header(
     }
     if host.is_some()
         && app.workspace_selection_visible()
-        && let Some(action) = app.bindings().get("z").cloned()
+        && let Some(action) = app.bindings().get(crate::config::HOST_ACTION_KEY).cloned()
     {
         for (x, width) in [(chip_x, jump_width), (driver_x, driver_width)] {
             if width > 0 {

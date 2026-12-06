@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -20,6 +21,21 @@ const action = readFileSync(
   'utf8'
 );
 const script = action.split('      run: |\n')[1].replace(/^        /gm, '');
+const chromium = readFileSync(
+  path.join(repository, '.github/actions/install-chromium-deps/action.yml'),
+  'utf8'
+);
+const keyScript = chromium
+  .split('      id: debs\n')[1]
+  .split('      run: |\n')[1]
+  .split('\n    - ')[0]
+  .replace(/^        /gm, '')
+  .replace('source /etc/os-release', 'source "$OS_RELEASE"');
+const offlineScript = chromium
+  .split('      id: offline\n')[1]
+  .split('      run: |\n')[1]
+  .split('\n    - ')[0]
+  .replace(/^        /gm, '');
 let root: string;
 let bin: string;
 
@@ -114,7 +130,11 @@ exec "$@"`
   tool(
     'apt-get',
     `printf '%s\\n' "$*" >> "$LOG_DIR/apt"
-case " $* " in *' --download-only '*) exit 0;; *' install '*)
+case " $* " in *' --download-only '*)
+  for arg; do
+    case "$arg" in Dir::Cache::archives=*) printf 'deb bytes' > "\${arg#*=}/zsh_1_amd64.deb";; esac
+  done
+  exit 0;; *' install '*)
   if [ -e "$LOG_DIR/dpkg-interrupted" ]; then
     echo "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem." >&2
     exit 100
@@ -185,6 +205,7 @@ function run(
     awkFailure?: string;
     missingSources?: boolean;
     dpkgKills?: string;
+    capture?: boolean;
   } = {}
 ) {
   const dir = mkdtempSync(path.join(root, 'case-'));
@@ -202,6 +223,8 @@ function run(
       LOG_DIR: dir,
       GITHUB_WORKSPACE: repository,
       PACKAGES: 'zsh binutils musl-tools',
+      ARCHIVE_OUTPUT: input.capture ? path.join(dir, 'captured') : '',
+      RUNNER_TEMP: dir,
       FAIL_PHASE: failPhase,
       FAIL_COUNT: failCount,
       FAIL_STATUS: input.failStatus ?? '124',
@@ -239,6 +262,7 @@ function run(
     list,
     originalMirrors,
     originalSources,
+    capture: path.join(dir, 'captured'),
   };
 }
 
@@ -249,11 +273,137 @@ const download = `${options} ${packages} --download-only zsh binutils musl-tools
 const unpack = `${options} ${packages} --no-download zsh binutils musl-tools`;
 const interrupted = 'E: dpkg was interrupted';
 
+describe('Chromium archive restore', () => {
+  it.each([
+    ['24.04', 'amd64', true],
+    ['26.04', 'amd64', true],
+    ['22.04', 'amd64', false],
+    ['26.04', 'arm64', false],
+  ] as const)('keys Ubuntu %s %s only when supported', (version, arch, supported) => {
+    const temp = mkdtempSync(path.join(root, 'chromium-key-'));
+    const tools = path.join(temp, 'bin');
+    const release = path.join(temp, 'os-release');
+    const output = path.join(temp, 'outputs');
+    mkdirSync(tools);
+    writeExecutable(path.join(tools, 'dpkg'), '#!/bin/sh\nprintf "%s\\n" "$ARCH"\n', 0o755);
+    writeFileSync(release, `ID=ubuntu\nVERSION_ID=${version}\n`);
+    const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', keyScript], {
+      env: {
+        PATH: `${tools}:/usr/bin:/bin:/sbin`,
+        ARCH: arch,
+        OS_RELEASE: release,
+        GITHUB_OUTPUT: output,
+        CACHE_WRITER: 'true',
+        RUNNER_TEMP: temp,
+        PACKAGES: 'zsh  xvfb',
+        ImageVersion: '20261122.9.1',
+      },
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const digest = createHash('sha256').update('zsh\nxvfb\n').digest('hex');
+    const expected = ['packages=zsh xvfb'];
+    if (supported) {
+      expected.push(`key=chromium-debs-v1-${version}-20261122.9.1-${arch}-${digest}`);
+      expected.push(`capture=${temp}/tmt-chromium-debs-capture`);
+    }
+    expect(readFileSync(output, 'utf8').trim().split('\n')).toEqual(expected);
+  });
+
+  it.each([
+    ['hit', 'hit (1 archives, 9 bytes; offline)', 2],
+    ['miss', 'miss (no exact archive cache)', 0],
+    ['restore-failed', 'miss (archive restore failed)', 0],
+    ['unsupported', 'miss (unsupported runner image)', 0],
+    ['checksum', 'fallback (archive checksum mismatch)', 0],
+    ['oversize', 'fallback (archive size limit)', 0],
+    ['unresolved', 'fallback (local package set does not resolve)', 1],
+  ] as const)('handles a %s before choosing the install path', (scenario, message, calls) => {
+    const temp = mkdtempSync(path.join(root, 'chromium-'));
+    const tools = path.join(temp, 'bin');
+    const cache = path.join(temp, 'tmt-chromium-debs');
+    const output = path.join(temp, 'outputs');
+    const log = path.join(temp, 'apt');
+    const archive = 'zsh_1_amd64.deb';
+    const deb = 'deb bytes';
+    mkdirSync(tools);
+    mkdirSync(cache);
+    writeFileSync(path.join(cache, archive), deb);
+    const digest = createHash('sha256')
+      .update(scenario === 'checksum' ? 'bad' : deb)
+      .digest('hex');
+    writeFileSync(path.join(cache, 'manifest.sha256'), `${digest}  ${archive}\n`);
+    writeFileSync(output, '');
+    writeFileSync(log, '');
+    writeExecutable(
+      path.join(tools, 'stat'),
+      '#!/bin/sh\nif [ "$SCENARIO" = oversize ]; then echo 33554433; else wc -c < "$4"; fi\n',
+      0o755
+    );
+    writeExecutable(
+      path.join(tools, 'sudo'),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "$APT_LOG"
+case " $* " in
+  *' --simulate '*) [ "$SCENARIO" != unresolved ];;
+  *) [ "$SCENARIO" = hit ];;
+esac
+`,
+      0o755
+    );
+    const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', offlineScript], {
+      env: {
+        PATH: `${tools}:/usr/bin:/bin:/sbin`,
+        RUNNER_TEMP: temp,
+        GITHUB_OUTPUT: output,
+        APT_LOG: log,
+        CACHE_KEY: scenario === 'unsupported' ? '' : 'test-key',
+        RESTORE_OUTCOME: scenario === 'restore-failed' ? 'failure' : 'success',
+        EXACT_HIT: scenario === 'miss' ? 'false' : 'true',
+        PACKAGES: 'zsh',
+        SCENARIO: scenario,
+        LC_ALL: 'C',
+      },
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`chromium-debs: ${message}\n`);
+    const commands = readFileSync(log, 'utf8').trim().split('\n').filter(Boolean);
+    expect(commands).toHaveLength(calls);
+    for (const command of commands) {
+      expect(command).toContain('Dir::Etc::sourcelist=/dev/null');
+      expect(command).toContain('Dir::Etc::sourceparts=-');
+      expect(command).toContain(`Dir::Cache::archives=${cache}`);
+      expect(command).toContain('--no-download');
+      expect(command).toContain(path.join(cache, archive));
+    }
+    if (calls) expect(commands[0]).toContain('--simulate');
+    if (calls === 2) expect(commands[1]).not.toContain('--simulate');
+    expect(readFileSync(output, 'utf8')).toBe(scenario === 'hit' ? 'installed=true\n' : '');
+  });
+});
+
 describe('apt-install composite action', () => {
-  it('pins the production source paths without exposing new action inputs', () => {
+  it('keeps the production source paths internal', () => {
     expect(action).toContain('        APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources\n');
     expect(action).toContain('        APT_MIRRORS: /etc/apt/apt-mirrors.txt\n');
     expect(action.split('runs:')[0]).not.toMatch(/APT_SOURCES|APT_MIRRORS/);
+  });
+
+  it('captures only downloaded archives and uses the same archive directory for unpack', () => {
+    const { result, lines, capture } = run('', '0', { capture: true });
+    expect(result.status, result.stderr).toBe(0);
+    const [updated, downloaded, unpacked] = lines('apt');
+    expect(updated).toBe(update);
+    const archives = downloaded.match(/Dir::Cache::archives=\S+/)?.[0];
+    expect(archives).toContain('tmt-apt-archives.');
+    expect(unpacked).toContain(archives);
+    expect(readdirSync(capture).sort()).toEqual(['.complete', 'zsh_1_amd64.deb']);
+    expect(readFileSync(path.join(capture, 'zsh_1_amd64.deb'), 'utf8')).toBe('deb bytes');
   });
 
   it('leaves the list unchanged on a healthy first install', () => {

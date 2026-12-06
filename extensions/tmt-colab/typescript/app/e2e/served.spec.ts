@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
@@ -262,7 +263,30 @@ for (let run = 1; run <= 2; run++) {
       await context.addCookies([{ name: 'owner', value: '1', url: server.origin }]);
       const response = await page.goto(server.origin + mount);
       expect(response!.status()).toBe(200);
-      expect(await response!.body()).toEqual(await readFile(app + '/index.html'));
+      const files = (await readdir(app + '/assets')).sort();
+      const digest = createHash('sha256');
+      const size = Buffer.alloc(8);
+      for (const name of files) {
+        const route = Buffer.from(`/assets/${name}`);
+        const bytes = await readFile(app + '/assets/' + name);
+        size.writeBigUInt64BE(BigInt(route.length));
+        digest.update(size).update(route);
+        size.writeBigUInt64BE(BigInt(bytes.length));
+        digest.update(size).update(bytes);
+      }
+      const assetRoot = `assets/${digest.digest('hex')}/`;
+      const template = await readFile(app + '/index.html', 'utf8');
+      expect(await response!.body()).toEqual(
+        Buffer.from(template.replaceAll('"./assets/', `"./${assetRoot}`)),
+      );
+      expect(response!.headers()['cache-control']).toBe('no-store');
+      const script = await page.locator('script[type="module"][src]').getAttribute('src');
+      expect(script).toMatch(new RegExp(`^\\./${assetRoot}[^/]+\\.js$`));
+      const entry = await context.request.get(new URL(script!, server.origin + mount).href);
+      expect(entry.headers()['cache-control']).toBe('private, max-age=31536000, immutable');
+      expect(await entry.body()).toEqual(
+        await readFile(app + '/assets/' + script!.split('/').at(-1)),
+      );
       const appPolicy = response!.headers()['content-security-policy'];
       expect(appPolicy).toContain("script-src 'self'; style-src 'self'");
       expect(appPolicy).not.toContain('unsafe-inline');
@@ -309,7 +333,6 @@ for (let run = 1; run <= 2; run++) {
       const style = await page.evaluate(() => getComputedStyle(document.body).fontSize);
       expect(style).toBe('14px');
       expect(requests.some((url) => url.startsWith(server.origin + mount + 'assets/'))).toBe(true);
-      const files = await readdir(app + '/assets');
       expect(files.some((name) => name.endsWith('.css'))).toBe(true);
       expect(files.some((name) => name.endsWith('.js'))).toBe(true);
       for (const name of files) {

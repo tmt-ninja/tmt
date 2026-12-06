@@ -68,12 +68,20 @@ pub fn execute(
             return Ok(());
         };
         if worker {
+            let host = crate::provider_hook_command::HostOnce::default();
             crate::provider_hook_command::capture_before_digest(
                 provider,
                 input.as_bytes(),
+                &host,
                 deadline,
             )
             .map_err(&mut refuse)?;
+            // A driver that captures replies answers one typed request per turn: its final is
+            // captured above, and its Digest items are typed at its next idle prompt, never
+            // handed over as a Stop continuation whose prompt no capture could bind (#7126).
+            if tmt_core::driver::descriptor::named(provider).is_some_and(|d| d.captures_replies) {
+                return Ok(());
+            }
             let paths = ConfigPaths::discover().map_err(|_| refuse(DigestStop::WorkerConfig))?;
             let mut storage = Storage::open_hook(&paths.database, deadline).map_err(|error| {
                 refuse(worker_storage_failure(WorkerStorageStage::Open, &error))
@@ -89,6 +97,7 @@ pub fn execute(
                 &session,
                 deadline,
                 SupervisedProbeRunner,
+                &host,
             )
             .map_err(&mut refuse)?;
             storage
@@ -215,6 +224,7 @@ pub fn execute(
                     &session,
                     deadline,
                     UnixCommandRunner,
+                    &crate::provider_hook_command::HostOnce::default(),
                 )
                 .map_err(&mut refuse)?;
                 match restart_notice(lifecycle, &paths, &harness, &session, None, deadline) {
@@ -260,6 +270,7 @@ pub fn execute(
             &session,
             deadline,
             UnixCommandRunner,
+            &crate::provider_hook_command::HostOnce::default(),
         ) {
             Err(stop) => {
                 refuse(stop);

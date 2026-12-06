@@ -1,10 +1,11 @@
 import { expect, it } from 'vite-plus/test';
 import { readFileSync, readdirSync } from 'node:fs';
+import { buttonVariants } from '../src/ui/button.js';
 
 /**
  * One focus frame (#3998): a control with its own border shows focus by recolouring that border
  * and draws no outline; a borderless control draws one inset outline. No focus outline ever sits
- * outside the box with a gap.
+ * outside the box with a gap except the filled primary, whose ink edge would disappear.
  */
 function rules(css: string): { selector: string; body: string }[] {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -32,6 +33,12 @@ export function focusProblems(css: string): string[] {
   for (const { selector, body } of all) {
     if (!selector.includes(':focus-visible')) continue;
     const offset = value(body, 'outline-offset');
+    if (
+      selector === ".tmt-ui-action[data-variant='primary']:focus-visible" &&
+      offset === '2px' &&
+      value(body, 'outline') === '2px solid var(--tmt-ui-color-focus)'
+    )
+      continue;
     if (offset && !inset(offset))
       problems.push(`${selector}: outline-offset ${offset} sits outside the box`);
     const outline = value(body, 'outline');
@@ -82,8 +89,32 @@ it('gives each React control one focus frame: its border ring, or one inset outl
   const directory = new URL('../src/ui/', import.meta.url);
   for (const name of readdirSync(directory).filter((file) => file.endsWith('.tsx'))) {
     const source = readFileSync(new URL(name, directory), 'utf8');
+    if (name === 'button.tsx') continue; // The variant contract is checked below.
     const outline = /focus-visible:outline-solid/.test(source);
     expect(outline && /focus-visible:border-ring/.test(source), name).toBe(false);
     if (outline) expect(source, name).toMatch(/focus-visible:-outline-offset-/);
+  }
+});
+
+it('gives the primary button its outline and every other variant its focus border', () => {
+  const primary = buttonVariants({ variant: 'default' }).split(/\s+/);
+  expect(primary.filter((token) => token.startsWith('tmt:focus-visible:border-'))).toEqual([]);
+  expect(primary).toEqual(
+    expect.arrayContaining([
+      'tmt:focus-visible:outline-solid',
+      'tmt:focus-visible:outline-2',
+      'tmt:focus-visible:outline-offset-2',
+      'tmt:focus-visible:outline-ring',
+    ]),
+  );
+  for (const variant of ['outline', 'secondary', 'ghost', 'link', 'destructive'] as const) {
+    const focus = buttonVariants({ variant })
+      .split(/\s+/)
+      .filter((token) => token.startsWith('tmt:focus-visible:'));
+    const ring = variant === 'destructive' ? 'destructive-ring' : 'ring';
+    expect(focus.sort(), variant).toEqual([
+      `tmt:focus-visible:border-${ring}`,
+      'tmt:focus-visible:outline-none',
+    ]);
   }
 });

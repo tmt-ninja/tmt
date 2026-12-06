@@ -3,7 +3,10 @@ import * as Y from 'yjs';
 import vectors from '../../../contracts/vectors/blocks-v1.json';
 import pageVectors from '../../../contracts/vectors/blocks-page-v1.json';
 import { canonical } from '../src/closed.js';
-import { richFromRuns, validateBlocks } from '../src/blocks.js';
+import { autolinks, richFromRuns, validateBlocks, type Mark } from '../src/blocks.js';
+import { inlineMarkdown } from '../src/block-markdown.js';
+import { mockupThemed } from '../src/block-parts.js';
+import type { BlockRecord } from '../src/block-model.js';
 import { validateProjection, type DecoderCommand } from '../src/fold-protocol.js';
 
 const page = (blocks: unknown) => ({
@@ -11,6 +14,23 @@ const page = (blocks: unknown) => ({
   title: 'Blocks',
   pageType: 'blocks' as const,
   blocks: blocks as Record<string, unknown>,
+});
+
+// The bare URLs a writer links (#7202), the same cases the native `RichText::autolinks` runs.
+it.each(vectors.autolink)('autolinks: $name', ({ text, links, ...rest }) => {
+  const marks = ('marks' in rest ? rest.marks : []) as Mark[];
+  expect(autolinks(text, marks)).toEqual(links);
+});
+
+// Inline Markdown a writer converts (#7218), the same cases the native `RichText::markdown` runs.
+it.each(vectors.markdown)('markdown: $name', (vector) => {
+  const { text, expect: expected } = vector;
+  const marks = ('marks' in vector ? vector.marks : []) as Mark[];
+  const written = ('written' in vector ? vector.written : undefined) as
+    | [number, number][]
+    | undefined;
+  const { s, marks: converted } = inlineMarkdown(text, marks, written);
+  expect({ s, marks: converted }).toEqual(expected);
 });
 
 it.each(vectors.valid)('accepts: $name', ({ blocks }) => {
@@ -116,7 +136,7 @@ it('reads Y.Text runs into the canonical marks, in scalar values', () => {
   });
   for (const bad of [
     [{ insert: { image: 'x' } }],
-    [{ insert: 'a', attributes: { underline: true } }],
+    [{ insert: 'a', attributes: { overline: true } }],
     [{ insert: 'a', attributes: { bold: 'yes' } }],
     [{ insert: 'a', attributes: { link: 'javascript:alert(1)' } }],
   ])
@@ -159,9 +179,10 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
     };
     vi.stubGlobal('self', surface);
     await import('../src/fold.worker.js');
+    let request = 0;
     return async (command: DecoderCommand) => {
       surface.postMessage.mockClear();
-      await surface.onmessage({ data: { id: 1, command } });
+      await surface.onmessage({ data: { id: ++request, command } });
       return surface.postMessage.mock.calls[0][0];
     };
   };
@@ -244,6 +265,54 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
       }),
     );
 
+    const doc = new Y.Doc();
+    try {
+      doc.getText('html');
+      const meta = doc.getMap('meta');
+      meta.set('title', 'Blocks');
+      meta.set('pageType', 'blocks');
+      const entries = doc.getMap('blocks');
+      const first = block('paragraph', { text: new Y.Text('old') });
+      const second = block('paragraph', { text: new Y.Text('remove') });
+      const unchanged = block('paragraph', { text: new Y.Text('keep') });
+      entries.set(id(1), first);
+      entries.set(id(2), second);
+      entries.set(id(3), unchanged);
+      const send = await open();
+      const before = await send({ type: 'apply', updates: [Y.encodeStateAsUpdate(doc)] });
+      const cut = Y.encodeStateVector(doc);
+      doc.transact(() => {
+        (first.get('text') as Y.Text).insert(3, ' text');
+        first.set('pos', 'W');
+        entries.delete(id(2));
+      });
+      const delta = await send({
+        type: 'apply',
+        updates: [Y.encodeStateAsUpdate(doc, cut)],
+        blockBase: before.id,
+      });
+      expect(delta.blocks).toBeUndefined();
+      expect(delta.blockPatch).toEqual({
+        base: before.id,
+        changes: {
+          [id(1)]: {
+            type: 'paragraph',
+            parent: 'root',
+            pos: 'W',
+            props: {},
+            text: { s: 'old text', marks: [] },
+          },
+          [id(2)]: null,
+        },
+      });
+      const merged = { ...before.blocks, [id(1)]: delta.blockPatch.changes[id(1)] };
+      delete merged[id(2)];
+      const snapshot = await send({ type: 'apply', updates: [] });
+      expect(merged).toEqual(snapshot.blocks);
+    } finally {
+      doc.destroy();
+    }
+
     // The same blocks on a page with no `pageType` are not a page; nor is a wrong shape.
     const wrong: [string, (blocks: Y.Map<unknown>, meta: Y.Map<unknown>) => void][] = [
       [
@@ -285,7 +354,7 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
           const t = new Y.Text();
           blocks.set(id(1), block('paragraph', { text: t }));
           t.insert(0, 'abc');
-          t.format(0, 1, { underline: true });
+          t.format(0, 1, { overline: true });
         },
       ],
       [
@@ -303,4 +372,24 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('a mockup follows the theme when its built-in markup reads a token or uses a tag or class (#7244)', () => {
+  const mockup = (props: Record<string, unknown>) => ({ props }) as unknown as BlockRecord;
+  for (const markup of [
+    '<p style="color: var( --tmt-ui-color-text)">Token</p>',
+    '<tmt-ui-card heading="Tag"></tmt-ui-card>',
+    '<div class="wide tmt-ui-foundation">Class</div>',
+  ])
+    expect(mockupThemed(mockup({ markup }))).toBe(true);
+  // Its own colours, and a word that only contains the prefix, look the same in any theme.
+  for (const markup of [
+    '<main style="background:#fff;color:#222">Own colours</main>',
+    '<div class="my-tmt-ui-like">Not the prefix</div>',
+  ])
+    expect(mockupThemed(mockup({ markup }))).toBe(false);
+  // A space system's names are known only to its bundle: its markup always offers the themes.
+  expect(
+    mockupThemed(mockup({ system: 'acme', markup: '<main style="color:#222">x</main>' })),
+  ).toBe(true);
 });

@@ -206,6 +206,9 @@ export async function remembersMenuShape() {
   localStorage.setItem('tmt-shell-menu-v1', JSON.stringify({ a: { groups: [], settings: false } }));
   let gate: Promise<void> | undefined;
   const { host, root, go, slots, main } = harness({ keep: [], rail: 'mod', gate: () => gate });
+  // The menu floats closed (#7026), and a closed menu has nothing to measure or show: a route's
+  // first frame reaches a person only in the open menu, as when it is opened while a module loads.
+  root.querySelector<HTMLButtonElement>('.tmt-ui-shell-open')!.click();
   const geometry = () => {
     const sub = root.querySelector<HTMLElement>('.tmt-ui-rail-sub');
     if (!sub) return [];

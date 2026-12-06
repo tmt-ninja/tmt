@@ -202,7 +202,7 @@ test('an offline saved creator stays seeded, and an offline agent on an online m
   await expect(unavailable).toHaveText('@alpha ', { useInnerText: true });
   await unavailable.pressSequentially('Waiting');
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeDisabled();
   expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0 });
 
@@ -396,7 +396,9 @@ for (const surface of ['chat', 'annotation']) {
       const input = await mount(page, surface, { directory: 'park' });
       await input.fill('Typed before the directory');
       await expect(pill(page)).toBeEnabled();
-      await expect(page.locator('.annotation-hint').first()).toHaveText('Checking for agents…');
+      await expect(page.locator('.annotation-hint').first()).toHaveText(
+        /^.+ · Checking for agents…$/,
+      );
       expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, commits: 0 });
       await run(page, 'releaseDirectory');
       await expect(pill(page)).toBeEnabled();
@@ -432,7 +434,7 @@ for (const surface of ['chat', 'annotation']) {
       await expect(input).toHaveText('@alpha Typed before the directory', { useInnerText: true });
       await expect(page.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);
       await expect(page.locator('.annotation-hint').first()).toHaveText(
-        'Asks alpha · Enter to send',
+        'Send to alpha · Enter to send',
       );
       expect(
         await input.evaluate(() => ({

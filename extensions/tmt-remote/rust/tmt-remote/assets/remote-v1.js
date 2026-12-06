@@ -1,2122 +1,3 @@
-//#region \0rolldown/runtime.js
-var __defProp = Object.defineProperty;
-var __exportAll = (all, no_symbols) => {
-	let target = {};
-	for (var name in all) __defProp(target, name, {
-		get: all[name],
-		enumerable: true
-	});
-	if (!no_symbols) __defProp(target, Symbol.toStringTag, { value: "Module" });
-	return target;
-};
-//#endregion
-//#region src/service-commands.ts
-/** Copy-only terminal references. Native grammar tests admit the same product catalog. */
-var serviceCommands = Object.freeze({
-	status: "tmt remote status --layers",
-	preview: "tmt remote deploy firestore --project='<project-id>' --region='<region>' --defaults --json",
-	deploy: "tmt remote deploy firestore --project='<project-id>' --region='<region>' --defaults",
-	nodeVersion: "node --version",
-	firebaseVersion: "firebase --version",
-	firebaseInstall: "npm install -g firebase-tools@15.29.0",
-	firebaseLogin: "firebase login",
-	join: "tmt remote join <code>"
-});
-//#endregion
-//#region src/invite-page.ts
-/** Instructions only. Parsing is not authentication; native join owns admission. */
-var MAX_BYTES = 12288;
-var MAX_INVITATION_INPUT = Math.ceil(MAX_BYTES * 4 / 3) + 2048;
-var UUID$5 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-function valid$7(condition) {
-	if (!condition) throw new Error("This invitation cannot be read. Ask its owner for a new code.");
-}
-function object$3(value, keys) {
-	valid$7(value !== null && typeof value === "object" && !Array.isArray(value));
-	const row = value;
-	valid$7(Object.keys(row).length === keys.length && keys.every((key) => Object.hasOwn(row, key)));
-	return row;
-}
-function bytes(value, length) {
-	valid$7(Array.isArray(value) && value.length > 0 && value.length <= MAX_BYTES);
-	valid$7(length === void 0 || value.length === length);
-	valid$7(value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255));
-	return new Uint8Array(value);
-}
-function hasControl(value) {
-	return Array.from(value).some((char) => {
-		const point = char.codePointAt(0);
-		return point < 32 || point >= 127 && point <= 159;
-	});
-}
-var utf8$2 = new TextDecoder("utf-8", { fatal: true });
-/** Reads the native v2 carrier unchanged, with no network or authority inference. */
-function decodeDetails(token, now) {
-	valid$7(token.length > 0 && token.length <= Math.ceil(MAX_BYTES * 4 / 3));
-	valid$7(/^[A-Za-z0-9_-]+$/.test(token));
-	const encoded = token.replace(/-/g, "+").replace(/_/g, "/");
-	const raw = atob(encoded);
-	valid$7(raw.length <= MAX_BYTES && btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") === token);
-	const text = utf8$2.decode(Uint8Array.from(raw, (char) => char.charCodeAt(0)));
-	const value = JSON.parse(text);
-	valid$7(JSON.stringify(value) === text);
-	const invite = object$3(value, [
-		"version",
-		"context",
-		"publicConfig",
-		"machineName",
-		"code"
-	]);
-	valid$7(invite.version === 2);
-	bytes(invite.code, 16);
-	valid$7(typeof invite.machineName === "string" && invite.machineName.length > 0 && new TextEncoder().encode(invite.machineName).length <= 64 && !hasControl(invite.machineName) && invite.machineName.replace(/\uFEFF/g, "").trim().length > 0);
-	const context = object$3(invite.context, [
-		"binding",
-		"owner",
-		"owner_key",
-		"offer",
-		"nonce",
-		"issued_at_ms",
-		"expires_at_ms"
-	]);
-	valid$7(typeof context.owner === "string" && UUID$5.test(context.owner));
-	valid$7(typeof context.offer === "string" && UUID$5.test(context.offer));
-	bytes(context.owner_key, 32);
-	bytes(context.nonce, 16);
-	const issued = context.issued_at_ms;
-	const expiry = context.expires_at_ms;
-	valid$7(typeof issued === "number" && Number.isSafeInteger(issued) && issued >= 0);
-	valid$7(typeof expiry === "number" && Number.isSafeInteger(expiry) && expiry > issued && expiry - issued <= 6e5);
-	valid$7(issued <= now + 6e4 && now < expiry);
-	const binding = object$3(context.binding, [
-		"backend",
-		"reference",
-		"owner_principal"
-	]);
-	valid$7(binding.backend === "firestore");
-	const project = utf8$2.decode(bytes(binding.reference));
-	const principal = utf8$2.decode(bytes(binding.owner_principal));
-	valid$7(principal.length > 0 && new TextEncoder().encode(principal).length <= 128 && principal !== "." && principal !== ".." && !hasControl(principal) && !principal.includes("/"));
-	const config = invite.publicConfig;
-	valid$7(config !== null && typeof config === "object" && !Array.isArray(config));
-	valid$7(typeof project === "string" && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project) && config.projectId === project);
-	valid$7(typeof config.apiKey === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(config.apiKey));
-	valid$7(typeof config.appId === "string" && /^1:[0-9]{1,32}:web:.+$/.test(config.appId));
-	valid$7(config.authDomain === void 0 || config.authDomain === `${project}.firebaseapp.com`);
-	return {
-		owner: context.owner,
-		offer: context.offer,
-		expiry
-	};
-}
-/** Public carrier facts only; these do not authenticate the inviter or grant access. */
-function invitationDetails(token, now = Date.now()) {
-	try {
-		return decodeDetails(token, now);
-	} catch {
-		throw new Error("This invitation cannot be read. Ask its owner for a new code.");
-	}
-}
-function invitationExpiry(token, now = Date.now()) {
-	try {
-		return invitationDetails(token, now).expiry;
-	} catch {
-		throw new Error("This invitation cannot be read. Ask its owner for a new code.");
-	}
-}
-/** Accept a native code or its hosted /join link without fetching or trusting the origin. */
-function invitationFromInput(input, now = Date.now()) {
-	try {
-		valid$7(input.length <= MAX_INVITATION_INPUT);
-		const value = input.trim();
-		let token = value;
-		if (value.includes("://")) {
-			const url = new URL(value);
-			valid$7((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password && url.pathname === "/join" && !url.search && url.hash.length > 1);
-			token = url.hash.slice(1);
-		}
-		return {
-			token,
-			expiry: invitationExpiry(token, now)
-		};
-	} catch {
-		throw new Error("This invitation cannot be read. Ask its owner for a new code.");
-	}
-}
-/** Copy the validated native command; this never runs a command or reads the provider. */
-async function copyInvitation(token) {
-	invitationExpiry(token);
-	await navigator.clipboard.writeText(serviceCommands.join.replace("<code>", token));
-}
-/** Owns one memory-only interaction; the bootstrap erases the fragment first. */
-function invitePage(initialToken) {
-	const button = document.getElementById("invite-copy");
-	const status = document.getElementById("invite-status");
-	const feedback = document.getElementById("invite-feedback");
-	let token = initialToken;
-	initialToken = "";
-	let disposed = false;
-	let timer;
-	const clear = () => {
-		disposed = true;
-		token = "";
-		button.disabled = true;
-		feedback.textContent = "";
-		if (timer !== void 0) clearTimeout(timer);
-		button.removeEventListener("click", copy);
-	};
-	const copy = async () => {
-		if (disposed) return;
-		try {
-			await copyInvitation(token);
-			if (!disposed) feedback.textContent = "Command copied. Run it in your terminal.";
-		} catch {
-			if (!disposed) feedback.textContent = "Could not copy. Use the original code in your terminal, or ask your inviter for a new one.";
-		}
-	};
-	try {
-		const expiry = invitationExpiry(token);
-		status.textContent = "Copy the command to continue in your terminal. This page has not checked whether the invitation is still available.";
-		button.disabled = false;
-		button.addEventListener("click", copy);
-		timer = setTimeout(() => {
-			clear();
-			status.textContent = "This invitation has reached its expiry. Ask your inviter for a new one. This page cannot confirm cloud cleanup.";
-		}, Math.max(0, expiry - Date.now()));
-	} catch {
-		clear();
-		status.textContent = "This invitation is missing, invalid or expired. Use the original code in your terminal, or ask your inviter for a new one.";
-	}
-	return clear;
-}
-//#endregion
-//#region src/canonical-bytes.ts
-var encoder$2 = new TextEncoder();
-var UUID$4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var ADDON_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
-var DOOR_ORIGIN = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/;
-var BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-function requireValue$1(condition, label) {
-	if (!condition) throw new Error(`Invalid ${label}.`);
-}
-function text$1(value) {
-	requireValue$1(typeof value === "string", "text");
-	for (let index = 0; index < value.length; index++) {
-		const unit = value.charCodeAt(index);
-		if (unit >= 55296 && unit <= 56319) {
-			const next = value.charCodeAt(++index);
-			requireValue$1(next >= 56320 && next <= 57343, "UTF-8 surrogate");
-		} else requireValue$1(unit < 56320 || unit > 57343, "UTF-8 surrogate");
-	}
-	return encoder$2.encode(value);
-}
-function count$2(value) {
-	requireValue$1(Number.isInteger(value) && value >= 0 && value <= 4294967295, "u32 length");
-	const result = /* @__PURE__ */ new Uint8Array(4);
-	new DataView(result.buffer).setUint32(0, value, false);
-	return result;
-}
-function concat(parts) {
-	const length = parts.reduce((sum, part) => sum + part.length, 0);
-	requireValue$1(Number.isSafeInteger(length), "combined length");
-	const result = new Uint8Array(length);
-	let offset = 0;
-	for (const part of parts) {
-		result.set(part, offset);
-		offset += part.length;
-	}
-	return result;
-}
-function lp(value) {
-	return concat([count$2(value.length), value]);
-}
-var lpText = (value) => lp(text$1(value));
-function uuid(value) {
-	requireValue$1(value.length === 36 && UUID$4.test(value), "UUIDv4");
-}
-function binary(value, length) {
-	requireValue$1(value instanceof Uint8Array && value.length === length, `binary length ${length}`);
-	return lp(value);
-}
-var addonOrigin = (value) => value.length === 51 && ADDON_ORIGIN.test(value);
-function doorOrigin(value) {
-	const port = DOOR_ORIGIN.exec(value)?.[1];
-	return port !== void 0 && Number(port) <= 65535;
-}
-function origin(value) {
-	requireValue$1(text$1(value).length <= 128 && (value === "cli" || addonOrigin(value) || doorOrigin(value)), "origin");
-}
-/** Hash the exact supplied payload bytes, without parsing or reserializing them. */
-async function envelopeSigningBytes(value) {
-	requireValue$1(value.version === 1 && value.profile === "local-v1", "envelope profile/version");
-	requireValue$1([
-		"request",
-		"response",
-		"control"
-	].includes(value.kind), "envelope kind");
-	for (const id of [
-		value.id,
-		value.machineId,
-		value.windowId,
-		value.clientId
-	]) uuid(id);
-	if (value.kind === "response") uuid(value.correlationId ?? "");
-	else requireValue$1(value.correlationId === null, "correlationId");
-	requireValue$1(typeof value.sequence === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value.sequence), "sequence spelling");
-	requireValue$1(BigInt(value.sequence).toString() === value.sequence && BigInt(value.sequence) <= 18446744073709551615n, "sequence bound");
-	if (value.kind === "control") requireValue$1([
-		"session.open",
-		"subscribe",
-		"ack"
-	].includes(value.operation), "control operation");
-	if (value.kind === "control" && value.operation === "session.open") requireValue$1(value.sessionId === "new" && value.sequence === "0", "session.open");
-	else if (value.kind === "response" && value.operation === "session.open" && value.sessionId === "new") requireValue$1(value.sequence === "1", "rejected session.open");
-	else {
-		uuid(value.sessionId);
-		requireValue$1(value.sequence !== "0", "normal sequence");
-	}
-	requireValue$1(Number.isSafeInteger(value.timestampMs) && value.timestampMs >= 0, "timestampMs");
-	origin(value.origin);
-	requireValue$1(text$1(value.operation).length > 0, "operation");
-	requireValue$1(value.payload instanceof Uint8Array, "payload bytes");
-	const payload = new Uint8Array(value.payload);
-	const fields = [
-		"tmt-message-v1",
-		String(value.version),
-		value.profile,
-		value.kind,
-		value.id,
-		value.correlationId ?? "",
-		value.machineId,
-		value.windowId,
-		value.clientId,
-		value.sessionId,
-		value.sequence,
-		String(value.timestampMs),
-		value.origin,
-		value.operation
-	].map(lpText);
-	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", payload));
-	return concat([...fields, lp(digest)]);
-}
-/** Encode a decoded enrollment candidate; no key validity, proof or authority is established. */
-function enrollmentSigningBytes(value) {
-	requireValue$1(value.profile === "local-v1", "enrollment profile");
-	for (const id of [
-		value.machineId,
-		value.windowId,
-		value.offerId
-	]) uuid(id);
-	origin(value.origin);
-	requireValue$1(value.kind === "addon" && addonOrigin(value.origin) || value.kind === "browser" && doorOrigin(value.origin) || value.kind === "cli" && value.origin === "cli", "kind/origin");
-	const name = text$1(value.name);
-	requireValue$1(name.length >= 1 && name.length <= 64 && value.name.trim().length > 0 && !Array.from(value.name).some((character) => {
-		const point = character.codePointAt(0);
-		return point <= 31 || point >= 127 && point <= 159;
-	}), "name");
-	return concat([
-		lpText("tmt-device-pair-v1"),
-		lpText(value.profile),
-		lpText(value.machineId),
-		lpText(value.windowId),
-		lpText(value.offerId),
-		binary(value.serverChallenge, 16),
-		binary(value.clientNonce, 16),
-		lpText(value.kind),
-		lpText(value.origin),
-		lp(name),
-		binary(value.publicKey, 32)
-	]);
-}
-/** Frame already canonical enrollment bytes and an already computed full MAC; do not compute it. */
-function enrollmentPossessionSigningBytes(enrollment, mac) {
-	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
-	return concat([
-		lpText("tmt-device-pair-possession-v1"),
-		lp(enrollment),
-		binary(mac, 32)
-	]);
-}
-/** Distinct from enrollment: a live device cancels an automatic offer, never enrolls. */
-function enrollmentCancellationSigningBytes(enrollment, mac) {
-	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
-	return concat([
-		lpText("tmt-device-pair-cancel-v1"),
-		lp(enrollment),
-		binary(mac, 32)
-	]);
-}
-var EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
-/** `tmt-ext-cert-v1` signing input: a device key certifies an extension key. */
-function extCertSigningBytes(value) {
-	requireValue$1(typeof value.extension === "string" && EXTENSION.test(value.extension), "extension");
-	requireValue$1(value.purpose === "sign" || value.purpose === "enc", "purpose");
-	requireValue$1(Number.isSafeInteger(value.issuedAtMs) && value.issuedAtMs >= 0, "certificate time");
-	return concat([
-		lpText("tmt-ext-cert-v1"),
-		lpText(value.extension),
-		lpText(value.purpose),
-		binary(value.publicKey, 32),
-		lpText(String(value.issuedAtMs))
-	]);
-}
-/** HMAC input for `K_response`, keyed by the pairing code. */
-function responseKeyInput(enrollment) {
-	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
-	return concat([lpText("tmt-device-pair-response-key-v1"), lp(enrollment)]);
-}
-/** HMAC input for `serverProof`, keyed by `K_response`, over the exact receipt bytes. */
-function serverProofInput(receipt) {
-	requireValue$1(receipt instanceof Uint8Array, "receipt bytes");
-	return concat([lpText("tmt-device-pair-response-v1"), lp(receipt)]);
-}
-/**
-* Decode a pairing code after removing ASCII spaces and hyphens only. Anything
-* else, a wrong length or nonzero unused bits refuses.
-*/
-function pairingCode(textValue) {
-	const symbols = textValue.replace(/[ -]/g, "");
-	requireValue$1(symbols.length === 26, "pairing code length");
-	const code = /* @__PURE__ */ new Uint8Array(16);
-	let buffer = 0;
-	let bits = 0;
-	let index = 0;
-	for (const symbol of symbols) {
-		const value = BASE32.indexOf(symbol);
-		requireValue$1(value >= 0, "pairing code alphabet");
-		buffer = (buffer << 5 | value) & 4095;
-		bits += 5;
-		if (bits >= 8) {
-			bits -= 8;
-			code[index++] = buffer >> bits & 255;
-		}
-	}
-	requireValue$1(index === 16 && (buffer & (1 << bits) - 1) === 0, "pairing code unused bits");
-	return code;
-}
-/**
-* Four 11-bit indexes into the pinned BIP-39 English list (bitcoin/bips
-* ce1862ac, SHA-256 2f5eed53…), from the first 44 bits of the key fingerprint.
-* Comparison text only, never a recovery mnemonic.
-*/
-async function fingerprintIndexes(publicKey) {
-	const input = new Uint8Array(concat([lpText("tmt-local-key-fingerprint-v1"), binary(publicKey, 32)]));
-	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
-	let bits = 0n;
-	for (const byte of digest.subarray(0, 6)) bits = bits << 8n | BigInt(byte);
-	bits >>= 4n;
-	const index = (shift) => Number(bits >> shift & 2047n);
-	return [
-		index(33n),
-		index(22n),
-		index(11n),
-		index(0n)
-	];
-}
-var BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-/** Unpadded RFC 4648 base64url. */
-function base64url(bytes) {
-	requireValue$1(bytes instanceof Uint8Array, "base64url bytes");
-	let text = "";
-	for (let index = 0; index < bytes.length; index += 3) {
-		const chunk = bytes[index] << 16 | (bytes[index + 1] ?? 0) << 8 | (bytes[index + 2] ?? 0);
-		const symbols = Math.min(4, Math.ceil((bytes.length - index) * 8 / 6));
-		for (let symbol = 0; symbol < symbols; symbol++) text += BASE64URL[chunk >> 18 - 6 * symbol & 63];
-	}
-	return text;
-}
-/**
-* Decode exactly `length` bytes of strict base64url: no padding, no other
-* alphabet or whitespace, and zero unused bits, so each value has one spelling.
-*/
-function base64urlBytes(textValue, length) {
-	requireValue$1(typeof textValue === "string" && textValue.length % 4 !== 1, "base64url length");
-	const bytes = new Uint8Array(Math.floor(textValue.length * 6 / 8));
-	let buffer = 0;
-	let bits = 0;
-	let index = 0;
-	for (const symbol of textValue) {
-		const value = BASE64URL.indexOf(symbol);
-		requireValue$1(value >= 0, "base64url alphabet");
-		buffer = (buffer << 6 | value) & 16383;
-		bits += 6;
-		if (bits >= 8) {
-			bits -= 8;
-			bytes[index++] = buffer >> bits & 255;
-		}
-	}
-	requireValue$1((buffer & (1 << bits) - 1) === 0, "base64url unused bits");
-	requireValue$1(bytes.length === length, "base64url decoded length");
-	return bytes;
-}
-//#endregion
-//#region src/session-channel.ts
-var owned$1 = (bytes) => new Uint8Array(bytes);
-async function verifyEd25519(publicKey, message, signature) {
-	const key = await crypto.subtle.importKey("raw", owned$1(publicKey), "Ed25519", false, ["verify"]);
-	return signature.length === 64 && crypto.subtle.verify("Ed25519", key, owned$1(signature), owned$1(message));
-}
-var channels = /* @__PURE__ */ new WeakMap();
-function registerChannel(session, paired, key, windowId, fetch) {
-	channels.set(session, {
-		paired: {
-			...paired,
-			machinePublicKey: new Uint8Array(paired.machinePublicKey)
-		},
-		key,
-		windowId,
-		sessionId: session.sessionId,
-		fetch,
-		clientSequence: 1n,
-		machineSequence: 1n,
-		tail: Promise.resolve(),
-		ended: false
-	});
-}
-var channelFor = (session) => channels.get(session);
-/** Authenticate exact bytes and correlation before the operation parses its payload. */
-async function verifyResponse(value, paired, expected) {
-	function valid(condition) {
-		if (!condition) throw new Error("Invalid machine response.");
-	}
-	valid(typeof value === "object" && value !== null && !Array.isArray(value));
-	const reply = value;
-	const text = (name) => {
-		const value = reply[name];
-		valid(typeof value === "string");
-		return value;
-	};
-	valid(reply.version === 1 && text("profile") === "local-v1" && text("kind") === "response" && text("correlationId") === expected.id && text("machineId") === paired.machineId && text("windowId") === expected.windowId && text("clientId") === paired.clientId && text("origin") === paired.origin && text("operation") === expected.operation && Number.isSafeInteger(reply.timestampMs));
-	const sessionId = text("sessionId");
-	valid(expected.sessionId === void 0 || sessionId === expected.sessionId);
-	const payloadText = text("payload");
-	const payload = base64urlBytes(payloadText, Math.floor(payloadText.length * 6 / 8));
-	const signed = await envelopeSigningBytes({
-		version: 1,
-		profile: "local-v1",
-		kind: "response",
-		id: text("id"),
-		correlationId: expected.id,
-		machineId: paired.machineId,
-		windowId: expected.windowId,
-		clientId: paired.clientId,
-		sessionId,
-		sequence: text("sequence"),
-		timestampMs: reply.timestampMs,
-		origin: paired.origin,
-		operation: expected.operation,
-		payload
-	});
-	const sequence = BigInt(text("sequence"));
-	valid(sequence > expected.after);
-	valid(await verifyEd25519(paired.machinePublicKey, signed, base64urlBytes(text("signature"), 64)));
-	return {
-		payload,
-		sequence,
-		sessionId
-	};
-}
-//#endregion
-//#region src/operations.ts
-/** Unknown outcome only; the caller retains its operation ID for read-only recovery. */
-var ClientError = class extends Error {
-	code;
-	operationId;
-	constructor(code, message, operationId) {
-		super(message);
-		this.code = code;
-		this.operationId = operationId;
-		this.name = "ClientError";
-	}
-};
-/** Known refusal; send/operation return pre-effect codes as state instead. */
-var RefusalError = class extends Error {
-	code;
-	retryAfterMs;
-	limit;
-	settingsUrl;
-	scope;
-	constructor(code, retryAfterMs, limit, settingsUrl, scope) {
-		super(`Remote operation refused: ${code}.`);
-		this.code = code;
-		this.retryAfterMs = retryAfterMs;
-		this.limit = limit;
-		this.settingsUrl = settingsUrl;
-		this.scope = scope;
-		this.name = "RefusalError";
-	}
-};
-var SequenceMismatch = class extends Error {};
-var PRE_EFFECT = /* @__PURE__ */ new Set([
-	"REMOTE_SCOPE_DENIED",
-	"REMOTE_INPUT_INVALID",
-	"REMOTE_RATE_LIMITED",
-	"REMOTE_INTENT_CONFLICT",
-	"REMOTE_CLOSED",
-	"REMOTE_SESSION_ENDED",
-	"REMOTE_SESSION_EVICTED"
-]);
-var MANAGEMENT_PRE_EFFECT = /* @__PURE__ */ new Set([
-	"REMOTE_SCOPE_DENIED",
-	"REMOTE_INPUT_INVALID",
-	"REMOTE_RATE_LIMITED",
-	"REMOTE_INTENT_CONFLICT",
-	"REMOTE_INPUT_TOO_LARGE",
-	"REMOTE_MANAGEMENT_READ_ONLY",
-	"REMOTE_DEVICE_REVOKED",
-	"REMOTE_DEVICE_NOT_FOUND",
-	"REMOTE_SETTINGS_UNAVAILABLE",
-	"REMOTE_MANAGEMENT_CAPACITY",
-	"REMOTE_DEVICE_LIST_CHANGED",
-	"REMOTE_DEVICE_REMOVAL_LIMIT",
-	"REMOTE_MEMBER_OWNER_REQUIRED",
-	"REMOTE_MEMBER_CONFLICT"
-]);
-var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var V4$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var coreId = (value) => typeof value === "string" && UUID$3.test(value) && value !== "00000000-0000-0000-0000-000000000000";
-var requestId = (value) => typeof value === "string" && value.startsWith("req_") && coreId(value.slice(4));
-var utf8$1 = new TextEncoder();
-var strictUtf8$1 = new TextDecoder("utf-8", { fatal: true });
-var MAX_SEQUENCE = 18446744073709551615n;
-function valid$6(condition) {
-	if (!condition) throw new Error("Invalid operation response.");
-}
-function input$1(condition) {
-	if (!condition) throw new TypeError("Invalid Remote operation input.");
-}
-function record$1(value) {
-	valid$6(typeof value === "object" && value !== null && !Array.isArray(value));
-	return value;
-}
-function reason(value) {
-	if (value.reason === void 0) return {};
-	valid$6(typeof value.reason === "string" && utf8$1.encode(value.reason).length <= 256);
-	return { reason: value.reason };
-}
-/** One plain line of at most 256 bytes, sent with a `reason`: Core's sentence for its code. */
-function reasonText(value) {
-	if (value.reasonText === void 0) return {};
-	const text = value.reasonText;
-	valid$6(typeof text === "string" && value.reason !== void 0 && text.length > 0 && utf8$1.encode(text).length <= 256 && !/\p{Cc}/u.test(text));
-	return { reasonText: text };
-}
-var MESSAGE_STATES = [
-	"sent",
-	"batched",
-	"delivered",
-	"working",
-	"unconfirmed",
-	"not_sent",
-	"answered"
-];
-var timestamp$1 = (value) => value === null || typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-/** Optional, and exact when present: a state that does not parse makes the whole reply unverifiable.
-* A well-formed state this SDK does not know is dropped and the rest of the reply kept, so a new
-* Core state needs an additive SDK release but never breaks result(). */
-function messageState(value) {
-	if (value.messageState === void 0) return {};
-	const state = record$1(value.messageState);
-	if (typeof state.state === "string" && !MESSAGE_STATES.includes(state.state)) return {};
-	valid$6(Object.keys(state).sort().join() === "canSendNow,latestMs,reason,remainingMs,state" && MESSAGE_STATES.includes(state.state) && typeof state.canSendNow === "boolean" && timestamp$1(state.latestMs) && timestamp$1(state.remainingMs));
-	const why = record$1(state.reason);
-	valid$6(Object.keys(why).sort().join() === "code,text" && typeof why.code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(why.code) && typeof why.text === "string" && utf8$1.encode(why.text).length <= 256);
-	return { messageState: {
-		state: state.state,
-		reason: {
-			code: why.code,
-			text: why.text
-		},
-		latestMs: state.latestMs,
-		remainingMs: state.remainingMs,
-		canSendNow: state.canSendNow
-	} };
-}
-var USER_NAME_REASONS = [
-	"USER_NAME_UNAVAILABLE",
-	"USER_NAME_INVALID",
-	"USER_NAME_TAKEN"
-];
-function text(value) {
-	return typeof value === "string" && value.length > 0 && utf8$1.encode(value).length <= 512;
-}
-/** Optional, and exact when present: a notice that does not parse makes the whole reply unverifiable. */
-function identity$1(value) {
-	if (value.identity === void 0) return {};
-	const notice = record$1(value.identity);
-	const keys = Object.keys(notice).sort().join();
-	if (notice.state === "anonymous") {
-		valid$6(keys === "message,reason,state" && USER_NAME_REASONS.includes(notice.reason));
-		valid$6(text(notice.message));
-		return { identity: {
-			state: "anonymous",
-			reason: notice.reason,
-			message: notice.message
-		} };
-	}
-	valid$6(notice.state === "person" && keys === "name,renamedFrom,state");
-	valid$6(text(notice.name) && text(notice.renamedFrom));
-	return { identity: {
-		state: "person",
-		name: notice.name,
-		renamedFrom: notice.renamedFrom
-	} };
-}
-function sendState(value, id) {
-	return {
-		...sendStateBase(value, id),
-		...identity$1(record$1(value))
-	};
-}
-function sendStateBase(value, id) {
-	const state = record$1(value);
-	valid$6(state.operationId === id);
-	switch (state.state) {
-		case "held": return {
-			state: "held",
-			operationId: id
-		};
-		case "accepted":
-			valid$6(requestId(state.requestId));
-			return {
-				state: "accepted",
-				operationId: id,
-				requestId: state.requestId
-			};
-		case "uncertain":
-			valid$6(state.requestId === void 0 || requestId(state.requestId));
-			return {
-				state: "uncertain",
-				operationId: id,
-				...state.requestId === void 0 ? {} : { requestId: state.requestId }
-			};
-		case "refused":
-		case "cancelled": return {
-			state: state.state,
-			operationId: id,
-			...reason(state)
-		};
-		default: throw new Error("Invalid send state.");
-	}
-}
-function resultState(value, id) {
-	const state = record$1(value);
-	valid$6(state.requestId === id);
-	const requestMessage = {};
-	if (Object.hasOwn(state, "requestMessage")) {
-		valid$6(state.requestMessage === null || typeof state.requestMessage === "string");
-		requestMessage.requestMessage = state.requestMessage;
-	}
-	switch (state.state) {
-		case "pending": return {
-			state: "pending",
-			requestId: id,
-			...messageState(state),
-			...requestMessage
-		};
-		case "replied":
-			valid$6(typeof state.message === "string");
-			return {
-				state: "replied",
-				requestId: id,
-				message: state.message,
-				...requestMessage
-			};
-		case "unavailable": return {
-			state: "unavailable",
-			requestId: id,
-			...reason(state),
-			...requestMessage
-		};
-		default: throw new Error("Invalid result state.");
-	}
-}
-var SEND_NOW_STATES = [
-	"sent",
-	"already",
-	"refused",
-	"unconfirmed",
-	"unavailable"
-];
-/** The reply to a send-now ask. The request ID must be the asked one; an unknown state is
-* `unconfirmed`, so a future state can never read as `sent`. */
-function sendNowState(value, id) {
-	const state = record$1(value);
-	valid$6(state.requestId === id);
-	return {
-		state: SEND_NOW_STATES.includes(state.state) ? state.state : "unconfirmed",
-		requestId: id,
-		...reason(state),
-		...reasonText(state),
-		...messageState(state)
-	};
-}
-function agents(value) {
-	const rows = record$1(value).identities;
-	valid$6(Array.isArray(rows));
-	return rows.map((value) => {
-		const row = record$1(value);
-		valid$6(coreId(row.id) && typeof row.name === "string" && (row.presence === "active" || row.presence === "offline" || row.presence === "unknown"));
-		const activity = row.activity;
-		const observedAtMs = row.observedAtMs;
-		return {
-			id: row.id,
-			name: row.name,
-			presence: row.presence,
-			...Object.hasOwn(row, "delivery") ? { delivery: row.delivery } : {},
-			...row.runningDriver === "claude" || row.runningDriver === "codex" ? { runningDriver: row.runningDriver } : {},
-			...activity !== null && typeof activity === "object" && !Array.isArray(activity) && "state" in activity && "sinceMs" in activity && (activity.state === "working" || activity.state === "idle" || activity.state === "unknown" || activity.state === "ended") && (activity.sinceMs === null || typeof activity.sinceMs === "number" && Number.isSafeInteger(activity.sinceMs) && activity.sinceMs >= 0) ? { activity: {
-				state: activity.state,
-				sinceMs: activity.sinceMs
-			} } : {},
-			...typeof observedAtMs === "number" && Number.isSafeInteger(observedAtMs) && observedAtMs >= 0 ? { observedAtMs } : {}
-		};
-	});
-}
-function remoteError(value, address) {
-	if (!Object.hasOwn(value, "error")) return void 0;
-	const error = record$1(value.error);
-	valid$6(typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) && typeof error.message === "string");
-	const scope = error.scope;
-	valid$6(scope === void 0 || error.code === "REMOTE_SCOPE_DENIED" && scope === "talk");
-	const limit = error.limit;
-	valid$6(limit === void 0 || typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0);
-	valid$6(!["REMOTE_SESSION_EVICTED", "REMOTE_SESSION_LIMIT"].includes(error.code) || limit !== void 0);
-	let settingsUrl;
-	if (error.settingsUrl !== void 0 && error.settingsUrl !== null) {
-		valid$6(typeof error.settingsUrl === "string" && error.settingsUrl.length > 0 && error.settingsUrl.length <= 2048);
-		const url = new URL(error.settingsUrl, address);
-		const door = new URL(address);
-		valid$6(url.origin === door.origin && !url.username && !url.password && ["http:", "https:"].includes(url.protocol));
-		settingsUrl = url.href;
-	}
-	const retry = error.retryAfterMs;
-	valid$6(retry === void 0 || typeof retry === "number" && Number.isSafeInteger(retry) && retry >= 0 && retry <= 6e4);
-	if (error.code === "REMOTE_REPLAY") return new SequenceMismatch();
-	valid$6(PRE_EFFECT.has(error.code) || [
-		"REMOTE_GRANT_CHANGED",
-		"REMOTE_SERVE_STOPPED",
-		"REMOTE_SESSION_LIMIT",
-		"REMOTE_INPUT_TOO_LARGE",
-		"REMOTE_STATE_UNAVAILABLE",
-		"REMOTE_CORE_UNAVAILABLE",
-		"REMOTE_MANAGEMENT_READ_ONLY",
-		"REMOTE_MANAGEMENT_UNAVAILABLE",
-		"REMOTE_INVITATION_BUSY",
-		"REMOTE_INVITATION_CAPACITY",
-		"REMOTE_INVITATION_UNAVAILABLE",
-		"REMOTE_INVITATION_INVALID",
-		"REMOTE_INVITATION_STOPPED",
-		"REMOTE_INVITATION_DECIDED",
-		"REMOTE_ALREADY_PAIRED",
-		"REMOTE_GRANT_EXPIRED",
-		"REMOTE_DEVICE_REVOKED",
-		"REMOTE_DEVICE_NOT_FOUND",
-		"REMOTE_SETTINGS_UNAVAILABLE",
-		"REMOTE_MANAGEMENT_CAPACITY",
-		"REMOTE_DEVICE_LIST_CHANGED",
-		"REMOTE_DEVICE_REMOVAL_LIMIT",
-		"REMOTE_MEMBER_OWNER_REQUIRED",
-		"REMOTE_MEMBER_CONFLICT"
-	].includes(error.code));
-	return new RefusalError(error.code, retry, limit, settingsUrl, scope);
-}
-function enqueue(channel, action) {
-	const pending = channel.tail.then(action);
-	channel.tail = pending.then(() => void 0, () => void 0);
-	return pending;
-}
-/** One attempt; an abandoned fetch can finish without touching live counters. */
-async function attempt(channel, timeoutMs, operation, id, payload, sequence, parse, mutationOutcome = false) {
-	const abort = new AbortController();
-	let timer;
-	let published = false;
-	let failure = "transport_failure";
-	try {
-		return await Promise.race([(async () => {
-			const envelope = {
-				version: 1,
-				profile: "local-v1",
-				kind: "request",
-				id,
-				correlationId: null,
-				machineId: channel.paired.machineId,
-				windowId: channel.windowId,
-				clientId: channel.paired.clientId,
-				sessionId: channel.sessionId,
-				sequence: sequence.toString(),
-				timestampMs: Date.now(),
-				origin: channel.paired.origin,
-				operation
-			};
-			const signature = await channel.key.sign(await envelopeSigningBytes({
-				...envelope,
-				payload
-			}));
-			if (abort.signal.aborted) throw new Error("Abandoned signing.");
-			published = true;
-			channel.clientSequence = sequence + 1n;
-			const send = channel.fetch;
-			const response = await send(`${channel.paired.address}/append`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				credentials: "omit",
-				signal: abort.signal,
-				body: JSON.stringify({
-					...envelope,
-					payload: base64url(payload),
-					signature: base64url(signature)
-				})
-			});
-			if (abort.signal.aborted) throw new Error("Abandoned response.");
-			if (response.status === 404) {
-				channel.ended = true;
-				if (mutationOutcome) throw new Error("Mutation acknowledgment is unconfirmed.");
-				throw new RefusalError("REMOTE_SESSION_ENDED");
-			}
-			if (response.status !== 200) throw new Error("Unconfirmed transport response.");
-			failure = "unverifiable_response";
-			const reply = await verifyResponse(await response.json(), channel.paired, {
-				id,
-				windowId: channel.windowId,
-				operation,
-				sessionId: channel.sessionId,
-				after: channel.machineSequence
-			});
-			if (abort.signal.aborted) throw new Error("Abandoned response.");
-			channel.machineSequence = reply.sequence;
-			const value = record$1(JSON.parse(strictUtf8$1.decode(reply.payload)));
-			const error = remoteError(value, channel.paired.address);
-			if (error) {
-				if (error instanceof RefusalError && [
-					"REMOTE_CLOSED",
-					"REMOTE_GRANT_CHANGED",
-					"REMOTE_SERVE_STOPPED",
-					"REMOTE_SESSION_ENDED",
-					"REMOTE_SESSION_EVICTED"
-				].includes(error.code)) channel.ended = true;
-				if (mutationOutcome && error instanceof RefusalError && !MANAGEMENT_PRE_EFFECT.has(error.code)) {
-					failure = "outcome_unconfirmed";
-					throw new Error("Signed failure does not establish the management outcome.");
-				}
-				throw error;
-			}
-			return parse(value);
-		})(), new Promise((_, reject) => {
-			timer = setTimeout(() => {
-				failure = "timeout";
-				abort.abort();
-				reject(/* @__PURE__ */ new Error("Timed out."));
-			}, timeoutMs);
-		})]);
-	} catch (error) {
-		if (error instanceof RefusalError || error instanceof SequenceMismatch) throw error;
-		if (!published) throw new TypeError("Remote operation could not be signed.");
-		throw new ClientError(failure, {
-			outcome_unconfirmed: "Remote management outcome is unconfirmed; observe the original operation.",
-			timeout: "Remote outcome is unknown after timeout; observe the original operation.",
-			transport_failure: "Remote transport outcome is unknown; observe the original operation.",
-			unverifiable_response: "Remote response could not be verified; observe the original operation.",
-			sequence_unavailable: "Remote sequence recovery failed; reopen before observing the original operation."
-		}[failure]);
-	} finally {
-		clearTimeout(timer);
-		abort.abort();
-	}
-}
-function parseCapabilities(value) {
-	const reply = record$1(value);
-	valid$6(reply.version === 1 && reply.profile === "local-v1" && reply.binding === "loopback-http");
-	valid$6(Array.isArray(reply.operations) && reply.operations.every((value) => typeof value === "string"));
-	record$1(reply.limits);
-	return reply.operations;
-}
-/** Scope-free reads synchronize the lane; the caller's operation is never a probe. */
-async function synchronize(channel, timeoutMs) {
-	const unresolved = channel.uncertainSequence;
-	if (unresolved === void 0) return;
-	const unavailable = () => new ClientError("sequence_unavailable", "Remote sequence recovery failed; reopen before observing the original operation.");
-	if (unresolved === "unavailable") throw unavailable();
-	const id = crypto.randomUUID();
-	const payload = utf8$1.encode("{}");
-	try {
-		try {
-			await attempt(channel, timeoutMs, "capabilities", id, payload, channel.clientSequence, parseCapabilities);
-		} catch (error) {
-			if (!(error instanceof SequenceMismatch)) throw error;
-			await attempt(channel, timeoutMs, "capabilities", id, payload, unresolved, parseCapabilities);
-		}
-		channel.uncertainSequence = void 0;
-	} catch (error) {
-		if (channel.ended) throw error;
-		channel.uncertainSequence = "unavailable";
-		throw unavailable();
-	}
-}
-async function invoke(channel, timeoutMs, operation, id, payload, parse, mutationOutcome = false) {
-	if (channel.ended || channel.clientSequence > MAX_SEQUENCE) throw new RefusalError("REMOTE_SESSION_ENDED");
-	await synchronize(channel, timeoutMs);
-	if (channel.clientSequence > MAX_SEQUENCE) throw new RefusalError("REMOTE_SESSION_ENDED");
-	const sequence = channel.clientSequence;
-	try {
-		return await attempt(channel, timeoutMs, operation, id, payload, sequence, parse, mutationOutcome);
-	} catch (error) {
-		if (error instanceof SequenceMismatch) {
-			channel.uncertainSequence = "unavailable";
-			throw new ClientError("sequence_unavailable", "Remote sequence recovery failed; reopen before observing the original operation.");
-		}
-		if (!channel.ended && !(error instanceof TypeError)) channel.uncertainSequence = sequence;
-		throw error;
-	}
-}
-/** Package-internal primitive shared by agent and Remote management helpers.
-* It retains the verified Session's serialized lane, signer and response correlation.
-*/
-function verifiedSessionRequest(session, options = {}) {
-	const found = channelFor(session);
-	if (!found) throw new TypeError("Use a verified openSession or reopenSession result.");
-	const channel = found;
-	const timeoutMs = options.timeoutMs ?? 4e4;
-	input$1(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647);
-	return function call(operation, id, value, parse, mutationOutcome = false) {
-		const payload = utf8$1.encode(JSON.stringify(value));
-		return enqueue(channel, () => invoke(channel, timeoutMs, operation, id, payload, parse, mutationOutcome));
-	};
-}
-/**
-* Constructing this helper opens nothing. Reuse the owner's existing Session;
-* after unknown send outcomes, observe operation(originalId) in that session.
-* Recovery never dispatches, reopens, or automatically allocates a dispatch ID.
-*/
-function operations(session, options = {}) {
-	const call = verifiedSessionRequest(session, options);
-	return {
-		listAgents: () => call("agents.list", crypto.randomUUID(), {}, agents),
-		async send(value) {
-			const { operationId, agentId, message } = value;
-			input$1(typeof operationId === "string" && V4$1.test(operationId) && typeof message === "string" && strictUtf8$1.decode(utf8$1.encode(message)) === message && !("room" in value) && !("recipientIds" in value) && coreId(agentId));
-			const frozen = {
-				operationId,
-				recipientIds: [agentId],
-				message,
-				kind: "request"
-			};
-			try {
-				return await call("dispatch.create", operationId, {
-					version: 1,
-					operation: "dispatch.create",
-					originator: "anonymous",
-					input: frozen
-				}, (value) => sendState(value, operationId));
-			} catch (error) {
-				if (error instanceof RefusalError && PRE_EFFECT.has(error.code)) return {
-					state: "refused",
-					operationId,
-					reason: error.code,
-					...error.limit === void 0 ? {} : { limit: error.limit },
-					...error.settingsUrl === void 0 ? {} : { settingsUrl: error.settingsUrl },
-					...error.scope === "talk" ? { scope: error.scope } : {}
-				};
-				if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
-				throw error;
-			}
-		},
-		async operation(operationId) {
-			input$1(coreId(operationId));
-			try {
-				return await call("operation.show", crypto.randomUUID(), { operationId }, (value) => sendState(value, operationId));
-			} catch (error) {
-				if (error instanceof RefusalError && PRE_EFFECT.has(error.code)) return {
-					state: "refused",
-					operationId,
-					reason: error.code,
-					...error.limit === void 0 ? {} : { limit: error.limit },
-					...error.settingsUrl === void 0 ? {} : { settingsUrl: error.settingsUrl },
-					...error.scope === "talk" ? { scope: error.scope } : {}
-				};
-				if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
-				throw error;
-			}
-		},
-		async result(id) {
-			input$1(requestId(id));
-			return call("result", crypto.randomUUID(), { requestId: id }, (value) => resultState(value, id));
-		},
-		async sendNow(id) {
-			input$1(requestId(id));
-			return call("requests.sendNow", crypto.randomUUID(), {
-				version: 1,
-				operation: "requests.sendNow",
-				input: { requestId: id }
-			}, (value) => sendNowState(value, id));
-		}
-	};
-}
-//#endregion
-//#region src/management-mutation.ts
-/** Both management facades share the existing verified signing lane and never retry effects. */
-async function managementMutation(call, operation, value, decode) {
-	const { operationId } = value;
-	try {
-		return await call(operation, operationId, value, decode, true);
-	} catch (error) {
-		if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
-		if (error instanceof RefusalError) return {
-			state: "refused",
-			operationId,
-			reason: error.code
-		};
-		throw error;
-	}
-}
-//#endregion
-//#region src/management-codec.ts
-function valid$5(condition) {
-	if (!condition) throw new Error("Invalid management response.");
-}
-function input(condition) {
-	if (!condition) throw new TypeError("Invalid management input.");
-}
-function object$2(value) {
-	valid$5(typeof value === "object" && value !== null && !Array.isArray(value));
-	return value;
-}
-function exact(value, keys) {
-	valid$5(Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key)));
-}
-var integer = (value) => Number.isSafeInteger(value) && value >= 0;
-/** The signed member service accepts nonblank names of at most 64 UTF-8 bytes. */
-function memberName(value) {
-	return typeof value === "string" && value.trim().length > 0 && new TextEncoder().encode(value).length <= 64 && ![...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
-}
-//#endregion
-//#region src/firestore.ts
-var deploy = "tmt remote deploy firestore";
-var firestoreReasons = {
-	project: {
-		"not-configured": ["No Firebase project is set up.", true],
-		"access-lost": ["tmt can no longer reach the Firebase project.", true],
-		"not-checked": ["The Firebase project has not been checked.", false]
-	},
-	"sign-in": {
-		"provider-disabled": ["Sign-in is not enabled for the project.", true],
-		"permission-missing": ["This account isn't allowed to turn on sign-in for the project.", false],
-		"not-checked": ["Sign-in has not been checked.", false]
-	},
-	rules: {
-		"not-deployed": ["Firestore rules are not deployed.", true],
-		"out-of-date": ["Firestore rules are out of date.", true],
-		partial: ["Firestore rules are only partly deployed.", true],
-		"not-checked": ["Firestore rules have not been checked.", false]
-	},
-	indexes: {
-		building: [
-			"Firestore indexes are still building.",
-			true,
-			"Wait a few minutes, then run tmt remote deploy firestore."
-		],
-		"not-ready": [
-			"Firestore indexes have not been verified as ready.",
-			true,
-			"Run tmt remote deploy firestore."
-		],
-		"not-checked": [
-			"Firestore index readiness has not been checked.",
-			true,
-			"Run tmt remote deploy firestore."
-		]
-	},
-	"plan-tier": {
-		"paid-plan-required": ["This needs a paid Firebase plan.", false],
-		"not-checked": ["The Firebase plan has not been checked.", false]
-	},
-	quota: {
-		"headroom-low": ["Today's free Firebase quota is almost used up.", false],
-		exhausted: ["Today's free Firebase quota is used up.", false],
-		"not-checked": ["The free Firebase quota has not been checked.", false]
-	},
-	support: { "not-implemented": ["This isn't available in this release yet.", false] }
-};
-var firestoreSpecs = [
-	["sharing", [
-		"project",
-		"sign-in",
-		"rules",
-		"indexes",
-		"plan-tier",
-		"quota"
-	]],
-	["operations", ["plan-tier", "support"]],
-	["attachments", [
-		"support",
-		"project",
-		"rules",
-		"quota"
-	]]
-];
-function requireValid(condition) {
-	if (!condition) throw new Error("Invalid Firestore readiness response.");
-}
-function object$1(value) {
-	requireValid(typeof value === "object" && value !== null && !Array.isArray(value));
-	return value;
-}
-function keys(row, expected) {
-	requireValid(Object.keys(row).length === expected.length && expected.every((key) => Object.hasOwn(row, key)));
-}
-function parseFirestoreLayers(value) {
-	requireValid(Array.isArray(value));
-	if (!value.length) return [];
-	requireValid(value.length === firestoreSpecs.length);
-	for (const [index, [layer, items]] of firestoreSpecs.entries()) {
-		const row = object$1(value[index]);
-		keys(row, [
-			"layer",
-			"state",
-			"prerequisites"
-		]);
-		requireValid(row.layer === layer && Array.isArray(row.prerequisites) && row.prerequisites.length === items.length);
-		const states = [];
-		for (const [i, item] of items.entries()) {
-			const entry = object$1(row.prerequisites[i]);
-			requireValid(entry.item === item && [
-				"enabled",
-				"not-enabled",
-				"unknown"
-			].includes(entry.state));
-			states.push(entry.state);
-			if (entry.state === "enabled") {
-				keys(entry, ["item", "state"]);
-				continue;
-			}
-			const reason = typeof entry.reason === "string" && Object.hasOwn(firestoreReasons[item], entry.reason) ? firestoreReasons[item][entry.reason] : void 0;
-			requireValid(reason && entry.state === "unknown" === (entry.reason === "not-checked"));
-			requireValid(entry.reason !== "paid-plan-required" || layer === "operations");
-			keys(entry, reason[1] ? [
-				"item",
-				"state",
-				"reason",
-				"next"
-			] : [
-				"item",
-				"state",
-				"reason"
-			]);
-			requireValid(entry.next === (reason[1] ? deploy : void 0));
-		}
-		const aggregate = states.includes("not-enabled") ? "not-enabled" : states.includes("unknown") ? "unknown" : "enabled";
-		requireValid(row.state === aggregate);
-	}
-	return value;
-}
-//#endregion
-//#region src/budget.ts
-var budget_exports = /* @__PURE__ */ __exportAll({
-	ACTIVE_SECONDS_PER_DAY: () => ACTIVE_SECONDS_PER_DAY,
-	BUDGET_EXHAUSTED: () => BUDGET_EXHAUSTED,
-	BudgetModel: () => BudgetModel,
-	BudgetModelError: () => BudgetModelError,
-	MAX_MEMBERS: () => MAX_MEMBERS,
-	READS_PER_DAY: () => READS_PER_DAY,
-	READ_LOOKUPS: () => 2,
-	REFUSE_PERCENT: () => 90,
-	WARN_PERCENT: () => 70,
-	WRITES_PER_DAY: () => WRITES_PER_DAY,
-	WRITE_LOOKUPS: () => 4,
-	classifyProviderExhausted: () => classifyProviderExhausted,
-	decide: () => decide,
-	exhaustedIsCurrent: () => exhaustedIsCurrent,
-	newUsage: () => newUsage,
-	pacificDay: () => pacificDay,
-	parsePublishedLimits: () => parsePublishedLimits,
-	publishedLimitRows: () => publishedLimitRows,
-	recordedUsage: () => recordedUsage,
-	usageAt: () => usageAt
-});
-/**
-* Free-plan (Spark) Firestore budget guard, the browser twin of the Rust `firestore_budget`
-* module (#2180). Pure arithmetic: no I/O and no clock (callers pass `nowMs`). Quotas are
-* project-wide, every client sees only its own traffic and Rules cannot read quotas, so the
-* guard works from what a client really has: the member count from the signed membership, the
-* page's parameters, its own persisted counter for today and these constants. It does not read
-* Google's counter, and the counter a client keeps is per browser and device, so other
-* devices' appends are invisible to it: `decide` is a local estimate and the provider's own
-* `resource-exhausted` answer is the backstop. Both implementations are tested against the
-* same independent vectors, so a change to either one fails until both agree; the dated
-* numbers and the derivation are in the Remote reference guide's free-plan table.
-*/
-/** Spark (no-cost) Firestore document reads per day. */
-var READS_PER_DAY = 5e4;
-/** Spark (no-cost) Firestore document writes per day. */
-var WRITES_PER_DAY = 2e4;
-/** Planning assumption for the minimum flush interval: this many active seconds per day. */
-var ACTIVE_SECONDS_PER_DAY = 7200;
-/** Largest member count the model accepts. */
-var MAX_MEMBERS = 1e4;
-/** The error code of a refusal made before any effect. */
-var BUDGET_EXHAUSTED = "REMOTE_BUDGET_EXHAUSTED";
-/**
-* `out_of_range`: no members, no writers, more writers than members, or too many members.
-* `free_plan_cannot_host`: the modeled share is too small for the guard to allow even one
-* append. A page like that is refused when the model is built, never as a pause that would end
-* at the next reset and begin again.
-*/
-var BudgetModelError = class extends Error {
-	code;
-	constructor(code) {
-		super(code === "out_of_range" ? "The page size is out of range." : "The free plan cannot host a page this size.");
-		this.code = code;
-		this.name = "BudgetModelError";
-	}
-};
-/** One shared page: `members` have it open (every one a listener), `writers` of them append. */
-var BudgetModel = class BudgetModel {
-	members;
-	writers;
-	constructor(members, writers) {
-		this.members = members;
-		this.writers = writers;
-	}
-	static create(members, writers) {
-		const whole = (value) => Number.isSafeInteger(value);
-		if (!(whole(members) && whole(writers) && members >= 1 && members <= 1e4 && writers >= 1 && writers <= members)) throw new BudgetModelError("out_of_range");
-		const model = new BudgetModel(members, writers);
-		if (model.refuseAt() === 0) throw new BudgetModelError("free_plan_cannot_host");
-		return model;
-	}
-	/** Reads one append costs the project, pessimistically: the writer's lookups, then each other listener's. */
-	readsPerAppend() {
-		return 4 + (this.members - 1) * 3;
-	}
-	/** Appends per day the free plan allows this page if it were the project's only traffic. */
-	dailyAppendLimit() {
-		return Math.min(Math.floor(READS_PER_DAY / this.readsPerAppend()), WRITES_PER_DAY);
-	}
-	/** One client's modeled share of the page's daily allowance. */
-	share() {
-		return Math.floor(this.dailyAppendLimit() / this.writers);
-	}
-	/** Appends after which the guard warns, and the count at which it refuses. */
-	warnAt() {
-		return Math.floor(this.share() * 70 / 100);
-	}
-	refuseAt() {
-		return Math.floor(this.share() * 90 / 100);
-	}
-	/** Shortest average interval between flushed updates, in milliseconds, that keeps the planning assumption. */
-	minFlushIntervalMs() {
-		const appends = Math.max(Math.floor(this.dailyAppendLimit() * 70 / 100), 1);
-		return Math.ceil(ACTIVE_SECONDS_PER_DAY * 1e3 / appends);
-	}
-	/** What the guard says about the next append, given how many this client sent today. */
-	assess(appendsToday) {
-		if (appendsToday >= this.refuseAt()) return "refuse";
-		if (appendsToday >= this.warnAt()) return "warn";
-		return "ok";
-	}
-};
-var DAY_MS = 864e5;
-var HOUR_MS = 36e5;
-var floorDiv = (value, divisor) => Math.floor(value / divisor);
-/** Days since 1970-01-01 of a proleptic Gregorian date. */
-function daysFromCivil(year, month, day) {
-	const y = month <= 2 ? year - 1 : year;
-	const era = floorDiv(y, 400);
-	const yoe = y - era * 400;
-	const doy = floorDiv(153 * ((month + 9) % 12) + 2, 5) + day - 1;
-	const doe = yoe * 365 + floorDiv(yoe, 4) - floorDiv(yoe, 100) + doy;
-	return era * 146097 + doe - 719468;
-}
-function civilYear(days) {
-	const z = days + 719468;
-	const era = floorDiv(z, 146097);
-	const doe = z - era * 146097;
-	const yoe = floorDiv(doe - floorDiv(doe, 1460) + floorDiv(doe, 36524) - floorDiv(doe, 146096), 365);
-	const mp = floorDiv(5 * (doe - (365 * yoe + floorDiv(yoe, 4) - floorDiv(yoe, 100))) + 2, 153);
-	const month = mp < 10 ? mp + 3 : mp - 9;
-	return yoe + era * 400 + (month <= 2 ? 1 : 0);
-}
-/** The n-th Sunday (1-based) of `month` in `year`, as a day number. */
-function nthSunday(year, month, n) {
-	const first = daysFromCivil(year, month, 1);
-	return first + (7 - ((first + 4) % 7 + 7) % 7) % 7 + (n - 1) * 7;
-}
-/** United States rule since 2007: daylight time from 02:00 local on the second Sunday of March to 02:00 local on the first Sunday of November. */
-function isDstLocal(localMs) {
-	const year = civilYear(floorDiv(localMs, DAY_MS));
-	const start = nthSunday(year, 3, 2) * DAY_MS + 2 * HOUR_MS;
-	const end = nthSunday(year, 11, 1) * DAY_MS + 2 * HOUR_MS;
-	return localMs >= start && localMs < end;
-}
-/** The Pacific UTC offset at a UTC instant: -8 h, or -7 h in daylight time. */
-function offsetMs(utcMs) {
-	const year = civilYear(floorDiv(utcMs - 8 * HOUR_MS, DAY_MS));
-	const start = nthSunday(year, 3, 2) * DAY_MS + 10 * HOUR_MS;
-	const end = nthSunday(year, 11, 1) * DAY_MS + 9 * HOUR_MS;
-	return utcMs >= start && utcMs < end ? -7 * HOUR_MS : -8 * HOUR_MS;
-}
-function pacificDay(nowMs) {
-	const day = floorDiv(nowMs + offsetMs(nowMs), DAY_MS);
-	const nextMidnightLocal = (day + 1) * DAY_MS;
-	return {
-		day,
-		resetAtMs: nextMidnightLocal - (isDstLocal(nextMidnightLocal) ? -7 * HOUR_MS : -8 * HOUR_MS)
-	};
-}
-function newUsage(nowMs) {
-	return {
-		day: pacificDay(nowMs).day,
-		appends: 0
-	};
-}
-/** The same usage if still the same Pacific day, else a fresh day. */
-function usageAt(usage, nowMs) {
-	return pacificDay(nowMs).day === usage.day ? usage : newUsage(nowMs);
-}
-/** Count one append sent. */
-function recordedUsage(usage, nowMs) {
-	const today = usageAt(usage, nowMs);
-	return {
-		...today,
-		appends: Math.min(today.appends + 1, Number.MAX_SAFE_INTEGER)
-	};
-}
-/** Judge the next append. Rolls the usage over to today first. */
-function decide(model, usage, nowMs) {
-	const today = usageAt(usage, nowMs);
-	const verdict = model.assess(today.appends);
-	if (verdict === "ok") return { decision: "allow" };
-	if (verdict === "warn") return { decision: "warn" };
-	const { resetAtMs } = pacificDay(nowMs);
-	return {
-		decision: "refuse",
-		resetAtMs,
-		retryAfterMs: Math.max(resetAtMs - nowMs, 0)
-	};
-}
-function classifyProviderExhausted(attempt, nowMs) {
-	const { day, resetAtMs } = pacificDay(nowMs);
-	const evidence = {
-		day,
-		resetAtMs
-	};
-	if (attempt.mutation) return {
-		outcome: { outcome: "unknown" },
-		evidence
-	};
-	return {
-		outcome: {
-			outcome: "refused",
-			resetAtMs,
-			retryAfterMs: Math.max(resetAtMs - nowMs, 0)
-		},
-		evidence
-	};
-}
-/** Still a statement about today's quota. */
-function exhaustedIsCurrent(evidence, nowMs) {
-	return nowMs < evidence.resetAtMs;
-}
-var publishedLimitRows = [
-	[
-		"readsPerDay",
-		"Document reads",
-		"day",
-		false
-	],
-	[
-		"writesPerDay",
-		"Document writes",
-		"day",
-		false
-	],
-	[
-		"deletesPerDay",
-		"Document deletes",
-		"day",
-		false
-	],
-	[
-		"storedBytes",
-		"Stored data",
-		"",
-		true
-	],
-	[
-		"egressBytesPerMonth",
-		"Data sent out",
-		"month",
-		true
-	],
-	[
-		"databases",
-		"Free databases per project",
-		"",
-		false
-	],
-	[
-		"compositeIndexes",
-		"Composite indexes",
-		"",
-		false
-	],
-	[
-		"singleFieldIndexConfigs",
-		"Single-field index configs",
-		"",
-		false
-	],
-	[
-		"documentBytes",
-		"Document size",
-		"",
-		true
-	],
-	[
-		"rulesLookupsPerRequest",
-		"Rules document lookups per request",
-		"",
-		false
-	]
-];
-function parsePublishedLimits(value) {
-	const object = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-	const keys = (v, expected) => Object.keys(v).length === expected.length && expected.every((key) => Object.hasOwn(v, key));
-	if (!object(value) || !keys(value, [
-		"plan",
-		"readOn",
-		"resetsAt",
-		"limits",
-		"guard"
-	]) || value.plan !== "no-cost" || value.resetsAt !== "pacific-midnight" || typeof value.readOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.readOn) || !object(value.limits) || !keys(value.limits, publishedLimitRows.map((row) => row[0])) || !Object.values(value.limits).every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0) || !object(value.guard) || !keys(value.guard, ["warnPercent", "refusePercent"]) || !Number.isSafeInteger(value.guard.warnPercent) || !Number.isSafeInteger(value.guard.refusePercent) || !(value.guard.warnPercent > 0 && value.guard.warnPercent < value.guard.refusePercent && value.guard.refusePercent <= 100)) throw new Error("Invalid Firestore budget response.");
-	return value;
-}
-//#endregion
-//#region src/management.ts
-var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var decimal = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
-function settings(value) {
-	const row = object$2(value);
-	exact(row, [
-		"open",
-		"source",
-		"sessionsPerDevice",
-		"sessionsPerDeviceSource",
-		"warning"
-	]);
-	valid$5(typeof row.open === "boolean" && ["default", "settings.json"].includes(row.source));
-	valid$5(row.sessionsPerDevice === null || decimal(row.sessionsPerDevice));
-	valid$5(["default", "settings.json"].includes(row.sessionsPerDeviceSource));
-	valid$5(row.warning === null || row.warning === "settings.json could not be read; defaults apply");
-	return row;
-}
-function device(value, activity = false) {
-	const row = object$2(value);
-	exact(row, [
-		"clientId",
-		"name",
-		"kind",
-		"issuedAtMs",
-		"expiresAtMs",
-		"revision",
-		"revoked",
-		"talkEnabled",
-		...activity ? [
-			"thisBrowser",
-			"liveSessionCount",
-			"lastActivityAtMs",
-			"lastUsedAtMs"
-		] : []
-	]);
-	valid$5(typeof row.clientId === "string" && UUID$2.test(row.clientId));
-	valid$5(typeof row.name === "string" && new TextEncoder().encode(row.name).length <= 64 && row.name.trim().length > 0 && ![...row.name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127));
-	valid$5([
-		"browser",
-		"addon",
-		"cli"
-	].includes(row.kind) && integer(row.issuedAtMs));
-	valid$5(row.expiresAtMs === null || integer(row.expiresAtMs));
-	valid$5(integer(row.revision) && row.revision > 0 && typeof row.revoked === "boolean" && typeof row.talkEnabled === "boolean");
-	if (activity) valid$5(typeof row.thisBrowser === "boolean" && integer(row.liveSessionCount) && (row.lastActivityAtMs === null || integer(row.lastActivityAtMs)) && (row.lastUsedAtMs === null || integer(row.lastUsedAtMs)));
-	return row;
-}
-var refusalCodes = /* @__PURE__ */ new Set([
-	"REMOTE_INVITATION_BUSY",
-	"REMOTE_INVITATION_CAPACITY",
-	"REMOTE_INVITATION_UNAVAILABLE",
-	"REMOTE_INVITATION_INVALID",
-	"REMOTE_INVITATION_STOPPED",
-	"REMOTE_INVITATION_DECIDED",
-	"REMOTE_ALREADY_PAIRED",
-	"REMOTE_SCOPE_DENIED",
-	"REMOTE_INPUT_INVALID",
-	"REMOTE_RATE_LIMITED",
-	"REMOTE_INTENT_CONFLICT",
-	"REMOTE_CLOSED",
-	"REMOTE_SESSION_ENDED",
-	"REMOTE_SESSION_EVICTED",
-	"REMOTE_INPUT_TOO_LARGE",
-	"REMOTE_STATE_UNAVAILABLE",
-	"REMOTE_MANAGEMENT_READ_ONLY",
-	"REMOTE_MANAGEMENT_UNAVAILABLE",
-	"REMOTE_DEVICE_REVOKED",
-	"REMOTE_DEVICE_NOT_FOUND",
-	"REMOTE_SETTINGS_UNAVAILABLE",
-	"REMOTE_MANAGEMENT_CAPACITY",
-	"REMOTE_DEVICE_LIST_CHANGED",
-	"REMOTE_DEVICE_REMOVAL_LIMIT",
-	"REMOTE_MEMBER_OWNER_REQUIRED",
-	"REMOTE_MEMBER_CONFLICT"
-]);
-function parseManagementOutcome(value, operationId) {
-	const row = object$2(value);
-	valid$5(row.operationId === operationId);
-	if (row.state === "committed") {
-		exact(row, [
-			"operationId",
-			"state",
-			"result",
-			"sessionEnded"
-		]);
-		valid$5(typeof row.sessionEnded === "boolean");
-		const result = object$2(row.result);
-		valid$5(Object.keys(result).length === 1);
-		if (Object.hasOwn(result, "settings")) settings(result.settings);
-		else if (Object.hasOwn(result, "removed")) valid$5(integer(result.removed) && result.removed <= 1e3 && row.sessionEnded === false);
-		else device(result.device);
-	} else {
-		exact(row, [
-			"operationId",
-			"state",
-			"reason"
-		]);
-		if (row.state === "unknown") valid$5(row.reason === "effect_outcome_unconfirmed");
-		else valid$5(row.state === "refused" && typeof row.reason === "string" && refusalCodes.has(row.reason));
-	}
-	return row;
-}
-/** Constructing this helper opens nothing. Unknown mutations are never resent.
-* After Session loss, explicitly reopen once and read operation(originalId).
-* Failed fresh admission changes access status; it cannot establish mutation outcome.
-*/
-function management(session, options = {}) {
-	const call = verifiedSessionRequest(session, options);
-	const clientId = channelFor(session).paired.clientId;
-	async function mutate(operation, value) {
-		const { operationId } = value;
-		input(UUID$2.test(operationId));
-		return managementMutation(call, operation, value, (reply) => {
-			const parsed = parseManagementOutcome(reply, operationId);
-			if (parsed.state === "committed") {
-				if (operation === "remote.settings.set") valid$5("settings" in parsed.result);
-				else if (operation === "remote.devices.remove-others") valid$5("removed" in parsed.result && parsed.sessionEnded === false);
-				else {
-					valid$5("device" in parsed.result && parsed.result.device.clientId === value.clientId);
-					if (operation === "remote.devices.rename") valid$5(parsed.result.device.name === value.name);
-					if (operation === "remote.devices.revoke") valid$5(parsed.result.device.revoked);
-					if (operation === "remote.devices.talk") valid$5(parsed.result.device.talkEnabled === value.enabled);
-				}
-			}
-			return parsed;
-		});
-	}
-	return {
-		clientId,
-		previewRemoveOthers: () => call("remote.devices.remove-others.preview", crypto.randomUUID(), {}, (value) => {
-			const row = object$2(value);
-			exact(row, ["count", "fingerprint"]);
-			valid$5(integer(row.count) && row.count <= 1e3 && typeof row.fingerprint === "string" && /^[0-9a-f]{64}$/.test(row.fingerprint));
-			return row;
-		}),
-		removeOthers: (change) => {
-			input(typeof change.fingerprint === "string" && /^[0-9a-f]{64}$/.test(change.fingerprint));
-			return mutate("remote.devices.remove-others", { ...change });
-		},
-		settings: ((options) => call("remote.settings.show", crypto.randomUUID(), options ?? {}, (value) => {
-			const row = object$2(value);
-			exact(row, [
-				"settings",
-				"capabilities",
-				"readOnlyReason",
-				...options ? ["firestoreLayers", "firestoreBudget"] : []
-			]);
-			if (options) {
-				parseFirestoreLayers(row.firestoreLayers);
-				parsePublishedLimits(row.firestoreBudget);
-			}
-			settings(row.settings);
-			const capabilities = object$2(row.capabilities);
-			exact(capabilities, ["settingsWrite", "devicesWrite"]);
-			valid$5(typeof capabilities.settingsWrite === "boolean" && typeof capabilities.devicesWrite === "boolean");
-			valid$5(row.readOnlyReason === null || row.readOnlyReason === "local_cli_required");
-			valid$5(capabilities.settingsWrite === capabilities.devicesWrite && capabilities.settingsWrite === (row.readOnlyReason === null));
-			return row;
-		})),
-		devices: (page) => {
-			input(Number.isInteger(page.limit) && page.limit >= 1 && page.limit <= 50 && (page.cursor === null || typeof page.cursor === "string" && /^[A-Za-z0-9_-]{98}$/.test(page.cursor)));
-			return call("remote.devices.list", crypto.randomUUID(), page, (value) => {
-				const row = object$2(value);
-				exact(row, ["devices", "nextCursor"]);
-				valid$5(Array.isArray(row.devices) && row.devices.length <= page.limit);
-				const ids = /* @__PURE__ */ new Set();
-				for (const entry of row.devices) {
-					const item = device(entry, true);
-					valid$5(!item.revoked && !ids.has(item.clientId));
-					ids.add(item.clientId);
-				}
-				valid$5(row.nextCursor === null || typeof row.nextCursor === "string" && /^[A-Za-z0-9_-]{98}$/.test(row.nextCursor));
-				return row;
-			});
-		},
-		set: (change) => {
-			input(change.setting === "open" && typeof change.value === "boolean" || change.setting === "sessions-per-device" && (change.value === null || decimal(change.value)));
-			return mutate("remote.settings.set", { ...change });
-		},
-		rename: (change) => {
-			input(UUID$2.test(change.clientId) && typeof change.name === "string" && change.name.trim().length > 0 && new TextEncoder().encode(change.name).length <= 64 && ![...change.name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127));
-			return mutate("remote.devices.rename", { ...change });
-		},
-		talk: (change) => {
-			input(UUID$2.test(change.clientId) && typeof change.enabled === "boolean");
-			return mutate("remote.devices.talk", { ...change });
-		},
-		revoke: (change) => {
-			input(UUID$2.test(change.clientId));
-			return mutate("remote.devices.revoke", { ...change });
-		},
-		operation: (operationId) => {
-			input(UUID$2.test(operationId));
-			return call("remote.management.operation", crypto.randomUUID(), { operationId }, (value) => parseManagementOutcome(value, operationId));
-		}
-	};
-}
-//#endregion
-//#region src/invitations.ts
-var UUID$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-var id$1 = (value) => typeof value === "string" && UUID$1.test(value);
-var snapshot$1 = (value) => {
-	if (typeof value !== "string") return false;
-	try {
-		base64urlBytes(value, 32);
-		return true;
-	} catch {
-		return false;
-	}
-};
-function parsePendingInvitation(value) {
-	const row = object$2(value);
-	if (row.state === "none") exact(row, ["state"]);
-	else {
-		exact(row, [
-			"state",
-			"offerId",
-			"expiresAtMs",
-			"phase",
-			"localConfirmationKnown",
-			"cleanup",
-			"candidate"
-		]);
-		valid$5(row.state === "current" && id$1(row.offerId) && integer(row.expiresAtMs) && typeof row.localConfirmationKnown === "boolean");
-		valid$5([
-			"open",
-			"awaiting-owner",
-			"confirmed",
-			"refused",
-			"cancelled",
-			"expired",
-			"unconfirmed"
-		].includes(row.phase));
-		valid$5([
-			"not-requested",
-			"acknowledged",
-			"unconfirmed"
-		].includes(row.cleanup));
-		if (row.candidate !== null) {
-			const candidate = object$2(row.candidate);
-			exact(candidate, [
-				"clientId",
-				"name",
-				"words",
-				"snapshot"
-			]);
-			valid$5(row.phase === "awaiting-owner" && id$1(candidate.clientId) && snapshot$1(candidate.snapshot));
-			valid$5(typeof candidate.name === "string" && candidate.name.length > 0 && candidate.name.length <= 256 && Array.from(candidate.name).every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127));
-			valid$5(Array.isArray(candidate.words) && candidate.words.length === 4 && candidate.words.every((word) => typeof word === "string" && /^[a-z]+$/.test(word) && word.length <= 64));
-		}
-	}
-	return row;
-}
-function parseInvitationOutcome(value, operationId) {
-	const row = object$2(value);
-	if (row.state !== "committed") return parseManagementOutcome(value, operationId);
-	exact(row, [
-		"operationId",
-		"state",
-		"sessionEnded",
-		"result"
-	]);
-	valid$5(row.operationId === operationId && row.sessionEnded === false);
-	const result = object$2(row.result);
-	exact(result, ["invitation"]);
-	const invitation = object$2(result.invitation);
-	valid$5(id$1(invitation.offerId) && id$1(invitation.clientId));
-	if (invitation.state === "refused") exact(invitation, [
-		"offerId",
-		"clientId",
-		"state"
-	]);
-	else {
-		exact(invitation, [
-			"offerId",
-			"clientId",
-			"memberId",
-			"state",
-			"sendingEnabled"
-		]);
-		valid$5(invitation.state === "confirmed" && typeof invitation.memberId === "string" && invitation.memberId.length > 0 && invitation.memberId.length <= 128 && typeof invitation.sendingEnabled === "boolean");
-	}
-	return row;
-}
-function parseIssuedInvitationPage(value, remoteId) {
-	const page = object$2(value);
-	exact(page, [
-		"remoteId",
-		"invitations",
-		"nextCursor"
-	]);
-	valid$5(page.remoteId === remoteId && Array.isArray(page.invitations) && page.invitations.length <= 50);
-	valid$5(page.nextCursor === null || typeof page.nextCursor === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(page.nextCursor));
-	const ids = /* @__PURE__ */ new Set();
-	for (const value of page.invitations) {
-		const row = object$2(value);
-		exact(row, [
-			"offerId",
-			"issuedAtMs",
-			"expiresAtMs",
-			"state",
-			"localConfirmationKnown",
-			"cleanup"
-		]);
-		valid$5(id$1(row.offerId) && !ids.has(row.offerId));
-		ids.add(row.offerId);
-		valid$5(integer(row.issuedAtMs) && integer(row.expiresAtMs) && row.expiresAtMs > row.issuedAtMs && row.expiresAtMs - row.issuedAtMs <= 6e5);
-		valid$5([
-			"open",
-			"awaiting-owner",
-			"confirmed",
-			"refused",
-			"cancelled",
-			"expired",
-			"unconfirmed",
-			"interrupted"
-		].includes(row.state));
-		valid$5(typeof row.localConfirmationKnown === "boolean" && [
-			"not-requested",
-			"acknowledged",
-			"unconfirmed"
-		].includes(row.cleanup));
-	}
-	return page;
-}
-function parseInvitationIssueOutcome(value, operationId, creatingRemote) {
-	const row = object$2(value);
-	if (row.state !== "committed") return parseManagementOutcome(value, operationId);
-	const secret = Object.hasOwn(row, "secret");
-	exact(row, [
-		"operationId",
-		"state",
-		"sessionEnded",
-		"result",
-		...secret ? ["secret"] : []
-	]);
-	valid$5(row.operationId === operationId && row.sessionEnded === false);
-	const result = object$2(row.result);
-	exact(result, ["invitation"]);
-	const invite = object$2(result.invitation);
-	valid$5(id$1(invite.offerId));
-	if (creatingRemote !== void 0) valid$5(invite.state === "created");
-	if (invite.state === "created") {
-		exact(invite, [
-			"offerId",
-			"state",
-			"expiresAtMs"
-		]);
-		valid$5(invite.offerId !== operationId && integer(invite.expiresAtMs));
-	} else {
-		exact(invite, [
-			"offerId",
-			"state",
-			"code"
-		]);
-		valid$5(invite.state === "cancelled" && invite.code === "REMOTE_INVITATION_CANCELLED" || invite.state === "not-active" && invite.code === "REMOTE_INVITATION_NOT_ACTIVE");
-	}
-	if (secret) {
-		valid$5(creatingRemote !== void 0 && invite.state === "created");
-		const part = object$2(row.secret);
-		exact(part, ["code", "link"]);
-		valid$5(typeof part.code === "string" && (part.link === null || typeof part.link === "string"));
-		const details = invitationDetails(part.code);
-		valid$5(details.owner === creatingRemote && details.offer === invite.offerId && details.expiry === invite.expiresAtMs);
-		if (part.link !== null) valid$5(invitationFromInput(part.link).token === part.code);
-	}
-	return row;
-}
-function parseOriginal(value, id) {
-	const row = object$2(value);
-	if (row.state === "committed" && [
-		"created",
-		"cancelled",
-		"not-active"
-	].includes(object$2(object$2(row.result).invitation).state)) return parseInvitationIssueOutcome(value, id);
-	return parseInvitationOutcome(value, id);
-}
-/** A presenter over the current offer. No admission, provider call or retry is created here. */
-function invitations(session, options = {}) {
-	const call = verifiedSessionRequest(session, options);
-	const remoteId = channelFor(session)?.paired.machineId;
-	valid$5(typeof remoteId === "string");
-	return {
-		create: (value) => {
-			input(Object.keys(value).length === 1 && Object.hasOwn(value, "operationId") && id$1(value.operationId));
-			const frozen = { ...value };
-			return managementMutation(call, "remote.invites.create", frozen, (reply) => parseInvitationIssueOutcome(reply, frozen.operationId, remoteId));
-		},
-		list: (value) => {
-			input(Object.keys(value).length === 1 && Object.hasOwn(value, "cursor") && (value.cursor === null || typeof value.cursor === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value.cursor)));
-			return call("remote.invites.list", crypto.randomUUID(), { ...value }, (reply) => parseIssuedInvitationPage(reply, remoteId));
-		},
-		cancel: (value) => {
-			input(Object.keys(value).length === 2 && Object.hasOwn(value, "operationId") && Object.hasOwn(value, "offerId") && id$1(value.operationId) && id$1(value.offerId));
-			const frozen = { ...value };
-			return managementMutation(call, "remote.invites.cancel", frozen, (reply) => {
-				const outcome = parseInvitationIssueOutcome(reply, frozen.operationId);
-				if (outcome.state === "committed") valid$5(outcome.result.invitation.offerId === frozen.offerId && outcome.result.invitation.state !== "created");
-				return outcome;
-			});
-		},
-		pending: () => call("remote.invites.pending", crypto.randomUUID(), {}, parsePendingInvitation),
-		decide: (value) => {
-			input(Object.keys(value).every((key) => [
-				"operationId",
-				"offerId",
-				"snapshot",
-				"matched",
-				"sending"
-			].includes(key)));
-			const frozen = {
-				...value,
-				sending: value.sending ?? false
-			};
-			input(id$1(frozen.operationId) && id$1(frozen.offerId) && frozen.operationId !== frozen.offerId && snapshot$1(frozen.snapshot));
-			input(typeof frozen.matched === "boolean" && typeof frozen.sending === "boolean" && (frozen.matched || !frozen.sending));
-			return managementMutation(call, "remote.invites.confirm", frozen, (value) => {
-				const outcome = parseInvitationOutcome(value, frozen.operationId);
-				if (outcome.state === "committed") {
-					const invitation = outcome.result.invitation;
-					valid$5(invitation.offerId === frozen.offerId && invitation.state === (frozen.matched ? "confirmed" : "refused"));
-					if (invitation.state === "confirmed") valid$5(invitation.sendingEnabled === frozen.sending);
-				}
-				return outcome;
-			});
-		},
-		operation: (operationId) => {
-			input(id$1(operationId));
-			return call("remote.management.operation", crypto.randomUUID(), { operationId }, (value) => parseOriginal(value, operationId));
-		}
-	};
-}
-//#endregion
-//#region src/invitation-page.ts
-/** One retained presenter. Only explicit decisions write; navigation never repeats one. */
-function invitationPage(root, lifetime, clientForSession = invitations, heldElsewhere = () => false, changed = () => {}) {
-	const get = (id) => root.querySelector(`#${id}`);
-	const status = get("invitation-status");
-	const refresh = get("invitation-refresh");
-	const form = get("invitation-candidate");
-	const compared = get("invitation-compared");
-	const sending = get("invitation-sending");
-	const confirm = get("invitation-confirm");
-	const decline = get("invitation-decline");
-	const original = get("invitation-original");
-	const originalId = get("invitation-original-id");
-	const recover = get("invitation-recover");
-	let client;
-	let generation = 0;
-	let busy = false;
-	let current;
-	let unresolved;
-	const here = () => !lifetime?.aborted && root.isConnected && ["/remote/members", "/remote/invites"].includes(location.pathname.replace(/\/$/, ""));
-	const controls = (notify = true) => {
-		const held = heldElsewhere();
-		refresh.disabled = busy || !client || held;
-		confirm.disabled = busy || !current || !!unresolved || !compared.checked || held;
-		decline.disabled = busy || !current || !!unresolved || held;
-		compared.disabled = busy || !!unresolved || held;
-		sending.disabled = busy || !!unresolved || held;
-		recover.disabled = busy || !client || held;
-		if (notify) changed();
-	};
-	const clear = () => {
-		current = void 0;
-		form.hidden = true;
-		for (const id of [
-			"invitation-name",
-			"invitation-words",
-			"invitation-expires"
-		]) get(id).textContent = "";
-		compared.checked = false;
-		sending.checked = false;
-		controls();
-	};
-	const uncertain = () => {
-		status.textContent = "The decision outcome is unconfirmed. Check the original outcome before making another decision. If access ended, check the connection on Overview first.";
-		original.hidden = false;
-		originalId.textContent = unresolved.operationId;
-		controls();
-	};
-	const showOutcome = (outcome) => {
-		if (outcome.state === "unknown") {
-			uncertain();
-			return;
-		}
-		if (outcome.state === "refused") status.textContent = outcome.reason === "REMOTE_INVITATION_DECIDED" ? "This invitation was already decided. Choose Check invitation to read the current outcome." : "This decision was refused. Choose Check invitation before deciding again.";
-		else {
-			const result = outcome.result.invitation;
-			if (!unresolved || !("clientId" in result) || result.offerId !== unresolved.offerId || result.clientId !== unresolved.clientId || result.state !== (unresolved.matched ? "confirmed" : "refused") || result.state === "confirmed" && result.sendingEnabled !== unresolved.sending) throw new Error("Mismatched invitation outcome.");
-			status.textContent = result.state === "confirmed" ? `Confirmed; sending ${result.sendingEnabled ? "on" : "off"}. The terminal will show this decision.` : "Invitation declined. No member was created by this decision.";
-		}
-		unresolved = void 0;
-		original.hidden = true;
-		clear();
-	};
-	const check = async () => {
-		if (!here() || !client || busy || heldElsewhere()) return;
-		if (unresolved) {
-			uncertain();
-			return;
-		}
-		const turn = ++generation;
-		busy = true;
-		clear();
-		status.textContent = "Checking the current invitation…";
-		controls();
-		try {
-			const value = await client.pending();
-			if (!here() || generation !== turn) return;
-			if (value.state === "none") status.textContent = "No current invitation. Start tmt remote invite on this machine to invite someone.";
-			else if (value.phase === "awaiting-owner" && value.candidate) {
-				current = {
-					offerId: value.offerId,
-					candidate: value.candidate
-				};
-				get("invitation-name").textContent = value.candidate.name;
-				get("invitation-words").textContent = value.candidate.words.join(" ");
-				get("invitation-expires").textContent = `Expires ${new Date(value.expiresAtMs).toLocaleTimeString(void 0, {
-					hour: "numeric",
-					minute: "2-digit"
-				})}.`;
-				status.textContent = "Compare these four words with the person joining. The terminal and this browser show the same candidate; the first decision wins.";
-				form.hidden = false;
-			} else if (value.localConfirmationKnown) status.textContent = value.phase === "confirmed" ? "This invitation is confirmed and its receipt was delivered." : "Confirmed locally; delivery of the original receipt is unconfirmed. Check members before sending another invite.";
-			else status.textContent = {
-				open: "Waiting for someone to join. Check again after they enter the code.",
-				refused: "This invitation was refused.",
-				cancelled: "This invitation was cancelled.",
-				expired: "This invitation expired.",
-				unconfirmed: "The invitation outcome is unconfirmed. Check member status before sending another invite."
-			}[value.phase] ?? "No candidate is available for confirmation.";
-		} catch (error) {
-			if (!here() || generation !== turn) return;
-			status.textContent = error instanceof RefusalError ? "This browser cannot read the invitation. Use the owner browser set up on this machine or confirm in the terminal." : "The current invitation could not be verified. Check access on Overview and try again.";
-		} finally {
-			busy = false;
-			if (here()) controls();
-		}
-	};
-	const decide = async (matched) => {
-		if (!here() || busy || !client || !current || unresolved || heldElsewhere() || matched && !compared.checked) return;
-		const turn = ++generation;
-		unresolved = {
-			operationId: crypto.randomUUID(),
-			offerId: current.offerId,
-			snapshot: current.candidate.snapshot,
-			clientId: current.candidate.clientId,
-			matched,
-			sending: matched && sending.checked
-		};
-		originalId.textContent = unresolved.operationId;
-		const input = {
-			operationId: unresolved.operationId,
-			offerId: unresolved.offerId,
-			snapshot: unresolved.snapshot,
-			matched: unresolved.matched,
-			sending: unresolved.sending
-		};
-		busy = true;
-		controls();
-		status.textContent = "Sending your decision…";
-		try {
-			const outcome = await client.decide(input);
-			if (here() && generation === turn) showOutcome(outcome);
-		} catch {
-			if (here() && generation === turn) uncertain();
-		} finally {
-			busy = false;
-			if (here()) controls();
-		}
-	};
-	refresh.addEventListener("click", () => {
-		check();
-	}, { signal: lifetime });
-	compared.addEventListener("change", () => controls(), { signal: lifetime });
-	confirm.addEventListener("click", () => {
-		decide(true);
-	}, { signal: lifetime });
-	decline.addEventListener("click", () => {
-		decide(false);
-	}, { signal: lifetime });
-	recover.addEventListener("click", () => {
-		if (!here() || busy || !client || !unresolved || heldElsewhere()) return;
-		const turn = ++generation;
-		busy = true;
-		controls();
-		client.operation(unresolved.operationId).then((outcome) => {
-			if (here() && generation === turn) showOutcome(outcome);
-		}).catch(() => {
-			if (here() && generation === turn) uncertain();
-		}).finally(() => {
-			busy = false;
-			if (here()) controls();
-		});
-	}, { signal: lifetime });
-	window.addEventListener("popstate", () => {
-		generation++;
-		clear();
-		if (here()) {
-			if (unresolved) uncertain();
-			else check();
-		}
-	}, { signal: lifetime });
-	lifetime?.addEventListener("abort", () => {
-		generation++;
-		clear();
-		client = void 0;
-	}, { once: true });
-	controls();
-	return Object.assign((session) => {
-		generation++;
-		client = session ? clientForSession(session) : void 0;
-		clear();
-		if (here()) {
-			if (unresolved) uncertain();
-			else check();
-		}
-	}, {
-		heldBy: () => busy ? "An invitation request is in progress." : unresolved ? "An invitation decision is unconfirmed. Check its original outcome first." : "",
-		update: () => controls(false)
-	});
-}
-//#endregion
 //#region src/remote-state.ts
 /** A display observation only; pairing and sending permissions never imply a role. */
 function remoteRole(role) {
@@ -2229,512 +110,6 @@ function pairingGuidance(state, authorityEnded) {
 	};
 }
 //#endregion
-//#region src/firebase-bootstrap.ts
-/** Hosted public configuration is a corruption-checked carrier, never an access grant. */
-var encoder$1 = new TextEncoder();
-var decoder$1 = new TextDecoder("utf-8", { fatal: true });
-var LINK_BYTES = 8192;
-var HOSTED_BOOTSTRAP_MS = 1e4;
-/** The origin's own public descriptor grants no space or operations authority. */
-async function originLink(origin, fetcher) {
-	const controller = new AbortController();
-	let timer;
-	try {
-		valid$4(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?\.web\.app$/.test(origin));
-		const deadline = new Promise((_, reject) => {
-			timer = setTimeout(() => {
-				controller.abort();
-				reject(new RefusalError("REMOTE_INPUT_INVALID"));
-			}, HOSTED_BOOTSTRAP_MS);
-		});
-		return await Promise.race([deadline, (async () => {
-			const row = await readHostedConfig(origin, fetcher, controller.signal);
-			const config = parsePublicWebConfig({
-				apiKey: row.apiKey,
-				appId: row.appId,
-				authDomain: row.authDomain,
-				projectId: row.projectId
-			});
-			const site = new URL(origin).hostname.slice(0, -8);
-			const body = {
-				kind: "firestore",
-				publicWebConfig: config,
-				version: 1,
-				...site === config.projectId ? {} : { hostingSite: site }
-			};
-			const descriptor = canonical$1({
-				...body,
-				checksum: await checksum(body)
-			});
-			valid$4(!controller.signal.aborted);
-			return `${origin}/pair#${base64url(encoder$1.encode(descriptor))}`;
-		})()]);
-	} catch {
-		throw new RefusalError("REMOTE_INPUT_INVALID");
-	} finally {
-		clearTimeout(timer);
-		controller.abort();
-	}
-}
-function valid$4(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-function object(value, keys) {
-	valid$4(typeof value === "object" && value !== null && !Array.isArray(value));
-	const record = value;
-	valid$4(Object.keys(record).sort().join(",") === [...keys].sort().join(","));
-	return record;
-}
-function parsePublicWebConfig(value) {
-	const r = object(value, [
-		"apiKey",
-		"appId",
-		"authDomain",
-		"projectId"
-	]);
-	valid$4(typeof r.projectId === "string" && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(r.projectId));
-	valid$4(r.authDomain === `${r.projectId}.firebaseapp.com`);
-	for (const key of ["apiKey", "appId"]) valid$4(typeof r[key] === "string" && /^[\x20-\x7e]{1,256}$/.test(r[key]));
-	return Object.freeze(r);
-}
-function canonical$1(value) {
-	if (typeof value !== "object" || value === null) return JSON.stringify(value);
-	const r = value;
-	return `{${Object.keys(r).sort().map((k) => `${JSON.stringify(k)}:${canonical$1(r[k])}`).join(",")}}`;
-}
-async function checksum(value) {
-	return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder$1.encode(canonical$1(value)))), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-async function verifyHostedLink(link, origin) {
-	try {
-		valid$4(typeof link === "string" && encoder$1.encode(link).length <= LINK_BYTES);
-		const url = new URL(link);
-		valid$4(url.origin === origin && url.protocol === "https:" && url.pathname === "/pair" && url.search === "" && url.username === "" && url.password === "");
-		const fragment = url.hash.slice(1);
-		valid$4(/^[A-Za-z0-9_-]+$/.test(fragment));
-		const bytes = Uint8Array.from(atob(fragment.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-		const text = decoder$1.decode(bytes);
-		const raw = JSON.parse(text);
-		const hasSite = typeof raw === "object" && raw !== null && Object.hasOwn(raw, "hostingSite");
-		const r = object(raw, [
-			"version",
-			"kind",
-			"publicWebConfig",
-			"checksum",
-			...hasSite ? ["hostingSite"] : []
-		]);
-		valid$4(r.version === 1 && r.kind === "firestore" && typeof r.checksum === "string" && /^[a-f0-9]{64}$/.test(r.checksum));
-		const publicConfig = parsePublicWebConfig(r.publicWebConfig);
-		let site = publicConfig.projectId;
-		if (hasSite) {
-			const selected = r.hostingSite;
-			valid$4(typeof selected === "string" && /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/.test(selected) && selected !== publicConfig.projectId);
-			site = selected;
-		}
-		valid$4(origin === `https://${site}.web.app`);
-		valid$4(await checksum({
-			kind: r.kind,
-			publicWebConfig: publicConfig,
-			version: r.version,
-			...hasSite ? { hostingSite: site } : {}
-		}) === r.checksum && text === canonical$1(r));
-		valid$4(link === `${origin}/pair#${base64url(bytes)}`);
-		return Object.freeze({
-			origin,
-			publicWebConfig: publicConfig,
-			...hasSite ? { hostingSite: site } : {}
-		});
-	} catch {
-		throw new RefusalError("REMOTE_INPUT_INVALID");
-	}
-}
-/** A bounded same-origin read cannot follow a redirect into another configuration source. */
-async function confirmHostedConfig(expected, origin, fetcher, signal) {
-	const r = await readHostedConfig(origin, fetcher, signal);
-	for (const key of [
-		"projectId",
-		"appId",
-		"authDomain"
-	]) if (r[key] !== expected[key]) throw new ClientError("unverifiable_response", "Hosted configuration does not match this remote link.");
-}
-/** One bounded response codec for origin-link construction and the unchanged connect check. */
-async function readHostedConfig(origin, fetcher, signal) {
-	const response = await fetcher(`${origin}/__/firebase/init.json`, {
-		signal,
-		redirect: "error",
-		credentials: "omit",
-		cache: "no-store"
-	});
-	if (!response.ok || response.url !== "" && response.url !== `${origin}/__/firebase/init.json`) throw new ClientError("unverifiable_response", "Hosted configuration could not be confirmed.");
-	const reader = response.body?.getReader();
-	if (!reader) throw new ClientError("unverifiable_response", "Hosted configuration could not be confirmed.");
-	let text = "";
-	let size = 0;
-	const streamDecoder = new TextDecoder("utf-8", { fatal: true });
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (signal.aborted) throw new ClientError("timeout", "Hosted configuration check timed out.");
-			if (done) break;
-			size += value.byteLength;
-			if (size > LINK_BYTES) throw new ClientError("unverifiable_response", "Hosted configuration exceeds its bound.");
-			text += streamDecoder.decode(value, { stream: true });
-		}
-		text += streamDecoder.decode();
-		const actual = JSON.parse(text);
-		if (typeof actual !== "object" || actual === null || Array.isArray(actual)) throw new Error("invalid");
-		return actual;
-	} finally {
-		await reader.cancel();
-		reader.releaseLock();
-	}
-}
-//#endregion
-//#region src/sealed-sync-mapping.ts
-/** Frozen resource field/query mapping. Names are release data, never a Colab-specific list. */
-var syncFieldName = (value) => /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(value);
-function valid$3(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-function row$2(value, keys) {
-	valid$3(typeof value === "object" && value !== null && !Array.isArray(value));
-	const r = value;
-	valid$3(Object.keys(r).sort().join(",") === keys.sort().join(","));
-	return r;
-}
-function parseSyncMapping(value) {
-	valid$3(typeof value === "object" && value !== null);
-	const r = row$2(value, [
-		"fields",
-		"spaceField",
-		"uidField",
-		"query",
-		...Object.hasOwn(value, "writeModes") ? ["writeModes"] : []
-	]);
-	if (r.writeModes !== void 0) valid$3(Array.isArray(r.writeModes) && r.writeModes.length > 0 && new Set(r.writeModes).size === r.writeModes.length && r.writeModes.every((m) => [
-		"create",
-		"put",
-		"delete"
-	].includes(m)));
-	valid$3(Array.isArray(r.fields) && r.fields.length > 0 && r.fields.length <= 64 && r.fields.every((f) => typeof f === "string" && syncFieldName(f)));
-	const fields = new Set(r.fields);
-	valid$3(fields.size === r.fields.length);
-	const declared = (v) => typeof v === "string" && fields.has(v);
-	valid$3(declared(r.spaceField) && (r.uidField === null || declared(r.uidField) && r.uidField !== r.spaceField));
-	let query = null;
-	if (r.query !== null) {
-		valid$3(typeof r.query === "object" && r.query !== null);
-		const q = row$2(r.query, [
-			"scopeFields",
-			"streamField",
-			"seqField",
-			"order",
-			...Object.hasOwn(r.query, "discovery") ? ["discovery"] : []
-		]);
-		valid$3(Array.isArray(q.scopeFields) && q.scopeFields.length > 0 && q.scopeFields.length <= 8 && q.scopeFields.every(declared));
-		const scope = new Set(q.scopeFields);
-		valid$3(scope.size === q.scopeFields.length);
-		valid$3(declared(q.streamField) && declared(q.seqField) && q.streamField !== q.seqField && q.streamField !== r.spaceField && q.streamField !== r.uidField && q.seqField !== r.uidField && q.order === "asc" && scope.has(r.spaceField) && scope.has(q.streamField) && !scope.has(q.seqField));
-		let discovery;
-		if (q.discovery !== void 0) {
-			const d = row$2(q.discovery, [
-				"name",
-				"scopeFields",
-				"seqEquals"
-			]);
-			valid$3(typeof d.name === "string" && syncFieldName(d.name) && d.name !== "stream" && Array.isArray(d.scopeFields) && d.scopeFields.every(declared) && new Set(d.scopeFields).size === d.scopeFields.length);
-			valid$3([...scope].filter((n) => n !== q.streamField).sort().join(",") === [...d.scopeFields].sort().join(","));
-			valid$3(d.seqEquals === null || typeof d.seqEquals === "string" && Number.isSafeInteger(Number(d.seqEquals)) && Number(d.seqEquals) >= 0 && String(Number(d.seqEquals)) === d.seqEquals);
-			discovery = Object.freeze({
-				name: d.name,
-				scopeFields: Object.freeze([...d.scopeFields]),
-				seqEquals: d.seqEquals
-			});
-		}
-		query = Object.freeze({
-			scopeFields: Object.freeze([...q.scopeFields]),
-			streamField: q.streamField,
-			seqField: q.seqField,
-			order: "asc",
-			...discovery ? { discovery } : {}
-		});
-	}
-	return Object.freeze({
-		fields: Object.freeze([...fields]),
-		...r.writeModes === void 0 ? {} : { writeModes: Object.freeze([...r.writeModes]) },
-		spaceField: r.spaceField,
-		uidField: r.uidField,
-		query
-	});
-}
-//#endregion
-//#region src/firebase-declaration.ts
-/** Release-supplied data, bound to its exact bytes; no extension-specific resource names. */
-var name$1 = /^[a-z][a-z0-9-]{0,31}$/;
-var field$2 = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
-function require$1(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-function members$1(value, keys) {
-	require$1(typeof value === "object" && value !== null && !Array.isArray(value));
-	const row = value;
-	require$1(Object.keys(row).sort().join(",") === keys.sort().join(","));
-	return row;
-}
-async function verifyHostedDeclaration(input) {
-	try {
-		require$1(typeof input.bytes === "string" && typeof input.digest === "string");
-		const bytes = new TextEncoder().encode(input.bytes);
-		require$1(bytes.length <= 65536 && /^[a-f0-9]{64}$/.test(input.digest));
-		require$1(Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("") === input.digest);
-		const value = JSON.parse(input.bytes);
-		require$1(typeof value === "object" && value !== null && !Array.isArray(value));
-		const row = value;
-		members$1(row, [
-			"version",
-			"extension",
-			"backend",
-			"resources",
-			"admission",
-			...Object.hasOwn(row, "hosting") ? ["hosting"] : []
-		]);
-		require$1(row.version === 1 && row.backend === "firestore" && typeof row.extension === "string" && name$1.test(row.extension));
-		require$1(Array.isArray(row.resources) && row.resources.length <= 64);
-		const names = /* @__PURE__ */ new Set();
-		for (const value of row.resources) {
-			require$1(typeof value === "object" && value !== null);
-			const r = members$1(value, [
-				"name",
-				"kind",
-				"path",
-				"limits",
-				"ttlField",
-				"indexes",
-				...Object.hasOwn(value, "sync") ? ["sync"] : []
-			]);
-			const sync = r.sync === void 0 ? void 0 : parseSyncMapping(r.sync);
-			require$1(!["log", "blob"].includes(String(r.kind)) || !sync?.writeModes?.includes("put"));
-			require$1(typeof r.name === "string" && name$1.test(r.name) && !names.has(r.name));
-			names.add(r.name);
-			require$1(typeof r.kind === "string" && [
-				"log",
-				"checkpoint",
-				"blob",
-				"awareness"
-			].includes(r.kind));
-			require$1(typeof r.path === "string");
-			const segments = r.path.split("/");
-			require$1(segments.length <= 8 && segments.every((s) => /^[a-z0-9_-]{1,64}$/.test(s)));
-			require$1(![
-				"x",
-				"append",
-				"subscribe",
-				"ack",
-				"pair"
-			].includes(segments[0]));
-			require$1(typeof r.limits === "object" && r.limits !== null);
-			const limits = members$1(r.limits, [
-				"maxObjectBytes",
-				"maxNamespaceBytes",
-				"maxEntries",
-				...Object.hasOwn(r.limits, "chunkBytes") ? ["chunkBytes"] : []
-			]);
-			require$1(Object.values(limits).every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0));
-			require$1(Number(limits.maxObjectBytes) <= Number(limits.maxNamespaceBytes));
-			require$1(limits.chunkBytes === void 0 || Number(limits.chunkBytes) <= Number(limits.maxObjectBytes));
-			require$1(r.ttlField === null || typeof r.ttlField === "string" && field$2.test(r.ttlField));
-			require$1(Array.isArray(r.indexes) && r.indexes.length <= 64);
-			const indexes = /* @__PURE__ */ new Set();
-			for (const value of r.indexes) {
-				const index = members$1(value, ["field", "direction"]);
-				require$1(typeof index.field === "string" && field$2.test(index.field) && typeof index.direction === "string" && ["asc", "desc"].includes(index.direction));
-				const key = `${index.field}:${index.direction}`;
-				require$1(!indexes.has(key));
-				indexes.add(key);
-			}
-			require$1(r.kind !== "awareness" || r.ttlField === null && r.indexes.length === 0 && r.sync === void 0);
-		}
-		const admission = members$1(row.admission, [
-			"artifact",
-			"digest",
-			"entryPoint"
-		]);
-		require$1(typeof admission.artifact === "string" && admission.artifact.split("/").length <= 8 && admission.artifact.split("/").every((s) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(s)));
-		require$1(typeof admission.digest === "string" && /^[a-f0-9]{64}$/.test(admission.digest));
-		require$1(typeof admission.entryPoint === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(admission.entryPoint));
-	} catch {
-		throw new RefusalError("REMOTE_INPUT_INVALID");
-	}
-}
-//#endregion
-//#region src/sealed-sync-codec.ts
-function valid$2(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-function timestamp(s) {
-	if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3}(?:\d{3})?)?Z$/.test(s) || s.startsWith("0000") || s.endsWith("000Z")) return false;
-	const base = s.slice(0, 19);
-	const date = /* @__PURE__ */ new Date(`${base}Z`);
-	return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 19) === base;
-}
-function field$1(value) {
-	if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).length !== 1) return false;
-	const [kind, v] = Object.entries(value)[0];
-	switch (kind) {
-		case "stringValue": return typeof v === "string" && ![...v].some((c) => {
-			const n = c.codePointAt(0);
-			return n >= 55296 && n <= 57343;
-		});
-		case "integerValue": return typeof v === "string" && Number.isSafeInteger(Number(v)) && String(Number(v)) === v;
-		case "booleanValue": return typeof v === "boolean";
-		case "nullValue": return v === null;
-		case "timestampValue": return typeof v === "string" && timestamp(v);
-		case "bytesValue": try {
-			return typeof v === "string" && btoa(atob(v)) === v;
-		} catch {
-			return false;
-		}
-		default: return false;
-	}
-}
-function canonical(value) {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return JSON.stringify(value);
-	return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, v]) => `${JSON.stringify(key)}:${canonical(v)}`).join(",")}}`;
-}
-function validateSyncFields(bytes) {
-	try {
-		const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-		const row = JSON.parse(text);
-		valid$2(typeof row === "object" && row !== null && !Array.isArray(row) && canonical(row) === text);
-		const fields = row;
-		valid$2(Object.keys(fields).length <= 64 && Object.entries(fields).every(([key, v]) => syncFieldName(key) && field$1(v)));
-		return fields;
-	} catch {
-		throw new RefusalError("REMOTE_INPUT_INVALID");
-	}
-}
-function textIs(value, expected) {
-	return typeof value === "object" && value !== null && Object.keys(value).length === 1 && value.stringValue === expected;
-}
-async function validateSyncDocument(context, document, access) {
-	const resource = context.resources.find((r) => r.name === document.target.resource);
-	valid$2(resource !== void 0 && /^[A-Za-z0-9_+-]{1,256}$/.test(document.target.id) && document.bytes.length <= resource.maxObjectBytes);
-	const mapping = resource.sync;
-	if (!mapping) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	const bytes = new Uint8Array(document.bytes);
-	const expectedDigest = document.digest;
-	const row = validateSyncFields(bytes);
-	valid$2(Object.keys(row).length === mapping.fields.length && mapping.fields.every((key) => Object.hasOwn(row, key)));
-	if (mapping.query) {
-		const stream = row[mapping.query.streamField];
-		const sequence = row[mapping.query.seqField];
-		valid$2(typeof stream.stringValue === "string" && /^[A-Za-z0-9_+-]{1,128}$/.test(stream.stringValue) && typeof sequence.integerValue === "string" && Number(sequence.integerValue) > 0);
-	}
-	valid$2(Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("") === expectedDigest);
-	if (!textIs(row[mapping.spaceField], context.space) || access === "publish" && mapping.uidField !== null && !textIs(row[mapping.uidField], context.uid)) throw new RefusalError("REMOTE_SCOPE_DENIED");
-}
-function validateSyncQuery(context, query) {
-	const resource = context.resources.find((r) => r.name === query.resource);
-	valid$2(resource !== void 0);
-	const mapping = resource.sync;
-	const spec = mapping?.query;
-	if (!mapping || !spec) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	valid$2(Object.keys(query.scope).length === spec.scopeFields.length && spec.scopeFields.every((key) => Object.hasOwn(query.scope, key) && field$1(query.scope[key])) && /^[A-Za-z0-9_+-]{1,128}$/.test(query.stream));
-	if (!textIs(query.scope[mapping.spaceField], context.space) || !textIs(query.scope[spec.streamField], query.stream)) throw new RefusalError("REMOTE_SCOPE_DENIED");
-	valid$2(!query.cursor || query.cursor.stream === query.stream && Number.isSafeInteger(query.cursor.seq) && query.cursor.seq >= 0);
-}
-function validateSyncDiscovery(context, query) {
-	const resource = context.resources.find((r) => r.name === query.resource);
-	valid$2(resource !== void 0);
-	const mapping = resource.sync;
-	const discovery = mapping?.query?.discovery;
-	if (!mapping) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	if (!discovery) throw Object.assign(new RefusalError("REMOTE_STATE_UNAVAILABLE"), { state: "unsupported" });
-	valid$2(query.shape === discovery.name && (query.continuation === void 0 || /^[\x21-\x7e]{1,1024}$/.test(query.continuation)) && Object.keys(query.scope).length === discovery.scopeFields.length && discovery.scopeFields.every((key) => Object.hasOwn(query.scope, key) && field$1(query.scope[key])));
-	if (!textIs(query.scope[mapping.spaceField], context.space)) throw new RefusalError("REMOTE_SCOPE_DENIED");
-}
-async function validateSyncMutation(context, mutation) {
-	const target = mutation.mode === "delete" ? mutation.target : mutation.document.target;
-	valid$2(/^[A-Za-z0-9_+-]{1,256}$/.test(target.id));
-	const resource = context.resources.find((r) => r.name === target.resource);
-	valid$2(resource !== void 0);
-	const mapping = resource.sync;
-	if (!mapping || !(mapping.writeModes ?? ["create"]).includes(mutation.mode)) throw Object.assign(new RefusalError("REMOTE_STATE_UNAVAILABLE"), { state: "unsupported" });
-	if (mutation.mode !== "delete") await validateSyncDocument(context, mutation.document, "publish");
-}
-/** Page-scope registration, not a stream query or mandatory discovery shape. */
-function validateSyncInterest(context, interest) {
-	const resource = context.resources.find((r) => r.name === interest.resource);
-	valid$2(resource !== void 0);
-	const mapping = resource.sync;
-	const query = mapping?.query;
-	if (!mapping || !query) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	const fields = query.scopeFields.filter((key) => key !== query.streamField);
-	valid$2(Object.keys(interest.scope).length === fields.length && fields.every((key) => Object.hasOwn(interest.scope, key) && field$1(interest.scope[key])));
-	if (!textIs(interest.scope[mapping.spaceField], context.space)) throw new RefusalError("REMOTE_SCOPE_DENIED");
-}
-//#endregion
-//#region src/sealed-sync.ts
-/** Extension-scoped sealed-document ports and pure binding. No credential storage. */
-var identity = /^[A-Za-z0-9_+-]{1,128}$/;
-var documentId = /^[A-Za-z0-9_+-]{1,256}$/;
-function valid$1(condition) {
-	if (!condition) throw new RefusalError("REMOTE_INPUT_INVALID");
-}
-/** Caller supplies bootstrap-verified public config. This pure binding does not attest an origin. */
-async function bindSyncContext(config, declaration, space, auth) {
-	config = parsePublicWebConfig(config);
-	await verifyHostedDeclaration(declaration);
-	valid$1(identity.test(space) && identity.test(auth.identity.uid));
-	if (config.projectId !== auth.identity.projectId) throw new RefusalError("REMOTE_SCOPE_DENIED");
-	const row = JSON.parse(declaration.bytes);
-	for (const [i, resource] of row.resources.entries()) {
-		const segments = resource.path.split("/").length;
-		valid$1(segments <= 7 && segments % 2 === 1);
-		valid$1(!row.resources.slice(0, i).some((other) => resource.path === other.path || resource.path.startsWith(`${other.path}/`) || other.path.startsWith(`${resource.path}/`)));
-	}
-	const resources = row.resources.map((r) => Object.freeze({
-		name: r.name,
-		path: r.path,
-		maxObjectBytes: r.limits.maxObjectBytes,
-		...r.sync === void 0 ? {} : { sync: parseSyncMapping(r.sync) },
-		...r.limits.chunkBytes === void 0 ? {} : { chunkBytes: r.limits.chunkBytes }
-	}));
-	return Object.freeze({
-		config: Object.freeze({ ...config }),
-		extension: row.extension,
-		declarationDigest: declaration.digest,
-		space,
-		uid: auth.identity.uid,
-		resources: Object.freeze(resources),
-		auth
-	});
-}
-/** A document target cannot escape its declared collection or select an operations route. */
-function syncDocumentPath(context, target) {
-	const resource = context.resources.find((r) => r.name === target.resource);
-	valid$1(resource !== void 0 && documentId.test(target.id));
-	return `x/${context.extension}/${resource.path}/${target.id}`;
-}
-/** Pure complete-or-absent validation; never returns a truncated object. */
-async function verifySealedObject(original, manifest, chunks, maxObjectBytes) {
-	valid$1(documentId.test(original) && manifest.original === original);
-	valid$1(Number.isSafeInteger(maxObjectBytes) && maxObjectBytes > 0 && maxObjectBytes <= 16779264);
-	valid$1(Number.isSafeInteger(manifest.chunkBytes) && manifest.chunkBytes > 0 && manifest.chunkBytes <= maxObjectBytes);
-	valid$1(Number.isSafeInteger(manifest.bytes) && manifest.bytes >= 0 && manifest.bytes <= maxObjectBytes);
-	valid$1(Number.isSafeInteger(manifest.count) && manifest.count >= 0 && manifest.count <= 513 && manifest.count === Math.ceil(manifest.bytes / manifest.chunkBytes));
-	valid$1(chunks.length === manifest.count && /^[a-f0-9]{64}$/.test(manifest.digest));
-	const bytes = new Uint8Array(manifest.bytes);
-	let offset = 0;
-	for (let i = 0; i < chunks.length; i++) {
-		const chunk = chunks[i];
-		valid$1(chunk.byteLength === Math.min(manifest.chunkBytes, manifest.bytes - offset));
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	valid$1(Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("") === manifest.digest);
-}
-//#endregion
 //#region src/browser-store.ts
 /** Private origin-local opener. Public registry APIs never expose the device record. */
 function request(open) {
@@ -2744,10 +119,34 @@ function request(open) {
 		pending.onerror = () => reject(pending.error ?? /* @__PURE__ */ new Error("Device storage failed."));
 	});
 }
-async function deviceObjects(mode) {
+async function openDevice() {
 	const opening = indexedDB.open("tmt-remote", 1);
 	opening.onupgradeneeded = () => opening.result.createObjectStore("device");
-	return (await request(() => opening)).transaction("device", mode).objectStore("device");
+	return request(() => opening);
+}
+async function deviceObjects(mode) {
+	return (await openDevice()).transaction("device", mode).objectStore("device");
+}
+/** One device-store transaction; the connection is closed when it ends, on success or failure. */
+async function withDevice(mode, use) {
+	const database = await openDevice();
+	try {
+		return await use(database.transaction("device", mode).objectStore("device"));
+	} finally {
+		database.close();
+	}
+}
+function readDevice(key) {
+	return withDevice("readonly", (objects) => request(() => objects.get(key)));
+}
+/** Resolves once the transaction commits, so a reported save is durable. */
+function writeDevice(key, value) {
+	return withDevice("readwrite", (objects) => new Promise((resolve, reject) => {
+		const transaction = objects.transaction;
+		transaction.oncomplete = () => resolve();
+		transaction.onabort = transaction.onerror = () => reject(transaction.error ?? /* @__PURE__ */ new Error("Device storage failed."));
+		objects.put(value, key);
+	}));
 }
 var REGISTRY = "remotes-v1";
 async function readRegistry() {
@@ -2786,20 +185,6 @@ var REMOTE_ITEMS = [
 		page: "settings"
 	},
 	{
-		id: "create",
-		path: "/remote/create",
-		label: "Create a Remote",
-		title: "Create a Remote",
-		page: "settings"
-	},
-	{
-		id: "join",
-		path: "/remote/join",
-		label: "Join a Remote",
-		title: "Join a Remote",
-		page: "settings"
-	},
-	{
 		id: "overview",
 		path: "/remote/overview",
 		label: "Overview",
@@ -2814,27 +199,11 @@ var REMOTE_ITEMS = [
 		page: "settings"
 	},
 	{
-		id: "invites",
-		path: "/remote/invites",
-		label: "Invites",
-		title: "Invites",
-		page: "settings",
-		adminOnly: true
-	},
-	{
 		id: "my-devices",
 		path: "/remote/my-devices",
 		label: "My devices",
 		title: "My devices",
 		page: "settings"
-	},
-	{
-		id: "service",
-		path: "/remote/service",
-		label: "Service & upgrade",
-		title: "Service & upgrade",
-		page: "settings",
-		adminOnly: true
 	},
 	{
 		id: "settings",
@@ -2856,28 +225,6 @@ function remotePath(id) {
 function remoteItem(pathname) {
 	return REMOTE_ITEMS.find((item) => item.path === pathname || pathname === "/remote" && item.id === "remotes");
 }
-/** Display-only locking: signed management remains the authority for every effect. */
-function remoteTabAccess(item, role) {
-	if (!item.adminOnly || role === "owner") return {
-		locked: false,
-		reason: "",
-		request: ""
-	};
-	if (role !== "user") return {
-		locked: true,
-		reason: "Access is not confirmed. Check again before making changes.",
-		request: ""
-	};
-	return item.id === "invites" ? {
-		locked: true,
-		reason: "Only an admin can invite people to this Remote. Ask the person who manages this Remote.",
-		request: "Please invite a person to this Remote for me."
-	} : {
-		locked: true,
-		reason: "Only an admin can manage this Remote's service and upgrade steps. Ask the person who manages this Remote.",
-		request: "Please review this Remote's service and upgrade options with me."
-	};
-}
 //#endregion
 //#region ../../../../design/browser-ui/src/brand-mark-svg.ts
 var inner = "<rect class=\"tmt-brand-mark-tile\" width=\"96\" height=\"96\" rx=\"25.6\" fill=\"#0a0a0a\"/><svg x=\"11.5\" y=\"11.5\" viewBox=\"0 0 720 760\" width=\"73\" height=\"73\"><path fill=\"#f2efe9\" fill-rule=\"evenodd\" d=\"M 10 351 C 33 245 82 143 160 89 C 213 52 275 12 319 11 C 403 9 536 78 622 207 L 459 144 C 518 217 548 282 558 325 C 578 410 504 440 396 476 C 301 507 189 543 119 573 C 217 570 317 531 414 497 C 505 465 616 425 716 416 L 639 552 C 550 550 468 574 414 612 C 518 585 646 631 711 746 C 611 694 506 680 404 690 C 300 701 198 713 117 697 C 35 682 0 638 20 576 C 27 549 38 529 60 506 C 17 478 -1 445 5 407 C 6 389 8 370 10 351 Z M 100 345 C 100 273 186 234 290 234 C 394 234 480 273 480 345 C 480 417 394 456 290 456 C 186 456 100 417 100 345 Z\"/><path d=\"M 219 312 L 283 353 L 219 394 M 314 392 H 382\" fill=\"none\" stroke=\"#f2efe9\" stroke-width=\"27\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
@@ -2896,6 +243,17 @@ function claimIconActionTooltip(owner, dismiss) {
 	};
 }
 function iconActionTooltipPosition(anchor, tooltipWidth, tooltipHeight, viewport, gutter, side) {
+	if (side === "start") {
+		const maxWidth = Math.max(0, anchor.left - viewport.left - gutter);
+		const maxHeight = Math.max(0, viewport.height - gutter * 2);
+		const height = Math.min(tooltipHeight, maxHeight);
+		return {
+			left: anchor.left - Math.min(tooltipWidth, maxWidth),
+			top: Math.max(viewport.top + gutter, Math.min((anchor.top + anchor.bottom - height) / 2, viewport.top + viewport.height - gutter - height)),
+			maxWidth,
+			maxHeight
+		};
+	}
 	const maxWidth = Math.max(0, viewport.width - gutter * 2);
 	const width = Math.min(tooltipWidth, maxWidth);
 	const leftEdge = viewport.left + gutter;
@@ -2926,7 +284,9 @@ function placeIconActionTooltip(anchor, tooltip, side) {
 			if (scope) tooltip.hidden = true;
 			return;
 		}
-		const gutter = Number.parseFloat(view.getComputedStyle(tooltip).paddingTop) || 0;
+		tooltip.style.padding = side === "start" ? "0 var(--tmt-ui-toggle-gap) 0 0" : "";
+		const padding = view.getComputedStyle(tooltip);
+		const gutter = Number.parseFloat(side === "start" ? padding.paddingRight : padding.paddingTop) || 0;
 		const scopeBox = scope?.getBoundingClientRect();
 		const bounds = scopeBox ?? {
 			left: viewport?.offsetLeft ?? 0,
@@ -3017,7 +377,7 @@ function bindIconActionTooltip(wrapper, button, tooltip, placement) {
 			return;
 		}
 		if (isOpen()) return;
-		const anchor = placement ? placement.anchor() : button;
+		const anchor = placement?.anchor ? placement.anchor() : button;
 		if (!anchor?.isConnected) return;
 		release = claimIconActionTooltip(scope ?? document, dismiss);
 		if (scope) {
@@ -3776,6 +1136,1513 @@ function createIcon(name, doc = document) {
 	return svg;
 }
 //#endregion
+//#region ../../../../design/browser-ui/src/topbar.ts
+/** How the pill speaks each agent state, and its mark's colour and shape. Idle is a quiet dot (green
+* stays the pill's own pairing dot), and an ended agent is offline: a dimmed ring, like the CLI's ○. */
+var pillAgentStates = {
+	working: {
+		phrase: "is working",
+		tone: "working",
+		shape: "dot"
+	},
+	idle: {
+		phrase: "is idle",
+		tone: "muted",
+		shape: "dot"
+	},
+	unknown: {
+		phrase: "is in an unknown state",
+		tone: "waiting",
+		shape: "dot"
+	},
+	ended: {
+		phrase: "is offline",
+		tone: "muted",
+		shape: "ring"
+	}
+};
+/** Internal renderer shared by native and React shells. */
+function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemote, beforeSearch) {
+	const document = root.ownerDocument;
+	const view = document.defaultView;
+	let options;
+	let disposed = false;
+	let active;
+	const validate = (next) => {
+		const remote = next.remote;
+		if (remote.kind === "confirmed" && (!Number.isSafeInteger(remote.liveSessions) || remote.liveSessions < 0)) throw new Error("Remote live-session count must be a non-negative integer");
+	};
+	const clear = () => {
+		active?.dispose();
+		active = void 0;
+	};
+	const shortcutKeys = () => /Mac|iPhone|iPad|iPod/.test(view.navigator.platform);
+	let openFromRail = (opener) => {
+		if (!options) return;
+		beforeSearch?.();
+		options.openSearch(opener);
+	};
+	const sidebarSearch = railSearch && document.createElement("button");
+	if (railSearch && sidebarSearch) {
+		const command = shortcutKeys();
+		sidebarSearch.type = "button";
+		sidebarSearch.className = "tmt-ui-rail-search";
+		sidebarSearch.setAttribute("aria-label", "Search TMT");
+		sidebarSearch.setAttribute("aria-haspopup", "dialog");
+		sidebarSearch.setAttribute("aria-keyshortcuts", command ? "Meta+K" : "Control+K");
+		const sidebarLabel = document.createElement("span");
+		sidebarLabel.className = "tmt-ui-rail-label";
+		sidebarLabel.textContent = "Search pages and commands";
+		const sidebarHint = document.createElement("kbd");
+		sidebarHint.textContent = command ? "⌘K" : "Ctrl K";
+		sidebarSearch.append(createIcon("search", document), sidebarLabel, sidebarHint);
+		sidebarSearch.onclick = (event) => {
+			if (event.isTrusted) openFromRail(navigation);
+		};
+	}
+	function mount() {
+		const header = document.createElement("header");
+		header.className = "tmt-ui-topbar";
+		header.setAttribute("aria-label", "TMT");
+		const left = document.createElement("div");
+		left.className = "tmt-ui-topbar-navigation";
+		const title = document.createElement("div");
+		title.className = "tmt-ui-topbar-title";
+		left.append(navigation, title);
+		const pill = document.createElement("span");
+		pill.className = "tmt-ui-shell-pill-identity";
+		const icon = document.createElement("span");
+		icon.className = "tmt-ui-shell-pill-icon";
+		icon.setAttribute("aria-hidden", "true");
+		const ticket = document.createElement("span");
+		ticket.className = "tmt-ui-shell-pill-ticket";
+		const pillTitle = document.createElement("span");
+		pillTitle.className = "tmt-ui-shell-pill-title";
+		const summary = document.createElement("span");
+		summary.className = "tmt-ui-shell-pill-summary";
+		summary.setAttribute("aria-hidden", "true");
+		const dot = document.createElement("span");
+		dot.className = "tmt-ui-state-mark";
+		dot.dataset.shape = "dot";
+		const status = document.createElement("span");
+		status.className = "tmt-ui-shell-pill-status";
+		const count = document.createElement("span");
+		count.className = "tmt-ui-shell-pill-count";
+		const meter = document.createElement("span");
+		meter.className = "tmt-ui-shell-pill-meter";
+		const fill = document.createElement("span");
+		meter.append(fill);
+		summary.append(dot, status, count, meter);
+		pill.append(icon, ticket, pillTitle, summary);
+		const openerLabel = navigation.getAttribute("aria-label");
+		const agentMark = document.createElement("span");
+		agentMark.className = "tmt-ui-shell-pill-agent";
+		const agentDot = document.createElement("span");
+		agentDot.className = "tmt-ui-state-mark";
+		agentDot.dataset.shape = "dot";
+		agentDot.setAttribute("aria-hidden", "true");
+		const agentSpinner = createBusyMark(document);
+		agentSpinner.setAttribute("aria-hidden", "true");
+		const agentSpoken = document.createElement("span");
+		agentSpoken.className = "tmt-ui-visually-hidden";
+		agentMark.append(agentDot, agentSpinner, agentSpoken);
+		let identityLabel;
+		let agentPhrase;
+		const relabel = () => {
+			const base = identityLabel ?? openerLabel;
+			if (base === null) navigation.removeAttribute("aria-label");
+			else navigation.setAttribute("aria-label", [base, agentPhrase].filter(Boolean).join(" · "));
+		};
+		const setPillAgent = (agent) => {
+			if (header.parentNode !== bar) return;
+			if (!agent) {
+				agentMark.remove();
+				agentPhrase = void 0;
+			} else {
+				const { phrase, tone, shape } = pillAgentStates[agent.state];
+				agentMark.dataset.state = agent.state;
+				agentDot.dataset.tone = tone;
+				agentDot.dataset.shape = shape;
+				agentPhrase = `${agent.name} ${phrase}`;
+				agentMark.title = agentPhrase;
+				agentSpoken.textContent = ` · ${agentPhrase}`;
+				if (agentMark.parentNode !== navigation) navigation.append(agentMark);
+			}
+			relabel();
+		};
+		const setPillTitle = (identity) => {
+			if (header.parentNode !== bar) return;
+			if (identity && title.contains(document.activeElement)) navigation.focus({ preventScroll: true });
+			header.toggleAttribute("data-pill-title", !!identity);
+			title.hidden = !!identity;
+			if (identity) {
+				icon.hidden = !identity.icon;
+				icon.textContent = identity.icon ?? "";
+				ticket.hidden = !identity.ticket;
+				ticket.textContent = identity.ticket ?? "";
+				pillTitle.textContent = identity.title;
+				pillTitle.title = identity.title;
+				const state = identity.summary?.status;
+				const progress = identity.summary?.progress;
+				const hasProgress = !!progress && Number.isFinite(progress.done) && Number.isFinite(progress.total) && progress.total > 0;
+				summary.hidden = !state && !hasProgress;
+				dot.hidden = !state;
+				dot.dataset.tone = state?.tone ?? "muted";
+				status.hidden = !state;
+				status.textContent = state?.label ?? "";
+				count.hidden = !hasProgress;
+				count.textContent = hasProgress ? `${progress.done}/${progress.total}` : "";
+				meter.hidden = !hasProgress;
+				fill.style.width = hasProgress ? `${Math.max(0, Math.min(100, progress.done / progress.total * 100))}%` : "0%";
+				if (pill.parentNode !== navigation) navigation.insertBefore(pill, agentMark.parentNode === navigation ? agentMark : null);
+				identityLabel = [
+					"TMT menu",
+					identity.ticket,
+					identity.title,
+					state?.label,
+					count.textContent
+				].filter(Boolean).join(" · ");
+			} else {
+				pill.remove();
+				identityLabel = void 0;
+			}
+			relabel();
+		};
+		const right = document.createElement("div");
+		right.className = "tmt-ui-topbar-controls";
+		const statusSlot = document.createElement("div");
+		statusSlot.className = "tmt-ui-topbar-status";
+		const actions = document.createElement("div");
+		actions.className = "tmt-ui-topbar-actions";
+		right.append(statusSlot, actions);
+		header.append(left, right);
+		const scope = layerHost?.root;
+		let searchRound = 0;
+		const searchExpanded = (open) => {
+			if (!sidebarSearch) return;
+			if (open === void 0) sidebarSearch.removeAttribute("aria-expanded");
+			else sidebarSearch.setAttribute("aria-expanded", String(open));
+		};
+		const openSearch = () => {
+			beforeSearch?.();
+			const closed = options.openSearch(navigation);
+			if (!closed) return;
+			const round = ++searchRound;
+			searchExpanded(true);
+			const settle = () => {
+				if (round === searchRound) searchExpanded(false);
+			};
+			closed.then(settle, settle);
+		};
+		const openFromRoot = openFromRail;
+		openFromRail = openSearch;
+		const shortcut = (event) => {
+			const command = shortcutKeys();
+			if (!event.isTrusted || scope && (!(event.target instanceof Node) || !scope.contains(event.target)) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.key.toLowerCase() !== "k" || event.altKey || event.shiftKey || (command ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
+			if (event.composedPath().some((node) => node instanceof view.HTMLElement && (node.isContentEditable || node.closest("input,textarea,select,[role=\"textbox\"],[role=\"combobox\"]")))) return;
+			event.preventDefault();
+			openSearch();
+		};
+		document.addEventListener("keydown", shortcut);
+		root.dataset.topbar = "";
+		bar.replaceChildren(header);
+		return {
+			slot: {
+				title,
+				actions,
+				status: statusSlot,
+				setPillTitle,
+				setPillAgent,
+				setSurface(surface) {
+					if (header.parentNode !== bar) return;
+					if (surface === "flat") bar.setAttribute("data-flat-topbar", surface);
+					else bar.removeAttribute("data-flat-topbar");
+				}
+			},
+			dispose() {
+				setPillTitle();
+				setPillAgent();
+				bar.removeAttribute("data-flat-topbar");
+				searchRound += 1;
+				searchExpanded(void 0);
+				document.removeEventListener("keydown", shortcut);
+				openFromRail = openFromRoot;
+				root.prepend(navigation);
+				delete root.dataset.topbar;
+				header.remove();
+			}
+		};
+	}
+	return {
+		setCommonControls(next) {
+			if (disposed) return;
+			if (next) validate(next);
+			options = next;
+			if (!next) clear();
+			onRemote?.(next?.remote);
+			if (!next) railSearch?.replaceChildren();
+			else if (sidebarSearch && sidebarSearch.parentNode !== railSearch) railSearch.replaceChildren(sidebarSearch);
+		},
+		topBarReady: () => !disposed && options !== void 0,
+		setTopBar() {
+			if (disposed) throw new Error("The shell has been disposed");
+			if (!options) throw new Error("The root must install common controls before adopting the top bar");
+			active ??= mount();
+			return active.slot;
+		},
+		clear,
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			clear();
+			options = void 0;
+			railSearch?.replaceChildren();
+		}
+	};
+}
+//#endregion
+//#region ../../../../design/browser-ui/src/theme.ts
+/**
+* The per-browser colour theme (#3937). The tokens answer to `data-theme` on the root: `light` and
+* `dark` pin a theme, and no attribute follows the device (`prefers-color-scheme`). The choice is
+* stored in this browser only; storage that is blocked or full never breaks the page, which then
+* follows the device.
+*/
+var THEMES = [
+	"system",
+	"light",
+	"dark"
+];
+var themeStorageKey = "tmt-ui-theme";
+function browserStore() {
+	try {
+		return globalThis.localStorage;
+	} catch {
+		return;
+	}
+}
+/** The stored choice; `system` when none is stored, storage is blocked or the value is unknown. */
+function storedTheme(store = browserStore()) {
+	try {
+		const value = store?.getItem(themeStorageKey);
+		return THEMES.find((theme) => theme === value) ?? "system";
+	} catch {
+		return "system";
+	}
+}
+/** Set the root's theme for a choice: `system` leaves the tokens to the device. */
+function applyTheme(choice, root = document.documentElement) {
+	if (choice === "system") root.removeAttribute("data-theme");
+	else root.setAttribute("data-theme", choice);
+}
+/** Apply the stored choice; call once when the app starts, before the first paint of a page. */
+function applyStoredTheme(root, store) {
+	applyTheme(storedTheme(store), root);
+}
+/** Store a choice for this browser and apply it now. `system` clears the stored choice. */
+function setStoredTheme(choice, root, store = browserStore()) {
+	try {
+		if (choice === "system") store?.removeItem(themeStorageKey);
+		else store?.setItem(themeStorageKey, choice);
+	} catch {}
+	applyTheme(choice, root);
+}
+//#endregion
+//#region ../../../../design/browser-ui/src/shell.ts
+/**
+* The page that replaces Remote's Home (#6474): the one module that claims it, when its claim is
+* a URL under that module's own mount. No claim, an invalid one or two claims keep Remote's Home.
+*/
+function claimedHome(answer) {
+	const claims = (answer?.modules ?? []).filter((module) => module.homePage !== void 0);
+	const module = claims.length === 1 ? claims[0] : void 0;
+	if (!module) return void 0;
+	const home = module.homePage;
+	const mount = module.rail.path.replace(/\/?$/, "/");
+	return !module.module && typeof home === "string" && home.startsWith(mount) && !/[?#]/.test(home) && !home.slice(mount.length).split("/").includes("..") ? home : void 0;
+}
+/** Bounded count values, omitting zero and unknown. The renderer draws attention as a dot
+* before the plain total and retains its count in the accessible description. */
+function entryCounts(item) {
+	return [...item.total && item.total > 0 ? [shellCount(item.total, "plain")] : [], ...item.count && item.count.text !== "0" ? [item.count] : []];
+}
+/** Count text is bounded at `99+`; the renderer uses attention as a dot and spoken count. */
+function shellCount(value, kind = "needs-you") {
+	return {
+		text: countText(value),
+		needsYou: kind === "needs-you"
+	};
+}
+/** The answer this browser read last, shared by every page so each paints the same rail first. */
+var ANSWER_KEY = "tmt-shell-answer-v1";
+function rememberedShellAnswer() {
+	try {
+		const stored = JSON.parse(sessionStorage.getItem(ANSWER_KEY) ?? "null");
+		return stored?.version === 1 && Array.isArray(stored.modules) ? stored : void 0;
+	} catch {
+		return;
+	}
+}
+/** The door's mount of one module: `/r/<prefix>/x/<module>/`, the prefix being the machine's 16
+* lowercase base32 letters. The one definition of that shape for every product. */
+/** A module mount, `/r/<prefix>/x/<module>/`, at the start of a path. */
+var MODULE_MOUNT = /^(\/r\/[a-z2-7]{16})\/x\/([a-z0-9][a-z0-9-]{0,31})\//;
+/** The module a mount path names, or undefined when `pathname` is not exactly a module mount. */
+function moduleMount(pathname) {
+	const mount = MODULE_MOUNT.exec(pathname);
+	return mount?.[0] === pathname ? mount[2] : void 0;
+}
+/** The module whose mount `pathname` lies under, and the rest of the path below that mount. */
+function underModuleMount(pathname) {
+	const mount = MODULE_MOUNT.exec(pathname);
+	return mount ? {
+		module: mount[2],
+		rest: pathname.slice(mount[0].length)
+	} : void 0;
+}
+/**
+* Where this page reads the composed shell: the `/r/<prefix>` mount it sits under, else the door's
+* answer for its path (`POST /sdk/mount`). Undefined when neither answers.
+*/
+async function shellAddress() {
+	const mounted = MODULE_MOUNT.exec(location.pathname);
+	if (mounted) return `${location.origin}${mounted[1]}`;
+	try {
+		const response = await fetch("/sdk/mount", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ path: location.pathname })
+		});
+		if (response.status !== 200) return void 0;
+		const { address } = await response.json();
+		return typeof address === "string" ? address : void 0;
+	} catch {
+		return;
+	}
+}
+/** Fetch the owner's composed shell once per page; any failure leaves the remembered answer. */
+async function loadShellAnswer(address) {
+	try {
+		const response = await fetch(`${address}/x/-/shell`, {
+			credentials: "same-origin",
+			cache: "no-store"
+		});
+		if (!response.ok) return void 0;
+		const answer = await response.json();
+		if (answer?.version !== 1 || !Array.isArray(answer.modules)) return void 0;
+		try {
+			sessionStorage.setItem(ANSWER_KEY, JSON.stringify(answer));
+		} catch {}
+		return answer;
+	} catch {
+		return;
+	}
+}
+/**
+* The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module
+* hosts it. A module the composed answer does not describe stays, dimmed, with the reason.
+*/
+var RAIL = [
+	{
+		id: "colab",
+		label: "Colab",
+		icon: "file-text",
+		path: "/colab/"
+	},
+	{
+		id: "design",
+		label: "Design",
+		icon: "palette",
+		path: "/colab/design/"
+	},
+	{
+		id: "remote",
+		label: "Remote",
+		icon: "monitor-smartphone",
+		path: "/remote/"
+	},
+	{
+		id: "digest",
+		label: "Digest",
+		icon: "chart-column",
+		path: "/digest/"
+	}
+];
+/**
+* A described module's key (#5819): the extension for its primary, `<extension>:<module>` for an
+* extra, so an extra sits beside its primary. Rail item ids use the same key, except Colab's
+* Design extra, which is the fixed `design` item.
+*/
+var shellModuleKey = (module) => module.module ? `${module.extension}:${module.module}` : module.extension;
+/** Served by the TMT host itself, so always reachable from the rail. */
+var HOST_SERVED = /* @__PURE__ */ new Set(["remote", "digest"]);
+/**
+* Home, the fixed modules (Colab, Design, Remote, Digest), any other described module in Remote's
+* order, then TMT settings at the bottom. Colab is available
+* when the answer describes it or it hosts the page; without an answer (not paired) it is dimmed.
+* The current item is the host's module, else the longest matching path.
+*/
+function shellRail(answer, place, host) {
+	const active = host?.extension;
+	const keyOf = shellModuleKey;
+	const owner = (id) => id === "design" ? "colab" : id.split(":")[0];
+	const described = new Map((answer?.modules ?? []).map((module) => [keyOf(module), module]));
+	const primaries = (answer?.modules ?? []).filter((module) => !module.module);
+	const hosted = (id) => host?.extension === id;
+	const path = place.href.slice(place.origin.length);
+	const settings = path === "/settings" || path.startsWith("/settings/");
+	const unavailable = answer ? "Not installed on this machine" : "Pair this browser with Remote to open it";
+	const modules = [...RAIL.map((fixed) => {
+		if (fixed.id === "design") {
+			const module = described.get("colab:design");
+			return {
+				id: fixed.id,
+				label: module?.rail.label ?? fixed.label,
+				icon: module ? moduleIcon(module.rail.icon) : fixed.icon,
+				href: module?.rail.path ?? `${place.origin}${fixed.path}`,
+				needsYou: void 0,
+				available: described.has("colab") || hosted("colab")
+			};
+		}
+		const module = described.get(fixed.id);
+		return {
+			id: fixed.id,
+			label: module?.rail.label ?? fixed.label,
+			icon: module ? moduleIcon(module.rail.icon) : fixed.icon,
+			href: module?.rail.path ?? (hosted(fixed.id) ? host.rail.path : `${place.origin}${fixed.path}`),
+			needsYou: module?.needsYou,
+			available: Boolean(module) || hosted(fixed.id) || HOST_SERVED.has(fixed.id)
+		};
+	}), ...[...described.values(), ...host && !described.has(keyOf(host)) ? [host] : []].filter((module) => module.module ? keyOf(module) !== "colab:design" : !RAIL.some((fixed) => fixed.id === module.extension)).sort((a, b) => a.rail.order - b.rail.order).map((module) => ({
+		id: keyOf(module),
+		label: module.rail.label,
+		icon: moduleIcon(module.rail.icon),
+		href: module.rail.path,
+		needsYou: module.module ? void 0 : module.needsYou,
+		available: true
+	}))];
+	const longest = modules.filter((module) => module.available && place.href.startsWith(module.href)).sort((a, b) => b.href.length - a.href.length)[0]?.id;
+	const matched = longest && owner(longest) === active ? longest : active ?? longest;
+	const counts = primaries.map((module) => module.needsYou);
+	const total = answer && counts.every((count) => count !== void 0) ? counts.reduce((sum, count) => sum + count, 0) : void 0;
+	const home = claimedHome(answer);
+	const atHome = home !== void 0 && place.href.split(/[?#]/)[0] === home;
+	return {
+		main: [{
+			id: "home",
+			label: "Home",
+			icon: "house",
+			href: home ?? `${place.origin}/`,
+			count: total ? shellCount(total) : void 0,
+			current: path === "/" && !active || atHome
+		}, ...modules.map((module) => ({
+			id: module.id,
+			label: module.label,
+			icon: module.icon,
+			href: module.href,
+			count: module.needsYou ? shellCount(module.needsYou) : void 0,
+			current: !settings && !atHome && module.id === matched,
+			...module.available ? {} : {
+				disabled: true,
+				note: unavailable
+			}
+		}))],
+		bottom: [{
+			id: "settings",
+			label: "TMT settings",
+			icon: "settings",
+			href: `${place.origin}/settings/`,
+			current: settings
+		}],
+		paired: answer !== void 0,
+		...answer?.machineName ? { machineName: answer.machineName } : {}
+	};
+}
+var SVG$1 = "http://www.w3.org/2000/svg";
+function icon(document, name) {
+	const svg = document.createElementNS(SVG$1, "svg");
+	svg.setAttribute("class", "tmt-ui-shell-icon");
+	svg.setAttribute("viewBox", "0 0 24 24");
+	svg.setAttribute("aria-hidden", "true");
+	for (const [tag, attributes] of shellIconNodes[name]) {
+		const node = document.createElementNS(SVG$1, tag);
+		for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+		svg.append(node);
+	}
+	return svg;
+}
+function count$2(document, text) {
+	const badge = document.createElement("span");
+	badge.className = "tmt-ui-shell-count";
+	badge.textContent = text;
+	badge.setAttribute("aria-hidden", "true");
+	return badge;
+}
+function attention(document) {
+	const dot = document.createElement("span");
+	dot.className = "tmt-ui-attention-dot";
+	dot.setAttribute("aria-hidden", "true");
+	return dot;
+}
+/**
+* The one selected row a menu shows: the first current entry, where a current child selects
+* itself while its parent is expanded and selects its parent while collapsed.
+*/
+function visibleCurrent(menu) {
+	if (!menu) return void 0;
+	for (const item of [...menu.groups.flatMap((group) => group.items), ...menu.settings ? [menu.settings] : []]) {
+		const child = item.children?.find((entry) => entry.current);
+		if (child) return item.expanded ? child : item;
+		if (item.current) return item;
+	}
+}
+var branchIds = 0;
+var menuIds = 0;
+/** The menu's theme choices, in the order the control shows them. */
+var THEME_CHOICES = [
+	{
+		key: "light",
+		label: "Light"
+	},
+	{
+		key: "system",
+		label: "Auto"
+	},
+	{
+		key: "dark",
+		label: "Dark"
+	}
+];
+/**
+* Render the navigation into `root`, the `.tmt-ui-shell` element that holds `.tmt-ui-shell-content`
+* with the host's `.tmt-ui-shell-bar` (its one header) and `.tmt-ui-shell-main` (#7026). The bar
+* starts with the `tmt · <module>` pill; it opens the whole menu (search, Home, the modules with the
+* current one's pages nested under it, then TMT settings, the theme and this browser's pairing)
+* over the page, which never moves. A phone's menu fills the window. `select` may take over a plain
+* click on an item (an SPA route or Colab's search); it returns true when it handled the click.
+*/
+function mountShell(root, view, select, layerHost) {
+	const document = root.ownerDocument;
+	root.classList.add("tmt-ui-shell");
+	let latest = view;
+	const open = document.createElement("button");
+	open.type = "button";
+	open.className = "tmt-ui-shell-open";
+	open.setAttribute("aria-expanded", "false");
+	const openMark = document.createElement("span");
+	openMark.className = "tmt-ui-shell-open-mark";
+	openMark.setAttribute("aria-hidden", "true");
+	openMark.innerHTML = brandMarkSvg({ size: 24 });
+	const openWord = document.createElement("span");
+	openWord.className = "tmt-ui-shell-open-word";
+	openWord.textContent = "tmt · ";
+	const openModule = document.createElement("span");
+	openModule.className = "tmt-ui-shell-open-module";
+	const openDot = document.createElement("span");
+	openDot.className = "tmt-ui-shell-open-dot";
+	open.append(openMark, openWord, openModule, icon(document, "chevron-down"), openDot);
+	const brand = document.createElement("div");
+	brand.className = "tmt-ui-shell-brand";
+	brand.innerHTML = brandMarkSvg({ size: 28 });
+	const word = document.createElement("span");
+	word.className = "tmt-ui-shell-brand-word";
+	word.textContent = "tmt";
+	const machine = document.createElement("span");
+	machine.className = "tmt-ui-shell-brand-machine";
+	machine.hidden = true;
+	const shut = document.createElement("button");
+	shut.type = "button";
+	shut.className = "tmt-ui-shell-close";
+	shut.setAttribute("aria-label", "Close menu");
+	shut.title = "Close menu";
+	shut.append(icon(document, "panel-left-close"));
+	brand.append(word, machine, shut);
+	const rail = document.createElement("nav");
+	rail.className = "tmt-ui-rail";
+	rail.id = `tmt-ui-shell-menu-${++menuIds}`;
+	rail.setAttribute("aria-label", "TMT");
+	open.setAttribute("aria-controls", rail.id);
+	const syncRailScroll = () => rail.toggleAttribute("data-scrolled", rail.scrollTop > 0);
+	rail.addEventListener("scroll", syncRailScroll, { passive: true });
+	const menu = document.createElement("nav");
+	menu.className = "tmt-ui-module-menu";
+	root.prepend(open, rail);
+	const bar = root.querySelector(":scope > .tmt-ui-shell-content > .tmt-ui-shell-bar");
+	const railSearch = document.createElement("div");
+	railSearch.className = "tmt-ui-rail-search-section";
+	const foot = document.createElement("div");
+	foot.className = "tmt-ui-rail-foot";
+	const scope = layerHost?.root;
+	const themeRoot = scope ?? document.documentElement;
+	const themes = document.createElement("div");
+	themes.className = "tmt-ui-rail-theme";
+	themes.setAttribute("role", "group");
+	themes.setAttribute("aria-label", "Theme");
+	const choice = () => {
+		const explicit = themeRoot.getAttribute("data-theme");
+		return explicit === "light" || explicit === "dark" ? explicit : "system";
+	};
+	const themeButtons = THEME_CHOICES.map(({ key, label }) => {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.dataset.choice = key;
+		button.textContent = label;
+		button.onclick = () => {
+			if (scope) applyTheme(key, scope);
+			else setStoredTheme(key, document.documentElement);
+			syncTheme();
+		};
+		return button;
+	});
+	const syncTheme = () => {
+		const current = choice();
+		for (const button of themeButtons) button.setAttribute("aria-pressed", String(button.dataset.choice === current));
+	};
+	themes.append(...themeButtons);
+	syncTheme();
+	const observeTheme = new MutationObserver(syncTheme);
+	observeTheme.observe(themeRoot, {
+		attributes: true,
+		attributeFilter: ["data-theme"]
+	});
+	const pairing = document.createElement("a");
+	pairing.className = "tmt-ui-rail-pairing";
+	const pairingDot = document.createElement("span");
+	pairingDot.className = "tmt-ui-rail-pairing-dot";
+	pairingDot.setAttribute("aria-hidden", "true");
+	const pairingText = document.createElement("span");
+	pairing.append(pairingDot, pairingText);
+	let remote;
+	const remoteHref = () => remote?.href ?? latest.rail.main.find((item) => item.id === "remote")?.href ?? "/remote/";
+	const syncPairing = () => {
+		const paired = latest.rail.paired === true || remote?.kind === "confirmed";
+		pairing.toggleAttribute("data-paired", paired);
+		pairing.href = remoteHref();
+		const live = remote?.kind === "confirmed" ? remote.liveSessions : 0;
+		pairingText.textContent = `${paired ? "Paired" : "Not paired"}${live ? ` · ${live} live ${live === 1 ? "session" : "sessions"}` : ""}`;
+		openDot.hidden = !paired;
+		open.setAttribute("aria-description", paired ? "Paired" : "Not paired");
+	};
+	pairing.onclick = (event) => {
+		if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		setOpen(false);
+		if (select?.("remote", pairing.getAttribute("href"))) event.preventDefault();
+	};
+	const topBar = createShellTopBar(root, bar, open, railSearch, layerHost, (status) => {
+		remote = status;
+		syncPairing();
+	}, () => setOpen(false));
+	bar.after(menu);
+	const measureChrome = () => {
+		const height = bar.offsetHeight;
+		const bounds = bar.getBoundingClientRect();
+		const pill = open.getBoundingClientRect();
+		const legacy = !root.hasAttribute("data-topbar") && bar.querySelector(".tmt-ui-header");
+		const rtl = getComputedStyle(bar).direction === "rtl";
+		const metrics = {
+			"--tmt-ui-shell-bar-height": height || void 0,
+			"--tmt-ui-shell-open-width": legacy ? open.offsetWidth || void 0 : void 0,
+			"--tmt-ui-shell-pill-top": pill.width ? pill.top - bounds.top : void 0,
+			"--tmt-ui-shell-pill-inline-end": pill.width ? rtl ? bounds.right - pill.left : pill.right - bounds.left : void 0
+		};
+		for (const [name, value] of Object.entries(metrics)) if (value === void 0) root.style.removeProperty(name);
+		else root.style.setProperty(name, `${value}px`);
+	};
+	const watchChrome = typeof ResizeObserver === "function" ? new ResizeObserver(measureChrome) : void 0;
+	watchChrome?.observe(open);
+	watchChrome?.observe(bar, { box: "border-box" });
+	const watchBar = new MutationObserver(measureChrome);
+	watchBar.observe(bar, { childList: true });
+	watchBar.observe(root, {
+		attributes: true,
+		attributeFilter: ["data-topbar"]
+	});
+	measureChrome();
+	const isOpen = () => root.hasAttribute("data-nav-open");
+	function setOpen(shown) {
+		if (shown === isOpen()) return;
+		root.toggleAttribute("data-nav-open", shown);
+		open.setAttribute("aria-expanded", String(shown));
+		if (!shown) hideTip();
+	}
+	const show = (shown, keyboard) => {
+		const returnFocus = !shown && rail.contains(document.activeElement);
+		setOpen(shown);
+		if (shown) (rail.querySelector("[aria-current=\"page\"]") ?? rail.querySelector("a[href]"))?.focus({ focusVisible: keyboard });
+		else if (returnFocus || keyboard) open.focus({ focusVisible: keyboard });
+	};
+	open.onclick = (event) => show(!isOpen(), event.detail === 0);
+	shut.onclick = (event) => show(false, event.detail === 0);
+	rail.addEventListener("focusout", (event) => {
+		const next = event.relatedTarget;
+		if (!isOpen() || !next || rail.contains(next) || open.contains(next)) return;
+		if (layerHost && !layerHost.root.contains(next)) return;
+		setOpen(false);
+	});
+	const tip = document.createElement("div");
+	tip.className = "tmt-ui-rail-tip";
+	tip.setAttribute("role", "tooltip");
+	tip.popover = "manual";
+	(layerHost?.portal ?? root).append(tip);
+	let release = () => {};
+	let tipAnchor;
+	let pressed;
+	const hideTip = () => {
+		release();
+		tipAnchor = void 0;
+		if (tip.matches(":popover-open")) tip.hidePopover();
+		if (tip.hasAttribute("data-tmt-ds-open")) {
+			tip.hidden = true;
+			tip.removeAttribute("data-tmt-ds-open");
+		}
+	};
+	const showTip = (anchor) => {
+		const text = anchor.dataset.note;
+		if (!text) return hideTip();
+		release();
+		const scope = layerHost?.root;
+		release = claimIconActionTooltip(scope ?? document, hideTip);
+		tipAnchor = anchor;
+		tip.textContent = text;
+		if (scope) {
+			tip.removeAttribute("popover");
+			tip.hidden = false;
+			tip.setAttribute("data-tmt-ds-open", "");
+		} else {
+			if (!tip.hasAttribute("popover")) {
+				tip.hidden = false;
+				tip.popover = "manual";
+			}
+			if (!tip.matches(":popover-open")) tip.showPopover();
+		}
+		const box = anchor.getBoundingClientRect();
+		const bounds = scope?.getBoundingClientRect();
+		const origin = scope ? tip.offsetParent?.getBoundingClientRect() ?? bounds : void 0;
+		const left = bounds ? Math.max(bounds.left, Math.min(box.right, bounds.right - tip.offsetWidth)) : box.right;
+		const top = bounds ? Math.max(bounds.top, Math.min(box.top + (box.height - tip.offsetHeight) / 2, bounds.bottom - tip.offsetHeight)) : box.top + (box.height - tip.offsetHeight) / 2;
+		tip.style.left = `${left - (origin?.left ?? 0)}px`;
+		tip.style.top = `${top - (origin?.top ?? 0)}px`;
+	};
+	const noted = (target) => target instanceof Element ? target.closest("[data-note], .tmt-ui-rail-item, .tmt-ui-rail-search") : null;
+	rail.addEventListener("pointerover", (event) => {
+		const anchor = noted(event.target);
+		if (anchor && anchor !== tipAnchor && anchor !== pressed) showTip(anchor);
+	});
+	rail.addEventListener("pointerout", (event) => {
+		const from = noted(event.target);
+		if (from && from === noted(event.relatedTarget)) return;
+		if (from === pressed) pressed = void 0;
+		if (from && from === tipAnchor) hideTip();
+	});
+	rail.addEventListener("pointerdown", (event) => {
+		pressed = noted(event.target) ?? void 0;
+		hideTip();
+	});
+	rail.addEventListener("focusin", (event) => {
+		const anchor = noted(event.target);
+		if (anchor && anchor === event.target && anchor.matches(":focus-visible")) showTip(anchor);
+	});
+	rail.addEventListener("focusout", (event) => {
+		if (noted(event.target) === tipAnchor) hideTip();
+	});
+	const tipFor = (anchor, text) => {
+		anchor.dataset.note = text;
+	};
+	const close = (event) => {
+		if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target))) return;
+		if (event.key !== "Escape" || !isOpen()) return;
+		const inside = rail.contains(document.activeElement) || document.activeElement === open;
+		setOpen(false);
+		if (inside) open.focus();
+	};
+	document.addEventListener("keydown", close);
+	const outside = (event) => {
+		const target = event.target;
+		if (layerHost && !layerHost.root.contains(target)) return;
+		if (rail.contains(target) || open.contains(target)) return;
+		setOpen(false);
+	};
+	document.addEventListener("pointerdown", outside);
+	const link = (className, item, selected) => {
+		const anchor = document.createElement("a");
+		anchor.className = className;
+		anchor.href = item.href;
+		anchor.dataset.id = item.id;
+		if (selected) anchor.setAttribute("aria-current", "page");
+		if ("disabled" in item && item.disabled) anchor.setAttribute("aria-disabled", "true");
+		anchor.onclick = (event) => {
+			if (anchor.getAttribute("aria-disabled") === "true") return event.preventDefault();
+			if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+			setOpen(false);
+			if (select?.(anchor.dataset.id, anchor.getAttribute("href"))) event.preventDefault();
+		};
+		return anchor;
+	};
+	const menuEntry = (className, item, selected, fallbackIcon) => {
+		const anchor = link(className, item, item === selected);
+		if (item.note) {
+			anchor.title = item.note;
+			anchor.setAttribute("aria-description", item.note);
+		}
+		const label = document.createElement("span");
+		label.className = "tmt-ui-module-menu-label";
+		label.textContent = item.label;
+		if (!item.note) label.title = item.label;
+		const mark = item.icon ?? fallbackIcon;
+		if (item.leading) {
+			const slot = document.createElement("span");
+			slot.className = "tmt-ui-shell-icon";
+			slot.style.display = "inline-grid";
+			slot.style.placeItems = "center";
+			slot.setAttribute("aria-hidden", "true");
+			slot.append(item.leading.node.cloneNode(true));
+			anchor.append(slot);
+		} else if (mark) anchor.append(icon(document, mark));
+		anchor.append(label);
+		if (item.locked) {
+			const lock = document.createElement("span");
+			lock.setAttribute("data-menu-lock", "");
+			lock.append(icon(document, "lock"));
+			anchor.append(lock);
+		}
+		if (item.emphasis === "unread") {
+			anchor.dataset.emphasis = "unread";
+			const spoken = document.createElement("span");
+			spoken.className = "tmt-ui-visually-hidden";
+			spoken.textContent = " unread";
+			anchor.append(spoken);
+		}
+		const badges = item.badges?.slice(0, 2).map((badge) => Array.from(badge).slice(0, 24).join("")) ?? [];
+		const shown = badges.length ? [] : entryCounts(item);
+		const total = shown.find((value) => !value.needsYou);
+		const waiting = shown.find((value) => value.needsYou);
+		if (badges.length || shown.length || item.actions?.length) {
+			const counts = document.createElement("span");
+			counts.className = "tmt-ui-shell-counts";
+			for (const badge of badges) counts.append(count$2(document, badge));
+			if (waiting) counts.append(attention(document));
+			if (total) counts.append(count$2(document, total.text));
+			anchor.append(counts);
+		}
+		if (item.leading || badges.length || shown.length) {
+			const summary = badges.length ? badges.join(", ") : [total && (item.totalLabel ?? `${item.total ?? total.text} total`), waiting && `${waiting.text} need you`].filter(Boolean).join(", ");
+			const details = [
+				item.leading?.label,
+				summary,
+				item.note
+			].filter(Boolean).join(" · ");
+			anchor.setAttribute("aria-label", `${item.label}${item.emphasis === "unread" ? " unread" : ""} · ${details}`);
+			anchor.title = details;
+			tipFor(anchor, `${item.label} · ${anchor.title}`);
+		}
+		return anchor;
+	};
+	const command = (className, action, activate, mark) => {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = className;
+		button.title = action.disabledReason ?? action.label;
+		button.disabled = action.disabledReason !== void 0;
+		if (mark) {
+			button.setAttribute("aria-label", action.label);
+			button.append(icon(document, mark));
+			tipFor(button, action.label);
+		} else button.textContent = action.label;
+		const turn = keyTurn("task");
+		const recordKey = (event) => {
+			if (event.key === "Enter" && event.type === "keydown" || event.key === " " && event.type === "keyup") turn.record(event);
+		};
+		button.addEventListener("keydown", recordKey);
+		button.addEventListener("keyup", recordKey);
+		button.onclick = (event) => {
+			const admitted = turn.admit(event);
+			if (event.defaultPrevented || !admitted || button.disabled) return;
+			setOpen(false);
+			activate();
+		};
+		return button;
+	};
+	const announcement = document.createElement("div");
+	announcement.className = "tmt-ui-visually-hidden";
+	announcement.setAttribute("role", "status");
+	announcement.setAttribute("aria-live", "polite");
+	announcement.setAttribute("aria-atomic", "true");
+	let menuInteractions = [];
+	const interactions = (current) => {
+		const controls = createShellMenuInteractions(current, (name) => icon(document, name), (action) => {
+			setOpen(false);
+			action.onActivate();
+		}, (message) => {
+			announcement.textContent = message;
+		});
+		menuInteractions.push(controls);
+		return controls;
+	};
+	const disclose = (row, item, index, selected) => {
+		const live = () => latest.menu?.groups[index]?.items.find((entry) => entry.id === item.id);
+		const expanded = item.expanded === true;
+		row.classList.add("tmt-ui-rail-menu-row");
+		row.dataset.disclosure = expanded ? "open" : "closed";
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "tmt-ui-rail-group-action tmt-ui-rail-disclosure";
+		button.dataset.railPart = "disclosure";
+		button.setAttribute("aria-expanded", String(expanded));
+		button.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${item.label}`);
+		button.append(icon(document, "chevron-right"));
+		button.onclick = () => live()?.toggle?.();
+		row.append(button);
+		if (!expanded) return;
+		const children = document.createElement("ul");
+		children.className = "tmt-ui-rail-sub-children";
+		children.id = `tmt-ui-rail-children-${++branchIds}`;
+		children.setAttribute("aria-label", item.label);
+		button.setAttribute("aria-controls", children.id);
+		for (const child of item.children) {
+			const childRow = document.createElement("li");
+			const link = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", child, selected);
+			childRow.classList.add("tmt-ui-rail-menu-row");
+			childRow.dataset.menuItem = child.id;
+			childRow.dataset.menuGroup = String(index);
+			link.dataset.railPart = "link";
+			childRow.append(link);
+			if (child.actions?.length) interactions(() => {
+				const branch = live()?.children;
+				return branch ? { items: [...branch] } : void 0;
+			}).decorate(childRow, link, child);
+			children.append(childRow);
+		}
+		row.append(children);
+	};
+	const walk = (list) => list.addEventListener("keydown", (event) => {
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		const row = event.target.closest("li");
+		const link = row?.querySelector(":scope > a");
+		if (!row || !link) return;
+		const disclosure = row.querySelector(":scope > .tmt-ui-rail-disclosure");
+		const open = disclosure?.getAttribute("aria-expanded") === "true";
+		const branch = row.parentElement?.classList.contains("tmt-ui-rail-sub-children") ? row.parentElement.parentElement?.querySelector(":scope > a") : void 0;
+		let next;
+		if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+			const links = [...list.querySelectorAll("a.tmt-ui-rail-sub-item")];
+			next = links[links.indexOf(link) + (event.key === "ArrowUp" ? -1 : 1)];
+			event.preventDefault();
+		} else if (list.classList.contains("tmt-ui-rail-leading") && (event.key === "Home" || event.key === "End")) {
+			const links = list.querySelectorAll("a.tmt-ui-rail-sub-item");
+			next = links[event.key === "Home" ? 0 : links.length - 1];
+			event.preventDefault();
+		} else if (event.key === "ArrowRight" && disclosure) {
+			event.preventDefault();
+			if (open) next = row.querySelector(":scope > ul a");
+			else disclosure.click();
+		} else if (event.key === "ArrowLeft" && (open || branch)) {
+			event.preventDefault();
+			if (open) disclosure.click();
+			else next = branch;
+		}
+		next?.focus();
+	});
+	const nested = (menuView, selected, leading = false) => {
+		if (menuView.placeholder) return blankMenu(menuView.placeholder);
+		const list = document.createElement("ul");
+		list.className = "tmt-ui-rail-sub";
+		list.setAttribute("aria-label", menuView.title);
+		walk(list);
+		menuView.groups.forEach((group, index) => {
+			if (Boolean(group.leading) !== leading) return;
+			const controls = group.reorder || group.items.some((item) => item.actions?.length) ? interactions(() => latest.menu?.groups[index]) : void 0;
+			let entries = list;
+			if (group.label || group.action) {
+				const section = document.createElement("li");
+				const heading = document.createElement("div");
+				heading.className = "tmt-ui-rail-sub-group";
+				const label = document.createElement("span");
+				label.textContent = group.label ?? "";
+				label.title = group.label ?? "";
+				heading.append(label);
+				if (group.action) heading.append(command(`tmt-ui-rail-group-action${group.action.icon ? "" : " tmt-ui-rail-group-text-action"}`, group.action, () => latest.menu?.groups[index]?.action?.onActivate(), group.action.icon));
+				entries = document.createElement("ul");
+				entries.className = "tmt-ui-rail-sub-items";
+				if (group.label) entries.setAttribute("aria-label", group.label);
+				section.append(heading, entries);
+				list.append(section);
+			}
+			if (group.alert) {
+				const row = document.createElement("li");
+				row.className = "tmt-ui-rail-alert";
+				row.setAttribute("role", "alert");
+				const message = document.createElement("span");
+				message.textContent = group.alert.message;
+				row.append(message, command("tmt-ui-rail-group-action", group.alert.retry, () => latest.menu?.groups[index]?.alert?.retry.onActivate()));
+				entries.append(row);
+			}
+			for (const item of group.items) {
+				const row = document.createElement("li");
+				const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", item, selected, group.fallbackIcon);
+				row.dataset.menuItem = item.id;
+				row.dataset.menuGroup = String(index);
+				anchor.dataset.railPart = "link";
+				row.append(anchor);
+				if (item.actions?.length || group.reorder) controls?.decorate(row, anchor, item);
+				if (item.children?.length) disclose(row, item, index, selected);
+				entries.append(row);
+			}
+			if (group.add) {
+				const row = document.createElement("li");
+				const add = command("tmt-ui-rail-sub-item tmt-ui-rail-add", group.add, () => latest.menu?.groups[index]?.add?.onActivate());
+				add.prepend(icon(document, "plus"));
+				row.append(add);
+				entries.append(row);
+			}
+		});
+		if (!leading && menuView.settings) {
+			const row = document.createElement("li");
+			row.className = "tmt-ui-rail-settings";
+			const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", menuView.settings, selected);
+			row.dataset.menuGroup = "settings";
+			row.append(anchor);
+			if (menuView.settings.actions?.length) interactions(() => latest.menu?.settings ? { items: [latest.menu.settings] } : void 0).decorate(row, anchor, menuView.settings);
+			list.append(row);
+		}
+		return list;
+	};
+	const railList = (items, current, selected, extra, pages) => {
+		const list = document.createElement("ul");
+		list.className = extra ? `tmt-ui-rail-items ${extra}` : "tmt-ui-rail-items";
+		for (const item of items) {
+			const anchor = link("tmt-ui-rail-item", item, item === current && !selected);
+			if (item === current) anchor.dataset.moduleCurrent = "";
+			const badge = item.count?.needsYou && item.count.text !== "0" ? item.count : void 0;
+			if (badge) anchor.setAttribute("aria-label", `${item.label}, ${badge.text}${badge.text === "1" ? " needs you" : " need you"}`);
+			anchor.title = item.note ?? item.label;
+			if (item.note && !badge) tipFor(anchor, `${item.label}: ${item.note}`);
+			const label = document.createElement("span");
+			label.className = "tmt-ui-rail-label";
+			label.textContent = item.label;
+			anchor.append(icon(document, item.icon), label);
+			if (badge) {
+				anchor.append(attention(document));
+				tipFor(anchor, `${item.label}, ${badge.text} need you${item.note ? `: ${item.note}` : ""}`);
+			}
+			const row = document.createElement("li");
+			row.append(anchor);
+			if (item === current && item.id !== "home" && pages && (pages.placeholder || pages.settings || pages.groups.some((group) => !group.leading))) row.append(nested(pages, selected));
+			list.append(row);
+		}
+		return list;
+	};
+	let shown = "";
+	const render = (next) => {
+		latest = next;
+		const here = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
+		openModule.textContent = here?.label ?? "Home";
+		const machineName = next.rail.machineName?.trim();
+		machine.textContent = machineName ? `· ${machineName}` : "";
+		machine.hidden = !machineName;
+		syncPairing();
+		const key = JSON.stringify([next, next.menu?.groups.map((group) => Boolean(group.reorder))], (_key, value) => value instanceof Element ? value.outerHTML : value instanceof Node ? value.textContent : value);
+		if (key === shown) return;
+		shown = key;
+		const focused = rail.contains(document.activeElement) ? document.activeElement : void 0;
+		const owner = focused?.closest("[data-menu-item]");
+		const focus = owner ? {
+			id: owner.dataset.menuItem,
+			group: owner.dataset.menuGroup,
+			part: focused?.dataset.railPart
+		} : void 0;
+		const previous = menuInteractions;
+		menuInteractions = [];
+		const current = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
+		const selected = current ? visibleCurrent(next.menu) : void 0;
+		const leading = next.menu?.groups.some((group) => group.leading) ? nested(next.menu, selected, true) : void 0;
+		leading?.classList.add("tmt-ui-rail-items", "tmt-ui-rail-leading");
+		const lists = [
+			...leading ? [leading] : [],
+			railList(next.rail.main, current, selected, void 0, next.menu),
+			railList(next.rail.bottom, current, selected, "tmt-ui-rail-bottom", next.menu)
+		];
+		const live = [...rail.querySelectorAll(":scope > ul.tmt-ui-rail-items, :scope > * > ul.tmt-ui-rail-items")];
+		const pairs = lists.flatMap((list, index) => {
+			const shown = live[index];
+			return shown ? [[shown, list]] : [];
+		});
+		if (live.length === lists.length && pairs.length === lists.length && pairs.every(([shown, list]) => sameShape(shown, list))) {
+			for (const [shown, list] of pairs) patchShape(shown, list);
+			for (const controls of menuInteractions) controls.dispose();
+			menuInteractions = previous;
+			root.dataset.menu = next.menu ? "shown" : "none";
+			if (tipAnchor?.isConnected) showTip(tipAnchor);
+			return;
+		}
+		for (const controls of previous) controls.dispose();
+		hideTip();
+		const railTop = rail.scrollTop;
+		foot.replaceChildren(lists.at(-1), themes, pairing);
+		rail.replaceChildren(brand, ...leading ? [leading] : [], railSearch, lists.at(-2), foot);
+		rail.scrollTop = railTop;
+		syncRailScroll();
+		root.dataset.menu = next.menu ? "shown" : "none";
+		menu.replaceChildren();
+		if (next.menu?.groups.some((group) => group.reorder)) {
+			if (!announcement.isConnected) root.append(announcement);
+		} else announcement.remove();
+		if (focus) {
+			const restored = [...rail.querySelectorAll("[data-rail-part]")].find((element) => {
+				const row = element.closest("[data-menu-item]");
+				return row !== null && row.dataset.menuItem === focus.id && row.dataset.menuGroup === focus.group && element.dataset.railPart === focus.part;
+			});
+			if (restored && restored.getClientRects().length) {
+				restored.focus({ preventScroll: true });
+				restored.scrollIntoView({ block: "nearest" });
+			}
+		}
+	};
+	render(view);
+	/** The menu list measured last: an update that keeps it drew the same rows. */
+	let measured;
+	return {
+		setCommonControls: topBar.setCommonControls,
+		topBarReady: topBar.topBarReady,
+		setTopBar: topBar.setTopBar,
+		clearTopBar: topBar.clear,
+		update: render,
+		menuGeometry() {
+			const list = rail.querySelector("ul.tmt-ui-rail-sub:not([data-placeholder], .tmt-ui-rail-leading)");
+			if (!list?.getClientRects().length || list === measured) return void 0;
+			measured = list;
+			return geometryOf(list);
+		},
+		dispose() {
+			for (const controls of menuInteractions) controls.dispose();
+			menuInteractions = [];
+			announcement.remove();
+			topBar.dispose();
+			watchChrome?.disconnect();
+			watchBar.disconnect();
+			root.style.removeProperty("--tmt-ui-shell-bar-height");
+			root.style.removeProperty("--tmt-ui-shell-open-width");
+			root.style.removeProperty("--tmt-ui-shell-pill-top");
+			root.style.removeProperty("--tmt-ui-shell-pill-inline-end");
+			document.removeEventListener("keydown", close);
+			document.removeEventListener("pointerdown", outside);
+			observeTheme.disconnect();
+			setOpen(false);
+			hideTip();
+			open.remove();
+			tip.remove();
+			rail.removeEventListener("scroll", syncRailScroll);
+			rail.remove();
+			menu.remove();
+		}
+	};
+}
+var units = (pixels) => Math.round(pixels * 64);
+var tall = (element) => units(element.getBoundingClientRect().height);
+/** The drawn menu `list` as `blankMenu` draws it back: its sections, each row's own height (above
+* any children) and depth, and the settings row. Heading-less groups draw their rows straight into
+* the list, so a run of them is one group here; it draws the same. */
+function geometryOf(list) {
+	const rows = (items) => [...items].flatMap((row) => {
+		const children = row.querySelector(":scope > .tmt-ui-rail-sub-children");
+		if (!children) return [{
+			height: tall(row),
+			depth: 0
+		}];
+		return [{
+			height: units(children.getBoundingClientRect().top - parseFloat(getComputedStyle(children).marginTop) - row.getBoundingClientRect().top),
+			depth: 0
+		}, ...[...children.children].map((child) => ({
+			height: tall(child),
+			depth: 1
+		}))];
+	});
+	const groups = [];
+	let settings = null;
+	let loose;
+	for (const item of list.children) {
+		const heading = item.querySelector(":scope > .tmt-ui-rail-sub-group");
+		const entries = item.querySelector(":scope > .tmt-ui-rail-sub-items");
+		if (item.classList.contains("tmt-ui-rail-settings")) settings = tall(item);
+		else if (heading && entries) {
+			loose = void 0;
+			groups.push({
+				head: tall(heading),
+				rows: rows(entries.children)
+			});
+		} else {
+			if (!loose) groups.push(loose = {
+				head: null,
+				rows: []
+			});
+			loose.rows.push(...rows([item]));
+		}
+	}
+	return {
+		groups,
+		settings
+	};
+}
+/** A block exactly `height` layout units tall, padding and border included. */
+function sized(tag, height, className) {
+	const block = document.createElement(tag);
+	if (className) block.className = className;
+	block.style.boxSizing = "border-box";
+	block.style.minHeight = "0";
+	block.style.height = `${height / 64}px`;
+	return block;
+}
+/** Blank, inert rows of exactly `geometry`, in the real tree's lists so its gaps are the same. */
+function blankMenu(geometry) {
+	const list = document.createElement("ul");
+	list.className = "tmt-ui-rail-sub";
+	list.dataset.placeholder = "";
+	list.setAttribute("aria-hidden", "true");
+	list.inert = true;
+	for (const group of geometry.groups) {
+		let entries = list;
+		if (group.head !== null) {
+			const section = document.createElement("li");
+			entries = document.createElement("ul");
+			entries.className = "tmt-ui-rail-sub-items";
+			section.append(sized("div", group.head, "tmt-ui-rail-sub-group"), entries);
+			list.append(section);
+		}
+		const branches = [];
+		for (const { height, depth } of group.rows) if (depth === 1 && branches.length) branches.at(-1).children.push(height);
+		else branches.push({
+			height,
+			children: []
+		});
+		for (const { height, children } of branches) {
+			if (!children.length) {
+				entries.append(sized("li", height));
+				continue;
+			}
+			const row = document.createElement("li");
+			const nested = document.createElement("ul");
+			nested.className = "tmt-ui-rail-sub-children";
+			nested.append(...children.map((child) => sized("li", child)));
+			row.append(sized("div", height), nested);
+			entries.append(row);
+		}
+	}
+	if (geometry.settings !== null) list.append(sized("li", geometry.settings, "tmt-ui-rail-settings"));
+	return list;
+}
+/** What an update may change on a kept rail node; anything else is a different rail. */
+var PATCHED = /* @__PURE__ */ new Set([
+	"aria-current",
+	"aria-label",
+	"aria-disabled",
+	"data-module-current",
+	"data-note",
+	"data-emphasis",
+	"href",
+	"title"
+]);
+/** Build-local names: a kept node keeps its own, which its partner already points at. */
+var LOCAL = /* @__PURE__ */ new Set(["id", "aria-controls"]);
+var ownAttributes = (element) => element.getAttributeNames().filter((name) => !PATCHED.has(name) && !LOCAL.has(name)).map((name) => `${name}=${element.getAttribute(name)}`).join("\n");
+/** Whether `next` has the live node's elements, in order, with the same fixed attributes. */
+function sameShape(live, next) {
+	if (live.nodeType !== next.nodeType || live.childNodes.length !== next.childNodes.length) return false;
+	if (live instanceof Element && next instanceof Element) {
+		if (live.localName !== next.localName || ownAttributes(live) !== ownAttributes(next)) return false;
+	}
+	return [...live.childNodes].every((child, index) => sameShape(child, next.childNodes[index]));
+}
+/** Brings a same-shape live node to `next`: its changeable attributes and its text. */
+function patchShape(live, next) {
+	if (live instanceof Element && next instanceof Element) for (const name of PATCHED) {
+		const value = next.getAttribute(name);
+		if (value === null) live.removeAttribute(name);
+		else if (live.getAttribute(name) !== value) live.setAttribute(name, value);
+	}
+	else if (live.nodeValue !== next.nodeValue) live.nodeValue = next.nodeValue;
+	live.childNodes.forEach((child, index) => patchShape(child, next.childNodes[index]));
+}
+//#endregion
+//#region src/remote-shell.ts
+/** Remote's routes inside the one TMT web app (design/browser-ui `shell-host.ts`). */
+/** Routes supply plain title segments; the shared leaf owns layout and phone truncation. */
+function setRouteTitle(slot, title, ancestors = [], documentTitle = title, chips = [], hiddenTitle = documentTitle) {
+	if (!slot.topBarReady()) return;
+	slot.setTitle(documentTitle);
+	const target = slot.setTopBar().title;
+	const visible = Boolean(title || ancestors.length);
+	const label = visible ? [...ancestors, title].filter(Boolean).join(" / ") : hiddenTitle;
+	const existing = target.querySelector("h1");
+	if (existing?.getAttribute("aria-label") === label && existing.classList.contains("tmt-ui-visually-hidden") === !visible && (target.querySelector(".tmt-ui-topbar-title-chips")?.textContent ?? "") === chips.join("")) return;
+	if (existing?.getAttribute("aria-label") !== label || existing.classList.contains("tmt-ui-visually-hidden") !== !visible) {
+		const heading = document.createElement("h1");
+		heading.setAttribute("aria-label", label);
+		heading.tabIndex = -1;
+		if (!visible) {
+			heading.className = "tmt-ui-visually-hidden";
+			heading.textContent = label;
+		} else {
+			if (ancestors.length) {
+				const prefix = document.createElement("span");
+				prefix.className = "tmt-ui-topbar-title-prefix";
+				prefix.textContent = `${ancestors.join(" / ")} / `;
+				heading.append(prefix);
+			}
+			const current = document.createElement("span");
+			current.className = "tmt-ui-topbar-title-current";
+			current.textContent = title;
+			heading.append(current);
+		}
+		target.replaceChildren(heading);
+	}
+	const group = document.createElement("span");
+	group.className = "tmt-ui-topbar-title-chips";
+	for (const text of chips) {
+		const chip = document.createElement("span");
+		chip.className = "tmt-ui-chip";
+		const label = document.createElement("span");
+		label.className = "tmt-ui-chip-label";
+		label.textContent = text;
+		chip.append(label);
+		group.append(chip);
+	}
+	target.querySelector(".tmt-ui-topbar-title-chips")?.remove();
+	if (chips.length) target.append(group);
+}
+var current;
+/** The mounted route's part of the one shell, or undefined outside the app (unit tests). */
+function remoteShell() {
+	return current;
+}
+/** Give Remote's page code the mounted route's slot and lifetime; `undefined` when it unmounts. */
+function hostRemote(slot, signal, observedSession, holdNavigation, connection) {
+	current = slot && signal && {
+		setMenu: (menu, select) => slot.setMenu(menu, select),
+		navigate: (href, options) => slot.navigate(href, options),
+		setTitle: (title, ancestors, documentTitle, chips, hiddenTitle) => setRouteTitle(slot, title, ancestors, documentTitle, chips, hiddenTitle),
+		describe: (address) => slot.describe(address),
+		described: (listener) => slot.described(listener),
+		observedSession: (session) => {
+			if (!signal.aborted) observedSession?.(session);
+		},
+		session: connection ? () => connection.get(signal) : void 0,
+		forgetSession: connection ? (session) => connection.forget(session) : void 0,
+		holdNavigation: (reason) => {
+			if (!signal.aborted) holdNavigation?.(reason);
+		},
+		signal
+	};
+}
+/** A shared list row (`tmt-ui-list*`): mark, linked title, then its detail as metadata. */
+function row$1(href, mark, title, detail) {
+	const item = document.createElement("li");
+	item.className = "tmt-ui-list-row";
+	item.dataset.leading = "";
+	const sign = document.createElement("div");
+	sign.className = "tmt-ui-list-leading";
+	sign.setAttribute("aria-hidden", "true");
+	sign.textContent = mark;
+	if (mark === "◆") sign.dataset.tone = "waiting";
+	const name = document.createElement("div");
+	name.className = "tmt-ui-list-title";
+	const link = document.createElement("a");
+	link.href = href;
+	link.textContent = title;
+	name.append(link);
+	const meta = document.createElement("div");
+	meta.className = "tmt-ui-list-meta";
+	const more = document.createElement("div");
+	more.className = "tmt-ui-list-updated";
+	more.textContent = detail;
+	meta.append(more);
+	item.append(sign, name, meta);
+	return item;
+}
+/** One Needs-you row per module with a count and a waiting pairing offer; no per-item list until
+* modules publish items. Recent pages are the modules' described home cards. `open` turns a
+* module's described path into where this app opens it. */
+function homePage(shell, open) {
+	const needs = document.getElementById("home-needs");
+	const note = document.getElementById("home-needs-note");
+	const recent = document.getElementById("home-recent");
+	const recentBlock = document.getElementById("home-recent-block");
+	if (!needs || !note || !recent || !recentBlock) return;
+	const offer = fetch("/sdk/pair-offer", { cache: "no-store" }).then((response) => response.status === 200).catch(() => false);
+	shell.described(async (answer) => {
+		const claimed = claimedHome(answer);
+		if (claimed) return shell.navigate(open(claimed), { replace: true });
+		const rows = [];
+		for (const module of answer?.modules ?? []) if (module.needsYou) rows.push(row$1(open(module.rail.path), "◆", `${module.needsYou} in ${module.rail.label}`, "Needs you"));
+		if (await offer) rows.push(row$1(new URL("/remote/pair", location.href).href, "◆", "A device is waiting to pair", "Remote · confirm the four words in the terminal"));
+		needs.replaceChildren(...rows);
+		if (answer) note.textContent = rows.length ? "" : "Nothing needs you.";
+		else {
+			const pair = Object.assign(document.createElement("a"), {
+				href: "/remote/",
+				textContent: "Pair this browser"
+			});
+			note.replaceChildren(pair, " in Remote to see what needs you.");
+		}
+		note.hidden = !note.textContent;
+		const cards = (answer?.modules ?? []).flatMap((module) => (module.home ?? []).map((card) => row$1(open(card.path), "▤", card.title, module.rail.label)));
+		recent.replaceChildren(...cards);
+		recentBlock.hidden = cards.length === 0;
+	});
+}
+//#endregion
+//#region src/remote-menu.ts
+function remoteMenu(actions, shell = remoteShell()) {
+	if (!shell) return () => {};
+	const href = (view) => new URL(remotePath(view), location.href).href;
+	let projection;
+	let people;
+	function paint() {
+		const view = projection?.current.connection;
+		const showing = remoteItem(location.pathname)?.id;
+		const recovery = view?.action;
+		const items = REMOTE_ITEMS.map((route) => {
+			return {
+				id: route.id,
+				label: route.label,
+				href: href(route.id),
+				current: route.id === showing,
+				total: route.id === "remotes" ? projection?.rows.length : route.id === "members" ? people : void 0,
+				totalLabel: route.id === "members" && people ? `${people} ${people === 1 ? "person" : "people"}` : void 0
+			};
+		});
+		shell.setMenu({
+			title: "Remote",
+			groups: [{
+				leading: true,
+				label: "This Remote",
+				items,
+				action: recovery ? {
+					icon: "link",
+					label: recovery,
+					onActivate: () => actions.recover(recovery)
+				} : void 0
+			}]
+		});
+	}
+	paint();
+	window.addEventListener("popstate", paint, { signal: shell.signal });
+	const refresh = () => {
+		paint();
+		actions.refresh();
+	};
+	const entered = (event) => {
+		const menu = event.target?.closest?.(".tmt-ui-module-menu, .tmt-ui-rail-sub");
+		if (menu && !menu.contains(event.relatedTarget)) refresh();
+	};
+	document.addEventListener("pointerover", entered, { signal: shell.signal });
+	document.addEventListener("focusin", entered, { signal: shell.signal });
+	return (next, memberCount) => {
+		projection = next;
+		people = memberCount;
+		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
+		paint();
+	};
+}
+//#endregion
 //#region ../../../../design/browser-ui/src/overlay.ts
 /** Modified, repeated and composing keys cannot dismiss an actionable layer. */
 function admitsOverlayEscape(event) {
@@ -4376,1833 +3243,6 @@ function mountBrowserMenu(container, initial) {
 	};
 }
 //#endregion
-//#region ../../../../design/browser-ui/src/theme.ts
-/**
-* The per-browser colour theme (#3937). The tokens answer to `data-theme` on the root: `light` and
-* `dark` pin a theme, and no attribute follows the device (`prefers-color-scheme`). The choice is
-* stored in this browser only; storage that is blocked or full never breaks the page, which then
-* follows the device.
-*/
-var THEMES = [
-	"system",
-	"light",
-	"dark"
-];
-var themeStorageKey = "tmt-ui-theme";
-function browserStore() {
-	try {
-		return globalThis.localStorage;
-	} catch {
-		return;
-	}
-}
-/** The stored choice; `system` when none is stored, storage is blocked or the value is unknown. */
-function storedTheme(store = browserStore()) {
-	try {
-		const value = store?.getItem(themeStorageKey);
-		return THEMES.find((theme) => theme === value) ?? "system";
-	} catch {
-		return "system";
-	}
-}
-/** Set the root's theme for a choice: `system` leaves the tokens to the device. */
-function applyTheme(choice, root = document.documentElement) {
-	if (choice === "system") root.removeAttribute("data-theme");
-	else root.setAttribute("data-theme", choice);
-}
-/** Apply the stored choice; call once when the app starts, before the first paint of a page. */
-function applyStoredTheme(root, store) {
-	applyTheme(storedTheme(store), root);
-}
-/** Store a choice for this browser and apply it now. `system` clears the stored choice. */
-function setStoredTheme(choice, root, store = browserStore()) {
-	try {
-		if (choice === "system") store?.removeItem(themeStorageKey);
-		else store?.setItem(themeStorageKey, choice);
-	} catch {}
-	applyTheme(choice, root);
-}
-//#endregion
-//#region ../../../../design/browser-ui/src/scoped-modal.ts
-var states = /* @__PURE__ */ new WeakMap();
-function apply(scope, state) {
-	for (const [node, inert] of state.originalInert) if (inert === null) node.removeAttribute("inert");
-	else node.setAttribute("inert", inert);
-	state.originalInert.clear();
-	const dialog = state.stack.at(-1);
-	if (!dialog) return;
-	for (let child = dialog; child && child !== scope;) {
-		const parent = child.parentElement;
-		if (!parent) break;
-		for (const sibling of parent.children) {
-			if (sibling === child) continue;
-			if (sibling === child.previousElementSibling && (sibling.matches("[data-tmt-ds-scrim]") || sibling.querySelector("[data-tmt-ds-scrim]"))) continue;
-			if (!state.originalInert.has(sibling)) state.originalInert.set(sibling, sibling.getAttribute("inert"));
-			sibling.setAttribute("inert", "");
-		}
-		child = parent;
-	}
-}
-/** The returned cleanup restores the prior state and can safely be called more than once. */
-function enterScopedModal(scope, dialog) {
-	if (!scope.contains(dialog)) throw new Error("Scoped modal must belong to its scope");
-	let state = states.get(scope);
-	if (!state) {
-		state = {
-			stack: [],
-			originalInert: /* @__PURE__ */ new Map(),
-			overflow: scope.style.getPropertyValue("overflow"),
-			overflowPriority: scope.style.getPropertyPriority("overflow")
-		};
-		states.set(scope, state);
-		scope.style.setProperty("overflow", "hidden");
-	}
-	const owner = state;
-	owner.stack.push(dialog);
-	apply(scope, owner);
-	let active = true;
-	return () => {
-		if (!active) return;
-		active = false;
-		const index = owner.stack.lastIndexOf(dialog);
-		if (index >= 0) owner.stack.splice(index, 1);
-		apply(scope, owner);
-		if (!owner.stack.length) {
-			if (owner.overflow) scope.style.setProperty("overflow", owner.overflow, owner.overflowPriority);
-			else scope.style.removeProperty("overflow");
-			states.delete(scope);
-		}
-	};
-}
-/** Keep Tab inside the active modal only while keyboard focus is already in its scope. */
-function trapScopedTab(event, dialog) {
-	if (event.key !== "Tab" || event.defaultPrevented) return;
-	const scope = dialog.closest("[data-tmt-ds-scope]");
-	if (scope && states.get(scope)?.stack.at(-1) !== dialog) return;
-	const nodes = [...dialog.querySelectorAll("a[href], button, input, select, textarea, [tabindex]:not([tabindex=\"-1\"])")].filter((node) => node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[inert]") && node.getClientRects().length > 0 && node.ownerDocument.defaultView?.getComputedStyle(node).visibility !== "hidden");
-	if (!nodes.length) {
-		event.preventDefault();
-		dialog.focus();
-		return;
-	}
-	const active = dialog.ownerDocument.activeElement;
-	const first = nodes[0];
-	const last = nodes[nodes.length - 1];
-	const index = nodes.findIndex((node) => node === active);
-	if (event.shiftKey && index <= 0) {
-		event.preventDefault();
-		last.focus();
-	} else if (!event.shiftKey && (index < 0 || index === nodes.length - 1)) {
-		event.preventDefault();
-		first.focus();
-	}
-}
-//#endregion
-//#region ../../../../design/browser-ui/src/topbar.ts
-/** Internal renderer shared by native and React shells. */
-function createShellTopBar(root, bar, navigation, railSearch, layerHost, goTo) {
-	const document = root.ownerDocument;
-	const view = document.defaultView;
-	let options;
-	let disposed = false;
-	let active;
-	const validate = (next) => {
-		const remote = next.remote;
-		if (remote.kind === "confirmed" && (!Number.isSafeInteger(remote.liveSessions) || remote.liveSessions < 0)) throw new Error("Remote live-session count must be a non-negative integer");
-	};
-	const clear = () => {
-		active?.dispose();
-		active = void 0;
-	};
-	const shortcutKeys = () => /Mac|iPhone|iPad|iPod/.test(view.navigator.platform);
-	let openFromRail = (opener) => void options?.openSearch(opener);
-	const sidebarSearch = railSearch && document.createElement("button");
-	if (railSearch && sidebarSearch) {
-		const command = shortcutKeys();
-		sidebarSearch.type = "button";
-		sidebarSearch.className = "tmt-ui-rail-search";
-		sidebarSearch.setAttribute("aria-label", "Search TMT");
-		sidebarSearch.setAttribute("aria-haspopup", "dialog");
-		sidebarSearch.setAttribute("aria-keyshortcuts", command ? "Meta+K" : "Control+K");
-		const sidebarLabel = document.createElement("span");
-		sidebarLabel.className = "tmt-ui-rail-label";
-		sidebarLabel.textContent = "Search";
-		const sidebarHint = document.createElement("kbd");
-		sidebarHint.textContent = command ? "⌘K" : "Ctrl K";
-		sidebarSearch.append(createIcon("search", document), sidebarLabel, sidebarHint);
-		sidebarSearch.onclick = (event) => {
-			if (event.isTrusted) openFromRail(sidebarSearch);
-		};
-	}
-	function mount() {
-		const header = document.createElement("header");
-		header.className = "tmt-ui-topbar";
-		header.setAttribute("aria-label", "TMT");
-		const left = document.createElement("div");
-		left.className = "tmt-ui-topbar-navigation";
-		left.append(navigation);
-		const title = document.createElement("div");
-		title.className = "tmt-ui-topbar-title";
-		const right = document.createElement("div");
-		right.className = "tmt-ui-topbar-controls";
-		const statusSlot = document.createElement("div");
-		statusSlot.className = "tmt-ui-topbar-status";
-		const actions = document.createElement("div");
-		actions.className = "tmt-ui-topbar-actions";
-		const common = document.createElement("div");
-		common.className = "tmt-ui-topbar-common";
-		common.setAttribute("role", "group");
-		common.setAttribute("aria-label", "TMT controls");
-		const theme = document.createElement("span");
-		const search = document.createElement("button");
-		search.type = "button";
-		search.className = `${browserUiClasses.action} ${browserUiClasses.iconActionControl} tmt-ui-topbar-search`;
-		search.dataset.variant = "text";
-		search.setAttribute("aria-label", "Search TMT");
-		search.setAttribute("aria-haspopup", "dialog");
-		const command = shortcutKeys();
-		search.setAttribute("aria-keyshortcuts", command ? "Meta+K" : "Control+K");
-		const searchMark = document.createElement("span");
-		searchMark.className = browserUiClasses.iconActionIcon;
-		searchMark.setAttribute("aria-hidden", "true");
-		const hint = document.createElement("kbd");
-		hint.textContent = command ? "⌘K" : "Ctrl K";
-		searchMark.append(createIcon("search", document), hint);
-		search.append(searchMark);
-		const remote = document.createElement("button");
-		remote.type = "button";
-		remote.setAttribute("aria-haspopup", "dialog");
-		remote.className = `${browserUiClasses.action} ${browserUiClasses.iconActionControl} tmt-ui-topbar-remote`;
-		remote.dataset.variant = "text";
-		const remoteMark = document.createElement("span");
-		remoteMark.className = browserUiClasses.iconActionIcon;
-		remoteMark.setAttribute("aria-hidden", "true");
-		remoteMark.append(createIcon("monitor-smartphone", document));
-		const badge = document.createElement("span");
-		badge.className = browserUiClasses.count;
-		badge.setAttribute("aria-hidden", "true");
-		remote.append(remoteMark, badge);
-		const help = (control, label) => {
-			const wrapper = document.createElement("span");
-			wrapper.className = browserUiClasses.iconAction;
-			const tooltip = document.createElement("span");
-			tooltip.className = browserUiClasses.iconActionTooltip;
-			tooltip.setAttribute("popover", "manual");
-			tooltip.setAttribute("aria-hidden", "true");
-			const text = document.createElement("span");
-			text.className = browserUiClasses.iconActionTooltipLabel;
-			text.textContent = label;
-			tooltip.append(text);
-			wrapper.append(control, tooltip);
-			return {
-				wrapper,
-				text,
-				binding: bindIconActionTooltip(wrapper, control, tooltip)
-			};
-		};
-		const searchHelp = help(search, "Search TMT");
-		const remoteHelp = help(remote, "Remote: session count unconfirmed");
-		left.append(searchHelp.wrapper, title);
-		common.append(...goTo ? [goTo] : [], theme, remoteHelp.wrapper);
-		right.append(statusSlot, common, actions);
-		header.append(left, right);
-		const scope = layerHost?.root;
-		const themeRoot = scope ?? document.documentElement;
-		const choice = () => {
-			const explicit = themeRoot.getAttribute("data-theme");
-			return explicit === "light" || explicit === "dark" ? explicit : "system";
-		};
-		const themeOptions = () => ({
-			label: `Theme: ${choice()}`,
-			icon: createIcon("sun", document),
-			items: THEMES.map((key) => ({
-				key,
-				label: key === "system" ? "System" : key === "light" ? "Light" : "Dark",
-				checked: choice() === key
-			})),
-			onSelect: (key) => scope ? applyTheme(key, scope) : setStoredTheme(key, document.documentElement)
-		});
-		const themeMenu = mountBrowserMenu(theme, themeOptions());
-		const observeTheme = new MutationObserver(() => themeMenu.update(themeOptions()));
-		observeTheme.observe(themeRoot, {
-			attributes: true,
-			attributeFilter: ["data-theme"]
-		});
-		const dialog = document.createElement("dialog");
-		dialog.className = browserUiClasses.dialog;
-		dialog.setAttribute("aria-label", "Remote");
-		const dialogHeader = document.createElement("header");
-		dialogHeader.className = browserUiClasses.dialogHeader;
-		const heading = document.createElement("h2");
-		heading.textContent = "Remote";
-		dialogHeader.append(heading);
-		const body = document.createElement("div");
-		body.className = browserUiClasses.dialogBody;
-		const connection = document.createElement("p");
-		const settings = document.createElement("a");
-		settings.textContent = "Remote settings";
-		body.append(connection, settings);
-		const footer = document.createElement("footer");
-		footer.className = browserUiClasses.dialogActions;
-		const close = document.createElement("button");
-		close.type = "button";
-		close.className = browserUiClasses.action;
-		close.dataset.variant = "secondary";
-		close.textContent = "Close";
-		footer.append(close);
-		dialog.append(dialogHeader, body, footer);
-		let origin = null;
-		let releaseScope;
-		let scrim;
-		const dismiss = () => {
-			if (!dialog.open) return;
-			dialog.close();
-			releaseScope?.();
-			releaseScope = void 0;
-			scrim?.remove();
-			scrim = void 0;
-			dialog.remove();
-			restoreOverlayFocus(origin, () => remote);
-		};
-		remote.onclick = (event) => {
-			if (!event.isTrusted || dialog.open) return;
-			themeMenu.close();
-			remoteHelp.binding.dismiss();
-			origin = document.activeElement;
-			if (scope) {
-				scrim = document.createElement("div");
-				scrim.className = "tmt-ui-scope-scrim";
-				scrim.setAttribute("data-tmt-ds-scrim", "");
-				scrim.addEventListener("click", (event) => {
-					if (event.isTrusted) dismiss();
-				});
-				layerHost.portal.append(scrim, dialog);
-				releaseScope = enterScopedModal(scope, dialog);
-				try {
-					dialog.show();
-				} catch (error) {
-					releaseScope();
-					releaseScope = void 0;
-					scrim.remove();
-					scrim = void 0;
-					dialog.remove();
-					throw error;
-				}
-			} else {
-				header.append(dialog);
-				dialog.showModal();
-			}
-			close.focus();
-		};
-		close.onclick = (event) => {
-			if (event.isTrusted) dismiss();
-		};
-		dialog.oncancel = (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			if (event.isTrusted) dismiss();
-		};
-		dialog.onkeydown = (event) => {
-			if (scope) trapScopedTab(event, dialog);
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			event.preventDefault();
-			event.stopPropagation();
-			if (admitsOverlayEscape(event)) dismiss();
-		};
-		dialog.onpointerdown = (event) => {
-			if (event.target === dialog && outsideOverlay(dialog, event.clientX, event.clientY)) event.preventDefault();
-		};
-		dialog.onclick = (event) => {
-			if (event.target !== dialog || !outsideOverlay(dialog, event.clientX, event.clientY)) return;
-			event.preventDefault();
-			event.stopPropagation();
-			if (event.isTrusted) dismiss();
-		};
-		let searchRound = 0;
-		const searchExpanded = (open) => {
-			for (const button of sidebarSearch ? [search, sidebarSearch] : [search]) if (open === void 0) button.removeAttribute("aria-expanded");
-			else button.setAttribute("aria-expanded", String(open));
-		};
-		const openSearch = (opener) => {
-			themeMenu.close();
-			searchHelp.binding.dismiss();
-			const closed = options.openSearch(opener);
-			if (!closed) return;
-			const round = ++searchRound;
-			searchExpanded(true);
-			const settle = () => {
-				if (round === searchRound) searchExpanded(false);
-			};
-			closed.then(settle, settle);
-		};
-		search.onclick = (event) => {
-			if (event.isTrusted) openSearch(search);
-		};
-		const openFromRoot = openFromRail;
-		openFromRail = openSearch;
-		const shortcut = (event) => {
-			if (!event.isTrusted || scope && (!(event.target instanceof Node) || !scope.contains(event.target)) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.key.toLowerCase() !== "k" || event.altKey || event.shiftKey || (command ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
-			if (event.composedPath().some((node) => node instanceof view.HTMLElement && (node.isContentEditable || node.closest("input,textarea,select,[role=\"textbox\"],[role=\"combobox\"]")))) return;
-			event.preventDefault();
-			openSearch(view.matchMedia("(max-width: 900px)").matches || !sidebarSearch ? search : sidebarSearch);
-		};
-		document.addEventListener("keydown", shortcut);
-		root.dataset.topbar = "";
-		bar.replaceChildren(header);
-		const update = () => {
-			const status = options.remote;
-			const label = status.kind === "unconfirmed" ? "Remote: session count unconfirmed" : status.liveSessions === 0 ? "Remote: no live sessions" : `Remote: ${status.liveSessions} live ${status.liveSessions === 1 ? "session" : "sessions"}`;
-			settings.href = status.href;
-			if (settings.pathname === "/remote" || settings.pathname === "/remote/") settings.pathname = "/remote/settings";
-			connection.textContent = label;
-			remote.setAttribute("aria-label", label);
-			remoteHelp.text.textContent = label;
-			badge.hidden = status.kind !== "confirmed" || status.liveSessions === 0;
-			badge.textContent = status.kind === "confirmed" ? countText(status.liveSessions) : "";
-		};
-		update();
-		return {
-			slot: {
-				title,
-				actions,
-				status: statusSlot
-			},
-			update,
-			dispose() {
-				searchRound += 1;
-				searchExpanded(void 0);
-				document.removeEventListener("keydown", shortcut);
-				observeTheme.disconnect();
-				themeMenu.dispose();
-				searchHelp.binding.dispose();
-				remoteHelp.binding.dispose();
-				if (dialog.open) dialog.close();
-				releaseScope?.();
-				releaseScope = void 0;
-				scrim?.remove();
-				scrim = void 0;
-				dialog.remove();
-				openFromRail = openFromRoot;
-				root.prepend(navigation);
-				delete root.dataset.topbar;
-				header.remove();
-			}
-		};
-	}
-	return {
-		setCommonControls(next) {
-			if (disposed) return;
-			if (next) validate(next);
-			options = next;
-			if (!next) clear();
-			else active?.update();
-			if (!next) railSearch?.replaceChildren();
-			else if (sidebarSearch && sidebarSearch.parentNode !== railSearch) railSearch.replaceChildren(sidebarSearch);
-		},
-		topBarReady: () => !disposed && options !== void 0,
-		setTopBar() {
-			if (disposed) throw new Error("The shell has been disposed");
-			if (!options) throw new Error("The root must install common controls before adopting the top bar");
-			active ??= mount();
-			return active.slot;
-		},
-		clear,
-		dispose() {
-			if (disposed) return;
-			disposed = true;
-			clear();
-			options = void 0;
-			railSearch?.replaceChildren();
-		}
-	};
-}
-//#endregion
-//#region ../../../../design/browser-ui/src/rail-state.ts
-/**
-* Whether the wide screen's side menu (the shell's rail) is collapsed (#6833): one value per
-* device and origin, the shell's to apply and any host's to read, so a page's outline can follow
-* it. A browser without storage keeps the menu expanded and remembers nothing.
-*/
-var railStorageKey = "tmt-shell-rail";
-var listeners = /* @__PURE__ */ new Set();
-var collapsed = read();
-function read() {
-	try {
-		return globalThis.localStorage?.getItem(railStorageKey) === "collapsed";
-	} catch {
-		return false;
-	}
-}
-function railCollapsed() {
-	return collapsed;
-}
-/** Collapses or expands the side menu everywhere in this page, and remembers it. */
-function setRailCollapsed(next) {
-	if (next === collapsed) return;
-	collapsed = next;
-	try {
-		if (next) localStorage.setItem(railStorageKey, "collapsed");
-		else localStorage.removeItem(railStorageKey);
-	} catch {}
-	for (const listener of listeners) listener();
-}
-function subscribeRail(listener) {
-	listeners.add(listener);
-	return () => listeners.delete(listener);
-}
-globalThis.addEventListener?.("storage", (event) => {
-	if (event.key !== "tmt-shell-rail" && event.key !== null) return;
-	const next = read();
-	if (next === collapsed) return;
-	collapsed = next;
-	for (const listener of listeners) listener();
-});
-//#endregion
-//#region ../../../../design/browser-ui/src/shell.ts
-/**
-* The page that replaces Remote's Home (#6474): the one module that claims it, when its claim is
-* a URL under that module's own mount. No claim, an invalid one or two claims keep Remote's Home.
-*/
-function claimedHome(answer) {
-	const claims = (answer?.modules ?? []).filter((module) => module.homePage !== void 0);
-	const module = claims.length === 1 ? claims[0] : void 0;
-	if (!module) return void 0;
-	const home = module.homePage;
-	const mount = module.rail.path.replace(/\/?$/, "/");
-	return !module.module && typeof home === "string" && home.startsWith(mount) && !/[?#]/.test(home) && !home.slice(mount.length).split("/").includes("..") ? home : void 0;
-}
-/** Bounded count values, omitting zero and unknown. The renderer draws attention as a dot
-* before the plain total and retains its count in the accessible description. */
-function entryCounts(item) {
-	return [...item.total && item.total > 0 ? [shellCount(item.total, "plain")] : [], ...item.count && item.count.text !== "0" ? [item.count] : []];
-}
-/** Count text is bounded at `99+`; the renderer uses attention as a dot and spoken count. */
-function shellCount(value, kind = "needs-you") {
-	return {
-		text: countText(value),
-		needsYou: kind === "needs-you"
-	};
-}
-/** The answer this browser read last, shared by every page so each paints the same rail first. */
-var ANSWER_KEY = "tmt-shell-answer-v1";
-function rememberedShellAnswer() {
-	try {
-		const stored = JSON.parse(sessionStorage.getItem(ANSWER_KEY) ?? "null");
-		return stored?.version === 1 && Array.isArray(stored.modules) ? stored : void 0;
-	} catch {
-		return;
-	}
-}
-/** The door's mount of one module: `/r/<prefix>/x/<module>/`, the prefix being the machine's 16
-* lowercase base32 letters. The one definition of that shape for every product. */
-/** A module mount, `/r/<prefix>/x/<module>/`, at the start of a path. */
-var MODULE_MOUNT = /^(\/r\/[a-z2-7]{16})\/x\/([a-z0-9][a-z0-9-]{0,31})\//;
-/** The module a mount path names, or undefined when `pathname` is not exactly a module mount. */
-function moduleMount(pathname) {
-	const mount = MODULE_MOUNT.exec(pathname);
-	return mount?.[0] === pathname ? mount[2] : void 0;
-}
-/** The module whose mount `pathname` lies under, and the rest of the path below that mount. */
-function underModuleMount(pathname) {
-	const mount = MODULE_MOUNT.exec(pathname);
-	return mount ? {
-		module: mount[2],
-		rest: pathname.slice(mount[0].length)
-	} : void 0;
-}
-/**
-* Where this page reads the composed shell: the `/r/<prefix>` mount it sits under, else the door's
-* answer for its path (`POST /sdk/mount`). Undefined when neither answers.
-*/
-async function shellAddress() {
-	const mounted = MODULE_MOUNT.exec(location.pathname);
-	if (mounted) return `${location.origin}${mounted[1]}`;
-	try {
-		const response = await fetch("/sdk/mount", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ path: location.pathname })
-		});
-		if (response.status !== 200) return void 0;
-		const { address } = await response.json();
-		return typeof address === "string" ? address : void 0;
-	} catch {
-		return;
-	}
-}
-/** Fetch the owner's composed shell once per page; any failure leaves the remembered answer. */
-async function loadShellAnswer(address) {
-	try {
-		const response = await fetch(`${address}/x/-/shell`, {
-			credentials: "same-origin",
-			cache: "no-store"
-		});
-		if (!response.ok) return void 0;
-		const answer = await response.json();
-		if (answer?.version !== 1 || !Array.isArray(answer.modules)) return void 0;
-		try {
-			sessionStorage.setItem(ANSWER_KEY, JSON.stringify(answer));
-		} catch {}
-		return answer;
-	} catch {
-		return;
-	}
-}
-/**
-* The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module
-* hosts it. A module the composed answer does not describe stays, dimmed, with the reason.
-*/
-var RAIL = [
-	{
-		id: "colab",
-		label: "Colab",
-		icon: "file-text",
-		path: "/colab/"
-	},
-	{
-		id: "design",
-		label: "Design",
-		icon: "palette",
-		path: "/colab/design/"
-	},
-	{
-		id: "remote",
-		label: "Remote",
-		icon: "monitor-smartphone",
-		path: "/remote/"
-	},
-	{
-		id: "digest",
-		label: "Digest",
-		icon: "chart-column",
-		path: "/digest/"
-	}
-];
-/**
-* A described module's key (#5819): the extension for its primary, `<extension>:<module>` for an
-* extra, so an extra sits beside its primary. Rail item ids use the same key, except Colab's
-* Design extra, which is the fixed `design` item.
-*/
-var shellModuleKey = (module) => module.module ? `${module.extension}:${module.module}` : module.extension;
-/** Served by the TMT host itself, so always reachable from the rail. */
-var HOST_SERVED = /* @__PURE__ */ new Set(["remote", "digest"]);
-/**
-* Home, the fixed modules (Colab, Design, Remote, Digest), any other described module in Remote's
-* order, then TMT settings at the bottom. Colab is available
-* when the answer describes it or it hosts the page; without an answer (not paired) it is dimmed.
-* The current item is the host's module, else the longest matching path.
-*/
-function shellRail(answer, place, host) {
-	const active = host?.extension;
-	const keyOf = shellModuleKey;
-	const owner = (id) => id === "design" ? "colab" : id.split(":")[0];
-	const described = new Map((answer?.modules ?? []).map((module) => [keyOf(module), module]));
-	const primaries = (answer?.modules ?? []).filter((module) => !module.module);
-	const hosted = (id) => host?.extension === id;
-	const path = place.href.slice(place.origin.length);
-	const settings = path === "/settings" || path.startsWith("/settings/");
-	const unavailable = answer ? "Not installed on this machine" : "Pair this browser with Remote to open it";
-	const modules = [...RAIL.map((fixed) => {
-		if (fixed.id === "design") {
-			const module = described.get("colab:design");
-			return {
-				id: fixed.id,
-				label: module?.rail.label ?? fixed.label,
-				icon: module ? moduleIcon(module.rail.icon) : fixed.icon,
-				href: module?.rail.path ?? `${place.origin}${fixed.path}`,
-				needsYou: void 0,
-				available: described.has("colab") || hosted("colab")
-			};
-		}
-		const module = described.get(fixed.id);
-		return {
-			id: fixed.id,
-			label: module?.rail.label ?? fixed.label,
-			icon: module ? moduleIcon(module.rail.icon) : fixed.icon,
-			href: module?.rail.path ?? (hosted(fixed.id) ? host.rail.path : `${place.origin}${fixed.path}`),
-			needsYou: module?.needsYou,
-			available: Boolean(module) || hosted(fixed.id) || HOST_SERVED.has(fixed.id)
-		};
-	}), ...[...described.values(), ...host && !described.has(keyOf(host)) ? [host] : []].filter((module) => module.module ? keyOf(module) !== "colab:design" : !RAIL.some((fixed) => fixed.id === module.extension)).sort((a, b) => a.rail.order - b.rail.order).map((module) => ({
-		id: keyOf(module),
-		label: module.rail.label,
-		icon: moduleIcon(module.rail.icon),
-		href: module.rail.path,
-		needsYou: module.module ? void 0 : module.needsYou,
-		available: true
-	}))];
-	const longest = modules.filter((module) => module.available && place.href.startsWith(module.href)).sort((a, b) => b.href.length - a.href.length)[0]?.id;
-	const matched = longest && owner(longest) === active ? longest : active ?? longest;
-	const counts = primaries.map((module) => module.needsYou);
-	const total = answer && counts.every((count) => count !== void 0) ? counts.reduce((sum, count) => sum + count, 0) : void 0;
-	const home = claimedHome(answer);
-	const atHome = home !== void 0 && place.href.split(/[?#]/)[0] === home;
-	return {
-		main: [{
-			id: "home",
-			label: "Home",
-			icon: "house",
-			href: home ?? `${place.origin}/`,
-			count: total ? shellCount(total) : void 0,
-			current: path === "/" && !active || atHome
-		}, ...modules.map((module) => ({
-			id: module.id,
-			label: module.label,
-			icon: module.icon,
-			href: module.href,
-			count: module.needsYou ? shellCount(module.needsYou) : void 0,
-			current: !settings && !atHome && module.id === matched,
-			...module.available ? {} : {
-				disabled: true,
-				note: unavailable
-			}
-		}))],
-		bottom: [{
-			id: "settings",
-			label: "TMT settings",
-			icon: "settings",
-			href: `${place.origin}/settings/`,
-			current: settings
-		}]
-	};
-}
-var SVG$1 = "http://www.w3.org/2000/svg";
-function icon(document, name) {
-	const svg = document.createElementNS(SVG$1, "svg");
-	svg.setAttribute("class", "tmt-ui-shell-icon");
-	svg.setAttribute("viewBox", "0 0 24 24");
-	svg.setAttribute("aria-hidden", "true");
-	for (const [tag, attributes] of shellIconNodes[name]) {
-		const node = document.createElementNS(SVG$1, tag);
-		for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
-		svg.append(node);
-	}
-	return svg;
-}
-function count$1(document, text) {
-	const badge = document.createElement("span");
-	badge.className = "tmt-ui-shell-count";
-	badge.textContent = text;
-	badge.setAttribute("aria-hidden", "true");
-	return badge;
-}
-function attention(document) {
-	const dot = document.createElement("span");
-	dot.className = "tmt-ui-attention-dot";
-	dot.setAttribute("aria-hidden", "true");
-	return dot;
-}
-/**
-* The one selected row a menu shows: the first current entry, where a current child selects
-* itself while its parent is expanded and selects its parent while collapsed.
-*/
-function visibleCurrent(menu) {
-	if (!menu) return void 0;
-	for (const item of [...menu.groups.flatMap((group) => group.items), ...menu.settings ? [menu.settings] : []]) {
-		const child = item.children?.find((entry) => entry.current);
-		if (child) return item.expanded ? child : item;
-		if (item.current) return item;
-	}
-}
-var branchIds = 0;
-/**
-* Render the rail and module menu into `root`, the `.tmt-ui-shell` element that holds
-* `.tmt-ui-shell-content` with the host's `.tmt-ui-shell-bar` (its one header) and
-* `.tmt-ui-shell-main`. On wide screens the TMT mark and the bar form one header row
-* (TMT, then the host's `<module> / <page>`), over the rail, the module menu column and the main
-* area; phones show the same nested tree inside the navigation drawer. `select` may take over a plain click
-* on an item (an SPA route or Colab's search); it returns true when it handled the click.
-*/
-function mountShell(root, view, select, layerHost) {
-	const document = root.ownerDocument;
-	root.classList.add("tmt-ui-shell");
-	const open = document.createElement("button");
-	open.type = "button";
-	open.className = "tmt-ui-shell-open";
-	open.setAttribute("aria-label", "Open navigation");
-	open.setAttribute("aria-expanded", "false");
-	open.append(icon(document, "menu"));
-	const brand = document.createElement("div");
-	brand.className = "tmt-ui-shell-brand";
-	brand.innerHTML = brandMarkSvg({ size: 32 });
-	const text = document.createElement("span");
-	text.className = "tmt-ui-shell-brand-text";
-	const word = document.createElement("span");
-	word.className = "tmt-ui-shell-brand-word";
-	word.textContent = "tmt";
-	const sub = document.createElement("span");
-	sub.className = "tmt-ui-shell-brand-sub";
-	sub.textContent = "terminal team";
-	text.append(word, sub);
-	const apple = /Mac|iPhone|iPad|iPod/.test(document.defaultView.navigator.platform);
-	const keys = apple ? "Meta+Backslash" : "Control+Backslash";
-	const collapse = document.createElement("button");
-	collapse.type = "button";
-	collapse.className = "tmt-ui-rail-collapse";
-	collapse.setAttribute("aria-keyshortcuts", keys);
-	brand.append(text, collapse);
-	const rail = document.createElement("nav");
-	rail.className = "tmt-ui-rail";
-	rail.setAttribute("aria-label", "TMT");
-	const syncRailScroll = () => rail.toggleAttribute("data-scrolled", rail.scrollTop > 0);
-	rail.addEventListener("scroll", syncRailScroll, { passive: true });
-	const menu = document.createElement("nav");
-	menu.className = "tmt-ui-module-menu";
-	root.prepend(open, rail);
-	const bar = root.querySelector(":scope > .tmt-ui-shell-content > .tmt-ui-shell-bar");
-	const shellContent = bar.parentElement;
-	const railSearch = document.createElement("div");
-	railSearch.className = "tmt-ui-rail-search-section";
-	const goTo = document.createElement("span");
-	goTo.className = "tmt-ui-shell-goto";
-	const topBar = createShellTopBar(root, bar, open, railSearch, layerHost, goTo);
-	bar.after(menu);
-	const slotOf = (parent, name) => {
-		const existing = parent.querySelector(`:scope > .tmt-ui-shell-tools-${name}`);
-		if (existing) return existing;
-		const created = document.createElement("div");
-		created.className = `tmt-ui-shell-tools-${name}`;
-		parent.append(created);
-		return created;
-	};
-	const drawn = root.querySelector(":scope > .tmt-ui-shell-content > .tmt-ui-shell-tools");
-	const toolsRoot = drawn ?? document.createElement("div");
-	if (!drawn) {
-		toolsRoot.className = "tmt-ui-shell-tools";
-		bar.after(toolsRoot);
-	}
-	const tools = {
-		search: slotOf(toolsRoot, "search"),
-		chip: slotOf(toolsRoot, "chip")
-	};
-	const reserve = () => {
-		const width = toolsRoot.offsetWidth;
-		if (width > 0) root.style.setProperty("--tmt-ui-shell-tools-width", `${width}px`);
-		else root.style.removeProperty("--tmt-ui-shell-tools-width");
-	};
-	const watchTools = typeof ResizeObserver === "function" ? new ResizeObserver(reserve) : void 0;
-	watchTools?.observe(toolsRoot);
-	reserve();
-	let localCollapsed = false;
-	const local = /* @__PURE__ */ new Set();
-	const rail$ = layerHost ? {
-		get: () => localCollapsed,
-		set: (next) => {
-			localCollapsed = next;
-			for (const listener of local) listener();
-		},
-		subscribe: (listener) => (local.add(listener), () => local.delete(listener))
-	} : {
-		get: railCollapsed,
-		set: setRailCollapsed,
-		subscribe: subscribeRail
-	};
-	const win = document.defaultView;
-	const wide = win.matchMedia("(min-width: 901px)");
-	const icons = {
-		menu: icon(document, "menu"),
-		expand: icon(document, "panel-left-open"),
-		pin: icon(document, "panel-left-open"),
-		collapse: icon(document, "panel-left-close")
-	};
-	const hint = (label) => `${label} (${apple ? "⌘\\" : "Ctrl+\\"})`;
-	const syncOpen = () => {
-		const expand = wide.matches && rail$.get();
-		open.setAttribute("aria-label", expand ? "Expand side menu" : "Open navigation");
-		const collapseLabel = expand ? "Expand side menu" : "Collapse side menu";
-		collapse.setAttribute("aria-label", collapseLabel);
-		collapse.title = hint(collapseLabel);
-		collapse.replaceChildren(expand ? icons.pin : icons.collapse);
-		if (expand) {
-			open.setAttribute("aria-keyshortcuts", keys);
-			open.title = hint("Expand side menu");
-			open.setAttribute("aria-expanded", "false");
-		} else {
-			open.removeAttribute("aria-keyshortcuts");
-			open.removeAttribute("title");
-			open.setAttribute("aria-expanded", String(root.dataset.drawer === "open"));
-		}
-		open.replaceChildren(expand ? icons.expand : icons.menu);
-	};
-	const setDrawer = (shown) => {
-		root.dataset.drawer = shown ? "open" : "closed";
-		open.setAttribute("aria-expanded", String(shown && !(wide.matches && rail$.get())));
-	};
-	const away = (event) => {
-		if (event.pointerType === "touch" || rail.contains(document.activeElement)) return;
-		if (event.clientX > rail.getBoundingClientRect().right) setPeek(false);
-	};
-	const setPeek = (shown) => {
-		if (shown === "railPeek" in root.dataset) return;
-		if (shown) root.dataset.railPeek = "";
-		else delete root.dataset.railPeek;
-		if (shown) document.addEventListener("pointermove", away);
-		else document.removeEventListener("pointermove", away);
-	};
-	const wideRail = () => wide.matches && rail$.get();
-	const pillWidth = () => Number.parseFloat(win.getComputedStyle(root).getPropertyValue("--tmt-ui-rail-pill-width"));
-	const pill = () => root.hasAttribute("data-rail-pill");
-	const activeToggle = () => wide.matches && (!wideRail() || pill()) ? collapse : open;
-	const laneProperty = "--tmt-ui-rail-lane";
-	let main = null;
-	let column = null;
-	const syncPill = () => {
-		const focused = document.activeElement;
-		const wasPill = pill();
-		const width = pillWidth();
-		const show = wideRail() && Number.isFinite(width);
-		root.toggleAttribute("data-rail-pill", show);
-		const currentLane = root.style.getPropertyValue(laneProperty);
-		if (show) {
-			let gutter = 0;
-			if (main && column?.getClientRects().length) {
-				const targetProperty = "--tmt-ui-rail-target";
-				if (currentLane) main.style.setProperty(targetProperty, "0px");
-				gutter = column.getBoundingClientRect().left - main.getBoundingClientRect().left;
-				if (column.dataset.shellContentColumn === "padded") gutter += Number.parseFloat(win.getComputedStyle(column).paddingLeft);
-				if (currentLane) main.style.removeProperty(targetProperty);
-			}
-			const need = width + 32;
-			const nextLane = gutter < need ? `${need}px` : "";
-			if (nextLane !== currentLane) {
-				if (nextLane) root.style.setProperty(laneProperty, nextLane);
-				else root.style.removeProperty(laneProperty);
-			}
-		} else if (currentLane && !root.hasAttribute("data-rail-from-pill")) root.style.removeProperty(laneProperty);
-		if (show !== wasPill && (focused === open || rail.contains(focused))) activeToggle().focus({ preventScroll: true });
-	};
-	let geometryFrame;
-	const geometry = new ResizeObserver(() => {
-		geometryFrame ??= win.requestAnimationFrame(() => {
-			geometryFrame = void 0;
-			syncPill();
-		});
-	});
-	geometry.observe(root);
-	const findColumn = () => {
-		const shown = shellContent.querySelector(":scope > .tmt-ui-shell-main");
-		const routeChanged = main !== shown;
-		if (routeChanged) {
-			if (main) geometry.unobserve(main);
-			main = shown;
-			if (main) geometry.observe(main);
-		}
-		const next = [...main?.querySelectorAll("[data-shell-content-column]") ?? []].find((element) => element.getClientRects().length > 0) ?? null;
-		if (!routeChanged && column === next) return;
-		if (column) geometry.unobserve(column);
-		column = next;
-		if (column) geometry.observe(column);
-		syncPill();
-	};
-	const content = new MutationObserver(findColumn);
-	content.observe(shellContent, {
-		childList: true,
-		subtree: true,
-		attributeFilter: ["data-shell-content-column", "hidden"]
-	});
-	findColumn();
-	const applyRail = () => {
-		root.dataset.rail = wideRail() ? "collapsed" : "expanded";
-		if (!wideRail()) setPeek(false);
-		syncOpen();
-		syncPill();
-	};
-	const stopRail = rail$.subscribe(applyRail);
-	const stopMotion = () => {
-		root.removeAttribute("data-rail-motion");
-		root.removeAttribute("data-rail-from-pill");
-		root.style.removeProperty("--tmt-ui-rail-pill-height");
-		if (!wideRail()) root.style.removeProperty(laneProperty);
-	};
-	const onWidth = () => {
-		stopMotion();
-		applyRail();
-	};
-	const completeMotion = (event) => {
-		if (event.target === root && event.propertyName === "--tmt-ui-rail-progress") stopMotion();
-	};
-	root.addEventListener("transitionend", completeMotion);
-	wide.addEventListener("change", onWidth);
-	const animate = win.matchMedia("(prefers-reduced-motion: no-preference)");
-	const toggleRail = (next, keyboard) => {
-		const hadFocus = rail.contains(document.activeElement) || open === document.activeElement;
-		const measurePill = () => {
-			root.style.removeProperty("--tmt-ui-rail-pill-height");
-			root.style.setProperty("--tmt-ui-rail-pill-height", `${rail.offsetHeight}px`);
-		};
-		const moving = animate.matches && Number.isFinite(pillWidth());
-		root.toggleAttribute("data-rail-motion", moving);
-		const fromPill = moving && !next && pill();
-		if (fromPill) measurePill();
-		root.toggleAttribute("data-rail-from-pill", fromPill);
-		rail$.set(next);
-		if (moving && pill()) measurePill();
-		if (!hadFocus && !keyboard) return;
-		activeToggle().focus({ focusVisible: keyboard });
-	};
-	collapse.onclick = (event) => toggleRail(!rail$.get(), event.detail === 0);
-	const shortcut = (event) => {
-		if (event.code !== "Backslash" || event.altKey || event.shiftKey || !(apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) || !wide.matches || event.defaultPrevented) return;
-		if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target))) return;
-		event.preventDefault();
-		toggleRail(!rail$.get(), true);
-	};
-	document.addEventListener("keydown", shortcut);
-	const edge = document.createElement("div");
-	edge.className = "tmt-ui-rail-edge";
-	edge.setAttribute("aria-hidden", "true");
-	edge.addEventListener("pointerenter", (event) => {
-		if (event.pointerType !== "touch" && wideRail() && !Number.isFinite(pillWidth())) setPeek(true);
-	});
-	rail.addEventListener("focusout", (event) => {
-		if ("railPeek" in root.dataset && !rail.contains(event.relatedTarget)) setPeek(false);
-	});
-	const tip = document.createElement("div");
-	tip.className = "tmt-ui-rail-tip";
-	tip.setAttribute("role", "tooltip");
-	tip.popover = "manual";
-	(layerHost?.portal ?? root).append(tip);
-	let release = () => {};
-	let tipAnchor;
-	let pressed;
-	const hideTip = () => {
-		release();
-		tipAnchor = void 0;
-		if (tip.matches(":popover-open")) tip.hidePopover();
-		if (tip.hasAttribute("data-tmt-ds-open")) {
-			tip.hidden = true;
-			tip.removeAttribute("data-tmt-ds-open");
-		}
-	};
-	const showTip = (anchor) => {
-		const text = anchor.dataset.note ?? (pill() ? anchor.querySelector(".tmt-ui-rail-label")?.textContent : void 0);
-		if (!text || root.dataset.drawer === "open") return hideTip();
-		release();
-		const scope = layerHost?.root;
-		release = claimIconActionTooltip(scope ?? document, hideTip);
-		tipAnchor = anchor;
-		tip.textContent = text;
-		if (scope) {
-			tip.removeAttribute("popover");
-			tip.hidden = false;
-			tip.setAttribute("data-tmt-ds-open", "");
-		} else {
-			if (!tip.hasAttribute("popover")) {
-				tip.hidden = false;
-				tip.popover = "manual";
-			}
-			if (!tip.matches(":popover-open")) tip.showPopover();
-		}
-		const box = anchor.getBoundingClientRect();
-		const bounds = scope?.getBoundingClientRect();
-		const origin = scope ? tip.offsetParent?.getBoundingClientRect() ?? bounds : void 0;
-		const left = bounds ? Math.max(bounds.left, Math.min(box.right, bounds.right - tip.offsetWidth)) : box.right;
-		const top = bounds ? Math.max(bounds.top, Math.min(box.top + (box.height - tip.offsetHeight) / 2, bounds.bottom - tip.offsetHeight)) : box.top + (box.height - tip.offsetHeight) / 2;
-		tip.style.left = `${left - (origin?.left ?? 0)}px`;
-		tip.style.top = `${top - (origin?.top ?? 0)}px`;
-	};
-	const noted = (target) => target instanceof Element ? target.closest("[data-note], .tmt-ui-rail-item, .tmt-ui-rail-search") : null;
-	rail.addEventListener("pointerover", (event) => {
-		const anchor = noted(event.target);
-		if (anchor && anchor !== tipAnchor && anchor !== pressed) showTip(anchor);
-	});
-	rail.addEventListener("pointerout", (event) => {
-		const from = noted(event.target);
-		if (from && from === noted(event.relatedTarget)) return;
-		if (from === pressed) pressed = void 0;
-		if (from && from === tipAnchor) hideTip();
-	});
-	rail.addEventListener("pointerdown", (event) => {
-		pressed = noted(event.target) ?? void 0;
-		hideTip();
-	});
-	rail.addEventListener("focusin", (event) => {
-		const anchor = noted(event.target);
-		if (anchor && anchor === event.target && anchor.matches(":focus-visible")) showTip(anchor);
-	});
-	rail.addEventListener("focusout", (event) => {
-		if (noted(event.target) === tipAnchor) hideTip();
-	});
-	const tipFor = (anchor, text) => {
-		anchor.dataset.note = text;
-	};
-	open.onclick = (event) => {
-		if (wide.matches && rail$.get()) return toggleRail(false, event.detail === 0);
-		const shown = root.dataset.drawer !== "open";
-		setDrawer(shown);
-		if (shown) (rail.querySelector("[aria-current=\"page\"]") ?? rail.querySelector("a[href]"))?.focus({ focusVisible: event.detail === 0 });
-	};
-	const close = (event) => {
-		if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target))) return;
-		if (event.key === "Escape" && root.dataset.drawer === "open") {
-			setDrawer(false);
-			open.focus();
-		}
-		if (event.key === "Escape" && "railPeek" in root.dataset) {
-			const inside = rail.contains(document.activeElement);
-			setPeek(false);
-			if (inside) open.focus();
-		}
-	};
-	document.addEventListener("keydown", close);
-	const outside = (event) => {
-		const target = event.target;
-		if (layerHost && !layerHost.root.contains(target)) return;
-		if (root.dataset.drawer === "open" && !rail.contains(target) && !open.contains(target)) setDrawer(false);
-	};
-	document.addEventListener("pointerdown", outside);
-	const link = (className, item, selected) => {
-		const anchor = document.createElement("a");
-		anchor.className = className;
-		anchor.href = item.href;
-		anchor.dataset.id = item.id;
-		if (selected) anchor.setAttribute("aria-current", "page");
-		if ("disabled" in item && item.disabled) anchor.setAttribute("aria-disabled", "true");
-		anchor.onclick = (event) => {
-			if (anchor.getAttribute("aria-disabled") === "true") return event.preventDefault();
-			if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-			setDrawer(false);
-			setPeek(false);
-			if (select?.(anchor.dataset.id, anchor.getAttribute("href"))) event.preventDefault();
-		};
-		return anchor;
-	};
-	const menuEntry = (className, item, selected, fallbackIcon) => {
-		const anchor = link(className, item, item === selected);
-		if (item.note) anchor.title = item.note;
-		const label = document.createElement("span");
-		label.className = "tmt-ui-module-menu-label";
-		label.textContent = item.label;
-		if (!item.note) label.title = item.label;
-		const mark = item.icon ?? fallbackIcon;
-		if (item.leading) {
-			const slot = document.createElement("span");
-			slot.className = "tmt-ui-shell-icon";
-			slot.style.display = "inline-grid";
-			slot.style.placeItems = "center";
-			slot.setAttribute("aria-hidden", "true");
-			slot.append(item.leading.node.cloneNode(true));
-			anchor.append(slot);
-		} else if (mark) anchor.append(icon(document, mark));
-		anchor.append(label);
-		if (item.emphasis === "unread") {
-			anchor.dataset.emphasis = "unread";
-			const spoken = document.createElement("span");
-			spoken.className = "tmt-ui-visually-hidden";
-			spoken.textContent = " unread";
-			anchor.append(spoken);
-		}
-		const badges = item.badges?.slice(0, 2).map((badge) => Array.from(badge).slice(0, 24).join("")) ?? [];
-		const shown = badges.length ? [] : entryCounts(item);
-		const total = shown.find((value) => !value.needsYou);
-		const waiting = shown.find((value) => value.needsYou);
-		if (badges.length || shown.length || item.actions?.length) {
-			const counts = document.createElement("span");
-			counts.className = "tmt-ui-shell-counts";
-			for (const badge of badges) counts.append(count$1(document, badge));
-			if (waiting) counts.append(attention(document));
-			if (total) counts.append(count$1(document, total.text));
-			anchor.append(counts);
-		}
-		if (item.leading || badges.length || shown.length) {
-			const summary = badges.length ? badges.join(", ") : [total && `${item.total ?? total.text} total`, waiting && `${waiting.text} need you`].filter(Boolean).join(", ");
-			const details = [
-				item.leading?.label,
-				summary,
-				item.note
-			].filter(Boolean).join(" · ");
-			anchor.setAttribute("aria-label", `${item.label}${item.emphasis === "unread" ? " unread" : ""} · ${details}`);
-			anchor.title = details;
-			tipFor(anchor, `${item.label} · ${anchor.title}`);
-		}
-		return anchor;
-	};
-	const command = (className, action, activate, mark) => {
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = className;
-		button.title = action.disabledReason ?? action.label;
-		button.disabled = action.disabledReason !== void 0;
-		if (mark) {
-			button.setAttribute("aria-label", action.label);
-			button.append(icon(document, mark));
-			tipFor(button, action.label);
-		} else button.textContent = action.label;
-		const turn = keyTurn("task");
-		const recordKey = (event) => {
-			if (event.key === "Enter" && event.type === "keydown" || event.key === " " && event.type === "keyup") turn.record(event);
-		};
-		button.addEventListener("keydown", recordKey);
-		button.addEventListener("keyup", recordKey);
-		button.onclick = (event) => {
-			const admitted = turn.admit(event);
-			if (event.defaultPrevented || !admitted || button.disabled) return;
-			setDrawer(false);
-			activate();
-		};
-		return button;
-	};
-	const announcement = document.createElement("div");
-	announcement.className = "tmt-ui-visually-hidden";
-	announcement.setAttribute("role", "status");
-	announcement.setAttribute("aria-live", "polite");
-	announcement.setAttribute("aria-atomic", "true");
-	let menuInteractions = [];
-	const interactions = (current) => {
-		const controls = createShellMenuInteractions(current, (name) => icon(document, name), (action) => {
-			setDrawer(false);
-			action.onActivate();
-		}, (message) => {
-			announcement.textContent = message;
-		});
-		menuInteractions.push(controls);
-		return controls;
-	};
-	const disclose = (row, anchor, item, index, selected) => {
-		const live = () => latest.menu?.groups[index]?.items.find((entry) => entry.id === item.id);
-		const expanded = item.expanded === true;
-		row.classList.add("tmt-ui-rail-menu-row");
-		row.dataset.menuItem = item.id;
-		row.dataset.disclosure = expanded ? "open" : "closed";
-		anchor.dataset.railPart = "link";
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "tmt-ui-rail-group-action tmt-ui-rail-disclosure";
-		button.dataset.railPart = "disclosure";
-		button.setAttribute("aria-expanded", String(expanded));
-		button.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${item.label}`);
-		button.append(icon(document, "chevron-right"));
-		button.onclick = () => live()?.toggle?.();
-		row.append(button);
-		if (!expanded) return;
-		const children = document.createElement("ul");
-		children.className = "tmt-ui-rail-sub-children";
-		children.id = `tmt-ui-rail-children-${++branchIds}`;
-		children.setAttribute("aria-label", item.label);
-		button.setAttribute("aria-controls", children.id);
-		for (const child of item.children) {
-			const childRow = document.createElement("li");
-			const link = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", child, selected);
-			childRow.classList.add("tmt-ui-rail-menu-row");
-			childRow.dataset.menuItem = child.id;
-			childRow.dataset.menuGroup = String(index);
-			link.dataset.railPart = "link";
-			childRow.append(link);
-			if (child.actions?.length) interactions(() => {
-				const branch = live()?.children;
-				return branch ? { items: [...branch] } : void 0;
-			}).decorate(childRow, link, child);
-			children.append(childRow);
-		}
-		row.append(children);
-	};
-	const walk = (list) => list.addEventListener("keydown", (event) => {
-		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-		const row = event.target.closest("li");
-		const link = row?.querySelector(":scope > a");
-		if (!row || !link) return;
-		const disclosure = row.querySelector(":scope > .tmt-ui-rail-disclosure");
-		const open = disclosure?.getAttribute("aria-expanded") === "true";
-		const branch = row.parentElement?.classList.contains("tmt-ui-rail-sub-children") ? row.parentElement.parentElement?.querySelector(":scope > a") : void 0;
-		let next;
-		if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-			const links = [...list.querySelectorAll("a.tmt-ui-rail-sub-item")];
-			next = links[links.indexOf(link) + (event.key === "ArrowUp" ? -1 : 1)];
-			event.preventDefault();
-		} else if (event.key === "ArrowRight" && disclosure) {
-			event.preventDefault();
-			if (open) next = row.querySelector(":scope > ul a");
-			else disclosure.click();
-		} else if (event.key === "ArrowLeft" && (open || branch)) {
-			event.preventDefault();
-			if (open) disclosure.click();
-			else next = branch;
-		}
-		next?.focus();
-	});
-	const nested = (menuView, selected) => {
-		if (menuView.placeholder) return blankMenu(menuView.placeholder);
-		const list = document.createElement("ul");
-		list.className = "tmt-ui-rail-sub";
-		list.setAttribute("aria-label", menuView.title);
-		walk(list);
-		menuView.groups.forEach((group, index) => {
-			const controls = group.reorder || group.items.some((item) => item.actions?.length) ? interactions(() => latest.menu?.groups[index]) : void 0;
-			let entries = list;
-			if (group.label || group.action) {
-				const section = document.createElement("li");
-				const heading = document.createElement("div");
-				heading.className = "tmt-ui-rail-sub-group";
-				const label = document.createElement("span");
-				label.textContent = group.label ?? "";
-				label.title = group.label ?? "";
-				heading.append(label);
-				if (group.action) heading.append(command(`tmt-ui-rail-group-action${group.action.icon ? "" : " tmt-ui-rail-group-text-action"}`, group.action, () => latest.menu?.groups[index]?.action?.onActivate(), group.action.icon));
-				entries = document.createElement("ul");
-				entries.className = "tmt-ui-rail-sub-items";
-				if (group.label) entries.setAttribute("aria-label", group.label);
-				section.append(heading, entries);
-				list.append(section);
-			}
-			if (group.alert) {
-				const row = document.createElement("li");
-				row.className = "tmt-ui-rail-alert";
-				row.setAttribute("role", "alert");
-				const message = document.createElement("span");
-				message.textContent = group.alert.message;
-				row.append(message, command("tmt-ui-rail-group-action", group.alert.retry, () => latest.menu?.groups[index]?.alert?.retry.onActivate()));
-				entries.append(row);
-			}
-			for (const item of group.items) {
-				const row = document.createElement("li");
-				const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", item, selected, group.fallbackIcon);
-				row.dataset.menuGroup = String(index);
-				row.append(anchor);
-				if (item.actions?.length || group.reorder) controls?.decorate(row, anchor, item);
-				if (item.children?.length) disclose(row, anchor, item, index, selected);
-				entries.append(row);
-			}
-			if (group.add) {
-				const row = document.createElement("li");
-				const add = command("tmt-ui-rail-sub-item tmt-ui-rail-add", group.add, () => latest.menu?.groups[index]?.add?.onActivate());
-				add.prepend(icon(document, "plus"));
-				row.append(add);
-				entries.append(row);
-			}
-		});
-		if (menuView.settings) {
-			const row = document.createElement("li");
-			row.className = "tmt-ui-rail-settings";
-			const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", menuView.settings, selected);
-			row.dataset.menuGroup = "settings";
-			row.append(anchor);
-			if (menuView.settings.actions?.length) interactions(() => latest.menu?.settings ? { items: [latest.menu.settings] } : void 0).decorate(row, anchor, menuView.settings);
-			list.append(row);
-		}
-		return list;
-	};
-	const railList = (items, current, selected, extra, pages) => {
-		const list = document.createElement("ul");
-		list.className = extra ? `tmt-ui-rail-items ${extra}` : "tmt-ui-rail-items";
-		for (const item of items) {
-			const anchor = link("tmt-ui-rail-item", item, item === current && !selected);
-			if (item === current) anchor.dataset.moduleCurrent = "";
-			const badge = item.count?.needsYou && item.count.text !== "0" ? item.count : void 0;
-			if (badge) anchor.setAttribute("aria-label", `${item.label}, ${badge.text}${badge.text === "1" ? " needs you" : " need you"}`);
-			anchor.title = item.note ?? item.label;
-			if (item.note && !badge) tipFor(anchor, `${item.label}: ${item.note}`);
-			const label = document.createElement("span");
-			label.className = "tmt-ui-rail-label";
-			label.textContent = item.label;
-			anchor.append(icon(document, item.icon), label);
-			if (badge) {
-				anchor.append(attention(document));
-				tipFor(anchor, `${item.label}, ${badge.text} need you${item.note ? `: ${item.note}` : ""}`);
-			}
-			const row = document.createElement("li");
-			row.append(anchor);
-			if (item === current && pages && item.id !== "home") row.append(nested(pages, selected));
-			list.append(row);
-		}
-		return list;
-	};
-	let shown = "";
-	let latest = view;
-	const render = (next) => {
-		latest = next;
-		const key = JSON.stringify([next, next.menu?.groups.map((group) => Boolean(group.reorder))], (_key, value) => value instanceof Element ? value.outerHTML : value instanceof Node ? value.textContent : value);
-		if (key === shown) return;
-		shown = key;
-		const focused = rail.contains(document.activeElement) ? document.activeElement : void 0;
-		const owner = focused?.closest("[data-menu-item]");
-		const focus = owner ? {
-			id: owner.dataset.menuItem,
-			group: owner.dataset.menuGroup,
-			part: focused?.dataset.railPart
-		} : void 0;
-		const previous = menuInteractions;
-		menuInteractions = [];
-		const current = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
-		const selected = current ? visibleCurrent(next.menu) : void 0;
-		const lists = [railList(next.rail.main, current, selected, void 0, next.menu), railList(next.rail.bottom, current, selected, "tmt-ui-rail-bottom", next.menu)];
-		const live = [...rail.children].slice(2);
-		const pairs = lists.flatMap((list, index) => {
-			const shown = live[index];
-			return shown ? [[shown, list]] : [];
-		});
-		if (live.length === lists.length && pairs.length === lists.length && pairs.every(([shown, list]) => sameShape(shown, list))) {
-			for (const [shown, list] of pairs) patchShape(shown, list);
-			for (const controls of menuInteractions) controls.dispose();
-			menuInteractions = previous;
-			root.dataset.menu = next.menu ? "shown" : "none";
-			if (tipAnchor?.isConnected) showTip(tipAnchor);
-			return;
-		}
-		for (const controls of previous) controls.dispose();
-		hideTip();
-		const railTop = rail.scrollTop;
-		rail.replaceChildren(brand, railSearch, ...lists);
-		rail.scrollTop = railTop;
-		syncRailScroll();
-		root.dataset.menu = next.menu ? "shown" : "none";
-		menu.replaceChildren();
-		if (next.menu?.groups.some((group) => group.reorder)) {
-			if (!announcement.isConnected) root.append(announcement);
-		} else announcement.remove();
-		if (focus) {
-			const restored = [...rail.querySelectorAll("[data-rail-part]")].find((element) => {
-				const row = element.closest("[data-menu-item]");
-				return row !== null && row.dataset.menuItem === focus.id && row.dataset.menuGroup === focus.group && element.dataset.railPart === focus.part;
-			});
-			if (restored && restored.getClientRects().length) {
-				restored.focus({ preventScroll: true });
-				restored.scrollIntoView({ block: "nearest" });
-			}
-		}
-	};
-	setDrawer(false);
-	root.prepend(edge);
-	applyRail();
-	let goToEntries = /* @__PURE__ */ new Map();
-	const goToOptions = (next) => {
-		const entries = /* @__PURE__ */ new Map();
-		const items = [];
-		const glyph = (name) => {
-			if (name) return icon(document, name);
-			const blank = icon(document, "list");
-			blank.replaceChildren();
-			return blank;
-		};
-		for (const place of [...next.rail.main, ...next.rail.bottom]) {
-			entries.set(`place:${place.id}`, { link: place });
-			items.push({
-				key: `place:${place.id}`,
-				label: place.label,
-				leadingIcon: icon(document, place.icon),
-				...place.disabled ? {
-					disabled: true,
-					disabledReason: place.note
-				} : {}
-			});
-		}
-		const menu = next.menu?.placeholder ? void 0 : next.menu;
-		menu?.groups.forEach((group, index) => {
-			let lead = group.label ?? (index === 0 ? menu.title : void 0) ? { heading: group.label ?? menu.title } : { separated: true };
-			const push = (key, entry, item) => {
-				entries.set(key, entry);
-				items.push({
-					key,
-					...item,
-					...lead
-				});
-				lead = {};
-			};
-			for (const item of group.items) push(`menu:${index}:${item.id}`, { link: item }, {
-				label: item.label,
-				leadingIcon: glyph(item.icon ?? group.fallbackIcon),
-				...item.disabled ? {
-					disabled: true,
-					disabledReason: item.note
-				} : {}
-			});
-			for (const [kind, action] of [["action", group.action], ["add", group.add]]) if (action) push(`${kind}:${index}`, { action }, {
-				label: action.label,
-				leadingIcon: glyph(kind === "add" ? "plus" : group.action?.icon),
-				...action.disabledReason ? {
-					disabled: true,
-					disabledReason: action.disabledReason
-				} : {}
-			});
-		});
-		if (menu?.settings) {
-			entries.set("settings", { link: menu.settings });
-			items.push({
-				key: "settings",
-				label: menu.settings.label,
-				leadingIcon: glyph(menu.settings.icon),
-				separated: true
-			});
-		}
-		goToEntries = entries;
-		return {
-			label: "Go to",
-			icon: icon(document, "layout-grid"),
-			items,
-			onSelect: (key) => {
-				const entry = goToEntries.get(key);
-				if (!entry) return;
-				if ("action" in entry) {
-					if (!entry.action.disabledReason) entry.action.onActivate();
-					return;
-				}
-				if (entry.link.disabled) return;
-				if (!select?.(entry.link.id, entry.link.href)) win.location.assign(entry.link.href);
-			}
-		};
-	};
-	const goToMenu = mountBrowserMenu(goTo, goToOptions(view));
-	const draw = (next) => {
-		render(next);
-		goToMenu.update(goToOptions(next));
-	};
-	draw(view);
-	/** The menu list measured last: an update that keeps it drew the same rows. */
-	let measured;
-	return {
-		tools,
-		setCommonControls: topBar.setCommonControls,
-		topBarReady: topBar.topBarReady,
-		setTopBar: topBar.setTopBar,
-		clearTopBar: topBar.clear,
-		update: draw,
-		menuGeometry() {
-			const list = rail.querySelector("ul.tmt-ui-rail-sub:not([data-placeholder])");
-			if (!list?.getClientRects().length || list === measured) return void 0;
-			measured = list;
-			return geometryOf(list);
-		},
-		dispose() {
-			for (const controls of menuInteractions) controls.dispose();
-			menuInteractions = [];
-			announcement.remove();
-			topBar.dispose();
-			watchTools?.disconnect();
-			root.style.removeProperty("--tmt-ui-shell-tools-width");
-			if (!drawn) toolsRoot.remove();
-			document.removeEventListener("keydown", close);
-			document.removeEventListener("keydown", shortcut);
-			document.removeEventListener("pointerdown", outside);
-			root.removeEventListener("transitionend", completeMotion);
-			wide.removeEventListener("change", onWidth);
-			stopRail();
-			goToMenu.dispose();
-			goTo.remove();
-			setPeek(false);
-			edge.remove();
-			content.disconnect();
-			geometry.disconnect();
-			if (geometryFrame !== void 0) win.cancelAnimationFrame(geometryFrame);
-			stopMotion();
-			root.removeAttribute("data-rail-pill");
-			root.style.removeProperty(laneProperty);
-			delete root.dataset.rail;
-			hideTip();
-			open.remove();
-			tip.remove();
-			rail.removeEventListener("scroll", syncRailScroll);
-			rail.remove();
-			menu.remove();
-		}
-	};
-}
-var units = (pixels) => Math.round(pixels * 64);
-var tall = (element) => units(element.getBoundingClientRect().height);
-/** The drawn menu `list` as `blankMenu` draws it back: its sections, each row's own height (above
-* any children) and depth, and the settings row. Heading-less groups draw their rows straight into
-* the list, so a run of them is one group here; it draws the same. */
-function geometryOf(list) {
-	const rows = (items) => [...items].flatMap((row) => {
-		const children = row.querySelector(":scope > .tmt-ui-rail-sub-children");
-		if (!children) return [{
-			height: tall(row),
-			depth: 0
-		}];
-		return [{
-			height: units(children.getBoundingClientRect().top - parseFloat(getComputedStyle(children).marginTop) - row.getBoundingClientRect().top),
-			depth: 0
-		}, ...[...children.children].map((child) => ({
-			height: tall(child),
-			depth: 1
-		}))];
-	});
-	const groups = [];
-	let settings = null;
-	let loose;
-	for (const item of list.children) {
-		const heading = item.querySelector(":scope > .tmt-ui-rail-sub-group");
-		const entries = item.querySelector(":scope > .tmt-ui-rail-sub-items");
-		if (item.classList.contains("tmt-ui-rail-settings")) settings = tall(item);
-		else if (heading && entries) {
-			loose = void 0;
-			groups.push({
-				head: tall(heading),
-				rows: rows(entries.children)
-			});
-		} else {
-			if (!loose) groups.push(loose = {
-				head: null,
-				rows: []
-			});
-			loose.rows.push(...rows([item]));
-		}
-	}
-	return {
-		groups,
-		settings
-	};
-}
-/** A block exactly `height` layout units tall, padding and border included. */
-function sized(tag, height, className) {
-	const block = document.createElement(tag);
-	if (className) block.className = className;
-	block.style.boxSizing = "border-box";
-	block.style.minHeight = "0";
-	block.style.height = `${height / 64}px`;
-	return block;
-}
-/** Blank, inert rows of exactly `geometry`, in the real tree's lists so its gaps are the same. */
-function blankMenu(geometry) {
-	const list = document.createElement("ul");
-	list.className = "tmt-ui-rail-sub";
-	list.dataset.placeholder = "";
-	list.setAttribute("aria-hidden", "true");
-	list.inert = true;
-	for (const group of geometry.groups) {
-		let entries = list;
-		if (group.head !== null) {
-			const section = document.createElement("li");
-			entries = document.createElement("ul");
-			entries.className = "tmt-ui-rail-sub-items";
-			section.append(sized("div", group.head, "tmt-ui-rail-sub-group"), entries);
-			list.append(section);
-		}
-		const branches = [];
-		for (const { height, depth } of group.rows) if (depth === 1 && branches.length) branches.at(-1).children.push(height);
-		else branches.push({
-			height,
-			children: []
-		});
-		for (const { height, children } of branches) {
-			if (!children.length) {
-				entries.append(sized("li", height));
-				continue;
-			}
-			const row = document.createElement("li");
-			const nested = document.createElement("ul");
-			nested.className = "tmt-ui-rail-sub-children";
-			nested.append(...children.map((child) => sized("li", child)));
-			row.append(sized("div", height), nested);
-			entries.append(row);
-		}
-	}
-	if (geometry.settings !== null) list.append(sized("li", geometry.settings, "tmt-ui-rail-settings"));
-	return list;
-}
-/** What an update may change on a kept rail node; anything else is a different rail. */
-var PATCHED = /* @__PURE__ */ new Set([
-	"aria-current",
-	"aria-label",
-	"aria-disabled",
-	"data-module-current",
-	"data-note",
-	"data-emphasis",
-	"href",
-	"title"
-]);
-/** Build-local names: a kept node keeps its own, which its partner already points at. */
-var LOCAL = /* @__PURE__ */ new Set(["id", "aria-controls"]);
-var ownAttributes = (element) => element.getAttributeNames().filter((name) => !PATCHED.has(name) && !LOCAL.has(name)).map((name) => `${name}=${element.getAttribute(name)}`).join("\n");
-/** Whether `next` has the live node's elements, in order, with the same fixed attributes. */
-function sameShape(live, next) {
-	if (live.nodeType !== next.nodeType || live.childNodes.length !== next.childNodes.length) return false;
-	if (live instanceof Element && next instanceof Element) {
-		if (live.localName !== next.localName || ownAttributes(live) !== ownAttributes(next)) return false;
-	}
-	return [...live.childNodes].every((child, index) => sameShape(child, next.childNodes[index]));
-}
-/** Brings a same-shape live node to `next`: its changeable attributes and its text. */
-function patchShape(live, next) {
-	if (live instanceof Element && next instanceof Element) for (const name of PATCHED) {
-		const value = next.getAttribute(name);
-		if (value === null) live.removeAttribute(name);
-		else if (live.getAttribute(name) !== value) live.setAttribute(name, value);
-	}
-	else if (live.nodeValue !== next.nodeValue) live.nodeValue = next.nodeValue;
-	live.childNodes.forEach((child, index) => patchShape(child, next.childNodes[index]));
-}
-//#endregion
-//#region src/remote-shell.ts
-/** Remote's routes inside the one TMT web app (design/browser-ui `shell-host.ts`). */
-/** Routes supply plain title segments; the shared leaf owns layout and phone truncation. */
-function setRouteTitle(slot, title, ancestors = [], documentTitle = title, chips = []) {
-	if (!slot.topBarReady()) return;
-	slot.setTitle(documentTitle);
-	const target = slot.setTopBar().title;
-	const label = [...ancestors, title].join(" / ");
-	if (target.querySelector("h1")?.getAttribute("aria-label") === label && (target.querySelector(".tmt-ui-topbar-title-chips")?.textContent ?? "") === chips.join("")) return;
-	if (target.querySelector("h1")?.getAttribute("aria-label") !== label) {
-		const heading = document.createElement("h1");
-		heading.setAttribute("aria-label", label);
-		heading.tabIndex = -1;
-		if (ancestors.length) {
-			const prefix = document.createElement("span");
-			prefix.className = "tmt-ui-topbar-title-prefix";
-			prefix.textContent = `${ancestors.join(" / ")} / `;
-			heading.append(prefix);
-		}
-		const current = document.createElement("span");
-		current.className = "tmt-ui-topbar-title-current";
-		current.textContent = title;
-		heading.append(current);
-		target.replaceChildren(heading);
-	}
-	const group = document.createElement("span");
-	group.className = "tmt-ui-topbar-title-chips";
-	for (const text of chips) {
-		const chip = document.createElement("span");
-		chip.className = "tmt-ui-chip";
-		const label = document.createElement("span");
-		label.className = "tmt-ui-chip-label";
-		label.textContent = text;
-		chip.append(label);
-		group.append(chip);
-	}
-	target.querySelector(".tmt-ui-topbar-title-chips")?.remove();
-	if (chips.length) target.append(group);
-}
-var current;
-/** The mounted route's part of the one shell, or undefined outside the app (unit tests). */
-function remoteShell() {
-	return current;
-}
-/** Give Remote's page code the mounted route's slot and lifetime; `undefined` when it unmounts. */
-function hostRemote(slot, signal, observedSession, holdNavigation, connection) {
-	current = slot && signal && {
-		setMenu: (menu, select) => slot.setMenu(menu, select),
-		navigate: (href, options) => slot.navigate(href, options),
-		setTitle: (title, ancestors, documentTitle, chips) => setRouteTitle(slot, title, ancestors, documentTitle, chips),
-		describe: (address) => slot.describe(address),
-		described: (listener) => slot.described(listener),
-		observedSession: (session) => {
-			if (!signal.aborted) observedSession?.(session);
-		},
-		session: connection ? () => connection.get(signal) : void 0,
-		forgetSession: connection ? (session) => connection.forget(session) : void 0,
-		holdNavigation: (reason) => {
-			if (!signal.aborted) holdNavigation?.(reason);
-		},
-		signal
-	};
-}
-/** A shared list row (`tmt-ui-list*`): mark, linked title, then its detail as metadata. */
-function row$1(href, mark, title, detail) {
-	const item = document.createElement("li");
-	item.className = "tmt-ui-list-row";
-	item.dataset.leading = "";
-	const sign = document.createElement("div");
-	sign.className = "tmt-ui-list-leading";
-	sign.setAttribute("aria-hidden", "true");
-	sign.textContent = mark;
-	if (mark === "◆") sign.dataset.tone = "waiting";
-	const name = document.createElement("div");
-	name.className = "tmt-ui-list-title";
-	const link = document.createElement("a");
-	link.href = href;
-	link.textContent = title;
-	name.append(link);
-	const meta = document.createElement("div");
-	meta.className = "tmt-ui-list-meta";
-	const more = document.createElement("div");
-	more.className = "tmt-ui-list-updated";
-	more.textContent = detail;
-	meta.append(more);
-	item.append(sign, name, meta);
-	return item;
-}
-/** One Needs-you row per module with a count and a waiting pairing offer; no per-item list until
-* modules publish items. Recent pages are the modules' described home cards. `open` turns a
-* module's described path into where this app opens it. */
-function homePage(shell, open) {
-	const needs = document.getElementById("home-needs");
-	const note = document.getElementById("home-needs-note");
-	const recent = document.getElementById("home-recent");
-	const recentBlock = document.getElementById("home-recent-block");
-	if (!needs || !note || !recent || !recentBlock) return;
-	const offer = fetch("/sdk/pair-offer", { cache: "no-store" }).then((response) => response.status === 200).catch(() => false);
-	shell.described(async (answer) => {
-		const claimed = claimedHome(answer);
-		if (claimed) return shell.navigate(open(claimed), { replace: true });
-		const rows = [];
-		for (const module of answer?.modules ?? []) if (module.needsYou) rows.push(row$1(open(module.rail.path), "◆", `${module.needsYou} in ${module.rail.label}`, "Needs you"));
-		if (await offer) rows.push(row$1(new URL("/remote/pair", location.href).href, "◆", "A device is waiting to pair", "Remote · confirm the four words in the terminal"));
-		needs.replaceChildren(...rows);
-		if (answer) note.textContent = rows.length ? "" : "Nothing needs you.";
-		else {
-			const pair = Object.assign(document.createElement("a"), {
-				href: "/remote/",
-				textContent: "Pair this browser"
-			});
-			note.replaceChildren(pair, " in Remote to see what needs you.");
-		}
-		note.hidden = !note.textContent;
-		const cards = (answer?.modules ?? []).flatMap((module) => (module.home ?? []).map((card) => row$1(open(card.path), "▤", card.title, module.rail.label)));
-		recent.replaceChildren(...cards);
-		recentBlock.hidden = cards.length === 0;
-	});
-}
-//#endregion
-//#region src/remote-menu.ts
-function remoteMenu(actions, shell = remoteShell()) {
-	if (!shell) return () => {};
-	const href = (view) => new URL(remotePath(view), location.href).href;
-	let projection;
-	function paint() {
-		const view = projection?.current.connection;
-		const showing = remoteItem(location.pathname)?.id;
-		const item = (id) => {
-			return {
-				id,
-				label: REMOTE_ITEMS.find((candidate) => candidate.id === id).label,
-				href: href(id),
-				current: showing === id
-			};
-		};
-		const recovery = view?.action;
-		shell.setMenu({
-			title: "Remote",
-			groups: [{ items: [{
-				...item("remotes"),
-				current: [
-					"remotes",
-					"create",
-					"join"
-				].includes(showing ?? ""),
-				total: projection?.rows.length
-			}] }, {
-				label: "This machine",
-				items: [item("members"), item("my-devices")],
-				action: recovery ? {
-					icon: "link",
-					label: recovery,
-					onActivate: () => actions.recover(recovery)
-				} : void 0
-			}],
-			settings: {
-				...item("settings"),
-				label: "Remote settings",
-				current: showing === "settings" || showing === "service"
-			}
-		});
-	}
-	paint();
-	window.addEventListener("popstate", paint, { signal: shell.signal });
-	const refresh = () => {
-		paint();
-		actions.refresh();
-	};
-	const entered = (event) => {
-		const menu = event.target?.closest?.(".tmt-ui-module-menu, .tmt-ui-rail-sub");
-		if (menu && !menu.contains(event.relatedTarget)) refresh();
-	};
-	document.addEventListener("pointerover", entered, { signal: shell.signal });
-	document.addEventListener("focusin", entered, { signal: shell.signal });
-	return (next) => {
-		projection = next;
-		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
-		paint();
-	};
-}
-//#endregion
 //#region ../../../../design/browser-ui/src/list-table-host.ts
 /** Framework-free owner for the same table presentation used by the React entry. */
 function createListTable(columns, label, className) {
@@ -6274,6 +3314,266 @@ function createPageSubheader(options) {
 	return root;
 }
 //#endregion
+//#region src/canonical-bytes.ts
+var encoder$1 = new TextEncoder();
+var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var ADDON_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
+var DOOR_ORIGIN = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/;
+var BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function requireValue$1(condition, label) {
+	if (!condition) throw new Error(`Invalid ${label}.`);
+}
+function text$1(value) {
+	requireValue$1(typeof value === "string", "text");
+	for (let index = 0; index < value.length; index++) {
+		const unit = value.charCodeAt(index);
+		if (unit >= 55296 && unit <= 56319) {
+			const next = value.charCodeAt(++index);
+			requireValue$1(next >= 56320 && next <= 57343, "UTF-8 surrogate");
+		} else requireValue$1(unit < 56320 || unit > 57343, "UTF-8 surrogate");
+	}
+	return encoder$1.encode(value);
+}
+function count$1(value) {
+	requireValue$1(Number.isInteger(value) && value >= 0 && value <= 4294967295, "u32 length");
+	const result = /* @__PURE__ */ new Uint8Array(4);
+	new DataView(result.buffer).setUint32(0, value, false);
+	return result;
+}
+function concat(parts) {
+	const length = parts.reduce((sum, part) => sum + part.length, 0);
+	requireValue$1(Number.isSafeInteger(length), "combined length");
+	const result = new Uint8Array(length);
+	let offset = 0;
+	for (const part of parts) {
+		result.set(part, offset);
+		offset += part.length;
+	}
+	return result;
+}
+function lp(value) {
+	return concat([count$1(value.length), value]);
+}
+var lpText = (value) => lp(text$1(value));
+function uuid(value) {
+	requireValue$1(value.length === 36 && UUID$3.test(value), "UUIDv4");
+}
+function binary(value, length) {
+	requireValue$1(value instanceof Uint8Array && value.length === length, `binary length ${length}`);
+	return lp(value);
+}
+var addonOrigin = (value) => value.length === 51 && ADDON_ORIGIN.test(value);
+function doorOrigin(value) {
+	const port = DOOR_ORIGIN.exec(value)?.[1];
+	return port !== void 0 && Number(port) <= 65535;
+}
+function origin(value) {
+	requireValue$1(text$1(value).length <= 128 && (value === "cli" || addonOrigin(value) || doorOrigin(value)), "origin");
+}
+/** Hash the exact supplied payload bytes, without parsing or reserializing them. */
+async function envelopeSigningBytes(value) {
+	requireValue$1(value.version === 1 && value.profile === "local-v1", "envelope profile/version");
+	requireValue$1([
+		"request",
+		"response",
+		"control"
+	].includes(value.kind), "envelope kind");
+	for (const id of [
+		value.id,
+		value.machineId,
+		value.windowId,
+		value.clientId
+	]) uuid(id);
+	if (value.kind === "response") uuid(value.correlationId ?? "");
+	else requireValue$1(value.correlationId === null, "correlationId");
+	requireValue$1(typeof value.sequence === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value.sequence), "sequence spelling");
+	requireValue$1(BigInt(value.sequence).toString() === value.sequence && BigInt(value.sequence) <= 18446744073709551615n, "sequence bound");
+	if (value.kind === "control") requireValue$1([
+		"session.open",
+		"subscribe",
+		"ack"
+	].includes(value.operation), "control operation");
+	if (value.kind === "control" && value.operation === "session.open") requireValue$1(value.sessionId === "new" && value.sequence === "0", "session.open");
+	else if (value.kind === "response" && value.operation === "session.open" && value.sessionId === "new") requireValue$1(value.sequence === "1", "rejected session.open");
+	else {
+		uuid(value.sessionId);
+		requireValue$1(value.sequence !== "0", "normal sequence");
+	}
+	requireValue$1(Number.isSafeInteger(value.timestampMs) && value.timestampMs >= 0, "timestampMs");
+	origin(value.origin);
+	requireValue$1(text$1(value.operation).length > 0, "operation");
+	requireValue$1(value.payload instanceof Uint8Array, "payload bytes");
+	const payload = new Uint8Array(value.payload);
+	const fields = [
+		"tmt-message-v1",
+		String(value.version),
+		value.profile,
+		value.kind,
+		value.id,
+		value.correlationId ?? "",
+		value.machineId,
+		value.windowId,
+		value.clientId,
+		value.sessionId,
+		value.sequence,
+		String(value.timestampMs),
+		value.origin,
+		value.operation
+	].map(lpText);
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", payload));
+	return concat([...fields, lp(digest)]);
+}
+/** Encode a decoded enrollment candidate; no key validity, proof or authority is established. */
+function enrollmentSigningBytes(value) {
+	requireValue$1(value.profile === "local-v1", "enrollment profile");
+	for (const id of [
+		value.machineId,
+		value.windowId,
+		value.offerId
+	]) uuid(id);
+	origin(value.origin);
+	requireValue$1(value.kind === "addon" && addonOrigin(value.origin) || value.kind === "browser" && doorOrigin(value.origin) || value.kind === "cli" && value.origin === "cli", "kind/origin");
+	const name = text$1(value.name);
+	requireValue$1(name.length >= 1 && name.length <= 64 && value.name.trim().length > 0 && !Array.from(value.name).some((character) => {
+		const point = character.codePointAt(0);
+		return point <= 31 || point >= 127 && point <= 159;
+	}), "name");
+	return concat([
+		lpText("tmt-device-pair-v1"),
+		lpText(value.profile),
+		lpText(value.machineId),
+		lpText(value.windowId),
+		lpText(value.offerId),
+		binary(value.serverChallenge, 16),
+		binary(value.clientNonce, 16),
+		lpText(value.kind),
+		lpText(value.origin),
+		lp(name),
+		binary(value.publicKey, 32)
+	]);
+}
+/** Frame already canonical enrollment bytes and an already computed full MAC; do not compute it. */
+function enrollmentPossessionSigningBytes(enrollment, mac) {
+	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
+	return concat([
+		lpText("tmt-device-pair-possession-v1"),
+		lp(enrollment),
+		binary(mac, 32)
+	]);
+}
+/** Distinct from enrollment: a live device cancels an automatic offer, never enrolls. */
+function enrollmentCancellationSigningBytes(enrollment, mac) {
+	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
+	return concat([
+		lpText("tmt-device-pair-cancel-v1"),
+		lp(enrollment),
+		binary(mac, 32)
+	]);
+}
+var EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
+/** `tmt-ext-cert-v1` signing input: a device key certifies an extension key. */
+function extCertSigningBytes(value) {
+	requireValue$1(typeof value.extension === "string" && EXTENSION.test(value.extension), "extension");
+	requireValue$1(value.purpose === "sign" || value.purpose === "enc", "purpose");
+	requireValue$1(Number.isSafeInteger(value.issuedAtMs) && value.issuedAtMs >= 0, "certificate time");
+	return concat([
+		lpText("tmt-ext-cert-v1"),
+		lpText(value.extension),
+		lpText(value.purpose),
+		binary(value.publicKey, 32),
+		lpText(String(value.issuedAtMs))
+	]);
+}
+/** HMAC input for `K_response`, keyed by the pairing code. */
+function responseKeyInput(enrollment) {
+	requireValue$1(enrollment instanceof Uint8Array, "enrollment bytes");
+	return concat([lpText("tmt-device-pair-response-key-v1"), lp(enrollment)]);
+}
+/** HMAC input for `serverProof`, keyed by `K_response`, over the exact receipt bytes. */
+function serverProofInput(receipt) {
+	requireValue$1(receipt instanceof Uint8Array, "receipt bytes");
+	return concat([lpText("tmt-device-pair-response-v1"), lp(receipt)]);
+}
+/**
+* Decode a pairing code after removing ASCII spaces and hyphens only. Anything
+* else, a wrong length or nonzero unused bits refuses.
+*/
+function pairingCode(textValue) {
+	const symbols = textValue.replace(/[ -]/g, "");
+	requireValue$1(symbols.length === 26, "pairing code length");
+	const code = /* @__PURE__ */ new Uint8Array(16);
+	let buffer = 0;
+	let bits = 0;
+	let index = 0;
+	for (const symbol of symbols) {
+		const value = BASE32.indexOf(symbol);
+		requireValue$1(value >= 0, "pairing code alphabet");
+		buffer = (buffer << 5 | value) & 4095;
+		bits += 5;
+		if (bits >= 8) {
+			bits -= 8;
+			code[index++] = buffer >> bits & 255;
+		}
+	}
+	requireValue$1(index === 16 && (buffer & (1 << bits) - 1) === 0, "pairing code unused bits");
+	return code;
+}
+/**
+* Four 11-bit indexes into the pinned BIP-39 English list (bitcoin/bips
+* ce1862ac, SHA-256 2f5eed53…), from the first 44 bits of the key fingerprint.
+* Comparison text only, never a recovery mnemonic.
+*/
+async function fingerprintIndexes(publicKey) {
+	const input = new Uint8Array(concat([lpText("tmt-local-key-fingerprint-v1"), binary(publicKey, 32)]));
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+	let bits = 0n;
+	for (const byte of digest.subarray(0, 6)) bits = bits << 8n | BigInt(byte);
+	bits >>= 4n;
+	const index = (shift) => Number(bits >> shift & 2047n);
+	return [
+		index(33n),
+		index(22n),
+		index(11n),
+		index(0n)
+	];
+}
+var BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+/** Unpadded RFC 4648 base64url. */
+function base64url(bytes) {
+	requireValue$1(bytes instanceof Uint8Array, "base64url bytes");
+	let text = "";
+	for (let index = 0; index < bytes.length; index += 3) {
+		const chunk = bytes[index] << 16 | (bytes[index + 1] ?? 0) << 8 | (bytes[index + 2] ?? 0);
+		const symbols = Math.min(4, Math.ceil((bytes.length - index) * 8 / 6));
+		for (let symbol = 0; symbol < symbols; symbol++) text += BASE64URL[chunk >> 18 - 6 * symbol & 63];
+	}
+	return text;
+}
+/**
+* Decode exactly `length` bytes of strict base64url: no padding, no other
+* alphabet or whitespace, and zero unused bits, so each value has one spelling.
+*/
+function base64urlBytes(textValue, length) {
+	requireValue$1(typeof textValue === "string" && textValue.length % 4 !== 1, "base64url length");
+	const bytes = new Uint8Array(Math.floor(textValue.length * 6 / 8));
+	let buffer = 0;
+	let bits = 0;
+	let index = 0;
+	for (const symbol of textValue) {
+		const value = BASE64URL.indexOf(symbol);
+		requireValue$1(value >= 0, "base64url alphabet");
+		buffer = (buffer << 6 | value) & 16383;
+		bits += 6;
+		if (bits >= 8) {
+			bits -= 8;
+			bytes[index++] = buffer >> bits & 255;
+		}
+	}
+	requireValue$1((buffer & (1 << bits) - 1) === 0, "base64url unused bits");
+	requireValue$1(bytes.length === length, "base64url decoded length");
+	return bytes;
+}
+//#endregion
 //#region src/remote-registry.ts
 /** Public references only; keys, pairings, credentials, drafts and intents never enter a catalog. */
 /** One projection feeds the list and rail; this machine is first even without a saved alias. */
@@ -6285,8 +3585,6 @@ function registryView(catalog, observed) {
 		url: entry?.url ?? currentDoor(observed.pageUrl),
 		reference: entry,
 		thisMachine,
-		backend: entry?.kind === "firestore" ? "Firebase" : "Local",
-		project: entry?.project ?? null,
 		role: thisMachine ? observed.role : void 0,
 		roleLabel: remoteRole(thisMachine ? observed.role : void 0),
 		connection: remoteState(observed.state, thisMachine)
@@ -6312,42 +3610,31 @@ var empty = {
 	version: 1,
 	entries: []
 };
-function valid(condition, message = "The remote name or link is invalid") {
+function valid$2(condition, message = "The remote name or link is invalid") {
 	if (!condition) throw new RemoteRegistryError("REMOTE_SELECTOR_INVALID", message);
 }
 function fields(value, keys) {
-	valid(typeof value === "object" && value !== null && !Array.isArray(value));
+	valid$2(typeof value === "object" && value !== null && !Array.isArray(value));
 	const object = value;
-	valid(Object.keys(object).sort().join(",") === [...keys].sort().join(","));
+	valid$2(Object.keys(object).sort().join(",") === [...keys].sort().join(","));
 	return object;
 }
 function name(value) {
-	valid(typeof value === "string" && /^[a-z0-9-]{1,63}$/.test(value) && value !== "local");
+	valid$2(typeof value === "string" && /^[a-z0-9-]{1,63}$/.test(value) && value !== "local");
 }
 function target(entry) {
 	return new URL(entry.url).href;
 }
 async function reference(alias, address) {
 	name(alias);
-	valid(typeof address === "string" && address.length <= LIMIT);
+	valid$2(typeof address === "string" && address.length <= LIMIT);
 	let url;
 	try {
 		url = new URL(address);
 	} catch {
-		valid(false);
+		valid$2(false);
 	}
-	if (url.protocol === "https:" && url.hostname.endsWith(".web.app") && url.pathname === "/pair") {
-		const { publicWebConfig: config } = await verifyHostedLink(address, url.origin).catch(() => {
-			valid(false);
-		});
-		return {
-			name: alias,
-			kind: "firestore",
-			url: address,
-			project: config.projectId
-		};
-	}
-	valid(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
+	valid$2(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
 	return {
 		name: alias,
 		kind: "local",
@@ -6357,8 +3644,8 @@ async function reference(alias, address) {
 }
 async function parseCatalog(value) {
 	const row = fields(value, ["version", "entries"]);
-	valid(row.version === 1 && Array.isArray(row.entries));
-	valid(row.entries.length <= 16, "This browser can store at most 16 remotes. Remove one before adding another.");
+	valid$2(row.version === 1 && Array.isArray(row.entries));
+	valid$2(row.entries.length <= 16, "This browser can store at most 16 remotes. Remove one before adding another.");
 	const entries = [];
 	for (const raw of row.entries) {
 		const r = fields(raw, [
@@ -6368,51 +3655,51 @@ async function parseCatalog(value) {
 			"project"
 		]);
 		const entry = await reference(r.name, r.url);
-		valid(entry.kind === r.kind && entry.project === r.project);
-		valid(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
+		valid$2(entry.kind === r.kind && entry.project === r.project);
+		valid$2(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
 		entries.push(Object.freeze(entry));
 	}
 	const catalog = {
 		version: 1,
 		entries: Object.freeze(entries)
 	};
-	valid(encoder.encode(json(catalog)).length <= LIMIT, "The remote list is too large to store in this browser. Remove one before adding another.");
+	valid$2(encoder.encode(json(catalog)).length <= LIMIT, "The remote list is too large to store in this browser. Remove one before adding another.");
 	return Object.freeze(catalog);
 }
 function json(catalog) {
 	return JSON.stringify(catalog);
 }
 function decode$1(value) {
-	valid(/^[A-Za-z0-9_-]+$/.test(value));
+	valid$2(/^[A-Za-z0-9_-]+$/.test(value));
 	try {
 		const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-		valid(base64url(bytes) === value);
+		valid$2(base64url(bytes) === value);
 		return JSON.parse(decoder.decode(bytes));
 	} catch {
-		valid(false);
+		valid$2(false);
 	}
 }
 function hint(value) {
 	const r = fields(value, ["spaceId", "pageId"]);
-	valid(typeof r.spaceId === "string" && /^[a-z2-7]{32}$/.test(r.spaceId));
-	valid(typeof r.pageId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(r.pageId));
+	valid$2(typeof r.spaceId === "string" && /^[a-z2-7]{32}$/.test(r.spaceId));
+	valid$2(typeof r.pageId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(r.pageId));
 	return {
 		spaceId: r.spaceId,
 		pageId: r.pageId
 	};
 }
 async function parseHandoff(fragment) {
-	valid(fragment.startsWith("#") && encoder.encode(fragment).length <= LIMIT);
+	valid$2(fragment.startsWith("#") && encoder.encode(fragment).length <= LIMIT);
 	const params = new URLSearchParams(fragment.slice(1));
 	const keys = [...params.keys()];
-	valid(keys.length === new Set(keys).size && keys.every((key) => ["tmt-remotes", "tmt-page"].includes(key)));
+	valid$2(keys.length === new Set(keys).size && keys.every((key) => ["tmt-remotes", "tmt-page"].includes(key)));
 	const raw = params.get("tmt-remotes");
-	valid(raw !== null);
+	valid$2(raw !== null);
 	const catalog = await parseCatalog(decode$1(raw));
-	valid(base64url(encoder.encode(json(catalog))) === raw);
+	valid$2(base64url(encoder.encode(json(catalog))) === raw);
 	const page = params.get("tmt-page");
 	const checkedHint = page === null ? void 0 : hint(decode$1(page));
-	if (checkedHint) valid(base64url(encoder.encode(JSON.stringify(checkedHint))) === page);
+	if (checkedHint) valid$2(base64url(encoder.encode(JSON.stringify(checkedHint))) === page);
 	return {
 		catalog,
 		...checkedHint ? { hint: checkedHint } : {}
@@ -6420,12 +3707,11 @@ async function parseHandoff(fragment) {
 }
 async function buildHandoff(destination, value, page) {
 	const checked = await reference(destination.name, destination.url);
-	valid(checked.kind === destination.kind && checked.project === destination.project);
-	if (checked.kind === "firestore") return checked.url;
+	valid$2(checked.kind === destination.kind && checked.project === destination.project);
 	const catalog = await parseCatalog(value);
 	const params = new URLSearchParams({ "tmt-remotes": base64url(encoder.encode(json(catalog))) });
 	if (page !== void 0) params.set("tmt-page", base64url(encoder.encode(JSON.stringify(hint(page)))));
-	valid(encoder.encode(`#${params}`).length <= LIMIT, "The remote list is too large to send along when opening this remote. Remove an entry, then try again.");
+	valid$2(encoder.encode(`#${params}`).length <= LIMIT, "The remote list is too large to send along when opening this remote. Remove an entry, then try again.");
 	return `${new URL("/remote/overview", checked.url).href}#${params}`;
 }
 async function planImport(incoming, current) {
@@ -6464,7 +3750,7 @@ async function planImport(incoming, current) {
 }
 async function mergeImport(plan, choices) {
 	const checked = await planImport(plan.incoming, plan.current);
-	valid(choices.length === checked.rows.length);
+	valid$2(choices.length === checked.rows.length);
 	const entries = [...checked.current.entries];
 	for (const [index, row] of checked.rows.entries()) {
 		const alias = choices[index];
@@ -6484,9 +3770,33 @@ async function mergeImport(plan, choices) {
 async function snapshot() {
 	try {
 		const raw = await readRegistry();
-		valid(raw === void 0 || typeof raw === "string" && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT);
-		const catalog = raw === void 0 ? empty : await parseCatalog(JSON.parse(raw));
-		valid(raw === void 0 || raw === json(catalog));
+		valid$2(raw === void 0 || typeof raw === "string" && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT);
+		if (raw === void 0) return {
+			raw,
+			catalog: empty
+		};
+		const saved = fields(JSON.parse(raw), ["version", "entries"]);
+		valid$2(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
+		const entries = saved.entries.filter((entry) => {
+			return fields(entry, [
+				"name",
+				"kind",
+				"url",
+				"project"
+			]).kind !== "firestore";
+		});
+		valid$2(raw === JSON.stringify({
+			version: 1,
+			entries: saved.entries
+		}));
+		const catalog = await parseCatalog({
+			version: 1,
+			entries
+		});
+		valid$2(JSON.stringify({
+			version: 1,
+			entries
+		}) === json(catalog));
 		return {
 			raw,
 			catalog
@@ -6521,14 +3831,14 @@ var remoteRegistry = {
 			version: 1,
 			entries: [entry]
 		}, latest.catalog);
-		valid(plan.rows[0].status !== "duplicate", `Already added as ${plan.rows[0].existingName}`);
+		valid$2(plan.rows[0].status !== "duplicate", `Already added as ${plan.rows[0].existingName}`);
 		await remoteRegistry.confirmImport(plan, [alias]);
 	},
 	async rename(previous, alias) {
 		name(alias);
 		const latest = await snapshot();
-		valid(latest.catalog.entries.some((entry) => entry.name === previous));
-		valid(!latest.catalog.entries.some((entry) => entry.name === alias && entry.name !== previous), `You already have a remote named ${alias}`);
+		valid$2(latest.catalog.entries.some((entry) => entry.name === previous));
+		valid$2(!latest.catalog.entries.some((entry) => entry.name === alias && entry.name !== previous), `You already have a remote named ${alias}`);
 		const next = await parseCatalog({
 			version: 1,
 			entries: latest.catalog.entries.map((entry) => entry.name === previous ? {
@@ -6540,7 +3850,7 @@ var remoteRegistry = {
 	},
 	async remove(alias) {
 		const latest = await snapshot();
-		valid(latest.catalog.entries.some((entry) => entry.name === alias));
+		valid$2(latest.catalog.entries.some((entry) => entry.name === alias));
 		await commit(latest.raw, {
 			version: 1,
 			entries: latest.catalog.entries.filter((entry) => entry.name !== alias)
@@ -6553,24 +3863,24 @@ var remoteRegistry = {
 //#endregion
 //#region src/remote-registry-page.ts
 /** Remote pages' public-reference consumer. It never probes a foreign origin or shares a key. */
-function node$1(tag, text = "") {
+function node(tag, text = "") {
 	const result = document.createElement(tag);
 	result.textContent = text;
 	return result;
 }
 function paintConnection(state, connection) {
 	state.dataset.tone = connection.text === "Connected" ? "working" : connection.text === "Offline" ? "blocked" : "neutral";
-	const mark = node$1("span");
+	const mark = node("span");
 	mark.className = browserUiClasses.stateMark;
 	mark.dataset.shape = "dot";
 	mark.setAttribute("aria-hidden", "true");
-	const label = node$1("span", connection.text);
+	const label = node("span", connection.text);
 	label.className = browserUiClasses.chipLabel;
 	state.replaceChildren(mark, label);
 }
 function action(text, run, variant) {
-	const button = node$1("button");
-	const label = node$1("span", text);
+	const button = node("button");
+	const label = node("span", text);
 	label.className = browserUiClasses.actionLabel;
 	button.append(label);
 	if (variant) button.dataset.variant = variant;
@@ -6581,13 +3891,13 @@ function action(text, run, variant) {
 }
 var fieldCount = 0;
 function field(label, value) {
-	const wrapper = node$1("div");
+	const wrapper = node("div");
 	wrapper.className = browserUiClasses.field;
-	const input = node$1("input");
+	const input = node("input");
 	input.id = `remote-field-${++fieldCount}`;
 	input.className = browserUiClasses.fieldControl;
 	input.value = value;
-	const text = node$1("label", label);
+	const text = node("label", label);
 	text.className = browserUiClasses.fieldLabel;
 	text.htmlFor = input.id;
 	wrapper.append(text, input);
@@ -6595,9 +3905,6 @@ function field(label, value) {
 		label: wrapper,
 		input
 	};
-}
-function kindLabel(entry) {
-	return entry.kind === "local" ? "Local" : "Firebase";
 }
 function remoteRegistryPage(initialBlocked = () => "", shell) {
 	let heldBy = initialBlocked;
@@ -6651,16 +3958,11 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	const list = table.body;
 	list.id = "remote-list";
 	oldList.replaceWith(table.root);
-	const footer = node$1("p");
+	const footer = node("p");
 	footer.className = "remote-list-footer";
 	table.root.after(footer);
 	const head = document.getElementById("remote-head");
 	const actions = head.querySelector(".remote-head-actions");
-	const primary = actions.querySelector("a[data-variant=primary]");
-	if (primary) {
-		primary.prepend(createIcon("plus"));
-		actions.prepend(primary);
-	}
 	const subheader = createPageSubheader({
 		title: "My Remotes",
 		subtitle: "Names and addresses stay in this browser.",
@@ -6668,29 +3970,15 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	});
 	head.replaceChildren(...subheader.childNodes);
 	head.className = subheader.className;
+	head.setAttribute("data-shell-head-row", "");
 	const subtitle = head.querySelector(".tmt-ui-subheader-text p");
 	const status = document.getElementById("remote-status");
-	const joinHost = document.getElementById("remote-join");
-	const joinMenu = mountBrowserMenu(joinHost, {
-		label: "Join a Remote",
-		triggerText: "Join",
-		items: [{
-			key: "invite",
-			label: "Join with an invitation"
-		}, {
-			key: "address",
-			label: "Remember a Remote",
-			separated: true
-		}],
-		onSelect: (key) => {
-			if (key === "address") openAdd();
-			else (shell ?? remoteShell())?.navigate(new URL(remotePath("join"), location.href).href);
-		}
-	});
-	const join = joinHost.querySelector("button");
+	const join = action("Remember a Remote", () => openAdd());
+	join.dataset.variant = "primary";
+	join.prepend(createIcon("plus"));
+	actions.append(join);
 	let rowMenus = [];
 	(shell ?? remoteShell())?.signal.addEventListener("abort", () => {
-		joinMenu.dispose();
 		rowMenus.forEach((item) => item.dispose());
 	}, { once: true });
 	let observed = "Checking";
@@ -6730,21 +4018,21 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const dialog = (title, opener) => {
 		currentDialog?.close();
-		const box = node$1("dialog");
+		const box = node("dialog");
 		box.className = browserUiClasses.dialog;
-		const header = node$1("header");
+		const header = node("header");
 		header.className = browserUiClasses.dialogHeader;
-		const heading = node$1("h2", title);
+		const heading = node("h2", title);
 		heading.id = "remote-dialog-heading";
 		header.append(heading);
 		box.setAttribute("aria-labelledby", heading.id);
-		const content = node$1("div");
+		const content = node("div");
 		content.className = browserUiClasses.dialogBody;
-		const body = node$1("div");
-		const message = node$1("p");
+		const body = node("div");
+		const message = node("p");
 		message.setAttribute("role", "status");
 		content.append(body, message);
-		const buttons = node$1("footer");
+		const buttons = node("footer");
 		buttons.className = browserUiClasses.dialogActions;
 		box.append(header, content, buttons);
 		document.body.append(box);
@@ -6786,25 +4074,25 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const importView = (plan) => {
 		const view = dialog("Add these remotes to this browser?", join);
-		view.body.append(node$1("p", "Only names and addresses are copied. No keys, pairings or drafts."));
+		view.body.append(node("p", "Only names and addresses are copied. No keys, pairings or drafts."));
 		const choices = [];
 		for (const row of plan.rows) {
-			const item = node$1("section");
+			const item = node("section");
 			item.className = browserUiClasses.section;
-			const name = node$1("h3", row.entry.name);
+			const name = node("h3", row.entry.name);
 			name.className = browserUiClasses.sectionHeading;
 			name.dataset.variant = "title";
-			item.append(name, node$1("p", `${kindLabel(row.entry)} · ${row.entry.url}`));
+			item.append(name, node("p", row.entry.url));
 			if (row.status === "duplicate") {
-				item.append(node$1("p", `Already added as ${row.existingName}`));
+				item.append(node("p", `Already added as ${row.existingName}`));
 				choices.push(() => null);
 			} else if (row.status === "collision") {
-				item.append(node$1("p", `You already have a remote named ${row.entry.name}`));
+				item.append(node("p", `You already have a remote named ${row.entry.name}`));
 				const alias = field("Remote name", row.suggestedName);
-				const skip = node$1("input");
+				const skip = node("input");
 				skip.type = "checkbox";
 				skip.className = browserUiClasses.checkbox;
-				const skipLabel = node$1("label", "Skip");
+				const skipLabel = node("label", "Skip");
 				skipLabel.className = browserUiClasses.checkboxLabel;
 				skipLabel.prepend(skip);
 				item.append(alias.label, skipLabel);
@@ -6825,8 +4113,8 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 		view.box.showModal();
 	};
 	const confirmAdd = (entry, opener) => {
-		const view = dialog(entry.kind === "firestore" ? `Add Firebase remote ${entry.project}?` : `Add remote ${entry.name}?`, opener);
-		view.body.append(node$1("p", entry.kind === "firestore" ? new URL(entry.url).host : entry.url));
+		const view = dialog(`Add remote ${entry.name}?`, opener);
+		view.body.append(node("p", entry.url));
 		view.buttons.append(action("Add", () => {
 			save(() => remoteRegistry.add(entry.name, entry.url), view);
 		}), action("Cancel", view.end));
@@ -6848,11 +4136,11 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const remove = (entry, opener) => {
 		const view = dialog(`Forget ${entry.name} in this browser?`, opener);
-		view.body.append(node$1("p", "This only removes the entry here. It does not sign out or revoke access."));
+		view.body.append(node("p", "This only removes the entry here. It does not sign out or revoke access."));
 		view.buttons.append(action("Forget", () => {
 			save(() => remoteRegistry.remove(entry.name), view).then((saved) => {
 				if (!saved) return;
-				status.replaceChildren(node$1("span", `Forgot ${entry.name} in this browser. Access is unchanged. `), action("Undo", () => {
+				status.replaceChildren(node("span", `Forgot ${entry.name} in this browser. Access is unchanged. `), action("Undo", () => {
 					remoteRegistry.add(entry.name, entry.url).then(async () => {
 						await render();
 						status.textContent = `Restored ${entry.name}.`;
@@ -6872,7 +4160,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 		const visibleSummary = observed === "Connected" && observedRole === "owner" ? summary : void 0;
 		summaryListeners.forEach((listener) => listener(visibleSummary));
 		if (subtitle) subtitle.textContent = `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} · Names and addresses stay in this browser.`;
-		footer.replaceChildren(node$1("span", `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} in this view`), node$1("span", "Saved in this browser · Forget leaves access unchanged"));
+		footer.replaceChildren(node("span", `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} in this view`), node("span", "Saved in this browser · Forget leaves access unchanged"));
 		listeners.forEach((listener) => listener(projection));
 		const existing = [...list.children];
 		if (existing.length === projection.rows.length && existing.every((row, index) => {
@@ -6895,21 +4183,21 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 				else open.href = entry.thisMachine ? new URL(remotePath("overview"), location.href).href : entry.url;
 				open.title = !entry.thisMachine ? blocked() : "";
 			}
-			menu(projection);
+			menu(projection, visibleSummary?.memberCount ?? void 0);
 			return;
 		}
 		rowMenus.forEach((item) => item.dispose());
 		rowMenus = [];
 		list.replaceChildren(...projection.rows.map((entry) => {
-			const leading = node$1("div");
+			const leading = node("div");
 			leading.className = browserUiClasses.listLeading;
-			leading.append(createIcon(entry.backend === "Local" ? "terminal" : "box"));
-			const title = node$1("div");
+			leading.append(createIcon("terminal"));
+			const title = node("div");
 			title.className = browserUiClasses.listTitle;
 			title.dataset.phone = "name";
-			const label = node$1("span");
+			const label = node("span");
 			label.className = `${browserUiClasses.listLabel} remote-label`;
-			const open = node$1("a", entry.name);
+			const open = node("a", entry.name);
 			open.href = entry.thisMachine ? new URL(remotePath("overview"), location.href).href : entry.url;
 			open.dataset.action = "open";
 			open.setAttribute("role", "link");
@@ -6933,9 +4221,9 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			});
 			label.append(open);
 			const chip = (text) => {
-				const box = node$1("span");
+				const box = node("span");
 				box.className = browserUiClasses.chip;
-				const value = node$1("span", text);
+				const value = node("span", text);
 				value.className = browserUiClasses.chipLabel;
 				box.append(value);
 				return box;
@@ -6949,18 +4237,18 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			role.className += " remote-role";
 			role.dataset.role = "";
 			role.dataset.roleTone = entry.role === "owner" ? "selected" : entry.role === void 0 ? "muted" : "neutral";
-			const description = node$1("span", `${entry.backend}${entry.project ? ` · ${entry.project}` : ""} · ${entry.url}`);
+			const description = node("span", entry.url);
 			description.className = browserUiClasses.listDescription;
 			title.append(label, description);
-			const state = node$1("div");
+			const state = node("div");
 			state.className = `${browserUiClasses.listState} ${browserUiClasses.chip} remote-stage`;
 			paintConnection(state, entry.connection);
-			const actions = node$1("div");
+			const actions = node("div");
 			actions.className = browserUiClasses.listActions;
 			actions.dataset.phone = "menu";
 			if (entry.reference) {
 				const reference = entry.reference;
-				const destructive = node$1("span", "Forget");
+				const destructive = node("span", "Forget");
 				destructive.className = "remote-forget";
 				const rowMenu = mountBrowserMenu(actions, {
 					label: `Actions for ${entry.name}`,
@@ -6981,9 +4269,9 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 				});
 				rowMenus.push(rowMenu);
 			}
-			const memberCount = node$1("span", entry.thisMachine && observedRole === "owner" && summary?.memberCount != null ? String(summary.memberCount) : "");
+			const memberCount = node("span", entry.thisMachine && observedRole === "owner" && summary?.memberCount != null ? String(summary.memberCount) : "");
 			memberCount.dataset.summary = "members";
-			const lastActive = node$1("span", entry.thisMachine && observedRole === "owner" && summary?.lastActiveAtMs != null ? new Date(summary.lastActiveAtMs).toLocaleString() : "");
+			const lastActive = node("span", entry.thisMachine && observedRole === "owner" && summary?.lastActiveAtMs != null ? new Date(summary.lastActiveAtMs).toLocaleString() : "");
 			lastActive.dataset.summary = "active";
 			const row = table.row([
 				leading,
@@ -7000,7 +4288,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			row.dataset.kind = entry.reference?.kind ?? "local";
 			return row;
 		}));
-		menu(projection);
+		menu(projection, visibleSummary?.memberCount ?? void 0);
 	};
 	const render = async () => {
 		try {
@@ -7040,7 +4328,6 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	if (fragment && !["#remotes", "#add-remote"].includes(fragment)) receive(fragment);
 	window.addEventListener("hashchange", () => {
 		const value = location.hash;
-		if (location.pathname === remotePath("join")) return;
 		if (!value || ["#remotes", "#add-remote"].includes(value)) return;
 		history.replaceState(null, "", location.pathname + location.search);
 		receive(value);
@@ -7265,6 +4552,7 @@ function startShellHost(root, routes, options = {}) {
 			menu
 		};
 	};
+	root.dataset.hostedTopbar = "";
 	const controls = mountShell(root, view(), (id, href) => {
 		if (select?.(id, href)) return true;
 		return go(href);
@@ -7300,7 +4588,6 @@ function startShellHost(root, routes, options = {}) {
 	const slot = (route, mine) => ({
 		main,
 		bar,
-		tools: controls.tools,
 		topBarReady: () => !disposed && current?.generation === mine && controls.topBarReady(),
 		setTopBar: () => {
 			if (current?.generation !== mine) return {
@@ -7346,13 +4633,9 @@ function startShellHost(root, routes, options = {}) {
 			mounted?.release();
 		} catch {}
 	};
-	/** The header and tool nodes a kept module drew, held aside while it is suspended. They hold
-	* no frames; its main area, which may, never moves. */
-	const areas = () => [
-		bar,
-		controls.tools.search,
-		controls.tools.chip
-	];
+	/** The header nodes a kept module drew, held aside while it is suspended. They hold no frames;
+	* its main area, which may, never moves. */
+	const areas = () => [bar];
 	/** Make `next` the shown main area, with the loading mark right after it (shell.css reads it). */
 	function showMain(next) {
 		main = next;
@@ -7414,13 +4697,12 @@ function startShellHost(root, routes, options = {}) {
 			area,
 			focus,
 			nodes: areas().map((place) => [place, [...place.childNodes].filter((node) => !node.matches?.(".tmt-ui-topbar"))]),
-			topBar: !!bar.querySelector(":scope > .tmt-ui-topbar"),
+			topBar: bar.querySelector(":scope > .tmt-ui-topbar") ? bar.getAttribute("data-flat-topbar") ?? "standard" : void 0,
 			menu,
 			select,
 			title: document.title,
 			timer: window.setTimeout(() => drop(route.id), KEPT_FOR)
 		});
-		for (const place of areas().slice(1)) place.replaceChildren();
 		while (kept.size > 2) drop(kept.keys().next().value);
 	}
 	/** Put a suspended module back; false when it could not be resumed (it is then released). */
@@ -7435,7 +4717,7 @@ function startShellHost(root, routes, options = {}) {
 			mounted: held.mounted,
 			generation: held.generation
 		};
-		if (held.topBar && controls.topBarReady()) controls.setTopBar();
+		if (held.topBar && controls.topBarReady()) controls.setTopBar().setSurface?.(held.topBar);
 		else bar.replaceChildren();
 		for (const [place, nodes] of held.nodes) if (place === bar) bar.append(...nodes);
 		else place.replaceChildren(...nodes);
@@ -7454,7 +4736,6 @@ function startShellHost(root, routes, options = {}) {
 			return true;
 		} catch {
 			current = void 0;
-			for (const place of areas().slice(1)) place.replaceChildren();
 			release(held.mounted);
 			const fresh = main.cloneNode(false);
 			main.after(fresh);
@@ -7603,24 +4884,25 @@ function startShellHost(root, routes, options = {}) {
 			releaseKept();
 			for (const listener of listeners.splice(0)) listener(void 0);
 			controls.dispose();
+			delete root.dataset.hostedTopbar;
 		}
 	};
 }
 //#endregion
 //#region ../../rust/tmt-remote/assets/home.html?raw
-var home_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"home\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>Home · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\">\n      <h1 class=\"header-title tmt-ui-title\">Home</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page tmt-home\" data-shell-content-column>\n      <section class=\"tmt-ui-section\" aria-labelledby=\"home-needs-heading\">\n        <h2 id=\"home-needs-heading\" class=\"tmt-ui-section-heading\">◆ Needs you</h2>\n        <ul id=\"home-needs\" class=\"tmt-ui-list\"></ul>\n        <p id=\"home-needs-note\" class=\"home-note\" role=\"status\">Checking…</p>\n      </section>\n      <section id=\"home-recent-block\" class=\"tmt-ui-section\" aria-labelledby=\"home-recent-heading\" hidden>\n        <h2 id=\"home-recent-heading\" class=\"tmt-ui-section-heading\">Recent pages</h2>\n        <ul id=\"home-recent\" class=\"tmt-ui-list\"></ul>\n      </section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
+var home_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"home\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>Home · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\">\n      <h1 class=\"header-title tmt-ui-title\">Home</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page tmt-home\" data-shell-content-column data-shell-head-none>\n      <section class=\"tmt-ui-section\" aria-labelledby=\"home-needs-heading\">\n        <h2 id=\"home-needs-heading\" class=\"tmt-ui-section-heading\">◆ Needs you</h2>\n        <ul id=\"home-needs\" class=\"tmt-ui-list\"></ul>\n        <p id=\"home-needs-note\" class=\"home-note\" role=\"status\">Checking…</p>\n      </section>\n      <section id=\"home-recent-block\" class=\"tmt-ui-section\" aria-labelledby=\"home-recent-heading\" hidden>\n        <h2 id=\"home-recent-heading\" class=\"tmt-ui-section-heading\">Recent pages</h2>\n        <ul id=\"home-recent\" class=\"tmt-ui-list\"></ul>\n      </section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../rust/tmt-remote/assets/landing.html?raw
-var landing_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"landing\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>Remote connection · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/landing.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · Remote connection\">\n      <h1 class=\"header-title tmt-ui-title\">Remote connection</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page\" data-shell-content-column>\n      <section\n        id=\"notice\"\n        class=\"sheet tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"overview\"\n        aria-labelledby=\"heading\"\n      >\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <div class=\"tmt-ui-notice-mark\">\n            <span id=\"mark\" class=\"state-mark\" aria-hidden=\"true\">◌</span\n            ><span id=\"state-label\">Checking</span>\n          </div>\n          <h2 id=\"heading\" class=\"tmt-ui-notice-heading\">Checking the connection…</h2>\n          <p id=\"status\" role=\"status\">Reading this browser's pairing.</p>\n          <button id=\"check\" class=\"tmt-ui-action\" type=\"button\" aria-describedby=\"status\" disabled>\n            Check again\n          </button>\n          <details class=\"tmt-ui-disclosure\" data-divided>\n            <summary>Details</summary>\n            <dl class=\"entry-status\">\n              <dt>Machine ID</dt>\n              <dd id=\"machine-id\">Not available</dd>\n              <dt>Last checked</dt>\n              <dd id=\"checked-time\">Not checked</dd>\n              <dt>Address</dt>\n              <dd id=\"protocol-address\">Not available</dd>\n              <dt>Fingerprint</dt>\n              <dd id=\"trust-pin\">Not available</dd>\n            </dl>\n            <p class=\"entry-note\">\n              Pairing gives this browser its own access. It does not make this browser a\n              settings administrator.\n            </p>\n          </details>\n        </div>\n      </section>\n      <div data-view=\"overview\"><section id=\"remote-guidance\" class=\"sheet tmt-ui-notice\" data-tone=\"neutral\" hidden>\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <h2 id=\"remote-guidance-heading\" class=\"tmt-ui-notice-heading\">Connect a browser</h2>\n          <p>Run commands on the machine that runs this Remote.</p>\n          <p id=\"remote-guide-members\" hidden>Check the saved member before changing access:\n            <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote members</code><button id=\"copy-guide-members\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote members\">Copy</button><span id=\"copy-feedback-guide-members\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span>\n          </p>\n          <p id=\"remote-guide-status\" hidden>Check whether Remote is running:\n            <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote status</code><button id=\"copy-guide-status\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote status\">Copy</button><span id=\"copy-feedback-guide-status\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span>\n          </p>\n          <div id=\"remote-guide-pair\" hidden>\n            <ol class=\"entry-steps\">\n              <li>Run <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote pair</code><button id=\"copy-guide-pair\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote pair\">Copy</button><span id=\"copy-feedback-guide-pair\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span></li>\n              <li>Open the link it prints in the browser you want to connect.</li>\n              <li>Name the browser and check the four words.</li><li>Confirm in the terminal.</li>\n            </ol>\n            <p id=\"pairing-note\" class=\"entry-note\">Pair links are private and work once.</p><p class=\"entry-note\">Pairing does not make a browser an admin.</p>\n          </div>\n        </div>\n      </section></div>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
+var landing_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"landing\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>Remote connection · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/landing.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · Remote connection\">\n      <h1 class=\"header-title tmt-ui-title\">Remote connection</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page remote-overview-page\" data-shell-content-column>\n      <section\n        id=\"notice\"\n        class=\"sheet tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"overview\"\n        aria-labelledby=\"heading\"\n      >\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <div class=\"tmt-ui-notice-mark\">\n            <span id=\"mark\" class=\"state-mark\" aria-hidden=\"true\">◌</span\n            ><span id=\"state-label\">Checking</span>\n          </div>\n          <h2 id=\"heading\" class=\"tmt-ui-notice-heading\">Checking the connection…</h2>\n          <p id=\"status\" role=\"status\">Reading this browser's pairing.</p>\n          <button id=\"check\" class=\"tmt-ui-action\" type=\"button\" aria-describedby=\"status\" disabled>\n            Check again\n          </button>\n          <details class=\"tmt-ui-disclosure\" data-divided>\n            <summary>Details</summary>\n            <dl class=\"entry-status\">\n              <dt>Machine ID</dt>\n              <dd id=\"machine-id\">Not available</dd>\n              <dt>Last checked</dt>\n              <dd id=\"checked-time\">Not checked</dd>\n              <dt>Address</dt>\n              <dd id=\"protocol-address\">Not available</dd>\n              <dt>Fingerprint</dt>\n              <dd id=\"trust-pin\">Not available</dd>\n            </dl>\n            <p class=\"entry-note\">\n              Pairing gives this browser its own access. It does not make this browser a\n              settings administrator.\n            </p>\n          </details>\n        </div>\n      </section>\n      <div data-view=\"overview\"><section id=\"remote-guidance\" class=\"sheet tmt-ui-notice\" data-tone=\"neutral\" hidden>\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <h2 id=\"remote-guidance-heading\" class=\"tmt-ui-notice-heading\">Connect a browser</h2>\n          <p>Run commands on the machine that runs this Remote.</p>\n          <p id=\"remote-guide-members\" hidden>Check the saved member before changing access:\n            <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote members</code><button id=\"copy-guide-members\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote members\">Copy</button><span id=\"copy-feedback-guide-members\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span>\n          </p>\n          <p id=\"remote-guide-status\" hidden>Check whether Remote is running:\n            <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote status</code><button id=\"copy-guide-status\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote status\">Copy</button><span id=\"copy-feedback-guide-status\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span>\n          </p>\n          <div id=\"remote-guide-pair\" hidden>\n            <ol class=\"entry-steps\">\n              <li>Run <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote pair</code><button id=\"copy-guide-pair\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote pair\">Copy</button><span id=\"copy-feedback-guide-pair\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span></li>\n              <li>Open the link it prints in the browser you want to connect.</li>\n              <li>Name the browser and check the four words.</li><li>Confirm in the terminal.</li>\n            </ol>\n            <p id=\"pairing-note\" class=\"entry-note\">Pair links are private and work once.</p><p class=\"entry-note\">Pairing does not make a browser an admin.</p>\n          </div>\n        </div>\n      </section></div>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../rust/tmt-remote/assets/settings.html?raw
-var settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>My Remotes · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <link rel=\"stylesheet\" href=\"/sdk/settings.css\" />\n    <script type=\"module\" src=\"/sdk/settings-v1.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · My Remotes\">\n      <h1 class=\"header-title tmt-ui-title\">My Remotes</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page settings-page\" data-shell-content-column=\"padded\">\n      <div id=\"remote-head\" class=\"remote-head\" data-view=\"remotes\">\n        <div class=\"remote-head-copy\">\n          <h2 class=\"settings-title\">My Remotes</h2>\n          <p class=\"settings-intro\">Names and addresses stay in this browser. Forgetting a row leaves access unchanged.</p>\n        </div>\n        <div class=\"remote-head-actions\">\n          <span id=\"remote-join\"></span>\n          <a class=\"tmt-ui-action\" data-variant=\"primary\" href=\"/remote/create\" aria-label=\"Create a Remote\"><span class=\"tmt-ui-action-label\">Create</span></a>\n        </div>\n      </div>\n      <section id=\"remote-create\" class=\"create-guide\" data-view=\"create\" hidden>\n        <p class=\"settings-intro\">Choose a connection type, then follow the steps on this machine. Work stays in your terminal or provider console.</p>\n      </section>\n      <section id=\"remote-join-guide\" class=\"create-guide join-guide\" data-view=\"join\" hidden></section>\n      <section id=\"people\" class=\"tmt-ui-section\" data-view=\"members\" aria-label=\"People\">\n        <div id=\"people-content\">Checking people…</div>\n      </section>\n      <section id=\"invites\" class=\"tmt-ui-section\" data-view=\"invites\" aria-label=\"Invites\">\n        <div id=\"invites-content\">Checking invitations…</div>\n      </section>\n      <button id=\"remote-invite\" class=\"tmt-ui-action\" data-variant=\"primary\" type=\"button\" hidden><span class=\"tmt-ui-action-label\">Invite</span></button>\n      <section id=\"owner-invitation\" class=\"sheet tmt-ui-notice\" data-tone=\"neutral\" data-view=\"members\" aria-labelledby=\"invitation-heading\">\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <h2 id=\"invitation-heading\" class=\"tmt-ui-section-heading\">Confirm an invitation</h2>\n          <p>Start <code>tmt remote invite</code> on this machine, then share its private link or code. To confirm in a browser, use the owner browser set up on this machine.</p>\n          <p id=\"invitation-status\" role=\"status\">Check access to read the current invitation.</p>\n          <p id=\"people-observation\" role=\"status\" hidden></p>\n          <div id=\"invitation-candidate\" hidden>\n            <h3 id=\"invitation-name\"></h3>\n            <p id=\"invitation-words\" class=\"entry-command\"></p>\n            <p id=\"invitation-expires\" class=\"entry-note\"></p>\n            <fieldset class=\"tmt-ui-choices invitation-choices\">\n              <legend class=\"tmt-ui-choices-legend\">Your decision</legend>\n              <label class=\"tmt-ui-choice\" for=\"invitation-compared\"><input id=\"invitation-compared\" class=\"tmt-ui-checkbox\" type=\"checkbox\"><span class=\"tmt-ui-choice-text\">I compared these four words with the person joining; they match.</span></label>\n              <label class=\"tmt-ui-choice\" for=\"invitation-sending\"><input id=\"invitation-sending\" class=\"tmt-ui-checkbox\" type=\"checkbox\"><span class=\"tmt-ui-choice-text\"><span>Allow this member to send messages to your agents.</span><span class=\"tmt-ui-choice-description\">Sending stays off unless you choose to allow it.</span></span></label>\n            </fieldset>\n            <div class=\"invitation-actions\"><button id=\"invitation-confirm\" class=\"tmt-ui-action\" data-variant=\"primary\" type=\"button\" disabled>Confirm invitation</button><button id=\"invitation-decline\" class=\"tmt-ui-action\" type=\"button\">Decline invitation</button></div>\n          </div>\n          <button id=\"invitation-refresh\" class=\"tmt-ui-action\" type=\"button\" disabled>Check invitation</button>\n          <div id=\"invitation-original\" hidden>\n            <p>Original decision: <code id=\"invitation-original-id\"></code></p>\n            <button id=\"invitation-recover\" class=\"tmt-ui-action\" type=\"button\">Check original outcome</button>\n          </div>\n        </div>\n      </section>\n      <section\n        id=\"access-notice\"\n        class=\"tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"members my-devices settings service\"\n        aria-labelledby=\"access\"\n      >\n        <p class=\"eyebrow tmt-ui-notice-eyebrow\">Settings access</p>\n        <div class=\"tmt-ui-notice-mark\">\n          <span aria-hidden=\"true\">◆</span>\n          <p id=\"access\">Checking current access…</p>\n          <p\n            id=\"access-announcement\"\n            class=\"tmt-ui-visually-hidden\"\n            role=\"status\"\n            aria-live=\"polite\"\n            aria-atomic=\"true\"\n          ></p>\n        </div>\n        <p id=\"read-only\">\n          Read-only in this browser. To remove devices here, run this on the machine:\n        </p>\n        <div id=\"designation-command\" class=\"tmt-ui-command\" hidden>\n          <code id=\"designation-code\" class=\"tmt-ui-code\"></code\n          ><button\n            id=\"copy-designation\"\n            class=\"tmt-ui-command-copy\"\n            type=\"button\"\n            aria-label=\"Copy command\"\n          >\n            Copy\n          </button>\n        </div>\n        <p id=\"designation-copy-feedback\" role=\"status\"></p>\n        <p class=\"settings-cli\">\n          <code class=\"tmt-ui-code\">tmt remote settings</code> ·\n          <code class=\"tmt-ui-code\">tmt remote members</code>\n        </p>\n        <p id=\"warning\" class=\"tmt-ui-field-error\" role=\"alert\" hidden></p>\n        <p id=\"controls-reason\">Checking current access before changes are available.</p>\n        <button\n          class=\"tmt-ui-action\"\n          aria-describedby=\"controls-reason\"\n          id=\"refresh\"\n          type=\"button\"\n          disabled\n        >\n          <span class=\"tmt-ui-action-label\">Refresh values</span>\n        </button>\n      </section>\n      <div class=\"change-feedback\" data-feedback=\"shared\" data-view=\"members my-devices settings service remotes\">\n        <p id=\"outcome\" data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n        <p data-original hidden></p>\n        <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n          <span class=\"tmt-ui-action-label\">Check the saved value</span>\n        </button>\n      </div>\n      <section id=\"remote-local-name\" class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"local-name-heading\">\n        <div class=\"settings-section-body\"><div class=\"settings-summary\">\n          <h2 id=\"local-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Name in this browser</h2>\n          <p id=\"remote-local-name-value\">This machine</p><p>This name stays in this browser. It does not rename the Remote for anyone else.</p>\n        </div><div class=\"settings-fields\"><button id=\"remote-local-rename\" class=\"tmt-ui-action\" type=\"button\"><span class=\"tmt-ui-action-label\">Remember this Remote</span></button></div></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"browser-name-heading\">\n        <div class=\"settings-summary\"><h2 id=\"browser-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">This browser's device name</h2>\n          <p>This is the paired browser/device name, not a person's display name.</p></div>\n        <p id=\"current-browser-name-missing\">This browser is not reported on the current device page. Open My devices to check its paired devices.</p>\n        <div id=\"current-browser-name\"></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"opening-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"opening-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Browser opening\n            </h2>\n            <p id=\"opening-value\">Loading…</p>\n          </div>\n          <form class=\"settings-fields\" id=\"opening-form\" aria-describedby=\"read-only\">\n            <label id=\"opening-label\" class=\"tmt-ui-field-label\" for=\"opening\"\n              >Open a browser when pairing</label\n            >\n            <button\n              id=\"opening\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"opening-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"opening-label opening-choice-value\"\n              value=\"on\"\n              disabled\n            >\n              <span id=\"opening-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"opening-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"opening-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"on\"\n                aria-label=\"On\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                On\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off\n              </button>\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save browser opening</span>\n              </button>\n\n              <p id=\"opening-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"open\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"limit-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"limit-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Session limit per device\n            </h2>\n            <p id=\"limit-value\">Loading…</p>\n            <p id=\"limit-help\">\n              No limit by default. A limit can stop another tab from connecting; it does not remove\n              the browser's pairing.\n            </p>\n          </div>\n          <form class=\"settings-fields\" id=\"limit-form\" aria-describedby=\"limit-help read-only\">\n            <label id=\"limit-mode-label\" class=\"tmt-ui-field-label\" for=\"limit-mode\"\n              >Session limit</label\n            >\n            <button\n              id=\"limit-mode\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"limit-mode-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"limit-mode-label limit-mode-choice-value\"\n              value=\"default\"\n              disabled\n            >\n              <span id=\"limit-mode-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"limit-mode-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"limit-mode-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"default\"\n                aria-label=\"Default (off, not configured)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Default (off, not configured)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off (unlimited)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off (unlimited)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"custom\"\n                aria-label=\"Custom\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Custom\n              </button>\n            </div>\n            <div class=\"tmt-ui-field\">\n              <label id=\"limit-custom-label\" class=\"tmt-ui-field-label\" for=\"limit-custom\"\n                >Positive integer</label\n              >\n              <input\n                id=\"limit-custom\"\n                class=\"tmt-ui-field-control\"\n                aria-labelledby=\"limit-custom-label\"\n                type=\"text\"\n                inputmode=\"numeric\"\n                pattern=\"[1-9][0-9]*\"\n                autocomplete=\"off\"\n                disabled\n              />\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save session limit</span>\n              </button>\n\n              <p id=\"limit-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"sessions-per-device\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"service\" aria-labelledby=\"firestore-title\">\n        <div class=\"settings-section-body\">\n          <h2 id=\"firestore-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Service &amp; upgrade</h2>\n          <p>Review this Remote’s service status. Make changes in this machine’s terminal or the provider console.</p>\n          <p\n            id=\"firestore-announcement\"\n            class=\"tmt-ui-visually-hidden\"\n            role=\"status\"\n            aria-live=\"polite\"\n            aria-atomic=\"true\"\n          ></p>\n          <div id=\"firestore-content\">Checking service status…</div>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"my-devices\" aria-labelledby=\"devices-title\">\n        <div class=\"settings-section-body\">\n          <h2 id=\"devices-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Paired devices</h2>\n          <p>“This device” marks the pairing this browser uses. It does not give access to settings.</p>\n          <button\n            id=\"remove-others\"\n            class=\"tmt-ui-action\"\n            data-variant=\"destructive\"\n            type=\"button\"\n            disabled\n            aria-expanded=\"false\"\n            aria-controls=\"remove-others-confirmation\"\n          >\n            <span class=\"tmt-ui-action-label\">Remove the others</span>\n          </button>\n          <div id=\"remove-others-confirmation\" class=\"tmt-ui-notice\" hidden>\n            <p id=\"remove-others-consequence\" class=\"tmt-ui-notice-body\" role=\"status\"></p>\n            <div class=\"tmt-ui-notice-actions\">\n              <button id=\"cancel-remove-others\" class=\"tmt-ui-action\" type=\"button\">\n                <span class=\"tmt-ui-action-label\">Cancel</span>\n              </button>\n            </div>\n          </div>\n          <div id=\"devices\" class=\"tmt-ui-list\"></div>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"first\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">First devices</span>\n          </button>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"more\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">Next devices</span>\n          </button>\n        </div>\n      </section>\n      <section id=\"remotes\" class=\"tmt-ui-section\" data-view=\"remotes\" aria-labelledby=\"remote-heading\">\n        <h2 id=\"remote-heading\" class=\"tmt-ui-visually-hidden\">Remote list</h2>\n        <ul id=\"remote-list\" class=\"tmt-ui-list\"></ul>\n        <p id=\"remote-status\" role=\"status\"></p>\n      </section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
+var settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>My Remotes · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <link rel=\"stylesheet\" href=\"/sdk/settings.css\" />\n    <script type=\"module\" src=\"/sdk/settings-v1.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · My Remotes\">\n      <h1 class=\"header-title tmt-ui-title\">My Remotes</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page settings-page\" data-shell-content-column=\"padded\">\n      <div id=\"remote-head\" class=\"remote-head\" data-view=\"remotes\">\n        <div class=\"remote-head-copy\">\n          <h2 class=\"settings-title\">My Remotes</h2>\n          <p class=\"settings-intro\">Names and addresses stay in this browser. Forgetting a row leaves access unchanged.</p>\n        </div>\n        <div class=\"remote-head-actions\">\n        </div>\n      </div>\n      <section id=\"people\" class=\"tmt-ui-section\" data-view=\"members\" aria-label=\"People\">\n        <div id=\"people-content\">Checking people…</div>\n      </section>\n      <section\n        id=\"access-notice\"\n        class=\"tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"members my-devices settings\"\n        aria-labelledby=\"access\"\n      >\n        <p class=\"eyebrow tmt-ui-notice-eyebrow\">Settings access</p>\n        <div class=\"tmt-ui-notice-mark\">\n          <span aria-hidden=\"true\">◆</span>\n          <p id=\"access\">Checking current access…</p>\n          <p\n            id=\"access-announcement\"\n            class=\"tmt-ui-visually-hidden\"\n            role=\"status\"\n            aria-live=\"polite\"\n            aria-atomic=\"true\"\n          ></p>\n        </div>\n        <p id=\"read-only\">\n          Read-only in this browser. To remove devices here, run this on the machine:\n        </p>\n        <div id=\"designation-command\" class=\"tmt-ui-command\" hidden>\n          <code id=\"designation-code\" class=\"tmt-ui-code\"></code\n          ><button\n            id=\"copy-designation\"\n            class=\"tmt-ui-command-copy\"\n            type=\"button\"\n            aria-label=\"Copy command\"\n          >\n            Copy\n          </button>\n        </div>\n        <p id=\"designation-copy-feedback\" role=\"status\"></p>\n        <p class=\"settings-cli\">\n          <code class=\"tmt-ui-code\">tmt remote settings</code> ·\n          <code class=\"tmt-ui-code\">tmt remote members</code>\n        </p>\n        <p id=\"warning\" class=\"tmt-ui-field-error\" role=\"alert\" hidden></p>\n        <p id=\"controls-reason\">Checking current access before changes are available.</p>\n        <button\n          class=\"tmt-ui-action\"\n          aria-describedby=\"controls-reason\"\n          id=\"refresh\"\n          type=\"button\"\n          disabled\n        >\n          <span class=\"tmt-ui-action-label\">Refresh values</span>\n        </button>\n      </section>\n      <div class=\"change-feedback\" data-feedback=\"shared\" data-view=\"members my-devices settings remotes\">\n        <p id=\"outcome\" data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n        <p data-original hidden></p>\n        <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n          <span class=\"tmt-ui-action-label\">Check the saved value</span>\n        </button>\n      </div>\n      <section id=\"remote-local-name\" class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"local-name-heading\">\n        <div class=\"settings-section-body\"><div class=\"settings-summary\">\n          <h2 id=\"local-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Name in this browser</h2>\n          <p id=\"remote-local-name-value\">This machine</p><p>This name stays in this browser. It does not rename the Remote for anyone else.</p>\n        </div><div class=\"settings-fields\"><button id=\"remote-local-rename\" class=\"tmt-ui-action\" type=\"button\"><span class=\"tmt-ui-action-label\">Remember this Remote</span></button></div></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"browser-name-heading\">\n        <div class=\"settings-summary\"><h2 id=\"browser-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">This browser's device name</h2>\n          <p>This is the paired browser/device name, not a person's display name.</p></div>\n        <p id=\"current-browser-name-missing\">This browser is not reported on the current device page. Open My devices to check its paired devices.</p>\n        <div id=\"current-browser-name\"></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"opening-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"opening-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Browser opening\n            </h2>\n            <p id=\"opening-value\">Loading…</p>\n          </div>\n          <form class=\"settings-fields\" id=\"opening-form\" aria-describedby=\"read-only\">\n            <label id=\"opening-label\" class=\"tmt-ui-field-label\" for=\"opening\"\n              >Open a browser when pairing</label\n            >\n            <button\n              id=\"opening\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"opening-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"opening-label opening-choice-value\"\n              value=\"on\"\n              disabled\n            >\n              <span id=\"opening-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"opening-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"opening-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"on\"\n                aria-label=\"On\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                On\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off\n              </button>\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save browser opening</span>\n              </button>\n\n              <p id=\"opening-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"open\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"limit-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"limit-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Session limit per device\n            </h2>\n            <p id=\"limit-value\">Loading…</p>\n            <p id=\"limit-help\">\n              No limit by default. A limit can stop another tab from connecting; it does not remove\n              the browser's pairing.\n            </p>\n          </div>\n          <form class=\"settings-fields\" id=\"limit-form\" aria-describedby=\"limit-help read-only\">\n            <label id=\"limit-mode-label\" class=\"tmt-ui-field-label\" for=\"limit-mode\"\n              >Session limit</label\n            >\n            <button\n              id=\"limit-mode\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"limit-mode-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"limit-mode-label limit-mode-choice-value\"\n              value=\"default\"\n              disabled\n            >\n              <span id=\"limit-mode-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"limit-mode-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"limit-mode-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"default\"\n                aria-label=\"Default (off, not configured)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Default (off, not configured)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off (unlimited)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off (unlimited)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"custom\"\n                aria-label=\"Custom\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Custom\n              </button>\n            </div>\n            <div class=\"tmt-ui-field\">\n              <label id=\"limit-custom-label\" class=\"tmt-ui-field-label\" for=\"limit-custom\"\n                >Positive integer</label\n              >\n              <input\n                id=\"limit-custom\"\n                class=\"tmt-ui-field-control\"\n                aria-labelledby=\"limit-custom-label\"\n                type=\"text\"\n                inputmode=\"numeric\"\n                pattern=\"[1-9][0-9]*\"\n                autocomplete=\"off\"\n                disabled\n              />\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save session limit</span>\n              </button>\n\n              <p id=\"limit-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"sessions-per-device\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"my-devices\" aria-labelledby=\"devices-title\">\n        <div class=\"settings-section-body\">\n          <h2 id=\"devices-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Paired devices</h2>\n          <p>“This device” marks the pairing this browser uses. It does not give access to settings.</p>\n          <button\n            id=\"remove-others\"\n            class=\"tmt-ui-action\"\n            data-variant=\"destructive\"\n            type=\"button\"\n            disabled\n            aria-expanded=\"false\"\n            aria-controls=\"remove-others-confirmation\"\n          >\n            <span class=\"tmt-ui-action-label\">Remove the others</span>\n          </button>\n          <div id=\"remove-others-confirmation\" class=\"tmt-ui-notice\" hidden>\n            <p id=\"remove-others-consequence\" class=\"tmt-ui-notice-body\" role=\"status\"></p>\n            <div class=\"tmt-ui-notice-actions\">\n              <button id=\"cancel-remove-others\" class=\"tmt-ui-action\" type=\"button\">\n                <span class=\"tmt-ui-action-label\">Cancel</span>\n              </button>\n            </div>\n          </div>\n          <div id=\"devices\" class=\"tmt-ui-list\"></div>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"first\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">First devices</span>\n          </button>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"more\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">Next devices</span>\n          </button>\n        </div>\n      </section>\n      <section id=\"remotes\" class=\"tmt-ui-section\" data-view=\"remotes\" aria-labelledby=\"remote-heading\">\n        <h2 id=\"remote-heading\" class=\"tmt-ui-visually-hidden\">Remote list</h2>\n        <ul id=\"remote-list\" class=\"tmt-ui-list\"></ul>\n        <p id=\"remote-status\" role=\"status\"></p>\n      </section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../rust/tmt-remote/assets/tmt-settings.html?raw
 var tmt_settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"tmt-settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>TMT settings · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-main\">\n    <main id=\"tmt-settings-page\" class=\"tmt-page tmt-settings\" data-shell-content-column=\"padded\">\n      <p id=\"tmt-settings-note\" class=\"usage-note\" role=\"note\" hidden></p>\n      <section id=\"tmt-settings-section\" class=\"tmt-settings-section tmt-ui-section\" aria-live=\"polite\"></section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../rust/tmt-remote/assets/digest.html?raw
-var digest_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"digest\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>Digest · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n      <div class=\"tmt-ui-shell-content\">\n        <div class=\"tmt-ui-shell-main\">\n          <main class=\"tmt-page usage digest\" data-shell-content-column>\n            <div class=\"digest-head\">\n              <div>\n                <p class=\"tmt-ui-page-subtitle\">\n                  Token usage, allowance and the conversations between seats.\n                </p>\n              </div>\n              <div class=\"digest-controls\">\n                <div class=\"tmt-ui-tabs-header\">\n                  <div\n                    id=\"usage-ranges\"\n                    class=\"tmt-ui-tab-list\"\n                    role=\"tablist\"\n                    aria-label=\"Range\"\n                  ></div>\n                </div>\n              </div>\n            </div>\n            <div class=\"digest-observation\">\n              <span id=\"usage-badge\" class=\"tmt-ui-chip\" hidden\n                ><span class=\"tmt-ui-chip-label\"></span\n              ></span>\n              <p id=\"usage-note\" class=\"usage-note\" role=\"note\" hidden></p>\n            </div>\n            <div id=\"usage-panel\" role=\"tabpanel\" aria-label=\"Usage report\">\n              <div id=\"digest-sections\" class=\"digest-sections\" aria-live=\"polite\"></div>\n            </div>\n          </main>\n        </div>\n      </div>\n    </div>\n  </body>\n</html>\n";
+var digest_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"digest\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>Digest · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n      <div class=\"tmt-ui-shell-content\">\n        <div class=\"tmt-ui-shell-main\">\n          <main class=\"tmt-page usage digest\" data-shell-content-column>\n            <div class=\"digest-head\">\n              <div>\n                <h2 class=\"tmt-ui-page-title\">Digest</h2>\n                <p class=\"tmt-ui-page-subtitle\">\n                  Token usage, allowance and the conversations between seats.\n                </p>\n              </div>\n              <div class=\"digest-controls\">\n                <div class=\"tmt-ui-tabs-header\">\n                  <div\n                    id=\"usage-ranges\"\n                    class=\"tmt-ui-tab-list\"\n                    role=\"tablist\"\n                    aria-label=\"Range\"\n                  ></div>\n                </div>\n              </div>\n            </div>\n            <div class=\"digest-observation\">\n              <span id=\"usage-badge\" class=\"tmt-ui-chip\" hidden\n                ><span class=\"tmt-ui-chip-label\"></span\n              ></span>\n              <p id=\"usage-note\" class=\"usage-note\" role=\"note\" hidden></p>\n            </div>\n            <div id=\"usage-panel\" role=\"tabpanel\" aria-label=\"Usage report\">\n              <div id=\"digest-sections\" class=\"digest-sections\" aria-live=\"polite\"></div>\n            </div>\n          </main>\n        </div>\n      </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../../../design/browser-ui/src/chart-math.ts
 /**
@@ -8418,7 +5700,7 @@ function isCostReasonList(value) {
 	return Array.isArray(value) && value.every((reason) => typeof reason === "string" && /^[a-z_]{1,64}$/.test(reason));
 }
 function reportedQuote(row) {
-	const { usdMicros, lowerBound } = record(row.cost);
+	const { usdMicros, lowerBound } = record$1(row.cost);
 	return isCostReasonList(row.costUnavailable) && row.costUnavailable.length === 0 && safeCount(usdMicros) && typeof lowerBound === "boolean" ? {
 		usdMicros,
 		lowerBound
@@ -8426,7 +5708,7 @@ function reportedQuote(row) {
 }
 /** Read the seat total from Digest and preserve reasons even if the amount is unusable. */
 function seatQuote(value, pricing) {
-	const row = record(value);
+	const row = record$1(value);
 	const cost = reportedQuote(row);
 	if (cost && pricingVersion(pricing)) return {
 		cost,
@@ -8444,7 +5726,7 @@ function modelQuotes(doc) {
 	const rows = doc.usage.models;
 	if (!pricingVersion(doc.pricing) || !Array.isArray(rows)) return quotes;
 	for (const value of rows) {
-		const row = record(value);
+		const row = record$1(value);
 		const model = row.modelId;
 		if (typeof model !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(model)) continue;
 		quotes.set(model, quotes.has(model) ? null : reportedQuote(row));
@@ -8562,16 +5844,16 @@ function createDigestSource() {
 var count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
 /** `measuredSaved` may be negative (Digest added wake-ups), so it is any safe whole number. */
 var whole = (value) => Number.isSafeInteger(value) ? value : null;
-var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var record$1 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 function savingsFigures(row) {
-	const actual = record(row.actual);
-	const delay = record(actual.delayMs);
+	const actual = record$1(row.actual);
+	const delay = record$1(actual.delayMs);
 	const median = count(delay.median);
 	const p90 = count(delay.p90);
 	const max = count(delay.max);
-	const cost = record(row.avoidedCost);
+	const cost = record$1(row.avoidedCost);
 	const text = (value) => typeof value === "string" ? value : null;
-	const rows = (value) => Array.isArray(value) ? value.map(record).filter((entry) => typeof entry.id === "string") : null;
+	const rows = (value) => Array.isArray(value) ? value.map(record$1).filter((entry) => typeof entry.id === "string") : null;
 	return {
 		messages: count(row.messages),
 		deliveries: count(actual.deliveries),
@@ -8618,20 +5900,20 @@ function savingsFromAnswer(range, answer) {
 		range,
 		unavailable: SAVINGS_REASONS[answer.state === "unavailable" ? answer.reason : answer.state] ?? SAVINGS_REASONS.unknown
 	};
-	const report = record(answer.payload.report);
+	const report = record$1(answer.payload.report);
 	if (answer.payload.since !== range || report.since !== range || !Array.isArray(report.members)) return {
 		range,
 		unavailable: SAVINGS_REASONS.unknown
 	};
-	const pricing = record(record(report.wakeMethod).pricing);
+	const pricing = record$1(record$1(report.wakeMethod).pricing);
 	return {
 		range,
 		document: {
 			since: range,
 			members: report.members.flatMap((entry) => {
-				const row = record(entry);
+				const row = record$1(entry);
 				if (typeof row.id !== "string") return [];
-				const coverage = row.coverage === null ? null : record(row.coverage);
+				const coverage = row.coverage === null ? null : record$1(row.coverage);
 				return [{
 					id: row.id,
 					name: typeof row.name === "string" ? row.name : null,
@@ -8639,7 +5921,7 @@ function savingsFromAnswer(range, answer) {
 					...savingsFigures(row)
 				}];
 			}),
-			total: savingsFigures(record(report.total)),
+			total: savingsFigures(record$1(report.total)),
 			pricing: pricing.basis === PRICING_BASIS && isPriceDate(pricing.version) && isPriceDate(pricing.asOf) && typeof pricing.origin === "string" ? {
 				version: pricing.version,
 				asOf: pricing.asOf,
@@ -8745,11 +6027,13 @@ function exchange(doc) {
 		pairs.set(`${sender.id}>${recipient.id}`, (pairs.get(`${sender.id}>${recipient.id}`) ?? 0) + pair.count);
 		for (const id of [sender.id, recipient.id]) sent.set(id, (sent.get(id) ?? 0) + pair.count);
 	}
+	const participants = [...labels].map(([id, label]) => ({
+		id,
+		label
+	})).sort((a, b) => (sent.get(b.id) ?? 0) - (sent.get(a.id) ?? 0) || a.label.localeCompare(b.label));
 	return {
-		participants: [...labels].map(([id, label]) => ({
-			id,
-			label
-		})).sort((a, b) => (sent.get(b.id) ?? 0) - (sent.get(a.id) ?? 0) || a.label.localeCompare(b.label)),
+		total: [...pairs.values()].reduce((sum, count) => sum + count, 0),
+		participants,
 		value: (from, to) => pairs.get(`${from}>${to}`) ?? 0
 	};
 }
@@ -8927,6 +6211,12 @@ function providers(doc, zone) {
 			runway: history && !row.stale ? runway(history, doc.observedAtMs) : null
 		};
 	});
+}
+/** Rank the same primary windows shown in the analysis, one per provider. */
+function summaryProviders(groups) {
+	const primary = /* @__PURE__ */ new Map();
+	for (const group of groups) if (group.primary && !primary.has(group.source)) primary.set(group.source, group.primary);
+	return [...primary.values()].sort((a, b) => a.leftPercent - b.leftPercent || a.source.localeCompare(b.source));
 }
 /**
 * One group per provider the report knows (#6751 A), in the sources' order: its windows with the
@@ -9387,22 +6677,35 @@ function writeSeatOrder(value) {
 		localStorage.setItem(SEAT_ORDER_KEY, value);
 	} catch {}
 }
-/** A flat sheet with a sentence-case title and an optional right-hand slot in its head. */
-function card$1(id, title, body, options = {}) {
-	const node = el("section", options.className ? `${browserUiClasses.card} digest-card ${options.className}` : `${browserUiClasses.card} digest-card`);
+/** The heading and its controls label the section above its sheet. */
+function sectionHeading(title) {
+	const heading = el("h2", browserUiClasses.sectionHeading, title);
+	heading.dataset.variant = "title";
+	return heading;
+}
+function analysisSection(id, head, body) {
+	const node = el("section", browserUiClasses.section);
 	node.id = id;
-	node.setAttribute("aria-labelledby", `${id}-title`);
-	const heading = el("h2", browserUiClasses.cardTitle, title);
+	const heading = head.querySelector("h2");
 	heading.id = `${id}-title`;
-	const head = el("div", browserUiClasses.cardHead);
-	if (options.subtitle) {
-		const title = el("div", "digest-section-title");
-		title.append(heading, el("p", "digest-subtitle", options.subtitle));
-		head.append(title);
-	} else head.append(heading);
-	if (options.actions) head.append(options.actions);
-	node.append(head, ...body);
+	node.setAttribute("aria-labelledby", heading.id);
+	node.append(head, body);
 	return node;
+}
+function card$1(id, title, body, options = {}) {
+	const sheet = el("div", [
+		browserUiClasses.card,
+		"digest-card",
+		options.className
+	].filter(Boolean).join(" "));
+	sheet.append(...body);
+	const head = el("div", browserUiClasses.cardHead);
+	const label = el("div", "digest-section-title");
+	label.append(sectionHeading(title));
+	if (options.subtitle) label.append(el("p", "digest-subtitle", options.subtitle));
+	head.append(label);
+	if (options.actions) head.append(options.actions);
+	return analysisSection(id, head, sheet);
 }
 function table(head, rows) {
 	const node = el("table", browserUiClasses.table);
@@ -9569,20 +6872,66 @@ function providerFacts(group, nowMs) {
 	if (group.credits) facts.push(el("p", "usage-note digest-provider-credits", `${group.credits.balance === null ? "No credits" : `Credits: ${creditText(group.credits.balance)}`} · observed ${observedAgo(group.credits.observedAtMs, nowMs)}`));
 	return facts;
 }
-/** Coverage first (#6751 F): which seats the report cannot see, and why, above every number. */
+function summaryCards(report, groups) {
+	const group = el("dl", browserUiClasses.statusTiles);
+	group.id = "digest-summary";
+	group.setAttribute("aria-label", "Digest summary");
+	const doc = report.document;
+	const allowance = report.allowance;
+	const providers = summaryProviders(groups);
+	const unavailable = report.unavailable ?? "No usage observations in this range.";
+	const allowanceCard = (view) => {
+		const label = view ? `${view.provider} allowance` : "Allowance";
+		if (!view || !allowance) return tile(label, report.unavailable ?? report.allowanceUnavailable ?? "No weekly allowance observations have been reported.", { numeric: false });
+		const used = Math.round((100 - view.leftPercent) * 10) / 10;
+		const card = tile(label, `${used}% used`);
+		card.dataset.allowanceWindow = view.key;
+		const meter = el("div", browserUiClasses.meter);
+		meter.setAttribute("role", "meter");
+		meter.setAttribute("aria-label", label);
+		meter.setAttribute("aria-valuenow", String(used));
+		const fill = el("div", browserUiClasses.meterFill);
+		fill.style.setProperty("--tmt-ui-meter-fill", String(used));
+		meter.append(fill);
+		const track = el("dd", "digest-summary-meter");
+		track.append(meter);
+		card.append(track, el("dd", browserUiClasses.cardMeta, `${runwayText(view, allowance.observedAtMs)} Resets in ${resetsIn(view.resetsAtMs, allowance.observedAtMs)}.`));
+		return card;
+	};
+	const totals = {
+		input: 0,
+		output: 0,
+		cached: 0
+	};
+	for (const { totals: seat } of doc?.usage.seats ?? []) {
+		totals.input += seat.input;
+		totals.output += seat.output;
+		totals.cached += seat.cached;
+	}
+	const knownTokens = Boolean(doc?.usage.seats.length);
+	const tokens = tile("Tokens", knownTokens ? `${compactCount(tokensOf(totals))} in ${report.range}` : unavailable, { numeric: knownTokens });
+	const cached = cachedRatio(totals);
+	if (knownTokens && doc) {
+		const seen = coverage(doc);
+		const details = [...seen.partialSeats || seen.missingSeats ? ["Lower bound"] : [], ...cached === null ? [] : [`Cached ${cached}% of input`]];
+		if (details.length) tokens.append(el("dd", browserUiClasses.cardMeta, details.join(" · ")));
+	}
+	const flow = doc ? exchange(doc) : null;
+	const conversations = tile("Conversations", flow ? `${flow.total.toLocaleString("en-GB")} in ${report.range}` : report.unavailable ?? "No message observations in this range.", { numeric: Boolean(flow) });
+	if (flow) conversations.append(el("dd", browserUiClasses.cardMeta, "Talk and reply between seats"));
+	group.append(allowanceCard(providers[0]), providers[1] ? allowanceCard(providers[1]) : tokens, conversations);
+	return group;
+}
+/** Which seats the report cannot see, and why, before the detailed analysis. */
 function coverageNotice(doc) {
 	const seen = coverage(doc);
 	if (!seen.missingSeats && !seen.partialSeats && !seen.idle.length) return void 0;
-	const gap = seen.missingSeats > 0 || seen.partialSeats > 0;
-	const node = el("section", `${browserUiClasses.banner} digest-coverage`);
+	const node = el("section", "digest-coverage");
 	node.id = "digest-coverage";
-	if (gap) node.dataset.tone = "waiting";
-	const head = el("div", browserUiClasses.bannerHead);
 	const title = el("h2", "digest-coverage-title", coverageHeading(seen));
 	title.id = "digest-coverage-title";
 	node.setAttribute("aria-labelledby", title.id);
-	head.append(title);
-	node.append(head);
+	node.append(title);
 	const rows = [...seen.missing.map((gap) => [
 		gap.id,
 		`${gap.seats.length} ${gap.words}`,
@@ -9604,22 +6953,18 @@ function coverageNotice(doc) {
 	}
 	return node;
 }
-function allowanceRow(report, state) {
+function allowanceRow(report, state, providers) {
 	const doc = report.allowance;
 	const intro = el("div", "digest-allowance-intro");
-	intro.append(el("h2", browserUiClasses.cardTitle, "Allowance"), el("p", "digest-subtitle", "Latest known weekly windows. Independent of the usage range."));
-	const node = el("section", `${browserUiClasses.card} digest-card digest-allowance`);
-	node.id = "digest-allowance";
-	intro.querySelector("h2").id = "digest-allowance-title";
-	node.setAttribute("aria-labelledby", "digest-allowance-title");
+	intro.append(sectionHeading("Allowance"), el("p", "digest-subtitle", "Latest known weekly windows. Independent of the usage range."));
+	const node = el("div", `${browserUiClasses.card} digest-card digest-allowance`);
 	const groups = el("div", "digest-provider-groups");
 	groups.id = "digest-provider-groups";
 	groups.setAttribute("role", "region");
 	groups.setAttribute("aria-label", "Provider allowances");
-	const providers = providerGroups(doc);
 	if (!providers.length) {
-		node.append(intro, el("p", "usage-note", report.allowanceUnavailable ?? "No weekly allowance observations have been reported."));
-		return node;
+		node.append(el("p", "usage-note", report.allowanceUnavailable ?? "No weekly allowance observations have been reported."));
+		return analysisSection("digest-allowance", intro, node);
 	}
 	for (const group of providers) {
 		const host = el("div", "digest-provider-group");
@@ -9687,10 +7032,10 @@ function allowanceRow(report, state) {
 	});
 	controls.append(count, previous, next);
 	intro.append(controls);
-	node.append(intro, groups);
+	node.append(groups);
 	if (report.allowanceUnavailable) node.append(el("p", "usage-note", report.allowanceUnavailable));
 	else if (doc?.limits.some((limit) => !limit.provider)) node.append(el("p", "usage-note", "Some allowance windows have no reported provider. Upgrade TMT on your machine to identify them."));
-	return node;
+	return analysisSection("digest-allowance", intro, node);
 }
 /** Cost never decides membership or order: tokens are the primary evidence. */
 function providerUsageCard(doc) {
@@ -9749,7 +7094,7 @@ function providerUsageCard(doc) {
 	note.append(remainder);
 	return card$1("digest-provider-usage", "Provider usage", [scroll, note]);
 }
-function tokensCard(doc, state) {
+function tokensCard(doc, state, seatsHead) {
 	const data = tokenSeries(doc);
 	const body = el("div", "digest-token-grid tmt-ui-chart-seats");
 	const chart = el("div", "digest-token-chart");
@@ -9785,7 +7130,7 @@ function tokensCard(doc, state) {
 	};
 	draw();
 	chart.append(host);
-	let legend = legendTable(doc, state);
+	let legend = legendTable(doc, state, seatsHead);
 	body.append(chart, legend);
 	if (data.partial) chart.append(el("p", "usage-note", "Some buckets are incomplete: they are lower bounds, not errors."));
 	if (doc.usage.unavailable.length) chart.append(el("p", "usage-note", "Unavailable seats are not included in this total."));
@@ -9811,7 +7156,7 @@ function tokensCard(doc, state) {
 	}], state.lines ? "lines" : "stacked", (value) => {
 		state.lines = value === "lines";
 		draw();
-		const next = legendTable(doc, state);
+		const next = legendTable(doc, state, seatsHead);
 		legend.replaceWith(next);
 		legend = next;
 	});
@@ -9953,7 +7298,7 @@ function trendCard(doc) {
 	if (doc.usage.unavailable.length) body.push(el("p", "usage-note", "Unavailable seats are not included in this trend."));
 	return card$1(id, title, body, { subtitle });
 }
-function legendTable(doc, state) {
+function legendTable(doc, state, seatsHead) {
 	const ranked = rankRows(doc);
 	const rows = [...ranked].sort((a, b) => (state.order === "usage" ? b.tokens - a.tokens : 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 	const view = ranking(ranked, SERIES_KEPT);
@@ -10008,7 +7353,7 @@ function legendTable(doc, state) {
 	}
 	const legend = el("div", "digest-legend");
 	legend.id = "digest-ranking";
-	legend.append(...body);
+	legend.append(seatsHead, ...body);
 	return legend;
 }
 /** This one caller owns its count heatmap; report aggregation remains in exchange(). */
@@ -10200,6 +7545,33 @@ function fingerprint(report) {
 		}
 	});
 }
+/** Adopt the in-flow shell heading row, with the same range control in the phone action slot. */
+function mountDigestHeader(tabs, signal) {
+	const header = tabs.closest(".tmt-ui-shell")?.querySelector(".tmt-ui-topbar");
+	const actions = header?.querySelector(".tmt-ui-topbar-actions");
+	const head = tabs.closest(".digest-head");
+	const original = head?.querySelector(".tmt-ui-page-title");
+	const subtitle = head?.querySelector(".tmt-ui-page-subtitle");
+	const controls = tabs.closest(".digest-controls");
+	if (!header || !actions || !head || !original || !subtitle || !controls) return;
+	const heading = el("h1", browserUiClasses.pageTitle, original.textContent ?? "Digest");
+	heading.tabIndex = -1;
+	original.replaceWith(heading);
+	head.after(subtitle);
+	head.dataset.shellHeadRow = "";
+	header.querySelector(".tmt-ui-topbar-title h1.tmt-ui-visually-hidden")?.remove();
+	const compact = matchMedia("(max-width: 900px)");
+	const placeRange = () => {
+		const parent = compact.matches ? actions : head;
+		if (controls.parentElement === parent) return;
+		const focused = controls.contains(document.activeElement) ? document.activeElement : null;
+		parent.append(controls);
+		if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+	};
+	placeRange();
+	compact.addEventListener("change", placeRange, { signal });
+	signal?.addEventListener("abort", () => controls.remove(), { once: true });
+}
 function digestPage(source = createDigestSource(), signal) {
 	const tabs = document.getElementById("usage-ranges");
 	const panel = document.getElementById("digest-sections");
@@ -10221,9 +7593,11 @@ function digestPage(source = createDigestSource(), signal) {
 	signal?.addEventListener("abort", () => {
 		state.dispose.splice(0).forEach((dispose) => dispose());
 	}, { once: true });
+	const seatsHead = el("div", "digest-seats-head");
 	const sort = el("div", "digest-seat-order");
+	seatsHead.append(el("h3", void 0, "Seats"), sort);
 	const renderSort = () => {
-		sort.replaceChildren(el("span", "digest-sort-label", "Seat order"), tabChoice("Seat order", "usage-panel", [{
+		sort.replaceChildren(tabChoice("Seat order", "usage-panel", [{
 			value: "usage",
 			text: "Usage"
 		}, {
@@ -10238,7 +7612,6 @@ function digestPage(source = createDigestSource(), signal) {
 		}));
 	};
 	renderSort();
-	tabs.closest(".digest-controls")?.append(sort);
 	const disclosures = /* @__PURE__ */ new Map();
 	let matrixLeft = 0;
 	let providerLeft = 0;
@@ -10265,6 +7638,7 @@ function digestPage(source = createDigestSource(), signal) {
 		return button;
 	});
 	tabs.replaceChildren(...buttons);
+	mountDigestHeader(tabs, signal);
 	function paint(report, updateNotice = true) {
 		rememberView();
 		const focusId = panel.contains(document.activeElement) ? document.activeElement?.id : void 0;
@@ -10274,7 +7648,8 @@ function digestPage(source = createDigestSource(), signal) {
 		badgeLabel.textContent = "";
 		if (report.unavailable || !report.document) {
 			state.dispose.splice(0).forEach((dispose) => dispose());
-			panel.replaceChildren();
+			panel.replaceChildren(summaryCards(report, []), seatsHead);
+			if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
 			return notAvailable(note, report.unavailable ?? "Usage is not available.");
 		}
 		good = report;
@@ -10282,7 +7657,8 @@ function digestPage(source = createDigestSource(), signal) {
 		state.dispose.splice(0).forEach((dispose) => dispose());
 		const covered = coverageNotice(doc);
 		const saved = savingsCard(report);
-		panel.replaceChildren(...covered ? [covered] : [], allowanceRow(report, state), providerUsageCard(doc), tokensCard(doc, state), sharesCard(doc), trendCard(doc), exchangeCard(doc, state), ...saved ? [saved] : [], coverageCard());
+		const allowanceGroups = providerGroups(report.allowance);
+		panel.replaceChildren(summaryCards(report, allowanceGroups), ...covered ? [covered] : [], allowanceRow(report, state, allowanceGroups), providerUsageCard(doc), tokensCard(doc, state, seatsHead), sharesCard(doc), trendCard(doc), exchangeCard(doc, state), ...saved ? [saved] : [], coverageCard());
 		for (const detail of panel.querySelectorAll("details[id]")) detail.open = disclosures.get(detail.id) ?? false;
 		const scroll = document.getElementById("digest-exchange-scroll");
 		if (scroll) scroll.scrollLeft = matrixLeft;
@@ -10328,7 +7704,7 @@ function digestPage(source = createDigestSource(), signal) {
 		}
 		rememberView();
 		state.dispose.splice(0).forEach((dispose) => dispose());
-		panel.replaceChildren(pageLoading());
+		panel.replaceChildren(seatsHead, pageLoading());
 		const report = await source.report(range, signal);
 		if (mine !== generation || signal?.aborted) return;
 		paint(report);
@@ -10440,6 +7816,917 @@ function extraModuleLoad(answer, family, here) {
 	};
 }
 //#endregion
+//#region src/session-channel.ts
+var owned$1 = (bytes) => new Uint8Array(bytes);
+/** The imported verify key of each channel's private pinned machine-key copy, imported on first
+* use. Other callers' bytes are never cached, so this holds at most one key per live channel. */
+var channelKeys = /* @__PURE__ */ new WeakMap();
+var importVerify = (publicKey) => crypto.subtle.importKey("raw", owned$1(publicKey), "Ed25519", false, ["verify"]);
+function verifyKey(publicKey) {
+	const cached = channelKeys.get(publicKey);
+	if (cached === void 0) return importVerify(publicKey);
+	if (cached) return cached;
+	const imported = importVerify(publicKey);
+	channelKeys.set(publicKey, imported);
+	imported.catch(() => channelKeys.set(publicKey, null));
+	return imported;
+}
+async function verifyEd25519(publicKey, message, signature) {
+	const key = await verifyKey(publicKey);
+	return signature.length === 64 && crypto.subtle.verify("Ed25519", key, owned$1(signature), owned$1(message));
+}
+var channels = /* @__PURE__ */ new WeakMap();
+function registerChannel(session, paired, key, windowId, fetch) {
+	const machinePublicKey = new Uint8Array(paired.machinePublicKey);
+	channelKeys.set(machinePublicKey, null);
+	channels.set(session, {
+		paired: {
+			...paired,
+			machinePublicKey
+		},
+		key,
+		windowId,
+		sessionId: session.sessionId,
+		fetch,
+		clientSequence: 1n,
+		machineSequence: 1n,
+		tail: Promise.resolve(),
+		ended: false
+	});
+}
+var channelFor = (session) => channels.get(session);
+/** Authenticate exact bytes and correlation before the operation parses its payload. */
+async function verifyResponse(value, paired, expected) {
+	function valid(condition) {
+		if (!condition) throw new Error("Invalid machine response.");
+	}
+	valid(typeof value === "object" && value !== null && !Array.isArray(value));
+	const reply = value;
+	const text = (name) => {
+		const value = reply[name];
+		valid(typeof value === "string");
+		return value;
+	};
+	valid(reply.version === 1 && text("profile") === "local-v1" && text("kind") === "response" && text("correlationId") === expected.id && text("machineId") === paired.machineId && text("windowId") === expected.windowId && text("clientId") === paired.clientId && text("origin") === paired.origin && text("operation") === expected.operation && Number.isSafeInteger(reply.timestampMs));
+	const sessionId = text("sessionId");
+	valid(expected.sessionId === void 0 || sessionId === expected.sessionId);
+	const payloadText = text("payload");
+	const payload = base64urlBytes(payloadText, Math.floor(payloadText.length * 6 / 8));
+	const signed = await envelopeSigningBytes({
+		version: 1,
+		profile: "local-v1",
+		kind: "response",
+		id: text("id"),
+		correlationId: expected.id,
+		machineId: paired.machineId,
+		windowId: expected.windowId,
+		clientId: paired.clientId,
+		sessionId,
+		sequence: text("sequence"),
+		timestampMs: reply.timestampMs,
+		origin: paired.origin,
+		operation: expected.operation,
+		payload
+	});
+	const sequence = BigInt(text("sequence"));
+	valid(sequence > expected.after);
+	valid(await verifyEd25519(paired.machinePublicKey, signed, base64urlBytes(text("signature"), 64)));
+	return {
+		payload,
+		sequence,
+		sessionId
+	};
+}
+//#endregion
+//#region src/operations.ts
+/** Unknown outcome only; the caller retains its operation ID for read-only recovery. */
+var ClientError = class extends Error {
+	code;
+	operationId;
+	constructor(code, message, operationId) {
+		super(message);
+		this.code = code;
+		this.operationId = operationId;
+		this.name = "ClientError";
+	}
+};
+/** Known refusal; send/operation return pre-effect codes as state instead. */
+var RefusalError = class extends Error {
+	code;
+	retryAfterMs;
+	limit;
+	settingsUrl;
+	scope;
+	constructor(code, retryAfterMs, limit, settingsUrl, scope) {
+		super(`Remote operation refused: ${code}.`);
+		this.code = code;
+		this.retryAfterMs = retryAfterMs;
+		this.limit = limit;
+		this.settingsUrl = settingsUrl;
+		this.scope = scope;
+		this.name = "RefusalError";
+	}
+};
+var SequenceMismatch = class extends Error {};
+var PRE_EFFECT = /* @__PURE__ */ new Set([
+	"REMOTE_SCOPE_DENIED",
+	"REMOTE_INPUT_INVALID",
+	"REMOTE_RATE_LIMITED",
+	"REMOTE_INTENT_CONFLICT",
+	"REMOTE_CLOSED",
+	"REMOTE_SESSION_ENDED",
+	"REMOTE_SESSION_EVICTED"
+]);
+var MANAGEMENT_PRE_EFFECT = /* @__PURE__ */ new Set([
+	"REMOTE_SCOPE_DENIED",
+	"REMOTE_INPUT_INVALID",
+	"REMOTE_RATE_LIMITED",
+	"REMOTE_INTENT_CONFLICT",
+	"REMOTE_INPUT_TOO_LARGE",
+	"REMOTE_MANAGEMENT_READ_ONLY",
+	"REMOTE_DEVICE_REVOKED",
+	"REMOTE_DEVICE_NOT_FOUND",
+	"REMOTE_SETTINGS_UNAVAILABLE",
+	"REMOTE_MANAGEMENT_CAPACITY",
+	"REMOTE_DEVICE_LIST_CHANGED",
+	"REMOTE_DEVICE_REMOVAL_LIMIT",
+	"REMOTE_MEMBER_OWNER_REQUIRED",
+	"REMOTE_MEMBER_CONFLICT"
+]);
+var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var V4$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var coreId = (value) => typeof value === "string" && UUID$2.test(value) && value !== "00000000-0000-0000-0000-000000000000";
+var requestId = (value) => typeof value === "string" && value.startsWith("req_") && coreId(value.slice(4));
+var utf8$1 = new TextEncoder();
+var strictUtf8$1 = new TextDecoder("utf-8", { fatal: true });
+var MAX_SEQUENCE = 18446744073709551615n;
+function valid$1(condition) {
+	if (!condition) throw new Error("Invalid operation response.");
+}
+function input$1(condition) {
+	if (!condition) throw new TypeError("Invalid Remote operation input.");
+}
+function record(value) {
+	valid$1(typeof value === "object" && value !== null && !Array.isArray(value));
+	return value;
+}
+function reason(value) {
+	if (value.reason === void 0) return {};
+	valid$1(typeof value.reason === "string" && utf8$1.encode(value.reason).length <= 256);
+	return { reason: value.reason };
+}
+/** One plain line of at most 256 bytes, sent with a `reason`: Core's sentence for its code. */
+function reasonText(value) {
+	if (value.reasonText === void 0) return {};
+	const text = value.reasonText;
+	valid$1(typeof text === "string" && value.reason !== void 0 && text.length > 0 && utf8$1.encode(text).length <= 256 && !/\p{Cc}/u.test(text));
+	return { reasonText: text };
+}
+var MESSAGE_STATES = [
+	"sent",
+	"batched",
+	"delivered",
+	"working",
+	"unconfirmed",
+	"not_sent",
+	"answered"
+];
+var timestamp = (value) => value === null || typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+/** Optional, and exact when present: a state that does not parse makes the whole reply unverifiable.
+* A well-formed state this SDK does not know is dropped and the rest of the reply kept, so a new
+* Core state needs an additive SDK release but never breaks result(). */
+function messageState(value) {
+	if (value.messageState === void 0) return {};
+	const state = record(value.messageState);
+	if (typeof state.state === "string" && !MESSAGE_STATES.includes(state.state)) return {};
+	valid$1(Object.keys(state).sort().join() === "canSendNow,latestMs,reason,remainingMs,state" && MESSAGE_STATES.includes(state.state) && typeof state.canSendNow === "boolean" && timestamp(state.latestMs) && timestamp(state.remainingMs));
+	const why = record(state.reason);
+	valid$1(Object.keys(why).sort().join() === "code,text" && typeof why.code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(why.code) && typeof why.text === "string" && utf8$1.encode(why.text).length <= 256);
+	return { messageState: {
+		state: state.state,
+		reason: {
+			code: why.code,
+			text: why.text
+		},
+		latestMs: state.latestMs,
+		remainingMs: state.remainingMs,
+		canSendNow: state.canSendNow
+	} };
+}
+var USER_NAME_REASONS = [
+	"USER_NAME_UNAVAILABLE",
+	"USER_NAME_INVALID",
+	"USER_NAME_TAKEN"
+];
+function text(value) {
+	return typeof value === "string" && value.length > 0 && utf8$1.encode(value).length <= 512;
+}
+/** Optional, and exact when present: a notice that does not parse makes the whole reply unverifiable. */
+function identity(value) {
+	if (value.identity === void 0) return {};
+	const notice = record(value.identity);
+	const keys = Object.keys(notice).sort().join();
+	if (notice.state === "anonymous") {
+		valid$1(keys === "message,reason,state" && USER_NAME_REASONS.includes(notice.reason));
+		valid$1(text(notice.message));
+		return { identity: {
+			state: "anonymous",
+			reason: notice.reason,
+			message: notice.message
+		} };
+	}
+	valid$1(notice.state === "person" && keys === "name,renamedFrom,state");
+	valid$1(text(notice.name) && text(notice.renamedFrom));
+	return { identity: {
+		state: "person",
+		name: notice.name,
+		renamedFrom: notice.renamedFrom
+	} };
+}
+function sendState(value, id) {
+	return {
+		...sendStateBase(value, id),
+		...identity(record(value))
+	};
+}
+function sendStateBase(value, id) {
+	const state = record(value);
+	valid$1(state.operationId === id);
+	switch (state.state) {
+		case "held": return {
+			state: "held",
+			operationId: id
+		};
+		case "accepted":
+			valid$1(requestId(state.requestId));
+			return {
+				state: "accepted",
+				operationId: id,
+				requestId: state.requestId
+			};
+		case "uncertain":
+			valid$1(state.requestId === void 0 || requestId(state.requestId));
+			return {
+				state: "uncertain",
+				operationId: id,
+				...state.requestId === void 0 ? {} : { requestId: state.requestId }
+			};
+		case "refused":
+		case "cancelled": return {
+			state: state.state,
+			operationId: id,
+			...reason(state)
+		};
+		default: throw new Error("Invalid send state.");
+	}
+}
+function resultState(value, id) {
+	const state = record(value);
+	valid$1(state.requestId === id);
+	const requestMessage = {};
+	if (Object.hasOwn(state, "requestMessage")) {
+		valid$1(state.requestMessage === null || typeof state.requestMessage === "string");
+		requestMessage.requestMessage = state.requestMessage;
+	}
+	switch (state.state) {
+		case "pending": return {
+			state: "pending",
+			requestId: id,
+			...messageState(state),
+			...requestMessage
+		};
+		case "replied":
+			valid$1(typeof state.message === "string");
+			return {
+				state: "replied",
+				requestId: id,
+				message: state.message,
+				...requestMessage
+			};
+		case "unavailable": return {
+			state: "unavailable",
+			requestId: id,
+			...reason(state),
+			...requestMessage
+		};
+		default: throw new Error("Invalid result state.");
+	}
+}
+var SEND_NOW_STATES = [
+	"sent",
+	"already",
+	"refused",
+	"unconfirmed",
+	"unavailable"
+];
+/** The reply to a send-now ask. The request ID must be the asked one; an unknown state is
+* `unconfirmed`, so a future state can never read as `sent`. */
+function sendNowState(value, id) {
+	const state = record(value);
+	valid$1(state.requestId === id);
+	return {
+		state: SEND_NOW_STATES.includes(state.state) ? state.state : "unconfirmed",
+		requestId: id,
+		...reason(state),
+		...reasonText(state),
+		...messageState(state)
+	};
+}
+var TERMINAL_SEND_STATES = [
+	"pending",
+	"allowed",
+	"typed",
+	"denied",
+	"expired",
+	"failed"
+];
+var TERMINAL_ID = /^term_[0-9a-f]{32}$/;
+var shortText = (value, bytes) => typeof value === "string" && value.length > 0 && utf8$1.encode(value).length <= bytes;
+var time$1 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+/** One send exactly as Core lists or answers it; any field out of shape makes it unverifiable. */
+function terminalSend(value) {
+	const row = record(value);
+	valid$1(requestId(row.sendId) && typeof row.terminalId === "string" && TERMINAL_ID.test(row.terminalId) && coreId(row.memberId) && coreId(row.senderId) && shortText(row.member, 256) && shortText(row.sender, 256) && shortText(row.line, 4096) && time$1(row.createdAtMs) && time$1(row.expiresAtMs) && TERMINAL_SEND_STATES.includes(row.state) && (row.terminal === void 0 || shortText(row.terminal, 256)) && (row.failure === void 0 || shortText(row.failure, 64)) && (row.answeredVia === void 0 || shortText(row.answeredVia, 64)) && (row.settledAtMs === void 0 || time$1(row.settledAtMs)));
+	return {
+		sendId: row.sendId,
+		terminalId: row.terminalId,
+		memberId: row.memberId,
+		member: row.member,
+		...row.terminal === void 0 ? {} : { terminal: row.terminal },
+		senderId: row.senderId,
+		sender: row.sender,
+		line: row.line,
+		createdAtMs: row.createdAtMs,
+		expiresAtMs: row.expiresAtMs,
+		state: row.state,
+		...row.failure === void 0 ? {} : { failure: row.failure },
+		...row.answeredVia === void 0 ? {} : { answeredVia: row.answeredVia },
+		...row.settledAtMs === void 0 ? {} : { settledAtMs: row.settledAtMs }
+	};
+}
+function terminalSends(value) {
+	const rows = record(value).sends;
+	valid$1(Array.isArray(rows) && rows.length <= 256);
+	return rows.map(terminalSend);
+}
+function agents(value) {
+	const rows = record(value).identities;
+	valid$1(Array.isArray(rows));
+	return rows.map((value) => {
+		const row = record(value);
+		valid$1(coreId(row.id) && typeof row.name === "string" && (row.presence === "active" || row.presence === "offline" || row.presence === "unknown"));
+		const activity = row.activity;
+		const observedAtMs = row.observedAtMs;
+		return {
+			id: row.id,
+			name: row.name,
+			presence: row.presence,
+			...Object.hasOwn(row, "delivery") ? { delivery: row.delivery } : {},
+			...row.runningDriver === "claude" || row.runningDriver === "codex" ? { runningDriver: row.runningDriver } : {},
+			...activity !== null && typeof activity === "object" && !Array.isArray(activity) && "state" in activity && "sinceMs" in activity && (activity.state === "working" || activity.state === "idle" || activity.state === "unknown" || activity.state === "ended") && (activity.sinceMs === null || typeof activity.sinceMs === "number" && Number.isSafeInteger(activity.sinceMs) && activity.sinceMs >= 0) ? { activity: {
+				state: activity.state,
+				sinceMs: activity.sinceMs
+			} } : {},
+			...typeof observedAtMs === "number" && Number.isSafeInteger(observedAtMs) && observedAtMs >= 0 ? { observedAtMs } : {}
+		};
+	});
+}
+function remoteError(value, address) {
+	if (!Object.hasOwn(value, "error")) return void 0;
+	const error = record(value.error);
+	valid$1(typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) && typeof error.message === "string");
+	const scope = error.scope;
+	valid$1(scope === void 0 || error.code === "REMOTE_SCOPE_DENIED" && scope === "talk");
+	const limit = error.limit;
+	valid$1(limit === void 0 || typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0);
+	valid$1(!["REMOTE_SESSION_EVICTED", "REMOTE_SESSION_LIMIT"].includes(error.code) || limit !== void 0);
+	let settingsUrl;
+	if (error.settingsUrl !== void 0 && error.settingsUrl !== null) {
+		valid$1(typeof error.settingsUrl === "string" && error.settingsUrl.length > 0 && error.settingsUrl.length <= 2048);
+		const url = new URL(error.settingsUrl, address);
+		const door = new URL(address);
+		valid$1(url.origin === door.origin && !url.username && !url.password && ["http:", "https:"].includes(url.protocol));
+		settingsUrl = url.href;
+	}
+	const retry = error.retryAfterMs;
+	valid$1(retry === void 0 || typeof retry === "number" && Number.isSafeInteger(retry) && retry >= 0 && retry <= 6e4);
+	if (error.code === "REMOTE_REPLAY") return new SequenceMismatch();
+	valid$1(PRE_EFFECT.has(error.code) || [
+		"REMOTE_GRANT_CHANGED",
+		"REMOTE_SERVE_STOPPED",
+		"REMOTE_SESSION_LIMIT",
+		"REMOTE_INPUT_TOO_LARGE",
+		"REMOTE_STATE_UNAVAILABLE",
+		"REMOTE_CORE_UNAVAILABLE",
+		"REMOTE_MANAGEMENT_READ_ONLY",
+		"REMOTE_MANAGEMENT_UNAVAILABLE",
+		"REMOTE_INVITATION_BUSY",
+		"REMOTE_INVITATION_CAPACITY",
+		"REMOTE_INVITATION_UNAVAILABLE",
+		"REMOTE_INVITATION_INVALID",
+		"REMOTE_INVITATION_STOPPED",
+		"REMOTE_INVITATION_DECIDED",
+		"REMOTE_ALREADY_PAIRED",
+		"REMOTE_GRANT_EXPIRED",
+		"REMOTE_DEVICE_REVOKED",
+		"REMOTE_DEVICE_NOT_FOUND",
+		"REMOTE_SETTINGS_UNAVAILABLE",
+		"REMOTE_MANAGEMENT_CAPACITY",
+		"REMOTE_DEVICE_LIST_CHANGED",
+		"REMOTE_DEVICE_REMOVAL_LIMIT",
+		"REMOTE_MEMBER_OWNER_REQUIRED",
+		"REMOTE_MEMBER_CONFLICT"
+	].includes(error.code));
+	return new RefusalError(error.code, retry, limit, settingsUrl, scope);
+}
+function enqueue(channel, action) {
+	const pending = channel.tail.then(action);
+	channel.tail = pending.then(() => void 0, () => void 0);
+	return pending;
+}
+/** One attempt; an abandoned fetch can finish without touching live counters. */
+async function attempt(channel, timeoutMs, operation, id, payload, sequence, parse, mutationOutcome = false) {
+	const abort = new AbortController();
+	let timer;
+	let published = false;
+	let failure = "transport_failure";
+	try {
+		return await Promise.race([(async () => {
+			const envelope = {
+				version: 1,
+				profile: "local-v1",
+				kind: "request",
+				id,
+				correlationId: null,
+				machineId: channel.paired.machineId,
+				windowId: channel.windowId,
+				clientId: channel.paired.clientId,
+				sessionId: channel.sessionId,
+				sequence: sequence.toString(),
+				timestampMs: Date.now(),
+				origin: channel.paired.origin,
+				operation
+			};
+			const signature = await channel.key.sign(await envelopeSigningBytes({
+				...envelope,
+				payload
+			}));
+			if (abort.signal.aborted) throw new Error("Abandoned signing.");
+			published = true;
+			channel.clientSequence = sequence + 1n;
+			const send = channel.fetch;
+			const response = await send(`${channel.paired.address}/append`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				credentials: "omit",
+				signal: abort.signal,
+				body: JSON.stringify({
+					...envelope,
+					payload: base64url(payload),
+					signature: base64url(signature)
+				})
+			});
+			if (abort.signal.aborted) throw new Error("Abandoned response.");
+			if (response.status === 404) {
+				channel.ended = true;
+				if (mutationOutcome) throw new Error("Mutation acknowledgment is unconfirmed.");
+				throw new RefusalError("REMOTE_SESSION_ENDED");
+			}
+			if (response.status !== 200) throw new Error("Unconfirmed transport response.");
+			failure = "unverifiable_response";
+			const reply = await verifyResponse(await response.json(), channel.paired, {
+				id,
+				windowId: channel.windowId,
+				operation,
+				sessionId: channel.sessionId,
+				after: channel.machineSequence
+			});
+			if (abort.signal.aborted) throw new Error("Abandoned response.");
+			channel.machineSequence = reply.sequence;
+			const value = record(JSON.parse(strictUtf8$1.decode(reply.payload)));
+			const error = remoteError(value, channel.paired.address);
+			if (error) {
+				if (error instanceof RefusalError && [
+					"REMOTE_CLOSED",
+					"REMOTE_GRANT_CHANGED",
+					"REMOTE_SERVE_STOPPED",
+					"REMOTE_SESSION_ENDED",
+					"REMOTE_SESSION_EVICTED"
+				].includes(error.code)) channel.ended = true;
+				if (mutationOutcome && error instanceof RefusalError && !MANAGEMENT_PRE_EFFECT.has(error.code)) {
+					failure = "outcome_unconfirmed";
+					throw new Error("Signed failure does not establish the management outcome.");
+				}
+				throw error;
+			}
+			return parse(value);
+		})(), new Promise((_, reject) => {
+			timer = setTimeout(() => {
+				failure = "timeout";
+				abort.abort();
+				reject(/* @__PURE__ */ new Error("Timed out."));
+			}, timeoutMs);
+		})]);
+	} catch (error) {
+		if (error instanceof RefusalError || error instanceof SequenceMismatch) throw error;
+		if (!published) throw new TypeError("Remote operation could not be signed.");
+		throw new ClientError(failure, {
+			outcome_unconfirmed: "Remote management outcome is unconfirmed; observe the original operation.",
+			timeout: "Remote outcome is unknown after timeout; observe the original operation.",
+			transport_failure: "Remote transport outcome is unknown; observe the original operation.",
+			unverifiable_response: "Remote response could not be verified; observe the original operation.",
+			sequence_unavailable: "Remote sequence recovery failed; reopen before observing the original operation."
+		}[failure]);
+	} finally {
+		clearTimeout(timer);
+		abort.abort();
+	}
+}
+function parseCapabilities(value) {
+	const reply = record(value);
+	valid$1(reply.version === 1 && reply.profile === "local-v1" && reply.binding === "loopback-http");
+	valid$1(Array.isArray(reply.operations) && reply.operations.every((value) => typeof value === "string"));
+	record(reply.limits);
+	return reply.operations;
+}
+/** Scope-free reads synchronize the lane; the caller's operation is never a probe. */
+async function synchronize(channel, timeoutMs) {
+	const unresolved = channel.uncertainSequence;
+	if (unresolved === void 0) return;
+	const unavailable = () => new ClientError("sequence_unavailable", "Remote sequence recovery failed; reopen before observing the original operation.");
+	if (unresolved === "unavailable") throw unavailable();
+	const id = crypto.randomUUID();
+	const payload = utf8$1.encode("{}");
+	try {
+		try {
+			await attempt(channel, timeoutMs, "capabilities", id, payload, channel.clientSequence, parseCapabilities);
+		} catch (error) {
+			if (!(error instanceof SequenceMismatch)) throw error;
+			await attempt(channel, timeoutMs, "capabilities", id, payload, unresolved, parseCapabilities);
+		}
+		channel.uncertainSequence = void 0;
+	} catch (error) {
+		if (channel.ended) throw error;
+		channel.uncertainSequence = "unavailable";
+		throw unavailable();
+	}
+}
+async function invoke(channel, timeoutMs, operation, id, payload, parse, mutationOutcome = false) {
+	if (channel.ended || channel.clientSequence > MAX_SEQUENCE) throw new RefusalError("REMOTE_SESSION_ENDED");
+	await synchronize(channel, timeoutMs);
+	if (channel.clientSequence > MAX_SEQUENCE) throw new RefusalError("REMOTE_SESSION_ENDED");
+	const sequence = channel.clientSequence;
+	try {
+		return await attempt(channel, timeoutMs, operation, id, payload, sequence, parse, mutationOutcome);
+	} catch (error) {
+		if (error instanceof SequenceMismatch) {
+			channel.uncertainSequence = "unavailable";
+			throw new ClientError("sequence_unavailable", "Remote sequence recovery failed; reopen before observing the original operation.");
+		}
+		if (!channel.ended && !(error instanceof TypeError)) channel.uncertainSequence = sequence;
+		throw error;
+	}
+}
+/** Package-internal primitive shared by agent and Remote management helpers.
+* It retains the verified Session's serialized lane, signer and response correlation.
+*/
+function verifiedSessionRequest(session, options = {}) {
+	const found = channelFor(session);
+	if (!found) throw new TypeError("Use a verified openSession or reopenSession result.");
+	const channel = found;
+	const timeoutMs = options.timeoutMs ?? 4e4;
+	input$1(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647);
+	return function call(operation, id, value, parse, mutationOutcome = false) {
+		const payload = utf8$1.encode(JSON.stringify(value));
+		return enqueue(channel, () => invoke(channel, timeoutMs, operation, id, payload, parse, mutationOutcome));
+	};
+}
+/**
+* Constructing this helper opens nothing. Reuse the owner's existing Session;
+* after unknown send outcomes, observe operation(originalId) in that session.
+* Recovery never dispatches, reopens, or automatically allocates a dispatch ID.
+*/
+function operations(session, options = {}) {
+	const call = verifiedSessionRequest(session, options);
+	return {
+		listAgents: () => call("agents.list", crypto.randomUUID(), {}, agents),
+		async send(value) {
+			const { operationId, agentId, message } = value;
+			input$1(typeof operationId === "string" && V4$1.test(operationId) && typeof message === "string" && strictUtf8$1.decode(utf8$1.encode(message)) === message && !("room" in value) && !("recipientIds" in value) && coreId(agentId));
+			const frozen = {
+				operationId,
+				recipientIds: [agentId],
+				message,
+				kind: "request"
+			};
+			try {
+				return await call("dispatch.create", operationId, {
+					version: 1,
+					operation: "dispatch.create",
+					originator: "anonymous",
+					input: frozen
+				}, (value) => sendState(value, operationId));
+			} catch (error) {
+				if (error instanceof RefusalError && PRE_EFFECT.has(error.code)) return {
+					state: "refused",
+					operationId,
+					reason: error.code,
+					...error.limit === void 0 ? {} : { limit: error.limit },
+					...error.settingsUrl === void 0 ? {} : { settingsUrl: error.settingsUrl },
+					...error.scope === "talk" ? { scope: error.scope } : {}
+				};
+				if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
+				throw error;
+			}
+		},
+		async operation(operationId) {
+			input$1(coreId(operationId));
+			try {
+				return await call("operation.show", crypto.randomUUID(), { operationId }, (value) => sendState(value, operationId));
+			} catch (error) {
+				if (error instanceof RefusalError && PRE_EFFECT.has(error.code)) return {
+					state: "refused",
+					operationId,
+					reason: error.code,
+					...error.limit === void 0 ? {} : { limit: error.limit },
+					...error.settingsUrl === void 0 ? {} : { settingsUrl: error.settingsUrl },
+					...error.scope === "talk" ? { scope: error.scope } : {}
+				};
+				if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
+				throw error;
+			}
+		},
+		async result(id) {
+			input$1(requestId(id));
+			return call("result", crypto.randomUUID(), { requestId: id }, (value) => resultState(value, id));
+		},
+		async sendNow(id) {
+			input$1(requestId(id));
+			return call("requests.sendNow", crypto.randomUUID(), {
+				version: 1,
+				operation: "requests.sendNow",
+				input: { requestId: id }
+			}, (value) => sendNowState(value, id));
+		},
+		async capabilities() {
+			return call("capabilities", crypto.randomUUID(), {}, parseCapabilities);
+		},
+		async terminalSends() {
+			return call("terminalSends.list", crypto.randomUUID(), {
+				version: 1,
+				operation: "terminalSends.list",
+				input: {}
+			}, terminalSends);
+		},
+		async answerTerminalSend(sendId, allow) {
+			input$1(requestId(sendId) && typeof allow === "boolean");
+			return call("terminalSends.answer", crypto.randomUUID(), {
+				version: 1,
+				operation: "terminalSends.answer",
+				input: {
+					sendId,
+					allow
+				}
+			}, (value) => {
+				const send = terminalSend(value);
+				valid$1(send.sendId === sendId);
+				return send;
+			});
+		}
+	};
+}
+//#endregion
+//#region src/management-mutation.ts
+/** Both management facades share the existing verified signing lane and never retry effects. */
+async function managementMutation(call, operation, value, decode) {
+	const { operationId } = value;
+	try {
+		return await call(operation, operationId, value, decode, true);
+	} catch (error) {
+		if (error instanceof ClientError) throw new ClientError(error.code, error.message, operationId);
+		if (error instanceof RefusalError) return {
+			state: "refused",
+			operationId,
+			reason: error.code
+		};
+		throw error;
+	}
+}
+//#endregion
+//#region src/management-codec.ts
+function valid(condition) {
+	if (!condition) throw new Error("Invalid management response.");
+}
+function input(condition) {
+	if (!condition) throw new TypeError("Invalid management input.");
+}
+function object(value) {
+	valid(typeof value === "object" && value !== null && !Array.isArray(value));
+	return value;
+}
+function exact(value, keys) {
+	valid(Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key)));
+}
+var integer = (value) => Number.isSafeInteger(value) && value >= 0;
+/** The signed member service accepts nonblank names of at most 64 UTF-8 bytes. */
+function memberName(value) {
+	return typeof value === "string" && value.trim().length > 0 && new TextEncoder().encode(value).length <= 64 && ![...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+}
+//#endregion
+//#region src/management.ts
+var UUID$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+var decimal = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
+function settings(value) {
+	const row = object(value);
+	exact(row, [
+		"open",
+		"source",
+		"sessionsPerDevice",
+		"sessionsPerDeviceSource",
+		"warning"
+	]);
+	valid(typeof row.open === "boolean" && ["default", "settings.json"].includes(row.source));
+	valid(row.sessionsPerDevice === null || decimal(row.sessionsPerDevice));
+	valid(["default", "settings.json"].includes(row.sessionsPerDeviceSource));
+	valid(row.warning === null || row.warning === "settings.json could not be read; defaults apply");
+	return row;
+}
+function device(value, activity = false) {
+	const row = object(value);
+	exact(row, [
+		"clientId",
+		"name",
+		"kind",
+		"issuedAtMs",
+		"expiresAtMs",
+		"revision",
+		"revoked",
+		"talkEnabled",
+		...activity ? [
+			"thisBrowser",
+			"liveSessionCount",
+			"lastActivityAtMs",
+			"lastUsedAtMs"
+		] : []
+	]);
+	valid(typeof row.clientId === "string" && UUID$1.test(row.clientId));
+	valid(typeof row.name === "string" && new TextEncoder().encode(row.name).length <= 64 && row.name.trim().length > 0 && ![...row.name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127));
+	valid([
+		"browser",
+		"addon",
+		"cli"
+	].includes(row.kind) && integer(row.issuedAtMs));
+	valid(row.expiresAtMs === null || integer(row.expiresAtMs));
+	valid(integer(row.revision) && row.revision > 0 && typeof row.revoked === "boolean" && typeof row.talkEnabled === "boolean");
+	if (activity) valid(typeof row.thisBrowser === "boolean" && integer(row.liveSessionCount) && (row.lastActivityAtMs === null || integer(row.lastActivityAtMs)) && (row.lastUsedAtMs === null || integer(row.lastUsedAtMs)));
+	return row;
+}
+var refusalCodes = /* @__PURE__ */ new Set([
+	"REMOTE_INVITATION_BUSY",
+	"REMOTE_INVITATION_CAPACITY",
+	"REMOTE_INVITATION_UNAVAILABLE",
+	"REMOTE_INVITATION_INVALID",
+	"REMOTE_INVITATION_STOPPED",
+	"REMOTE_INVITATION_DECIDED",
+	"REMOTE_ALREADY_PAIRED",
+	"REMOTE_SCOPE_DENIED",
+	"REMOTE_INPUT_INVALID",
+	"REMOTE_RATE_LIMITED",
+	"REMOTE_INTENT_CONFLICT",
+	"REMOTE_CLOSED",
+	"REMOTE_SESSION_ENDED",
+	"REMOTE_SESSION_EVICTED",
+	"REMOTE_INPUT_TOO_LARGE",
+	"REMOTE_STATE_UNAVAILABLE",
+	"REMOTE_MANAGEMENT_READ_ONLY",
+	"REMOTE_MANAGEMENT_UNAVAILABLE",
+	"REMOTE_DEVICE_REVOKED",
+	"REMOTE_DEVICE_NOT_FOUND",
+	"REMOTE_SETTINGS_UNAVAILABLE",
+	"REMOTE_MANAGEMENT_CAPACITY",
+	"REMOTE_DEVICE_LIST_CHANGED",
+	"REMOTE_DEVICE_REMOVAL_LIMIT",
+	"REMOTE_MEMBER_OWNER_REQUIRED",
+	"REMOTE_MEMBER_CONFLICT"
+]);
+function parseManagementOutcome(value, operationId) {
+	const row = object(value);
+	valid(row.operationId === operationId);
+	if (row.state === "committed") {
+		exact(row, [
+			"operationId",
+			"state",
+			"result",
+			"sessionEnded"
+		]);
+		valid(typeof row.sessionEnded === "boolean");
+		const result = object(row.result);
+		valid(Object.keys(result).length === 1);
+		if (Object.hasOwn(result, "settings")) settings(result.settings);
+		else if (Object.hasOwn(result, "removed")) valid(integer(result.removed) && result.removed <= 1e3 && row.sessionEnded === false);
+		else device(result.device);
+	} else {
+		exact(row, [
+			"operationId",
+			"state",
+			"reason"
+		]);
+		if (row.state === "unknown") valid(row.reason === "effect_outcome_unconfirmed");
+		else valid(row.state === "refused" && typeof row.reason === "string" && refusalCodes.has(row.reason));
+	}
+	return row;
+}
+/** Constructing this helper opens nothing. Unknown mutations are never resent.
+* After Session loss, explicitly reopen once and read operation(originalId).
+* Failed fresh admission changes access status; it cannot establish mutation outcome.
+*/
+function management(session, options = {}) {
+	const call = verifiedSessionRequest(session, options);
+	const clientId = channelFor(session).paired.clientId;
+	async function mutate(operation, value) {
+		const { operationId } = value;
+		input(UUID$1.test(operationId));
+		return managementMutation(call, operation, value, (reply) => {
+			const parsed = parseManagementOutcome(reply, operationId);
+			if (parsed.state === "committed") {
+				if (operation === "remote.settings.set") valid("settings" in parsed.result);
+				else if (operation === "remote.devices.remove-others") valid("removed" in parsed.result && parsed.sessionEnded === false);
+				else {
+					valid("device" in parsed.result && parsed.result.device.clientId === value.clientId);
+					if (operation === "remote.devices.rename") valid(parsed.result.device.name === value.name);
+					if (operation === "remote.devices.revoke") valid(parsed.result.device.revoked);
+					if (operation === "remote.devices.talk") valid(parsed.result.device.talkEnabled === value.enabled);
+				}
+			}
+			return parsed;
+		});
+	}
+	return {
+		clientId,
+		previewRemoveOthers: () => call("remote.devices.remove-others.preview", crypto.randomUUID(), {}, (value) => {
+			const row = object(value);
+			exact(row, ["count", "fingerprint"]);
+			valid(integer(row.count) && row.count <= 1e3 && typeof row.fingerprint === "string" && /^[0-9a-f]{64}$/.test(row.fingerprint));
+			return row;
+		}),
+		removeOthers: (change) => {
+			input(typeof change.fingerprint === "string" && /^[0-9a-f]{64}$/.test(change.fingerprint));
+			return mutate("remote.devices.remove-others", { ...change });
+		},
+		settings: () => call("remote.settings.show", crypto.randomUUID(), {}, (value) => {
+			const row = object(value);
+			exact(row, [
+				"settings",
+				"capabilities",
+				"readOnlyReason"
+			]);
+			settings(row.settings);
+			const capabilities = object(row.capabilities);
+			exact(capabilities, ["settingsWrite", "devicesWrite"]);
+			valid(typeof capabilities.settingsWrite === "boolean" && typeof capabilities.devicesWrite === "boolean");
+			valid(row.readOnlyReason === null || row.readOnlyReason === "local_cli_required");
+			valid(capabilities.settingsWrite === capabilities.devicesWrite && capabilities.settingsWrite === (row.readOnlyReason === null));
+			return row;
+		}),
+		devices: (page) => {
+			input(Number.isInteger(page.limit) && page.limit >= 1 && page.limit <= 50 && (page.cursor === null || typeof page.cursor === "string" && /^[A-Za-z0-9_-]{98}$/.test(page.cursor)));
+			return call("remote.devices.list", crypto.randomUUID(), page, (value) => {
+				const row = object(value);
+				exact(row, ["devices", "nextCursor"]);
+				valid(Array.isArray(row.devices) && row.devices.length <= page.limit);
+				const ids = /* @__PURE__ */ new Set();
+				for (const entry of row.devices) {
+					const item = device(entry, true);
+					valid(!item.revoked && !ids.has(item.clientId));
+					ids.add(item.clientId);
+				}
+				valid(row.nextCursor === null || typeof row.nextCursor === "string" && /^[A-Za-z0-9_-]{98}$/.test(row.nextCursor));
+				return row;
+			});
+		},
+		set: (change) => {
+			input(change.setting === "open" && typeof change.value === "boolean" || change.setting === "sessions-per-device" && (change.value === null || decimal(change.value)));
+			return mutate("remote.settings.set", { ...change });
+		},
+		rename: (change) => {
+			input(UUID$1.test(change.clientId) && typeof change.name === "string" && change.name.trim().length > 0 && new TextEncoder().encode(change.name).length <= 64 && ![...change.name].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127));
+			return mutate("remote.devices.rename", { ...change });
+		},
+		talk: (change) => {
+			input(UUID$1.test(change.clientId) && typeof change.enabled === "boolean");
+			return mutate("remote.devices.talk", { ...change });
+		},
+		revoke: (change) => {
+			input(UUID$1.test(change.clientId));
+			return mutate("remote.devices.revoke", { ...change });
+		},
+		operation: (operationId) => {
+			input(UUID$1.test(operationId));
+			return call("remote.management.operation", crypto.randomUUID(), { operationId }, (value) => parseManagementOutcome(value, operationId));
+		}
+	};
+}
+//#endregion
 //#region src/members.ts
 var V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 var cursor = (v) => v === null || typeof v === "string" && /^[A-Za-z0-9_-]{54}$/.test(v);
@@ -10453,7 +8740,7 @@ function page(value) {
 	input(cursor(value.cursor) && integer(value.limit) && value.limit >= 1 && value.limit <= 50);
 }
 function person(value) {
-	const row = object$2(value);
+	const row = object(value);
 	exact(row, [
 		"remoteId",
 		"memberId",
@@ -10464,51 +8751,11 @@ function person(value) {
 		"createdAtMs",
 		"revokedAtMs"
 	]);
-	valid$5(typeof row.remoteId === "string" && V4.test(row.remoteId) && id(row.memberId) && ["owner", "user"].includes(row.role) && memberName(row.displayName) && typeof row.sendingEnabled === "boolean" && revision(row.revision) && integer(row.createdAtMs) && time(row.revokedAtMs));
-	return row;
-}
-function invitation(value) {
-	const row = object$2(value);
-	if (row.state === "unavailable" || row.state === "no-current-offer") exact(row, ["state"]);
-	else {
-		exact(row, [
-			"state",
-			"expiresAtMs",
-			"phase",
-			"localConfirmationKnown",
-			"cleanup"
-		]);
-		valid$5(row.state === "current" && time(row.expiresAtMs) && [
-			"open",
-			"awaiting-owner",
-			"confirmed",
-			"refused",
-			"cancelled",
-			"expired",
-			"unconfirmed"
-		].includes(row.phase) && typeof row.localConfirmationKnown === "boolean" && [
-			"not-requested",
-			"acknowledged",
-			"unconfirmed"
-		].includes(row.cleanup));
-	}
-	return row;
-}
-function routes$1(value) {
-	const row = object$2(value);
-	if (row.state === "unavailable" || row.state === "not-recorded") exact(row, ["state"]);
-	else {
-		exact(row, [
-			"state",
-			"publicationPending",
-			"removalPending"
-		]);
-		valid$5(row.state === "recorded" && typeof row.publicationPending === "boolean" && typeof row.removalPending === "boolean");
-	}
+	valid(typeof row.remoteId === "string" && V4.test(row.remoteId) && id(row.memberId) && ["owner", "user"].includes(row.role) && memberName(row.displayName) && typeof row.sendingEnabled === "boolean" && revision(row.revision) && integer(row.createdAtMs) && time(row.revokedAtMs));
 	return row;
 }
 function machine(value, caller) {
-	const row = object$2(value);
+	const row = object(value);
 	exact(row, [
 		"clientId",
 		"name",
@@ -10525,19 +8772,19 @@ function machine(value, caller) {
 		"liveSessionCount",
 		"lastActivityAtMs"
 	]);
-	valid$5(id(row.clientId) && memberName(row.name) && [
+	valid(id(row.clientId) && memberName(row.name) && [
 		"browser",
 		"addon",
 		"cli"
 	].includes(row.kind) && revision(row.revision) && typeof row.revoked === "boolean" && time(row.expiresAtMs) && typeof row.sendingScope === "boolean" && ["direct", "hold"].includes(row.delivery) && ["all", "restricted"].includes(row.recipientAccess) && typeof row.grantLive === "boolean" && time(row.lastUsedAtMs) && row.thisBrowser === (row.clientId === caller) && time(row.liveSessionCount) && time(row.lastActivityAtMs));
-	valid$5(!row.revoked || !row.grantLive);
-	valid$5(row.liveSessionCount === null || row.liveSessionCount === 0 ? row.lastActivityAtMs === null : integer(row.lastActivityAtMs));
+	valid(!row.revoked || !row.grantLive);
+	valid(row.liveSessionCount === null || row.liveSessionCount === 0 ? row.lastActivityAtMs === null : integer(row.lastActivityAtMs));
 	return row;
 }
 function original(value, operationId) {
-	const row = object$2(value);
+	const row = object(value);
 	if (row.state !== "committed") return parseManagementOutcome(value, operationId);
-	const result = object$2(row.result);
+	const result = object(row.result);
 	if (!Object.hasOwn(result, "member") && !Object.hasOwn(result, "remote")) return parseManagementOutcome(value, operationId);
 	exact(row, [
 		"operationId",
@@ -10545,15 +8792,15 @@ function original(value, operationId) {
 		"result",
 		"sessionEnded"
 	]);
-	valid$5(row.operationId === operationId && typeof row.sessionEnded === "boolean");
+	valid(row.operationId === operationId && typeof row.sessionEnded === "boolean");
 	if (Object.hasOwn(result, "member")) {
 		exact(result, ["member"]);
 		person(result.member);
 	} else {
 		exact(result, ["remote"]);
-		const remote = object$2(result.remote);
+		const remote = object(result.remote);
 		exact(remote, ["remoteId", "displayName"]);
-		valid$5(typeof remote.remoteId === "string" && V4.test(remote.remoteId) && memberName(remote.displayName) && row.sessionEnded === false);
+		valid(typeof remote.remoteId === "string" && V4.test(remote.remoteId) && memberName(remote.displayName) && row.sessionEnded === false);
 	}
 	return row;
 }
@@ -10569,12 +8816,12 @@ function members(session, options = {}) {
 		return managementMutation(call, operation, frozen, (value) => {
 			const parsed = original(value, frozen.operationId);
 			if (parsed.state === "committed") {
-				if (kind === "remote") valid$5("remote" in parsed.result && parsed.result.remote.remoteId === frozen.remoteId && parsed.result.remote.displayName === frozen.name);
+				if (kind === "remote") valid("remote" in parsed.result && parsed.result.remote.remoteId === frozen.remoteId && parsed.result.remote.displayName === frozen.name);
 				else {
-					valid$5("member" in parsed.result && "memberId" in frozen && parsed.result.member.remoteId === frozen.remoteId && parsed.result.member.memberId === frozen.memberId && parsed.result.member.revision >= frozen.memberRevision);
-					if (operation === "remote.members.rename") valid$5(parsed.result.member.displayName === frozen.name && parsed.sessionEnded === false);
-					if (operation === "remote.members.sending") valid$5(parsed.result.member.sendingEnabled === frozen.enabled);
-					if (operation === "remote.members.revoke") valid$5(parsed.result.member.revokedAtMs !== null && !parsed.result.member.sendingEnabled);
+					valid("member" in parsed.result && "memberId" in frozen && parsed.result.member.remoteId === frozen.remoteId && parsed.result.member.memberId === frozen.memberId && parsed.result.member.revision >= frozen.memberRevision);
+					if (operation === "remote.members.rename") valid(parsed.result.member.displayName === frozen.name && parsed.sessionEnded === false);
+					if (operation === "remote.members.sending") valid(parsed.result.member.sendingEnabled === frozen.enabled);
+					if (operation === "remote.members.revoke") valid(parsed.result.member.revokedAtMs !== null && !parsed.result.member.sendingEnabled);
 				}
 			}
 			return parsed;
@@ -10586,13 +8833,13 @@ function members(session, options = {}) {
 	return {
 		clientId,
 		summary: () => call("remote.members.summary", crypto.randomUUID(), {}, (value) => {
-			const row = object$2(value);
+			const row = object(value);
 			exact(row, [
 				"remoteId",
 				"memberCount",
 				"lastActiveAtMs"
 			]);
-			valid$5(row.remoteId === remoteId && time(row.memberCount) && time(row.lastActiveAtMs));
+			valid(row.remoteId === remoteId && time(row.memberCount) && time(row.lastActiveAtMs));
 			return row;
 		}),
 		list: (value) => {
@@ -10600,29 +8847,25 @@ function members(session, options = {}) {
 			page(value);
 			const frozen = { ...value };
 			return call("remote.members.list", crypto.randomUUID(), frozen, (value) => {
-				const row = object$2(value);
+				const row = object(value);
 				exact(row, [
 					"remoteId",
 					"administrator",
 					"displayName",
 					"members",
-					"nextCursor",
-					"invitation",
-					"routes"
+					"nextCursor"
 				]);
-				valid$5(row.remoteId === remoteId && typeof row.administrator === "boolean" && (row.displayName === null || memberName(row.displayName)) && Array.isArray(row.members) && row.members.length <= frozen.limit && cursor(row.nextCursor));
+				valid(row.remoteId === remoteId && typeof row.administrator === "boolean" && (row.displayName === null || memberName(row.displayName)) && Array.isArray(row.members) && row.members.length <= frozen.limit && cursor(row.nextCursor));
 				const seen = /* @__PURE__ */ new Set();
 				for (const entry of row.members) {
-					const observed = object$2(entry);
-					valid$5(Object.hasOwn(observed, "lastUsedAtMs") && time(observed.lastUsedAtMs));
+					const observed = object(entry);
+					valid(Object.hasOwn(observed, "lastUsedAtMs") && time(observed.lastUsedAtMs));
 					const { lastUsedAtMs: _lastUsedAtMs, ...base } = observed;
 					const member = person(base);
-					valid$5(member.remoteId === row.remoteId && !seen.has(member.memberId));
+					valid(member.remoteId === row.remoteId && !seen.has(member.memberId));
 					seen.add(member.memberId);
 				}
-				if (row.administrator) invitation(row.invitation);
-				else valid$5(row.members.length <= 1 && row.invitation === null);
-				routes$1(row.routes);
+				if (!row.administrator) valid(row.members.length <= 1);
 				return row;
 			});
 		},
@@ -10636,18 +8879,18 @@ function members(session, options = {}) {
 			input(id(value.memberId));
 			const frozen = { ...value };
 			return call("remote.members.machines", crypto.randomUUID(), frozen, (value) => {
-				const row = object$2(value);
+				const row = object(value);
 				exact(row, [
 					"remoteId",
 					"memberId",
 					"machines",
 					"nextCursor"
 				]);
-				valid$5(row.remoteId === remoteId && row.memberId === frozen.memberId && Array.isArray(row.machines) && row.machines.length <= frozen.limit && cursor(row.nextCursor));
+				valid(row.remoteId === remoteId && row.memberId === frozen.memberId && Array.isArray(row.machines) && row.machines.length <= frozen.limit && cursor(row.nextCursor));
 				const seen = /* @__PURE__ */ new Set();
 				for (const entry of row.machines) {
 					const item = machine(entry, clientId);
-					valid$5(!seen.has(item.clientId));
+					valid(!seen.has(item.clientId));
 					seen.add(item.clientId);
 				}
 				return row;
@@ -10701,8 +8944,8 @@ function members(session, options = {}) {
 			return call("remote.management.operation", crypto.randomUUID(), { operationId }, (value) => {
 				const parsed = original(value, operationId);
 				if (parsed.state === "committed") {
-					if ("member" in parsed.result) valid$5(parsed.result.member.remoteId === remoteId);
-					if ("remote" in parsed.result) valid$5(parsed.result.remote.remoteId === remoteId);
+					if ("member" in parsed.result) valid(parsed.result.member.remoteId === remoteId);
+					if ("remote" in parsed.result) valid(parsed.result.remote.remoteId === remoteId);
 				}
 				return parsed;
 			});
@@ -10710,320 +8953,14 @@ function members(session, options = {}) {
 	};
 }
 //#endregion
-//#region src/command-copy.ts
-/** A terminal reference with best-effort Copy and inline status; it never executes the command. */
-function commandCopy(text) {
-	const command = document.createElement("div");
-	command.className = browserUiClasses.command;
-	const code = document.createElement("code");
-	code.className = browserUiClasses.commandText;
-	code.textContent = text;
-	const copy = document.createElement("button");
-	copy.className = browserUiClasses.commandCopy;
-	copy.type = "button";
-	copy.setAttribute("aria-label", `Copy ${text}`);
-	copy.append(createIcon("copy"), "Copy");
-	const feedback = document.createElement("span");
-	feedback.className = browserUiClasses.commandFeedback;
-	feedback.setAttribute("role", "status");
-	copy.addEventListener("click", async () => {
-		try {
-			await navigator.clipboard.writeText(text);
-			feedback.textContent = "Copied.";
-		} catch {
-			feedback.textContent = "Copy failed. Select the command and copy it manually.";
-		}
-	});
-	command.append(code, copy, feedback);
-	return command;
-}
-//#endregion
-//#region src/join-page.ts
-/** In-app invitation guidance; native join remains the only ceremony owner. */
-function node(tag, text = "") {
-	const element = document.createElement(tag);
-	element.textContent = text;
-	return element;
-}
-/** One route-scoped private interaction. Navigation never certifies enrollment. */
-function joinPage(target, initial, navigateHome, initialInvalid = false) {
-	const lifetime = new AbortController();
-	const { signal } = lifetime;
-	let token = "";
-	let expires = 0;
-	let step = 0;
-	let furthest = 0;
-	let timer;
-	let generation = 0;
-	const names = [
-		"Invitation",
-		"Your terminal",
-		"Sending"
-	];
-	const chips = node("ol");
-	chips.className = "create-steps";
-	chips.setAttribute("aria-label", "Join guide progress");
-	chips.setAttribute("aria-description", "Done marks visited guide steps, not completed enrollment.");
-	const panels = names.map((name) => {
-		const panel = node("section");
-		panel.className = "create-step-panel";
-		panel.hidden = true;
-		const heading = node("h2", name);
-		heading.className = "create-step-heading";
-		panel.append(heading);
-		return panel;
-	});
-	const buttons = [];
-	const action = (label, run, primary = false) => {
-		const button = node("button");
-		button.type = "button";
-		button.className = browserUiClasses.action;
-		if (primary) button.dataset.variant = "primary";
-		const text = node("span", label);
-		text.className = browserUiClasses.actionLabel;
-		button.append(text);
-		button.addEventListener("click", run, { signal });
-		return button;
-	};
-	for (const [index, name] of names.entries()) {
-		const item = node("li");
-		const button = action(`${index + 1} ${name}`, () => show(index));
-		button.className = `${browserUiClasses.action} ${browserUiClasses.chip} create-step`;
-		item.append(button);
-		chips.append(item);
-		buttons.push(button);
-	}
-	const card = node("div");
-	card.className = browserUiClasses.card;
-	const label = node("label");
-	label.className = browserUiClasses.field;
-	const fieldName = node("span", "Invitation link or code");
-	fieldName.className = browserUiClasses.fieldLabel;
-	const input = node("input");
-	input.type = "password";
-	input.maxLength = MAX_INVITATION_INPUT;
-	input.autocomplete = "off";
-	input.spellcheck = false;
-	input.className = browserUiClasses.fieldControl;
-	input.value = initial;
-	initial = "";
-	const hint = node("span", "Paste the private link or code from your inviter.");
-	hint.className = browserUiClasses.fieldDescription;
-	label.append(fieldName, input, hint);
-	const error = node("p");
-	error.className = browserUiClasses.fieldError;
-	error.setAttribute("role", "status");
-	card.append(label, error, node("p", "Each invitation can be used once and expires. Ask your inviter for a fresh one if needed."));
-	card.lastElementChild.classList.add("join-note");
-	panels[0].append(card);
-	const terminalCard = node("div");
-	terminalCard.className = browserUiClasses.card;
-	terminalCard.append(node("p", "Copy this command and run it in this machine’s terminal."));
-	const command = node("div");
-	command.className = browserUiClasses.command;
-	const code = node("code");
-	code.className = browserUiClasses.commandText;
-	for (const word of [
-		"tmt",
-		"remote",
-		"join",
-		"[private code]"
-	]) {
-		if (code.childNodes.length) code.append(" ");
-		const span = node("span", word);
-		span.className = "create-command-token";
-		code.append(span);
-	}
-	const copy = node("button");
-	copy.type = "button";
-	copy.className = browserUiClasses.commandCopy;
-	copy.setAttribute("aria-label", "Copy join command");
-	copy.append(createIcon("copy"), "Copy");
-	const feedback = node("span");
-	feedback.className = browserUiClasses.commandFeedback;
-	feedback.setAttribute("role", "status");
-	command.append(code, copy, feedback);
-	const expiryLine = node("p");
-	const expired = node("p");
-	expired.setAttribute("role", "status");
-	terminalCard.append(command, expiryLine, expired, node("p", "Your terminal shows four words. Compare them with your inviter over a trusted conversation; your inviter confirms in their own terminal."));
-	panels[1].append(terminalCard);
-	const sendingCard = node("div");
-	sendingCard.className = browserUiClasses.card;
-	sendingCard.append(node("p", "Sending starts off. After confirming your invitation, your inviter can enable it for your member entry."), commandCopy("Please enable sending for my member entry after confirming this invitation."), node("p", "If the terminal says the invitation expired or was already used, ask your inviter for a fresh one."));
-	sendingCard.lastElementChild.classList.add("join-note");
-	panels[2].append(sendingCard);
-	const actions = node("div");
-	actions.className = `${browserUiClasses.actions} create-actions`;
-	const cancel = action("Cancel", () => {
-		clear();
-		navigateHome();
-	});
-	const back = action("Back", () => show(step - 1));
-	const next = action("Continue", () => {
-		if (step === 0) try {
-			const selected = invitationFromInput(input.value);
-			token = selected.token;
-			expires = selected.expiry;
-			error.textContent = "";
-			tick();
-		} catch {
-			clear();
-			error.textContent = "This invitation is missing, invalid or expired. Use the original code in your terminal, or ask your inviter for a new one.";
-			return;
-		}
-		if (step === 2) {
-			clear();
-			navigateHome();
-			return;
-		}
-		show(step + 1);
-	}, true);
-	actions.append(cancel, back, next);
-	target.replaceChildren(chips, ...panels, actions);
-	function clear(clearInput = true) {
-		generation++;
-		token = "";
-		expires = 0;
-		if (clearInput) input.value = "";
-		feedback.textContent = "";
-		copy.disabled = true;
-		if (timer !== void 0) clearTimeout(timer);
-		timer = void 0;
-	}
-	function tick() {
-		if (timer !== void 0) clearTimeout(timer);
-		if (!token || signal.aborted) return;
-		const remaining = Math.max(0, expires - Date.now());
-		if (remaining === 0) {
-			clear();
-			expiryLine.textContent = "";
-			expired.textContent = "This invitation has reached its expiry. Ask your inviter for a new one; this page cannot confirm cloud cleanup.";
-			return;
-		}
-		expired.textContent = "";
-		copy.disabled = false;
-		const seconds = Math.ceil(remaining / 1e3);
-		expiryLine.textContent = `Expires in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} · based on the link; not checked with the Remote.`;
-		timer = setTimeout(tick, Math.min(1e3, remaining));
-	}
-	function armExpiry(value) {
-		try {
-			const selected = invitationFromInput(value);
-			token = selected.token;
-			expires = selected.expiry;
-			tick();
-			return true;
-		} catch {
-			return false;
-		}
-	}
-	function show(index) {
-		if (index < 0 || index > 2 || index > furthest + 1) return;
-		step = index;
-		furthest = Math.max(furthest, index);
-		for (const [i, panel] of panels.entries()) {
-			panel.hidden = i !== index;
-			const button = buttons[i];
-			button.disabled = i > furthest;
-			button.dataset.stepState = i === index ? "current" : i < furthest ? "done" : "upcoming";
-			if (i === index) button.setAttribute("aria-current", "step");
-			else button.removeAttribute("aria-current");
-			button.querySelector(`.${browserUiClasses.actionLabel}`).textContent = `${i < furthest ? "✓" : i + 1} ${names[i]}`;
-		}
-		back.hidden = index === 0;
-		next.querySelector(`.${browserUiClasses.actionLabel}`).textContent = index === 2 ? "Done" : "Continue";
-	}
-	input.addEventListener("input", () => {
-		clear(false);
-		error.textContent = "";
-		armExpiry(input.value);
-	}, { signal });
-	copy.addEventListener("click", () => {
-		if (!token || Date.now() >= expires) {
-			tick();
-			return;
-		}
-		const active = generation;
-		copyInvitation(token).then(() => {
-			if (!signal.aborted && generation === active) feedback.textContent = "Command copied. Run it in your terminal.";
-		}).catch(() => {
-			if (!signal.aborted && generation === active) feedback.textContent = "Copy failed. Use the original code in your terminal, or ask your inviter for a new one.";
-		});
-	}, { signal });
-	window.addEventListener("pagehide", () => {
-		clear();
-		lifetime.abort();
-	}, {
-		signal,
-		once: true
-	});
-	if (initialInvalid || input.value && !armExpiry(input.value)) {
-		clear();
-		error.textContent = "This invitation is missing, invalid or expired. Use the original code in your terminal, or ask your inviter for a new one.";
-	}
-	show(0);
-	return () => {
-		clear();
-		lifetime.abort();
-		target.replaceChildren();
-	};
-}
-//#endregion
 //#region src/remote-app.ts
 /** One mounted Remote model and persistent tab panels; paths are declared in remote-routes. */
 async function remoteApp(shell, main, bar, settingsStyles, pages) {
-	function takeJoinFragment() {
-		if (location.pathname !== "/remote/join" || !location.hash) return "";
-		const secret = location.hash.slice(1);
-		history.replaceState(null, "", location.pathname + location.search);
-		if (location.hash) throw new Error("Could not clear invitation fragment.");
-		return secret;
-	}
-	let initialInvitation = "";
-	let initialInvalid = false;
-	let initialTimer;
-	let unsafeFragment = false;
-	const clearInitial = () => {
-		initialInvitation = "";
-		initialInvalid = false;
-		if (initialTimer !== void 0) clearTimeout(initialTimer);
-		initialTimer = void 0;
-	};
-	const capturePending = () => {
-		if (location.pathname !== "/remote/join") {
-			clearInitial();
-			return;
-		}
-		if (!location.hash) return;
-		clearInitial();
-		try {
-			const selected = invitationFromInput(takeJoinFragment());
-			initialInvitation = selected.token;
-			initialTimer = setTimeout(() => {
-				initialInvitation = "";
-				initialInvalid = true;
-			}, Math.max(0, selected.expiry - Date.now()));
-		} catch {
-			clearInitial();
-			initialInvalid = true;
-			unsafeFragment = !!location.hash;
-		}
-	};
-	capturePending();
-	window.addEventListener("hashchange", capturePending, { signal: shell.signal });
-	window.addEventListener("popstate", capturePending, { signal: shell.signal });
-	shell.signal.addEventListener("abort", clearInitial, { once: true });
-	await settingsStyles();
 	if (shell.signal.aborted) return;
-	capturePending();
-	window.removeEventListener("hashchange", capturePending);
-	window.removeEventListener("popstate", capturePending);
-	if (unsafeFragment) return;
+	const styled = settingsStyles();
 	const models = [...main.querySelectorAll(":scope > [data-page]")];
 	const registry = remoteRegistryPage(void 0, shell);
 	const listActions = main.querySelector(".remote-head-actions");
-	main.querySelector("#remote-head .settings-title")?.remove();
 	const started = /* @__PURE__ */ new Map();
 	let shown;
 	let observed;
@@ -11032,100 +8969,62 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	let summarySession;
 	let summaryGeneration = 0;
 	let observeSession;
-	const tabs = REMOTE_ITEMS.filter((item) => ![
-		"remotes",
-		"create",
-		"join"
-	].includes(item.id));
+	const sections = REMOTE_ITEMS.filter((item) => item.id !== "remotes");
 	const frame = document.createElement("div");
 	frame.id = "remote-context";
-	frame.className = `tmt-page remote-context ${browserUiClasses.tabs}`;
-	frame.dataset.variant = "flat";
+	frame.className = `tmt-page remote-context`;
 	frame.dataset.shellContentColumn = "padded";
+	const overviewHead = document.createElement("div");
+	overviewHead.id = "remote-overview-head";
+	overviewHead.className = "remote-overview-head";
+	overviewHead.setAttribute("data-shell-head-row", "");
+	const overviewTitle = document.createElement("h2");
+	overviewTitle.id = "remote-overview-title";
+	overviewTitle.className = "tmt-ui-page-title";
+	overviewTitle.textContent = "Remote";
+	const overviewSubtitle = document.createElement("p");
+	overviewSubtitle.id = "remote-overview-subtitle";
+	overviewSubtitle.className = "tmt-ui-page-subtitle";
+	overviewHead.append(overviewTitle, overviewSubtitle);
+	const contextIdentity = document.createElement("p");
+	contextIdentity.id = "remote-section-identity";
+	contextIdentity.className = "tmt-ui-page-subtitle";
 	const needsYou = document.createElement("p");
 	needsYou.id = "remote-needs-you";
 	needsYou.hidden = true;
 	let reportedNeeds;
 	const designation = document.createElement("p");
 	designation.id = "remote-designation";
-	const strip = document.createElement("div");
-	strip.className = browserUiClasses.tabList;
-	strip.setAttribute("role", "tablist");
-	strip.setAttribute("aria-label", "This Remote");
-	const buttons = /* @__PURE__ */ new Map();
 	const panels = /* @__PURE__ */ new Map();
 	const globalPanel = document.createElement("div");
 	const subheaders = /* @__PURE__ */ new Map();
-	const invite = main.querySelector("#remote-invite");
-	const inviteSlots = /* @__PURE__ */ new Map();
 	for (const item of REMOTE_ITEMS) {
 		if (![
-			"create",
-			"join",
 			"members",
-			"invites",
 			"my-devices",
-			"service",
 			"settings"
 		].includes(item.id)) continue;
-		const slot = ["members", "invites"].includes(item.id) ? document.createElement("span") : void 0;
-		if (slot) inviteSlots.set(item.id, slot);
-		subheaders.set(item.id, createPageSubheader({
+		const subheader = createPageSubheader({
 			title: item.title,
-			...item.id === "members" ? { subtitle: "Sending is off until an admin enables it." } : {},
-			...item.id === "invites" ? { subtitle: "Invitations from the last 7 days · a code works once and expires" } : {},
-			...slot ? { actions: slot } : {}
-		}));
+			...item.id === "members" ? { subtitle: "Sending is off until an admin enables it." } : {}
+		});
+		subheader.setAttribute("data-shell-head-row", "");
+		subheaders.set(item.id, subheader);
 	}
-	document.getElementById("firestore-title")?.classList.add("tmt-ui-visually-hidden");
-	for (const item of tabs) {
-		const button = document.createElement("button");
-		button.id = `remote-tab-${item.id}`;
-		button.className = browserUiClasses.tab;
-		button.type = "button";
-		button.setAttribute("role", "tab");
-		button.setAttribute("aria-controls", `remote-panel-${item.id}`);
-		button.addEventListener("click", () => shell.navigate(new URL(item.path, location.href).href), { signal: shell.signal });
-		button.addEventListener("keydown", (event) => {
-			const index = tabs.indexOf(item);
-			const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs.at(-1) : event.key === "ArrowRight" ? tabs[(index + 1) % tabs.length] : event.key === "ArrowLeft" ? tabs[(index + tabs.length - 1) % tabs.length] : void 0;
-			if (!next) return;
-			event.preventDefault();
-			shell.navigate(new URL(next.path, location.href).href);
-			if (remoteItem(location.pathname)?.id === next.id) buttons.get(next.id)?.focus();
-		}, { signal: shell.signal });
-		buttons.set(item.id, button);
-		strip.append(button);
-		const panel = document.createElement("div");
+	for (const item of sections) {
+		const panel = document.createElement("section");
 		panel.id = `remote-panel-${item.id}`;
-		panel.className = `${browserUiClasses.tabPanel} remote-tab-content`;
-		panel.setAttribute("role", "tabpanel");
-		panel.setAttribute("aria-labelledby", button.id);
+		panel.className = "remote-tab-content";
+		panel.setAttribute("aria-label", item.title);
 		panel.hidden = true;
 		panels.set(item.id, panel);
 	}
-	const locked = document.createElement("section");
-	locked.id = "remote-locked";
-	locked.className = "tmt-page";
-	locked.dataset.shellContentColumn = "";
-	const lockTitle = document.createElement("h2");
-	lockTitle.textContent = "Locked";
-	const lockReason = document.createElement("p");
-	const request = document.createElement("div");
-	locked.append(lockTitle, lockReason, request);
-	let requestText = "";
-	frame.append(designation, needsYou, strip);
+	frame.append(overviewHead, ...subheaders.values(), contextIdentity, designation, needsYou);
 	main.prepend(frame, globalPanel, ...panels.values());
-	function keepTabVisible() {
-		const button = shown && buttons.get(shown.id);
-		if (!button || frame.hidden) return;
-		const delta = button.getBoundingClientRect().left - strip.getBoundingClientRect().left;
-		if (delta < 0) strip.scrollLeft += delta;
-		else if (delta + button.offsetWidth > strip.clientWidth) strip.scrollLeft += delta + button.offsetWidth - strip.clientWidth;
-	}
-	const resize = new ResizeObserver(keepTabVisible);
-	resize.observe(strip);
-	shell.signal.addEventListener("abort", () => resize.disconnect(), { once: true });
+	shell.signal.addEventListener("abort", () => {
+		delete main.dataset.remoteView;
+		delete main.dataset.remoteStyled;
+	}, { once: true });
 	function layout() {
 		if (!shown) return;
 		main.dataset.remoteView = shown.id;
@@ -11135,78 +9034,36 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		const renameLabel = document.querySelector("#remote-local-rename .tmt-ui-action-label");
 		if (renameLabel) renameLabel.textContent = observed?.current.reference ? "Rename in this browser" : "Remember this Remote";
 		const role = observed?.current.role;
-		const access = remoteTabAccess(shown, role);
 		needsYou.hidden = shown.id !== "overview" || reportedNeeds === void 0;
 		needsYou.textContent = reportedNeeds === void 0 ? "" : reportedNeeds === 0 ? "Nothing needs you." : `${reportedNeeds} ${reportedNeeds === 1 ? "item needs" : "items need"} your attention.`;
-		const global = [
-			"remotes",
-			"create",
-			"join"
-		].includes(shown.id);
+		const global = shown.id === "remotes";
 		frame.hidden = global;
-		shell.setTitle(shown.title, global ? ["Remote"] : ["Remote", `${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`]);
+		overviewHead.hidden = shown.id !== "overview";
+		overviewSubtitle.textContent = `${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`;
+		contextIdentity.hidden = global || shown.id === "overview";
+		contextIdentity.textContent = overviewSubtitle.textContent;
+		shell.setTitle("", [], shown.title);
 		designation.textContent = role === "owner" ? "This browser manages this Remote." : role === "user" ? "Read-only in this browser. Ask the admin to make changes." : "Access is not confirmed. Check again before making changes.";
-		for (const item of tabs) {
-			const button = buttons.get(item.id);
-			const policy = remoteTabAccess(item, role);
-			const selected = item === shown;
-			button.setAttribute("aria-selected", String(selected));
-			button.tabIndex = selected ? 0 : -1;
-			const label = policy.locked ? `Locked · ${item.label}` : item.label;
-			if (button.dataset.tabLabel !== label) {
-				button.dataset.tabLabel = label;
-				button.replaceChildren();
-				if (policy.locked) button.append(createIcon("lock"));
-				const text = document.createElement("span");
-				text.className = browserUiClasses.tabLabel;
-				text.textContent = label;
-				button.append(text);
-			}
-			if (item.id === "members") {
-				const previous = button.querySelector(`.${browserUiClasses.tabCount}`);
-				const total = memberSummary?.memberCount;
-				if (total == null) {
-					previous?.remove();
-					button.removeAttribute("aria-label");
-				} else {
-					const count = previous ?? document.createElement("span");
-					count.className = browserUiClasses.tabCount;
-					count.textContent = String(total);
-					count.setAttribute("aria-hidden", "true");
-					if (!previous) button.append(count);
-					button.setAttribute("aria-label", `${label} · ${total} ${total === 1 ? "person" : "people"}`);
-				}
-			}
-			panels.get(item.id).hidden = !selected;
-		}
-		keepTabVisible();
+		for (const [id, section] of panels) section.hidden = id !== shown.id;
 		globalPanel.hidden = !global;
 		const panel = global ? globalPanel : panels.get(shown.id);
-		const header = subheaders.get(shown.id);
 		const peopleSubtitle = subheaders.get("members")?.querySelector("p");
 		if (peopleSubtitle) {
 			const total = memberSummary?.memberCount;
 			peopleSubtitle.textContent = `${total == null ? "" : `${total} ${total === 1 ? "person" : "people"} · `}Sending is off until an admin enables it.`;
 		}
 		for (const [id, value] of subheaders) value.hidden = id !== shown.id;
-		const inviteSlot = inviteSlots.get(shown.id);
-		if (invite && inviteSlot && invite.parentElement !== inviteSlot) inviteSlot.append(invite);
-		if (header && header.parentElement !== panel) panel.prepend(header);
 		for (const model of models) {
 			if (model.parentElement !== panel) panel.append(model);
 			model.hidden = model.dataset.page !== shown.page;
 		}
 		for (const part of main.querySelectorAll("[data-view]")) part.hidden = !part.dataset.view.split(" ").includes(shown.id);
-		if (access.locked) {
-			if (locked.parentElement !== panel) panel.prepend(locked);
-			locked.hidden = false;
-			lockReason.textContent = access.reason;
-			if (requestText !== access.request) {
-				requestText = access.request;
-				request.replaceChildren(...requestText ? [commandCopy(requestText)] : []);
-			}
-		} else locked.hidden = true;
 	}
+	shown = remoteItem(location.pathname);
+	layout();
+	await styled;
+	if (shell.signal.aborted) return;
+	main.dataset.remoteStyled = "";
 	const localRename = document.getElementById("remote-local-rename");
 	localRename?.addEventListener("click", () => registry.renameCurrent(localRename), { signal: shell.signal });
 	shell.described((answer) => {
@@ -11265,32 +9122,11 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		}
 		return run;
 	}
-	let disposeJoin;
-	shell.signal.addEventListener("abort", () => disposeJoin?.(), { once: true });
 	async function show() {
 		const item = remoteItem(location.pathname);
 		if (!item) return;
 		const changed = shown !== item;
 		const first = !shown;
-		if (changed) {
-			disposeJoin?.();
-			disposeJoin = void 0;
-			if (item.id === "join") {
-				const target = main.querySelector("#remote-join-guide");
-				if (target) {
-					let secret = initialInvitation || takeJoinFragment();
-					let invalid = initialInvalid;
-					clearInitial();
-					if (secret) try {
-						invitationFromInput(secret);
-					} catch {
-						secret = "";
-						invalid = true;
-					}
-					disposeJoin = joinPage(target, secret, () => shell.navigate(new URL("/remote/", location.href).href), invalid);
-				}
-			} else clearInitial();
-		}
 		shown = item;
 		document.documentElement.dataset.tmtPage = item.page;
 		layout();
@@ -11299,17 +9135,35 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		if (!shell.signal.aborted) await start("settings");
 	}
 	window.addEventListener("popstate", () => void show().catch(() => {}), { signal: shell.signal });
-	window.addEventListener("hashchange", () => {
-		if (location.pathname !== "/remote/join" || !location.hash) return;
-		const secret = takeJoinFragment();
-		disposeJoin?.();
-		const target = main.querySelector("#remote-join-guide");
-		if (target) disposeJoin = joinPage(target, secret, () => shell.navigate(new URL("/remote/", location.href).href));
-	}, { signal: shell.signal });
-	shell.signal.addEventListener("abort", () => {
-		delete main.dataset.remoteView;
-	}, { once: true });
 	await show();
+}
+//#endregion
+//#region src/command-copy.ts
+/** A terminal reference with best-effort Copy and inline status; it never executes the command. */
+function commandCopy(text) {
+	const command = document.createElement("div");
+	command.className = browserUiClasses.command;
+	const code = document.createElement("code");
+	code.className = browserUiClasses.commandText;
+	code.textContent = text;
+	const copy = document.createElement("button");
+	copy.className = browserUiClasses.commandCopy;
+	copy.type = "button";
+	copy.setAttribute("aria-label", `Copy ${text}`);
+	copy.append(createIcon("copy"), "Copy");
+	const feedback = document.createElement("span");
+	feedback.className = browserUiClasses.commandFeedback;
+	feedback.setAttribute("role", "status");
+	copy.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(text);
+			feedback.textContent = "Copied.";
+		} catch {
+			feedback.textContent = "Copy failed. Select the command and copy it manually.";
+		}
+	});
+	command.append(code, copy, feedback);
+	return command;
 }
 //#endregion
 //#region src/tmt-settings-copy.ts
@@ -11894,7 +9748,8 @@ function tmtSettingsPage(shell, source = settingsSource) {
 	const paint = () => {
 		if (!live()) return;
 		const section = current();
-		shell.setTitle(SECTIONS.find((item) => item.id === section).label, ["TMT settings"], "TMT settings");
+		const heading = SECTIONS.find((item) => item.id === section).label;
+		shell.setTitle("", [], "TMT settings", [], heading);
 		if (settings) {
 			note.replaceChildren();
 			note.hidden = !settings.sample || section !== "general";
@@ -11914,7 +9769,22 @@ function tmtSettingsPage(shell, source = settingsSource) {
 				current: item.id === section
 			})) }]
 		});
-		main.replaceChildren(...settings ? settingsSection(section, settings, links) : [pageLoading()]);
+		const sections = document.createElement("nav");
+		sections.className = "tmt-ui-tab-list tmt-settings-sections";
+		sections.setAttribute("aria-label", "TMT settings");
+		for (const item of SECTIONS) {
+			const link = document.createElement("a");
+			link.className = "tmt-ui-tab";
+			link.href = href(item.id);
+			link.textContent = item.label;
+			if (item.id === section) link.setAttribute("aria-current", "page");
+			sections.append(link);
+		}
+		const head = document.createElement("div");
+		head.className = "tmt-settings-head";
+		head.setAttribute("data-shell-head-row", "");
+		head.append(sections);
+		main.replaceChildren(head, ...settings ? settingsSection(section, settings, links) : [pageLoading()]);
 	};
 	window.addEventListener("hashchange", paint, { signal: shell.signal });
 	shell.described((answer) => {
@@ -12191,6 +10061,63 @@ var RootSearch = class {
 	}
 };
 //#endregion
+//#region src/shared-attempt.ts
+/** One attempt shared by every waiter. Each waiter leaves with its own signal; the attempt itself
+* is abandoned only when no waiter is left. A result that arrives after that is never adopted:
+* `abandon` releases it instead. */
+function sharedAttempt(steps) {
+	let current;
+	function begin() {
+		const controller = new AbortController();
+		const attempt = {
+			controller,
+			waiters: 0,
+			result: void 0
+		};
+		attempt.result = steps.start(controller.signal).then((value) => {
+			if (controller.signal.aborted) {
+				steps.abandon(value);
+				throw controller.signal.reason;
+			}
+			steps.adopt(value);
+			return value;
+		});
+		current = attempt;
+		attempt.result.finally(() => {
+			if (current === attempt) current = void 0;
+		}).catch(() => {});
+		return attempt;
+	}
+	return (signal) => {
+		signal?.throwIfAborted();
+		const attempt = current ?? begin();
+		attempt.waiters++;
+		if (!signal) return attempt.result;
+		return new Promise((resolve, reject) => {
+			const leave = () => {
+				signal.removeEventListener("abort", aborted);
+				attempt.waiters--;
+			};
+			const aborted = () => {
+				leave();
+				reject(signal.reason);
+				if (attempt.waiters === 0) {
+					if (current === attempt) current = void 0;
+					attempt.controller.abort(signal.reason);
+				}
+			};
+			signal.addEventListener("abort", aborted, { once: true });
+			attempt.result.then((value) => {
+				leave();
+				resolve(value);
+			}, (error) => {
+				leave();
+				reject(error);
+			});
+		});
+	};
+}
+//#endregion
 //#region src/shell-app.ts
 /**
 * The one TMT web app the door serves at every TMT route (#3937): one document, one shell, one
@@ -12212,8 +10139,14 @@ async function adopt(slot, html) {
 	const main = page.querySelector(".tmt-ui-shell-main");
 	slot.main.replaceChildren(...main ? [...main.childNodes].map((node) => document.adoptNode(node)) : []);
 	adoptBar(slot, bar);
-	document.documentElement.dataset.tmtPage = page.documentElement.dataset.tmtPage ?? "";
-	setRouteTitle(slot, page.title.replace(/ · TMT$/, ""));
+	const pageId = page.documentElement.dataset.tmtPage ?? "";
+	document.documentElement.dataset.tmtPage = pageId;
+	const pageTitle = page.title.replace(/ · TMT$/, "");
+	setRouteTitle(slot, [
+		"home",
+		"digest",
+		"tmt-settings"
+	].includes(pageId) ? "" : pageTitle, [], pageTitle);
 	return release;
 }
 /** Page actions remain in the content sub-header; route identity belongs to the left bar. */
@@ -12279,7 +10212,7 @@ async function adoptRemote(slot, status, forms, settingsStyles) {
 		return document.adoptNode(node);
 	})));
 	adoptBar(slot, bar);
-	setRouteTitle(slot, remoteItem(location.pathname)?.title ?? "Remote", ["Remote"]);
+	setRouteTitle(slot, "", [], remoteItem(location.pathname)?.title ?? "Remote");
 	document.documentElement.dataset.tmtPage = "landing";
 	return () => {
 		releaseLanding();
@@ -12335,6 +10268,7 @@ function colabLoad(answer) {
 function message(slot, title, text, link, status) {
 	const main = document.createElement("section");
 	main.className = "tmt-page";
+	main.dataset.shellHeadNone = "";
 	const heading = document.createElement("h2");
 	heading.textContent = title;
 	const body = document.createElement("p");
@@ -12688,29 +10622,21 @@ function observedSession(next) {
 	search?.replace();
 	publishSearch?.();
 }
-var sessionAdmission;
+/** Root admissions share one attempt: concurrent callers with different signals open one
+* session, and a session opened for callers that have all left is ended rather than kept. */
+var admitRoot = sharedAttempt({
+	start: (signal) => import("./remote-v1.js").then(({ reopenSession }) => reopenSession(void 0, { signal })),
+	adopt: observedSession,
+	abandon: (unused) => {
+		const channel = channelFor(unused);
+		if (channel) channel.ended = true;
+	}
+});
 /** One root-owned signer, reused by owner reads and DM reads rather than reopened per poll. */
 function rootSession(signal) {
-	if (!signal && sessionAdmission) return sessionAdmission.result;
-	signal ??= new AbortController().signal;
-	signal.throwIfAborted();
+	signal?.throwIfAborted();
 	if (session && channelFor(session)?.ended === false) return Promise.resolve(session);
-	if (sessionAdmission?.signal === signal) return sessionAdmission.result;
-	const result = import("./remote-v1.js").then(async ({ reopenSession }) => {
-		const next = await reopenSession(void 0, { signal });
-		signal.throwIfAborted();
-		observedSession(next);
-		return next;
-	});
-	const admitted = {
-		signal,
-		result
-	};
-	sessionAdmission = admitted;
-	result.finally(() => {
-		if (sessionAdmission === admitted) sessionAdmission = void 0;
-	}).catch(() => {});
-	return result;
+	return admitRoot(signal);
 }
 function forgetSession(previous) {
 	if (session !== previous) return;
@@ -12937,739 +10863,6 @@ function shellApp() {
 	window.addEventListener("popstate", changed);
 	window.addEventListener("hashchange", changed);
 	return started;
-}
-var unavailable$2 = () => ({ code: "REMOTE_STATE_UNAVAILABLE" });
-function syncCallLive(call) {
-	if (call.signal.aborted || !Number.isFinite(call.deadlineAtMs) || Date.now() >= call.deadlineAtMs) throw unavailable$2();
-}
-/** Bound every injected await even if a fake or provider ignores its AbortSignal. */
-async function syncWait(call, action) {
-	syncCallLive(call);
-	let timer;
-	let abort;
-	const end = new Promise((_, reject) => {
-		abort = () => reject(unavailable$2());
-		call.signal.addEventListener("abort", abort, { once: true });
-		timer = setTimeout(abort, Math.max(0, call.deadlineAtMs - Date.now()));
-	});
-	try {
-		return await Promise.race([action(), end]);
-	} finally {
-		clearTimeout(timer);
-		if (abort) call.signal.removeEventListener("abort", abort);
-	}
-}
-/** Keep caller guard failures in the frozen refusal vocabulary; never expose its exception text. */
-async function admitSync(guard, cost, call) {
-	try {
-		await syncWait(call, () => guard.admit(Object.freeze(cost)));
-	} catch (error) {
-		throw syncGuardFailure(error);
-	}
-}
-/** Preserve only the frozen guard refusal, never caller exception text. */
-function syncGuardFailure(error) {
-	if (typeof error === "object" && error !== null && "code" in error && error.code === "REMOTE_SCOPE_DENIED") return { code: "REMOTE_SCOPE_DENIED" };
-	if (typeof error === "object" && error !== null && "code" in error && error.code === "REMOTE_BUDGET_EXHAUSTED" && "resetAtMs" in error && typeof error.resetAtMs === "number" && Number.isFinite(error.resetAtMs) && error.resetAtMs >= 0 && "retryAfterMs" in error && typeof error.retryAfterMs === "number" && Number.isFinite(error.retryAfterMs) && error.retryAfterMs >= 0) return {
-		code: "REMOTE_BUDGET_EXHAUSTED",
-		resetAtMs: error.resetAtMs,
-		retryAfterMs: error.retryAfterMs
-	};
-	return unavailable$2();
-}
-/** The owner fence checks its uid/project/generation after every asynchronous boundary. */
-function syncHttp(context, guard, fetcher, live) {
-	const base = `https://firestore.googleapis.com/v1/projects/${context.config.projectId}/databases/(default)/documents`;
-	return async (operation, path, body, call, reads, mutation) => {
-		const check = () => {
-			live();
-			syncCallLive(call);
-		};
-		check();
-		if (body !== void 0 && new TextEncoder().encode(body).byteLength > 397312) throw { code: "REMOTE_INPUT_INVALID" };
-		await admitSync(guard, {
-			operation,
-			reads,
-			writes: operation === "commit" ? 1 : 0,
-			rulesLookupsPerDocument: operation === "commit" ? 4 : 3,
-			...mutation ? { mutation } : {}
-		}, call);
-		check();
-		const credential = await syncWait(call, () => context.auth.token(call));
-		check();
-		if ("state" in credential) throw credential;
-		if (credential.projectId !== context.config.projectId || credential.uid !== context.uid || credential.expiresAtMs <= Date.now() || !Number.isFinite(credential.expiresAtMs) || !/^[\x21-\x7e]{1,16384}$/.test(credential.token)) throw unavailable$2();
-		const controller = new AbortController();
-		const abort = () => controller.abort();
-		call.signal.addEventListener("abort", abort, { once: true });
-		const timer = setTimeout(abort, Math.max(0, call.deadlineAtMs - Date.now()));
-		let sent = false;
-		try {
-			check();
-			const url = operation === "read" ? `${base}/${path.split("/").map(encodeURIComponent).join("/")}` : `${base}${operation === "query" && path ? "/" + path.split("/").map(encodeURIComponent).join("/") : ""}:${operation === "query" ? "runQuery" : "commit"}`;
-			sent = true;
-			const response = await syncWait(call, () => fetcher(url, {
-				method: operation === "read" ? "GET" : "POST",
-				headers: {
-					Authorization: `Bearer ${credential.token}`,
-					"Content-Type": "application/json"
-				},
-				body,
-				signal: controller.signal,
-				redirect: "error",
-				credentials: "omit",
-				cache: "no-store"
-			}));
-			check();
-			if (controller.signal.aborted) throw unavailable$2();
-			const reader = response.body?.getReader();
-			if (!reader) throw unavailable$2();
-			const chunks = [];
-			let length = 0;
-			try {
-				for (;;) {
-					const chunk = await syncWait(call, () => reader.read());
-					check();
-					if (controller.signal.aborted) throw unavailable$2();
-					if (chunk.done) break;
-					length += chunk.value.byteLength;
-					if (length > 397312) throw unavailable$2();
-					chunks.push(chunk.value);
-				}
-			} finally {
-				reader.cancel().catch(() => {});
-				reader.releaseLock();
-			}
-			check();
-			const bytes = new Uint8Array(length);
-			let offset = 0;
-			for (const chunk of chunks) {
-				bytes.set(chunk, offset);
-				offset += chunk.byteLength;
-			}
-			const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-			check();
-			return {
-				kind: "response",
-				status: response.status,
-				value
-			};
-		} catch {
-			if (operation === "commit" && sent) return { kind: "unknown" };
-			throw unavailable$2();
-		} finally {
-			clearTimeout(timer);
-			call.signal.removeEventListener("abort", abort);
-		}
-	};
-}
-//#endregion
-//#region src/firebase-sync-query.ts
-/** Finite stream/discovery REST pages. Only callers own logical delivery positions. */
-var unavailable$1 = () => ({ code: "REMOTE_STATE_UNAVAILABLE" });
-var invalid$1 = () => ({ code: "REMOTE_INPUT_INVALID" });
-function createSyncQuery(context, http, resource, document, status, live) {
-	const base = `projects/${context.config.projectId}/databases/(default)/documents/`;
-	let continuationKey;
-	const key = () => continuationKey ??= crypto.subtle.generateKey({
-		name: "HMAC",
-		hash: "SHA-256"
-	}, false, ["sign", "verify"]);
-	const encodeContinuation = async (binding, last, deadline) => {
-		const bytes = new TextEncoder().encode(JSON.stringify({
-			binding,
-			last,
-			deadline
-		}));
-		const signature = new Uint8Array(await crypto.subtle.sign("HMAC", await key(), bytes));
-		const token = `${base64url(bytes)}.${base64url(signature)}`;
-		if (token.length > 1024) throw unavailable$1();
-		return token;
-	};
-	const decodeContinuation = async (token, binding) => {
-		try {
-			const parts = token.split(".");
-			if (parts.length !== 2) throw invalid$1();
-			const size = Math.floor(parts[0].length * 6 / 8);
-			const bytes = base64urlBytes(parts[0], size);
-			if (!await crypto.subtle.verify("HMAC", await key(), new Uint8Array(base64urlBytes(parts[1], 32)), new Uint8Array(bytes))) throw invalid$1();
-			const row = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-			if (row.binding !== binding || typeof row.deadline !== "number" || Date.now() >= row.deadline || typeof row.last !== "string") throw invalid$1();
-			live();
-			return row.last;
-		} catch {
-			throw invalid$1();
-		}
-	};
-	return async (request, call) => {
-		const q = structuredClone(request);
-		const ordinary = q.shape === "stream";
-		if (ordinary) validateSyncQuery(context, q.query);
-		else validateSyncDiscovery(context, q.query);
-		const r = resource(q.query.resource);
-		const mapping = r.sync.query;
-		const limit = Math.max(1, Math.min(256, Math.floor(397312 / (r.maxObjectBytes + 4096))));
-		const filters = Object.entries(q.query.scope).map(([fieldPath, value]) => ({ fieldFilter: {
-			field: { fieldPath },
-			op: "EQUAL",
-			value
-		} }));
-		if (ordinary) {
-			if (q.query.cursor) filters.push({ fieldFilter: {
-				field: { fieldPath: mapping.seqField },
-				op: "GREATER_THAN",
-				value: { integerValue: String(q.query.cursor.seq) }
-			} });
-		} else if (mapping.discovery.seqEquals !== null) filters.push({ fieldFilter: {
-			field: { fieldPath: mapping.seqField },
-			op: "EQUAL",
-			value: { integerValue: mapping.discovery.seqEquals }
-		} });
-		const segments = `x/${context.extension}/${r.path}`.split("/");
-		const collectionId = segments.pop();
-		const parent = segments.join("/");
-		const structuredQuery = {
-			from: [{ collectionId }],
-			where: { compositeFilter: {
-				op: "AND",
-				filters
-			} },
-			orderBy: [{
-				field: { fieldPath: ordinary ? mapping.seqField : "__name__" },
-				direction: "ASCENDING"
-			}],
-			limit
-		};
-		const bound = call;
-		const binding = JSON.stringify([
-			context.config.projectId,
-			context.declarationDigest,
-			context.space,
-			q.query.resource,
-			q.shape === "discovery" ? q.query.shape : "",
-			Object.entries(q.query.scope).sort(([a], [b]) => a < b ? -1 : 1)
-		]);
-		const queryBody = structuredQuery;
-		if (q.shape === "discovery" && q.query.continuation) {
-			const last = await syncWait(bound, () => decodeContinuation(q.query.continuation, binding));
-			if (!last.startsWith(`${base}${parent}/${collectionId}/`) || !/^[A-Za-z0-9_+-]{1,256}$/.test(last.slice(`${base}${parent}/${collectionId}/`.length))) throw invalid$1();
-			live();
-			syncCallLive(bound);
-			queryBody.startAt = {
-				values: [{ referenceValue: last }],
-				before: false
-			};
-		}
-		const response = await http("query", parent, JSON.stringify({ structuredQuery: queryBody }), bound, limit);
-		if (response.kind === "unknown" || response.status !== 200) {
-			if (response.kind !== "unknown") status(response.status);
-			throw unavailable$1();
-		}
-		if (!Array.isArray(response.value) || response.value.length > limit + 1) throw unavailable$1();
-		const documents = [];
-		for (const row of response.value) {
-			if (typeof row !== "object" || row === null || Object.keys(row).some((key) => ![
-				"document",
-				"readTime",
-				"skippedResults",
-				"transaction",
-				"done"
-			].includes(key))) throw unavailable$1();
-			if ("document" in row) documents.push(await document(row.document, r));
-		}
-		if (documents.length > limit) throw unavailable$1();
-		for (const d of documents) {
-			const fields = validateSyncFields(d.bytes);
-			if (!Object.entries(q.query.scope).every(([key, value]) => JSON.stringify(fields[key]) === JSON.stringify(value))) throw unavailable$1();
-		}
-		live();
-		syncCallLive(bound);
-		if (ordinary) {
-			let position = q.query.cursor?.seq ?? 0;
-			for (const d of documents) {
-				const fields = validateSyncFields(d.bytes);
-				const sequence = Number(fields[mapping.seqField].integerValue);
-				if (sequence !== position + 1) throw {
-					code: "REMOTE_STATE_UNAVAILABLE",
-					state: "catch-up-required"
-				};
-				position = sequence;
-			}
-			return {
-				shape: "stream",
-				page: {
-					documents,
-					...documents.length ? { cursor: {
-						stream: q.query.stream,
-						seq: position
-					} } : {}
-				}
-			};
-		}
-		let continuation;
-		if (documents.length === limit) {
-			const last = `${base}${syncDocumentPath(context, documents.at(-1).target)}`;
-			continuation = await syncWait(bound, () => encodeContinuation(binding, last, bound.deadlineAtMs));
-			live();
-			syncCallLive(bound);
-		}
-		return {
-			shape: "discovery",
-			page: {
-				documents,
-				...continuation ? { continuation } : {}
-			}
-		};
-	};
-}
-//#endregion
-//#region src/firebase-sealed-sync.ts
-/** Bound sealed-document owner. REST data and push hints share identity, never delivery progress. */
-var tab = {
-	writes: 0,
-	listeners: 0,
-	streams: /* @__PURE__ */ new Set()
-};
-var unavailable = () => ({ code: "REMOTE_STATE_UNAVAILABLE" });
-/** Identity fences retain only their typed scope verdict; private diagnostics never escape. */
-var ownerFailure = (error) => typeof error === "object" && error !== null && "code" in error && error.code === "REMOTE_SCOPE_DENIED" ? { code: "REMOTE_SCOPE_DENIED" } : unavailable();
-var invalid = () => ({ code: "REMOTE_INPUT_INVALID" });
-var canonicalFields = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)));
-var digest = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))), (b) => b.toString(16).padStart(2, "0")).join("");
-function createSealedSync(context, guard, fetcher, wake, ownerLive, page = { listeners: 0 }, onClose = () => {}) {
-	let closed = false;
-	const subscriptions = /* @__PURE__ */ new Set();
-	const calls = /* @__PURE__ */ new Set();
-	const live = () => {
-		ownerLive();
-		if (closed) throw unavailable();
-	};
-	const http = syncHttp(context, guard, fetcher, live);
-	const base = `projects/${context.config.projectId}/databases/(default)/documents/`;
-	const resource = (name) => {
-		const r = context.resources.find((r) => r.name === name);
-		if (!r) throw invalid();
-		return r;
-	};
-	const invoke = async (call, action) => {
-		live();
-		syncCallLive(call);
-		const controller = new AbortController();
-		const abort = () => controller.abort();
-		call.signal.addEventListener("abort", abort, { once: true });
-		calls.add(controller);
-		try {
-			return await action({
-				...call,
-				signal: controller.signal
-			});
-		} finally {
-			calls.delete(controller);
-			call.signal.removeEventListener("abort", abort);
-		}
-	};
-	const document = async (value, r) => {
-		if (typeof value !== "object" || value === null || !("name" in value) || !("fields" in value) || typeof value.name !== "string" || typeof value.fields !== "object" || value.fields === null || Array.isArray(value.fields)) throw unavailable();
-		const prefix = `${base}x/${context.extension}/${r.path}/`;
-		if (!value.name.startsWith(prefix)) throw unavailable();
-		const id = value.name.slice(prefix.length);
-		const bytes = new TextEncoder().encode(canonicalFields(value.fields));
-		const d = {
-			target: {
-				resource: r.name,
-				id
-			},
-			bytes,
-			digest: await digest(bytes)
-		};
-		live();
-		await validateSyncDocument(context, d, "read");
-		live();
-		return d;
-	};
-	const status = (code) => {
-		if (code === 401 || code === 403) throw { code: "REMOTE_SCOPE_DENIED" };
-		if (code === 429) {
-			const result = classifyProviderExhausted({ mutation: false }, Date.now()).outcome;
-			if (result.outcome === "refused") throw {
-				code: "REMOTE_BUDGET_EXHAUSTED",
-				resetAtMs: result.resetAtMs,
-				retryAfterMs: result.retryAfterMs
-			};
-		}
-		throw unavailable();
-	};
-	const runQuery = createSyncQuery(context, http, resource, document, status, live);
-	return Object.freeze({
-		context,
-		read(target, call) {
-			const path = syncDocumentPath(context, target);
-			const r = resource(target.resource);
-			if (!r.sync) throw unavailable();
-			return invoke(call, async (bound) => {
-				const response = await http("read", path, void 0, bound, 1);
-				if (response.kind === "unknown") throw unavailable();
-				if (response.status === 404) return void 0;
-				if (response.status !== 200) status(response.status);
-				const d = await document(response.value, r);
-				if (d.target.id !== target.id) throw unavailable();
-				syncCallLive(bound);
-				return d;
-			});
-		},
-		query(request, call) {
-			return invoke(call, (bound) => runQuery(request, bound));
-		},
-		async publish(mutation, call) {
-			const desired = mutation.mode === "delete" ? structuredClone(mutation) : {
-				mode: mutation.mode,
-				document: {
-					...mutation.document,
-					target: { ...mutation.document.target },
-					bytes: new Uint8Array(mutation.document.bytes)
-				}
-			};
-			await validateSyncMutation(context, desired);
-			live();
-			syncCallLive(call);
-			const target = desired.mode === "delete" ? desired.target : desired.document.target;
-			const r = resource(target.resource);
-			const fields = desired.mode === "delete" ? void 0 : validateSyncFields(desired.document.bytes);
-			const stream = fields && r.sync.query ? fields[r.sync.query.streamField].stringValue : target.id;
-			const streamKey = JSON.stringify([
-				context.config.projectId,
-				context.uid,
-				stream
-			]);
-			if (tab.streams.has(streamKey) || tab.writes >= 4) throw { code: "REMOTE_RATE_LIMITED" };
-			tab.streams.add(streamKey);
-			tab.writes++;
-			try {
-				const name = `${base}${syncDocumentPath(context, target)}`;
-				const write = desired.mode === "delete" ? { delete: name } : {
-					update: {
-						name,
-						fields
-					},
-					...desired.mode === "create" ? { currentDocument: { exists: false } } : {}
-				};
-				return await invoke(call, async (bound) => {
-					const response = await http("commit", "", JSON.stringify({ writes: [write] }), bound, 0, Object.freeze({
-						mode: desired.mode,
-						resource: target.resource,
-						target: target.id
-					}));
-					if (response.kind === "unknown") return response;
-					if (response.status === 403 && typeof response.value === "object" && response.value !== null && "error" in response.value && typeof response.value.error === "object" && response.value.error !== null && "code" in response.value.error && response.value.error.code === 403 && "status" in response.value.error && response.value.error.status === "PERMISSION_DENIED") throw { code: "REMOTE_SCOPE_DENIED" };
-					if (response.status === 409 && desired.mode === "create" && typeof response.value === "object" && response.value !== null && "error" in response.value && typeof response.value.error === "object" && response.value.error !== null && "status" in response.value.error && response.value.error.status === "ALREADY_EXISTS") {
-						const existing = await http("read", syncDocumentPath(context, target), void 0, bound, 1);
-						if (existing.kind === "unknown" || existing.status !== 200) return { kind: "unknown" };
-						const actual = await document(existing.value, r);
-						live();
-						syncCallLive(bound);
-						if (actual.digest === desired.document.digest) return { kind: "already-present" };
-						throw {
-							code: "REMOTE_STATE_UNAVAILABLE",
-							state: "conflict"
-						};
-					}
-					if (response.status === 200 && typeof response.value === "object" && response.value !== null && "writeResults" in response.value && Array.isArray(response.value.writeResults) && response.value.writeResults.length === 1 && "commitTime" in response.value && typeof response.value.commitTime === "string" && Number.isFinite(Date.parse(response.value.commitTime))) return { kind: "confirmed" };
-					return { kind: "unknown" };
-				});
-			} finally {
-				tab.streams.delete(streamKey);
-				tab.writes--;
-			}
-		},
-		async subscribe(interest, call) {
-			const boundInterest = structuredClone(interest);
-			validateSyncInterest(context, boundInterest);
-			if (new TextEncoder().encode(JSON.stringify(boundInterest.scope)).byteLength > 397312) throw invalid();
-			live();
-			syncCallLive(call);
-			if (page.listeners >= 3 || tab.listeners >= 12) throw { code: "REMOTE_RATE_LIMITED" };
-			let ended = false, dirty = false, failure;
-			let pending;
-			let stop;
-			const publish = () => {
-				if (ended || closed) return;
-				try {
-					live();
-				} catch (error) {
-					failure ??= ownerFailure(error);
-				}
-				if (pending) {
-					const p = pending;
-					pending = void 0;
-					if (failure) p.reject(failure);
-					else {
-						dirty = false;
-						p.resolve({ kind: "changed" });
-					}
-				}
-			};
-			const subscription = {
-				async next(nextCall) {
-					if (failure) throw failure;
-					if (ended || closed) throw unavailable();
-					try {
-						live();
-					} catch (error) {
-						throw ownerFailure(error);
-					}
-					if (nextCall.signal.aborted) throw {
-						code: "REMOTE_STATE_UNAVAILABLE",
-						state: "cancelled"
-					};
-					if (!Number.isFinite(nextCall.deadlineAtMs)) throw unavailable();
-					if (Date.now() >= nextCall.deadlineAtMs) throw {
-						code: "REMOTE_STATE_UNAVAILABLE",
-						state: "deadline"
-					};
-					if (pending) return Promise.reject({ code: "REMOTE_RATE_LIMITED" });
-					if (dirty) {
-						dirty = false;
-						return Promise.resolve({ kind: "changed" });
-					}
-					return new Promise((resolve, reject) => {
-						const controller = setTimeout(() => {
-							pending?.reject({
-								code: "REMOTE_STATE_UNAVAILABLE",
-								state: "deadline"
-							});
-							pending = void 0;
-						}, Math.max(0, nextCall.deadlineAtMs - Date.now()));
-						const abort = () => {
-							pending?.reject({
-								code: "REMOTE_STATE_UNAVAILABLE",
-								state: "cancelled"
-							});
-							pending = void 0;
-						};
-						nextCall.signal.addEventListener("abort", abort, { once: true });
-						const cleanup = () => {
-							clearTimeout(controller);
-							nextCall.signal.removeEventListener("abort", abort);
-						};
-						pending = {
-							resolve(change) {
-								cleanup();
-								resolve(change);
-							},
-							reject(error) {
-								cleanup();
-								reject(error);
-							}
-						};
-					});
-				},
-				close() {
-					if (ended) return;
-					ended = true;
-					stop?.();
-					subscriptions.delete(subscription);
-					tab.listeners--;
-					page.listeners--;
-					pending?.reject(failure ?? unavailable());
-					pending = void 0;
-				}
-			};
-			subscriptions.add(subscription);
-			tab.listeners++;
-			page.listeners++;
-			try {
-				await admitSync(guard, {
-					operation: "listen",
-					reads: null,
-					writes: 0,
-					rulesLookupsPerDocument: 3,
-					listener: {
-						initialTail: "all-matching-documents",
-						deliveries: "including-own-writes",
-						catchUp: "additional-rest-reads",
-						reconnects: "fresh-query-cost"
-					}
-				}, call);
-				live();
-				syncCallLive(call);
-				const credential = await syncWait(call, () => context.auth.token(call));
-				live();
-				syncCallLive(call);
-				if ("state" in credential) throw credential;
-				if (credential.projectId !== context.config.projectId || credential.uid !== context.uid || !Number.isFinite(credential.expiresAtMs) || credential.expiresAtMs <= Date.now()) throw unavailable();
-				stop = await syncWait(call, async () => {
-					const detach = await wake.listen(context, boundInterest, (documents) => {
-						if (ended || closed || failure) return;
-						const changed = () => {
-							if (ended || closed || failure) return;
-							dirty = true;
-							publish();
-						};
-						const refused = (error) => {
-							if (ended || closed) return;
-							failure = syncGuardFailure(error);
-							publish();
-							subscription.close();
-						};
-						if (!guard.received) return changed();
-						try {
-							if (typeof documents !== "number" || !Number.isSafeInteger(documents) || documents < 0) throw invalid();
-							guard.received(documents).then(changed, refused);
-						} catch (error) {
-							refused(error);
-						}
-					}, (error) => {
-						failure = error ?? unavailable();
-						publish();
-						subscription.close();
-					});
-					if (ended || closed || call.signal.aborted || Date.now() >= call.deadlineAtMs) {
-						detach();
-						throw failure ?? unavailable();
-					}
-					return detach;
-				});
-				live();
-				syncCallLive(call);
-				if (ended) throw failure ?? unavailable();
-				return subscription;
-			} catch (error) {
-				subscription.close();
-				throw error;
-			}
-		},
-		close() {
-			if (closed) return;
-			closed = true;
-			for (const controller of calls) controller.abort();
-			for (const s of subscriptions) s.close();
-			onClose();
-		}
-	});
-}
-//#endregion
-//#region src/firebase-auth.ts
-/** One hosted Auth owner; provider-native answers are not local machine-signed receipts. */
-var hostedPage = { listeners: 0 };
-function mapped(error) {
-	if (error instanceof ClientError || error instanceof RefusalError) return error;
-	const code = typeof error === "object" && error !== null && "code" in error ? error.code : void 0;
-	if (code === "remote/auth-pending") return new RefusalError("REMOTE_STATE_UNAVAILABLE");
-	if (code === "auth/operation-not-allowed") return new RefusalError("REMOTE_SCOPE_DENIED");
-	if (code === "auth/too-many-requests") return new RefusalError("REMOTE_RATE_LIMITED");
-	return new ClientError("transport_failure", "Firebase authentication could not be confirmed.");
-}
-async function bounded$1(action) {
-	const controller = new AbortController();
-	let timer;
-	const deadline = new Promise((_, reject) => {
-		timer = setTimeout(() => {
-			controller.abort();
-			reject(new ClientError("timeout", "Firebase authentication check timed out."));
-		}, HOSTED_BOOTSTRAP_MS);
-	});
-	try {
-		return await Promise.race([action(controller.signal), deadline]);
-	} finally {
-		clearTimeout(timer);
-	}
-}
-/** Ports are internal test edges; the browser entry supplies same-origin fetch and lazy import. */
-async function connectHosted(link, declaration, deps) {
-	let port;
-	let verifiedConfig;
-	const frozenDeclaration = { ...declaration };
-	try {
-		port = await bounded$1(async (signal) => {
-			await verifyHostedDeclaration(frozenDeclaration);
-			const { publicWebConfig: config } = await verifyHostedLink(link, deps.origin);
-			verifiedConfig = config;
-			await confirmHostedConfig(config, deps.origin, deps.fetch, signal);
-			if (signal.aborted) throw new ClientError("timeout", "Hosted bootstrap timed out.");
-			const module = await deps.load().catch(() => {
-				throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-			});
-			if (signal.aborted) throw new ClientError("timeout", "Hosted bootstrap timed out.");
-			const initialized = await module.initialize(config);
-			if (signal.aborted) {
-				await initialized.close();
-				throw new ClientError("timeout", "Hosted bootstrap timed out.");
-			}
-			return initialized;
-		});
-	} catch (error) {
-		throw mapped(error);
-	}
-	let closed = false;
-	let uid;
-	let generation = 0;
-	const syncOwners = /* @__PURE__ */ new Set();
-	let pending;
-	let closing;
-	const live = () => {
-		if (closed) throw new RefusalError("REMOTE_CLOSED");
-	};
-	return Object.freeze({
-		async sealedSync(space, guard) {
-			live();
-			if (!uid || !port.syncAuth || !port.wake) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-			if (!guard || typeof guard.admit !== "function") throw new RefusalError("REMOTE_INPUT_INVALID");
-			const identity = uid, stamp = generation;
-			const fence = () => {
-				live();
-				if (stamp !== generation || uid !== identity) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-				port.assertSyncIdentity?.(identity);
-			};
-			const context = await bindSyncContext(verifiedConfig, frozenDeclaration, space, port.syncAuth(identity));
-			fence();
-			const bound = createSealedSync(context, guard, deps.fetch, port.wake, fence, hostedPage, () => syncOwners.delete(bound));
-			syncOwners.add(bound);
-			return bound;
-		},
-		signInAnonymous() {
-			live();
-			if (!pending) pending = bounded$1(async (signal) => {
-				try {
-					const signedIn = await port.signInAnonymous();
-					live();
-					if (signal.aborted) throw new ClientError("timeout", "Firebase authentication check timed out.");
-					if (typeof signedIn !== "string" || signedIn.length === 0 || signedIn.length > 128) throw new ClientError("unverifiable_response", "Firebase identity could not be confirmed.");
-					uid = signedIn;
-					return signedIn;
-				} catch (error) {
-					throw mapped(error);
-				}
-			}).finally(() => {
-				pending = void 0;
-			});
-			return pending;
-		},
-		async signOut() {
-			live();
-			if (pending) throw new RefusalError("REMOTE_STATE_UNAVAILABLE");
-			generation++;
-			uid = void 0;
-			for (const owner of syncOwners) owner.close();
-			syncOwners.clear();
-			try {
-				await bounded$1(() => port.signOut());
-				live();
-			} catch (error) {
-				throw mapped(error);
-			}
-		},
-		close() {
-			closed = true;
-			generation++;
-			uid = void 0;
-			for (const owner of syncOwners) owner.close();
-			syncOwners.clear();
-			closing ??= port.close().catch((error) => {
-				throw mapped(error);
-			});
-			return closing;
-		}
-	});
 }
 //#endregion
 //#region src/session-reopen.ts
@@ -14088,25 +11281,6 @@ async function certify(key, value, issuedAtMs = Date.now()) {
 }
 //#endregion
 //#region src/browser.ts
-/** Explicit hosted bootstrap; ordinary local SDK imports never load Firebase. */
-var firebaseRemote = {
-	verifyLink(link) {
-		return verifyHostedLink(link, location.origin);
-	},
-	originLink() {
-		return originLink(location.origin, globalThis.fetch.bind(globalThis));
-	},
-	connect(link, declaration) {
-		return connectHosted(link, declaration, {
-			origin: location.origin,
-			fetch: globalThis.fetch.bind(globalThis),
-			load: () => import(
-				/* @vite-ignore */
-				"/sdk/remote-firebase-v1.js"
-)
-		});
-	}
-};
 /**
 * Browser entry of the device SDK, served by the door as `/sdk/remote-v1.js`.
 * On the pairing page it runs the ceremony; mounted extension pages import it
@@ -14116,12 +11290,10 @@ var firebaseRemote = {
 var WORDS = bip39_english_default.split("\n").slice(0, 2048);
 var RECORD = "device";
 async function load() {
-	const objects = await deviceObjects("readonly");
-	return await request(() => objects.get(RECORD));
+	return await readDevice(RECORD);
 }
 async function save(record) {
-	const objects = await deviceObjects("readwrite");
-	await request(() => objects.put(record, RECORD));
+	await writeDevice(RECORD, record);
 }
 /** A stored identity is retained unless the pinned machine proves it is dead. */
 async function existingPairing(signal) {
@@ -14812,4 +11984,4 @@ function transportUrl(session, value) {
 	return url.href;
 }
 //#endregion
-export { ClientError, RefusalError, RemoteRegistryError, ReopenSessionError, bindSyncContext, budget_exports as budget, certifyKey, firebaseRemote, invitationPage, invitations, invitePage, landingPage, management, members, operations, pairingPage, remoteRegistry, reopenSession, shellApp, syncDocumentPath, transportUrl, validateSyncDiscovery, validateSyncDocument, validateSyncFields, validateSyncInterest, validateSyncMutation, validateSyncQuery, verifySealedObject };
+export { ClientError, RefusalError, RemoteRegistryError, ReopenSessionError, certifyKey, landingPage, management, members, operations, pairingPage, remoteRegistry, reopenSession, shellApp, transportUrl };

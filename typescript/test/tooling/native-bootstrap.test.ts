@@ -126,6 +126,8 @@ case "$command" in
     ln -sf tmt "$prefix/bin/tmux-team"
     case "\${TMT_BOOTSTRAP_NATIVE_RESULT-installed}" in
       current) printf '%s\\n' "Current tmt \${TMT_BOOTSTRAP_FIXTURE_VERSION:?} at $prefix/bin/tmt" ;;
+      ascii-installed) printf '%s\\n' "+ Installed tmt \${TMT_BOOTSTRAP_FIXTURE_VERSION:?} at $prefix/bin/tmt" ;;
+      ascii-current) printf '%s\\n' "+ Current tmt \${TMT_BOOTSTRAP_FIXTURE_VERSION:?} at $prefix/bin/tmt" ;;
       unknown) printf '%s' "$TMT_BOOTSTRAP_NATIVE_OUTPUT" ;;
       *) printf '%s\\n' "✓ Installed tmt \${TMT_BOOTSTRAP_FIXTURE_VERSION:?} at $prefix/bin/tmt" ;;
     esac
@@ -223,7 +225,7 @@ async function runBootstrap(
     readonly mergeOutput?: boolean;
     readonly nativeFailure?: boolean;
     readonly skillNotices?: boolean;
-    readonly nativeResult?: 'current' | 'unknown';
+    readonly nativeResult?: 'current' | 'ascii-installed' | 'ascii-current' | 'unknown';
     readonly nativeOutput?: string;
     readonly auditTokenEnv?: boolean;
     readonly unsupportedPlatform?: boolean;
@@ -539,6 +541,34 @@ describe('native curl bootstrap', () => {
     });
   });
 
+  it.each(['installed', 'current'] as const)(
+    'renders an ASCII-marked %s status under LANG=C',
+    async (outcome) => {
+      await withSandbox(async (sandbox) => {
+        const fixture = await createFixture(sandbox);
+        const script = await generateNativeBootstrap(
+          fixture.manifest,
+          path.dirname(fixture.archive)
+        );
+        const run = await runBootstrap(
+          { ...sandbox, env: { ...sandbox.env, LANG: 'C', LC_ALL: 'C' } },
+          script,
+          fixture,
+          ['--no-skill'],
+          { nativeResult: `ascii-${outcome}` }
+        );
+        const status =
+          outcome === 'installed'
+            ? `Installed tmt ${fixture.version} at ${run.prefix}/bin/tmt`
+            : `tmt ${fixture.version} is already current at ${run.prefix}/bin/tmt`;
+        expect(run.result.status).toBe(0);
+        expect(run.result.stdout.split('\n')).toContain(`✓ ${status}`);
+        expect(run.result.stdout).not.toMatch(/^\+ (?:Installed|Current) tmt /m);
+        expectCleanStage(run.stage);
+      });
+    }
+  );
+
   it.each([false, true])(
     'prints unknown native output unchanged without evaluation (multiline=%s)',
     async (multiline) => {
@@ -613,7 +643,7 @@ describe('native curl bootstrap', () => {
       expect(run.result.stderr).toContain('native failure detail');
       expect(run.result.stderr).toContain('native stderr detail');
       expect(run.result.stderr).toContain(
-        '✗ Native installation did not finish cleanly; inspect the error above before retrying.'
+        '✕ Native installation did not finish cleanly; inspect the error above before retrying.'
       );
       expect(run.result.stderr).toContain(
         '! If the prefix contains an npm/pnpm/brew/manual command, choose another prefix or remove it with its original manager. This installer never overwrites that command.'
@@ -667,7 +697,6 @@ describe('native curl bootstrap', () => {
     await withSandbox(async (sandbox) => {
       const targets = [
         'aarch64-apple-darwin',
-        'x86_64-apple-darwin',
         'aarch64-unknown-linux-musl',
         'x86_64-unknown-linux-musl',
       ];
@@ -700,6 +729,11 @@ describe('native curl bootstrap', () => {
       expect(run.result.status).toBe(0);
       expect(readFileSync(run.curlLog, 'utf8')).toContain(path.basename(host!.archive));
       expectCleanStage(run.stage);
+
+      const retired = await createFixture(sandbox, { target: 'x86_64-apple-darwin' });
+      await expect(
+        generateNativeBootstrap(retired.manifest, path.dirname(retired.archive))
+      ).rejects.toThrow('Unsupported bootstrap target');
 
       const incomplete = structuredClone(combined);
       delete incomplete.artifacts[path.basename(foreignArchive)];

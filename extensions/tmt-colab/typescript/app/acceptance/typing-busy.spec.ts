@@ -3,10 +3,9 @@
 // page and a 512 KiB page. Asserted: Chat handles every key (#6266), one React commit per key at
 // the median, and at most two long tasks. The per-key latency is recorded, not asserted. The
 // composer's final text must also match exactly, including while background work settles (#6267).
-import { commentsRegion } from '../test/comments-region.js';
+import { backToComments, discussionThread, commentsRegion } from '../test/comments-region.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
-import { text } from '../src/strings.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, openPage, selectInRenderer } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -63,11 +62,13 @@ async function annotate(page: Page, body: string, selector: string, held = false
   await expect(input).toBeEnabled();
   await input.fill(body);
   if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
-  await compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+  await compose
+    .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+    .click();
   if (held) return;
-  const window = compose.getByTestId('comment-thread');
+  const window = discussionThread(page);
   await expect(window).toBeVisible();
-  await window.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+  await backToComments(page).click();
 }
 
 const quantile = (values: number[], q: number) =>
@@ -142,7 +143,10 @@ for (const [size, rows] of [
       await expect(commentsAction(page)).toHaveAccessibleName(/^Comments \(30\)/);
       await openChat(page);
       await typeMeasured(page, `${size} idle`);
-      await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .click();
       // A held annotation send, then Resolve all while it is held; it is released mid-typing.
       world.armNextBarrier('after');
       await annotate(page, '@busy-agent Held comment.', '#held', true);

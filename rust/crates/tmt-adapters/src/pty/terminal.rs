@@ -55,6 +55,7 @@ pub struct Terminal {
     pub shell: Option<String>,
     /// The name of the program in the foreground, only while `busy` and known.
     pub program: Option<String>,
+    pub name: Option<String>,
 }
 
 /// What a terminal supervisor says about itself.
@@ -64,6 +65,7 @@ struct Answer {
     busy: bool,
     shell: Option<String>,
     program: Option<String>,
+    name: Option<String>,
 }
 
 impl Answer {
@@ -75,6 +77,7 @@ impl Answer {
             created_ms: self.created_ms,
             shell: self.shell,
             program: self.program,
+            name: self.name,
         }
     }
 }
@@ -353,15 +356,19 @@ pub(crate) fn run(
             RunError::Unavailable(error)
         }
     })?;
-    if !matches!(
-        client
-            .control(Control::Capabilities, PER_SOCKET)
-            .map_err(RunError::Unavailable)?,
-        ControlReply::Capabilities {
-            terminal_run: true,
-            ..
-        }
-    ) {
+    // Only a supervisor that says so runs a multi-line script as one unit; an older one or
+    // a non-POSIX shell is never sent one (#7254).
+    let ControlReply::Capabilities {
+        terminal_run: true,
+        terminal_script,
+        ..
+    } = client
+        .control(Control::Capabilities, PER_SOCKET)
+        .map_err(RunError::Unavailable)?
+    else {
+        return Err(RunError::Unsupported);
+    };
+    if tmt_pty_protocol::staged(command) && !terminal_script {
         return Err(RunError::Unsupported);
     }
     match client
@@ -504,6 +511,7 @@ fn connect_saved_shell(
         busy,
         shell: None,
         program: None,
+        name: None,
     }
     .terminal(&pty, id.into());
     Ok(Some((client, SavedShellView { terminal, process })))
@@ -590,6 +598,186 @@ pub(crate) fn close_saved_shell(
     Err(saved_unknown(
         "the saved shell supervisor did not confirm exit",
     ))
+}
+
+#[derive(Debug)]
+pub(crate) enum RenameError {
+    NotFound,
+    Unsupported,
+    Unavailable(io::Error),
+}
+
+pub(crate) fn rename(paths: &ConfigPaths, id: &str, name: Option<&str>) -> Result<(), RenameError> {
+    let pty = paths.pty_directory();
+    if !is_terminal_id(id) || super::validate(&pty, id).is_err() {
+        return Err(RenameError::NotFound);
+    }
+    let deadline = Instant::now() + PER_SOCKET;
+    let mut client =
+        Connection::connect_until(&pty, id, deadline).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => RenameError::NotFound,
+            _ => RenameError::Unavailable(error),
+        })?;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    if !matches!(
+        client
+            .control(Control::Capabilities, remaining())
+            .map_err(RenameError::Unavailable)?,
+        ControlReply::Capabilities {
+            terminal_rename: true,
+            ..
+        }
+    ) {
+        return Err(RenameError::Unsupported);
+    }
+    match client
+        .control(
+            Control::TerminalRename(name.map(str::to_owned)),
+            remaining(),
+        )
+        .map_err(RenameError::Unavailable)?
+    {
+        ControlReply::Applied(true) => Ok(()),
+        ControlReply::Applied(false) => Err(RenameError::NotFound),
+        _ => Err(RenameError::Unavailable(io::Error::other(
+            "unexpected terminal rename reply",
+        ))),
+    }
+}
+
+/// At most this many snapshot bytes are read for `terminal.read`; a larger screen fails whole.
+pub(crate) const READ_LIMIT: usize = 1024 * 1024;
+
+/// `terminal.read` waits this long for the whole snapshot.
+const READ_WAIT: Duration = Duration::from_secs(1);
+
+/// One extra terminal's visible screen as plain text: one line per row, trailing spaces
+/// trimmed, without scrollback.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ScreenText {
+    pub cols: u16,
+    pub rows: u16,
+    pub cursor: (u16, u16),
+    pub lines: Vec<String>,
+}
+
+impl ScreenText {
+    /// Applies a snapshot to an empty terminal of its size, as a stream view does.
+    fn from_snapshot(size: tmt_pty_protocol::Size, bytes: &[u8]) -> Self {
+        let mut parser = vt100::Parser::new(
+            std::num::NonZeroU16::new(size.rows).unwrap_or(std::num::NonZeroU16::MIN),
+            std::num::NonZeroU16::new(size.cols).unwrap_or(std::num::NonZeroU16::MIN),
+            0,
+        );
+        parser.process(bytes);
+        let screen = parser.screen();
+        Self {
+            cols: size.cols,
+            rows: size.rows,
+            cursor: screen.cursor_position(),
+            lines: screen
+                .rows(0, size.cols)
+                // Cell text is untrusted: control, bidi and hidden format characters are dropped.
+                .map(|row| {
+                    tmt_pty_protocol::sanitize_output(row.as_bytes())
+                        .trim_end()
+                        .to_owned()
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum ReadError {
+    NotFound,
+    TooLarge,
+    Unavailable(io::Error),
+}
+
+/// Reads terminal `id`'s current screen. The connection only says Hello, asks for one
+/// Snapshot and detaches. It never resizes, types or takes the terminal, so the size and
+/// input of anyone viewing it are unchanged.
+pub(crate) fn read(paths: &ConfigPaths, id: &str) -> Result<ScreenText, ReadError> {
+    use tmt_pty_protocol::{ClientMessage, ServerMessage};
+    let pty = paths.pty_directory();
+    if !is_terminal_id(id) || super::validate(&pty, id).is_err() {
+        return Err(ReadError::NotFound);
+    }
+    let deadline = Instant::now() + READ_WAIT;
+    let mut client =
+        Connection::connect_until(&pty, id, deadline).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => ReadError::NotFound,
+            _ => ReadError::Unavailable(error),
+        })?;
+    client
+        .send(&ClientMessage::Snapshot)
+        .map_err(ReadError::Unavailable)?;
+    let mut bytes = Vec::new();
+    let mut started = false;
+    let result = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let message = match client.receive(remaining) {
+            Ok(Some(message)) => message,
+            Ok(None) => {
+                break Err(ReadError::Unavailable(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the terminal did not send its screen in time",
+                )));
+            }
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                break Err(ReadError::NotFound);
+            }
+            Err(error) => break Err(ReadError::Unavailable(error)),
+        };
+        match message {
+            // A second start discards a snapshot not yet complete.
+            ServerMessage::SnapshotStart => {
+                started = true;
+                bytes.clear();
+            }
+            ServerMessage::SnapshotData(data) if started => {
+                if bytes.len() + data.len() > READ_LIMIT {
+                    break Err(ReadError::TooLarge);
+                }
+                bytes.extend_from_slice(&data);
+            }
+            ServerMessage::SnapshotEnd(size) if started => {
+                break Ok(ScreenText::from_snapshot(size, &bytes));
+            }
+            // An extra terminal ends with its shell.
+            ServerMessage::Exited(_) => break Err(ReadError::NotFound),
+            ServerMessage::Evicted(_) | ServerMessage::Refused(_) => {
+                break Err(ReadError::Unavailable(io::Error::other(
+                    "the terminal dropped this reader",
+                )));
+            }
+            // Output before the snapshot is superseded by it.
+            _ => {}
+        }
+    };
+    let _ = client.send(&ClientMessage::Detach);
+    result
+}
+
+/// Who owns live terminal `id`, and its label: its name, else `Terminal N` by its place
+/// among the owner's live terminals, oldest first. `None` when no supervisor answers as it.
+pub(crate) fn owner(paths: &ConfigPaths, id: &str) -> Option<(String, String)> {
+    let pty = paths.pty_directory();
+    if !is_terminal_id(id) || super::validate(&pty, id).is_err() {
+        return None;
+    }
+    let answer = ask(&pty, id, Instant::now() + PER_SOCKET).ok()??;
+    let label = match answer.name {
+        Some(name) => name,
+        None => {
+            let place = list(paths, &answer.owner)
+                .iter()
+                .position(|terminal| terminal.id == id)?;
+            format!("Terminal {}", place + 1)
+        }
+    };
+    Some((answer.owner, label))
 }
 
 /// Closes terminal `id`: refused while busy unless `force`, then confirmed once its
@@ -694,17 +882,16 @@ fn ask(pty: &Path, id: &str, deadline: Instant) -> io::Result<Option<Answer>> {
             .saturating_duration_since(Instant::now())
             .max(Duration::from_millis(1))
     };
-    let detail = matches!(
-        client.control(Control::Capabilities, remaining())?,
+    let request = match client.control(Control::Capabilities, remaining())? {
+        ControlReply::Capabilities {
+            terminal_rename: true,
+            ..
+        } => Control::TerminalNamedDetail,
         ControlReply::Capabilities {
             terminal_detail: true,
             ..
-        }
-    );
-    let request = if detail {
-        Control::TerminalDetail
-    } else {
-        Control::Terminal
+        } => Control::TerminalDetail,
+        _ => Control::Terminal,
     };
     Ok(match client.control(request, remaining())? {
         ControlReply::Terminal {
@@ -717,6 +904,7 @@ fn ask(pty: &Path, id: &str, deadline: Instant) -> io::Result<Option<Answer>> {
             busy,
             shell: None,
             program: None,
+            name: None,
         }),
         ControlReply::TerminalDetail {
             owner,
@@ -724,12 +912,14 @@ fn ask(pty: &Path, id: &str, deadline: Instant) -> io::Result<Option<Answer>> {
             busy,
             shell,
             program,
+            name,
         } => Some(Answer {
             owner,
             created_ms,
             busy,
             shell,
             program,
+            name,
         }),
         _ => None,
     })

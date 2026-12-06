@@ -1,7 +1,7 @@
 name: Native release upgrade proof
 
 # Proves that a release (a draft about to be published, or a published one) upgrades from the
-# last published release of its product, with the real archives of both on the four matching
+# last published release of its product, with the real archives of both on the three matching
 # hosts: a CLI release through the managed-install lifecycle and injected adapter acceptance,
 # an extension release through the newest published CLI's `tmt extension install <extension>`.
 # It reads releases and downloads their assets;
@@ -85,7 +85,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Resolve the commit
         id: sha
         env:

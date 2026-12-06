@@ -90,47 +90,4 @@ def job_operation(q,op,i):
   if m.get('loseResponse'):m['loseResponse']=False;save(m);print('interrupted');sys.exit(0)
   return {'schemaVersion':1,'jobId':job['id'],'outcome':'accepted','created':previous is None,'runId':1,'dispatch':receipt}
  job_fail('API_INPUT_INVALID')
-def job_import(args):
- import sqlite3
- if (p/'ops/ops.db').exists():
-  probe=sqlite3.connect(str(p/'ops/ops.db'),timeout=0,isolation_level=None)
-  try:probe.execute('BEGIN IMMEDIATE');probe.execute('ROLLBACK')
-  finally:probe.close()
- m.setdefault('importCommands',[]).append(args)
- receipts=m.setdefault('jobImports',{})
- if args[2]=='import-receipt':
-  if m.get('importReadbackFailure'):save(m);job_fail('STORAGE_UNAVAILABLE')
-  receipt=receipts.get(args[3])
-  if receipt is None:save(m);job_fail('ORCH_JOB_IMPORT_NOT_FOUND')
-  if m.get('badImportReceipt'):receipt=dict(receipt,counters={})
-  return {'schemaVersion':1,'receipt':receipt}
- assert args[2]=='import'
- source_id=args[args.index('--source-id')+1];digest=args[args.index('--digest')+1]
- raw=pathlib.Path(args[args.index('--file')+1]).read_bytes()
- actual=hashlib.sha256(b'tmt:orchestration:legacy-jobs:v1\0'+len(raw).to_bytes(8,'big')+raw).hexdigest()
- if actual!=digest:save(m);job_fail('ORCH_CONFLICT')
- source=json.loads(raw)
- assert source['version']==2
- if '--yes' not in args:return {'schemaVersion':1,'sourceId':source_id,'sourceDigest':digest,'jobs':len(source['jobs']),'requiresConsent':True}
- if m.get('importFailure'):save(m);job_fail('STORAGE_UNAVAILABLE')
- previous=receipts.get(source_id)
- if previous:
-  if previous['sourceDigest']!=digest:save(m);job_fail('ORCH_CONFLICT')
-  return {'schemaVersion':1,'requiresConsent':False,'receipt':previous}
- counters=m.setdefault('jobCounters',{})
- if any(room in counters for room in source['counters']):save(m);job_fail('ORCH_CONFLICT')
- jobs=m.setdefault('jobs',{});references=[]
- for legacy in source['jobs']:
-  number=m.get('jobLastNumber',0)+1;m['jobLastNumber']=number;id=str(uuid.uuid4());owner=legacy['ownerId'];pause=legacy['pause']
-  if owner in m['retired']:
-   if pause is None:pause={'by':owner,'atMs':m.get('nowMs',100)}
-   owner=None
-  definition={'ownerIdentityId':owner,'squadRoomId':legacy['roomId'],'title':None,'message':legacy['message'],'schedule':legacy['schedule']}
-  mapping={'roomId':legacy['roomId'],'cronId':int(legacy['id'][1:])}
-  jobs[id]={'id':id,'displayId':'j'+str(number),'revision':legacy['revision'],'definition':definition,'manualPause':pause,'legacy':mapping,'heldSlot':None}
-  references.append(dict(mapping,jobId=id,displayId='j'+str(number)))
- counters.update(source['counters']);m['jobConfigurationRevision']=m.get('jobConfigurationRevision',0)+1
- receipt={'sourceId':source_id,'sourceDigest':digest,'jobs':references,'counters':source['counters']};receipts[source_id]=receipt
- if m.get('loseImportResponse'):m['loseImportResponse']=False;save(m);print('interrupted');sys.exit(0)
- return {'schemaVersion':1,'requiresConsent':False,'receipt':receipt}
 "#;

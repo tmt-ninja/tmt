@@ -1,0 +1,160 @@
+{
+ "description": "Page icons (#6997): meta.icon is one emoji of at most 32 UTF-8 bytes. The serve's decoder (page_state::valid_icon) and the browser's fold (page-icon.ts) accept exactly the `valid` cases.",
+ "cases": [
+  {
+   "name": "one pictographic emoji",
+   "icon": "🚀",
+   "valid": true
+  },
+  {
+   "name": "a dingbat",
+   "icon": "✅",
+   "valid": true
+  },
+  {
+   "name": "with VS16",
+   "icon": "❤️",
+   "valid": true
+  },
+  {
+   "name": "with a skin tone",
+   "icon": "👍🏽",
+   "valid": true
+  },
+  {
+   "name": "a toned ZWJ sequence",
+   "icon": "🧑🏻‍💻",
+   "valid": true
+  },
+  {
+   "name": "a family ZWJ sequence",
+   "icon": "👨‍👩‍👧‍👦",
+   "valid": true
+  },
+  {
+   "name": "a ZWJ sequence of exactly 32 bytes",
+   "icon": "👨‍👨‍👨‍👨‍👨",
+   "valid": true
+  },
+  {
+   "name": "a regional-indicator flag pair",
+   "icon": "🇹🇼",
+   "valid": true
+  },
+  {
+   "name": "a keycap with VS16",
+   "icon": "#️⃣",
+   "valid": true
+  },
+  {
+   "name": "a keycap without VS16",
+   "icon": "1⃣",
+   "valid": true
+  },
+  {
+   "name": "a black flag with subdivision tags",
+   "icon": "🏴󠁧󠁢󠁳󠁣󠁴󠁿",
+   "valid": true
+  },
+  {
+   "name": "a black flag alone",
+   "icon": "🏴",
+   "valid": true
+  },
+  {
+   "name": "a text-style pictograph",
+   "icon": "©",
+   "valid": true
+  },
+  {
+   "name": "empty",
+   "icon": "",
+   "valid": false
+  },
+  {
+   "name": "a letter",
+   "icon": "a",
+   "valid": false
+  },
+  {
+   "name": "a digit alone",
+   "icon": "1",
+   "valid": false
+  },
+  {
+   "name": "two emoji side by side",
+   "icon": "🚀🚀",
+   "valid": false
+  },
+  {
+   "name": "a trailing space",
+   "icon": "🚀 ",
+   "valid": false
+  },
+  {
+   "name": "a leading space",
+   "icon": " 🚀",
+   "valid": false
+  },
+  {
+   "name": "one regional indicator",
+   "icon": "🇹",
+   "valid": false
+  },
+  {
+   "name": "a regional indicator and a letter",
+   "icon": "🇹A",
+   "valid": false
+  },
+  {
+   "name": "two flags",
+   "icon": "🇹🇼🇯🇵",
+   "valid": false
+  },
+  {
+   "name": "two skin tones",
+   "icon": "👍🏽🏽",
+   "valid": false
+  },
+  {
+   "name": "a leading ZWJ",
+   "icon": "‍🚀",
+   "valid": false
+  },
+  {
+   "name": "a trailing ZWJ",
+   "icon": "🚀‍",
+   "valid": false
+  },
+  {
+   "name": "two VS16",
+   "icon": "🚀️️",
+   "valid": false
+  },
+  {
+   "name": "a black flag with only its cancel tag",
+   "icon": "🏴󠁿",
+   "valid": false
+  },
+  {
+   "name": "a ZWJ sequence over 32 bytes",
+   "icon": "👨‍👨‍👨‍👨‍👨‍👨",
+   "valid": false
+  },
+  {
+   "name": "a skin tone alone",
+   "icon": "🏽",
+   "valid": false
+  },
+  {
+   "name": "a number",
+   "icon": 7,
+   "valid": false
+  },
+  {
+   "name": "null",
+   "icon": null,
+   "valid": false
+  }
+ ]
+}

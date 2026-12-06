@@ -160,45 +160,17 @@ impl Running {
         release: Option<Arc<tmt_colab::serve_release::ServeRelease>>,
         rekey_probe: Option<std::sync::mpsc::Sender<()>>,
     ) -> Self {
-        Self::start_all(
-            tunnels,
-            app,
-            release,
-            rekey_probe,
-            None,
-            Arc::default(),
-            false,
-        )
+        Self::start_all(tunnels, app, release, rekey_probe, Arc::default(), false)
     }
     /// The page is a page of blocks made by the create transition, as `page create --structured`.
     fn start_blocks() -> Self {
-        Self::start_all(
-            Tunnels::PRODUCT,
-            None,
-            None,
-            None,
-            None,
-            Arc::default(),
-            true,
-        )
-    }
-    fn start_with_cloud(tunnels: Tunnels, cloud: tmt_colab::cloud_sync::Config) -> Self {
-        Self::start_all(
-            tunnels,
-            None,
-            None,
-            None,
-            Some(cloud),
-            Arc::default(),
-            false,
-        )
+        Self::start_all(Tunnels::PRODUCT, None, None, None, Arc::default(), true)
     }
     fn start_all(
         tunnels: Tunnels,
         app: Option<tmt_colab::assets::App>,
         release: Option<Arc<tmt_colab::serve_release::ServeRelease>>,
         rekey_probe: Option<std::sync::mpsc::Sender<()>>,
-        cloud: Option<tmt_colab::cloud_sync::Config>,
         save_gate: SaveGate,
         blocks: bool,
     ) -> Self {
@@ -212,7 +184,6 @@ impl Running {
         let layout = Layout::open(&root).unwrap();
         let key = Keyring::open(&layout).unwrap();
         let space = key.space_id.clone();
-        let owner = key.owner_public();
         let store = Store::open(&layout).unwrap();
         if !blocks {
             store.create_page(PAGE).unwrap();
@@ -306,10 +277,6 @@ impl Running {
             .with_app(app);
         let socket = match release {
             Some(release) => socket.with_release(release),
-            None => socket,
-        };
-        let socket = match cloud {
-            Some(cloud) => socket.with_cloud_sync(&layout, owner, cloud).unwrap(),
             None => socket,
         };
         let socket = if observes_rekey {
@@ -454,6 +421,55 @@ fn runtime_chunks_are_immutable_and_the_shells_stay_uncached() {
     }
 }
 
+#[test]
+fn owner_script_cache_keys_change_when_a_release_replaces_same_named_bytes() {
+    let mount = "tmt-mount: /r/abcdefghijklmnop/x/colab/\r\n";
+    let admitted = format!("{}\r\n{mount}", owner(DEVICE));
+    let open_release = |module: &[u8]| {
+        Running::start_with_app(Tunnels::PRODUCT, Some(fixture_app_with_module(module)))
+    };
+    let check_release = |server: &Running, expected: &str| {
+        let request = |path: &str| server.request(&Running::get(path, &admitted));
+        let alias = request("/assets/colab-module.js");
+        assert!(alias.starts_with("HTTP/1.1 307"), "{alias}");
+        assert!(alias.contains("Cache-Control: no-store\r\n"), "{alias}");
+        let location = alias
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: ./"))
+            .expect("relative redirect under /assets/");
+        let path = format!("/assets/{location}");
+        let module = request(&path);
+        assert!(module.starts_with("HTTP/1.1 200"), "{module}");
+        assert!(module.contains("Cache-Control: private, max-age=31536000, immutable\r\n"));
+        assert!(module.ends_with(expected), "{module}");
+        let version_root = path.strip_suffix("colab-module.js").unwrap();
+        let index = request("/");
+        assert!(index.contains("Cache-Control: no-store\r\n"), "{index}");
+        assert!(
+            index.contains(&format!("src=\".{version_root}app.js\"")),
+            "{index}"
+        );
+        let dependency = request(&format!("{version_root}app.js"));
+        assert!(dependency.contains("Cache-Control: private, max-age=31536000, immutable\r\n"));
+        let style = request(&format!("{version_root}app.css"));
+        assert!(style.contains("Cache-Control: no-store\r\n"), "{style}");
+        let legacy = request("/assets/app.js");
+        assert!(legacy.contains("Cache-Control: no-store\r\n"), "{legacy}");
+        let reader = server.request(&Running::get(&path, mount));
+        assert!(reader.starts_with("HTTP/1.1 403"), "{reader}");
+        assert!(reader.contains("Cache-Control: no-store\r\n"), "{reader}");
+        path
+    };
+    let first = open_release(b"export const release = 1;");
+    let first_path = check_release(&first, "export const release = 1;");
+    let second = open_release(b"export const release = 2;");
+    let second_path = check_release(&second, "export const release = 2;");
+    assert_ne!(first_path, second_path);
+    let stale = second.request(&Running::get(&first_path, &admitted));
+    assert!(stale.starts_with("HTTP/1.1 404"), "{stale}");
+    assert!(stale.contains("Cache-Control: no-store\r\n"), "{stale}");
+}
+
 const RUNTIME_BASE: &str = "/assets/colab-runtime-base-0123456789abcdef.js";
 
 /// The smallest valid app inventory; public-entry proofs need no SPA build.
@@ -531,6 +547,14 @@ const APP_FIXTURE: [(&str, &str, &[u8]); 14] = [
 ];
 
 fn fixture_app() -> tmt_colab::assets::App {
+    load_fixture_app(None)
+}
+
+fn fixture_app_with_module(bytes: &[u8]) -> tmt_colab::assets::App {
+    load_fixture_app(Some(bytes))
+}
+
+fn load_fixture_app(module: Option<&[u8]>) -> tmt_colab::assets::App {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let directory = PathBuf::from(format!(
@@ -541,6 +565,9 @@ fn fixture_app() -> tmt_colab::assets::App {
     fs::create_dir_all(directory.join("assets")).unwrap();
     for (name, _, bytes) in APP_FIXTURE {
         fs::write(directory.join(name), bytes).unwrap();
+    }
+    if let Some(module) = module {
+        fs::write(directory.join("assets/colab-module.js"), module).unwrap();
     }
     let app = tmt_colab::assets::App::load(&directory).unwrap();
     fs::remove_dir_all(&directory).unwrap();
@@ -1428,7 +1455,7 @@ fn the_first_object_channel_does_not_wait_for_local_history_maintenance() {
     let (entered, started) = std::sync::mpsc::channel();
     let (release, blocked) = std::sync::mpsc::channel();
     let gate = Arc::new(Mutex::new(Some((entered, blocked))));
-    let server = Running::start_all(Tunnels::PRODUCT, None, None, Some(probe), None, gate, false);
+    let server = Running::start_all(Tunnels::PRODUCT, None, None, Some(probe), gate, false);
     let started = started.recv_timeout(Duration::from_secs(10));
     let channel = started.is_ok().then(|| {
         negotiate(Instant::now() + Duration::from_secs(3), || {
@@ -2715,14 +2742,32 @@ fn owner_static_assets_have_exact_bytes_types_and_no_filesystem_path_resolution(
         let head = std::str::from_utf8(&reply[..end]).unwrap();
         assert!(head.starts_with("HTTP/1.1 200"));
         assert!(head.contains(&format!("Content-Type: {content_type}\r\n")));
-        assert!(head.contains(&format!("Content-Length: {}\r\n", bytes.len())));
+        assert!(head.contains(&format!("Content-Length: {}\r\n", reply.len() - end)));
         let policy = if name == "renderer.html" {
             RENDERER_POLICY
         } else {
             POLICY
         };
         assert!(head.contains(&format!("Content-Security-Policy: {policy}\r\n")));
-        assert_eq!(&reply[end..], bytes);
+        if name == "index.html" {
+            let html = std::str::from_utf8(&reply[end..]).unwrap();
+            let version = html
+                .split_once("./assets/")
+                .unwrap()
+                .1
+                .split_once('/')
+                .unwrap()
+                .0;
+            assert_eq!(version.len(), 64);
+            assert!(version.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert_eq!(
+                html.replace(&format!("./assets/{version}/"), "./assets/")
+                    .as_bytes(),
+                bytes,
+            );
+        } else {
+            assert_eq!(&reply[end..], bytes);
+        }
         if tmt_colab::assets::anonymous_file(&path).is_some() {
             // The reader entry and its files are public static bytes.
             let public = server.request(&Running::get(&path, ""));
@@ -6870,39 +6915,6 @@ fn an_owner_device_asks_for_usage_and_a_combine_and_a_public_reader_cannot() {
         );
     }
     assert_eq!(fs::read(layout.directory.join("space.db")).unwrap(), before);
-}
-
-#[test]
-fn the_serve_runs_cloud_sync_once_listening_asks_remote_once_and_joins_it_at_stop() {
-    use tmt_colab::cloud_sync::{ActivationFailure, Config, Refusal};
-    let activations = Arc::new(AtomicUsize::new(0));
-    let reports = Arc::new(Mutex::new(Vec::<String>::new()));
-    let (count, sink) = (Arc::clone(&activations), Arc::clone(&reports));
-    let server = Running::start_with_cloud(
-        Tunnels::PRODUCT,
-        Config {
-            activate: Arc::new(move |_| {
-                count.fetch_add(1, Ordering::SeqCst);
-                Err(ActivationFailure::Remote(Refusal {
-                    code: "REMOTE_STATE_UNAVAILABLE".into(),
-                    state: None,
-                }))
-            }),
-            report: Arc::new(move |line| sink.lock().unwrap().push(line.to_owned())),
-            declaration_digest: "b".repeat(64),
-        },
-    );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while activations.load(Ordering::SeqCst) == 0 {
-        assert!(Instant::now() < deadline, "Remote was never asked");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // A refusal Remote will not change by itself is neither retried nor shown to a person.
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(activations.load(Ordering::SeqCst), 1);
-    assert!(reports.lock().unwrap().is_empty());
-    // Dropping the server stops the serve, which joins the worker before returning.
-    drop(server);
 }
 
 const REQUEST_LINK: &str = "20000000-0000-4000-8000-000000000001";

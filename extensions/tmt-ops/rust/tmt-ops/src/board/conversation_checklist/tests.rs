@@ -206,7 +206,7 @@ fn the_chip_reads_pending_empty_counts_and_unavailable() {
     assert_eq!(chip(counts(1).as_ref()), "Checklist 1");
     assert_eq!(
         chip(Some(&Summary::Unavailable("no".into()))),
-        "✗ Checklist"
+        "✕ Checklist"
     );
 }
 
@@ -535,14 +535,15 @@ mod header {
     }
     /// Wide enough for the Checklist chip beside the member state (#5992).
     fn screen(app: &App) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        const WIDTH: u16 = 168;
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, 40)).unwrap();
         terminal
             .draw(|frame| crate::board::view::render(frame, app))
             .unwrap();
         let buffer = terminal.backend().buffer();
         (0..40)
             .map(|y| {
-                (0..160)
+                (0..WIDTH)
                     .map(|x| buffer[(x, y)].symbol())
                     .collect::<String>()
             })
@@ -633,7 +634,8 @@ mod header {
             if let Some(result) = result {
                 answer(&mut app, &key, result);
             }
-            let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
+            const WIDTH: u16 = 168;
+            let mut terminal = Terminal::new(TestBackend::new(WIDTH, 36)).unwrap();
             terminal
                 .draw(|frame| crate::board::view::render(frame, &app))
                 .unwrap();
@@ -641,7 +643,7 @@ mod header {
                 .backend()
                 .buffer()
                 .content
-                .chunks(160)
+                .chunks(usize::from(WIDTH))
                 .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
                 .collect();
             let member = rows.iter().find(|line| line.contains("└ worker")).unwrap();
@@ -662,7 +664,7 @@ mod header {
         let text = screen(&app);
         let header = text.lines().next().unwrap();
         assert!(
-            header.trim_end().ends_with("● 1 online") && !header.contains("todo"),
+            header.trim_end().ends_with("✓ 1 online") && !header.contains("todo"),
             "{header}"
         );
         let member = text
@@ -752,7 +754,7 @@ mod header {
         let text = screen(&app);
         let header = text.lines().next().unwrap();
         assert!(
-            header.trim_end().ends_with("● 1 online") && !header.contains("todo"),
+            header.trim_end().ends_with("✓ 1 online") && !header.contains("todo"),
             "{header}"
         );
         assert!(text.contains("Checklist 1"), "{text}");
@@ -802,7 +804,7 @@ mod header {
         let mut app = board();
         let key = select_member(&mut app);
         answer(&mut app, &key, Err("no recorded user".into()));
-        assert!(screen(&app).contains("✗ Checklist"));
+        assert!(screen(&app).contains("✕ Checklist"));
 
         let mut app = board();
         let last = app.workspace_rows().len() - 1;

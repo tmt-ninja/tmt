@@ -8,7 +8,7 @@ import type { DiscussionRef } from './thread-records.js';
 import { isRaster, useAttachmentOpener } from './attachment-opener.js';
 import { AttachmentPreview } from './attachment-preview.js';
 import type { AttachmentBinding } from './attachment-service.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import { AttachmentLabel } from './attachment-tray.js';
 import type { CommentView } from './thread-records.js';
 import './attachment-tray.css';
@@ -262,7 +262,7 @@ function FileTile({
       />
       {error && (
         <span className="attachment-state" role="alert">
-          ✗ {error}
+          {FAILED_MARK} {error}
         </span>
       )}
     </li>

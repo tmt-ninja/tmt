@@ -7,9 +7,8 @@ const READABLE = new Set<string>([...BLOCK_TYPES, ROW_TYPE]);
 /**
  * The editor's blocks from a structured page's fold projection (#6005): the `blocks` root the fold
  * projects and `validateBlocks` has checked, typed by the fold's own `BlockEntry`, so a schema
- * change breaks the build here rather than every block at run time. Rich text is read as its
- * characters and its marks (a cell as its characters), and `deleted`, the time of the delete, as a
- * mark.
+ * change breaks the build here rather than every block at run time. Rich text, a cell's too, is
+ * read as its characters and its marks, and `deleted`, the time of the delete, as a mark.
  * An entry of a type this editor does not draw (a newer one) is named, never half-read; a block
  * under it is drawn at the top level, never lost.
  */
@@ -39,6 +38,14 @@ export function blockRecords(blocks: Readonly<Record<string, BlockEntry>>): {
           Object.entries(entry.cells).map(([column, cell]) => [column, cell.s]),
         ),
       }),
+      ...(entry.cells !== undefined &&
+        Object.values(entry.cells).some((cell) => cell.marks.length) && {
+          cellMarks: Object.fromEntries(
+            Object.entries(entry.cells).flatMap(([column, cell]) =>
+              cell.marks.length ? [[column, cell.marks]] : [],
+            ),
+          ),
+        }),
     });
   }
   return { records, unreadable };

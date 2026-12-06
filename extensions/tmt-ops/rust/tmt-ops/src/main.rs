@@ -17,6 +17,7 @@ mod cron_command;
 pub mod cron_service;
 mod digest;
 mod digest_command;
+mod digest_owner;
 mod display_rows;
 mod effects;
 mod filter;
@@ -34,8 +35,9 @@ mod management;
 mod me;
 mod member_actions;
 mod membership;
-mod migration;
 mod observe;
+mod paths;
+mod plan_fields;
 mod playbook;
 mod provider;
 mod reminder;
@@ -79,6 +81,57 @@ use tmt_cli_style::{
 };
 
 const SKILL: &str = include_str!("../../../skills/tmt-ops/SKILL.md");
+/// The skill's on-demand references, printed by name; the entry point indexes each one.
+const SKILL_REFERENCES: &[(&str, &str)] = &[
+    (
+        "views",
+        include_str!("../../../skills/tmt-ops/references/views.md"),
+    ),
+    (
+        "layout",
+        include_str!("../../../skills/tmt-ops/references/layout.md"),
+    ),
+    (
+        "appearance",
+        include_str!("../../../skills/tmt-ops/references/appearance.md"),
+    ),
+    (
+        "snapshots",
+        include_str!("../../../skills/tmt-ops/references/snapshots.md"),
+    ),
+    (
+        "activity",
+        include_str!("../../../skills/tmt-ops/references/activity.md"),
+    ),
+    (
+        "cron",
+        include_str!("../../../skills/tmt-ops/references/cron.md"),
+    ),
+    (
+        "checklists",
+        include_str!("../../../skills/tmt-ops/references/checklists.md"),
+    ),
+    (
+        "conversations",
+        include_str!("../../../skills/tmt-ops/references/conversations.md"),
+    ),
+    (
+        "keys",
+        include_str!("../../../skills/tmt-ops/references/keys.md"),
+    ),
+    (
+        "idle-alerts",
+        include_str!("../../../skills/tmt-ops/references/idle-alerts.md"),
+    ),
+    (
+        "configuration",
+        include_str!("../../../skills/tmt-ops/references/configuration.md"),
+    ),
+    (
+        "markup",
+        include_str!("../../../skills/tmt-ops/references/markup.md"),
+    ),
+];
 
 fn squad_option() -> Arg {
     Arg::new("squad")
@@ -129,6 +182,14 @@ fn grammar() -> Command {
             build(specs::REMOVE).alias("remove")
                 .arg(operand("name", "Member to remove"))
                 .arg(squad_option()),
+        )
+        .subcommand(
+            build(specs::DELETE_SQUAD)
+                .arg(operand("name", "Squad to delete"))
+                .arg(Arg::new("print").long("print").action(ArgAction::SetTrue)
+                    .conflicts_with("yes").help("Print the deletion plan without applying it"))
+                .arg(Arg::new("yes").long("yes").action(ArgAction::SetTrue)
+                    .help("Approve moving the agents and deleting the squad")),
         )
         .subcommand(
             build(specs::RENAME)
@@ -221,9 +282,9 @@ fn grammar() -> Command {
                 .arg(Arg::new("view").long("view").value_name("NAME")
                     .value_parser(board::ViewLayer::parse).default_value("default")
                     .help("Retain this board's view in a named layer (1–32 lowercase letters, digits or hyphens)"))
-                .arg(Arg::new("tab").long("tab").value_name("agents|digest|orchestration")
+                .arg(Arg::new("tab").long("tab").value_name("agents|activity")
                     .value_parser(config::StartupTab::flag)
-                    .help("Open this tab (also 1–3; overview opens Agents), overriding the startup preference and retained tab"))
+                    .help("Open this tab (also 1–2; overview opens Agents), overriding the startup preference and retained tab"))
                 .arg(Arg::new("reset-view").long("reset-view").action(ArgAction::SetTrue)
                     .help("Clear the selected view layer before opening the board (terminal required)"))
                 .arg(Arg::new("tabs").long("tabs").value_name("NAMES")
@@ -263,7 +324,7 @@ fn grammar() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_name("PATH")
-                                .help("The tmux configuration to edit (absolute path)"),
+                                .help("The tmux configuration to inspect (absolute path)"),
                         ),
                 )
                 .subcommand(
@@ -275,14 +336,30 @@ fn grammar() -> Command {
                                 .help("Consent without a prompt"),
                         ),
                 )
-                .subcommand(build(specs::HOTKEYS_SHOW)),
+                .subcommand(build(specs::HOTKEYS_SHOW))
+                .subcommand(
+                    build(specs::HOTKEYS_INVOKE).arg(
+                        Arg::new("slot").required(true)
+                            .value_parser(["return", "popup", "pane", "lead"])
+                            .help("The named key in the current driver's settings"),
+                    ),
+                ),
         )
         .subcommand(playbook::grammar())
         .subcommand(build(specs::LIMITS))
         .subcommand(
             build(specs::SKILL)
                 .subcommand_required(true)
-                .subcommand(build(specs::SKILL_SHOW)),
+                .subcommand(
+                    build(specs::SKILL_SHOW).arg(
+                        Arg::new("reference")
+                            .value_name("name")
+                            .value_parser(clap::builder::PossibleValuesParser::new(
+                                SKILL_REFERENCES.iter().map(|(name, _)| *name),
+                            ))
+                            .help("Print one reference instead of the entry point"),
+                    ),
+                ),
         )
         .subcommand(
             Command::new("__complete").hide(true).arg(
@@ -392,6 +469,17 @@ fn skipped(document: &Value) -> impl Iterator<Item = &str> {
 
 fn hotkeys_text(document: &Value, terminal: Terminal) -> String {
     let path = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    if let Some(action) = document["hotkeyAction"].as_str() {
+        let message = match action {
+            "go-to-board" => "Focused the Ops board.",
+            "popup" | "split" => "Opened the Ops board.",
+            "lead" => "Focused the squad lead.",
+            "back" if document["pane"].is_null() => "Nothing to go back to.",
+            "back" => "Returned to the previous pane.",
+            _ => "Started the configured command.",
+        };
+        return done(terminal, message);
+    }
     if document["bindings"].is_string() && document["installed"].is_null() {
         // --print: exactly what install would write, then any default key left out.
         let mut text = format!(
@@ -411,16 +499,18 @@ fn hotkeys_text(document: &Value, terminal: Terminal) -> String {
             done(
                 terminal,
                 &format!(
-                    "Installed hotkeys: {} sources {}.{}",
-                    path(&document["target"]),
+                    "Saved {}. For future sessions, add this line to {}:\n{}",
                     path(&document["squadFile"]),
-                    document["backup"]
-                        .as_str()
-                        .map_or(String::new(), |backup| format!(" Backup: {backup}."))
+                    path(&document["target"]),
+                    path(&document["line"])
                 ),
             )
         } else {
-            "Already installed; nothing changed.\n".into()
+            format!(
+                "Bindings are current. To load them at tmux startup, add this line to {}:\n{}\n",
+                path(&document["target"]),
+                path(&document["line"])
+            )
         };
     }
     if document.get("removed").is_some() {
@@ -652,6 +742,7 @@ fn human(command: &str, document: &Value, terminal: Terminal) -> String {
                 )
             })
             .collect(),
+        "delete" => membership::workspace::delete_text(document),
         "rename" if document["ownedStatus"] == "Applied" => done(
             terminal,
             &format!(
@@ -876,8 +967,7 @@ fn run(
             Err(error) => return Ok(checklist_command::finish(Err(error))),
         };
         let core = Core::discover()?;
-        let config = Config::load(&core)?;
-        return Ok(checklist_command::run(&core, &config, invocation));
+        return Ok(checklist_command::run(&core, invocation));
     }
     let core = Core::discover()?;
     let text = |name: &str| matches.get_one::<String>(name).map(String::as_str);
@@ -933,6 +1023,11 @@ fn run(
                 &config,
                 Consent::new(flag("yes"), interaction.prompt()),
             ),
+            "invoke" => hotkeys::invoke(
+                &core,
+                &config,
+                flags.get_one::<String>("slot").expect("slot is required"),
+            ),
             _ => hotkeys::report(&core, &config),
         }
         .map(Outcome::from);
@@ -942,6 +1037,15 @@ fn run(
     }
     if command == "me" {
         return me_command(&core, text("name"));
+    }
+    if command == "delete" {
+        return membership::workspace::delete_command(
+            &core,
+            text("name").expect("required squad name"),
+            matches.get_flag("print"),
+            Consent::new(matches.get_flag("yes"), interaction.prompt()),
+            Consent::new(false, interaction.prompt()),
+        );
     }
     if command == "rename" {
         let old = text("old").unwrap_or_default();
@@ -1218,7 +1322,19 @@ fn main() -> ExitCode {
     // Decided once: whether a person can see the board or answer a question.
     let interaction = Interaction::detect(json);
     if command == "skill" {
-        return print_embedded(SKILL);
+        let reference = sub
+            .subcommand_matches("show")
+            .and_then(|show| show.get_one::<String>("reference"));
+        return print_embedded(match reference {
+            None => SKILL,
+            Some(name) => {
+                SKILL_REFERENCES
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .expect("reference admitted by the command grammar")
+                    .1
+            }
+        });
     }
     if command == "ui" && sub.get_flag("reload-all") {
         return reload_all(&output);
@@ -1290,14 +1406,15 @@ fn output_boundary(command: &str, action: Option<&str>) -> Option<OpsOutput> {
     use OpsOutput::*;
     Some(match (command, action) {
         (
-            "init" | "me" | "lead" | "add" | "rm" | "rename" | "set" | "ls" | "jump" | "back"
-            | "open" | "copy" | "digest" | "limits" | "ui",
+            "init" | "me" | "lead" | "add" | "rm" | "delete" | "rename" | "set" | "ls" | "jump"
+            | "back" | "open" | "copy" | "digest" | "limits" | "ui",
             None,
         )
+        | ("digest", Some("suggest" | "suggestions"))
         | ("layout", Some("validate"))
         | ("config", Some("show" | "set"))
         | ("theme", None | Some("ls" | "set" | "rm"))
-        | ("hotkeys", Some("show" | "install" | "rm"))
+        | ("hotkeys", Some("show" | "install" | "rm" | "invoke"))
         | ("playbook", Some("ls" | "install" | "rm"))
         | (
             "cron",
@@ -1533,6 +1650,54 @@ mod cli_style_tests;
 mod tests {
     use super::*;
 
+    /// The entry point indexes exactly the shipped references, each one by the
+    /// `skill show` name that prints it, and stays small enough to load every turn.
+    #[test]
+    fn skill_show_prints_every_indexed_reference_and_the_entry_stays_small() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../skills/tmt-ops/references");
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                name.strip_suffix(".md")
+                    .expect("a Markdown reference")
+                    .to_owned()
+            })
+            .collect();
+        files.sort();
+        let mut indexed: Vec<String> = SKILL
+            .split("`tmt ops skill show ")
+            .skip(1)
+            .filter_map(|rest| rest.split_once('`').map(|(name, _)| name.to_owned()))
+            .filter(|name| name != "<name>")
+            .collect();
+        indexed.sort();
+        let mut table: Vec<String> = SKILL_REFERENCES
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
+        table.sort();
+        assert_eq!(indexed, files);
+        assert_eq!(table, files);
+        for (name, text) in SKILL_REFERENCES {
+            let when = text.lines().nth(2).unwrap();
+            assert!(when.starts_with("Read when "), "{name}: {when}");
+            assert!(SKILL.contains(&format!("(`tmt ops skill show {name}`): {when}")));
+            assert!(
+                grammar()
+                    .try_get_matches_from(["tmt-ops", "skill", "show", name])
+                    .is_ok()
+            );
+        }
+        assert!(
+            grammar()
+                .try_get_matches_from(["tmt-ops", "skill", "show", "missing"])
+                .is_err()
+        );
+        assert!(SKILL.len() <= 18_000, "{} bytes", SKILL.len());
+    }
+
     #[test]
     fn every_command_leaf_has_an_output_boundary() {
         fn walk(parent: &Command, family: Option<&str>) {
@@ -1683,10 +1848,8 @@ mod tests {
         for (name, expected) in [
             ("agents", config::StartupTab::Agents),
             ("1", config::StartupTab::Agents),
-            ("digest", config::StartupTab::Digest),
-            ("2", config::StartupTab::Digest),
-            ("3", config::StartupTab::Orchestration),
-            ("orchestration", config::StartupTab::Orchestration),
+            ("activity", config::StartupTab::Activity),
+            ("2", config::StartupTab::Activity),
         ] {
             let parsed = grammar()
                 .try_get_matches_from(["tmt-ops", "ui", "--tab", name])
@@ -1700,12 +1863,12 @@ mod tests {
                 Some(&expected)
             );
         }
-        for name in ["last", "work", "0", "4", "bogus"] {
+        for name in ["last", "work", "digest", "orchestration", "0", "3", "bogus"] {
             let error = grammar()
                 .try_get_matches_from(["tmt-ops", "ui", "--tab", name])
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("Tab must be agents, digest or orchestration"));
+            assert!(error.contains("Tab must be agents or activity"));
         }
         assert!(
             grammar()
@@ -1748,7 +1911,7 @@ mod tests {
             ["hotkeys"],
             "help completes command names"
         );
-        assert_eq!(complete(&words("-- help hotkeys i")), ["install"]);
+        assert_eq!(complete(&words("-- help hotkeys i")), ["install", "invoke"]);
         assert!(complete(&words("-- help --")).is_empty());
         assert!(!complete(&words("-- help ")).contains(&"help".to_owned()));
         assert_eq!(
@@ -1778,7 +1941,10 @@ mod tests {
             complete(&words("-- playbook install --")),
             ["--force", "--help", "--json", "--print", "--yes"]
         );
-        assert_eq!(complete(&words("-- hotkeys ")), ["install", "rm", "show"]);
+        assert_eq!(
+            complete(&words("-- hotkeys ")),
+            ["install", "invoke", "rm", "show"]
+        );
         assert_eq!(
             complete(&words("-- hotkeys install --")),
             ["--config", "--help", "--json", "--print", "--yes"]

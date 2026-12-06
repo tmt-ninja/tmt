@@ -101,8 +101,6 @@ pub(super) fn roster(c: &Connection, scope: &MemberViewAccess, page: Page) -> Re
         remote_id: scope.remote.clone(),
         administrator: scope.administrator(),
         display_name: None,
-        invitation: None,
-        routes: super::observations::MemberRouteView::Unavailable,
         members: rows.into_iter().map(|(_, m)| m).collect(),
         next_cursor,
     })

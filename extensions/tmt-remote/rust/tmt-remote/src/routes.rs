@@ -10,6 +10,7 @@ use crate::{
     pairing::{Pairing, Submission},
     session::DoorSessions,
     transport::{Closed, Transport},
+    wire::SignedMessage,
 };
 use serde_json::json;
 use std::{
@@ -134,12 +135,8 @@ impl Handler for Routes {
     }
     fn handle(&self, request: Request, _: &mut TcpStream) -> Option<Reply> {
         let denied = match self.suffix(&request.path) {
-            Some("/append") => {
-                let opened = self
-                    .sessions
-                    .as_ref()
-                    .and_then(|sessions| sessions.open(request.origin.as_deref(), &request.body));
-                if let Some(opened) = opened {
+            Some("/append") => match self.append_route(request.origin.as_deref(), &request.body) {
+                Appended::Opened(opened) => {
                     let mut reply = Reply::empty(200);
                     reply.body = opened.response;
                     if let Some(cookie) = opened.cookie {
@@ -147,8 +144,8 @@ impl Handler for Routes {
                     }
                     return Some(reply);
                 }
-                self.append(request.origin.as_deref(), &request.body)
-            }
+                Appended::Message(result) => result,
+            },
             Some("/subscribe") => self.subscribe(request.origin.as_deref(), &request.body),
             Some("/ack") => self.ack(request.origin.as_deref(), &request.body),
             Some("/pair") => {
@@ -187,6 +184,42 @@ impl Handler for Routes {
                 reply
             }
             Err(_) => Reply::empty(if self.attempt() { 404 } else { 429 }),
+        })
+    }
+}
+
+enum Appended {
+    Opened(crate::session::Opened),
+    Message(Result<Vec<u8>, Closed>),
+}
+impl Routes {
+    /// One decode serves both readers of `/append`: the `session.open` control under
+    /// `PAIR_BODY_BYTES` and the message owner under its input limit, each admitting
+    /// exactly what its own decode of these bytes would admit.
+    fn append_route(&self, origin: Option<&str>, body: &[u8]) -> Appended {
+        let input_limit = self
+            .messages
+            .as_ref()
+            .map(|messages| messages.input_limit());
+        let limit = input_limit.map_or(limits::PAIR_BODY_BYTES, |input| {
+            input.max(limits::PAIR_BODY_BYTES)
+        });
+        let Some(message) = SignedMessage::decode(body, limit) else {
+            return Appended::Message(Err(Closed));
+        };
+        if message.within(body.len(), limits::PAIR_BODY_BYTES)
+            && let Some(opened) = self
+                .sessions
+                .as_ref()
+                .and_then(|sessions| sessions.open_message(origin, &message))
+        {
+            return Appended::Opened(opened);
+        }
+        Appended::Message(match (&self.messages, input_limit) {
+            (Some(messages), Some(input)) if message.within(body.len(), input) => {
+                messages.append_message(origin, message)
+            }
+            _ => Err(Closed),
         })
     }
 }

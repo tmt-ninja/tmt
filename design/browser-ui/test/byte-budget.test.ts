@@ -10,15 +10,29 @@ import { gzipSync } from 'node:zlib';
  * elevation scale, component motion, the text-action and accent-fill roles, the floating dock and
  * the chip height, 23,006 -> 27,134. Switching to B as the default deletes the current palette's
  * blocks and lowers this; pending GUI approval with the Linux CI measurement on its PR. */
-const approvedGzipBytes = 27_134;
+// #7026: semantic radii and ink controls, 27,134 to 27,241 gzip bytes.
+// #7218: the nine text colour and highlight tokens in both themes, with #7226's shell rules on the
+// combined head, 27,241 to 27,300 gzip bytes.
+// #7235: a table heading wraps only between words, 27,300 to 27,306.
+// #7242: the shared floating bar passes pointer input through and lets inner routes scroll
+// underneath it. Long phone titles leave space beside the pill: 27,306 to 27,451, no headroom.
+// #7258: structural pointer hit areas for all laid-out bar children, 27,451 to 27,464.
+// #7243: the topic surface token in both themes, 27,464 to 27,482.
+// #7113: the shell's head top and marked head row, 27,482 to 27,596.
+// #7305: a hosted route's head top is the pill's row by default, and a view with no head row opts
+// out, 27,596 to 27,604.
+const approvedGzipBytes = 27_604;
 /** #5794: the editorial layer is its own entry, loaded only by prose surfaces, so it has its own cap.
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */
-const approvedEditorialGzipBytes = 999;
-/** Work home loads its own CSS. #6619's section state marks and segments plus #6613's
- * drag handle, Next line and rank badge, shared with the #6624 display tags, and #6953's small
- * segments for outline rows, measure at most 1,616 gzip bytes on macOS. */
-const approvedWorkGzipBytes = 1_616;
+// #7218: an exported page's `data-color` and `data-highlight` drawn from their tokens, 999 to 1,190.
+// #7235: a table heading wraps only between words, 1,190 to 1,196.
+const approvedEditorialGzipBytes = 1_196;
+/** Work home loads its own CSS. #6619's section state marks plus #6613's drag handle, Next line
+ * and rank badge, shared with the #6624 display tags, and #6997's continuous progress bar (which
+ * replaced #6619's and #6953's segments) measure at most 1,620 gzip bytes on macOS. */
+// #7026: semantic radii, 1,620 to 1,623 gzip bytes.
+const approvedWorkGzipBytes = 1_623;
 
 const gzipped = (name: string) =>
   gzipSync(readFileSync(new URL(`../generated/${name}.css`, import.meta.url)), { level: 9 }).length;

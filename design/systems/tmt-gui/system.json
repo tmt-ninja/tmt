@@ -71,6 +71,12 @@
       "doc": "components/heading-block.json"
     },
     {
+      "doc": "components/quote-block.json"
+    },
+    {
+      "doc": "components/divider-block.json"
+    },
+    {
       "doc": "components/text-block.json"
     },
     {

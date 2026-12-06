@@ -95,6 +95,7 @@ fn a_hook_that_finds_no_provider_process_says_so_instead_of_stopping_silently() 
     let run = Run {
         deadline: launch.deadline,
         learning: Some(&launch.learning),
+        host: None,
         event: SessionLearningEvent::Unknown,
     };
     let observed = unsupported_host(run).unwrap();
@@ -107,6 +108,7 @@ fn a_hook_that_finds_no_provider_process_says_so_instead_of_stopping_silently() 
     let quiet = Run {
         deadline: launch.deadline,
         learning: None,
+        host: None,
         event: SessionLearningEvent::Unknown,
     };
     assert!(unsupported_host(quiet).is_ok());
@@ -289,6 +291,7 @@ fn a_finished_tool_with_nothing_waiting_says_so() {
                 Run {
                     deadline: launch.deadline,
                     learning: Some(&launch.learning),
+                    host: None,
                     event: SessionLearningEvent::from_hook_name(Some(event)),
                 },
                 || Ok(paths),
@@ -330,6 +333,7 @@ fn every_stop_a_hook_path_names_is_stored_under_its_event() {
             Run {
                 deadline: launch.deadline,
                 learning: Some(&launch.learning),
+                host: None,
                 event: provider_event,
             }
             .stopped(stop);

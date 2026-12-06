@@ -15,177 +15,7 @@ pub const OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
 pub struct CoreClient {
     executable: PathBuf,
 }
-/// Atomic UUID/name observation through Core's public command boundary.
-pub trait CloudIdentityQuery: Send + Sync {
-    fn identity_show(
-        &self,
-        id: &str,
-        expected_name: &str,
-        stop: &AtomicBool,
-    ) -> Result<(), RemoteError>;
-}
-/// Only a verified, route-bound inbox final reaches the ordinary receipt-bound reply.
-pub trait CloudFinalDelivery: Send + Sync {
-    fn deliver_final(
-        &self,
-        reply: &crate::cloud_command::Reply,
-        response: &str,
-        stop: &AtomicBool,
-    ) -> Result<(), RemoteError>;
-}
-impl CloudFinalDelivery for CoreClient {
-    fn deliver_final(
-        &self,
-        reply: &crate::cloud_command::Reply,
-        response: &str,
-        stop: &AtomicBool,
-    ) -> Result<(), RemoteError> {
-        let answer = self.call(
-            &[
-                "reply",
-                &reply.request_id,
-                "--receipt",
-                &reply.receipt,
-                "--stdin",
-                "--json",
-            ],
-            response.as_bytes(),
-            stop,
-            crate::limits::CORE_CALL,
-            4096,
-        )?;
-        if answer["status"] != "submitted"
-            || answer["requestId"] != reply.request_id
-            || answer["bodyBytes"].as_u64() != Some(response.len() as u64)
-        {
-            return Err(failure("Core reply returned invalid completion evidence."));
-        }
-        Ok(())
-    }
-}
-impl CloudIdentityQuery for CoreClient {
-    fn identity_show(
-        &self,
-        id: &str,
-        expected_name: &str,
-        stop: &AtomicBool,
-    ) -> Result<(), RemoteError> {
-        self.cloud_identity_show(id, expected_name, stop)
-    }
-}
 impl CoreClient {
-    /// No UUID inventory followed by a name-addressed capture is a substitute.
-    pub fn cloud_identity_show(
-        &self,
-        id: &str,
-        expected_name: &str,
-        stop: &AtomicBool,
-    ) -> Result<(), RemoteError> {
-        self.identity_by_id_until(
-            id,
-            Some(expected_name),
-            stop,
-            Instant::now() + crate::limits::CORE_CALL,
-        )
-        .map(|_| ())
-    }
-
-    fn identity_by_id_until(
-        &self,
-        id: &str,
-        expected_name: Option<&str>,
-        stop: &AtomicBool,
-        deadline: Instant,
-    ) -> Result<crate::cloud_command::PeerIdentity, RemoteError> {
-        // Equals-form values and the separator keep names/UUIDs out of option syntax.
-        let expected = expected_name.map(|name| format!("--expect-name={name}"));
-        let mut argv = vec!["identity", "show", "--json"];
-        if let Some(expected) = expected.as_deref() {
-            argv.push(expected);
-        }
-        argv.extend(["--", id]);
-        let answer = self
-            .call_until(&argv, &[], stop, deadline, OUTPUT_LIMIT)
-            .map_err(agent_identity_error)?;
-        let identity = &answer["identity"];
-        let name = identity["name"].as_str().filter(|name| {
-            !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
-        });
-        // Core owns normalization and the expected-name comparison. Its pinned query
-        // reports presence; ordinary UUID resolution need not report it.
-        if identity["id"].as_str() != Some(id)
-            || !crate::canonical::is_core_id(id)
-            || name.is_none()
-            || identity["retired"] == true
-            || (expected_name.is_some()
-                && !matches!(
-                    identity["presence"].as_str(),
-                    Some("active" | "offline" | "unknown")
-                ))
-        {
-            return Err(failure(
-                "Core identity show returned invalid identity evidence.",
-            ));
-        }
-        Ok(crate::cloud_command::PeerIdentity {
-            id: id.to_owned(),
-            name: name.unwrap().to_owned(),
-        })
-    }
-
-    /// Core alone resolves its name syntax and excludes retired identities. The returned
-    /// UUID/name pair is frozen before dispatch and checked by the UUID-pinned seam at effect.
-    pub(crate) fn cloud_target(
-        &self,
-        name: &str,
-        stop: &AtomicBool,
-    ) -> Result<crate::cloud_command::PeerIdentity, RemoteError> {
-        let answer = self
-            .call(
-                &["identity", "show", "--json", "--", name],
-                &[],
-                stop,
-                crate::limits::CORE_CALL,
-                OUTPUT_LIMIT,
-            )
-            .map_err(|error| match error.code.as_str() {
-                "NAME_NOT_FOUND" | "INVALID_NAME" => RemoteError::new(
-                    "REMOTE_AGENT_NOT_FOUND",
-                    "The recipient name was not found.",
-                ),
-                "NAME_AMBIGUOUS" => {
-                    RemoteError::new("REMOTE_AGENT_AMBIGUOUS", "The recipient name is ambiguous.")
-                }
-                _ => error,
-            })?;
-        let identity = &answer["identity"];
-        // `identity show` also accepts UUID selectors. A name-only target must not
-        // accidentally select a different display name through that shortcut.
-        if crate::canonical::is_core_id(name) && identity["name"] != name {
-            return Err(RemoteError::new(
-                "REMOTE_AGENT_NOT_FOUND",
-                "The recipient name was not found.",
-            ));
-        }
-        let id = identity["id"]
-            .as_str()
-            .filter(|id| crate::canonical::is_core_id(id));
-        let name = identity["name"].as_str().filter(|name| {
-            !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
-        });
-        match (id, name) {
-            (Some(id), Some(name)) if identity["retired"] != true => {
-                Ok(crate::cloud_command::PeerIdentity {
-                    id: id.into(),
-                    name: name.into(),
-                })
-            }
-            _ => Err(failure(
-                "Core identity show returned invalid identity evidence.",
-            )),
-        }
-    }
-
     pub fn discover() -> Result<Self, RemoteError> {
         let executable = tmt_invoke::invoking_tmt().map_err(|error| match error {
             DiscoveryError::Missing => {
@@ -282,7 +112,16 @@ impl CoreClient {
         }
         argv.extend(["--", agent]);
         self.call_until(&argv, &[], stop, deadline, OUTPUT_LIMIT)
-            .map_err(agent_identity_error)
+            .map_err(|error| match error.code.as_str() {
+                "IDENTITY_CHANGED" => {
+                    RemoteError::new("REMOTE_AGENT_STALE", "The recipient identity changed.")
+                }
+                "NAME_NOT_FOUND" => RemoteError::new(
+                    "REMOTE_AGENT_NOT_FOUND",
+                    "The recipient identity was not found.",
+                ),
+                _ => error,
+            })
     }
     pub(crate) fn api_with_limit(
         &self,
@@ -340,18 +179,6 @@ fn decode_error(document: &Value) -> RemoteError {
         return failure("Core failed without a structured error.");
     };
     RemoteError::new(code, message)
-}
-fn agent_identity_error(error: RemoteError) -> RemoteError {
-    match error.code.as_str() {
-        "IDENTITY_CHANGED" => {
-            RemoteError::new("REMOTE_AGENT_STALE", "The recipient identity changed.")
-        }
-        "NAME_NOT_FOUND" => RemoteError::new(
-            "REMOTE_AGENT_NOT_FOUND",
-            "The recipient identity was not found.",
-        ),
-        _ => error,
-    }
 }
 fn failure(message: &str) -> RemoteError {
     RemoteError::new("REMOTE_CORE_UNAVAILABLE", message)

@@ -210,6 +210,11 @@ pub(super) fn prepare(
     if input.options.passthrough {
         passthrough_gate(storage, &correlation, &originator, offline || unbound)?;
     }
+    let captured = if input.options.passthrough || offline || unbound {
+        None
+    } else {
+        reply_capture(storage, &correlation)?
+    };
     let preamble = if input.options.no_preamble
         || input.options.passthrough
         || settings.preamble_mode == PreambleMode::Disabled
@@ -346,6 +351,10 @@ pub(super) fn prepare(
     // receipt, so the agent has no request to answer and nothing to reply to.
     let payload = if input.options.passthrough {
         input.message.clone()
+    } else if captured.is_some() {
+        // The recipient's driver records its turn's final as the reply (#7126): no reply
+        // command or receipt, and the capture binds by exactly this text.
+        tmt_adapters::request_frame::captured_request(&message, &sender)
     } else {
         tmt_adapters::request_frame::framed_request(
             &message,
@@ -360,10 +369,11 @@ pub(super) fn prepare(
         attempt_id,
         endpoint: match route {
             RequestRoute::Pane(endpoint) => Some(endpoint),
-            // This command selects a pane or an inbox above; a remote route has its own path.
+            // This command selects only a pane or inbox; remote routes can appear in history.
             RequestRoute::Inbox { .. } | RequestRoute::Remote { .. } => None,
         },
         payload,
+        captured: captured.is_some(),
         previous_request_id: prepared.previous_request_id,
         notify_originator,
         wake,
@@ -374,6 +384,40 @@ pub(super) fn prepare(
 // Source-checked command samples for the printed-command guard.
 /// Core enforces the person rule again at preparation; this names both rules before
 /// anything is stored. The rules and their wording live in `tmt_adapters::passthrough`.
+/// The recipient's driver when it captures replies (#7126). Its turn-end hook reports the
+/// final the reply is taken from, so without it nothing is stored or typed: the person
+/// installs it, TMT never does from here.
+fn reply_capture(
+    storage: &mut Storage,
+    correlation: &Correlation,
+) -> Result<Option<String>, Failure> {
+    let Some(identity) = &correlation.identity else {
+        return Ok(None);
+    };
+    let driver = storage
+        .reply_capturing_driver(&identity.id)
+        .map_err(|error| correlation.state_error(RequestError::Repository(error), false))?;
+    let Some(driver) = driver else {
+        return Ok(None);
+    };
+    let installed = tmt_adapters::drivers::Registry::builtin()
+        .find(&driver)
+        .is_some_and(tmt_adapters::setup::stop_hook_installed);
+    if installed {
+        return Ok(Some(driver));
+    }
+    Err(correlation
+        .error(
+            "REPLY_CAPTURE_UNAVAILABLE",
+            format!(
+                "{} runs {driver}, whose reply TMT records from its turn-end hook, and that hook is not installed. Nothing was sent.",
+                correlation.target
+            ),
+            1,
+        )
+        .suggestion(format!("Install it with `tmt setup {driver}`, then send again.")))
+}
+
 fn passthrough_gate(
     storage: &mut Storage,
     correlation: &Correlation,
@@ -412,6 +456,11 @@ pub(crate) const PRINTED_HINTS: &[crate::cli_style_tests::HintSpec] = &[
         "Ask a lead instead, or a person or lead allows this route once: tmt orch route allow <sender> {}",
         &[""],
         &[],
+    ),
+    crate::cli_style_tests::HintSpec::core(
+        "Install it with `tmt setup {driver}`, then send again.",
+        &["`"],
+        &[("{driver}", "agy")],
     ),
 ];
 

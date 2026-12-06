@@ -36,10 +36,9 @@ pub(super) fn spawn(socket: String, report: impl FnOnce() + Send + 'static) {
 
 impl super::App {
     /// The read found an escaping binding: the hint takes the notice line once, and
-    /// only while no other notice holds it, so it never replaces a migration, reload
-    /// or action notice.
+    /// only while no other notice holds it, so it never replaces a reload or action notice.
     pub(super) fn wheel_up_escapes(&mut self) {
-        if self.notice.is_none() && self.migration_notice.is_none() {
+        if self.notice.is_none() {
             self.set_notice(Some(HINT.into()), false);
         }
     }

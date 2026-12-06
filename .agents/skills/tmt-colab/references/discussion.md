@@ -337,7 +337,7 @@ when release fails. The wire and lifecycle rules are owned by the contract's
 filtering. The renderer's closed lock port carries only IDs and source selectors;
 its inert source mapping reuses canonical text and quote resolution, then CSS
 Custom Highlights paints the range. Missing/ambiguous mapping falls back to the
-page chip. Reader and hosted-reader projections derive the same owner-member-filtered set;
+page chip. Reader projections derive the same owner-member-filtered set;
 `ReaderApp` reuses the parent layer and its stylesheet. No lock node enters authored DOM. `e2e/edit-locks.spec.ts` measures all
 authored blocks, document sizes, chrome and scroll before/after acquisition/release,
 and covers internal scrolling, entity/markup mapping, attribute impostors, presence

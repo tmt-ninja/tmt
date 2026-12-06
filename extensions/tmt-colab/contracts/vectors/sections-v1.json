@@ -1,6 +1,6 @@
 {
  "version": 1,
- "description": "Sections are progress (#6619, #6687): blocks of a structured page in, counted sections out. The serve (sections.rs, folded state) and the open page (section-view.ts liveSections, no served facts) both run every case.",
+ "description": "Sections are progress (#6619, #6687): blocks of a structured page in, counted sections out. The serve (sections.rs, folded state) and the open page (section-view.ts liveSections, no served facts) both run every case. A case's optional `waiting` lists the question blocks the page's pending answers name (#6997); a question block's props never decide it.",
  "cases": [
   {
    "name": "a heading holds what follows it up to the next heading of its level or higher; a parent sums its children",
@@ -206,7 +206,7 @@
    "omitted": false
   },
   {
-   "name": "manual done wins over open to-dos and counts a heading with nothing under it",
+   "name": "a retired hand-marked done (#6997) counts nothing: open to-dos keep working and an empty heading is not a section",
    "blocks": {
     "h1": {
      "type": "heading",
@@ -266,23 +266,13 @@
      "level": 2,
      "done": 1,
      "total": 2,
-     "state": "done",
-     "manual": "done"
-    },
-    {
-     "id": "h2",
-     "title": "Settled",
-     "level": 2,
-     "done": 0,
-     "total": 0,
-     "state": "done",
-     "manual": "done"
+     "state": "working"
     }
    ],
    "omitted": false
   },
   {
-   "name": "a waiting question asks for a person; an answered one does not count",
+   "name": "a question still waiting for its answer asks for a person, whatever its props say; an answered one does not count (#6997)",
    "blocks": {
     "h1": {
      "type": "heading",
@@ -363,8 +353,7 @@
      "parent": "root",
      "pos": "006",
      "props": {
-      "kind": "short",
-      "state": "waiting"
+      "kind": "short"
      },
      "text": {
       "s": "Again?",
@@ -379,7 +368,8 @@
      "level": 2,
      "done": 0,
      "total": 0,
-     "state": "needs-you"
+     "state": "needs-you",
+     "questions": 1
     },
     {
      "id": "h3",
@@ -387,10 +377,15 @@
      "level": 2,
      "done": 1,
      "total": 1,
-     "state": "done"
+     "state": "done",
+     "questions": 1
     }
    ],
-   "omitted": false
+   "omitted": false,
+   "waiting": [
+    "q1",
+    "q3"
+   ]
   },
   {
    "name": "a blocked callout blocks its section until every to-do is checked",

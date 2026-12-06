@@ -22,6 +22,8 @@ enum LegacyEntry<'a> {
         index: usize,
     },
     Checklist(&'a activity::Presentation, usize),
+    /// A line the agent asked the person to allow, at the time it asked (#7184).
+    TerminalSend(&'a crate::board::terminal_send::Send),
 }
 impl LegacyEntry<'_> {
     fn time(&self) -> u64 {
@@ -37,6 +39,7 @@ impl LegacyEntry<'_> {
             }
             Self::Recent { item, .. } => item.ended_ms,
             Self::Checklist(activity, index) => activity.rows[*index].at_ms,
+            Self::TerminalSend(send) => send.at_ms,
             Self::Capture { .. } => 0,
         }
     }
@@ -85,6 +88,9 @@ impl<'a> History<'a> {
             })
             .collect::<HashSet<_>>();
         let mut events = Vec::new();
+        for send in &session.terminal.sends {
+            events.push(LegacyEntry::TerminalSend(send));
+        }
         for send in session
             .restored_sends()
             .filter(|send| !inputs.contains(send.request.as_str()))
@@ -126,6 +132,13 @@ impl<'a> History<'a> {
                     .filter_map(|entry| entry.lead_in.as_ref()),
             )
         {
+            // A terminal send's request shows as its card, never as a plain question.
+            if reply.key.as_ref().is_some_and(|key| {
+                key.kind == home_leads::Kind::Question
+                    && session.terminal.send(&key.request).is_some()
+            }) {
+                continue;
+            }
             let linked = reply.key.as_ref().is_some_and(|key| match key.kind {
                 home_leads::Kind::Reply => replies.contains(key.request.as_str()),
                 home_leads::Kind::Question | home_leads::Kind::Asked => {
@@ -281,6 +294,7 @@ impl<'a> History<'a> {
         self.previous_checklist = checklist;
         match event {
             LegacyEntry::Input(send) => {
+                let start = paint.lines.len();
                 paint.header(
                     exchange_view::Sender::You(&context.reader),
                     &context.name,
@@ -297,19 +311,27 @@ impl<'a> History<'a> {
                     false,
                     note_source::Source::request(&context.reader, &send.request, send.at_ms),
                 );
+                paint.original(&send.request, start);
                 if send.truncated {
-                    paint.caption("◌ input truncated · source not fully retained");
+                    paint.caption(&format!(
+                        "{} input truncated · source not fully retained",
+                        tmt_cli_style::mark::Mark::Warning.glyph(paint.glyphs)
+                    ));
                 }
-                if let Some(label) = &send.message_state_label {
-                    paint.caption(label);
+                if let Some(label) = &send.message_state {
+                    paint.caption(&exchange_view::feedback_label(label, paint.glyphs));
                 } else if let Some(capture) = &send.capture {
-                    paint.caption(capture.delivery_fallback());
+                    paint.caption(&exchange_view::feedback_label(
+                        &capture.delivery_fallback(),
+                        paint.glyphs,
+                    ));
                 }
                 if matches!(send.capture, Some(Capture::NoAnswer)) {
                     paint.caption("No turn output was captured for this message.");
                 }
             }
             LegacyEntry::Local(entry) => session.timeline_local(paint, entry),
+            LegacyEntry::TerminalSend(send) => session.timeline_terminal_send(paint, send),
             LegacyEntry::Capture { request, capture } => {
                 let Capture::Answered {
                     text,
@@ -407,6 +429,7 @@ impl<'a> History<'a> {
                 anchor,
                 index,
             } => {
+                let start = paint.lines.len();
                 paint.pane_start.get_or_insert(paint.lines.len());
                 paint.header(
                     exchange_view::Sender::Agent(&context.name),
@@ -441,6 +464,9 @@ impl<'a> History<'a> {
                     legacy: None,
                 });
                 paint.truncated(item.truncated);
+                if let Some(id) = &item.response_id {
+                    paint.original(id, start);
+                }
             }
             LegacyEntry::Checklist(activity, index) => {
                 for line in markdown::wrap_styled(

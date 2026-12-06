@@ -2,6 +2,7 @@
 //! `tmt ops squad ls`, paints from it, and reloads in the background.
 
 pub(crate) mod activity;
+mod activity_tab;
 mod agents_focus;
 mod agents_live;
 mod app;
@@ -18,6 +19,7 @@ mod derived;
 mod digest;
 mod digest_dashboard;
 mod digest_matrix;
+mod digest_owner;
 mod discovery;
 mod divider;
 mod empty_state;
@@ -48,6 +50,7 @@ mod offline_resume;
 mod provider_answer;
 mod standalone;
 mod switch_tool;
+mod terminal_send;
 mod tool_choices;
 pub(crate) use limits::history::document as limits_history;
 mod conversation_checklist;
@@ -103,6 +106,7 @@ mod wheel_hint;
 pub(crate) use crate::tabs;
 mod shell;
 mod terminal;
+mod terminal_keys;
 mod theme_picker;
 mod timing;
 mod usage_report;
@@ -123,10 +127,14 @@ use crate::{
 use app::{App, Effect, Request, Snapshot};
 use ratatui::{
     Terminal,
-    crossterm::event::{self, Event, KeyEventKind, MouseEventKind},
+    crossterm::event::{
+        self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+    },
 };
 use std::{
+    collections::VecDeque,
     io,
+    ops::ControlFlow,
     sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -168,8 +176,6 @@ pub(in crate::board) enum BoardEvent {
         revision: u64,
         cancellation: crate::runner::Cancellation,
     },
-    Migration(Option<String>),
-    CronMigration(String),
     /// The host could not say which agent runs the board, once at startup; the
     /// text is core's own error, shown instead of a bare sender prompt.
     CallerFailed(String),
@@ -182,6 +188,10 @@ pub(in crate::board) enum BoardEvent {
     IdleAlert(idle_alert_editor::Completed),
     Orchestration(orchestration::write::Completed),
     Input(Event),
+    ReadyKeys {
+        keys: Vec<KeyEvent>,
+        split: bool,
+    },
     InputClosed,
     Snapshot {
         cancellation: crate::runner::Cancellation,
@@ -300,6 +310,7 @@ pub(in crate::board) enum BoardEvent {
         config: Result<Config, String>,
         board_pane: Option<String>,
     },
+    ProvidersRead(Result<settings::Providers, &'static str>),
     TokenWindowSaved(Result<Config, String>),
     /// A quiet cache publication; it owns no user action or progress notice.
     ViewStatePublished,
@@ -318,6 +329,11 @@ pub(in crate::board) enum BoardEvent {
     OfflineResume(offline_resume::Completed),
     /// The running versions, read once at start; they own no user action or progress notice.
     VersionsRead(Option<versions::Versions>),
+    DriverKeysRead {
+        anchor: Option<ratatui::layout::Rect>,
+        result: Result<crate::hotkeys::KeyObservation, SquadError>,
+    },
+    DriverKeySaved(Result<Option<String>, SquadError>),
     /// Inside tmux, the root `WheelUpPane` binding sends wheel-up to copy-mode (read once at start).
     WheelUpEscapes,
 }
@@ -327,8 +343,6 @@ impl BoardEvent {
         match self {
             Self::Standalone(_) => "Standalone",
             Self::ProviderAnswer(_) => "ProviderAnswer",
-            Self::Migration(_) => "Migration",
-            Self::CronMigration(_) => "CronMigration",
             Self::CallerFailed(_) => "CallerFailed",
             Self::Recovery(_) => "Recovery",
             Self::Checklist(_) => "Checklist",
@@ -366,6 +380,7 @@ impl BoardEvent {
             Self::Cron { .. } => "Cron",
             Self::Acted { .. } => "Acted",
             Self::Opened { .. } => "Opened",
+            Self::ProvidersRead(_) => "ProvidersRead",
             Self::TokenWindowSaved(_) => "TokenWindowSaved",
             Self::ViewStatePublished => "ViewStatePublished",
             Self::LocalUnreadPublished { .. } => "LocalUnreadPublished",
@@ -375,8 +390,11 @@ impl BoardEvent {
             Self::TerminalsDone(_) => "TerminalsDone",
             Self::OfflineResume(_) => "OfflineResume",
             Self::VersionsRead(_) => "VersionsRead",
+            Self::DriverKeysRead { .. } => "DriverKeysRead",
+            Self::DriverKeySaved(_) => "DriverKeySaved",
             Self::WheelUpEscapes => "WheelUpEscapes",
             Self::Input(Event::Key(_)) => "Input::Key",
+            Self::ReadyKeys { .. } => "ReadyKeys",
             Self::Input(Event::Mouse(_)) => "Input::Mouse",
             Self::Input(Event::Paste(_)) => "Input::Paste",
             Self::Input(Event::FocusGained) => "Input::FocusGained",
@@ -418,10 +436,33 @@ fn observe_navigation<C, T>(
     result
 }
 
-fn spawn_input(sender: Sender<BoardEvent>, mut filter: Option<terminal::background::ReplyFilter>) {
+fn spawn_input(
+    sender: Sender<BoardEvent>,
+    mut filter: Option<terminal::background::ReplyFilter>,
+    registration: Option<std::sync::Weak<crate::hotkeys::Registration>>,
+) {
     std::thread::spawn(move || {
+        let mut used = Instant::now();
+        let mut keys = Vec::new();
+        let mut continued = false;
+        let flush = |keys: &mut Vec<KeyEvent>, split| {
+            keys.is_empty()
+                || sender
+                    .send(BoardEvent::ReadyKeys {
+                        keys: std::mem::take(keys),
+                        split,
+                    })
+                    .is_ok()
+        };
         loop {
-            match event::poll(INPUT_WAIT) {
+            // Keep a ready text run together before publishing it to the UI
+            // thread. A receiver draining one key at a time could outrun us.
+            let wait = if keys.is_empty() {
+                INPUT_WAIT
+            } else {
+                Duration::ZERO
+            };
+            match event::poll(wait) {
                 Ok(true) => {
                     let Ok(event) = event::read() else {
                         break;
@@ -431,12 +472,48 @@ fn spawn_input(sender: Sender<BoardEvent>, mut filter: Option<terminal::backgrou
                         None => vec![event],
                     };
                     for event in events {
-                        if sender.send(BoardEvent::Input(event)).is_err() {
+                        let action = matches!(
+                            event,
+                            Event::Key(_)
+                                | Event::Paste(_)
+                                | Event::FocusGained
+                                | Event::Mouse(ratatui::crossterm::event::MouseEvent {
+                                    kind: ratatui::crossterm::event::MouseEventKind::Down(_),
+                                    ..
+                                })
+                        );
+                        if action
+                            && used.elapsed() >= Duration::from_secs(1)
+                            && let Some(board) =
+                                registration.as_ref().and_then(std::sync::Weak::upgrade)
+                        {
+                            board.touch();
+                            used = Instant::now();
+                        }
+                        if let Event::Key(key) = event
+                            && queued_text_char(key)
+                                .is_some_and(|ch| ch != '\n' || !keys.is_empty())
+                        {
+                            if keys.len() == EVENT_BATCH_LIMIT {
+                                if !flush(&mut keys, true) {
+                                    return;
+                                }
+                                continued = true;
+                            }
+                            keys.push(key);
+                            continue;
+                        }
+                        if !flush(&mut keys, std::mem::take(&mut continued))
+                            || sender.send(BoardEvent::Input(event)).is_err()
+                        {
                             return;
                         }
                     }
                 }
                 Ok(false) => {
+                    if !flush(&mut keys, std::mem::take(&mut continued)) {
+                        return;
+                    }
                     if let Some(filter) = &mut filter {
                         for event in filter.expire(Instant::now()) {
                             if sender.send(BoardEvent::Input(event)).is_err() {
@@ -448,7 +525,9 @@ fn spawn_input(sender: Sender<BoardEvent>, mut filter: Option<terminal::backgrou
                 Err(_) => break,
             }
         }
-        let _ = sender.send(BoardEvent::InputClosed);
+        if flush(&mut keys, continued) {
+            let _ = sender.send(BoardEvent::InputClosed);
+        }
     });
 }
 
@@ -464,6 +543,7 @@ pub(super) enum ActionOutcome {
         )>,
     ),
     Workspace(Box<Result<crate::membership::Outcome, crate::core::SquadError>>),
+    DeleteSquadLeadPreview(Box<workspace::delete_squad::LeadPreview>),
     RenameMember(Box<workspace::rename_member::Completed>),
     CloseMember(Box<workspace::close_member::Completed>),
     Message(String),
@@ -478,6 +558,7 @@ pub(super) enum ActionOutcome {
     LabelEdit(Box<Result<crate::config::OpsPreferences, String>>),
     Send(Box<conversation::outgoing::Completed>),
     SendNow(Box<conversation::SendNowDone>),
+    Held(Box<digest::held::Done>),
     KeptShow {
         member_id: String,
         result: Result<kept_replies::KeptReplyDetail, String>,
@@ -486,6 +567,14 @@ pub(super) enum ActionOutcome {
         member_id: String,
         key: String,
         result: Result<String, String>,
+    },
+    KeptAdd {
+        member_id: String,
+        result: Result<kept_replies::KeptReplySummary, crate::core::SquadError>,
+    },
+    TerminalSendAnswer {
+        request: String,
+        result: Result<serde_json::Value, crate::core::SquadError>,
     },
     Status(Box<crate::membership::status_update::Outcome>),
     /// Core agreed that the person at the board may change a member's digest.
@@ -537,6 +626,14 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
         Request::CronPreview(task) => {
             return Ok(ActionOutcome::CronPreview(Box::new(
                 cronboard::preview::run(*task, jiff::Timestamp::now().as_millisecond()),
+            )));
+        }
+        Request::DeleteSquadLeadPreview(room) => {
+            let result = room
+                .admit(core)
+                .and_then(|_| crate::membership::publish::preview_after_delete(core, &room.id));
+            return Ok(ActionOutcome::DeleteSquadLeadPreview(Box::new(
+                workspace::delete_squad::LeadPreview { room, result },
             )));
         }
         Request::WorkspaceOperation(change) => {
@@ -723,6 +820,9 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
                 conversation::SendNowDone { request, outcome },
             )));
         }
+        Request::Held(want) => {
+            return Ok(ActionOutcome::Held(Box::new(digest::held::run(core, want))));
+        }
         Request::KeptShow { member_id, key } => {
             return Ok(ActionOutcome::KeptShow {
                 member_id,
@@ -736,8 +836,20 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
                 key,
             });
         }
+        Request::KeptAdd { member_id, key } => {
+            return Ok(ActionOutcome::KeptAdd {
+                member_id,
+                result: kept_replies::add(core, &key),
+            });
+        }
+        Request::TerminalSendAnswer { request, allow } => {
+            return Ok(ActionOutcome::TerminalSendAnswer {
+                result: terminal_send::answer(core, &request, allow),
+                request,
+            });
+        }
         Request::MemberPlacement(save) => {
-            let result = crate::migration::state_root(core)
+            let result = crate::paths::state_root(core)
                 .map_err(|error| error.message)
                 .and_then(|root| save.write(&root));
             return Ok(ActionOutcome::MemberPlacement(Box::new((*save, result))));
@@ -832,6 +944,127 @@ fn coalesce_wheel(
     (effect, None)
 }
 
+/// Yield to paint and timers even while producers keep the queue full.
+const EVENT_BATCH_LIMIT: usize = 1024;
+
+fn is_plain_text(event: &BoardEvent) -> bool {
+    match event {
+        BoardEvent::Input(Event::Paste(_)) => true,
+        BoardEvent::Input(Event::Key(key)) => printable(*key).is_some(),
+        _ => false,
+    }
+}
+
+fn printable(key: KeyEvent) -> Option<char> {
+    match key.code {
+        KeyCode::Char(ch)
+            if key.kind == KeyEventKind::Press
+                && !ch.is_control()
+                && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+        {
+            Some(ch)
+        }
+        _ => None,
+    }
+}
+
+fn queued_text_char(key: KeyEvent) -> Option<char> {
+    match (key.kind, key.code, key.modifiers) {
+        (KeyEventKind::Press, KeyCode::Enter, KeyModifiers::NONE)
+        // Crossterm decodes raw LF as Ctrl+J.
+        | (KeyEventKind::Press, KeyCode::Char('j'), KeyModifiers::CONTROL) => Some('\n'),
+        _ => printable(key),
+    }
+}
+
+fn queued_paste(keys: &[KeyEvent], split: bool) -> Option<String> {
+    let mut text = String::new();
+    let mut text_end = 0;
+    let mut after_enter = false;
+    for &key in keys {
+        if let Some(ch) = queued_text_char(key)
+            && !(after_enter && key.code == KeyCode::Char('j') && ch == '\n')
+        {
+            text.push(ch);
+            if ch != '\n' {
+                text_end = text.len();
+            }
+        }
+        // CR followed by raw LF represents one break.
+        after_enter = key.code == KeyCode::Enter;
+    }
+    // Use the body to distinguish a typed line plus Enter from a paste. Once
+    // classified, the whole paste, including any final line breaks, is data.
+    let body = &text[..text_end];
+    (split || body.contains('\n') || composer::paste::should_fold(body)).then_some(text)
+}
+
+fn expand_ready_keys(
+    app: &App,
+    keys: Vec<KeyEvent>,
+    split: bool,
+    pending: &mut VecDeque<BoardEvent>,
+) -> usize {
+    let talk = app
+        .input
+        .as_ref()
+        .is_some_and(|input| matches!(input.compose, app::Compose::Talk { .. }))
+        && !app.framed()
+        && app.terminals.typing().is_none()
+        && !app.modal_open();
+    if talk && let Some(text) = queued_paste(&keys, split) {
+        pending.push_back(BoardEvent::Input(Event::Paste(text)));
+        return keys.len();
+    }
+    pending.extend(
+        keys.into_iter()
+            .map(|key| BoardEvent::Input(Event::Key(key))),
+    );
+    1
+}
+
+fn apply_ready_events(
+    app: &mut App,
+    stop: &AtomicUsize,
+    input: &Receiver<BoardEvent>,
+    wait: Duration,
+    deferred: &mut VecDeque<BoardEvent>,
+    mut apply: impl FnMut(
+        &mut App,
+        Result<BoardEvent, RecvTimeoutError>,
+        &mut VecDeque<BoardEvent>,
+    ) -> ControlFlow<Option<i32>, bool>,
+) -> ControlFlow<Option<i32>> {
+    let mut received = deferred
+        .pop_front()
+        .map_or_else(|| input.recv_timeout(wait), Ok);
+    let mut remaining = EVENT_BATCH_LIMIT;
+    loop {
+        let consumed = if let Ok(BoardEvent::ReadyKeys { keys, split }) = received {
+            let consumed = expand_ready_keys(app, keys, split, deferred);
+            received = Ok(deferred.pop_front().expect("ready keys are nonempty"));
+            consumed
+        } else {
+            1
+        };
+        let batchable = observe_navigation(
+            app,
+            received,
+            |received| received.as_ref().ok().map(BoardEvent::trace_cause),
+            |app, received| apply(app, received, deferred),
+        )?;
+        remaining = remaining.saturating_sub(consumed);
+        if !batchable || remaining == 0 || terminal::stop_signal(stop).is_some() {
+            break;
+        }
+        let Some(next) = deferred.pop_front().or_else(|| input.try_recv().ok()) else {
+            break;
+        };
+        received = Ok(next);
+    }
+    ControlFlow::Continue(())
+}
+
 fn reload_interval(app: &App) -> Option<Duration> {
     app.view
         .as_ref()
@@ -873,8 +1106,8 @@ fn session(
     // The terminal may have dropped the mouse request; it is asked for again
     // before the next frame, or at the end of this turn when none is due.
     let mut capture_lost = false;
-    // The event that ended a wheel burst; it is the next turn's first event.
-    let mut deferred: Option<BoardEvent> = None;
+    // Geometry-sensitive input waits for the pending frame without losing its place in the queue.
+    let mut deferred = VecDeque::new();
     let mut wanted: Option<usage_report::Request> = None;
     // The labels reader was started with the window the app opens with.
     let mut labels_published = crate::labels::ReadDemand {
@@ -999,7 +1232,10 @@ fn session(
             dirty = true;
         }
         // The footer names a waiting reload, so a new one repaints.
-        dirty |= app.standalone.tick(now);
+        if app.standalone.tick(now) {
+            app.sync_talk_run_card();
+            dirty = true;
+        }
         dirty |= app.expire_notice(now);
         dirty |= app.expire_fence_copy(now);
         dirty |= app.reload.poll(now);
@@ -1023,7 +1259,7 @@ fn session(
         // Window or Digest visibility changes wake the same reader; member selection does not.
         let labels_want = crate::labels::ReadDemand {
             window: app.digest_window(),
-            digest_visible: app.shell.tab == shell::OpsTab::Digest,
+            digest_visible: app.shell.tab == shell::OpsTab::Activity,
         };
         if labels_want != labels_published {
             labels_published = labels_want;
@@ -1035,7 +1271,7 @@ fn session(
             usage_wants(want.clone());
             wanted = want;
         }
-        if app.shell.tab == shell::OpsTab::Orchestration {
+        if app.shell.tab == shell::OpsTab::Activity {
             dirty |= app.orchestration.tick(crate::status::now_ms());
             // The board search is the members filter here; Core matches it.
             let members = app.search.as_str().trim().to_owned();
@@ -1106,7 +1342,14 @@ fn session(
                     timing.drawn(app.current.as_deref(), usable);
                 }
             }
-            dirty = false;
+            dirty = match app.advance_kept_jump() {
+                Some(Effect::Act(request)) => {
+                    submit(app, lane::Job::Act(request));
+                    true
+                }
+                Some(_) => true,
+                None => false,
+            };
         }
         let identity = app.selected_read();
         if let refresh::SelectedRequest::Ready(requested) = &app.selected_request
@@ -1149,29 +1392,30 @@ fn session(
         if let Some(interval) = interval {
             wait = wait.min(interval.saturating_sub(refreshed.elapsed()));
         }
-        let received = match deferred.take() {
-            Some(event) => Ok(event),
-            None => input.recv_timeout(wait),
-        };
-        if matches!(received, Ok(BoardEvent::Input(_))) {
-            last_input = Instant::now();
-        }
-        let outcome = observe_navigation(
+        let outcome = apply_ready_events(
             app,
-            received,
-            |received| received.as_ref().ok().map(BoardEvent::trace_cause),
-            |app, received| {
+            stop,
+            input,
+            wait,
+            &mut deferred,
+            // Apply each event and dispatch its effects before taking the next event.
+            |app, received, deferred| {
+                let batchable = received.as_ref().is_ok_and(is_plain_text)
+                    && !app.framed()
+                    && app.terminals.typing().is_none()
+                    && !app.modal_open()
+                    && (app.is_searching() || app.reference_editor().is_some());
+                let received = match received {
+                    Ok(event) if dirty && !batchable => {
+                        deferred.push_front(event);
+                        return ControlFlow::Continue(false);
+                    }
+                    other => other,
+                };
+                if matches!(received, Ok(BoardEvent::Input(_))) {
+                    last_input = Instant::now();
+                }
                 let effect = match received {
-                    Ok(BoardEvent::Migration(notice)) => {
-                        app.migration_notice = notice;
-                        dirty = true;
-                        Effect::None
-                    }
-                    Ok(BoardEvent::CronMigration(notice)) => {
-                        app.set_notice(Some(notice), false);
-                        dirty = true;
-                        Effect::None
-                    }
                     Ok(BoardEvent::CallerFailed(why)) => {
                         app.caller_failure = Some(why);
                         Effect::None
@@ -1297,7 +1541,14 @@ fn session(
                             && app.selected_read()
                                 == Some(refresh::SelectedRead::Orchestration(read.clone()))
                         {
+                            let held = app.orchestration.selected_pair_is_held();
                             app.orchestration.apply(read, observation);
+                            if !held && app.orchestration.selected_pair_is_held() {
+                                app.set_notice(
+                                    Some("Talk limit holding messages · r release".into()),
+                                    false,
+                                );
+                            }
                             dirty = true;
                         }
                         Effect::None
@@ -1489,6 +1740,9 @@ fn session(
                         Effect::None
                     }
                     Ok(BoardEvent::Labels(supplied)) => {
+                        if let Some(notice) = activity_tab::delivery_notice(app, &supplied) {
+                            app.set_notice(Some(notice), false);
+                        }
                         app.overview_rows.borrow_mut().clear();
                         dirty |= app.labels != supplied;
                         app.labels = supplied;
@@ -1541,7 +1795,9 @@ fn session(
                         if sends
                             && !matches!(
                                 &outcome,
-                                Ok(ActionOutcome::Send(_) | ActionOutcome::SendNow(_))
+                                Ok(ActionOutcome::Send(_)
+                                    | ActionOutcome::SendNow(_)
+                                    | ActionOutcome::Held(_))
                             )
                         {
                             app.finish_draft(outcome.is_ok());
@@ -1550,6 +1806,9 @@ fn session(
                             Ok(ActionOutcome::CronPreview(outcome)) => {
                                 let (task, result) = *outcome;
                                 app.cron_review_ready(task, result);
+                            }
+                            Ok(ActionOutcome::DeleteSquadLeadPreview(preview)) => {
+                                app.finished_delete_squad_lead_preview(*preview);
                             }
                             Ok(ActionOutcome::Workspace(outcome)) => {
                                 app.finished_workspace(*outcome)
@@ -1578,6 +1837,7 @@ fn session(
                             }
                             Ok(ActionOutcome::Send(completed)) => app.finished_send(*completed),
                             Ok(ActionOutcome::SendNow(done)) => app.finished_send_now(*done),
+                            Ok(ActionOutcome::Held(done)) => app.finished_held(*done),
                             Ok(ActionOutcome::KeptShow { member_id, result }) => {
                                 app.finished_kept_show(&member_id, result);
                             }
@@ -1588,11 +1848,17 @@ fn session(
                             }) => {
                                 app.finished_kept_remove(&member_id, &key, result);
                             }
+                            Ok(ActionOutcome::KeptAdd { member_id, result }) => {
+                                app.finished_kept_add(&member_id, result);
+                            }
+                            Ok(ActionOutcome::TerminalSendAnswer { request, result }) => {
+                                app.finished_terminal_send(&request, result);
+                            }
                             Ok(ActionOutcome::Digest(granted)) => app.open_digest(*granted),
                             Err(error) => app.finished(Err(error)),
                         }
                         if jumped && app.popup && app.unread.writer.failure().is_none() {
-                            return std::ops::ControlFlow::Break(None);
+                            return ControlFlow::Break(None);
                         }
                         if sends {
                             revision += 1;
@@ -1620,7 +1886,13 @@ fn session(
                             (lane::Opening::Settings, Ok(config)) => app
                                 .open_settings(config)
                                 .map_err(|error| error.message)
-                                .map(|()| true),
+                                .map(|()| {
+                                    if let Some(settings) = &mut app.settings {
+                                        settings.begin_providers();
+                                        io(lane::Job::ReadProviders);
+                                    }
+                                    true
+                                }),
                             (lane::Opening::SquadSettings(squad), Ok(config)) => app
                                 .open_settings_in(config, Some(&squad))
                                 .map_err(|error| error.message)
@@ -1657,6 +1929,13 @@ fn session(
                             }
                             Err(error) => app.finished(Err(error)),
                         }
+                        Effect::None
+                    }
+                    Ok(BoardEvent::ProvidersRead(result)) => {
+                        dirty |= app
+                            .settings
+                            .as_mut()
+                            .is_some_and(|settings| settings.finish_providers(result));
                         Effect::None
                     }
                     Ok(BoardEvent::TokenWindowSaved(result)) => {
@@ -1720,6 +1999,32 @@ fn session(
                         dirty = true;
                         Effect::None
                     }
+                    Ok(BoardEvent::DriverKeysRead { anchor, result }) => {
+                        if let Ok(status) = result {
+                            let first = app.driver_keys.is_none();
+                            let show_guide = status.show_guide;
+                            app.driver_keys = Some(status);
+                            if let Some(anchor) = anchor
+                                && app.menu.as_ref().is_some_and(|menu| {
+                                    menu.anchor == Some(anchor) && menu.title == "Terminal keys"
+                                })
+                            {
+                                app.open_driver_keys(anchor);
+                            } else if first && show_guide && !app.modal_open() {
+                                app.edit_terminal_key("back", true);
+                            }
+                        } else if let Err(error) = result {
+                            app.set_notice(Some(error.message), true);
+                        }
+                        dirty = true;
+                        Effect::None
+                    }
+                    Ok(BoardEvent::DriverKeySaved(result)) => {
+                        app.in_flight = app.in_flight.saturating_sub(1);
+                        app.terminal_key_saved(result);
+                        dirty = true;
+                        Effect::RefreshDriverKeys
+                    }
                     Ok(BoardEvent::WheelUpEscapes) => {
                         app.wheel_up_escapes();
                         dirty = true;
@@ -1755,7 +2060,7 @@ fn session(
                                         app.mouse(event, Instant::now())
                                     })
                                 });
-                            deferred = next;
+                            deferred.extend(next);
                             effect
                         }
                     }
@@ -1781,18 +2086,23 @@ fn session(
                         Effect::None
                     }
                     Ok(BoardEvent::InputClosed) | Err(RecvTimeoutError::Disconnected) => {
-                        return std::ops::ControlFlow::Break(Some(
+                        return ControlFlow::Break(Some(
                             terminal::stop_signal(stop).unwrap_or(HANGUP),
                         ));
                     }
                     Ok(_) | Err(RecvTimeoutError::Timeout) => Effect::None,
                 };
+                let effect = if effect == Effect::None {
+                    app.dispatch_queued_run_result()
+                } else {
+                    effect
+                };
                 match effect {
                     Effect::Foreground(command) => {
                         app.foreground = Some(command);
-                        return std::ops::ControlFlow::Break(None);
+                        return ControlFlow::Break(None);
                     }
-                    Effect::Quit => return std::ops::ControlFlow::Break(None),
+                    Effect::Quit => return ControlFlow::Break(None),
                     Effect::Load(squad) => {
                         revision += 1;
                         app.selected_request = refresh::SelectedRequest::AwaitingSnapshot;
@@ -1850,6 +2160,18 @@ fn session(
                             app.host_action_selection(),
                         ))),
                     ),
+                    Effect::DriverKeys(anchor) => io(lane::Job::DriverKeys {
+                        driver: app.driver,
+                        anchor: Some(anchor),
+                    }),
+                    Effect::RefreshDriverKeys => io(lane::Job::DriverKeys {
+                        driver: app.driver,
+                        anchor: None,
+                    }),
+                    Effect::SaveDriverKey(save) => submit(app, lane::Job::SaveDriverKey(save)),
+                    Effect::CloseDriverKeys | Effect::CopyDriverInstructions => {
+                        unreachable!("handled by the terminal keys dialog")
+                    }
                     Effect::SaveSetting => {
                         if app.settings.as_mut().is_some_and(|overlay| overlay.save()) {
                             app.settings_preview();
@@ -1945,7 +2267,10 @@ fn session(
                             }
                         }
                     }
-                    Effect::Standalone(task) => io(lane::Job::Standalone(task)),
+                    Effect::Standalone(task) => {
+                        app.sync_talk_run_card();
+                        io(lane::Job::Standalone(task));
+                    }
                     Effect::Act(action) => {
                         let job = if let Some(ticket) = app.outgoing_ticket(&action) {
                             lane::Job::Send {
@@ -1963,10 +2288,13 @@ fn session(
                     }
                     Effect::None => {}
                 }
-                std::ops::ControlFlow::Continue(())
+                let modal = app.modal_open();
+                capture_lost |= modal_was_open && !modal;
+                modal_was_open = modal;
+                ControlFlow::Continue(batchable)
             },
         );
-        if let std::ops::ControlFlow::Break(signal) = outcome {
+        if let ControlFlow::Break(signal) = outcome {
             return Ok(signal);
         }
         // A snapshot may change the interval, including turning reload off.
@@ -1988,11 +2316,6 @@ fn session(
             // request: the periodic refresh asks again (a few idempotent bytes, no frame).
             capture_lost = true;
         }
-        // A closed overlay or menu is the last moment the board can be sure the
-        // terminal still reports the mouse.
-        let modal = app.modal_open();
-        capture_lost |= modal_was_open && !modal;
-        modal_was_open = modal;
         if std::mem::take(&mut capture_lost) {
             reassert_mouse()?;
         }
@@ -2081,7 +2404,6 @@ pub fn run(
     let startup = trace.as_ref().map(timing::Trace::startup);
     terminal::restore_before_panic_reports();
     let stop = terminal::stop_requested().map_err(failed)?;
-    core.paths.use_board_notices();
     // The state a reload left for this pid, consumed whether or not it is used.
     let now_ms = crate::status::now_ms();
     let resume = resume::directory()
@@ -2131,7 +2453,8 @@ pub fn run(
     // The worker's setup reads (caller identity, config location) overlap the config
     // read and the terminal's background query. Loads build looks from that
     // background, so the first request waits until `configure_background` has run.
-    let invoker_tmux = effects::tmux_socket().is_some();
+    let driver = crate::config::KeyDriver::current();
+    let invoker_tmux = driver == crate::config::KeyDriver::Tmux;
     let worker = refresh::Worker::spawn(core.clone(), invoker_tmux, events.clone(), trace.clone());
     let mut config = timing::measure(startup.as_ref(), "startup.Config::load", || {
         Config::load(&core)
@@ -2178,13 +2501,13 @@ pub fn run(
         .map(|reply| terminal::background::ReplyFilter::seed(&reply.received, Instant::now()));
     let keyboard_enhanced = guard.enable_keyboard_enhancement().map_err(failed)?;
     links.enable(hyperlinks::detect());
-    let mut app = App::new(squad);
+    let mut app = App::with_glyphs(squad, tmt_cli_style::Glyphs::current());
     app.standalone.start(
         std::env::current_dir()
             .ok()
             .and_then(|path| path.into_os_string().into_string().ok()),
     );
-    let placement = crate::migration::state_root(&core)
+    let placement = crate::paths::state_root(&core)
         .map_err(|error| error.message)
         .and_then(|root| workspace::placement::Placements::load(&root));
     let placement_notice = match placement {
@@ -2200,7 +2523,7 @@ pub fn run(
         move |delivery| events.send(BoardEvent::FileInfo(delivery)).is_ok()
     }));
     app.keyboard_enhanced = keyboard_enhanced;
-    app.invoker_tmux = invoker_tmux;
+    app.driver = driver;
     app.terminal.set_connect(Box::new({
         let events = events.clone();
         move |epoch, address| {
@@ -2225,24 +2548,13 @@ pub fn run(
     app.workspace.visibility.scope = scope.into_iter().map(|squad| squad.room_id).collect();
     app.timing = trace.map(timing::Ui::new);
     app.navigation_trace = timing::Trace::navigation_from_env(&timing_reports);
-    app.migration_notice = core.paths.board_notice();
     app.set_notice(
-        crate::migration::paths(&core, None)?
-            .notice
-            .filter(|_| app.migration_notice.is_none())
-            .or_else(|| config.obsolete_work_notice().map(str::to_owned))
+        config
+            .obsolete_work_notice()
+            .map(str::to_owned)
             .or_else(|| config.obsolete_board_notice().map(str::to_owned))
             .or(startup_notice)
-            .or(placement_notice)
-            .or_else(|| {
-                crate::hotkeys::offer_once(&config, invoker_tmux)
-                    .or_else(|| {
-                        crate::hotkeys::herdr_offer_once(
-                            !invoker_tmux && std::env::var_os("HERDR_PANE_ID").is_some(),
-                        )
-                    })
-                    .map(str::to_owned)
-            }),
+            .or(placement_notice),
         false,
     );
     app.initial_look = Some(crate::look::Look::new(initial_theme));
@@ -2266,6 +2578,7 @@ pub fn run(
     // The labels read in the background; nothing waits for it, and a source that
     // does not answer simply never shows. Dropping it ends the thread. The first read
     // already uses the window the app opens with.
+    app.labels.digest_source = crate::labels::DigestLabelRead::initial(&label_sources);
     let labels = crate::labels::Reader::spawn(
         &core,
         label_sources,
@@ -2288,9 +2601,23 @@ pub fn run(
             let _ = events.send(BoardEvent::WheelUpEscapes);
         });
     }
-    spawn_input(events, filter);
+    let board_registration = crate::hotkeys::Registration::open(
+        &core,
+        app.workspace.visibility.scope.first().cloned(),
+        popup,
+    )
+    .map(std::sync::Arc::new);
+    spawn_input(
+        events,
+        filter,
+        board_registration.as_ref().map(std::sync::Arc::downgrade),
+    );
     app.unread.local.start();
     lane.submit(lane::Job::Versions);
+    lane.submit(lane::Job::DriverKeys {
+        driver,
+        anchor: None,
+    });
     if let Some(task) = app.offline_resume_start() {
         lane.submit(lane::Job::OfflineResume(task));
     }
@@ -2302,6 +2629,13 @@ pub fn run(
         |revision, identity| worker.selected(revision, identity),
         |task| worker.checklist(task),
         |job| {
+            if let lane::Job::Standalone(standalone::Task::DiscardAndTarget(generation, identity)) =
+                job
+            {
+                lane.submit(lane::Job::Standalone(standalone::Task::Discard));
+                worker.standalone_read(standalone::Task::Target(generation, identity));
+                return;
+            }
             if let lane::Job::Standalone(
                 task @ (standalone::Task::Target(..)
                 | standalone::Task::Saved(
@@ -2343,6 +2677,7 @@ pub fn run(
     );
     // Restore first, whatever happened; then report the session's outcome.
     let restored = guard.restore();
+    drop(board_registration);
     lane.finish();
     // Also reports a failed queued acknowledgment whose event the UI never consumed.
     // A last admitted draw drains once; failure alone never starts a retry.
@@ -3039,7 +3374,7 @@ mod tests {
                     events
                         .send(acted(false, true, Ok("Workspace preferences saved.")))
                         .unwrap();
-                    // A value row keeps the ? panel open; Esc closes it before the board's `z`.
+                    // A value row keeps the ? panel open; Esc closes it before the board's `J`.
                     events.send(key(KeyCode::Esc)).unwrap();
                     events.send(key(KeyCode::Char('z'))).unwrap();
                 }
@@ -3247,24 +3582,20 @@ mod tests {
                         board_pane: None,
                     })
                     .unwrap();
-                for code in [
-                    KeyCode::Down,
-                    KeyCode::Enter,
-                    KeyCode::Esc,
-                    KeyCode::Char('q'),
-                ] {
-                    events.send(key(code)).unwrap();
-                }
             },
             |app| {
                 if let Some(picker) = &app.theme_picker {
                     if !changed {
                         std::fs::write(&path, "# external edit\n").unwrap();
                         changed = true;
+                        events.send(key(KeyCode::Down)).unwrap();
+                        events.send(key(KeyCode::Enter)).unwrap();
                     }
                     if let Some(notice) = &picker.notice {
                         assert!(notice.contains("changed") && notice.contains("retry"));
                         failure_shown = true;
+                        events.send(key(KeyCode::Esc)).unwrap();
+                        events.send(key(KeyCode::Char('q'))).unwrap();
                     }
                 }
                 Ok(())
@@ -3373,7 +3704,7 @@ print(json.dumps(out))
     fn an_overlay_is_requested_once_while_its_config_is_still_loading() {
         let mut app = theme_board();
         let (events, input) = channel();
-        for code in [KeyCode::Char('T'), KeyCode::Char('T'), KeyCode::Char('q')] {
+        for code in [KeyCode::Char('T'), KeyCode::Char('T')] {
             events.send(key(code)).unwrap();
         }
         let jobs = std::cell::Cell::new(0);
@@ -3388,6 +3719,9 @@ print(json.dumps(out))
             |_| jobs.set(jobs.get() + 1),
             |app| {
                 notices.push(app.notice.clone());
+                if app.notice.as_deref() == Some("Still working on the previous request.") {
+                    events.send(key(KeyCode::Char('q'))).unwrap();
+                }
                 Ok(())
             },
         )
@@ -3546,6 +3880,9 @@ print(json.dumps(out))
                 |app| {
                     draws.set(draws.get() + 1);
                     paint(app, &mut terminal);
+                    if app.shell.tab == shell::OpsTab::Activity {
+                        events.send(key(KeyCode::Char('q'))).unwrap();
+                    }
                     Ok(())
                 },
                 |job| {
@@ -3561,7 +3898,6 @@ print(json.dumps(out))
                                 KeyCode::Down,
                                 KeyCode::Up,
                                 KeyCode::Char('2'),
-                                KeyCode::Char('q'),
                             ] {
                                 events.send(key(code)).unwrap();
                             }
@@ -3580,7 +3916,11 @@ print(json.dumps(out))
                     .collect::<Vec<_>>(),
                 [Some(expected)]
             );
-            assert!(draws.get() >= 3);
+            assert_eq!(
+                draws.get(),
+                5,
+                "opening draw and a frame per navigation key"
+            );
         });
     }
 
@@ -4593,6 +4933,412 @@ print(json.dumps(out))
         let (asked, frames, _) = run(vec![], Some(Duration::from_millis(20)));
         assert!(asked >= 3, "each refresh tick asks again, asked {asked}");
         assert_eq!(frames, 1, "ticks are not paint changes");
+    }
+
+    fn talk_batch_board() -> App {
+        let mut app = app::workspace::tests::board();
+        app.view.as_mut().unwrap().refresh = None;
+        app.skills.hold(app::workspace::tests::MEMBER, None);
+        app::workspace::tests::focus_talk_fixture(&mut app);
+        assert_eq!(app.focus_composer(), Effect::None);
+        assert!(app.input.is_some());
+        app
+    }
+
+    pub(in crate::board) fn run_input_batch(
+        app: &mut App,
+        events: impl IntoIterator<Item = BoardEvent>,
+        io: impl Fn(lane::Job),
+        draw: impl FnMut(&mut App) -> io::Result<()>,
+    ) {
+        let (sender, input) = channel();
+        for event in events {
+            sender.send(event).unwrap();
+        }
+        sender.send(BoardEvent::InputClosed).unwrap();
+        assert_eq!(
+            session(
+                app,
+                &AtomicUsize::new(0),
+                &input,
+                |_, _, _, _| {},
+                |_, _| {},
+                |_| {},
+                io,
+                draw,
+            )
+            .unwrap(),
+            Some(HANGUP)
+        );
+    }
+
+    #[test]
+    fn only_printable_key_presses_and_paste_qualify_as_text() {
+        let press = |code, modifiers| BoardEvent::Input(Event::Key(KeyEvent::new(code, modifiers)));
+        assert!(is_plain_text(&press(
+            KeyCode::Char('a'),
+            KeyModifiers::NONE
+        )));
+        assert!(is_plain_text(&press(
+            KeyCode::Char('A'),
+            KeyModifiers::SHIFT
+        )));
+        assert!(is_plain_text(&BoardEvent::Input(Event::Paste(
+            "a\nb".into()
+        ))));
+        for modifiers in [
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+            KeyModifiers::SUPER,
+        ] {
+            assert!(!is_plain_text(&press(KeyCode::Char('a'), modifiers)));
+        }
+        for code in [
+            KeyCode::Char('\t'),
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::PageUp,
+        ] {
+            assert!(!is_plain_text(&press(code, KeyModifiers::NONE)));
+        }
+    }
+
+    #[test]
+    fn ready_keys_draw_once_per_batch_in_queue_order_even_over_the_budget() {
+        for (count, boundaries) in [
+            (611, vec![0, 611]),
+            (
+                EVENT_BATCH_LIMIT + 13,
+                vec![0, EVENT_BATCH_LIMIT, EVENT_BATCH_LIMIT + 13],
+            ),
+        ] {
+            let mut app = talk_batch_board();
+            let text: String = ('a'..='z').cycle().take(count).collect();
+            let mut frames = Vec::new();
+            run_input_batch(
+                &mut app,
+                text.chars().map(|ch| key(KeyCode::Char(ch))),
+                no_io,
+                |app| {
+                    frames.push(app.input.as_ref().unwrap().text.as_str().to_owned());
+                    Ok(())
+                },
+            );
+            let expected: Vec<_> = boundaries.iter().map(|&end| &text[..end]).collect();
+            assert_eq!(frames, expected);
+        }
+    }
+
+    fn ready_keys(text: &str, split: bool) -> BoardEvent {
+        BoardEvent::ReadyKeys {
+            keys: text
+                .chars()
+                .map(|ch| match ch {
+                    '\r' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    '\n' => KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+                    _ => KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+                })
+                .collect(),
+            split,
+        }
+    }
+
+    #[test]
+    fn ready_talk_paste_preserves_text_without_sending_and_matches_direct_paste() {
+        for (keys, text, folds) in [
+            (
+                "one\rtwo\nthree\r\nfour".into(),
+                "one\ntwo\nthree\nfour".into(),
+                0,
+            ),
+            ("x".repeat(500), "x".repeat(500), 0),
+            ("漢".repeat(501), "漢".repeat(501), 1),
+            (["line"; 10].join("\r"), ["line"; 10].join("\n"), 0),
+            (["line"; 11].join("\r"), ["line"; 11].join("\n"), 1),
+        ] {
+            let mut app = talk_batch_board();
+            let mut direct = talk_batch_board();
+            assert_eq!(direct.paste(&text), Effect::None);
+            run_input_batch(&mut app, [ready_keys(&keys, false)], no_io, |_| Ok(()));
+            let editor = &app.input.as_ref().unwrap().text;
+            assert_eq!(editor.as_str(), text);
+            assert_eq!(editor.folds().len(), folds);
+            assert_eq!(editor, &direct.input.as_ref().unwrap().text);
+        }
+    }
+
+    #[test]
+    fn lone_enter_and_short_single_line_with_enter_send_once() {
+        for (queued, draft, expected) in [
+            (None, "existing draft", "existing draft"),
+            (Some("short\r"), "", "short"),
+        ] {
+            let mut app = talk_batch_board();
+            assert_eq!(app.paste(draft), Effect::None);
+            let events = [queued
+                .map(|text| ready_keys(text, false))
+                .unwrap_or_else(|| key(KeyCode::Enter))];
+            let sent = std::cell::RefCell::new(Vec::new());
+            run_input_batch(
+                &mut app,
+                events,
+                |job| {
+                    let lane::Job::Send {
+                        request: Request::Chat { text, .. },
+                        ..
+                    } = job
+                    else {
+                        panic!("unexpected job {job:?}");
+                    };
+                    sent.borrow_mut().push(text);
+                },
+                |_| Ok(()),
+            );
+            assert_eq!(*sent.borrow(), [expected]);
+        }
+    }
+
+    #[test]
+    fn ready_talk_paste_keeps_trailing_newlines_without_sending() {
+        for (keys, folds) in [
+            ("line\r".repeat(24), 1),
+            ("short\r\rnext\r\r".to_owned(), 0),
+            ("x".repeat(501) + "\r\r", 1),
+        ] {
+            let mut app = talk_batch_board();
+            run_input_batch(&mut app, [ready_keys(&keys, false)], no_io, |_| Ok(()));
+            let editor = &app.input.as_ref().unwrap().text;
+            assert_eq!(editor.as_str(), keys.replace('\r', "\n"));
+            assert_eq!(editor.folds().len(), folds);
+        }
+    }
+
+    #[test]
+    fn ready_talk_paste_yields_at_the_budget_and_keeps_the_break_before_the_next_chunk() {
+        let first = "a".repeat(EVENT_BATCH_LIMIT - 1) + "\r";
+        let last = "second chunk\r";
+        let mut app = talk_batch_board();
+        let mut frames = Vec::new();
+        run_input_batch(
+            &mut app,
+            [ready_keys(&first, true), ready_keys(last, true)],
+            no_io,
+            |app| {
+                frames.push(app.input.as_ref().unwrap().text.as_str().to_owned());
+                Ok(())
+            },
+        );
+        let first = first.replace('\r', "\n");
+        assert_eq!(
+            frames,
+            [
+                String::new(),
+                first.clone(),
+                first + &last.replace('\r', "\n")
+            ]
+        );
+    }
+
+    #[test]
+    fn another_editor_replays_ready_keys_as_keys_and_keeps_the_resize_barrier() {
+        let mut app = talk_batch_board();
+        app.ask("Status".into(), app::Compose::Workspace, "product".into());
+        let mut frames = Vec::new();
+        run_input_batch(
+            &mut app,
+            [
+                ready_keys(&"x".repeat(501), false),
+                BoardEvent::Input(Event::Resize(100, 30)),
+                ready_keys("y", false),
+            ],
+            no_io,
+            |app| {
+                let text = &app.input.as_ref().unwrap().text;
+                assert!(text.folds().is_empty());
+                frames.push(text.as_str().len());
+                Ok(())
+            },
+        );
+        assert_eq!(frames, [0, 501, 501, 502]);
+    }
+
+    #[test]
+    fn a_ready_paste_and_enter_keep_their_meaning_and_order() {
+        let mut app = talk_batch_board();
+        let paste = "test paste line\n".repeat(12);
+        let sent = std::cell::RefCell::new(Vec::new());
+        let frames = std::cell::RefCell::new(Vec::new());
+        run_input_batch(
+            &mut app,
+            [
+                key(KeyCode::Char('a')),
+                BoardEvent::Input(Event::Paste(paste.clone())),
+                key(KeyCode::Char('z')),
+                key(KeyCode::Enter),
+            ],
+            |job| {
+                let lane::Job::Send {
+                    request: Request::Chat { text, .. },
+                    ..
+                } = job
+                else {
+                    panic!("unexpected job {job:?}");
+                };
+                assert_eq!(frames.borrow().last(), Some(&format!("a{paste}z")));
+                sent.borrow_mut().push(text);
+            },
+            |app| {
+                frames.borrow_mut().push(
+                    app.input
+                        .as_ref()
+                        .map(|input| input.text.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
+                Ok(())
+            },
+        );
+        assert_eq!(*sent.borrow(), [format!("a{paste}z")]);
+        assert_eq!(frames.borrow().len(), 3, "opening, text batch, and Enter");
+    }
+
+    #[test]
+    fn queued_tab_and_page_keys_scroll_a_long_talk_message_to_both_ends() {
+        let mut app = talk_batch_board();
+        let body = (0..24)
+            .map(|line| format!("fold line {line:03}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        assert_eq!(app.paste(&body), Effect::None);
+        let Effect::Act(request) = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        else {
+            panic!("Enter must submit the Talk draft");
+        };
+        let ticket = app.outgoing_ticket(&request).expect("queued Talk message");
+        app.finished_send(conversation::outgoing::Completed {
+            ticket: Some(ticket),
+            outcome: Ok(crate::send::Accepted {
+                request: "req-long-body".into(),
+                disposition: crate::send::Disposition::Sent,
+                passthrough: true,
+                message_state: Some(crate::requests::DeliveryFeedback::new(
+                    crate::requests::FeedbackState::Delivered,
+                    "delivered",
+                )),
+                can_send_now: false,
+                working: false,
+                fallback: None,
+                warning: None,
+            }),
+            what: "Message".into(),
+            to: "worker".into(),
+        });
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.focus = 0;
+        let events = [key(KeyCode::Tab)]
+            .into_iter()
+            .chain((0..8).map(|_| key(KeyCode::PageUp)))
+            .chain([key(KeyCode::End)]);
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(160, 36)).unwrap();
+        let mut frames = Vec::new();
+        run_input_batch(&mut app, events, no_io, |app| {
+            terminal
+                .draw(|frame| {
+                    view::prepare(app, frame.area());
+                    view::render(frame, app);
+                })
+                .unwrap();
+            let screen: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            frames.push((
+                screen.contains("fold line 000"),
+                screen.contains("fold line 023"),
+            ));
+            Ok(())
+        });
+        assert_eq!(
+            frames.first(),
+            Some(&(false, true)),
+            "the message starts at its end"
+        );
+        assert!(
+            frames.contains(&(true, false)),
+            "Page Up reaches its first line"
+        );
+        assert_eq!(
+            frames.last(),
+            Some(&(false, true)),
+            "End returns to the latest line"
+        );
+    }
+
+    #[test]
+    fn dirty_input_draws_before_resize_and_click_uses_the_rebuilt_hit_map() {
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::{MouseButton, MouseEvent};
+
+        fn paint(board: &mut App, terminal: &mut Terminal<TestBackend>) {
+            terminal
+                .draw(|frame| {
+                    view::prepare(board, frame.area());
+                    view::render(frame, board);
+                })
+                .unwrap();
+        }
+
+        let paste = "line from the clipboard\n".repeat(12);
+        let mut expected = talk_batch_board();
+        assert_eq!(expected.paste(&paste), Effect::None);
+        paint(
+            &mut expected,
+            &mut Terminal::new(TestBackend::new(100, 30)).unwrap(),
+        );
+        let remove = expected.composer.paste_hits.borrow()[0].remove;
+
+        let mut app = talk_batch_board();
+        let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
+        let mut folds = Vec::new();
+        run_input_batch(
+            &mut app,
+            [
+                BoardEvent::Input(Event::Paste(paste)),
+                BoardEvent::Input(Event::Resize(100, 30)),
+                BoardEvent::Input(Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: remove.x,
+                    row: remove.y,
+                    modifiers: KeyModifiers::NONE,
+                })),
+            ],
+            no_io,
+            |app| {
+                let hit_count_before_draw = app.composer.paste_hits.borrow().len();
+                paint(app, &mut terminal);
+                folds.push(app.input.as_ref().unwrap().text.folds().len());
+                match folds.len() {
+                    2 => {
+                        assert_ne!(app.composer.paste_hits.borrow()[0].remove, remove);
+                        terminal.backend_mut().resize(100, 30);
+                    }
+                    3 => {
+                        assert_eq!(
+                            hit_count_before_draw, 0,
+                            "resize invalidated the old hit map"
+                        );
+                        assert_eq!(app.composer.paste_hits.borrow()[0].remove, remove);
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(folds, [0, 1, 1, 0]);
+        assert_eq!(app.input.as_ref().unwrap().text.as_str(), "");
     }
 
     fn wheel(kind: MouseEventKind, column: u16) -> ratatui::crossterm::event::MouseEvent {

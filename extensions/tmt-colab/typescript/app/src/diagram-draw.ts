@@ -6,6 +6,7 @@
  */
 import DOMPurify from 'dompurify';
 import mermaid from 'mermaid';
+import { EXTERNAL_DIAGRAM_STYLE } from './diagram-paint.js';
 import {
   DIAGRAM_EDGES,
   DIAGRAM_SOURCE_BYTES,
@@ -109,19 +110,15 @@ export function drawDiagram(id: string, source: string, theme: DiagramTheme): Pr
   return next;
 }
 
-/** A local reference (`#marker`), the only kind a drawn diagram keeps. */
-const LOCAL_URL = /url\(\s*['"]?(?!#)/i;
-
 /** The SVG with nothing that can run, link or load: no script, link, image, foreign HTML or use,
  * no event or href attribute, and no style or CSS that reaches outside the diagram. */
 function clean(svg: string): string {
   const purify = DOMPurify();
   purify.addHook('uponSanitizeAttribute', (_node, data) => {
-    if (LOCAL_URL.test(data.attrValue) || /@import|expression\(/i.test(data.attrValue))
-      data.keepAttr = false;
+    if (EXTERNAL_DIAGRAM_STYLE.test(data.attrValue)) data.keepAttr = false;
   });
   purify.addHook('uponSanitizeElement', (node, data) => {
-    if (data.tagName === 'style' && /@import|url\(\s*['"]?(?!#)/i.test(node.textContent ?? ''))
+    if (data.tagName === 'style' && EXTERNAL_DIAGRAM_STYLE.test(node.textContent ?? ''))
       node.textContent = '';
   });
   return purify.sanitize(svg, {

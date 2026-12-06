@@ -3,7 +3,6 @@ use super::{
     member_commands::{json_command, seed_member},
     *,
 };
-use tmt_remote::state::Layout;
 
 fn durable_rows(pilot: &Pilot) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
     let sql = rusqlite::Connection::open(pilot.root.join("state/remote/remote.db")).unwrap();
@@ -29,17 +28,15 @@ fn durable_rows(pilot: &Pilot) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
 }
 
 #[test]
-fn ambiguous_and_foreign_members_commands_refuse_without_durable_changes() {
+fn ambiguous_member_commands_refuse_without_durable_changes() {
     if super::test_isolation::isolated_case(
-        "member_failures::ambiguous_and_foreign_members_commands_refuse_without_durable_changes",
+        "member_failures::ambiguous_member_commands_refuse_without_durable_changes",
     ) {
         return;
     }
     let mut pilot = Pilot::new();
     let (first, member) = seed_member(&pilot);
     seed_member(&pilot);
-    let layout = Layout::open(&pilot.root.join("state")).unwrap();
-    tmt_remote::remote_catalog::add(&layout, "elsewhere", "http://127.0.0.1:9/").unwrap();
     let before = durable_rows(&pilot);
     for running in [false, true] {
         if running {
@@ -56,36 +53,9 @@ fn ambiguous_and_foreign_members_commands_refuse_without_durable_changes() {
                 "REMOTE_MEMBER_AMBIGUOUS"
             );
         }
-        for (selected, code) in [
-            ("elsewhere", "REMOTE_SELECTOR_LOCAL_REQUIRED"),
-            ("absent", "REMOTE_SELECTOR_NOT_FOUND"),
-        ] {
-            assert_eq!(
-                json_command(
-                    &pilot,
-                    &[
-                        "--remote",
-                        selected,
-                        "members",
-                        "remove-machine",
-                        &first.client_id,
-                        "--json"
-                    ],
-                    false
-                )["error"]["code"],
-                code
-            );
-        }
         let machines = json_command(
             &pilot,
-            &[
-                "--remote",
-                "local",
-                "members",
-                "machines",
-                &member.member_id,
-                "--json",
-            ],
+            &["members", "machines", &member.member_id, "--json"],
             true,
         );
         assert_eq!(machines["machines"][0]["clientId"], first.client_id);

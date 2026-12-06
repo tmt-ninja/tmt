@@ -17,7 +17,7 @@ pub(in crate::board) struct Selection {
     pub factory_bindings: crate::action::Bindings,
     pub squad: Option<String>,
     pub scope: OpsKeyScope,
-    pub invoker_tmux: bool,
+    pub driver: crate::config::KeyDriver,
     /// Opening held sample, never saved argv or live authority.
     pub ops: Value,
 }
@@ -50,7 +50,7 @@ impl HostAction {
             .editing
             .as_ref()
             .and_then(|(key, _)| key.strip_prefix("bind."))
-            .unwrap_or("z");
+            .unwrap_or(crate::config::HOST_ACTION_KEY);
         let meaning = self.meaning(text);
         let destination = self.destination_notice(overlay.config.as_ref().unwrap(), event);
         let scope = format!(
@@ -166,28 +166,24 @@ impl HostAction {
         let locations = self.locations(config)?;
         let mut settings = config.settings(None, false, None)?;
         settings.entries.clear();
+        let keys = config.location_keys(self.selection.scope, &locations)?;
         let mut bindings = config
             .binding_events(&locations)?
             .into_iter()
             .map(|event| {
                 config
-                    .binding(
-                        self.selection.scope,
-                        &locations,
-                        &event,
-                        &self.selection.factory_bindings,
-                    )
+                    .binding_in(&keys, &locations, &event, &self.selection.factory_bindings)
                     .map(|binding| (event, binding))
             })
             .collect::<Result<Vec<_>, _>>()?;
         bindings.sort_by(|(a, binding_a), (b, binding_b)| {
             (
-                a != "z",
+                a != crate::config::HOST_ACTION_KEY,
                 binding_a.action.is_none() && binding_a.authored.is_none(),
                 a,
             )
                 .cmp(&(
-                    b != "z",
+                    b != crate::config::HOST_ACTION_KEY,
                     binding_b.action.is_none() && binding_b.authored.is_none(),
                     b,
                 ))
@@ -405,10 +401,10 @@ impl HostAction {
             Verb::Jump if !action.args.is_empty() => Err(
                 "This binding targets the squad lead; Focus agent is a different preset.".into(),
             ),
-            Verb::Jump if !self.selection.invoker_tmux => {
+            Verb::Jump if self.selection.driver == crate::config::KeyDriver::Hosted => {
                 Ok("UI: open conversation (no shell command)".into())
             }
-            Verb::Jump => crate::board::overview::actions::host(row, true)
+            Verb::Jump => crate::board::overview::actions::host(row, self.selection.driver)
                 .map(|id| format!("tmt focus {id} --json"))
                 .map_err(str::to_owned),
             Verb::Copy => action.args[0]

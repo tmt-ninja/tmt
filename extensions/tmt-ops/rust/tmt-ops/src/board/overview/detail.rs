@@ -124,31 +124,32 @@ impl App {
             ),
         ];
         for column in Column::ALL {
-            let value = if column == Column::Cron {
-                self.cron_glyphs.label(values.cron)
-            } else if column == Column::State
+            let value = if column == Column::State
                 && let Some(label) =
                     self.activity_label_at(row, std::time::Instant::now(), crate::status::now_ms())
             {
                 let (head, task) = label.fit(usize::MAX);
                 head + task.as_deref().unwrap_or("")
             } else {
-                values.text(column, row)
+                values.text(column, row, self.glyphs)
             };
             lines.push(format!("{}: {value}", column.title()));
         }
         let target = crate::board::app::RowTarget::Workspace(row.target.clone());
         if let Some(raw) = self.target_row(&target) {
             let bindings = self.bindings();
-            let host_action = bindings.get("z").map(|action| ("z", action)).or_else(|| {
-                bindings
-                    .iter()
-                    .find(|(_, action)| action.verb == crate::action::Verb::Jump)
-                    .map(|(key, action)| (key.as_str(), action))
-            });
+            let host_action = bindings
+                .get(crate::config::HOST_ACTION_KEY)
+                .map(|action| (crate::config::HOST_ACTION_KEY, action))
+                .or_else(|| {
+                    bindings
+                        .iter()
+                        .find(|(_, action)| action.verb == crate::action::Verb::Jump)
+                        .map(|(key, action)| (key.as_str(), action))
+                });
             lines.push(actions::host_preview(
                 raw,
-                self.invoker_tmux,
+                self.driver,
                 host_action,
                 Some(&self.parameter_observations(raw)),
             ));
@@ -356,7 +357,7 @@ mod tests {
         crate::board::app::workspace::tests::observe_waiting_member(&mut app);
         app.shell.tab = OpsTab::Agents;
 
-        app.cron_glyphs = super::super::cron_counts::GlyphSet::from_ascii(true);
+        app.glyphs = tmt_cli_style::Glyphs::Ascii;
         assert_eq!(app.overview_details(), Effect::None);
         let lines = &app.monitor_details.as_ref().unwrap().lines;
         assert!(lines.iter().any(|line| line == "Cron: CRON unknown"));

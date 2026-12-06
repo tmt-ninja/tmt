@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { chatAction, commentsAction, threadFilterItem } from '../test/page-actions.js';
-import { commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion } from '../test/comments-region.js';
 
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -18,18 +18,30 @@ async function open(page: Page, count = 2, body = '@ghost-agent Opening note') {
   await run(page, 'seedThread', body);
   if (count > 1) await run(page, 'seedManyThreads', count - 1);
   await commentsAction(page).click();
+  // Comments opens to its cards (#7089); the first seeded thread's card opens its view.
+  await openFirstSeeded(page);
   return commentsRegion(page);
 }
+/** Opens a card, then steps back to the first numbered thread, the one seeded first. */
+async function openFirstSeeded(page: Page) {
+  const panel = commentsRegion(page);
+  await panel.getByTestId('comments-list').locator('.tmt-thread-card').first().click();
+  await expect(panel.getByTestId('comments-panel')).toBeVisible();
+  const previous = panel.getByRole('button', { name: 'Previous', exact: true });
+  while (await previous.isEnabled()) await previous.click();
+}
 
-test('dock order opens one discussion directly, with a static position and explicit stepping', async ({
+test('the rail opens one discussion directly, with a static position and explicit stepping', async ({
   page,
 }) => {
   const panel = await open(page);
-  const dock = page.locator('.page-floating-actions').getByRole('button');
-  await expect(dock).toHaveCount(3);
-  await expect(dock.nth(0)).toHaveAccessibleName('Selection mode');
-  await expect(dock.nth(1)).toHaveAccessibleName('Chat');
-  await expect(dock.nth(2)).toHaveAccessibleName('Comments (2)');
+  const railButtons = page.locator('.tmt-side-rail').getByRole('button');
+  await expect(railButtons).toHaveCount(4);
+  // The rail's order (#7026): Chat, Comments, Selection mode, then the page's More (#7148).
+  await expect(railButtons.nth(0)).toHaveAccessibleName('Chat');
+  await expect(railButtons.nth(1)).toHaveAccessibleName('Comments (2)');
+  await expect(railButtons.nth(2)).toHaveAccessibleName('Selection mode');
+  await expect(railButtons.nth(3)).toHaveAccessibleName('More');
   await expect(panel.getByTestId('annotation-row')).toHaveCount(0);
   await expect(panel.getByTestId('comment-thread')).toBeVisible();
   await expect(panel.locator('.discussion-position')).toHaveText('1 / 2');
@@ -61,6 +73,8 @@ test('Resolve removes the selected thread from Open and preserves its draft in A
       .evaluateAll((items) => items.map((item) => item.getAttribute('aria-label'))),
   ).toEqual(['Open 0', 'Needs you 0', 'Resolved 1', 'All 1']);
   await threadFilterItem(page, 'Resolved').click();
+  // The resolved thread left Open, so Comments shows the Resolved cards (#7089).
+  await openFirstSeeded(page);
   await expect(panel.getByRole('button', { name: 'Reopen', exact: true })).toBeEnabled();
   await expect(panel.locator('.discussion-position')).toHaveText('1 / 1');
   await panel.getByRole('button', { name: 'Thread filter', exact: true }).click();
@@ -87,6 +101,7 @@ test('filter choices replace the list tabs and expose the empty Needs you view',
   await expect(panel.getByRole('tab')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Thread filter', exact: true }).click();
   await threadFilterItem(page, 'All').click();
+  await openFirstSeeded(page);
   await expect(panel.getByTestId('comment-thread')).toBeVisible();
   await expect(panel.locator('.discussion-position')).toHaveText('1 / 2');
 });
@@ -124,8 +139,30 @@ test('an agent resolution leaves Open immediately with a notice and remains unse
   expect(await run(page, 'seenProof')).toBe(1);
   await panel.getByRole('button', { name: 'Thread filter', exact: true }).click();
   await threadFilterItem(page, 'All').click();
+  // Opening its card is what sees the resolution (#7089).
+  await openFirstSeeded(page);
   await expect(commentsAction(page)).not.toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(2);
+});
+
+test('a passive fragment restores an unseen thread without acknowledging it (#7168)', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.setItem('colab.comments.filter', 'all'));
+  await run(page, 'mount', { restoreResolvedThread: true });
+
+  const panel = commentsRegion(page);
+  await expect(panel.getByTestId('comment-thread')).toBeVisible();
+  await expect(panel.getByTestId('discussion-state')).toContainText('Resolved by Atlas');
+  await expect(commentsAction(page)).toHaveAccessibleName(/New/);
+  expect(await run(page, 'seenProof')).toBe(0);
+
+  await commentsClose(page, 'discussion').click();
+  await commentsAction(page).click();
+  await openFirstSeeded(page);
+  expect(await run(page, 'seenProof')).toBe(1);
+  await expect(commentsAction(page)).not.toHaveAccessibleName(/New/);
 });
 
 test('passive arrivals in an already open empty view never acknowledge a resolution', async ({
@@ -143,11 +180,17 @@ test('passive arrivals in an already open empty view never acknowledge a resolut
     await fixture.seedThread('Opening note');
     fixture.agentResolves();
   });
-  await expect(panel.getByTestId('discussion-state')).toHaveText('Resolved by Atlas · just now');
+  // The arrival is a card in the list (#7089); nothing opens it for the reader.
+  await expect(
+    panel.getByTestId('comments-list').locator('.tmt-thread-card[data-resolved]'),
+  ).toHaveCount(1);
   expect(await run(page, 'seenProof')).toBe(0);
   await expect(commentsAction(page)).toHaveAccessibleName(/New/);
-  await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+  await commentsClose(page, 'discussion').click();
   await commentsAction(page).click();
+  expect(await run(page, 'seenProof')).toBe(0);
+  await openFirstSeeded(page);
+  await expect(panel.getByTestId('discussion-state')).toHaveText('Resolved by Atlas · just now');
   expect(await run(page, 'seenProof')).toBe(1);
   await expect(commentsAction(page)).not.toHaveAccessibleName(/New/);
 });
@@ -306,12 +349,11 @@ for (const action of ['navigation', 'filter change', 'close'] as const)
       await panel.getByRole('button', { name: 'Thread filter', exact: true }).click();
       await threadFilterItem(page, 'Open').click();
     } else {
-      await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+      await commentsClose(page, 'discussion').click();
       await commentsAction(page).click();
     }
-    await expect(panel.locator('.discussion-status')).not.toContainText(
-      '1 comment could not be resolved.',
-    );
+    // The list draws no status line once the report clears (#7089).
+    await expect(panel.getByText('1 comment could not be resolved.')).toHaveCount(0);
   });
 
 test('an in-flight Resolve all report cannot reappear after closing and reopening', async ({
@@ -327,12 +369,11 @@ test('an in-flight Resolve all report cannot reappear after closing and reopenin
   await expect(
     panel.getByRole('button', { name: 'Resolve all open (1)', exact: true }),
   ).toBeDisabled();
-  await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+  await commentsClose(page, 'discussion').click();
   await commentsAction(page).click();
   await run(page, 'releaseStatus', { fail: true });
-  await expect(panel.locator('.discussion-status')).not.toContainText(
-    '1 comment could not be resolved.',
-  );
+  // The list draws no status line once the report clears (#7089).
+  await expect(panel.getByText('1 comment could not be resolved.')).toHaveCount(0);
 });
 
 for (const width of [390, 1440])
@@ -355,9 +396,11 @@ for (const width of [390, 1440])
       await page.screenshot({ path: info.outputPath('confirm.png') });
       await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
       await panel.getByRole('button', { name: 'Resolve', exact: true }).click();
-      await expect(panel.getByTestId('comment-thread')).toBeVisible();
+      // The resolved thread leaves Open: Comments shows the card left (#7089).
+      await expect(panel.getByTestId('comments-list')).toBeVisible();
       await panel.getByRole('button', { name: 'Thread filter', exact: true }).click();
       await threadFilterItem(page, 'All').click();
+      await openFirstSeeded(page);
       await expect(panel.getByTestId('discussion-state')).toContainText('Resolved');
       await page.screenshot({ path: info.outputPath('resolved.png') });
       await panel.getByRole('button', { name: 'Reopen', exact: true }).click();
@@ -377,8 +420,8 @@ for (const width of [390, 1440])
       await threadFilterItem(page, 'Needs you').click();
       await expect(panel.getByTestId('comments-empty')).toBeVisible();
       await page.screenshot({ path: info.outputPath('empty.png') });
-      await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
-      await page.screenshot({ path: info.outputPath('dock.png') });
+      await commentsClose(page, 'discussion').click();
+      await page.screenshot({ path: info.outputPath('side-rail.png') });
       await chatAction(page.locator('#ask-page-fixture')).click();
       await expect(page.getByTestId('chat-panel')).toBeVisible();
       await page.screenshot({ path: info.outputPath('chat.png') });
@@ -417,7 +460,7 @@ for (const newer of [false, true])
     await input.pressSequentially('Retried reply.');
     await run(page, 'holdReply');
     await run(page, 'failNextReply');
-    await thread.getByRole('button', { name: /^Send(?: · to .+)?$/ }).click();
+    await thread.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ }).click();
     await run(page, 'releaseReply');
     const echo = thread.getByTestId('comment-echo');
     await expect(echo).toHaveAttribute('data-echo', 'failed');

@@ -1,5 +1,5 @@
 //! Typed owner-terminal reads share the signed projection and serving Store owner.
-use super::{observations::MemberObservationSource, selectors, service};
+use super::{selectors, service};
 use crate::{devices::Devices, error::RemoteError, store::database};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,15 +30,10 @@ pub enum MemberTerminalRead {
     Designation,
 }
 /// Only owner-local adapters invoke this; no browser operation accepts this request type.
-pub fn read(
-    devices: &Devices,
-    source: &dyn MemberObservationSource,
-    request: &MemberTerminalRead,
-) -> Result<Value, RemoteError> {
+pub fn read(devices: &Devices, request: &MemberTerminalRead) -> Result<Value, RemoteError> {
     match request {
         MemberTerminalRead::Roster { cursor, limit } => super::reads::local(
             devices,
-            source,
             "remote.members.list",
             &json!({"cursor":cursor,"limit":limit}),
         ),
@@ -53,7 +48,6 @@ pub fn read(
             };
             super::reads::local(
                 devices,
-                source,
                 "remote.members.machines",
                 &json!({"memberId":person.member_id,"cursor":cursor,"limit":limit}),
             )

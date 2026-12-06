@@ -103,7 +103,7 @@ export function deriveFixture(run, producer, catalogArtifact, catalog, inventory
   assert.equal(catalogArtifact.workflow_run.id, run);
   assert.deepEqual(catalog.candidates.map((item) => item.target).sort(), [...RC_TARGETS].sort());
   const payloads = catalog.candidates.map((candidate) => candidate.payload_artifact.id);
-  assert.equal(new Set([catalogArtifact.id, ...payloads]).size, 5);
+  assert.equal(new Set([catalogArtifact.id, ...payloads]).size, RC_TARGETS.length + 1);
   for (const id of payloads) {
     assert(Number.isSafeInteger(id) && id > 0, 'Invalid fixture identity.');
     assert(inventory.some((item) => item.id === id));
@@ -182,11 +182,16 @@ export async function cleanupExact(manifest, call, pull) {
         ?.id === fixture.event;
   }
   assert.equal(manifest.run, fixture.run);
-  assert.equal(manifest.rc.length, 5);
+  assert(
+    [RC_TARGETS.length, RC_TARGETS.length + 1].includes(fixture.payloads.length) &&
+      manifest.rc.length === fixture.payloads.length + 1 &&
+      new Set([fixture.catalog, ...fixture.payloads]).size === manifest.rc.length,
+    'Invalid frozen RC inventory.'
+  );
   assert.deepEqual(
     manifest.rc.map((item) => item.id).sort((a, b) => a - b),
     [fixture.catalog, ...fixture.payloads].sort((a, b) => a - b),
-    'Only the frozen five RC IDs may be deleted.'
+    'Only the frozen RC IDs may be deleted.'
   );
   assert.equal(manifest.rc[0].id, fixture.catalog, 'Catalog must retire first.');
   if (!retained) {
@@ -414,7 +419,7 @@ export function schemaPreflight(
   assert.equal(manifest.announcement_tag, record.tag, 'Alpha manifest differs from record.');
   const alpha = parseCompiledSchema(`${JSON.stringify(manifest.tmt_application_schema)}\n`);
   assert.equal(alpha.source_sha, record.sourceSha, 'Alpha schema differs from record source.');
-  assert.equal(catalog.candidates.length, RC_TARGETS.length, 'Four candidate schemas required.');
+  assert.equal(catalog.candidates.length, RC_TARGETS.length, 'Three candidate schemas required.');
   const candidates = catalog.candidates.map((candidate) => {
     const schema = parseCompiledSchema(`${JSON.stringify(candidate.application_schema)}\n`);
     assert.equal(schema.source_sha, catalog.head_sha, 'Candidate schema differs from PR head.');

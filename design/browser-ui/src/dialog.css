@@ -20,7 +20,7 @@
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   box-shadow: var(--tmt-ui-shadow-overlay);
   overflow: hidden;
 }
@@ -161,7 +161,7 @@
   height: var(--tmt-ui-dialog-confirm-mark-size);
   color: var(--tmt-ui-color-waiting);
   background: var(--tmt-ui-surface-waiting-soft);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
 }
 .tmt-ui-dialog-confirm-mark svg {
   width: var(--tmt-ui-space-xl);

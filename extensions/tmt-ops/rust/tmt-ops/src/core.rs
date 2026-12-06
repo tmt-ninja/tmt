@@ -125,7 +125,7 @@ pub struct Core {
     session: Option<Arc<ApiSessions>>,
     interactive: bool,
     retained: Option<Arc<RetainedReads>>,
-    pub(crate) paths: Arc<crate::migration::Decision>,
+    pub(crate) paths: Arc<crate::paths::Paths>,
 }
 
 struct ApiSessions {
@@ -167,7 +167,7 @@ impl Core {
             session: None,
             interactive: false,
             retained: None,
-            paths: Arc::new(crate::migration::Decision::default()),
+            paths: Arc::new(crate::paths::Paths::default()),
         })
     }
 
@@ -181,7 +181,7 @@ impl Core {
             session: None,
             interactive: false,
             retained: None,
-            paths: Arc::new(crate::migration::Decision::default()),
+            paths: Arc::new(crate::paths::Paths::default()),
         }
     }
 

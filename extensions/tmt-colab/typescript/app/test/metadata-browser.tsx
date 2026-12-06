@@ -54,7 +54,10 @@ let view: PageView = {
 };
 let revision = 'revision-1';
 let publish: ((value: PageView) => void) | undefined;
-let mode: 'ready' | 'unavailable' | 'stale' | 'pending' = 'ready';
+// `?directory=unavailable` fails the page's first directory read: Chat's composer is mounted with
+// the page, so that read is the one every later composer, the creator dialog included, shares.
+let mode: 'ready' | 'unavailable' | 'stale' | 'pending' =
+  new URLSearchParams(location.search).get('directory') === 'unavailable' ? 'unavailable' : 'ready';
 const owner = new URLSearchParams(location.search).get('role') !== 'editor';
 let finish: (() => void) | undefined;
 const commands: { action: MetadataAction; body: Record<string, unknown>; expected: string }[] = [];

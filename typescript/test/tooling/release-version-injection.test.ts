@@ -148,7 +148,7 @@ describe('mechanical version injection', () => {
       'Source differs beyond'
     );
   });
-  it('gives the TOML helper a bounded 60 seconds for cold Rosetta startup', () => {
+  it('gives the TOML helper a bounded 60 seconds for cold process startup', () => {
     const f = fixture();
     const spawn = vi.spyOn(childProcess, 'spawnSync');
     syncBuiltinESMExports();

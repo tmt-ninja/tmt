@@ -1,16 +1,23 @@
-/* The TMT web shell: a rail that owns the TMT mark and the module's nested pages, a top bar for
-   the host's header, and the host's main area. Rounded charcoal surfaces with soft rules; the
-   window keeps the only scrollbar. */
+/* The TMT web shell (#7026): the bar's `tmt · <module>` pill opens the whole menu (the TMT mark,
+   search, the modules with the current one's pages nested under it, TMT settings, the theme and
+   pairing) over the page, which never moves; then the host's header and main area. The window keeps
+   the only scrollbar. */
 .tmt-ui-shell {
   /* What stacks above the main area besides the sticky bar: nothing beside the rail, the module
      menu's tab row on a phone. Hosts subtract it from their viewport-high minimums. */
   --tmt-ui-module-menu-row-height: 44px;
   --tmt-ui-shell-lead: 0px;
-  /* The width of the bar's right-hand cluster; mountShell measures it. */
-  --tmt-ui-shell-tools-width: 0px;
+  /* The pill's width; mountShell measures it for a host header without the shared bar. */
+  --tmt-ui-shell-open-width: 0px;
+  /* The floating menu's width on a wide screen. */
+  --tmt-ui-shell-menu-width: 288px;
+  /* The bar's inline padding at every width: the pill sits this far from the window's edge, apart
+     from the page's own gutter (#7026). */
+  --tmt-ui-shell-bar-padding: var(--tmt-ui-space-l);
   font: var(--tmt-ui-page-body-size) / 1.5 var(--tmt-ui-font-body);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  /* The menu floats; the page takes the whole width. */
+  grid-template-columns: 0 minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   min-height: 100dvh;
   background: var(--tmt-ui-surface-paper);
@@ -30,48 +37,15 @@
   min-height: var(--tmt-ui-header-height);
   background: var(--tmt-ui-surface-paper);
 }
-/* The bar's right-hand cluster, a second layer over the bar's right end: a module fills the search
-   slot and the chip slot (an empty slot takes no room). The header leaves the room the shell
-   measured (`--tmt-ui-shell-tools-width`, set by mountShell). */
-.tmt-ui-shell-tools {
-  position: sticky;
-  top: 0;
-  z-index: 51;
-  grid-area: 1 / 2;
-  justify-self: end;
-  align-self: start;
-  display: flex;
-  align-items: center;
-  gap: var(--tmt-ui-header-gap);
-  box-sizing: border-box;
-  height: var(--tmt-ui-header-height);
-  padding-inline-end: var(--tmt-ui-header-padding-inline);
-  pointer-events: none;
-}
-.tmt-ui-shell-tools > * {
-  display: flex;
-  align-items: center;
-  pointer-events: auto;
-}
-.tmt-ui-shell-tools > :empty,
-.tmt-ui-shell-tools:not(:has(> :not(:empty))) {
-  display: none;
-}
-.tmt-ui-shell-bar > .tmt-ui-header {
-  padding-inline-end: max(
-    var(--tmt-ui-header-padding-inline),
-    calc(var(--tmt-ui-shell-tools-width) + var(--tmt-ui-header-gap))
-  );
-}
-/* The rule is drawn over the row's last pixel, where a host header draws its own. */
+/* The top bar is flat with no bottom hairline at rest (#7113). */
 .tmt-ui-shell-bar::after {
   position: absolute;
   inset: auto 0 0;
   height: var(--tmt-ui-rule-width);
   background: var(--tmt-ui-surface-rule);
-  content: '';
+  content: none;
 }
-/* The rail's head: the TMT mark and wordmark, the one place the brand sits. */
+/* The menu's head: the TMT mark, the wordmark and the close button. It stays as the rows scroll. */
 .tmt-ui-shell-brand {
   position: sticky;
   top: 0;
@@ -79,15 +53,12 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--tmt-ui-rail-brand-gap);
+  gap: var(--tmt-ui-space-s);
   box-sizing: border-box;
   height: var(--tmt-ui-rail-sticky-height);
-  /* Cover the selection marker's gutter too, keeping the mark at its original inset. */
   margin-inline: calc(-1 * var(--tmt-ui-rail-padding-inline));
-  background: var(--tmt-ui-surface-rail);
-  padding: var(--tmt-ui-rail-padding-top)
-    calc(var(--tmt-ui-rail-brand-padding-inline) + var(--tmt-ui-rail-padding-inline))
-    var(--tmt-ui-rail-brand-after);
+  padding: 0 var(--tmt-ui-rail-padding-inline);
+  background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-selected-text);
   white-space: nowrap;
 }
@@ -101,21 +72,21 @@
 }
 .tmt-ui-shell-brand > .tmt-brand-mark {
   flex: none;
-  width: var(--tmt-ui-rail-brand-height);
-  height: var(--tmt-ui-rail-brand-height);
-}
-.tmt-ui-shell-brand-text {
-  display: grid;
-  line-height: 1.1;
+  width: var(--tmt-ui-shell-open-mark-size);
+  height: var(--tmt-ui-shell-open-mark-size);
 }
 .tmt-ui-shell-brand-word {
-  font: var(--tmt-ui-rail-wordmark-weight) var(--tmt-ui-rail-wordmark-size)/1
-    var(--tmt-ui-font-display);
-  letter-spacing: var(--tmt-ui-rail-wordmark-tracking);
+  font: 700 var(--tmt-ui-header-title-size) / 1 var(--tmt-ui-font-display);
 }
-.tmt-ui-shell-brand-sub {
+.tmt-ui-shell-brand-machine {
+  min-width: 0;
+  overflow: hidden;
   color: var(--tmt-ui-color-secondary);
-  font: 400 11px/1.2 var(--tmt-ui-font-body);
+  font: 400 var(--tmt-ui-rail-item-size) / 1 var(--tmt-ui-font-body);
+  text-overflow: ellipsis;
+}
+.tmt-ui-shell-brand-machine[hidden] {
+  display: none;
 }
 /* Hosts' headers become the bar's sticky row: the page's title and its actions. The rail names
    the module; the brand sits only at the rail's head. */
@@ -164,34 +135,44 @@
     visibility: hidden;
   }
 }
-/* The rail runs the full height: brand, the modules with the current one's pages nested under it,
-   then TMT settings in flow (at the bottom when the content fits). */
+/* The menu: its head, search, the modules with the current one's pages nested under it, then the
+   foot (TMT settings, the theme and pairing) at the bottom when the content fits. Closed, it is not
+   drawn; open, it floats over the page from the top left, edged and shadowed, under a light scrim. */
 .tmt-ui-rail {
-  --tmt-ui-rail-sticky-height: calc(
-    var(--tmt-ui-rail-brand-height) + var(--tmt-ui-rail-brand-after) +
-      var(--tmt-ui-rail-padding-top)
-  );
+  --tmt-ui-rail-sticky-height: calc(var(--tmt-ui-control-size) + var(--tmt-ui-space-m));
   /* A nested row's label start; a parent's children hang from a rule at this offset. */
   --tmt-ui-rail-sub-label-start: 36px;
   /* A parent's trailing disclosure, and the end space its label and row actions keep clear of it. */
   --tmt-ui-rail-disclosure-size: var(--tmt-ui-space-xl);
   --tmt-ui-rail-disclosure-end: calc(var(--tmt-ui-rail-disclosure-size) + var(--tmt-ui-space-s));
-  grid-area: 1 / 1 / 3 / 2;
-  position: sticky;
-  top: 0;
-  display: flex;
+  position: fixed;
+  inset: var(--tmt-ui-space-s) auto var(--tmt-ui-space-m) var(--tmt-ui-space-m);
+  z-index: 56;
+  display: none;
   flex-direction: column;
   box-sizing: border-box;
-  width: var(--tmt-ui-rail-width);
+  width: var(--tmt-ui-shell-menu-width);
   padding: 0 var(--tmt-ui-rail-padding-inline) var(--tmt-ui-rail-padding-bottom);
-  height: 100dvh;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-top: var(--tmt-ui-rail-sticky-height);
-  border-right: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  background: var(--tmt-ui-surface-rail);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-sheet);
+  box-shadow: var(--tmt-ui-shadow-overlay);
   font: var(--tmt-ui-rail-item-size)/1.3 var(--tmt-ui-font-body);
+}
+.tmt-ui-shell[data-nav-open] > .tmt-ui-rail {
+  display: flex;
+}
+/* A press on the scrim is outside the menu, so it closes it (mountShell). */
+.tmt-ui-shell[data-nav-open]::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: color-mix(in srgb, var(--tmt-ui-surface-scrim) 25%, transparent);
 }
 /* The module menu's tab strip belongs to the phone; a wide screen nests the same pages in the rail. */
 .tmt-ui-module-menu {
@@ -203,7 +184,7 @@
   margin: 0 0 0 var(--tmt-ui-space-xs);
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
   color: var(--tmt-ui-color-text);
@@ -211,28 +192,101 @@
   white-space: nowrap;
   pointer-events: none;
 }
-.tmt-ui-shell-open,
-.tmt-ui-rail-collapse {
-  display: flex;
+/* The pill: the TMT mark, `tmt · <module>`, a chevron and, while paired, a dot. */
+.tmt-ui-shell-open {
+  --tmt-ui-shell-open-mark-size: 24px;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  box-sizing: border-box;
+  height: var(--tmt-ui-control-size);
+  padding: 0 var(--tmt-ui-space-m) 0 var(--tmt-ui-space-xs);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
+  font: var(--tmt-ui-rail-item-size) / 1 var(--tmt-ui-font-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tmt-ui-shell-open:hover {
+  background: var(--tmt-ui-surface-hover);
+}
+.tmt-ui-shell-open-mark {
+  display: inline-grid;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.tmt-ui-shell-open-mark > .tmt-brand-mark {
+  border-radius: 50%;
+  overflow: hidden;
+}
+.tmt-ui-shell-open-mark > .tmt-brand-mark,
+.tmt-ui-shell-brand > .tmt-brand-mark {
+  width: var(--tmt-ui-shell-open-mark-size, 24px);
+  height: var(--tmt-ui-shell-open-mark-size, 24px);
+}
+.tmt-ui-shell-open-word {
+  color: var(--tmt-ui-color-secondary);
+  white-space: pre;
+}
+.tmt-ui-shell-open > .tmt-ui-shell-icon {
+  width: var(--tmt-ui-space-m);
+  height: var(--tmt-ui-space-m);
+  margin-inline-start: calc(-1 * var(--tmt-ui-space-xs));
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-ui-shell-open-dot,
+.tmt-ui-rail-pairing-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-color-working);
+}
+.tmt-ui-shell-open-dot[hidden] {
+  display: none;
+}
+/* The pill and the search field are bordered: focus recolours the border (one focus frame). */
+.tmt-ui-shell-open:focus-visible,
+.tmt-ui-rail-search:focus-visible {
+  border-color: var(--tmt-ui-color-focus);
+  outline: 0;
+}
+/* Without the shared header the pill rides the bar's start, and the host's header leaves it room. */
+.tmt-ui-shell:not([data-topbar]) > .tmt-ui-shell-open {
+  position: fixed;
+  top: calc((var(--tmt-ui-header-height) - var(--tmt-ui-control-size)) / 2);
+  left: var(--tmt-ui-shell-bar-padding);
+  z-index: 53;
+}
+.tmt-ui-shell:not([data-topbar]) .tmt-ui-shell-bar .tmt-ui-header {
+  padding-left: calc(
+    var(--tmt-ui-shell-bar-padding) + var(--tmt-ui-shell-open-width) + var(--tmt-ui-space-m)
+  );
+}
+.tmt-ui-shell-close {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: var(--tmt-ui-control-size);
   height: var(--tmt-ui-control-size);
+  margin-inline-start: auto;
   padding: 0;
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-field);
   background: none;
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
 }
-.tmt-ui-shell-open:hover,
-.tmt-ui-rail-collapse:hover {
+.tmt-ui-shell-close:hover {
   background: var(--tmt-ui-surface-hover);
 }
-.tmt-ui-shell-open:focus-visible,
-.tmt-ui-rail-collapse:focus-visible,
+.tmt-ui-shell-close:focus-visible,
+.tmt-ui-rail-theme > button:focus-visible,
+.tmt-ui-rail-pairing:focus-visible,
 .tmt-ui-rail-item:focus-visible,
-.tmt-ui-rail-search:focus-visible,
 .tmt-ui-module-menu-item:focus-visible,
 .tmt-ui-rail-sub-item:focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
@@ -288,7 +342,7 @@
   gap: var(--tmt-ui-rail-item-gap);
   min-height: var(--tmt-ui-rail-item-height);
   box-sizing: border-box;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   padding: var(--tmt-ui-rail-item-padding-block) var(--tmt-ui-rail-item-padding-inline);
 }
 /* Hover and the deepest current row use soft surfaces, without an edge marker. */
@@ -299,15 +353,17 @@
   color: var(--tmt-ui-color-selected-text);
   background: var(--tmt-ui-surface-hover);
 }
-.tmt-ui-rail-item[data-module-current] {
+.tmt-ui-rail-item[aria-current='page'] {
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-selected-text);
   font-weight: 600;
 }
-.tmt-ui-rail-item[data-module-current] > .tmt-ui-shell-icon {
-  color: var(--tmt-ui-color-accent);
-}
-.tmt-ui-rail-item[aria-current='page'] {
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-selected-text);
+/* The current module is the one ink row: its label and icon take the paper colour (#7026). */
+.tmt-ui-rail-item[data-module-current],
+.tmt-ui-rail-item[data-module-current]:hover {
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-sheet);
+  font-weight: 600;
 }
 .tmt-ui-rail-label,
 .tmt-ui-module-menu-label {
@@ -350,7 +406,7 @@
   box-sizing: border-box;
   min-height: var(--tmt-ui-rail-sub-height);
   padding: var(--tmt-ui-rail-sub-padding-block) var(--tmt-ui-rail-sub-padding-inline);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-rail-sub-size);
   line-height: 1.25;
@@ -384,7 +440,7 @@ a.tmt-ui-rail-sub-item > .tmt-ui-shell-icon {
   height: var(--tmt-ui-rail-group-height);
   padding: 0;
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: transparent;
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
@@ -444,7 +500,7 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 }
 .tmt-ui-rail-sub-item[aria-current='page'],
 .tmt-ui-rail-sub-item[aria-current='location'] {
-  background: var(--tmt-ui-surface-selection);
+  background: var(--tmt-ui-surface-hover);
   color: var(--tmt-ui-color-selected-text);
   font-weight: 600;
 }
@@ -531,7 +587,7 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   cursor: grab;
 }
 /* Hover, keyboard focus or a drag reveals a row's grip and actions. A row link a tap or click
-   focused (the phone drawer focuses the current row when it opens) keeps the row at rest; plain
+   focused (the menu focuses the current row when it opens) keeps the row at rest; plain
    :has(:focus-visible) would hide the actions while Tab moves from the link to them. */
 .tmt-ui-rail-menu-row:is(
     :hover,
@@ -632,9 +688,6 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   color: var(--tmt-ui-color-disabled-text);
   background: none;
 }
-.tmt-ui-shell-open {
-  display: none;
-}
 /* Opt-in shared header. Legacy module bars remain until their owning adoption. */
 .tmt-ui-topbar {
   display: flex;
@@ -643,14 +696,13 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   gap: var(--tmt-ui-header-gap);
   box-sizing: border-box;
   height: var(--tmt-ui-header-height);
-  padding-inline: var(--tmt-ui-header-padding-inline);
+  padding-inline: var(--tmt-ui-shell-bar-padding);
   background: color-mix(in srgb, var(--tmt-ui-surface-paper) 95%, var(--tmt-ui-surface-sheet));
 }
 .tmt-ui-topbar-navigation,
 .tmt-ui-topbar-controls,
 .tmt-ui-topbar-actions,
-.tmt-ui-topbar-status,
-.tmt-ui-topbar-common {
+.tmt-ui-topbar-status {
   display: flex;
   align-items: center;
   gap: var(--tmt-ui-header-gap);
@@ -699,47 +751,8 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 .tmt-ui-topbar-actions:empty {
   display: none;
 }
-.tmt-ui-shell[data-topbar] > .tmt-ui-shell-content > .tmt-ui-shell-tools {
-  display: none;
-}
-/* The shell's own top-bar controls have one size under every module (#6750): the gallery's and
-   Colab's square, set here so a module's own value on :root, or none, never resizes them. */
-.tmt-ui-topbar-search,
-.tmt-ui-topbar-common {
-  --tmt-ui-host-icon-action-size: 34px;
-}
-/* These controls contain a shortcut or count, so their boxes must outgrow the icon-only square. */
-.tmt-ui-topbar .tmt-ui-topbar-search,
-.tmt-ui-topbar .tmt-ui-topbar-remote {
-  width: auto;
-  gap: var(--tmt-ui-space-xs);
-  padding-inline: var(--tmt-ui-space-s);
-  text-decoration: none;
-}
-.tmt-ui-topbar-search > .tmt-ui-icon-action-icon {
-  width: auto;
-  gap: var(--tmt-ui-space-s);
-}
-.tmt-ui-topbar-search .tmt-ui-icon-action-icon > svg {
-  width: var(--tmt-ui-header-icon-size);
-  height: var(--tmt-ui-header-icon-size);
-  flex: none;
-}
-.tmt-ui-topbar-search kbd {
-  font: var(--tmt-ui-caption-size)/1 var(--tmt-ui-font-body);
-  color: var(--tmt-ui-color-secondary);
-}
-.tmt-ui-topbar-remote .tmt-ui-count[hidden] {
-  display: none;
-}
-@media (width < 640px) {
-  .tmt-ui-topbar-search kbd {
-    display: none;
-  }
-}
-/* Phone (the shell's own breakpoint, under the rail plus a readable column): the rail becomes a
-   top-left menu button that opens it as a drawer; the current module's pages become tabs under
-   the title bar. */
+/* Phone (the shell's own breakpoint): the pill names the module alone, and the open menu fills the
+   window within a small inset. */
 @media (max-width: 900px) {
   .tmt-ui-topbar-title-prefix,
   .tmt-ui-topbar-title-chips {
@@ -756,12 +769,8 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   .tmt-ui-topbar {
     padding-inline: var(--tmt-ui-header-compact-padding-inline);
   }
-  .tmt-ui-topbar .tmt-ui-shell-open {
-    position: static;
-  }
   .tmt-ui-topbar-controls,
-  .tmt-ui-topbar-actions,
-  .tmt-ui-topbar-common {
+  .tmt-ui-topbar-actions {
     gap: var(--tmt-ui-space-s);
   }
   .tmt-ui-shell {
@@ -770,57 +779,17 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   .tmt-ui-shell-content {
     display: block;
   }
-  .tmt-ui-shell-open {
-    position: fixed;
-    top: calc((var(--tmt-ui-header-height) - var(--tmt-ui-control-size)) / 2);
-    left: var(--tmt-ui-space-s);
-    z-index: 53;
-    display: flex;
-  }
-  .tmt-ui-shell-bar .tmt-ui-header {
-    padding-left: calc(var(--tmt-ui-control-size) + var(--tmt-ui-space-l));
-  }
-  /* The block layout has no bar row to share: the cluster rides the bar's right end. */
-  .tmt-ui-shell-tools {
-    position: fixed;
-    top: 0;
-    right: 0;
+  /* `tmt · ` stays in the pill's name. */
+  .tmt-ui-shell-open-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .tmt-ui-rail {
-    display: none;
-  }
-  /* The open drawer dims the page and the bar under the same scrim as a drawer surface; a press on
-     it closes the drawer (mountShell's outside press). */
-  .tmt-ui-shell[data-drawer='open']::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    z-index: 52;
-    background: var(--tmt-ui-surface-scrim);
-    backdrop-filter: blur(var(--tmt-ui-overlay-blur));
-  }
-  .tmt-ui-shell[data-drawer='open'] .tmt-ui-rail {
-    --tmt-ui-rail-sticky-height: var(--tmt-ui-rail-padding-top);
-    position: fixed;
-    inset: 0 auto 0 0;
-    z-index: 52;
-    display: flex;
-    width: min(calc(var(--tmt-ui-rail-width) + var(--tmt-ui-space-2xl) * 2), 100vw);
-    height: auto;
-    /* The drawer covers the menu button, so Search starts at the rail's own top inset. */
-    padding-top: var(--tmt-ui-rail-padding-top);
-    box-shadow: var(--tmt-ui-shadow-overlay);
-    transition: none;
-  }
-  .tmt-ui-shell[data-drawer='open'] .tmt-ui-shell-brand {
-    display: none;
-  }
-  .tmt-ui-shell[data-drawer='open'] .tmt-ui-rail-label {
-    visibility: visible;
-  }
-  .tmt-ui-rail-bottom {
-    padding-top: var(--tmt-ui-space-xs);
-    border-top: 0;
+    inset: var(--tmt-ui-space-s);
+    width: auto;
   }
   .tmt-ui-module-menu {
     display: none;
@@ -831,24 +800,21 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
     visibility: hidden;
   }
 }
-/* A phone-width bar draws no key hint. */
-@media (max-width: 640px) {
-  .tmt-ui-shell-tools kbd {
-    display: none;
-  }
-}
 
-/* Global search is a rail item; the compact bar keeps its own opener. */
+/* The menu's search field opens the search dialog (⌘K too). */
 .tmt-ui-rail-search-section:not(:empty) {
-  padding-bottom: var(--tmt-ui-space-s);
   margin-bottom: var(--tmt-ui-space-s);
-  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
 .tmt-ui-rail-search {
   width: 100%;
-  border: 0;
-  background: transparent;
+  min-height: var(--tmt-ui-control-size-l);
+  padding-block: var(--tmt-ui-space-xs);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-field);
+  color: var(--tmt-ui-color-secondary);
   font: inherit;
+  font-size: calc(var(--tmt-ui-rail-item-size) - 2px);
   text-align: left;
   cursor: pointer;
 }
@@ -857,187 +823,283 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   height: var(--tmt-ui-rail-icon-size);
   flex: none;
 }
+.tmt-ui-rail-search > .tmt-ui-rail-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tmt-ui-rail-search kbd {
   margin-left: auto;
+  padding: 1px var(--tmt-ui-space-xs);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: calc(var(--tmt-ui-radius-field) / 2);
+  background: var(--tmt-ui-surface-sheet);
   font: var(--tmt-ui-caption-size)/1 var(--tmt-ui-font-body);
   color: var(--tmt-ui-color-secondary);
 }
-.tmt-ui-topbar-navigation > .tmt-ui-icon-action {
-  display: none;
+/* The foot: TMT settings, the Light / Auto / Dark choice and this browser's pairing. */
+.tmt-ui-rail-foot {
+  display: grid;
+  flex: none;
+  gap: var(--tmt-ui-space-s);
+  margin-top: auto;
+  padding-top: var(--tmt-ui-space-s);
+  border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
-@media (max-width: 900px) {
-  .tmt-ui-topbar-navigation > .tmt-ui-icon-action {
-    display: inline-flex;
-  }
-  .tmt-ui-topbar-search kbd {
-    display: none;
-  }
+.tmt-ui-rail-foot > .tmt-ui-rail-bottom {
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
-
-/* The wide screen's side menu collapses (#6833): « ends the rail's head, » starts the bar while
-   collapsed. The shell marks the rail collapsed only on a wide screen, so a phone's drawer is never
-   affected and these need no width query. */
-.tmt-ui-rail-collapse {
-  margin-inline-start: auto;
-}
-.tmt-ui-rail-edge,
-.tmt-ui-shell-goto,
-[data-rail='collapsed'] > .tmt-ui-rail {
-  display: none;
-}
-/* A pointer at the window's left edge floats the rail over the page, without a scrim. */
-[data-rail='collapsed'] > .tmt-ui-rail-edge {
-  display: block;
-  position: fixed;
-  inset: 0 auto 0 0;
-  z-index: 55;
-  width: 8px;
-}
-[data-rail='collapsed'][data-rail-peek] > .tmt-ui-rail {
+.tmt-ui-rail-theme {
   display: flex;
-  position: fixed;
-  inset: 0 auto 0 0;
-  z-index: 56;
-  box-shadow: var(--tmt-ui-shadow-overlay);
+  padding: 2px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-hover);
 }
-[data-rail='collapsed'] .tmt-ui-shell-open,
-[data-rail='collapsed'] .tmt-ui-shell-goto {
+.tmt-ui-rail-theme > button {
+  flex: 1;
+  min-height: 28px;
+  padding: 0 var(--tmt-ui-space-s);
+  border: 0;
+  border-radius: calc(var(--tmt-ui-radius-field) - 2px);
+  background: none;
+  color: var(--tmt-ui-color-secondary);
+  font: var(--tmt-ui-caption-size) / 1 var(--tmt-ui-font-body);
+  cursor: pointer;
+}
+.tmt-ui-rail-theme > button:hover {
+  color: var(--tmt-ui-color-text);
+}
+.tmt-ui-rail-theme > button[aria-pressed='true'] {
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-selected-text);
+  font-weight: 600;
+}
+.tmt-ui-rail-pairing {
   display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  border-radius: var(--tmt-ui-radius-field);
+  color: var(--tmt-ui-color-secondary);
+  font: var(--tmt-ui-caption-size) / var(--tmt-ui-caption-line-height) var(--tmt-ui-font-body);
+  text-decoration: none;
 }
-/* A module bar without the shared header: » rides the bar's start, as a phone's does. */
-[data-rail='collapsed']:not([data-topbar]) > .tmt-ui-shell-open {
-  position: fixed;
-  top: calc((var(--tmt-ui-header-height) - var(--tmt-ui-control-size)) / 2);
-  left: var(--tmt-ui-space-s);
-  z-index: 53;
+.tmt-ui-rail-pairing:hover {
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-text);
 }
-[data-rail='collapsed']:not([data-topbar]) .tmt-ui-shell-bar .tmt-ui-header {
-  padding-left: calc(var(--tmt-ui-control-size) + var(--tmt-ui-space-l));
+.tmt-ui-rail-pairing:not([data-paired]) > .tmt-ui-rail-pairing-dot {
+  background: var(--tmt-ui-color-secondary);
 }
-
 /* BEGIN app shell */
-/* The slot animates; the main column takes its destination width once, before the shift. */
-@property --tmt-ui-rail-progress {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0;
+/* shell.ts publishes the physical bar and pill geometry. The hosted desktop head starts
+   one space-xl below the centred pill. Phones and headless views keep the bar offset. */
+.tmt-ui-shell {
+  --tmt-ui-shell-bar-height: var(--tmt-ui-header-height);
+  --tmt-ui-shell-head-top: var(--tmt-ui-shell-bar-height);
+  --tmt-ui-shell-content-height: calc(
+    100dvh - var(--tmt-ui-shell-head-top) - var(--tmt-ui-shell-lead)
+  );
 }
-@media (min-width: 901px) {
-  .tmt-ui-shell {
-    --tmt-ui-rail-pill-width: 48px;
-    --tmt-ui-rail-pill-radius: 14px;
-    --tmt-ui-rail-pill-height: auto;
-    --tmt-ui-rail-lane: 0px;
-    --tmt-ui-rail-target: var(--tmt-ui-rail-width);
-    --tmt-ui-rail-progress: 1;
-    --tmt-ui-rail-space: calc(var(--tmt-ui-rail-width) * var(--tmt-ui-rail-progress));
-    grid-template-columns: var(--tmt-ui-rail-space) minmax(0, 1fr);
-    overflow-x: clip;
-  }
-  .tmt-ui-shell[data-rail='collapsed'] {
-    --tmt-ui-rail-target: var(--tmt-ui-rail-lane, 0px);
-    --tmt-ui-rail-progress: 0;
-  }
-  .tmt-ui-shell > .tmt-ui-shell-content > .tmt-ui-shell-main {
-    grid-column: 1 / -1;
-    width: calc(100% - var(--tmt-ui-rail-target));
-    margin-inline-start: calc(
-      var(--tmt-ui-rail-space) + var(--tmt-ui-rail-lane, 0px) * (1 - var(--tmt-ui-rail-progress))
+@media (width > 900px) {
+  .tmt-ui-shell[data-hosted-topbar] {
+    --tmt-ui-shell-head-top: calc(
+      var(--tmt-ui-shell-bar-height) - var(--tmt-ui-shell-pill-top, 0px) + var(--tmt-ui-space-xl)
     );
-  }
-  .tmt-ui-shell > .tmt-ui-rail {
-    clip-path: inset(0 max(0px, var(--tmt-ui-rail-width) - var(--tmt-ui-rail-space)) 0 0);
-  }
-  .tmt-ui-shell > .tmt-ui-rail-edge {
-    display: none;
-  }
-  .tmt-ui-shell[data-rail-pill] .tmt-ui-shell-open {
-    display: none;
-  }
-  .tmt-ui-shell[data-rail-pill]:not([data-topbar]) .tmt-ui-shell-bar .tmt-ui-header {
-    padding-left: var(--tmt-ui-header-padding-inline);
-  }
-  .tmt-ui-shell[data-rail='collapsed'][data-rail-pill] > .tmt-ui-rail {
-    display: flex;
-    position: fixed;
-    inset: calc((100dvh + var(--tmt-ui-header-height)) / 2) auto auto 16px;
-    translate: 0 -50%;
-    z-index: 49;
-    width: min(var(--tmt-ui-rail-width), var(--tmt-ui-rail-pill-width) + var(--tmt-ui-rail-space));
-    height: auto;
-    max-height: calc(100dvh - var(--tmt-ui-header-height) - 32px);
-    padding: var(--tmt-ui-space-xs);
-    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-    border-radius: max(
-      var(--tmt-ui-radius-s),
-      var(--tmt-ui-rail-pill-radius) - var(--tmt-ui-rail-space)
-    );
-    scroll-padding-top: 0;
-    scrollbar-width: none;
-    clip-path: none;
-  }
-  [data-rail-pill] .tmt-ui-shell-brand {
-    position: static;
-    justify-content: center;
-    margin: 0;
-    height: auto;
-    padding: 0;
-  }
-  [data-rail-pill] .tmt-ui-shell-brand::after,
-  [data-rail-pill]
-    :is(.tmt-ui-shell-brand > :not(button), .tmt-ui-rail-sub, .tmt-ui-rail-search kbd) {
-    display: none;
-  }
-  [data-rail-pill] .tmt-ui-rail-label {
-    position: absolute;
-    clip-path: inset(50%);
-  }
-  [data-rail-pill] .tmt-ui-rail-search-section:not(:empty),
-  [data-rail-pill] .tmt-ui-rail-bottom {
-    padding-block: 0;
-    margin: 0;
-  }
-  [data-rail-pill] :is(.tmt-ui-rail-item, .tmt-ui-rail-search, .tmt-ui-rail-collapse) {
-    justify-content: center;
-    width: 34px;
-    height: 34px;
-    min-height: 34px;
-    padding: 0;
-    margin: 0 auto;
-    border-radius: 9px;
-  }
-  [data-rail-pill] .tmt-ui-rail-item[data-module-current] {
-    background: var(--tmt-ui-surface-selection);
-  }
-  [data-rail-pill] .tmt-ui-rail-item > .tmt-ui-attention-dot {
-    position: absolute;
-    inset: var(--tmt-ui-space-xs) var(--tmt-ui-space-xs) auto auto;
   }
 }
-@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
-  .tmt-ui-shell[data-rail-motion] {
-    transition: --tmt-ui-rail-progress var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+.tmt-ui-shell:has(> .tmt-ui-shell-content > .tmt-ui-shell-main [data-shell-head-none]) {
+  --tmt-ui-shell-head-top: var(--tmt-ui-shell-bar-height);
+}
+/* The main area starts under the floating bar and reserves no band. */
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {
+  margin-block-start: calc(-1 * var(--tmt-ui-shell-bar-height));
+  padding-block-start: var(--tmt-ui-shell-head-top);
+}
+/* Inner scrollers start under the floating bar. The in-flow lead keeps their rest position
+   without becoming part of the sticky scrollport inset. */
+.tmt-ui-shell [data-shell-scroll-under] {
+  --tmt-ui-scroll-under-height: calc(100dvh - var(--tmt-ui-shell-lead));
+  margin-block-start: calc(-1 * var(--tmt-ui-shell-head-top));
+  scroll-padding-block-start: var(--tmt-ui-shell-bar-height);
+  &::before {
+    content: '';
+    display: block;
+    flex: none;
+    block-size: var(--tmt-ui-shell-head-top);
   }
-  .tmt-ui-shell[data-rail-motion] > .tmt-ui-rail {
-    transition: display var(--tmt-ui-motion-base) allow-discrete;
+}
+/* Head rows share the route's column. Only sticky tools clear the floating pill horizontally. */
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main [data-shell-head-row] {
+  box-sizing: border-box;
+  min-block-size: calc(var(--tmt-ui-shell-bar-height) - 2 * var(--tmt-ui-shell-pill-top, 0px));
+  margin-block-start: 0;
+  align-items: center;
+  padding-inline-start: 0;
+}
+.tmt-ui-shell [data-shell-scroll-under] .tmt-ui-shell-sticky-tools {
+  top: var(--tmt-ui-shell-pill-top, 0px);
+  --tmt-ui-sticky-tools-leading: max(
+    0px,
+    calc(
+      var(--tmt-ui-shell-pill-inline-end, 0px) + var(--tmt-ui-space-s) -
+        var(--tmt-ui-scroll-under-gutter, 0px)
+    )
+  );
+}
+/* A route's first margin belongs inside its content box, even on a short page. */
+.tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {
+  display: flow-root;
+}
+/* Route group names remain readable when the phone menu is narrow. */
+.tmt-ui-rail-leading .tmt-ui-module-menu-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Content scrolls under the transparent bar. Navigation and title wrappers flex into free space,
+   while the children with their own boxes receive pointer input. */
+:is([data-hosted-topbar] .tmt-ui-shell-bar, .tmt-ui-shell-bar[data-flat-topbar='flat']) {
+  background: transparent;
+  pointer-events: none;
+  & > .tmt-ui-topbar {
+    background: transparent;
   }
-  [data-rail-motion][data-rail-pill] > .tmt-ui-rail {
-    height: calc(
-      var(--tmt-ui-rail-pill-height) +
-        (100dvh - var(--tmt-ui-header-height) - 32px - var(--tmt-ui-rail-pill-height)) *
-        var(--tmt-ui-rail-progress)
-    );
-    justify-content: center;
+  & > :not(.tmt-ui-topbar),
+  &
+    :is(.tmt-ui-topbar, .tmt-ui-topbar-navigation, .tmt-ui-topbar-title)
+    > :not(.tmt-ui-topbar-navigation, .tmt-ui-topbar-title) {
+    pointer-events: auto;
   }
-  [data-rail-from-pill] > .tmt-ui-rail {
-    --pill-left: calc(1 - var(--tmt-ui-rail-progress));
-    --pill-side: calc((100dvh - var(--tmt-ui-header-height) - var(--tmt-ui-rail-pill-height)) / 2);
-    clip-path: inset(
-      calc((var(--pill-side) + var(--tmt-ui-header-height)) * var(--pill-left))
-        calc((var(--tmt-ui-rail-width) - var(--tmt-ui-rail-pill-width) - 16px) * var(--pill-left))
-        calc(var(--pill-side) * var(--pill-left)) calc(16px * var(--pill-left)) round
-        calc(var(--tmt-ui-radius-l) * var(--pill-left))
-    );
+}
+/* The shell-owned route identity elides before the pill fills the phone's bar. */
+.tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: min(620px, calc(100% - var(--tmt-ui-space-2xl)));
+}
+.tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open > :not(.tmt-ui-shell-pill-identity) {
+  flex-shrink: 0;
+}
+.tmt-ui-topbar[data-pill-title] .tmt-ui-topbar-title {
+  display: none;
+}
+.tmt-ui-shell-pill-identity {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  gap: var(--tmt-ui-space-s);
+  padding-inline-start: var(--tmt-ui-space-s);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.tmt-ui-shell-pill-icon,
+.tmt-ui-shell-pill-ticket {
+  flex: none;
+}
+.tmt-ui-shell-pill-ticket {
+  padding: var(--tmt-ui-space-xs);
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-command);
+  color: var(--tmt-ui-color-secondary);
+  font-family: var(--tmt-ui-font-mono);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-ui-shell-pill-title {
+  min-inline-size: 0;
+  max-inline-size: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.tmt-ui-shell-pill-summary {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  padding-inline-start: var(--tmt-ui-space-s);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-ui-shell-pill-summary .tmt-ui-state-mark {
+  inline-size: var(--tmt-ui-space-s);
+  block-size: var(--tmt-ui-space-s);
+}
+.tmt-ui-shell-pill-status:not([hidden]) + .tmt-ui-shell-pill-count:not([hidden])::before {
+  content: '·';
+  padding-inline-end: var(--tmt-ui-space-xs);
+}
+.tmt-ui-shell-pill-status {
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+}
+.tmt-ui-shell-pill-count {
+  font-variant-numeric: tabular-nums;
+}
+.tmt-ui-shell-pill-meter {
+  position: relative;
+  inline-size: 44px;
+  block-size: 4px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: color-mix(in srgb, var(--tmt-ui-color-secondary) 30%, transparent);
+}
+.tmt-ui-shell-pill-meter > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--tmt-ui-color-text);
+}
+/* The route owner's agent (#7157): after the module, and after the identity once it joins, a small
+   spinner in the working colour while it works and a quiet dot or ring otherwise (Ben), with no word:
+   the state is spoken and in the title. Under reduced motion the spinner holds its own still frame. */
+.tmt-ui-shell-pill-agent {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-inline-start: var(--tmt-ui-space-s);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.tmt-ui-shell-pill-agent .tmt-ui-state-mark {
+  inline-size: var(--tmt-ui-space-s);
+  block-size: var(--tmt-ui-space-s);
+}
+.tmt-ui-shell-pill-agent .tmt-ui-busy-mark {
+  inline-size: 12px;
+  block-size: 12px;
+  color: var(--tmt-ui-color-working);
+}
+.tmt-ui-shell-pill-agent:not([data-state='working']) .tmt-ui-busy-mark,
+.tmt-ui-shell-pill-agent[data-state='working'] .tmt-ui-state-mark {
+  display: none;
+}
+.tmt-ui-shell-pill-identity [hidden] {
+  display: none;
+}
+@media (max-width: 640px) {
+  .tmt-ui-shell-pill-status,
+  .tmt-ui-shell-pill-meter,
+  .tmt-ui-shell-pill-status:not([hidden]) + .tmt-ui-shell-pill-count:not([hidden])::before {
+    display: none;
   }
+}
+/* At the narrowest widths, give the title room alongside the task count. */
+@media (max-width: 360px) {
+  .tmt-ui-topbar[data-pill-title] :is(.tmt-ui-shell-open-module, .tmt-ui-shell-pill-ticket) {
+    display: none;
+  }
+}
+/* A locked section still opens its explanation. Its label and trailing lock stay muted. */
+.tmt-ui-rail-sub-item:has(> [data-menu-lock]) {
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-ui-rail-sub-item > [data-menu-lock] {
+  display: inline-flex;
+  flex: none;
+}
+[data-menu-lock] > .tmt-ui-shell-icon {
+  width: var(--tmt-ui-rail-sub-icon-size);
+  height: var(--tmt-ui-rail-sub-icon-size);
 }
 /* END app shell */

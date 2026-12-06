@@ -247,9 +247,16 @@ fn bootstrap_reader(peer: &mut WebSocket<UnixStream>, session: &Value) -> Vec<Va
     }
     panic!("reader catchup did not complete within its fixture bound");
 }
-fn reader_cut_off(peer: &mut WebSocket<UnixStream>) {
-    // Only EOF/reset/close is success; timeout or application data always fails.
-    match peer.read() {
+fn reader_cut_off(peer: &mut WebSocket<UnixStream>, session: &Value) -> bool {
+    // A refusal already written for an in-flight request can reach the reader before
+    // the cutoff. Only one bare DENIED is allowed, and the next read must disconnect.
+    let first = peer.read();
+    let denied = matches!(&first, Ok(Message::Text(text)) if
+        serde_json::from_str::<Value>(text.as_str()).is_ok_and(|frame|
+            frame == reader_frame(session, "error", json!({"code":"DENIED"}))
+        )
+    );
+    match if denied { peer.read() } else { first } {
         Ok(Message::Close(_)) => {}
         Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {}
         Err(tungstenite::Error::Protocol(
@@ -262,6 +269,7 @@ fn reader_cut_off(peer: &mut WebSocket<UnixStream>) {
             ) => {}
         other => panic!("reader not cut off: {other:?}"),
     }
+    denied
 }
 fn fresh_old_chain(f: &Fixture) -> Vec<u8> {
     let chain = certificate::Chain::from_json(&f.chain).unwrap();
@@ -550,12 +558,35 @@ fn mounted_reader_narrowing_reset_removal_rotation_revocation_and_expiry_twice()
                 for page in bootstrap_reader(&mut p, &s) {
                     assert!(page["wraps"].as_array().is_none_or(|w| w.is_empty()));
                 }
-                p
+                (p, s)
             });
+            // Hold the refused Save in the receive buffer while the real revocation cuts off
+            // the tunnel. Readability proves the refusal was sent without consuming it.
+            if matches!(change, ReaderChange::Revoke) {
+                send_reader(
+                    &mut peer,
+                    reader_frame(
+                        &session,
+                        "save",
+                        json!({
+                            "operationId":"30000000-0000-4000-8000-000000000092",
+                            "baseSha256":values::encode_binary(&[0;32]),
+                            "sourceSha256":values::encode_binary(&[0;32]),
+                            "source":"",
+                        }),
+                    ),
+                );
+                let mut ready = [PollFd::new(peer.get_ref().as_fd(), PollFlags::POLLIN)];
+                assert_eq!(poll(&mut ready, 2000u16).unwrap(), 1);
+                assert!(ready[0].revents().unwrap().contains(PollFlags::POLLIN));
+            }
             change_reader(&mut f, &mount, change);
-            reader_cut_off(&mut peer);
-            if let Some(p) = &mut public_peer {
-                reader_cut_off(p);
+            let denied = reader_cut_off(&mut peer, &session);
+            if matches!(change, ReaderChange::Revoke) {
+                assert!(denied, "the in-flight refusal was not observed");
+            }
+            if let Some((peer, session)) = &mut public_peer {
+                reader_cut_off(peer, session);
             }
             assert_eq!(
                 mount.upgrade(&unused).err(),
@@ -650,8 +681,8 @@ fn mounted_archived_readers_keep_reads_and_delete_cuts_off_both_kinds_twice() {
             page: PAGE,
             by: crate::transitions::DeleteActor::Cli(None),
         });
-        for p in &mut readers {
-            reader_cut_off(p);
+        for (peer, session) in readers.iter_mut().zip([&link, &public]) {
+            reader_cut_off(peer, session);
         }
         assert_eq!(mount.challenge(&f, Some(&f.chain)).0, 403);
         assert_eq!(mount.challenge(&f, Some(&fresh_old_chain(&f))).0, 403);
@@ -701,7 +732,7 @@ fn mounted_prehello_readers_close_on_policy_device_epoch_and_time_changes_twice(
             change_reader(&mut f, &mount, change);
             // A new challenge reclaims unused entries, never drops active fencing.
             let _ = mount.challenge(&f, None);
-            reader_cut_off(&mut peer);
+            reader_cut_off(&mut peer, &s);
         }
     }
 }
@@ -986,7 +1017,7 @@ fn mounted_blocked_readers_drop_frames_and_chunk_continuations_twice() {
                     before,
                     "buffered ciphertext escaped after {change:?}"
                 );
-                reader_cut_off(&mut peer);
+                reader_cut_off(&mut peer, &session);
                 drop(connection);
                 f.server
                     .update_admission(|a| a.0.lock().unwrap().release_reader(&principal))
@@ -1047,8 +1078,8 @@ fn mounted_failed_narrowing_keeps_reader_authority_and_retry_cuts_off_twice() {
         verify_link_wraps(&f, &bootstrap_reader(&mut reader, &fresh), LINK, &SEED);
         db.execute_batch("DROP TRIGGER fail_reader_narrow").unwrap();
         f.share(ShareMode::Private);
-        reader_cut_off(&mut peer);
-        reader_cut_off(&mut reader);
+        reader_cut_off(&mut peer, &session);
+        reader_cut_off(&mut reader, &fresh);
         assert_eq!(mount.challenge(&f, Some(&f.chain)).0, 403);
     }
 }

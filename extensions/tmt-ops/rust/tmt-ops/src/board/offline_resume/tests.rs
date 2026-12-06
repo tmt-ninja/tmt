@@ -188,7 +188,7 @@ fn resume_all_keeps_a_result_per_row() {
     );
     let text = screen(&app, 120);
     assert!(text.contains("✓ Resumed"), "{text}");
-    assert!(text.contains("✗ no recorded folder for night-1"), "{text}");
+    assert!(text.contains("✕ no recorded folder for night-1"), "{text}");
     // The refused row is Core's answer: neither key starts it again.
     press(&mut app, KeyCode::Down);
     let text = screen(&app, 120);
@@ -221,7 +221,7 @@ fn a_long_refusal_wraps_whole_under_its_reason_at_60_columns() {
     );
     let words: String = text
         .lines()
-        .filter(|line| line.contains("✗") || line.starts_with("│              "))
+        .filter(|line| line.contains("✕") || line.starts_with("│              "))
         .flat_map(|line| {
             line.trim_matches(|c| c == '│' || c == ' ')
                 .split_whitespace()
@@ -298,7 +298,7 @@ fn offline_member(action: &str) -> App {
 }
 
 #[test]
-fn talk_still_queues_to_a_captured_offline_member_and_z_reopens_only_what_can_start() {
+fn talk_still_queues_to_a_captured_offline_member_and_j_reopens_only_what_can_start() {
     let mut app = offline_member("resumable");
     press(&mut app, KeyCode::Enter);
     assert_ne!(app.overlay(), Some(Overlay::OfflineResume));
@@ -309,10 +309,10 @@ fn talk_still_queues_to_a_captured_offline_member_and_z_reopens_only_what_can_st
     assert_eq!(
         app.overlay(),
         Some(Overlay::OfflineResume),
-        "z offers the relaunch"
+        "J offers the relaunch"
     );
 
-    // A refused row is Core's answer: z goes on to what it does today.
+    // A refused row is Core's answer: J goes on to what it does today.
     let mut app = offline_member("resumable");
     let identity = app.offline_resume.dialog.as_ref().unwrap().rows[0]
         .member

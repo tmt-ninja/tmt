@@ -153,16 +153,39 @@ fn oracle_leads_follow_production_exchange_order() {
     );
 }
 
-/// Style identities are interned: a frame lists style ids, not repeated debug text.
+/// Style identities are interned: a frame lists style ids, not repeated debug text. The table
+/// maps each cell's Debug text without its symbol to `s<N>` in first-seen order.
 #[derive(Default)]
-struct Styles(BTreeMap<String, String>);
+struct Styles(BTreeMap<String, String>, StyleIds);
+
+/// Every field the Debug text carries except the symbol (`style()` holds the colours and
+/// modifier, with the underline colour when that feature is on), so equal keys mean equal text.
+type StyleKey = (ratatui::style::Style, ratatui::buffer::CellDiffOption, bool);
+type StyleIds = std::collections::HashMap<StyleKey, usize>;
+
 impl Styles {
-    fn id(&mut self, cell: &ratatui::buffer::Cell) -> String {
+    #[allow(deprecated)]
+    fn key(cell: &ratatui::buffer::Cell) -> StyleKey {
+        (cell.style(), cell.diff_option, cell.skip)
+    }
+
+    /// The `N` of the cell's `s<N>` id, adding its Debug text to the table on first sight.
+    fn id(&mut self, cell: &ratatui::buffer::Cell) -> usize {
+        let key = Self::key(cell);
+        if let Some(id) = self.1.get(&key) {
+            return *id;
+        }
         let mut metadata = cell.clone();
         metadata.set_symbol("");
-        let text = format!("{metadata:?}");
-        let next = format!("s{}", self.0.len());
-        self.0.entry(text).or_insert(next).clone()
+        let next = self.0.len();
+        let id = self
+            .0
+            .entry(format!("{metadata:?}"))
+            .or_insert_with(|| format!("s{next}"))[1..]
+            .parse()
+            .expect("interned style id");
+        self.1.insert(key, id);
+        id
     }
 }
 
@@ -182,10 +205,21 @@ fn buffer_json(buffer: &Buffer, styles: &mut Styles) -> Value {
         );
         let mut row: Vec<String> = Vec::new();
         let mut from = 0;
-        let ids = cells.iter().map(|cell| styles.id(cell)).collect::<Vec<_>>();
+        // Neighbouring cells usually share a style: compare keys before looking one up.
+        let mut ids = Vec::with_capacity(cells.len());
+        let mut last: Option<(StyleKey, usize)> = None;
+        for cell in cells {
+            let key = Styles::key(cell);
+            let id = match last {
+                Some((previous, id)) if previous == key => id,
+                _ => styles.id(cell),
+            };
+            last = Some((key, id));
+            ids.push(id);
+        }
         for index in 1..=ids.len() {
             if index == ids.len() || ids[index] != ids[from] {
-                row.push(format!("{from}:{}={}", index - from, ids[from]));
+                row.push(format!("{from}:{}=s{}", index - from, ids[from]));
                 from = index;
             }
         }
@@ -321,10 +355,22 @@ fn capture_frame(
     height: u16,
     styles: &mut Styles,
 ) -> Value {
+    capture_rendered_frame(app, state, look_name, width, height, styles, |frame| {
+        crate::board::view::render(frame, app);
+    })
+}
+
+fn capture_rendered_frame(
+    app: &App,
+    state: &str,
+    look_name: &str,
+    width: u16,
+    height: u16,
+    styles: &mut Styles,
+    render: impl FnOnce(&mut ratatui::Frame),
+) -> Value {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|frame| crate::board::view::render(frame, app))
-        .unwrap();
+    terminal.draw(render).unwrap();
     let mut captured = buffer_json(terminal.backend().buffer(), styles);
     captured["state"] = json!(state);
     captured["look"] = json!(look_name);
@@ -435,6 +481,19 @@ fn member_terminals_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+/// A line an agent asked to type, in its Talk thread (#7184): waiting at every width, folded
+/// behind z, answering and refused at 100 columns, and every settled outcome.
+fn terminal_send_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::terminal_send::scenes;
+    scene_group(
+        styles,
+        scenes::SCENES,
+        |scene| grid(scenes::widths(scene), &[36]),
+        |scene, look, width, _| scenes::capture(scene, look, width),
+        |_, _| {},
+    )
+}
+
 fn standalone_command_frames(styles: &mut Styles) -> Vec<Value> {
     scene_group(
         styles,
@@ -494,6 +553,40 @@ fn label_frames(styles: &mut Styles) -> Vec<Value> {
 #[inline(never)]
 fn base_frames(styles: &mut Styles) -> Vec<Value> {
     base_frames_at(styles, &[160, 100, 80, 60], |_| true)
+}
+
+fn seed_empty_held(app: &mut App) {
+    if app.shell.tab == crate::board::shell::OpsTab::Agents
+        && app.labels.digest_source == crate::labels::DigestLabelRead::Absent
+        && let Some(workspace) = app.workspace_snapshot()
+    {
+        let now = crate::status::now_ms();
+        let members: Vec<_> = workspace
+            .roster
+            .members
+            .values()
+            .map(|member| {
+                json!({
+                    "identityId": member.id,
+                    "name": member.name,
+                    "mode": "auto",
+                    "intervalMs": null,
+                    "settingSource": "default",
+                    "settingValue": "default",
+                    "heldCount": 0,
+                    "statsObservedAtMs": now,
+                    "nextSendAtMs": null,
+                    "timeToSendMs": null,
+                    "labels": []
+                })
+            })
+            .collect();
+        app.labels = crate::labels::Supplied::from_document(
+            "digest",
+            &json!({"version": 1, "observedAtMs": now, "members": members}),
+            false,
+        );
+    }
 }
 
 #[inline(never)]
@@ -557,7 +650,7 @@ fn base_frames_at(
             }
             for &width in widths {
                 for height in [36, 8] {
-                    let app = if matches!(
+                    let mut app = if matches!(
                         state,
                         "digest-first-open"
                             | "digest-busy-late"
@@ -578,6 +671,7 @@ fn base_frames_at(
                     } else {
                         capture_case(state, look)
                     };
+                    seed_empty_held(&mut app);
                     let captured = capture_frame(&app, state, look_name, width, height, styles);
                     if state.starts_with("chat-") && width == 160 && height == 36 {
                         let text = captured["lines"]
@@ -648,6 +742,16 @@ fn settings_menu_frames(styles: &mut Styles) -> Vec<Value> {
         ],
         |_| grid(&[160, 100, 80, 60], &[36]),
         |state, look, _, _| capture_case(state, look),
+        |_, _| {},
+    )
+}
+
+fn settings_providers_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        &["settings-providers"],
+        |_| grid(&[160, 100, 80, 60], &[36]),
+        |_, look, _, _| crate::board::settings::tests::capture_providers(look),
         |_, _| {},
     )
 }
@@ -1137,6 +1241,17 @@ fn paste_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+/// Member terminals in the Talk mention picker and in a sent message (#7189).
+fn terminal_mention_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        crate::board::mentions::tests::TERMINAL_SCENES,
+        |_| grid(&[160, 100, 80], &[36]),
+        crate::board::mentions::tests::terminal_scene,
+        |_, _| {},
+    )
+}
+
 /// Dropped files become chips in the same composer; the scenes use fixed, synthetic paths.
 fn file_chip_frames(styles: &mut Styles) -> Vec<Value> {
     scene_group(
@@ -1500,15 +1615,156 @@ fn action_needed_frames(styles: &mut Styles) -> Vec<Value> {
 }
 
 #[inline(never)]
-fn orchestration_frames(styles: &mut Styles) -> Vec<Value> {
+fn digest_owner_frames(styles: &mut Styles) -> Vec<Value> {
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
-        for scene in crate::board::orchestration::tests::captures::SCENES {
-            for width in [160, 100, 80, 60] {
-                for height in [36, 8] {
-                    let app = crate::board::orchestration::tests::captures::case(scene, look);
-                    frames.push(capture_frame(&app, scene, look_name, width, height, styles));
+        for scene in [
+            "owner-none",
+            "owner-card",
+            "owner-applied",
+            "owner-conflict",
+        ] {
+            for width in [240, 160, 100] {
+                let app = crate::board::orchestration::tests::captures::owner_case(scene, look);
+                frames.push(capture_frame(&app, scene, look_name, width, 36, styles));
+            }
+        }
+    }
+    frames
+}
+
+fn activity_frames(styles: &mut Styles) -> Vec<Value> {
+    let scenes = [
+        ("activity-loading", "orchestration-loading"),
+        ("activity-overview", "orchestration-roster"),
+        ("activity-populated", "orchestration-roster"),
+        ("activity-why-resolved", "activity-why-resolved"),
+        ("activity-plan-preview", "orchestration-plans"),
+        ("activity-why", "orchestration-why"),
+        ("activity-preview", "orchestration-preview"),
+        ("activity-jobs", "orchestration-jobs"),
+        ("activity-plan-edit", "orchestration-plans"),
+        ("activity-cell-selected", "orchestration-roster"),
+        ("activity-rule-selected", "orchestration-plans"),
+    ];
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for (scene, fixture) in scenes {
+            for width in [240, 160, 100] {
+                let mut app = crate::board::orchestration::tests::captures::case(fixture, look);
+                if scene == "activity-populated" {
+                    let mut populated = crate::board::digest_dashboard::tests::impact::capture_case(
+                        "digest-spec",
+                        look,
+                    );
+                    populated.orchestration = app.orchestration;
+                    app = populated;
+                } else if scene == "activity-plan-preview" {
+                    app = crate::board::orchestration::plan_form::preview_case(look);
+                } else if scene == "activity-plan-edit" {
+                    app.activity_plan_open(false);
+                } else if scene == "activity-rule-selected" {
+                    crate::board::orchestration::tests::captures::share_night_ids(&mut app);
+                } else if scene == "activity-cell-selected" {
+                    app.orchestration.section = crate::board::orchestration::Section::Matrix;
                 }
+                let mut captured = capture_frame(&app, scene, look_name, width, 36, styles);
+                captured["activityFocus"] = json!(format!("{:?}", app.orchestration.focus()));
+                captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+                let expected: &[&str] = match scene {
+                    "activity-populated" => {
+                        &["TOK saved", "≈ $", "lasts past reset", "out ", "· used "]
+                    }
+                    "activity-why-resolved" => &["Why ·", "Quiet hours"],
+                    "activity-plan-preview" => &[
+                        "Affects 2 agents",
+                        "batch 30m → batch 5m",
+                        "leads only → anyone",
+                        "[ ]",
+                    ],
+                    "activity-cell-selected" => {
+                        &["Who can talk to whom", "· this cell", "Esc back to"]
+                    }
+                    "activity-rule-selected" => {
+                        &["Rules · Jobs", "· what this rule does", "Sets      "]
+                    }
+                    "activity-jobs" => &["Rules · Jobs"],
+                    _ => &[],
+                };
+                let lines = captured["lines"].as_array().unwrap();
+                if scene == "activity-rule-selected" && width >= 120 {
+                    // The Agents list, at the left edge, marks the rule's agents too.
+                    assert!(
+                        lines
+                            .iter()
+                            .any(|line| line.as_str().is_some_and(|l| l.starts_with("▌ night-1"))),
+                        "{scene} / {look_name} / {width}: the Agents list marks night-1\n{}",
+                        lines
+                            .iter()
+                            .filter_map(|line| line.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    );
+                }
+                for word in expected {
+                    assert!(
+                        lines
+                            .iter()
+                            .any(|line| line.as_str().is_some_and(|line| line.contains(word))),
+                        "{scene} / {look_name} / {width}: missing {word:?}\n{}",
+                        lines
+                            .iter()
+                            .filter_map(|line| line.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    );
+                }
+                frames.push(captured);
+            }
+        }
+    }
+    frames
+}
+
+#[inline(never)]
+fn activity_matrix_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::orchestration::tests::captures::{ROUTE_SCENES, route_case};
+    let (look_name, look) = looks()[0];
+    let mut frames = Vec::new();
+    for &scene in ROUTE_SCENES {
+        for width in [240, 160, 100] {
+            let app = route_case(scene, look);
+            let mut frame = capture_frame(&app, scene, look_name, width, 36, styles);
+            frame["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+            frames.push(frame);
+        }
+    }
+    let narrow = route_case("activity-matrix-restricted", look);
+    frames.push(capture_frame(
+        &narrow,
+        "activity-matrix-narrow",
+        look_name,
+        80,
+        36,
+        styles,
+    ));
+    frames
+}
+
+/// Preserve the short viewport with a selection beyond the first row and column.
+#[inline(never)]
+fn matrix_roster_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::orchestration;
+    let scene = "orchestration-roster";
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for width in [160, 100, 80, 60] {
+            for height in [36, 8] {
+                let mut app = orchestration::tests::captures::case(scene, look);
+                app.orchestration.section = orchestration::Section::Matrix;
+                let mut captured = capture_frame(&app, scene, look_name, width, height, styles);
+                captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+                frames.push(captured);
             }
         }
     }
@@ -1527,7 +1783,7 @@ fn opening_frames(styles: &mut Styles) -> Vec<Value> {
         };
         for (state, tab) in [
             ("opening-cold", None),
-            ("opening-reload", Some(OpsTab::Digest)),
+            ("opening-reload", Some(OpsTab::Activity)),
         ] {
             for (width, height) in [(160, 36), (100, 24), (60, 8)] {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -1567,6 +1823,85 @@ fn kept_replies_frames(styles: &mut Styles) -> Vec<Value> {
         }
     }
     frames
+}
+
+fn held_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::digest::held::tests::{SCENES, scene};
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for &state in SCENES {
+            for width in [160, 88] {
+                let app = scene(state, look, NOW, width);
+                frames.push(capture_frame(&app, state, look_name, width, 36, styles));
+            }
+        }
+    }
+    frames
+}
+
+/// The Activity tab with the Digest spec's populated summary over the roster's matrix.
+fn activity_populated(look: crate::look::Look) -> App {
+    let mut app = crate::board::digest_dashboard::tests::impact::capture_case("digest-spec", look);
+    app.orchestration =
+        crate::board::orchestration::tests::captures::case("orchestration-roster", look)
+            .orchestration;
+    app
+}
+
+/// The narrowest two-column Agents and Activity frames, at the tallest and shortest heights
+/// that keep the rule under the tab strip, and Activity on both sides of the width where its
+/// summary band moves into the left column.
+fn two_column_frames(styles: &mut Styles) -> Vec<Value> {
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for height in [36, 24] {
+            let app = crate::board::work_references::tests::agents_work(look);
+            frames.push(capture_frame(
+                &app,
+                "agents-work",
+                look_name,
+                120,
+                height,
+                styles,
+            ));
+            frames.push(capture_frame(
+                &activity_populated(look),
+                "activity-populated",
+                look_name,
+                120,
+                height,
+                styles,
+            ));
+        }
+        for width in [199, 200] {
+            frames.push(capture_frame(
+                &activity_populated(look),
+                "activity-populated",
+                look_name,
+                width,
+                36,
+                styles,
+            ));
+        }
+    }
+    frames
+}
+
+/// Ben's width: the bands in the left column from 180 (#7253).
+fn bands_in_column_188_frames(styles: &mut Styles) -> Vec<Value> {
+    looks()
+        .into_iter()
+        .map(|(look_name, look)| {
+            capture_frame(
+                &activity_populated(look),
+                "activity-populated",
+                look_name,
+                188,
+                36,
+                styles,
+            )
+        })
+        .collect()
 }
 
 fn agents_work_frames(styles: &mut Styles) -> Vec<Value> {
@@ -1722,6 +2057,16 @@ fn jump_latest_frames(styles: &mut Styles) -> Vec<Value> {
             }
         },
         |scene, look, _, _| crate::board::conversation::timeline::tests::jump_capture(scene, look),
+        |_, _| {},
+    )
+}
+
+fn keep_message_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        &crate::board::conversation::timeline::tests::KEEP_SCENES,
+        |_| grid(&[160, 100], &[36]),
+        |scene, look, _, _| crate::board::conversation::timeline::tests::keep_capture(scene, look),
         |_, _| {},
     )
 }
@@ -1928,7 +2273,7 @@ macro_rules! oracle_groups {
         $group!(5, 120, idle_alert_frames_for_look($styles, Some(3)));
         $group!(
             8,
-            432,
+            528,
             crud_frames(
                 crate::board::app::workspace::tests::review_modal::CRUD_SCENES,
                 $styles,
@@ -1957,10 +2302,22 @@ macro_rules! oracle_groups {
         $group!(7, 8, mention_picker_frames($styles));
         $group!(7, 360, skills_picker_frames($styles));
         $group!(7, 32, visibility_frames($styles));
-        $group!(7, 608, orchestration_frames($styles));
+        $group!(7, 132, activity_frames($styles));
+        $group!(7, 52, activity_matrix_frames($styles));
+        $group!(7, 32, matrix_roster_frames($styles));
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
-        $group!(8, 44, kept_replies_frames($styles));
+        $group!(8, 52, kept_replies_frames($styles));
+        $group!(8, 32, keep_message_frames($styles));
+        $group!(8, 64, held_frames($styles));
+        $group!(7, 48, digest_owner_frames($styles));
+        $group!(8, 360, terminal_key_frames($styles));
+        // Appended last so earlier frames keep their partition indexes (#7189).
+        $group!(7, 24, terminal_mention_frames($styles));
+        $group!(7, 24, two_column_frames($styles));
+        $group!(7, 4, bands_in_column_188_frames($styles));
+        $group!(7, 36, terminal_send_frames($styles));
+        $group!(7, 16, settings_providers_frames($styles));
     };
 }
 
@@ -2611,6 +2968,76 @@ fn dump_home_oracle() {
         serde_json::to_string_pretty(&captures()).unwrap() + "\n",
     )
     .unwrap();
+}
+
+fn terminal_key_frames(styles: &mut Styles) -> Vec<Value> {
+    let mut frames = Vec::new();
+    let scenes = [
+        "terminal-keys-before",
+        "hosted-chip",
+        "tmux-chip",
+        "herdr-chip",
+        "hosted-keys",
+        "tmux-keys",
+        "tmux-taken",
+        "herdr-keys",
+        "hosted-edit",
+        "tmux-edit",
+        "herdr-edit",
+        "hosted-setup-return",
+        "tmux-setup-return",
+        "tmux-setup-z",
+        "tmux-setup-copy",
+        "herdr-setup-return",
+        "herdr-setup-z",
+        "herdr-setup-copy",
+    ];
+    for (look_name, look) in looks() {
+        for (width, height) in [(160, 36), (100, 36), (60, 36), (44, 36), (80, 12)] {
+            for scene in scenes {
+                let app =
+                    crate::board::terminal_keys::tests::capture_case(scene, look, width, height);
+                let mut frame = capture_frame(&app, scene, look_name, width, height, styles);
+                frame["chip"] = json!(app.workspace_strip_hits.borrow().iter().find_map(
+                    |(area, choice)| {
+                        matches!(choice, crate::board::app::Choice::DriverKeys(_))
+                            .then(|| format!("{area:?}"))
+                    }
+                ));
+                if let Some(form) = &app.terminal_keys {
+                    frame["dialog"] = form.capture_geometry();
+                }
+                if let Some(menu) = &app.menu {
+                    let outer = menu
+                        .surface
+                        .borrow()
+                        .as_ref()
+                        .and_then(|surface| surface.outer());
+                    frame["popover"] =
+                        json!({"outer": format!("{outer:?}"), "selected": menu.selected});
+                }
+                frames.push(frame);
+            }
+        }
+    }
+    frames
+}
+
+#[test]
+#[ignore = "exports resolved terminal key frames to HOME_ORACLE_OUT without recording"]
+fn dump_terminal_keys_oracle() {
+    let path = std::env::var("HOME_ORACLE_OUT").expect("task-owned evidence path");
+    let frames = crate::status::with_now_ms(NOW, || {
+        let mut styles = Styles::default();
+        let frames = terminal_key_frames(&mut styles);
+        let styles = styles
+            .0
+            .into_iter()
+            .map(|(style, id)| (id, style))
+            .collect::<BTreeMap<_, _>>();
+        resolved_frames(&json!({"styles": styles, "frames": frames}))
+    });
+    fs::write(path, serde_json::to_string_pretty(&frames).unwrap() + "\n").unwrap();
 }
 
 #[test]

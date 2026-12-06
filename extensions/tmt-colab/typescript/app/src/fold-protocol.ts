@@ -1,4 +1,6 @@
 import { validateEditLockLimits } from './edit-locks.js';
+import { validPageIcon } from './page-icon.js';
+import { validateResourceState, type ResourceState } from './resource-state.js';
 import { metadataRequest } from '@tmt/colab-client';
 import { validateNeedsYouAcknowledgement } from './needs-you-acknowledgement.js';
 import { validateDiscussionRecord } from './thread-records.js';
@@ -46,7 +48,8 @@ export const BASELINE_UPDATE_BYTES = STATE_BYTES + UPDATE_BYTES + 1024;
 export const WORK_FIELD_KEYS = ['owner', 'priority', 'next', 'blocked'] as const;
 export type OwnRoot = 'threads' | 'intents' | 'messages' | 'replies';
 export type FoldCommand =
-  | { type: 'apply' | 'check'; updates: Uint8Array[]; own?: OwnUpdate[] }
+  | { type: 'apply'; updates: Uint8Array[]; own?: OwnUpdate[]; blockBase?: number }
+  | { type: 'check'; updates: Uint8Array[]; own?: OwnUpdate[] }
   | { type: 'checkpoint'; update: Uint8Array; writer?: string }
   /** The state encoding of one writer's own document, or an empty update when it must not be
    * published as a checkpoint (see `encodeOwn` in the worker). Reads only; commits nothing. */
@@ -84,6 +87,12 @@ export function validateCreationRecipient(value: unknown): asserts value is Crea
   generatedId(value.machineId);
   coreId(value.agentId);
 }
+/** A block map delta against the last committed worker reply named by the apply request. */
+export interface BlockPatch {
+  base: number;
+  changes: Record<string, BlockEntry | null>;
+}
+
 export interface Projection {
   creator?: PageCreator;
   questions?: RegisteredQuestion[];
@@ -97,6 +106,7 @@ export interface Projection {
   /** An ordinary page's sub-pages and summary (`meta.work`); never on a dashboard. */
   work?: StoredWork;
   pageState?: 'todo' | 'in-progress' | 'done';
+  resources?: ResourceState;
   owner?: RegisteredAgent;
   priority?: 'high' | 'normal' | 'low';
   next?: string;
@@ -109,6 +119,8 @@ export interface Projection {
   creationRecipient?: CreationRecipient;
   source: string;
   title: string;
+  /** The page's icon (`meta.icon`, #6997): one emoji, as `validPageIcon` says. */
+  icon?: string;
   publisherAgent?: string;
   originalAuthor?: string;
   /** How Colab frames the page (`meta.layout`); absent is `freeform`. Mirrors decoder.rs. */
@@ -257,7 +269,7 @@ export function validateProjection(value: unknown): asserts value is Projection 
   // A dashboard has none of these; a page of blocks has a creator, questions and a state, and what
   // it was made from, but no template; an ordinary page has them all.
   if (
-    ['creator', 'questions', 'pageState', ...WORK_FIELD_KEYS].some((key) =>
+    ['creator', 'questions', 'pageState', 'resources', ...WORK_FIELD_KEYS].some((key) =>
       Object.hasOwn(value, key),
     )
   )
@@ -293,6 +305,8 @@ export function validateProjection(value: unknown): asserts value is Projection 
     requireValue(
       ['todo', 'in-progress', 'done'].includes((value as Projection).pageState as string),
     );
+  if (Object.hasOwn(value, 'icon')) requireValue(validPageIcon((value as Projection).icon));
+  if (Object.hasOwn(value, 'resources')) validateResourceState((value as Projection).resources);
   const workFields = value as Projection;
   if (Object.hasOwn(value, 'owner')) validateRegisteredAgent(workFields.owner);
   if (Object.hasOwn(value, 'priority'))
@@ -400,6 +414,8 @@ export function sameContent(a: ContentSnapshot, b: ContentSnapshot): boolean {
   return (
     a.source === b.source &&
     a.title === b.title &&
+    a.icon === b.icon &&
+    canonical(a.resources) === canonical(b.resources) &&
     Object.hasOwn(a, 'pageState') === Object.hasOwn(b, 'pageState') &&
     a.pageState === b.pageState &&
     WORK_FIELD_KEYS.every(
@@ -422,6 +438,7 @@ export function sameContent(a: ContentSnapshot, b: ContentSnapshot): boolean {
     canonical(a.legacyLayout) === canonical(b.legacyLayout) &&
     a.layout === b.layout &&
     a.layoutReason === b.layoutReason &&
+    a.icon === b.icon &&
     Object.hasOwn(a, 'creationRecipient') === Object.hasOwn(b, 'creationRecipient') &&
     a.creationRecipient?.machineId === b.creationRecipient?.machineId &&
     a.creationRecipient?.agentId === b.creationRecipient?.agentId &&

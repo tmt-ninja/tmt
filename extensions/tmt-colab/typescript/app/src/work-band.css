@@ -47,36 +47,19 @@
   display: inline-flex;
   flex: none;
 }
-.work-page-state {
-  white-space: nowrap;
+:is(.work-page-state, .page-bar-status).tmt-ui-count-chip {
+  border-color: transparent;
+  border-radius: var(--tmt-ui-radius-pill);
+  color: var(--tmt-ui-color-secondary);
+}
+:is(.work-page-state, .page-bar-status).tmt-ui-count-chip:focus-visible {
+  border-color: var(--tmt-ui-color-focus);
 }
 .work-field-chip {
   cursor: default;
 }
 .work-field-chip:hover {
   background: var(--tmt-ui-surface-command);
-}
-.work-segments {
-  display: flex;
-  flex: 0 1 calc(10 * var(--tmt-ui-space-xl));
-  min-width: var(--tmt-ui-space-2xl);
-  height: var(--tmt-ui-space-xs);
-  overflow: hidden;
-  border-radius: var(--tmt-ui-radius-s);
-  background: var(--tmt-ui-surface-selection);
-}
-.work-segments span {
-  min-width: 0;
-  flex-basis: 0;
-}
-.work-segments [data-state='done'] {
-  background: var(--tmt-ui-color-working);
-}
-.work-segments [data-state='in-progress'] {
-  background: var(--tmt-ui-color-review);
-}
-.work-segments [data-state='unknown'] {
-  background: var(--tmt-ui-color-secondary);
 }
 .work-progress {
   color: var(--tmt-ui-color-secondary);
@@ -102,7 +85,7 @@
   height: var(--tmt-ui-control-size);
   padding-inline: var(--tmt-ui-space-s);
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: none;
   color: var(--tmt-ui-color-text);
   font: inherit;
@@ -125,7 +108,7 @@
   right: 0;
   width: min(36rem, calc(100vw - 2 * var(--tmt-ui-space-m)));
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
   display: grid;
   grid-template-rows: 0fr;
@@ -186,7 +169,7 @@
   column-gap: var(--tmt-ui-space-s);
   height: var(--tmt-ui-row-height);
   padding-inline: var(--tmt-ui-space-s);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .work-row-line:hover {
   background: var(--tmt-ui-surface-hover);
@@ -326,11 +309,167 @@ a.work-row-title:hover {
     );
   }
 }
+/* The shell supplies the top offset; the title keeps the page's reading column. */
+.tmt-ui-shell[data-hosted-topbar] .page-mobile-title:has(> .page-title-row[data-shell-head-row]) {
+  padding-block-start: 0;
+}
+.tmt-ui-shell[data-hosted-topbar] .page-mobile-title > .page-title-row[data-shell-head-row] {
+  align-items: normal;
+}
 .page-mobile-title h1 {
-  margin: 0 0 var(--tmt-ui-space-s);
-  font-size: 1.75rem;
-  line-height: 1.3;
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.25;
   overflow-wrap: anywhere;
+}
+/* The mounted structured page and its rename field share the catalogue title baseline. */
+.workspace:has(> .canvas-structured) > .page-mobile-title :is(h1, .page-title-edit) {
+  font: var(--tmt-ui-type-h1-weight) var(--tmt-ui-type-h1-size) / var(--tmt-ui-type-h1-line-height)
+    var(--tmt-ui-font-display);
+  letter-spacing: var(--tmt-ui-type-h1-tracking);
+}
+.workspace:has(> .canvas-structured) > .page-mobile-title .page-title-input {
+  letter-spacing: inherit;
+}
+.workspace:has(> .canvas-structured) > .page-mobile-title .page-meta-line {
+  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  align-items: baseline;
+  font-size: var(--tmt-ui-ref-size-3);
+  overflow-wrap: anywhere;
+}
+.workspace:has(> .canvas-structured) > .page-mobile-title .page-meta-author {
+  min-inline-size: 0;
+  color: inherit;
+}
+@media (max-width: 640px) {
+  .workspace:has(> .canvas-structured) > .page-mobile-title :is(h1, .page-title-edit) {
+    font-size: var(--tmt-ui-type-h2-size);
+    letter-spacing: var(--tmt-ui-type-h2-tracking);
+  }
+}
+/* Ben's C1 (#6997): the ticket number is a chip on its own line above the title; an icon is a
+   64px tile beside both lines, its top at the chip's and its bottom at the title's first line. */
+.page-title-row {
+  display: flex;
+  gap: 16px;
+  margin-bottom: var(--tmt-ui-space-s);
+}
+.page-title-row > h1,
+.page-title-row > .page-title-edit {
+  flex: 1;
+  min-width: 0;
+}
+.page-title-row[data-icon] > h1 {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 64px;
+}
+.page-title-row[data-icon]:not([data-number]) > h1 {
+  justify-content: center;
+}
+.page-title-number {
+  display: block;
+  width: fit-content;
+  margin-bottom: 8px;
+  line-height: 0;
+}
+.page-title-row[data-icon] .page-title-number {
+  margin-bottom: 0;
+}
+.page-title-number .colab-work-number {
+  display: inline-block;
+  padding: 3px 9px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-secondary);
+  font: 600 12px / 1.2 var(--tmt-ui-font-mono);
+}
+.page-title-number button.colab-work-number:hover {
+  color: var(--tmt-ui-color-text);
+  text-decoration: none;
+}
+.page-meta-line {
+  /* Each item carries the dot before it, and the line starts one dot early and clips it there: a
+     dot shows only between two items on the same line, never at the start of one (#7305). The
+     clip leaves the other sides open, and 3px at the start, for focus rings. */
+  --page-meta-dot: 4px;
+  --page-meta-lead: calc(var(--page-meta-dot) + 6px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  /* The small avatar's row, with or without the author. */
+  min-height: 24px;
+  margin: 0 0 var(--tmt-ui-space-s);
+  margin-inline-start: calc(-1 * var(--page-meta-lead));
+  clip-path: inset(-8px -8px -8px calc(var(--page-meta-lead) - 3px));
+  color: var(--tmt-ui-color-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.page-meta-separator {
+  flex: none;
+  inline-size: var(--page-meta-dot);
+  text-align: center;
+}
+.page-meta-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--tmt-ui-color-text);
+  font-weight: 500;
+}
+/* The status, count and labels are items of the meta line itself, so the line wraps between them
+   (#7305): a wrapped line breaks before an item's dot, never after one, and the labels button moves
+   to the next line as one unit. */
+.page-meta-summary {
+  display: contents;
+}
+.page-meta-item {
+  display: inline-flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 6px;
+}
+.page-meta-labels {
+  display: inline-flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-xs);
+}
+/* The labels open the project picker: a plain button around the same chips (#7305). */
+button.page-meta-labels {
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button.page-meta-state {
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button.page-meta-state:hover {
+  text-decoration: underline;
+}
+.page-meta-state[data-state='blocked'] {
+  color: var(--tmt-ui-color-blocked);
+}
+.page-meta-state[data-state='needs-you'] {
+  color: var(--tmt-ui-color-waiting);
+}
+.page-meta-count {
+  font-variant-numeric: tabular-nums;
 }
 .page-history-recovery-notice {
   width: fit-content;
@@ -397,7 +536,7 @@ a.work-row-title:hover {
     max-width: 100%;
   }
   .page-mobile-title h1 {
-    margin: 0 0 var(--tmt-ui-space-s);
+    margin: 0;
     font-size: 1.375rem;
     line-height: 1.3;
     overflow-wrap: anywhere;
@@ -489,7 +628,7 @@ a.work-row-title:hover {
   height: var(--tmt-ui-control-size-l);
   margin: 0;
   padding-left: 36px;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .work-add-search .page-list-search-field:focus {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
@@ -524,7 +663,7 @@ a.work-row-title:hover {
   margin: 0 calc(-1 * var(--tmt-ui-space-xs));
   padding: 0 var(--tmt-ui-space-xs);
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: none;
   color: inherit;
   font: inherit;
@@ -557,7 +696,7 @@ a.work-row-title:hover {
   margin: 0 calc(-1 * var(--tmt-ui-space-xs));
   padding: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width));
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-field);
   color: var(--tmt-ui-color-text);
   font: inherit;

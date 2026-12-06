@@ -197,7 +197,7 @@ fn app_checklist_text_captures_q_digits_and_its_buttons_allow_destination_keys()
         app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)),
         Effect::None
     );
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert!(!app.checklist_shown());
     assert_eq!(
         app.checklist
@@ -325,7 +325,7 @@ fn workspace_checklist_reads_the_visible_room_uuid_and_keeps_its_selection_on_cl
         app.workspace.selected = Some(target.clone());
         app.workspace_reconcile();
         let effect = if matches!(target, OpsTarget::Squad(_)) {
-            app.key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::NONE))
+            app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL))
         } else {
             app.open_checklist()
         };
@@ -748,29 +748,6 @@ fn delete_facts_are_separate_from_choices_and_body_preview_has_no_literal_newlin
 }
 
 #[test]
-fn configuration_read_failure_is_storage_error_in_the_worker_lane() {
-    let f = Fixture::new();
-    std::fs::write(f.root.join("ops.toml"), "invalid [").unwrap();
-    let mut lane = load::Lane::default();
-    let completed = lane.complete(
-        &f.core,
-        load::Task {
-            key: load::Key {
-                controller: 1,
-                serial: 1,
-                room: Some(id(ROOM)),
-            },
-            job: load::Job::Read,
-        },
-    );
-    let load::Outcome::Read(Err(error)) = completed.outcome else {
-        panic!("fixture refuses config lookup")
-    };
-    assert_eq!(error.code, Code::StorageError);
-    assert!(error.current.is_none());
-}
-
-#[test]
 fn the_squad_checklist_follows_the_close_rule() {
     let f = Fixture::new();
     let open = || {
@@ -803,7 +780,7 @@ fn esc_hides_a_running_update_and_the_status_line_follows_it_to_its_result() {
     assert_eq!(app.overlay(), None, "Esc hides the running update");
     assert_eq!(
         app.notice.as_deref(),
-        Some("◌ Updating the checklist. Checklist in Actions reopens it or its result.")
+        Some("⠋ Updating the checklist. Checklist in Actions reopens it or its result.")
     );
     app.finished_checklist(lane.complete(&f.core, task));
     let finished = app.notice.clone().unwrap_or_default();

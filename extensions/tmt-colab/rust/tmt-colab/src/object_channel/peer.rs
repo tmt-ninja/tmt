@@ -676,9 +676,6 @@ fn execute(
             })
         }
         ObjectRequest::Read { selector, .. } | ObjectRequest::HttpRead { selector } => {
-            if http && !matches!(selector, AttachmentSelector::DocumentCurrent { .. }) {
-                return Err(page::Fault::Invalid.into());
-            }
             reading.retain(|kept| kept.scope == job.scope);
             let kept = reading
                 .iter()
@@ -715,23 +712,16 @@ fn execute(
                 reading.pop_front();
             }
             reading.push_back(kept);
-            let descriptor = capture.descriptor();
-            let bytes = values::decimal(&descriptor.payload_bytes, false)?;
-            let (offset, count) = match &job.request {
-                ObjectRequest::Read { offset, count, .. } => (*offset, *count),
-                _ => (0, 1),
-            };
-            if !(1..=32_768).contains(&count)
-                || offset >= bytes
-                || u64::from(count) > bytes - offset
-            {
-                return Err(page::Fault::Invalid.into());
-            }
-            let original = read_original(descriptor, &job.scope, selector)?;
+            let original = read_original(capture.descriptor(), &job.scope, selector)?;
             target = CapturedTarget::Read(capture);
-            if http {
-                Call::MintRead(original)
-            } else {
+            if let ObjectRequest::Read { offset, count, .. } = job.request {
+                let bytes = original.payload_bytes;
+                if !(1..=32_768).contains(&count)
+                    || offset >= bytes
+                    || u64::from(count) > bytes - offset
+                {
+                    return Err(page::Fault::Invalid.into());
+                }
                 Call::Read(ReadInput {
                     namespace: original.namespace,
                     opaque_key: original.opaque_key,
@@ -741,6 +731,8 @@ fn execute(
                     offset,
                     count,
                 })
+            } else {
+                Call::MintRead(original)
             }
         }
     };

@@ -5,46 +5,118 @@
   border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
 
-/* The Discussion window floats above its measured dock without reflow. */
-.tmt-ui-panel[data-panel][data-floating-discussion] {
-  inset: auto calc(var(--discussion-right) + var(--discussion-outline-offset, 0px))
-    var(--discussion-bottom) auto;
-  width: var(--tmt-ui-dock-width);
-  height: calc(
-    100dvh - var(--discussion-bottom) - var(--colab-header-height) - var(--tmt-ui-space-m)
-  );
-  max-height: calc(
-    100dvh - var(--discussion-bottom) - var(--colab-header-height) - var(--tmt-ui-space-m)
-  );
+/* A selection's thread window sits at the top of Comments while the panel is open (#7026, m3). It
+   never runs taller than the panel: its history scrolls under its bar, above its composer. */
+/* Closed windows stay mounted, hidden, while a send or a failed row is kept (#5850); a slot with no
+   shown window draws nothing. */
+.discussion-annotation:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.discussion-annotation {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  padding-bottom: var(--tmt-ui-space-s);
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+/* From its first send (its echo, then its thread) the window is a selected thread (m3; #4144 kept):
+   it takes the Comments region, its history scrolls and its composer rests on the region's bottom,
+   so an arriving reply never moves it. The list shows under the window only while it is still an
+   unsent new thread. */
+.discussion-region[data-panel='comments']:has(
+    > .discussion-annotation > .annotation-new:not([hidden]) [data-testid='comment-echo']
+  ) {
+  /* Not a scroller any more, so no scroll offset from the list it held can clip the window's top. */
+  overflow: clip;
+}
+.discussion-region[data-panel='comments']:has(
+    > .discussion-annotation > .annotation-new:not([hidden]) [data-testid='comment-echo']
+  )
+  > :not(.discussion-annotation, .panel-notice) {
+  display: none;
+}
+.discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) {
+  flex: 1;
+  max-height: none;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) > * {
+  flex: 1;
+  min-height: 0;
+}
+/* The window starts on the region's top edge, as a selected thread does; a thread's list spacing is
+   not its own. */
+.discussion-annotation .annotation-new > .comment-thread {
+  margin: 0;
+  padding-top: 0;
 }
 
-/* Give the card room only when it crosses the block column's marker lane. */
-.workspace[data-discussion-space='beside'] .canvas-structured .structured-page-stage {
-  width: var(--discussion-column-width);
+/* Colab's discussion windows scroll their own history and keep their composer in view, so the side
+   panel's tab body only lays them out: it neither scrolls nor pads them (#7026). */
+.tmt-side-panel-body:has(> .discussion-region) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
 }
-.workspace[data-discussion-space='beside']
-  .canvas-structured
-  .structured-layout
-  > .structured-page-stage {
-  width: var(--discussion-column-width);
-  justify-self: start;
-  margin-inline-start: var(--discussion-column-start);
+.tmt-side-panel-body > .discussion-region {
+  /* Chat's drop overlay covers its region. */
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+/* Comments lists its threads in one scroll; a selected thread's window still scrolls its own. */
+.tmt-side-panel-body > .discussion-region[data-panel='comments'] {
+  overflow: auto;
+}
+/* A selected thread waits under a selection's window, mounted and hidden. */
+.discussion-region[data-panel='comments'] > .comments-panel[hidden] {
+  display: none;
+}
+/* Comments' list and a selected thread keep Chat's inset from the panel's edges; their turns and
+   composer run the full width inside it. The list's cards also keep that inset from its ends (m3). */
+.discussion-region[data-panel='comments'] > .comments-panel {
+  padding-inline: var(--tmt-ui-space-l);
+}
+.discussion-region[data-panel='comments'] > .comments-panel[data-view='discussion']:not([hidden]) {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-block-size: 100%;
+}
+.discussion-region[data-panel='comments']
+  > .comments-panel[data-view='discussion']
+  > .comment-thread {
+  flex-shrink: 0;
+}
+.discussion-region[data-panel='comments'] > .comments-panel[data-view='list'] {
+  padding-block: var(--tmt-ui-space-l);
 }
 
-/* Keep the full text width and enough scroll range for the last marker above the card. */
-.workspace[data-discussion-space='below']
-  .tmt-ui-panel[data-panel='comments'][data-floating-discussion] {
-  max-height: 44dvh;
+/* A new thread's window is a card at the top of Comments, above the list (m3, #7089): the sheet
+   surface inside an ink rule at the card radius, its quote under the annotation rule, then the field,
+   which draws no box of its own, and Cancel and Comment ending its row. From its first send (its
+   echo) it is a thread that takes the region, so the echo and its record sit in one place. */
+.discussion-annotation:has(> .annotation-new:not([hidden]) [data-card]) {
+  padding: var(--tmt-ui-space-l) var(--tmt-ui-space-l) 0;
+  border-bottom: 0;
 }
-.workspace[data-discussion-space='below'] .canvas-structured {
-  padding-block-end: var(--discussion-scroll-clearance);
+.discussion-annotation [data-card] {
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-text);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+  overflow: clip;
 }
-
-@media (max-width: 760px) {
-  .tmt-ui-panel[data-panel][data-floating-discussion] {
-    left: var(--tmt-ui-space-m);
-    right: var(--tmt-ui-space-m);
-    width: auto;
-    border-radius: var(--tmt-ui-radius-l);
-  }
+.discussion-annotation [data-card] .annotation-quote {
+  border-inline-start-color: var(--tmt-ui-color-annotation-rule);
+}
+.discussion-annotation [data-card] .rich-input-surface {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }

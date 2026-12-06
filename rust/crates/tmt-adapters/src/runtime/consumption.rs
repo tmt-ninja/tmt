@@ -292,13 +292,15 @@ impl State {
             .and_then(Value::as_array_mut)
         {
             // The opaque cursor stores tuples to stay under its existing cap;
-            // public projections always use named fields.
+            // public projections always use named fields. A sixth element, the
+            // one-hour writes, is present only when it is not zero.
             for row in rows {
                 if let Value::Array(tuple) = row {
-                    if tuple.len() != 5 {
+                    if !(5..=6).contains(&tuple.len()) {
                         return None;
                     }
-                    *row = json!({"modelId":tuple[0],"inputTokens":tuple[1],"outputTokens":tuple[2],"cachedInputTokens":tuple[3],"cacheWriteTokens":tuple[4]});
+                    let long = tuple.get(5).cloned().unwrap_or(json!(0));
+                    *row = json!({"modelId":tuple[0],"inputTokens":tuple[1],"outputTokens":tuple[2],"cachedInputTokens":tuple[3],"cacheWriteTokens":tuple[4],"cacheWrite1hTokens":long});
                 }
             }
         }
@@ -323,13 +325,22 @@ impl State {
         if let Some(rows) = self.value.delta_by_model.as_ref() {
             value["value"]["deltaByModel"] = json!(
                 rows.iter()
-                    .map(|row| json!([
-                        row.model_id,
-                        row.input_tokens,
-                        row.output_tokens,
-                        row.cached_input_tokens,
-                        row.cache_write_tokens
-                    ]))
+                    .map(|row| {
+                        let mut tuple = json!([
+                            row.model_id,
+                            row.input_tokens,
+                            row.output_tokens,
+                            row.cached_input_tokens,
+                            row.cache_write_tokens
+                        ]);
+                        if row.cache_write_1h_tokens != 0 {
+                            tuple
+                                .as_array_mut()
+                                .unwrap()
+                                .push(json!(row.cache_write_1h_tokens));
+                        }
+                        tuple
+                    })
                     .collect::<Vec<_>>()
             );
         }
@@ -373,6 +384,8 @@ struct Message {
     request: Option<String>,
     counts: Counts,
     cache_write: Option<u64>,
+    /// The part of `cache_write` written for one hour, as the source split it.
+    cache_write_1h: u64,
     model: Option<String>,
 }
 
@@ -412,6 +425,14 @@ fn claude_message(line: &str) -> Result<Option<Message>, ()> {
         output: usage["output_tokens"].as_u64().ok_or(())?,
         cached,
     };
+    let cache_write = usage["cache_creation_input_tokens"]
+        .as_u64()
+        .filter(|n| *n <= counts.input);
+    // The TTL split is optional evidence: a malformed or oversized one counts no
+    // one-hour writes, and those writes are priced at the shortest retention.
+    let cache_write_1h = optional_count(&usage["cache_creation"], "ephemeral_1h_input_tokens")
+        .filter(|n| cache_write.is_some_and(|write| *n <= write))
+        .unwrap_or(0);
     let id = fingerprint(message["id"].as_str().ok_or(())?).ok_or(())?;
     let request = match entry.get("requestId") {
         None => None,
@@ -424,9 +445,8 @@ fn claude_message(line: &str) -> Result<Option<Message>, ()> {
         id,
         request,
         counts,
-        cache_write: usage["cache_creation_input_tokens"]
-            .as_u64()
-            .filter(|n| *n <= counts.input),
+        cache_write,
+        cache_write_1h,
         model: attribution::model(&message["model"]),
     }))
 }
@@ -477,6 +497,7 @@ fn agy_message_with_model(line: &str, observed_model: Option<&str>) -> Result<Op
         request: None,
         counts,
         cache_write: None,
+        cache_write_1h: 0,
         // Only an omitted field may use the current hook's observation. An
         // explicit invalid/auto model is uncertainty, never fallback authority.
         model: match entry.get("model") {
@@ -560,6 +581,7 @@ pub fn agy_with_model(
             output_tokens: 0,
             cached_input_tokens: 0,
             cache_write_tokens: None,
+            cache_write_1h_tokens: 0,
         }]);
     }
     Some(state)
@@ -638,6 +660,7 @@ fn pi_message(line: &str) -> Result<Option<Message>, ()> {
             .get("cacheWrite")
             .and_then(Value::as_u64)
             .filter(|n| *n <= counts.input),
+        cache_write_1h: 0,
         model,
     }))
 }
@@ -849,6 +872,7 @@ fn appended_until(
             message.model,
             message.counts,
             message.cache_write,
+            message.cache_write_1h,
         );
         cursor.last = Some(message.id);
         cursor.request = message.request;

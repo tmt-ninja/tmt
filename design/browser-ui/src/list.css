@@ -154,7 +154,7 @@
 .tmt-ui-list-table {
   overflow: hidden;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-sheet);
 }
 .tmt-ui-list-columns,

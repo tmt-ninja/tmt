@@ -96,6 +96,13 @@ and `tmt check <name>` first. Once a saved member is offline after supervisor lo
 old requests. `tmt stop --close <name>` stops the verified agent and waits for its
 supervisor to end. `rm` and `unbind` change identity bindings; they are not stop commands.
 
+`tmt terminal ls <name-or-UUID>` lists the member's extra terminals (login shells
+opened under it), oldest first, with what runs in each and its reference
+`tmt/terminal/<id>`. Use that reference to name a terminal in a message.
+`tmt terminal read <tmt/terminal/id>` prints that terminal's current screen as
+text, without scrollback. Both only read; they never type into or resize a
+terminal. For a member's own screen, use `tmt check <name>`.
+
 `tmt resume` uses this pane's verified bound identity; an unbound pane refuses and
 lists saved names. `tmt resume <name>` (alias `tmt run --resume <name>`) resumes the exact
 hook-recorded session in the current verified host, or a new built-in terminal outside one. It replays the associated executable,

@@ -8,7 +8,7 @@ import { ShortcutDialog } from './shortcut-dialogs.js';
 import type { Shortcut } from './shortcuts.js';
 import { rereadInPlace, useSummaryFill } from './home-fill.js';
 import { useHomeSpace, useSpaceTitle } from './home-space.js';
-import { BrowserMenu, type BrowserTab } from '@tmt/browser-ui/react';
+import { BrowserMenu, BrowserProgressBar, type BrowserTab } from '@tmt/browser-ui/react';
 import { getRouteApi, useRouter } from '@tanstack/react-router';
 import {
   Archive,
@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent,
 } from 'react';
 import {
   ProjectWriting,
@@ -82,7 +83,7 @@ import {
   type Condition,
   type SearchEdit,
 } from './page-list-search.js';
-import { HomeTitleLink } from './home-titles.js';
+import { HomePinnedPages, HomeTitleLink } from './home-titles.js';
 import { PAGE_LIMIT } from './page-projects.js';
 import {
   Button,
@@ -96,7 +97,6 @@ import {
 import {
   PageListTable,
   PageListControls,
-  PageListPins,
   PageListTabs,
   PageListBulkActions,
   PageListRowMenu,
@@ -245,7 +245,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
   // reported its sub-pages yet is in none of them.
   const staged = filter.stage ? shown.filter((p) => pageStage(p) === filter.stage) : shown;
   // The projects are the base: filters, counts and the needs-you chip see only the pages in them.
-  // One project identifies the list scope, the page breadcrumb and empty copy.
+  // One project identifies the list scope and its empty copy.
   const scope = filter.projects.length === 1 ? filter.projects[0] : undefined;
   const listScope = currentShortcut?.name ?? scope;
   const scoped = inProjects(staged, filter.projects);
@@ -306,7 +306,10 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     if (!root || !boundary) return;
     // Observe normal flow, never the sticky row: its changing height must not move the trigger.
     const measure = () => {
-      const next = boundary.getBoundingClientRect().bottom <= root.getBoundingClientRect().top;
+      const inset =
+        Number.parseFloat(getComputedStyle(root).getPropertyValue('--tmt-ui-shell-pill-top')) || 0;
+      const next =
+        boundary.getBoundingClientRect().bottom <= root.getBoundingClientRect().top + inset;
       const active = document.activeElement;
       if (active instanceof HTMLElement && root.contains(active)) {
         if (next && active.closest('.page-list-create'))
@@ -324,7 +327,9 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     root.addEventListener('scroll', measure, { passive: true });
     const resize = new ResizeObserver(measure);
     resize.observe(root);
-    for (const node of root.querySelectorAll('.tmt-page-list-pins, .tmt-ui-tabs-header'))
+    for (const node of root.querySelectorAll(
+      '.colab-catalog-head, .tmt-page-list-pins, .tmt-ui-tabs-header',
+    ))
       resize.observe(node);
     observer.observe(boundary);
     return () => {
@@ -460,6 +465,26 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
       setEditState(editFromSearch(projects, q, authors, held));
       setResetKey((key) => key + 1);
     }
+  }
+  function commitSearchDraft() {
+    if (!live || caughtUp) return;
+    // A token word left half typed is not applied as text.
+    const typed = searchFromEdit(edit);
+    apply(editFromSearch(live.projects, live.text, live.authors, typed.conditions));
+  }
+  function commitSearchOnToolbarExit(event: FocusEvent<HTMLElement>) {
+    const to = event.relatedTarget;
+    // A pointer press focuses the trigger before its click. Opening a toolbar menu commits
+    // only after it accepts that activation, so navigation cannot replace the pressed button.
+    if (
+      to instanceof Element &&
+      to.closest('.page-list-search-box, .page-list-filter-menu, .page-list-sort, [role="listbox"]')
+    )
+      return;
+    commitSearchDraft();
+  }
+  function commitSearchOnMenuOpen(open: boolean) {
+    if (open) commitSearchDraft();
   }
   /** The route search of the projects and conditions. */
   function conditionSearch(projects: readonly string[], held: readonly Condition[]) {
@@ -723,28 +748,11 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     <>
       <div className="page-list-controls-boundary" ref={controlsBoundary} aria-hidden="true" />
       <PageListControls
-        className="page-list-controls"
+        className={compact ? 'page-list-controls tmt-ui-shell-sticky-tools' : 'page-list-controls'}
         stuck={compact}
         search={
           <div className="page-list-search">
-            <div
-              className="page-list-search-box"
-              onBlur={(event) => {
-                // Focus leaving the field and its suggestions applies the draft as Enter does.
-                const to = event.relatedTarget as Node | null;
-                if (
-                  to &&
-                  (event.currentTarget.contains(to) ||
-                    (to instanceof Element && to.closest('[role="listbox"]')))
-                )
-                  return;
-                // What the list shows already is what the address holds: nothing to apply.
-                if (!live || caughtUp) return;
-                // A token word left half typed is not applied as text.
-                const typed = searchFromEdit(edit);
-                apply(editFromSearch(live.projects, live.text, live.authors, typed.conditions));
-              }}
-            >
+            <div className="page-list-search-box" onBlur={commitSearchOnToolbarExit}>
               <SharedPageListSearch
                 placeholder="Search pages, or type project:"
                 edit={edit}
@@ -770,13 +778,14 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           </div>
         }
         filter={
-          <span className="page-list-filter-menu">
+          <span className="page-list-filter-menu" onBlur={commitSearchOnToolbarExit}>
             <ListFilter aria-hidden="true" />
             <BrowserMenu
               label={text.shortcuts.filter}
               triggerText={phone ? undefined : text.shortcuts.filter}
               icon={<ListFilter />}
               popupLayout="grouped"
+              onOpenChange={commitSearchOnMenuOpen}
               items={[
                 ...(['todo', 'in-progress', 'done'] as const).map((state, index) => ({
                   key: `state:${state}`,
@@ -831,12 +840,13 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           </span>
         }
         sort={
-          <span className="page-list-sort">
+          <span className="page-list-sort" onBlur={commitSearchOnToolbarExit}>
             <ArrowDownUp aria-hidden="true" />
             <BrowserMenu
               label={`${t.sort}: ${sortLabel}`}
               triggerText={phone ? undefined : t.sort}
               icon={<ArrowDownUp />}
+              onOpenChange={commitSearchOnMenuOpen}
               items={(['updated', 'title'] as const).map((key) => ({
                 key,
                 label: t.sortOptions[key],
@@ -927,9 +937,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
       </p>
       {pages.length ? (
         <div className="page-list-scroll">
-          <p className="tmt-page-list-result-count" data-page-list-count>
-            {pages.length} {pages.length === 1 ? 'page' : 'pages'} in this view
-          </p>
           <UiTheme theme={theme}>
             <PageListTable
               className="page-list-table"
@@ -945,10 +952,15 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                   name,
                   title: (
                     <span className="tmt-ui-list-title tmt-data-table-text">
+                      {page.summary?.icon && (
+                        <span className="page-list-icon" aria-hidden="true">
+                          {page.summary.icon}
+                        </span>
+                      )}
                       {page.workNumber && (
                         <span className="colab-work-number">{page.workNumber} </span>
                       )}
-                      <HomeTitleLink page={page} hints={titleHints} scope={scope} />
+                      <HomeTitleLink page={page} hints={titleHints} />
                     </span>
                   ),
                   projects: page.projects ?? [],
@@ -1005,10 +1017,28 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                             : undefined,
                   progress: (
                     <>
+                      {/* The page's to-dos as one continuous bar (#6997). */}
+                      {page.summary?.todoCount && (
+                        <span className="page-list-todos">
+                          <BrowserProgressBar
+                            size="s"
+                            share={page.summary.todoCount.done / page.summary.todoCount.total}
+                            label={t.todosDone(
+                              page.summary.todoCount.done,
+                              page.summary.todoCount.total,
+                            )}
+                          />
+                          <span aria-hidden="true">
+                            {page.summary.todoCount.done}/{page.summary.todoCount.total}
+                          </span>
+                        </span>
+                      )}
                       <WorkFieldDetails fields={page.summary?.fields} />
-                      {page.summary?.work && page.summary.work.total > 0
-                        ? t.subpagesDone(page.summary.work.done, page.summary.work.total)
-                        : null}
+                      {page.summary?.work && page.summary.work.total > 0 && (
+                        <span className="page-list-subpages">
+                          {t.subpagesDone(page.summary.work.done, page.summary.work.total)}
+                        </span>
+                      )}
                     </>
                   ),
                   updated: updated.label,
@@ -1037,7 +1067,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                 void router.navigate({
                   to: '/pages/$pageId',
                   params: { pageId: row.id },
-                  ...(scope === undefined ? {} : { state: { scope } as never }),
                 })
               }
               actions={(row) => {
@@ -1089,7 +1118,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                             void router.navigate({
                               to: '/pages/$pageId',
                               params: { pageId: page.id },
-                              ...(scope === undefined ? {} : { state: { scope } as never }),
                             });
                           }
                         : undefined
@@ -1211,22 +1239,16 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     <section
       className="home tmt-ui-page"
       data-page-list
+      data-shell-scroll-under
       data-shell-content-column="padded"
       data-compact={compact ? '' : undefined}
       ref={section}
     >
-      <AppHeader
-        workView="list"
-        remote={{ deviceName: transport.backendName }}
-        headingSuffix={
-          listScope && (
-            <span className="colab-work-list-scope" title={listScope}>
-              {listScope}
-            </span>
-          )
-        }
-      />
-      {!port && <UiTheme theme={theme}>{listActions}</UiTheme>}
+      <AppHeader workView="list" remote={{ deviceName: transport.backendName }} />
+      <header className="colab-catalog-head" data-shell-head-row>
+        <h2 className="colab-catalog-title">{listScope ?? t.allPages}</h2>
+        <UiTheme theme={theme}>{listActions}</UiTheme>
+      </header>
       {shortcutDialog && shortcuts.store && (
         <ShortcutDialog
           key={`${spaceId}:${shortcutDialog}`}
@@ -1256,6 +1278,8 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
             setShortcutDialog(undefined);
             if (shortcutFromMenu.current) {
               requestAnimationFrame(() => {
+                // Manage where the menu still shows it, else the bar's pill that opens the menu
+                // (#7026).
                 const opener = [
                   ...document.querySelectorAll<HTMLElement>(
                     '.tmt-ui-rail-group-text-action, .tmt-ui-shell-open',
@@ -1265,33 +1289,20 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
               });
             }
           }}
-          focusFallback={() => document.querySelector<HTMLElement>('.tmt-ui-shell-open')}
+          focusFallback={() =>
+            [...document.querySelectorAll<HTMLElement>('.tmt-ui-shell-open')].find(
+              (node) => node.getClientRects().length > 0,
+            ) ?? null
+          }
           onDeleted={(id) => {
             if (search.shortcut === id) void navigate({ search: {}, replace: true });
           }}
           onSaved={savedShortcut}
         />
       )}
-      <UiTheme theme={theme}>
-        <PageListPins
-          label={t.pinnedPages}
-          pages={(port && !archived
-            ? inProjects(
-                homePages.filter((page) => page.pinned && !page.archived),
-                filter.projects,
-              )
-            : []
-          ).map((page) => {
-            const stage = pageStage(page);
-            return {
-              id: page.id,
-              title: <HomeTitleLink page={page} hints={titleHints} scope={scope} />,
-              projects: page.projects ?? [],
-              stage: page.archived ? text.archived : stage ? t.stageNames[stage] : undefined,
-            };
-          })}
-        />
-      </UiTheme>
+      {port && !archived && (
+        <HomePinnedPages pages={homePages} projects={filter.projects} hints={titleHints} />
+      )}
       <NewPageDialog
         open={newPage}
         onClose={() => setNewPage(false)}
@@ -1315,7 +1326,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           <UiTheme theme={theme}>
             <PageListTabs
               label={t.views}
-              actions={listActions}
               views={viewTabs}
               formatCount={countText}
               value={view}

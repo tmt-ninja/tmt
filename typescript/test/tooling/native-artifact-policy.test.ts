@@ -415,7 +415,7 @@ describe('native artifact policy', () => {
       });
     }
   );
-  it('requires Colab release files, verifies their plain tree and retains historical reads', async () => {
+  it('admits current Colab releases without the hosted tree and verifies historical declarations', async () => {
     await withSandbox(async (sandbox) => {
       const hosted = {
         'index.html': '<h1>Hosted fixture</h1>',
@@ -423,7 +423,7 @@ describe('native artifact policy', () => {
         'assets/empty.js': '',
         'assets/app-0123456789abcdef.js': 'export{}',
       };
-      const current = await createArchiveFixture(sandbox, { product: 'colab', hosted });
+      const current = await createArchiveFixture(sandbox, { product: 'colab' });
       const released = selectNativeArtifact(
         current.manifestFile,
         current.archiveFile,
@@ -431,18 +431,16 @@ describe('native artifact policy', () => {
         'colab',
         { release: true }
       );
-      expect(released).toHaveProperty('hosted', true);
+      expect(released).not.toHaveProperty('hosted');
       await withNativeArtifact(current.archiveFile, released, (root) => {
+        expect(fs.existsSync(path.join(root, 'dist-hosted'))).toBe(false);
+      });
+      const historical = await createArchiveFixture(sandbox, { product: 'colab', hosted });
+      expect(historical.metadata).toHaveProperty('hosted', true);
+      await withNativeArtifact(historical.archiveFile, historical.metadata, (root) => {
         for (const [name, content] of Object.entries(hosted))
           expect(fs.readFileSync(path.join(root, 'dist-hosted', name), 'utf8')).toBe(content);
       });
-      const historical = await createArchiveFixture(sandbox, { product: 'colab' });
-      await withNativeArtifact(historical.archiveFile, historical.metadata, () => undefined);
-      expect(() =>
-        selectNativeArtifact(historical.manifestFile, historical.archiveFile, TARGET, 'colab', {
-          release: true,
-        })
-      ).toThrow('Manifest must describe exactly the native runtime files');
       const invalidCases: ArchiveOptions[] = [
         { hosted: { 'index.html': 'entry' } },
         { hosted: { 'THIRD-PARTY-NOTICES.txt': 'attribution' } },

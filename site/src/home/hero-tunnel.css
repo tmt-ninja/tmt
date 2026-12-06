@@ -283,7 +283,7 @@
   color: var(--c-muted);
   letter-spacing: 0.04em;
 }
-.v9-home .tunnel-remote-note {
+.v9-home .tunnel-note {
   display: block;
   margin-top: 5px;
   font-size: 8px;

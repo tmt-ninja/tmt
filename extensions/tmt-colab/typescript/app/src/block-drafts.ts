@@ -141,7 +141,8 @@ export type BlockDraftStore = ReturnType<typeof blockDraftStore> & {
   markRecoveryIssuesSeen?(page: string, issues: readonly DraftRecoveryIssue[]): Promise<void>;
   /** The page binding's last verified owner, for an offer already drawn during a reconnect. */
   recoveryOwner?(): string | undefined;
-  canOpenOwnerDrafts?(): boolean;
+  /** Changes when the owner can read drafts under a new connection, even for the same root. */
+  ownerDraftSession?(): object | undefined;
   /** The last admitted observation in this page binding. This never reads storage. */
   knownOwnerDrafts?(page: string): boolean;
 };
@@ -334,7 +335,7 @@ export function ownerBlockDraftStore(
       if (owner) presentationOwner = owner.root;
       return presentationOwner;
     },
-    canOpenOwnerDrafts: () => admission() !== undefined,
+    ownerDraftSession: () => admission()?.session,
     knownOwnerDrafts: (page) => {
       const known = observed.get(page);
       return !!known?.kept && known.root === presentationOwner;
