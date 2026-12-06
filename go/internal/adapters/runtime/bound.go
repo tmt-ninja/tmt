@@ -106,9 +106,9 @@ func (o Observer) provePaneProcess(ctx context.Context, identity core.Identity, 
 
 func foregroundProvider(rows map[int]processRow, process, pane int) string {
 	row := rows[process]
-	switch row.command {
-	case "claude", "codex", "gemini":
-	default:
+	// Native talk verifies the recorded runtime of every registered harness
+	// (process/runtime.rs binding_runtime), so Pi and Agy are named too.
+	if name := core.DriverName(row.command); name != core.DriverGemini && !name.HasNativeResumeRuntime() {
 		return ""
 	}
 	if row.group <= 0 || row.group != row.foreground || row.foreground != rows[pane].foreground ||

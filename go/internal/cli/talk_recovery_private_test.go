@@ -5,7 +5,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -138,47 +137,6 @@ func valueOr(value *string) string {
 	return *value
 }
 
-// namedSleeper copies /bin/sleep to dir/name, so a pane can run a live process
-// whose command name is a provider's executable without any provider.
-func namedSleeper(t *testing.T, dir, name string) string {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	source, err := os.Open("/bin/sleep")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer source.Close()
-	path := filepath.Join(dir, name)
-	target, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(target, source); err != nil {
-		t.Fatal(err)
-	}
-	if err := target.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// waitCommandName waits until pid has exec'd into name: a forked child keeps
-// its shell's name until then, and a replacement is matched by name.
-func waitCommandName(t *testing.T, ctx context.Context, pid uint64, name string) {
-	t.Helper()
-	observer := runtime.Observer{Process: process.Runner{}}
-	waitForPrivateFake(t, ctx, func() (bool, error) {
-		table, err := observer.ReadCallerProcessTable(ctx)
-		if err != nil {
-			return false, nil
-		}
-		commands, err := table.Commands(int(pid))
-		return err == nil && len(commands) > 0 && commands[0] == name, nil
-	})
-}
-
 func readFixturePID(t *testing.T, ctx context.Context, path string) uint64 {
 	t.Helper()
 	var pid uint64
@@ -208,6 +166,9 @@ func TestTalkRecoversAHandStartedClaudeReplacementMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
 	fake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
+	// A provider started by hand under the same name, outside any launch.
+	byHand := filepath.Join(bin, "by-hand", "claude")
+	buildPrivateFixture(t, ctx, byHand, "../../test/fixtures/fakehookcaller")
 	type fixtureRuntime struct{ name, executable string }
 	runtimes := []fixtureRuntime{{"Go", launcher}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
@@ -216,23 +177,46 @@ func TestTalkRecoversAHandStartedClaudeReplacementMatchesNative(t *testing.T) {
 		}
 		runtimes = append(runtimes, fixtureRuntime{"Rust", native})
 	}
-	results := map[string]string{}
+	results := map[string]claudeRecovery{}
 	for _, rt := range runtimes {
 		t.Run(rt.name, func(t *testing.T) {
-			results[rt.name] = claudeTalkRecovery(t, ctx, rt.executable, fake)
+			results[rt.name] = claudeTalkRecovery(t, ctx, rt.executable, fake, byHand)
 		})
 	}
-	t.Logf("talk recovery: %v", results)
-	if want := "runtime=replacement owner=none provider=none"; !strings.HasSuffix(results["Go"], want) ||
-		strings.Contains(results["Go"], "<no input>") {
-		t.Fatalf("Go talk recovery %q, want suffix %q", results["Go"], want)
+	t.Logf("talk recovery: %+v", results)
+	goArm := results["Go"]
+	if want := "runtime=replacement owner=none provider=none"; !strings.HasSuffix(goArm.recovery, want) {
+		t.Fatalf("Go talk recovery %q, want suffix %q", goArm.recovery, want)
 	}
-	if native, ok := results["Rust"]; ok && native != results["Go"] {
-		t.Fatalf("talk recovery Go %q, native %q", results["Go"], native)
+	// PORTING "Divergence for the final gap review (Ben decides): live talk
+	// input screen gate": native types once the runtime is verified; Go types
+	// into Claude only when its screen classifier reports Idle, which a
+	// hand-started provider never draws. Ben's decision flips this expectation.
+	if goArm.exit != 1 || !strings.Contains(goArm.out, `"code":"DELIVERY_PREPARATION_FAILED"`) || goArm.pane != "<no input>" {
+		t.Fatalf("Go talk = exit %d out %q pane %q; want the screen-gate refusal (PORTING divergence: live talk input screen gate)",
+			goArm.exit, goArm.out, goArm.pane)
+	}
+	native, ok := results["Rust"]
+	if !ok {
+		return
+	}
+	if native.recovery != goArm.recovery {
+		t.Fatalf("talk recovery Go %q, native %q", goArm.recovery, native.recovery)
+	}
+	if native.exit != 0 || !strings.Contains(native.out, `"status":"sent"`) || !strings.HasPrefix(native.pane, "hello from the recovery pair") {
+		t.Fatalf("native talk = exit %d out %q pane %q; want typed input (PORTING divergence: live talk input screen gate)",
+			native.exit, native.out, native.pane)
 	}
 }
 
-func claudeTalkRecovery(t *testing.T, ctx context.Context, executable, fake string) string {
+// claudeRecovery is one arm's talk: the stored recovery, then the talk's own
+// exit, normalized stdout and normalized pane input.
+type claudeRecovery struct {
+	recovery, out, pane string
+	exit                int
+}
+
+func claudeTalkRecovery(t *testing.T, ctx context.Context, executable, fake, byHand string) claudeRecovery {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -241,7 +225,10 @@ func claudeTalkRecovery(t *testing.T, ctx context.Context, executable, fake stri
 	if err := os.Mkdir(providerHome, 0700); err != nil {
 		t.Fatal(err)
 	}
-	replacement := namedSleeper(t, filepath.Join(world, "by-hand"), "claude")
+	byHandDir := filepath.Join(world, "by-hand")
+	if err := os.Mkdir(byHandDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
 		"PATH="+world+":"+filepath.Dir(fake)+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
 		"TMT_FAKE_CLAUDE="+world, "CLAUDE_CONFIG_DIR="+providerHome))
@@ -252,12 +239,12 @@ func claudeTalkRecovery(t *testing.T, ctx context.Context, executable, fake stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	exitFile, pidFile := filepath.Join(world, "exit"), filepath.Join(world, "replacement.pid")
+	exitFile := filepath.Join(world, "exit")
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "recover", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c",
 			`"$1" run --save Worker "$2"; printf '%s\n' "$?" > "$3.tmp" && /bin/mv "$3.tmp" "$3"; ` +
-				`"$4" 600 & printf '%s\n' "$!" > "$5.tmp" && /bin/mv "$5.tmp" "$5"; wait`,
-			"fixture", executable, fake, exitFile, replacement, pidFile}, Env: env}})
+				`TMT_HOOK_CALLER_DIR="$5" "$4" & wait`,
+			"fixture", executable, fake, exitFile, byHand, byHandDir}, Env: env}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,8 +274,9 @@ func claudeTalkRecovery(t *testing.T, ctx context.Context, executable, fake stri
 	if status := strings.TrimSpace(read("exit")); status != "0" {
 		t.Fatalf("managed launch exited %q", status)
 	}
-	byHand := readFixturePID(t, ctx, pidFile)
-	waitCommandName(t, ctx, byHand, "claude")
+	// The hand-started claude publishes its pid once it runs under its name.
+	byHandPID := readFixturePID(t, ctx, filepath.Join(byHandDir, "ready"))
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(byHandDir, "stop"), nil, 0600) })
 	session := func() core.BindingSessionState {
 		store, err := storage.Open(ctx, root)
 		if err != nil {
@@ -318,7 +306,7 @@ func claudeTalkRecovery(t *testing.T, ctx context.Context, executable, fake stri
 	typed := typedPaneInput(ctx, server, pane.PaneID)
 	after := session()
 	recovered, owner, provider, was := "kept", "none", "none", "none"
-	if after.Runtime != nil && after.Runtime.PID == byHand {
+	if after.Runtime != nil && after.Runtime.PID == byHandPID {
 		recovered = "replacement"
 	}
 	if after.LaunchOwner != nil {
@@ -327,26 +315,31 @@ func claudeTalkRecovery(t *testing.T, ctx context.Context, executable, fake stri
 	if after.ProviderSessionID != nil {
 		provider = "set"
 	}
-	if before.Runtime != nil && before.Runtime.PID != byHand {
+	if before.Runtime != nil && before.Runtime.PID != byHandPID {
 		was = "managed"
 	}
-	return fmt.Sprintf("before=%s/%s talk exit=%d out=%q pane=%q after=%s/%s runtime=%s owner=%s provider=%s",
-		before.RuntimeState, was, talk.ExitCode, normalizeTalkText(string(talk.Stdout)), typed,
-		after.RuntimeState, valueOr(after.LastTransition), recovered, owner, provider)
+	return claudeRecovery{
+		recovery: fmt.Sprintf("before=%s/%s after=%s/%s runtime=%s owner=%s provider=%s",
+			before.RuntimeState, was, after.RuntimeState, valueOr(after.LastTransition), recovered, owner, provider),
+		out: normalizeTalkText(string(talk.Stdout)), pane: typed, exit: talk.ExitCode,
+	}
 }
 
 // Native runtime/evidence.rs observe_replacement through each driver's
-// lifecycle (claude.rs, codex.rs, pi.rs, agy.rs) on real processes: one live
-// process named for the driver under a private pane is the replacement, a
-// second one makes it ambiguous, and Codex also needs to be its own
-// independent host.
+// lifecycle (claude.rs, codex.rs, pi.rs) on real processes: one live process
+// named for the driver under a private pane is the replacement, a second one
+// makes it ambiguous, and Codex is its own independent host. Agy, which the
+// hand-started fixture does not name, is covered by the unit ports.
 func TestObserveReplacementFindsTheOneLiveDriverProcessUnderAPrivatePane(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
 	server := tmuxtest.Start(t)
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
 	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+t.TempDir(), flavor.EnvHome+"="+root.Dir,
-		"PATH="+clitest.ToolPath))
+		"PATH="+clitest.ToolPath, "TMT_EXECUTABLE="+launcher))
 	if err := invoke.CheckTmuxTestObservedSocket(server.Socket, env); err != nil {
 		t.Fatal(err)
 	}
@@ -355,38 +348,46 @@ func TestObserveReplacementFindsTheOneLiveDriverProcessUnderAPrivatePane(t *test
 		t.Fatal(err)
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
-	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex, "pi", core.DriverAgy} {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex, "pi"} {
+		executable := filepath.Join(bin, string(driver), string(driver))
+		buildPrivateFixture(t, ctx, executable, "../../test/fixtures/fakehookcaller")
 		for _, copies := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/%d", driver, copies), func(t *testing.T) {
 				dir := t.TempDir()
-				executable := namedSleeper(t, filepath.Join(dir, "bin"), string(driver))
-				pids := filepath.Join(dir, "pids")
-				script := ""
+				script, args := "", []string{"fixture", executable}
+				var callers []string
 				for i := range copies {
-					script += fmt.Sprintf(`"$1" 600 & printf '%%s\n' "$!" > "$2.%d"; `, i)
+					caller := filepath.Join(dir, strconv.Itoa(i))
+					if err := os.Mkdir(caller, 0700); err != nil {
+						t.Fatal(err)
+					}
+					callers = append(callers, caller)
+					args = append(args, caller)
+					script += fmt.Sprintf(`TMT_HOOK_CALLER_DIR="$%d" "$1" & `, i+2)
 				}
-				script += `printf done > "$2.ready"; wait`
+				script += "wait"
+				t.Cleanup(func() {
+					for _, caller := range callers {
+						_ = os.WriteFile(filepath.Join(caller, "stop"), nil, 0600)
+					}
+				})
 				pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t",
 					Window: fmt.Sprintf("%s-%d", driver, copies), Dir: dir,
-					Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", script, "fixture", executable, pids}, Env: env}})
+					Command: ports.ProcessSpec{Path: "/bin/sh", Args: append([]string{"-c", script}, args...), Env: env}})
 				if err != nil {
 					t.Fatal(err)
 				}
-				for i := range copies {
-					waitCommandName(t, ctx, readFixturePID(t, ctx, fmt.Sprintf("%s.%d", pids, i)), string(driver))
+				var pids []uint64
+				for _, caller := range callers {
+					pids = append(pids, readFixturePID(t, ctx, filepath.Join(caller, "ready")))
 				}
-				waitForPrivateFake(t, ctx, func() (bool, error) {
-					_, err := os.Stat(pids + ".ready")
-					return err == nil, nil
-				})
 				want := core.ProcessIncarnation{}
 				if copies == 1 {
-					pid := readFixturePID(t, ctx, pids+".0")
-					observed, err := observer.Observe(ctx, int(pid))
+					observed, err := observer.Observe(ctx, int(pids[0]))
 					if err != nil || observed.State != runtime.Alive {
-						t.Fatalf("observe %d = %+v, %v", pid, observed, err)
+						t.Fatalf("observe %d = %+v, %v", pids[0], observed, err)
 					}
-					want = core.ProcessIncarnation{PID: pid, StartIdentity: observed.Incarnation.Start}
+					want = core.ProcessIncarnation{PID: pids[0], StartIdentity: observed.Incarnation.Start}
 				}
 				panePID, err := strconv.ParseUint(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.PaneID, "#{pane_pid}")), 10, 31)
 				if err != nil {
@@ -396,7 +397,6 @@ func TestObserveReplacementFindsTheOneLiveDriverProcessUnderAPrivatePane(t *test
 				if err != nil || got != want {
 					t.Fatalf("%s replacement under pane %d = %+v, %v; want %+v", driver, panePID, got, err, want)
 				}
-				// Another pane's process is never this pane's replacement.
 				if got, err := observer.ObserveReplacement(ctx, 1, driver); err != nil || got != (core.ProcessIncarnation{}) {
 					t.Fatalf("PID 1 as pane = %+v, %v", got, err)
 				}
