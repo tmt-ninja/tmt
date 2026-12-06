@@ -5,8 +5,11 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"os/exec"
+	"reflect"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -87,27 +90,32 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 	if !wakes {
 		return doc, nil
 	}
-	target, err := s.prepareIdle(ctx, in.IdentityID)
+	input := digest.ClaimInput{IdentityID: in.IdentityID, Opportunity: core.DigestOpportunityIdle, NowMs: now}
+	send, err := s.prepareOrdinaryTmuxFlush(ctx, in.IdentityID)
 	if err != nil {
 		return nil, err
 	}
-	allowSummary := target != nil
-	if target == nil {
-		target, err = s.prepareLive(ctx, in)
-		if err != nil || target == nil {
-			return doc, err
+	var target *digest.PreparedDelivery
+	if send == nil {
+		target, err = s.prepareIdle(ctx, in.IdentityID)
+		if err != nil {
+			return nil, err
 		}
-	}
-	input := digest.ClaimInput{
-		IdentityID: in.IdentityID, Opportunity: core.DigestOpportunityIdle, AllowSummary: allowSummary,
-		Launch: &target.Launch, NowMs: now,
+		input.AllowSummary = target != nil
+		if target == nil {
+			target, err = s.prepareLive(ctx, in)
+			if err != nil || target == nil {
+				return doc, err
+			}
+		}
+		input.Launch, send = &target.Launch, target.Send
 	}
 	var outcome *ports.DeliveryOutcome
-	if allowSummary {
+	if input.AllowSummary {
 		input.PromptWake = digest.PromptWakeDriver(s.root, target.Launch)
 		outcome, err = digest.DeliverIdleChecklist(ctx, s.store, input, target)
 	} else {
-		outcome, err = digest.DeliverChecklist(ctx, s.store, input, target.Send)
+		outcome, err = digest.DeliverChecklist(ctx, s.store, input, send)
 	}
 	if outcome == nil {
 		return doc, err
@@ -121,6 +129,60 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 		doc["state"] = "uncertain"
 	}
 	return doc, err
+}
+
+// Native digest::flush permits a full checklist for a ready recipient that
+// cannot report idle. On this path there is no managed launch fence to claim.
+func (s *requestSession) prepareOrdinaryTmuxFlush(ctx context.Context, id core.IdentityID) (digest.SendIdle, error) {
+	snapshot, err := s.readFlushTarget(ctx, id)
+	if err != nil || !unmanagedTmuxDigestTarget(snapshot) {
+		return nil, err
+	}
+	client, err := digestTmuxClient()
+	if err != nil || client == nil {
+		return nil, err
+	}
+	binding := snapshot.PriorBinding
+	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
+	probe, err := client.ProbeBinding(ctx, pane)
+	if err != nil {
+		return nil, nil
+	}
+	state, observed := core.EvaluateBinding(snapshot.Identity, binding, probe)
+	if state != core.BindingActive || observed.Incarnation == nil || *observed.Incarnation != *binding.PaneIncarnation {
+		return nil, nil
+	}
+	return func(ctx context.Context, text string) (ports.DeliveryOutcome, bool, error) {
+		current, err := s.readFlushTarget(ctx, id)
+		if err != nil || !unmanagedTmuxDigestTarget(current) || current.Identity != snapshot.Identity ||
+			!reflect.DeepEqual(current.PriorBinding, binding) {
+			return ports.DeliveryNotStarted, false, err
+		}
+		outcome, _, err := delivery.GuardedPaste(ctx, *client, client.Process, s.root,
+			delivery.PasteTarget{Identity: snapshot.Identity, Binding: binding, Pane: pane},
+			ports.DeliveryInput{Text: text, Submit: drivers.Enter()})
+		return outcome, false, err
+	}, nil
+}
+
+func unmanagedTmuxDigestTarget(snapshot *core.ResumeSnapshot) bool {
+	if snapshot == nil || snapshot.PriorBinding == nil || snapshot.Selected != nil || snapshot.PreferredDriver != nil {
+		return false
+	}
+	binding := snapshot.PriorBinding
+	state := binding.Session
+	return binding.Server.Host == "tmux" && binding.PaneIncarnation != nil && state.RuntimeState == "unknown" &&
+		state.Runtime == nil && state.LaunchOwner == nil && state.ProviderSessionID == nil && state.PlainProgram == nil
+}
+
+func (s *requestSession) readFlushTarget(ctx context.Context, id core.IdentityID) (*core.ResumeSnapshot, error) {
+	var snapshot *core.ResumeSnapshot
+	err := s.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		snapshot, err = tx.Bindings().ReadResume(id)
+		return err
+	})
+	return snapshot, err
 }
 
 func (s *requestSession) prepareIdle(ctx context.Context, id core.IdentityID) (*digest.PreparedDelivery, error) {
@@ -137,12 +199,7 @@ func (s *requestSession) prepareLive(ctx context.Context, in flushInput) (*diges
 		return nil, err
 	}
 	read := func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
-		var snapshot *core.ResumeSnapshot
-		err := s.store.Read(ctx, func(tx ports.StoreTx) error {
-			var err error
-			snapshot, err = tx.Bindings().ReadResume(id)
-			return err
-		})
+		snapshot, err := s.readFlushTarget(ctx, id)
 		if err != nil || snapshot == nil || snapshot.PriorBinding == nil || snapshot.Selected == nil {
 			return nil, err
 		}

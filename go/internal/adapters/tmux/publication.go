@@ -19,7 +19,7 @@ import (
 // EnsureServerID finds or initializes the Go server ID on an explicitly
 // selected socket. Read-only callers use ProbeBinding instead.
 func (c Client) EnsureServerID(ctx context.Context, socket string) (string, error) {
-	return c.ensureServerID(ctx, socket, nil)
+	return c.ensureServerID(ctx, socket, nil, false)
 }
 
 // EnsureServerIDForPane initializes identity only inside the observed server
@@ -31,10 +31,10 @@ func (c Client) EnsureServerIDForPane(ctx context.Context, frozen PaneSnapshot) 
 		frozen.Process.PID == 0 || !validPane(frozen.Pane.PaneID) {
 		return "", errDiscovery
 	}
-	return c.ensureServerID(ctx, frozen.Pane.Server, &frozen)
+	return c.ensureServerID(ctx, frozen.Pane.Server, &frozen, false)
 }
 
-func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneSnapshot) (string, error) {
+func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneSnapshot, acceptConcurrent bool) (string, error) {
 	read := func() (string, error) {
 		value, err := c.run(ctx, socket, 128, nil, "show-options", "-s", "-q", "-v", ServerIDOption)
 		return strings.TrimSuffix(value, "\n"), err
@@ -62,7 +62,16 @@ func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneS
 			set = []string{"if-shell", "-F", "-t", pane, condition, strings.Join(set, " "), "display-message -p TMT_GO_GUARD_CHANGED"}
 		}
 		if out, err := c.run(ctx, socket, 128, nil, set...); err != nil {
-			return "", err
+			// Native ensure_server_id_on reads back the winning ID only
+			// after a completed set, excluding socket permission failures.
+			var exit *commandExit
+			if !acceptConcurrent || !errors.As(err, &exit) || exit.status < 1 || exit.status > 255 {
+				return "", err
+			}
+			if path, ok := socketConnectDiagnosticPath(exit.diagnostic); ok && path == socket &&
+				confirmSocketPermissionDenied(ctx, path) {
+				return "", err
+			}
 		} else if strings.TrimSpace(out) == "TMT_GO_GUARD_CHANGED" {
 			return "", errDiscovery
 		}

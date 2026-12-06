@@ -113,7 +113,7 @@ func (c Client) SnapshotPane(ctx context.Context, pane ports.PaneRef) (core.Endp
 	if !validPane(pane.PaneID) {
 		return core.EndpointProbe{}, errors.New("invalid tmux pane ID")
 	}
-	id, err := c.ensureServerID(ctx, pane.Server, nil)
+	id, err := c.ensureServerID(ctx, pane.Server, nil, true)
 	if err != nil {
 		return core.EndpointProbe{}, err
 	}
