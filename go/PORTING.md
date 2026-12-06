@@ -5361,8 +5361,12 @@ both runtimes after receiving sync was added.
       session-routing:254, :301, :364, :412; transport-safety:62, :122, :225,
       :263; preamble-lifecycle:108, :258; grouped-session:302, :339;
       nested-host-hooks:101, :119; direct-session:146.
-    - Pane-badge parity selects 12 unchanged rows. The denial cases are
-      recorded under CLI-06, and `:184` awaits a talk runtime-recovery scope.
+    - Pane-badge parity selects 13 unchanged rows. The denial cases remain
+      recorded under CLI-06. The ownerless Claude startup and named tmux
+      recovery row (`:184`) requires the initial session key, a proved new
+      runtime, and the quiet post-commit badge refresh. Other hosts, providers,
+      direct/passthrough talk and ended-without-replacement settlement remain
+      outside the Go talk recovery slice.
     - Other allowlist candidates that need a check first (15): run-harness:144,
       :300, :416, :620, :658, :841, :1201 (job control, wrapper resume and
       preset; :658's collision message is paired by

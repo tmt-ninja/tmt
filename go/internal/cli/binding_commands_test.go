@@ -100,7 +100,9 @@ func TestRemoveHandBoundProgramKeepsPaneProcess(t *testing.T) {
 		value, present := map[string]string{"TMUX": server.Socket + "," + serverPID + ",0", "TMUX_PANE": pane}[key]
 		return value, present
 	}
-	cli := newBindingCLI(bindingCommandStore(t), lookup)
+	root, store := bindingCommandWorld(t)
+	cli := newBindingCLI(store, lookup)
+	cli.root = root
 	run := func(args ...string) output.Report {
 		t.Helper()
 		inv, failure := parse(args)
@@ -152,6 +154,7 @@ func TestRemoveMarkerMismatchedBindingLikeNative(t *testing.T) {
 		}
 	})
 	cli := newBindingCLI(store, lookup)
+	cli.root = root
 	run := func(args ...string) output.Report {
 		t.Helper()
 		inv, failure := parse(args)
@@ -228,8 +231,9 @@ func TestBindingCommandsUseOnlyGoMetadataOnPrivateTmux(t *testing.T) {
 		}[key]
 		return value, present
 	}
-	store := bindingCommandStore(t)
+	root, store := bindingCommandWorld(t)
 	cli := newBindingCLI(store, lookup)
+	cli.root = root
 	if cli.host == nil {
 		t.Fatal("private tmux host unavailable")
 	}
@@ -323,11 +327,12 @@ func TestExplicitBindingRecoversLegacyAndOrphanMetadata(t *testing.T) {
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
 	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
 	ref := ports.PaneRef{Server: server.Socket, PaneID: pane}
-	store := bindingCommandStore(t)
+	root, store := bindingCommandWorld(t)
 	cli := newBindingCLI(store, func(key string) (string, bool) {
 		value, ok := map[string]string{"TMUX": server.Socket + "," + serverPID + ",0", "TMUX_PANE": pane}[key]
 		return value, ok
 	})
+	cli.root = root
 	command := func(args ...string) output.Report {
 		t.Helper()
 		inv, failure := parse(args)
@@ -450,6 +455,12 @@ func TestExplicitBindingRecoversLegacyAndOrphanMetadata(t *testing.T) {
 
 func bindingCommandStore(t *testing.T) *storage.Storage {
 	t.Helper()
+	_, store := bindingCommandWorld(t)
+	return store
+}
+
+func bindingCommandWorld(t *testing.T) (home.Root, *storage.Storage) {
+	t.Helper()
 	user := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(user, "go"))
 	store, err := storage.Open(t.Context(), root)
@@ -461,7 +472,7 @@ func bindingCommandStore(t *testing.T) *storage.Storage {
 			t.Error(err)
 		}
 	})
-	return store
+	return root, store
 }
 
 func bindingTestJSON(t *testing.T, report output.Report) map[string]any {
@@ -772,11 +783,12 @@ func TestListingAndIdentityShowReadTheSameLearningDiagnostic(t *testing.T) {
 	server := tmuxtest.Start(t)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
-	store := bindingCommandStore(t)
+	root, store := bindingCommandWorld(t)
 	binder := newBindingCLI(store, func(key string) (string, bool) {
 		value, ok := map[string]string{"TMUX": server.Socket + "," + pid + ",0", "TMUX_PANE": pane}[key]
 		return value, ok
 	})
+	binder.root = root
 	run := func(args ...string) output.Report {
 		t.Helper()
 		inv, failed := parse(args)

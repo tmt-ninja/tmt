@@ -521,6 +521,7 @@ jobs:
                   ("test/e2e/pane-badge.e2e.test.ts", "does not duplicate an inherited badge reference or claim a user theme"),
                   ("test/e2e/pane-badge.e2e.test.ts", "clears its exact override on off, but retains a later user edit on cleanup"),
                   ("test/e2e/pane-badge.e2e.test.ts", "prints one enable-command hint when window borders are off without enabling them"),
+                  ("test/e2e/pane-badge.e2e.test.ts", "keeps hook and talk recovery refreshes silent when window borders are off"),
                   ("test/e2e/pane-badge.e2e.test.ts", "updates recorded run state without changing the theme and clears on the next transition when off"),
                   ("test/e2e/pane-badge.e2e.test.ts", "publishes the label by default without changing titles or shared window layout"),
                   ("test/e2e/pane-badge.e2e.test.ts", "preserves titles and shared window layout with the badge turned off"),
