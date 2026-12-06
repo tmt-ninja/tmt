@@ -728,6 +728,13 @@ func nonCoreTestExecutable(f file, args []ast.Expr) bool {
 		switch value {
 		case "go", "/bin/sleep", "/bin/stty", "/usr/bin/mkfifo":
 			return true
+		case "/bin/ps":
+			// ps is the reference reader for the native process-read parity
+			// tests only (#7370/#7381); Core itself never runs ps there.
+			switch f.pkg + "/" + filepath.Base(f.path) {
+			case "internal/sys/process_argv_test.go", "internal/sys/process_starts_test.go":
+				return true
+			}
 		case "/bin/sh":
 			switch f.pkg + "/" + filepath.Base(f.path) {
 			case "test/clitest/command_test.go", "internal/sys/process_cwd_linux_test.go", "internal/sys/pty_test.go",
