@@ -582,7 +582,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
       resume_command.rs prepare). --move and --driver take
       externalMoveTarget. TestResumeInHerdrPaneMatchesNative: a session
       recorded in a tmux pane resumed by name, with no name, and --new.
-      Open: no pair yet for --move/--driver into a herdr pane.
+      TestResumeMoveIntoHerdrPaneMatchesNative moves a Claude member
+      running in a tmux pane into the herdr pane. Open: no --driver pair
+      into a herdr pane (needs a second fake provider in the fixture).
     - [x] Claude, Codex, Pi and Digest callbacks in an approved external
       pane follow native host.rs for_verified_caller (named_host):
       observeVerifiedHookCaller takes the built-in member, the external

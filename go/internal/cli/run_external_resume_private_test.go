@@ -45,10 +45,10 @@ func TestResumeInHerdrPaneMatchesNative(t *testing.T) {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
 	plan := []herdrStep{
-		{"tmux", "run --save -- Member claude", []string{"startup"}},
-		{"herdr", "resume --host herdr Member", nil},
-		{"herdr", "resume", nil},
-		{"herdr", "resume --new Member", nil},
+		{tag: "tmux", argv: "run --save -- Member claude", steps: []string{"startup"}},
+		{tag: "herdr", argv: "resume --host herdr Member"},
+		{tag: "herdr", argv: "resume"},
+		{tag: "herdr", argv: "resume --new Member"},
 	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
@@ -110,8 +110,8 @@ func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
 	plan := []herdrStep{
-		{"herdr", "run --host herdr --save -- Member claude", []string{"startup"}},
-		{"herdr", "resume", nil},
+		{tag: "herdr", argv: "run --host herdr --save -- Member claude", steps: []string{"startup"}},
+		{tag: "herdr", argv: "resume"},
 	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
@@ -136,6 +136,9 @@ func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
 type herdrStep struct {
 	tag, argv string
 	steps     []string
+	// running leaves the agent running for a later step to move; its exit
+	// status is recorded after the plan.
+	running bool
 }
 
 var herdrOpaque = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{10,}`)
@@ -239,7 +242,7 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 	// the given steps, then exit, and reports what the launch resumed.
 	counts := map[string]int{}
 	var got []string
-	launch := func(tag, pane, argv string, steps ...string) (status, resumed string) {
+	launch := func(tag, pane, argv string, running bool, steps ...string) (status, resumed string, statusFile string) {
 		for _, name := range []string{"ready", "argv"} {
 			_ = os.Remove(filepath.Join(claudeDir, name))
 		}
@@ -256,16 +259,29 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 		}
 		args, _ := os.ReadFile(filepath.Join(claudeDir, "argv"))
 		resumed = fmt.Sprint(strings.Contains(string(args), "--resume\x00"))
+		statusFile = filepath.Join(world, fmt.Sprintf("status-%s-%d", tag, n))
+		if running {
+			return "running", resumed, statusFile
+		}
 		typeLine(pane, "exit")
-		statusFile := filepath.Join(world, fmt.Sprintf("status-%s-%d", tag, n))
 		waitFor(argv+" exit", func() bool { return exists(statusFile) })
 		data, _ := os.ReadFile(statusFile)
-		return string(data), resumed
+		return string(data), resumed, statusFile
 	}
+	var kept []string
 	for _, step := range plan {
 		pane := map[string]string{"tmux": tmuxPane, "herdr": herdrPane}[step.tag]
-		status, resumed := launch(step.tag, pane, step.argv, step.steps...)
+		status, resumed, statusFile := launch(step.tag, pane, step.argv, step.running, step.steps...)
+		if step.running {
+			kept = append(kept, step.argv, statusFile)
+		}
 		got = append(got, fmt.Sprintf("%s -> %s resumed=%s bound=%s", step.argv, status, resumed, herdrActiveBinding(t, ctx, root)))
+	}
+	// A moved agent's own launch ends once the move stops it.
+	for i := 0; i < len(kept); i += 2 {
+		waitFor(kept[i]+" stop", func() bool { return exists(kept[i+1]) })
+		data, _ := os.ReadFile(kept[i+1])
+		got = append(got, fmt.Sprintf("moved %s -> %s", kept[i], data))
 	}
 	return got
 }
@@ -298,4 +314,43 @@ func herdrActiveBinding(t *testing.T, ctx context.Context, root home.Root) strin
 		return fmt.Sprint(found)
 	}
 	return found[0]
+}
+
+// TestResumeMoveIntoHerdrPaneMatchesNative pins native move_session through
+// Host::for_caller (CLI-25 R3): a Claude member still running in a tmux pane
+// is stopped and resumed in the herdr pane by resume --move.
+func TestResumeMoveIntoHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g2-hm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	plan := []herdrStep{
+		{tag: "tmux", argv: "run --save -- Member claude", steps: []string{"startup"}, running: true},
+		{tag: "herdr", argv: "resume --move Member"},
+	}
+	results := map[string][]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = herdrResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, plan)
+		for _, line := range results[rt.name] {
+			t.Logf("%s: %s", rt.name, line)
+		}
+	}
+	got := strings.Join(results["go"], "\n")
+	if !strings.Contains(got, "resume --move Member -> 0 resumed=true bound=herdr/Member/") {
+		t.Fatalf("Go move into herdr = %q", results["go"])
+	}
+	if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
+		t.Fatalf("move into herdr\nGo:     %q\nnative: %q", results["go"], native)
+	}
 }
