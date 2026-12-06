@@ -73,6 +73,23 @@ jobs:
           # 8 minutes on macOS runners. Per-test deadlines are unchanged.
           env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m ./...
           echo "${{ matrix.os }} test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - &parity-workspace-version
+        name: Read the native workspace version
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("rust/Cargo.toml").read_text())["workspace"]["package"]["version"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version):
+              raise SystemExit(f"Invalid native workspace version: {version!r}")
+          with Path(os.environ["GITHUB_ENV"]).open("a") as env:
+              env.write(f"PARITY_CLI_VERSION={version}\n")
+          PY
       - name: fish completion
         # CLI-43: fish has no local runner; check syntax and one runtime
         # completion of the nativecompat script in a private home.
@@ -80,7 +97,8 @@ jobs:
         run: |
           sudo apt-get install -y fish >/dev/null
           w=$(mktemp -d)
-          go build -tags nativecompat -o "$w/bin/tmt" ./cmd/tmt-go
+          go build -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$w/bin/tmt" ./cmd/tmt-go
+          test "$("$w/bin/tmt" --version)" = "$PARITY_CLI_VERSION"
           export HOME="$w/home" XDG_CONFIG_HOME="$w/home/.config" TMT_HOME="$w/root" TMT_GO_HOME="$w/goroot" PATH="$w/bin:$PATH"
           mkdir -p "$HOME"
           env -u TMUX -u TMUX_PANE tmt __completion-script fish > "$w/tmt.fish"
@@ -141,10 +159,13 @@ jobs:
           ls -l target/debug/tmt
           ./target/debug/tmt --version
           echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - *parity-workspace-version
       - name: nativecompat pairs
         run: |
           start=$(date +%s)
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          # FixtureCompilerEnvironment also passes this flag to nested Go builds.
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m ./...
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
 
@@ -203,10 +224,12 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
+      - *parity-workspace-version
       - name: Build the replacement CLI
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
-          go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-go-parity/bin/tmt" ./cmd/tmt-go
+          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$RUNNER_TEMP/tmt-go-parity/bin/tmt" ./cmd/tmt-go
+          test "$("$RUNNER_TEMP/tmt-go-parity/bin/tmt" --version)" = "$PARITY_CLI_VERSION"
           go build -trimpath -tags nativecompat,storageprobe -o "$RUNNER_TEMP/tmt-go-parity/bin/storage-probe-go" ./test/storageprobe
       - name: Configure the hosted Docker mirror
         uses: ./.github/actions/setup-docker-mirror
@@ -574,6 +597,7 @@ jobs:
                   ("test/native/extension-install.test.ts", "keeps independent official product pins and leaves retired Office bytes untouched"),
                   ("test/native/extension-install.test.ts", "requires interactive approval even for --yes at a human TTY, preserves decline, and applies only the reviewed scopes"),
                   ("test/native/extension-install.test.ts", "keeps the extension installed when its skills cannot be published"),
+                  ("test/native/extension-install.test.ts", "checks CLI minima before publication and lists compatibility from the verified local receipt"),
                   ("test/native/extension-install.test.ts", "keeps exact published selection consented and refuses a downgrade before changing an installed release"),
                   ("test/native/extension-install.test.ts", "offers every registered official extension independently of release activation"),
                   ("test/native/extension-install.test.ts", "installs and upgrades remote without starting it or modifying its private state"),
@@ -772,15 +796,21 @@ jobs:
                   files = sorted({file for file, _ in selected})
                   pattern = "(?:" + "|".join(re.escape(title).replace(r"\ ", " ") for _, title in selected) + ")$"
                   log = reports / f"{name}.log"
+                  report_file = reports / f"{name}.json"
                   print(f"Running {name}: {len(selected)} selected cases", flush=True)
                   native_options = []
                   command = ["pnpm"]
                   if suite == "native":
+                      # The runner owns the bind mount. Give the container
+                      # write access to this report file via the runner's group.
+                      report_file.touch(exist_ok=False)
+                      report_file.chmod(0o660)
                       # Root owns the disposable fixture trees, but must obey
                       # their chmod denials. Installation also reads the
                       # reviewed workspace version through Cargo metadata.
                       native_options = [
                           "--cap-drop", "DAC_OVERRIDE", "--cap-drop", "DAC_READ_SEARCH",
+                          "--group-add", str(report_file.stat().st_gid),
                           "--mount", f"type=bind,source={os.environ['PARITY_RUST_TOOLCHAIN']},target=/parity-rust,readonly",
                           "--mount", f"type=bind,source={os.environ['PARITY_CARGO_REGISTRY']},target=/parity-cargo/registry,readonly",
                           "--env", "CARGO_HOME=/parity-cargo",
@@ -802,7 +832,7 @@ jobs:
                           *files, "-t", pattern, "--reporter=json", f"--outputFile=/parity-reports/{name}.json",
                       ], stdout=stream, stderr=subprocess.STDOUT)
                   try:
-                      report = json.loads((reports / f"{name}.json").read_text())
+                      report = json.loads(report_file.read_text())
                       counts, ok = measure(report, selected)
                       (reports / f"{name}-selected.json").write_text(json.dumps(counts, indent=2) + "\n")
                       passed = counts["numPassedTests"]
@@ -874,6 +904,7 @@ jobs:
         run: |
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - *parity-workspace-version
       - name: Assemble the Go arm beside the same native companions
         shell: bash
         run: |
@@ -881,7 +912,8 @@ jobs:
           native="$GITHUB_WORKSPACE/rust/target/debug"
           arm="$RUNNER_TEMP/colab-parity/go-bin"
           mkdir -p "$arm/examples" "$RUNNER_TEMP/colab-parity/reports"
-          go build -trimpath -tags nativecompat -o "$arm/tmt" ./cmd/tmt-go
+          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$arm/tmt" ./cmd/tmt-go
+          test "$("$arm/tmt" --version)" = "$PARITY_CLI_VERSION"
           cp "$native/tmt-remote" "$native/tmt-colab" "$arm/"
           cp "$native/examples/provider-script-fixture" "$arm/examples/"
           sha256sum "$native/tmt" "$arm/tmt" "$arm/tmt-remote" "$arm/tmt-colab" "$arm/examples/provider-script-fixture" | tee "$RUNNER_TEMP/colab-parity/reports/binaries.sha256"
