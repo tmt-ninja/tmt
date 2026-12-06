@@ -244,7 +244,7 @@ func (r upgradeReport) Human(w io.Writer) error {
 		}
 		table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnFixed)
 		table.AddRow(clistyle.Cell{Text: flavor.Binary}, clistyle.Cell{Text: version},
-			clistyle.Cell{Text: mark.Symbol() + " " + status, Token: mark.Token()})
+			clistyle.Cell{Text: mark.Glyph(clistyle.CurrentGlyphs()) + " " + status, Token: mark.Token()})
 		if err := table.Write(w, terminal); err != nil {
 			return err
 		}
@@ -314,7 +314,7 @@ func (r upgradeReport) Human(w io.Writer) error {
 	if err := writeUpgradeIntegrations(w, terminal, r.integrations); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(w, "%s %s\n", terminal.Paint(mark.Token(), mark.Symbol()), summary); err != nil {
+	if _, err := fmt.Fprintf(w, "%s %s\n", terminal.Paint(mark.Token(), mark.Glyph(clistyle.CurrentGlyphs())), summary); err != nil {
 		return err
 	}
 	hints := append(slices.Clone(r.paneRenameHints), r.databaseRename.hint())
