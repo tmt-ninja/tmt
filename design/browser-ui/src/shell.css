@@ -896,7 +896,8 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 }
 /* BEGIN app shell */
 /* The physical measurement is set in shell.ts. Use the token until layout is measured. Content
-   starts at the head top: the bar's height, or the head row's top once a route marks one (#7113). */
+   starts at the head top: in a hosted shell, the head row's top (#7113, #7305); elsewhere, and for
+   a view with no head row of its own, the bar's height. */
 .tmt-ui-shell {
   --tmt-ui-shell-bar-height: var(--tmt-ui-header-height);
   --tmt-ui-shell-head-top: var(--tmt-ui-shell-bar-height);
@@ -913,10 +914,13 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
     --tmt-ui-shell-head-row-clear: 0;
   }
 }
-.tmt-ui-shell[data-hosted-topbar]:has(
-    > .tmt-ui-shell-content > .tmt-ui-shell-main [data-shell-head-row]:not([hidden])
-  ) {
+/* A hosted route's first row is the pill's row. A view with no head row, such as a centred notice
+   or a loading state, says so with `data-shell-head-none` and keeps the bar's offset. */
+.tmt-ui-shell[data-hosted-topbar] {
   --tmt-ui-shell-head-top: var(--tmt-ui-shell-head-row-top);
+}
+.tmt-ui-shell:has(> .tmt-ui-shell-content > .tmt-ui-shell-main [data-shell-head-none]) {
+  --tmt-ui-shell-head-top: var(--tmt-ui-shell-bar-height);
 }
 /* The main area starts under the floating bar and reserves no band. */
 .tmt-ui-shell[data-hosted-topbar] .tmt-ui-shell-main {

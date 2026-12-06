@@ -19,7 +19,9 @@ import { gzipSync } from 'node:zlib';
 // #7258: structural pointer hit areas for all laid-out bar children, 27,451 to 27,464.
 // #7243: the topic surface token in both themes, 27,464 to 27,482.
 // #7113: the shell's head top and marked head row, 27,482 to 27,596.
-const approvedGzipBytes = 27_596;
+// #7305: a hosted route's head top is the pill's row by default, and a view with no head row opts
+// out, 27,596 to 27,604.
+const approvedGzipBytes = 27_604;
 /** #5794: the editorial layer is its own entry, loaded only by prose surfaces, so it has its own cap.
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */

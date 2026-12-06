@@ -1175,8 +1175,14 @@ test.describe('a module entry', () => {
         route.fulfill({ status: 404 }),
       );
     });
-    await expect(page.locator('.tmt-ui-shell-main')).toContainText('Colab could not start here');
+    const main = page.locator('.tmt-ui-shell-main');
+    await expect(main).toContainText('Colab could not start here');
     await expect(page.locator(`.tmt-ui-shell-main a[href$="${MOUNT}"]`)).toHaveText('Open Colab');
+    // A module's card is not a page head: it keeps the bar's offset, where a head row would
+    // start in the pill's row (#7305).
+    await expect(main.locator('[data-shell-head-none]')).toHaveCount(1);
+    const bar = (await page.locator('.tmt-ui-shell-bar:visible').boundingBox())!;
+    await expect(main).toHaveCSS('padding-block-start', `${bar.height}px`);
     await page.close();
   });
 

@@ -38,6 +38,7 @@ const DesignDocs = lazy(() =>
   })),
 );
 import { designBase } from './entry.js';
+import { DesignLibraryLoading } from './design-library-loading.js';
 import { browserUiClasses } from '@tmt/browser-ui/static';
 /** How long a Publish notice stays in the header: as long as the page's other status lines. */
 const NOTICE_MS = 6000;
@@ -503,9 +504,16 @@ export function DesignLibrary({
         )}
         {userPath || guiPath || atRoot || selected ? (
           <>
-            {userPath && loading && <p role="status">Loading design systems…</p>}
+            {/* A state with no system head keeps the bar's offset (#7305). */}
+            {userPath && loading && (
+              <p role="status" data-shell-head-none>
+                Loading design systems…
+              </p>
+            )}
             {userPath && !loading && !error && !selected && (
-              <p role="alert">This design system is not in the space’s Design trees.</p>
+              <p role="alert" data-shell-head-none>
+                This design system is not in the space’s Design trees.
+              </p>
             )}
             {selected && (
               <div className="design-user-system" data-overview={overview || undefined}>
@@ -580,7 +588,7 @@ export function DesignLibrary({
             )}
           </>
         ) : (
-          <Suspense fallback={<p role="status">Loading design library…</p>}>
+          <Suspense fallback={<DesignLibraryLoading />}>
             <DesignDocs base={base} path={path} navigate={open} />
           </Suspense>
         )}

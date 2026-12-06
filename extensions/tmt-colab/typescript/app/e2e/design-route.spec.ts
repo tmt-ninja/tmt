@@ -30,7 +30,13 @@ async function capture(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: join(captures, name), fullPage: true });
 }
-async function open(page: Page, owner = true, routeBase = base, terminal = false) {
+async function open(
+  page: Page,
+  owner = true,
+  routeBase = base,
+  terminal = false,
+  { at = '/', holdHome = false }: { at?: string; holdHome?: boolean } = {},
+) {
   // Match the native door's renderer entry; Vite otherwise returns the parent SPA.
   await page.route('**/colab/renderer.html', async (route) =>
     route.fulfill({
@@ -52,11 +58,11 @@ async function open(page: Page, owner = true, routeBase = base, terminal = false
   await page.route('**/src/main.tsx', (route) =>
     route.fulfill({
       contentType: 'text/javascript',
-      body: `import {mountDesign} from '/test/design-route-browser.tsx'; void mountDesign('${routeBase}/',${owner},{terminal:${terminal}});`,
+      body: `import {mountDesign} from '/test/design-route-browser.tsx'; void mountDesign('${routeBase}${at}',${owner},{terminal:${terminal},holdHome:${holdHome}});`,
     }),
   );
-  await page.goto(`${routeBase}/`);
-  await expect.poll(() => systemNames(page)).toContain('Acme');
+  await page.goto(`${routeBase}${at}`);
+  if (!holdHome) await expect.poll(() => systemNames(page)).toContain('Acme');
 }
 const systemMenu = (page: Page) => page.locator('.tmt-ui-shell-open:visible');
 const systemLinks = (page: Page) => page.locator('.tmt-ui-rail-leading').getByRole('link');
@@ -191,6 +197,38 @@ async function selectionOn(page: Page) {
     await expect(toggle).toHaveAttribute('aria-pressed', 'true', { timeout: 1000 });
   }).toPass();
 }
+test('a Design system view with no head row of its own says so and keeps the bar offset (#7305)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const main = page.locator('.tmt-ui-shell-main');
+  const barOffset = async () =>
+    `${(await page.locator('.tmt-ui-shell-bar:visible').boundingBox())!.height}px`;
+  // While the space's page list loads, and once it says the system isn't there: no head row.
+  await open(page, true, base, false, {
+    at: '/systems/00000000-0000-4000-8000-000000000000',
+    holdHome: true,
+  });
+  const loading = page.getByRole('status').filter({ hasText: 'Loading design systems…' });
+  await expect(loading).toHaveAttribute('data-shell-head-none');
+  await expect(page.locator('[data-shell-head-row]')).toHaveCount(0);
+  await expect(main).toHaveCSS('padding-block-start', await barOffset());
+  await page.evaluate(() =>
+    (
+      window as unknown as { designFixture: { controls: { releaseHome: () => void } } }
+    ).designFixture.controls.releaseHome(),
+  );
+  const missing = page.getByRole('alert').filter({ hasText: 'not in the space’s Design trees' });
+  await expect(missing).toHaveAttribute('data-shell-head-none');
+  await expect(main).toHaveCSS('padding-block-start', await barOffset());
+  // Once the docs draw, their title is the pill's row.
+  await open(page, true, base, false, { at: '/ds/tui' });
+  const title = page.getByRole('heading', { level: 1, name: 'TMT TUI design system' });
+  await expect(title).toHaveAttribute('data-shell-head-row');
+  const pill = (await page.locator('.tmt-ui-shell-open:visible').boundingBox())!;
+  await expect(main).toHaveCSS('padding-block-start', `${pill.y}px`);
+});
+
 test('Design loads the TUI frame model only when a TUI page opens', async ({ page }) => {
   const modelRequests: string[] = [];
   page.on('request', (request) => {

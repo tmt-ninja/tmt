@@ -236,6 +236,8 @@ function message(
   // The shell's main area is the one main landmark; a message is a section inside it.
   const main = document.createElement('section');
   main.className = 'tmt-page';
+  // A module's card is not a page head: it keeps the bar's offset (#7305).
+  main.dataset.shellHeadNone = '';
   const heading = document.createElement('h2');
   heading.textContent = title;
   const body = document.createElement('p');
