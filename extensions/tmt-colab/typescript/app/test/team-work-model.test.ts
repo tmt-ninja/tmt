@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test';
-import { teamTree } from '../src/team-work-model.js';
+import { nearestWorkPage, teamTree } from '../src/team-work-model.js';
 import { validateWorkSearch } from '../src/work-home-model.js';
 import type { PageSummary } from '../src/transport.js';
 
@@ -90,4 +90,29 @@ it('keeps the tree expansion in the Work URL and drops what is not a page ID (#7
     period: 'month',
     open: [id],
   });
+});
+
+it('a page joins the Chat of the nearest Work page above it (#7314)', () => {
+  const pages = [
+    page('lead', { team: 'tmt-gui' }),
+    page('sub', { team: 'gui-4', parent: 'lead' }),
+    page('folder', { parent: 'sub' }),
+    page('note', { parent: 'folder' }),
+    page('loose', {}),
+  ];
+  expect(nearestWorkPage('note', pages)).toEqual({ pageId: 'sub', team: 'gui-4', title: 'sub' });
+  expect(nearestWorkPage('folder', pages)).toMatchObject({ pageId: 'sub' });
+  // A Work page keeps its own Chat; a page under no team does too.
+  expect(nearestWorkPage('sub', pages)).toBeUndefined();
+  expect(nearestWorkPage('loose', pages)).toBeUndefined();
+});
+
+it('the Work page on screen counts as one whatever the list says of it (#7314)', () => {
+  const lead = page('lead', { team: 'tmt-gui' });
+  const note = page('note', { parent: 'lead' });
+  const unlisted = { ...lead, summary: undefined };
+  expect(nearestWorkPage('note', [unlisted, note])).toBeUndefined();
+  const known = { pageId: 'lead', team: 'tmt-gui', title: 'GUI squad' };
+  expect(nearestWorkPage('note', [unlisted, note], known)).toBe(known);
+  expect(nearestWorkPage('lead', [unlisted, note], known)).toBeUndefined();
 });

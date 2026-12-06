@@ -21,7 +21,12 @@ import {
 import { recipientId } from './message-recipient.js';
 import { MessageEchoContext } from './message-echo.js';
 import { SendIdentityLine } from './send-identity-line.js';
-import { isChatThread, type ThreadView } from './thread-records.js';
+import {
+  isChatThread,
+  type CommentView,
+  type FromPage,
+  type ThreadView,
+} from './thread-records.js';
 import { conversationAsks, type ThreadBinding } from './thread-store.js';
 import { TerminalSendCard, type TerminalSends } from './terminal-send-card.js';
 
@@ -50,7 +55,16 @@ export function ChatPanel({
   terminalSends,
   close,
   escape = close,
+  fromPage,
+  teamNotice,
+  saidOn,
 }: {
+  /** A Work page's Chat opened on a page under it: the page each turn is said on (#7314). */
+  fromPage?: FromPage;
+  /** Whose Chat this is when it is a Work page's, or why it stayed on this page (#7314). */
+  teamNotice?: ReactNode;
+  /** "Said on ‹page›" for a turn said on a page under the Work page; nothing otherwise. */
+  saidOn?(comment: CommentView): ReactNode;
   threads: readonly ThreadView[];
   asks: readonly PageAsk[];
   binding?: AskBinding;
@@ -207,6 +221,7 @@ export function ChatPanel({
           .map((comment) => (
             <Fragment key={`${comment.ref.writer}:${comment.messageId}`}>
               {dayHeading(comment.at)}
+              {saidOn?.(comment)}
               <CommentExchange
                 readOnly={archived}
                 key={`${comment.ref.writer}:${comment.messageId}`}
@@ -246,6 +261,7 @@ export function ChatPanel({
     title,
     attachmentScope,
     today,
+    saidOn,
   ]);
   return (
     <ConversationPresentation value="chat">
@@ -264,6 +280,7 @@ export function ChatPanel({
         historyClassName="chat-messages"
         notice={
           <>
+            {teamNotice}
             {recovery}
             {observationUnavailable && (
               <p role="status" className="annotation-hint">
@@ -287,6 +304,7 @@ export function ChatPanel({
               binding={binding}
               discussion={discussion}
               anchor={null}
+              fromPage={fromPage}
               thread={own}
               asks={asks}
               title={title}

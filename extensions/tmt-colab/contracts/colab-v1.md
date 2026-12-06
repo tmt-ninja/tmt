@@ -4858,12 +4858,25 @@ Each asking device uses one designated null-anchor discussion thread in the exis
 page/epoch own stream: `threadId` equals its writer device UUID. Creation batches the
 thread and opening comment atomically under the existing writer lock; a duplicate
 creation refuses. Subsequent turns reply to that thread through the existing writer.
-There is no new store, record kind or field. Ordinary Comments excludes designated
+There is no new store or record kind. Ordinary Comments excludes designated
 Chat threads; Chat shows every device's page-visible Chat history, while each input
 continues only its asking device's thread. Chat offers deletion of individual messages,
 not its designated thread, so deleting a message does not prevent further turns.
 Existing unthreaded Ask records remain
 readable in Chat. The same captured-context validation and byte limits apply.
+
+A team's Work page (#7314) keeps one Chat for the pages under it. On a page whose
+`summary.parent` chain reaches a Work page, Chat writes to the nearest such Work page's designated
+thread, in that page's own stream under its writer lock, and its audience caption names that page.
+Each such comment carries `fromPage: {pageId, blockId?}`: the page it was said on (never the
+record's own page) and, when there is one, a block of it (`vectors/discussion-v1.json`
+`fromPageCases`). The field is optional and bounded to two generated IDs; comments without it,
+including every earlier one, stay valid. `fromPage` is a display hint, not authority: the owner
+validates its syntax only, and it is never proof of where something was said. The browser shows
+the link only while that page is still under the Work page. The Work page's Chat shows "said on ‹page›" for a turn
+whose page is still under it, and the Ask text names that page for the agent. When the viewer
+cannot open or write that Work page, Chat stays on the page's own thread and says so. A page under
+no Work page keeps its own thread; stored turns never move.
 
 Verified agent replies join only to their originating comment IDs. Chat and annotation
 threads share one turn component and attribution: each reply has one agent-name,

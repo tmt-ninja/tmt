@@ -2341,6 +2341,18 @@ p.question-history,
   flex: 1;
   border-top: 1px solid var(--c-rule);
 }
+/* A Work page's Chat turn said on a page under it (#7314): a caption on the turn's side. */
+.chat-said-on {
+  margin: 10px 14px -2px;
+  color: var(--c-muted);
+  font-size: 11px;
+}
+.chat-said-on[data-own] {
+  text-align: end;
+}
+.chat-said-on a {
+  color: inherit;
+}
 .chat-empty {
   min-height: 180px;
   display: flex;

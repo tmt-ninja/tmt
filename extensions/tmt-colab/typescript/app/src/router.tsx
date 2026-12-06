@@ -36,6 +36,11 @@ import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js'
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
 import { usePageHierarchy } from './page-hierarchy.js';
+import { nearestWorkPage, type WorkPageRef } from './team-work-model.js';
+import { useWorkChat } from './work-chat.js';
+import { subpages } from './work.js';
+import type { CommentView } from './thread-records.js';
+import { useLinkedPages } from './work-stages.js';
 import { PageMyTeam } from './team-work.js';
 import { OutsideLinkContext, usePageLinks } from './page-link-bar.js';
 import { usePageLayers } from './page-layers.js';
@@ -3449,6 +3454,66 @@ function OpenPage({
     work: view.work,
     pageHref: (pageId) => routing.pageHref(pageId),
   });
+  // A page under a team's Work page joins that page's one Chat (#7314). Its binding opens with the
+  // Chat window and closes with it or the route; its unread stays the Work page's own.
+  const { pages: linkedPages } = useLinkedPages(transport, space, view.work, panel === 'chat');
+  const teamChat = useMemo(
+    () => (linkedPages ? nearestWorkPage(snapshot.id, linkedPages) : undefined),
+    [linkedPages, snapshot.id],
+  );
+  const workChat = useWorkChat(transport, panel === 'chat' ? teamChat?.pageId : undefined);
+  const onWorkChat = workChat?.state === 'ready' ? workChat : undefined;
+  // The Work page whose Chat is shown: the one this page joined, or this page itself, as read.
+  const shownWork = useMemo<WorkPageRef | undefined>(
+    () =>
+      onWorkChat
+        ? teamChat
+        : view.team
+          ? { pageId: snapshot.id, team: view.team, title: view.title || snapshot.title }
+          : undefined,
+    [onWorkChat, teamChat, view.team, view.title, snapshot.id, snapshot.title],
+  );
+  const ownDevice = (onWorkChat?.discussion ?? snapshot.binding?.discussion)?.deviceId;
+  const saidOn = useCallback(
+    (comment: CommentView) => {
+      const from = comment.fromPage;
+      if (!shownWork || !from) return null;
+      // Only a page still under this Work page names where it was said; fromPage is a hint. The
+      // live page answers first: the Work page on screen lists its own sub-pages, and the page on
+      // screen is under the Work page it joined. The owner list answers for deeper pages; it may
+      // not have summarised a page yet (a fresh tab keeps nothing from before).
+      const under =
+        (shownWork.pageId === snapshot.id && subpages(view.work).includes(from.pageId)) ||
+        (shownWork !== undefined && onWorkChat !== undefined && from.pageId === snapshot.id) ||
+        (linkedPages !== undefined &&
+          nearestWorkPage(from.pageId, linkedPages, shownWork) === shownWork);
+      if (!under) return null;
+      const said = linkedPages?.find((item) => item.id === from.pageId);
+      const title = from.pageId === snapshot.id ? view.title || snapshot.title : said?.title;
+      return (
+        <p
+          className="chat-said-on"
+          data-said-on={from.pageId}
+          data-own={comment.ref.writer === ownDevice || undefined}
+        >
+          {text.teamChat.saidOn}{' '}
+          <a href={routing.pageHref(from.pageId)}>{title || from.pageId.slice(0, 8)}</a>
+        </p>
+      );
+    },
+    [
+      shownWork,
+      ownDevice,
+      linkedPages,
+      routing,
+      snapshot.id,
+      snapshot.title,
+      view.work,
+      view.title,
+      onWorkChat,
+    ],
+  );
+
   // The parent link and sub-pages toggle, drawn in the bar's status details (#6652); the same
   // owner draws the Add window outside them, so the page menu's Add sub-page works while closed.
   const workBand = (dialogOnly: boolean, close?: () => void, viewer?: { defaultOpen: boolean }) => (
@@ -4780,20 +4845,37 @@ function OpenPage({
                               ) : undefined
                             }
                             observationUnavailable={view.askUnavailable}
-                            threads={view.threads ?? []}
-                            asks={view.asks ?? []}
+                            threads={onWorkChat ? onWorkChat.threads : (view.threads ?? [])}
+                            asks={onWorkChat ? onWorkChat.asks : (view.asks ?? [])}
                             binding={
                               liveError?.message === managementChanged
                                 ? undefined
-                                : snapshot.binding?.ask
+                                : onWorkChat
+                                  ? onWorkChat.ask
+                                  : snapshot.binding?.ask
                             }
                             discussion={
                               liveError?.message === managementChanged
                                 ? undefined
-                                : snapshot.binding?.discussion
+                                : onWorkChat
+                                  ? onWorkChat.discussion
+                                  : snapshot.binding?.discussion
                             }
-                            title={view.title || snapshot.title}
-                            blocked={discussionBlocked}
+                            title={onWorkChat ? onWorkChat.title : view.title || snapshot.title}
+                            fromPage={onWorkChat ? { pageId: snapshot.id } : undefined}
+                            teamNotice={
+                              teamChat && workChat ? (
+                                <p aria-live="polite" className="annotation-hint" data-team-chat>
+                                  {workChat.state === 'ready'
+                                    ? text.teamChat.joined(teamChat.team, workChat.title)
+                                    : workChat.state === 'opening'
+                                      ? text.teamChat.opening(teamChat.team)
+                                      : text.teamChat.stayed(teamChat.team)}
+                                </p>
+                              ) : undefined
+                            }
+                            saidOn={saidOn}
+                            blocked={discussionBlocked || workChat?.state === 'opening'}
                             recoveryRequired={recoveryRequired}
                             close={closeChat}
                             escape={() => escapeAnnotation.current()}
