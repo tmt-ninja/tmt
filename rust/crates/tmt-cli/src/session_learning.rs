@@ -6,8 +6,8 @@ use std::{
 use tmt_adapters::{
     config::ConfigPaths,
     process::{
-        CommandRunner, SupervisedProbeRunner,
-        ancestry::pinned_chain,
+        CommandFailure, CommandRunner, SupervisedProbeRunner,
+        ancestry::{AncestryError, pinned_chain},
         runtime::{ProcessObservation, observe_runtime_process},
     },
     runtime::{
@@ -33,6 +33,172 @@ use tmt_core::{
 };
 
 pub const ENVIRONMENT: &str = "TMT_LAUNCH_OBSERVATION";
+
+const HOOK_STORAGE_PREFIX: &str = "tmt: hook storage failure ";
+pub(super) const PANE_CONTEXT: &str = "pane-context-read";
+const DEFER_OPEN: &str = "deferred-start-open";
+const DEFER_WRITE: &str = "deferred-start-transaction";
+const DEFER_CLOSE: &str = "deferred-start-close";
+const DEFER_BINDING: &str = "deferred-start-binding";
+const DEFER_OWNER: &str = "deferred-start-owner";
+const DEFER_ANCESTRY: &str = "deferred-start-ancestry";
+const DEFER_MODE: &str = "deferred-start-mode";
+const DEFER_TRANSITION: &str = "deferred-start-transition";
+pub(super) const SESSION_OPEN: &str = "session-start-open";
+pub(super) const SESSION_WRITE: &str = "session-start-transaction";
+pub(super) const SESSION_CLOSE: &str = "session-start-close";
+pub(super) const SESSION_PREFERENCES: &str = "session-start-preferences";
+pub(super) const SESSION_PRESET: &str = "session-start-preset";
+pub(super) const SESSION_REFRESH: &str = "session-start-context-refresh";
+
+pub(super) fn hook_debug_enabled() -> bool {
+    std::env::var_os("TMT_HOOK_DEBUG").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+/// The worker owns the error and the parent exposes only this bounded record.
+pub(super) fn worker_storage_failure(stderr: &[u8]) -> Option<&str> {
+    std::str::from_utf8(stderr.get(..stderr.len().min(2048))?)
+        .ok()?
+        .lines()
+        .find(|line| {
+            let Some(fields) = line.strip_prefix(HOOK_STORAGE_PREFIX) else {
+                return false;
+            };
+            let parts: Vec<_> = fields.split(' ').take(6).collect();
+            let [operation, phase, class, code, allowance] = parts.as_slice() else {
+                return false;
+            };
+            matches!(
+                *operation,
+                PANE_CONTEXT
+                    | DEFER_OPEN
+                    | DEFER_WRITE
+                    | DEFER_CLOSE
+                    | DEFER_BINDING
+                    | DEFER_OWNER
+                    | DEFER_ANCESTRY
+                    | DEFER_MODE
+                    | DEFER_TRANSITION
+                    | SESSION_OPEN
+                    | SESSION_WRITE
+                    | SESSION_CLOSE
+                    | SESSION_PREFERENCES
+                    | SESSION_PRESET
+                    | SESSION_REFRESH
+            ) && matches!(*phase, "begin" | "commit" | "-")
+                && (if *operation == DEFER_ANCESTRY {
+                    matches!(
+                        *class,
+                        "probe-unavailable"
+                            | "probe-deadline"
+                            | "probe-error"
+                            | "missing-membership"
+                            | "order"
+                            | "incarnation-mismatch"
+                    )
+                } else {
+                    matches!(
+                        *class,
+                        "busy"
+                            | "locked"
+                            | "deadline"
+                            | "refused"
+                            | "io"
+                            | "corrupt"
+                            | "permission"
+                            | "not-writable"
+                            | "incompatible-schema"
+                            | "migration"
+                            | "unknown"
+                            | "closed"
+                    )
+                })
+                && (*code == "-" || code.parse::<u16>().is_ok())
+                && matches!(*allowance, "spent" | "unspent" | "-")
+        })
+}
+
+fn hook_storage_error_line(operation: &str, error: &StorageError) -> String {
+    use std::error::Error;
+    let sqlite = error.sqlite_extended_code();
+    let mut io = false;
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        if error.is::<std::io::Error>() {
+            io = true;
+            break;
+        }
+        cause = error.source();
+    }
+    let class = match sqlite.map(|code| code & 0xff) {
+        Some(5) => "busy",
+        Some(6) => "locked",
+        Some(10) => "io",
+        _ if error.is_hook_allowance_spent() && sqlite.is_none() => "deadline",
+        _ if io => "io",
+        _ => error.code.as_str(),
+    };
+    let phase = match error.message.as_str() {
+        "Begin binding transaction failed" => "begin",
+        "Commit binding transaction failed" => "commit",
+        _ => "-",
+    };
+    let code = sqlite.map_or_else(|| "-".into(), |code| code.to_string());
+    let allowance = if error.is_hook_allowance_spent() {
+        "spent"
+    } else {
+        "unspent"
+    };
+    format!("{HOOK_STORAGE_PREFIX}{operation} {phase} {class} {code} {allowance}")
+}
+
+pub(super) fn note_hook_storage_error(
+    learning: Option<&Learning>,
+    operation: &'static str,
+    error: &StorageError,
+) {
+    if let Some(learning) =
+        learning.filter(|learning| learning.is_binding() && hook_debug_enabled())
+    {
+        learning.note_hook_storage_failure(hook_storage_error_line(operation, error));
+    }
+}
+
+pub(super) fn note_hook_storage_refusal(
+    learning: Option<&Learning>,
+    operation: &'static str,
+    deadline: Instant,
+) {
+    let class = if Instant::now() >= deadline {
+        "deadline"
+    } else {
+        "refused"
+    };
+    note_hook_refusal_class(learning, operation, class);
+}
+
+fn note_hook_refusal_class(
+    learning: Option<&Learning>,
+    operation: &'static str,
+    class: &'static str,
+) {
+    if let Some(learning) =
+        learning.filter(|learning| learning.is_binding() && hook_debug_enabled())
+    {
+        learning
+            .note_hook_storage_failure(format!("{HOOK_STORAGE_PREFIX}{operation} - {class} - -"));
+    }
+}
+
+fn deferred_ancestry_probe_class(error: &AncestryError, deadline_reached: bool) -> &'static str {
+    match error {
+        AncestryError::Unavailable if deadline_reached => "probe-deadline",
+        AncestryError::Unavailable => "probe-unavailable",
+        AncestryError::Command(error) if error.kind == CommandFailure::Timeout => "probe-deadline",
+        AncestryError::Command(_) => "probe-error",
+    }
+}
+
 /// One change to the stored diagnostic of a launch.
 enum Update {
     /// Enter a step, dropping what the previous one stopped on.
@@ -72,6 +238,7 @@ pub struct Learning {
     verified_owner: RefCell<Option<ProcessIncarnation>>,
     settled: Cell<Option<bool>>,
     admitted_clean: Cell<bool>,
+    hook_storage_failure: RefCell<Option<String>>,
 }
 impl Learning {
     fn with_role(launch: HookLaunch, driver: HarnessId, paths: ConfigPaths, role: Role) -> Self {
@@ -86,6 +253,7 @@ impl Learning {
             verified_owner: RefCell::new(None),
             settled: Cell::new(None),
             admitted_clean: Cell::new(false),
+            hook_storage_failure: RefCell::new(None),
         }
     }
     pub fn capture(provider: &str) -> Option<Self> {
@@ -102,6 +270,14 @@ impl Learning {
             Role::Unknown,
         ))
     }
+    fn note_hook_storage_failure(&self, line: String) {
+        self.hook_storage_failure.borrow_mut().get_or_insert(line);
+    }
+
+    pub(super) fn take_hook_storage_failure(&self) -> Option<String> {
+        self.hook_storage_failure.take()
+    }
+
     /// Stop progress stages are transient and must never take the main writer.
     pub fn defer_stop(&self) {
         self.deferred.set(true);
@@ -646,9 +822,15 @@ impl Learning {
         if !matches!(host, HostEvidence::Independent { .. }) {
             return Ok(false);
         }
-        let binding = stored.entry.binding.as_ref().ok_or(())?;
-        let owner = self.owner(deadline)?;
+        let refused = |operation| note_hook_storage_refusal(Some(self), operation, deadline);
+        let binding = stored
+            .entry
+            .binding
+            .as_ref()
+            .ok_or_else(|| refused(DEFER_BINDING))?;
+        let owner = self.owner(deadline).map_err(|()| refused(DEFER_OWNER))?;
         if binding.id != self.launch.binding_id || binding.identity_id != self.launch.identity_id {
+            refused(DEFER_BINDING);
             return Err(());
         }
         if binding.session.state == RuntimeState::Running
@@ -661,17 +843,29 @@ impl Learning {
         {
             return Ok(false);
         }
+        let ancestry_refused = |class| note_hook_refusal_class(Some(self), DEFER_ANCESTRY, class);
         let chain =
-            pinned_chain(&SupervisedProbeRunner, process.pid(), deadline).map_err(|_| ())?;
-        let provider = chain.position(process.pid()).ok_or(())?;
-        let launch = chain.position(owner.pid()).ok_or(())?;
-        if provider >= launch
-            || chain.links()[provider].process != *process
-            || chain.links()[launch].process != owner
-        {
+            pinned_chain(&SupervisedProbeRunner, process.pid(), deadline).map_err(|error| {
+                ancestry_refused(deferred_ancestry_probe_class(
+                    &error,
+                    Instant::now() >= deadline,
+                ));
+            })?;
+        let provider = chain
+            .position(process.pid())
+            .ok_or_else(|| ancestry_refused("missing-membership"))?;
+        let launch = chain
+            .position(owner.pid())
+            .ok_or_else(|| ancestry_refused("missing-membership"))?;
+        if provider >= launch {
+            ancestry_refused("order");
             return Err(());
         }
-        let mode = lifecycle.mode(host).ok_or(())?;
+        if chain.links()[provider].process != *process || chain.links()[launch].process != owner {
+            ancestry_refused("incarnation-mismatch");
+            return Err(());
+        }
+        let mode = lifecycle.mode(host).ok_or_else(|| refused(DEFER_MODE))?;
         let previous = stored
             .preferences
             .remembered
@@ -681,13 +875,17 @@ impl Learning {
         let now = tmt_adapters::request_runtime::wall_time_ms();
         let pending = PendingStart {
             process: process.clone(),
-            transition: event.transition().ok_or(())?,
+            transition: event
+                .transition()
+                .ok_or_else(|| refused(DEFER_TRANSITION))?,
             session: event.session().clone(),
             mode,
             state: event.launch_state(previous, process, self.launch.startup_input, now),
             observed_at_ms: now,
         };
-        let mut storage = Storage::open_hook(&self.paths.database, deadline).map_err(|_| ())?;
+        let mut storage = Storage::open_hook(&self.paths.database, deadline).map_err(|error| {
+            note_hook_storage_error(Some(self), DEFER_OPEN, &error);
+        })?;
         let result = storage
             .with_binding_transaction::<_, StorageError>(|records| {
                 if records
@@ -749,12 +947,20 @@ impl Learning {
                     Deferral::Refused
                 })
             })
-            .map_err(|_| ());
-        let closed = storage.close().map_err(|_| ());
+            .map_err(|error| {
+                note_hook_storage_error(Some(self), DEFER_WRITE, &storage.hook_allowance(error));
+            });
+        let closed = storage.close().map_err(|error| {
+            note_hook_storage_error(Some(self), DEFER_CLOSE, &error);
+        });
         match result {
             Ok(Deferral::Deferred) => closed.map(|()| true),
             Ok(Deferral::Admitted) => closed.map(|()| false),
-            _ => Err(()),
+            Ok(Deferral::Refused) => {
+                refused(DEFER_WRITE);
+                Err(())
+            }
+            Err(()) => Err(()),
         }
     }
 }

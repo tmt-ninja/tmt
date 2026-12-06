@@ -1073,3 +1073,63 @@ fn clean_admitted_stage_does_not_acquire_a_sqlite_write_lock() {
     lock.execute_batch("ROLLBACK;").unwrap();
     assert_eq!(fresh.verified_owner(), Some(launch.owner));
 }
+
+#[test]
+fn hook_storage_packet_keeps_operation_and_sqlite_result_without_error_text() {
+    let fixture = launch(HostKind::pty(), "codex");
+    let writer = rusqlite::Connection::open(&fixture.paths.database).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let contender = rusqlite::Connection::open(&fixture.paths.database).unwrap();
+    contender.busy_timeout(Duration::ZERO).unwrap();
+    let sqlite = contender.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+    writer.execute_batch("ROLLBACK").unwrap();
+
+    let error = tmt_adapters::storage::classify(sqlite, "Begin binding transaction");
+    let line = hook_storage_error_line(DEFER_WRITE, &error);
+    assert_eq!(
+        worker_storage_failure(format!("unrelated stderr\n{line}\n").as_bytes()),
+        Some("tmt: hook storage failure deferred-start-transaction begin busy 5 unspent")
+    );
+    assert_eq!(
+        worker_storage_failure(b"tmt: hook storage failure /arbitrary/path - busy 5 unspent\n"),
+        None
+    );
+    let io = StorageError::new(
+        tmt_adapters::storage::StorageErrorCode::Unknown,
+        "private path",
+    )
+    .caused_by(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+    assert_eq!(
+        worker_storage_failure(hook_storage_error_line(SESSION_CLOSE, &io).as_bytes()),
+        Some("tmt: hook storage failure session-start-close - io - unspent")
+    );
+}
+
+#[test]
+fn deferred_ancestry_packet_distinguishes_probe_deadline_and_refusal_classes() {
+    assert_eq!(
+        deferred_ancestry_probe_class(&AncestryError::Unavailable, false),
+        "probe-unavailable"
+    );
+    assert_eq!(
+        deferred_ancestry_probe_class(&AncestryError::Unavailable, true),
+        "probe-deadline"
+    );
+    for class in [
+        "probe-unavailable",
+        "probe-deadline",
+        "probe-error",
+        "missing-membership",
+        "order",
+        "incarnation-mismatch",
+    ] {
+        let line = format!("tmt: hook storage failure deferred-start-ancestry - {class} - -");
+        assert_eq!(worker_storage_failure(line.as_bytes()), Some(line.as_str()));
+    }
+    assert!(
+        worker_storage_failure(
+            b"tmt: hook storage failure deferred-start-ancestry - order - /tmp/name"
+        )
+        .is_none()
+    );
+}
