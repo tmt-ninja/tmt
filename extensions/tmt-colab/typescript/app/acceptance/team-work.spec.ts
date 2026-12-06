@@ -90,8 +90,8 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
     await up.getByRole('link').click();
     await expect(page).toHaveURL(pageAt(page, subId, lead.pageId));
     await expect(page.locator('[data-my-team] .team-work-name > a')).toHaveText(['gui-4']);
-    // Work home opens on the tree, its head in the pill's row (#7113, #7319): at the pill's top
-    // on a wide screen, right below the bar on a phone.
+    // The team tree follows the shared Work header: 24 px below the pill on desktop
+    // and flush with the bottom of the bar on a phone.
     await page.goto(new URL('/colab/work', page.url()).href);
     const tree = page.locator('[data-team-tree]');
     await expect(tree.locator('.team-work-name > a')).toHaveText(['tmt-gui']);
@@ -108,7 +108,11 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
           .boundingBox())!;
         const bar = (await page.locator('.tmt-ui-shell-bar:visible').boundingBox())!;
         const head = (await page.locator('.work-home-head:visible').boundingBox())!;
-        expect(head.y, `${width}px Work head`).toBe(width === 1440 ? pill.y : bar.y + bar.height);
+        if (width === 1440) {
+          expect(head.y - (pill.y + pill.height), 'desktop gap below the pill').toBe(24);
+        } else {
+          expect(head.y, 'phone Work head').toBe(bar.y + bar.height);
+        }
         await page.screenshot({ path: path.join(captures, `7314-b-tree-${width}-${theme}.png`) });
       }
   });
