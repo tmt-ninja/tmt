@@ -71,6 +71,7 @@ pub fn resource_command() -> Command {
                 note: "Read resource keys and the fenced revision",
             }],
         )
+        .alias("list")
         .arg(crate::cli_grammar::page()),
     );
     const ACTIONS: [(&str, &str, &[Example]); 5] = [
