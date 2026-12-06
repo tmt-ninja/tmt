@@ -34,6 +34,7 @@ import type { Bootstrap, PageInfo } from './bootstrap.js';
 import { AdmissionRefusedError, ReopenFailedError, type Registration } from './registration.js';
 import type {
   BlocksOutcome,
+  MetadataRevisionScope,
   PageBinding,
   PageSnapshot,
   PageView,
@@ -1492,8 +1493,13 @@ export class Live implements PageBinding {
   }
   async metadataRevision(
     shown: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
-      Partial<Pick<PageView, 'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon'>>,
-    scope?: 'page-state' | 'conversion' | 'title' | 'icon',
+      Partial<
+        Pick<
+          PageView,
+          'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon' | 'resources'
+        >
+      >,
+    scope?: MetadataRevisionScope,
   ): Promise<string> {
     const conversion = (value: typeof shown) =>
       canonical({
@@ -1505,7 +1511,7 @@ export class Live implements PageBinding {
       shown.source !== this.#admitted.source || conversion(shown) !== conversion(this.#admitted);
     const metadata = (
       value: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
-        Partial<Pick<PageView, 'title' | 'icon'>>,
+        Partial<Pick<PageView, 'title' | 'icon' | 'resources'>>,
     ) =>
       canonical(
         scope === 'page-state'
@@ -1514,7 +1520,9 @@ export class Live implements PageBinding {
             ? { title: value.title ?? '' }
             : scope === 'icon'
               ? { icon: value.icon ?? null }
-              : { creator: value.creator, questions: value.questions },
+              : typeof scope === 'object'
+                ? (value.resources?.entries[scope.resourceKey] ?? null)
+                : { creator: value.creator, questions: value.questions },
       );
     const changed = () =>
       scope === 'conversion' ? conversionChanged() : metadata(shown) !== metadata(this.#admitted);

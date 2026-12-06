@@ -3138,7 +3138,7 @@ leaves it out). A dashboard has no HTML and no such root. Ordinary pages and
 dashboards keep `{html, meta}`.
 
 A page of blocks keeps the metadata of an ordinary page under the same schemas: `meta.title`,
-`creator`, `questions`, `pageState`, `work` ([Work](#work-4050)), `attachments`, `fromTemplate`,
+`creator`, `questions`, `pageState`, `work` ([Work](#work-4050)), `resources`, `attachments`, `fromTemplate`,
 and the creation fields. It never has `meta.template` (it cannot be a template) or `meta.layout`
 and `meta.layoutReason` (the app draws its blocks). It alone may have `meta.convertedAt`, the
 time in milliseconds it was converted in place from HTML (set with the conversion, removed with a
@@ -3727,6 +3727,51 @@ An ordinary page has an independent manual state: `todo`, `in-progress`, or `don
 Page progress is derived at read time and never stored in the page or used to change its manual state. It is `progress: {done,inProgress,todo,unknown,total}`, all nonnegative integers, where `total` is the sum of the four buckets. It counts the page's direct [sub-pages](#sub-pages-5825), each once, by its own manual state; it is never recursive. A sub-page whose current state is unavailable or stale counts as unknown, never done. Archived sub-pages count normally. If the page's own current projection cannot be read, state and progress are null with an unavailable reason rather than invented counts.
 
 `tmt colab page state PAGE todo|in-progress|done [--json]` writes a manual state; `tmt colab show PAGE --json` returns state and progress; `tmt colab ls --json` returns state. Owner page-list rows likewise carry state, not the progress buckets, to stay within the bounded discovery response. The existing owner-only per-page summary-details read carries the state and progress pair when its projection is fresh; pending, unreadable, or shell projections yield no progress. Mounted page reads return this bounded projection when available. A share reader gets its state from the encrypted fold and progress `null`. `ls --state` selects known pages in an explicit state and never matches shells. It succeeds when a page is unreadable and reports those page IDs in the top-level `stateUnavailable` array (and in text output), so callers know the filtered result may be incomplete. The list's stage (below) is derived from the same direct sub-pages.
+
+### Page resources (#7322)
+
+An HTML page or a page of blocks may carry `meta.resources` in its encrypted content document.
+It is a closed value `{version:1,entries}`. An entry key is `url:`, `colab:` or `attachment:`
+followed by a 64-character lowercase hexadecimal SHA-256 digest of the UTF-8 canonical resource
+identity. For an admitted web link with an ordinary ASCII DNS host, concatenate the
+lowercased scheme, `://`, the lowercased host, the port when it is present and nondefault,
+the normalized path, and the authored query and fragment. The port is `:` followed by its
+decimal value without leading zeroes. The default is `80` for HTTP or `443` for HTTPS.
+An absent path becomes `/`. Split the path after its initial slash at literal slashes,
+preserving empty segments. A segment that becomes `.` or `..` when case-insensitive
+`%2e` is replaced by `.` is omitted. A `..` also removes the preceding retained segment,
+if any. A final dot segment leaves a trailing slash. All other segment bytes, including
+non-ASCII characters and percent escapes, are kept as authored. The query and fragment
+include their original `?` and `#` delimiters, even when empty. Their bytes are kept as
+authored, with no decoding or re-encoding.
+
+An ordinary host consists of nonempty ASCII alphanumeric or hyphen labels separated by dots,
+with an optional final dot. Labels beginning with `xn--` and hosts whose last label is decimal
+digits or `0x` followed by zero or more hexadecimal digits are not ordinary. Other admitted
+spellings, including internationalized and numeric hosts, use the exact authored URL before
+Markdown or browser URL normalization. The key spelling does not change how the link opens.
+Local Colab links use the compact JSON tuple of space, page reference and anchor. A reference
+matching the open page uses its full ID. A reference to another page uses its prefix or full ID
+as written. An attachment uses its admitted attachment ID. See
+[resource key vectors](vectors/resource-keys-v1.json).
+
+Each entry holds at least one of `title`, `pinned:true`, or `removed:true`. The title is
+nonempty, has no surrounding whitespace or control characters, and occupies at most 128 UTF-8
+bytes. False flags, empty entries, unknown fields and unsupported versions are refused. The
+map has at most 512 entries (including tombstones) and at most 65,536 bytes of canonical compact
+JSON. An absent field is empty and an empty map is omitted. Dashboard shells cannot carry it.
+Source edits and epoch baselines preserve the field. The native decoder and browser fold exercise
+the same metadata cases in [the page vectors](vectors/blocks-page-v1.json).
+
+The owner device changes one entry through the expected-revision metadata action
+`page.resource {key,op,title?}`. Operations are `rename` (requires `title`), `clearTitle`,
+`pin`, `unpin`, `remove`, and `restore` (each forbids `title`). A stale revision or a capacity
+refusal leaves the existing value intact. Only explicit restore clears the removal flag. Pinning,
+renaming, and the appearance of another occurrence leave a removal in place. The existing page
+publication receipts and admissions apply.
+The visible index derives from admitted Chat and Comments in the current epoch. A removal
+survives a rotation even when its older occurrence is no longer in the index. A new
+occurrence in the new epoch is still hidden until explicit restore.
 
 ### Page title (#6709)
 

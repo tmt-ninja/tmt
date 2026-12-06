@@ -1201,6 +1201,11 @@ impl Snapshot {
             StructuredKind::Icon => {
                 crate::page_state::validate_icon(&edit.action, &edit.body).map(drop)
             }
+            StructuredKind::Resources if !shell && edit.action == "page.resource" => {
+                crate::resources::apply(base.meta.get("resources"), &edit.body)
+                    .map_err(crate::page::Fault::from)?;
+                Ok(())
+            }
             StructuredKind::WorkFields if !shell && edit.action == "page.set" => {
                 crate::page_state::validate_work_edit(&edit.body)
             }
@@ -1215,16 +1220,23 @@ impl Snapshot {
             expected_base["blocks"] = blocks.clone();
         }
         let refs = input.updates.iter().map(Vec::as_slice).collect::<Vec<_>>();
-        let mut prepared = decoder.prepare_structured_batch(
-            UpdateBatch {
-                namespace: Namespace::Content,
-                baseline: &input.baseline,
-                updates: &refs,
-            },
-            &expected_base,
-            edit,
-            None,
-        )?;
+        let mut prepared = decoder
+            .prepare_structured_batch(
+                UpdateBatch {
+                    namespace: Namespace::Content,
+                    baseline: &input.baseline,
+                    updates: &refs,
+                },
+                &expected_base,
+                edit,
+                None,
+            )
+            .map_err(|fault| -> Box<dyn std::error::Error + Send + Sync> {
+                match fault {
+                    DecodeFault::Capacity => crate::page::Fault::Capacity.into(),
+                    fault => fault.into(),
+                }
+            })?;
         prepared.receipt = receipt;
         if let crate::decoder::ContentBatch::Updates(updates) = &prepared.batch {
             input.admit_deltas(
@@ -1292,6 +1304,7 @@ impl Snapshot {
             let view = BaselineInput {
                 page_state: None,
                 icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,
