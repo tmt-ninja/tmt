@@ -467,20 +467,34 @@ func TestDigestClosingAndQueuedWakeBoundaryMatchesNative(t *testing.T) {
 			strings.Count(inline, output.ClosingGuidance) != 1 || strings.Contains(inline, " x show ") {
 			t.Fatalf("2048-byte request did not arrive as one replyable frame: %q", inline)
 		}
-		if res := w.run(w.inPane, nil, "reply", shortID, "--receipt", match[1], "--quiet", "--message", "Quiet result only"); res.ExitCode != 0 {
-			t.Fatalf("quiet reply: %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
-		}
-		resultOnly := claim(sender, 1)
-		if !strings.Contains(resultOnly, "Quiet result only") || strings.Contains(resultOnly, "--receipt ") ||
-			strings.Contains(resultOnly, output.SharedClosingGuidance) || strings.Contains(resultOnly, output.ClosingGuidance) {
-			t.Fatalf("result-only checklist has reply guidance or lost its result: %q", resultOnly)
-		}
 		longID := dispatch(4, w.memberID, short+"x")
 		all := readThrough("pointer-fence")
 		pointer, ok := strings.CutPrefix(all, inline)
 		if !ok || !strings.Contains(pointer, " x show "+longID+" --incoming --identity "+w.memberID+" --json") ||
 			strings.Contains(pointer, "--receipt ") || strings.Contains(pointer, short) {
 			t.Fatalf("2049-byte request did not use an inspection pointer: %q", pointer)
+		}
+		// dispatch.create does not create a reply-notification row on either
+		// runtime. Use a detached talk for the result-only checklist.
+		const request = "Request with a quiet result"
+		talk := w.run(w.outside, nil, "talk", "Peer", request, "--detach", "--identity", "Sender", "--json")
+		var queued struct{ RequestID string }
+		if err := json.Unmarshal(talk.Stdout, &queued); err != nil || talk.ExitCode != 0 || !strings.HasPrefix(queued.RequestID, "req_") {
+			t.Fatalf("notified talk: %d %s %s (%v)", talk.ExitCode, talk.Stdout, talk.Stderr, err)
+		}
+		deliveredTalk, ok := strings.CutPrefix(readThrough("talk-fence"), all)
+		talkReceipt := receipt.FindStringSubmatch(deliveredTalk)
+		if !ok || len(talkReceipt) != 2 || !strings.Contains(deliveredTalk, request) ||
+			!strings.Contains(deliveredTalk, " reply "+queued.RequestID+" ") {
+			t.Fatalf("notified talk did not deliver its reply command: %q", deliveredTalk)
+		}
+		if res := w.run(w.inPane, nil, "reply", queued.RequestID, "--receipt", talkReceipt[1], "--quiet", "--message", "Quiet result only"); res.ExitCode != 0 {
+			t.Fatalf("quiet reply: %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
+		}
+		resultOnly := claim(sender, 1)
+		if !strings.Contains(resultOnly, queued.RequestID) || !strings.Contains(resultOnly, "Quiet result only") || strings.Contains(resultOnly, "--receipt ") ||
+			strings.Contains(resultOnly, output.SharedClosingGuidance) || strings.Contains(resultOnly, output.ClosingGuidance) {
+			t.Fatalf("result-only checklist has reply guidance or lost its result: %q", resultOnly)
 		}
 		for _, text := range []string{multiple, resultOnly, strings.TrimSuffix(inline, "inline-fence\n"), strings.TrimSuffix(pointer, "pointer-fence\n")} {
 			text = strings.ReplaceAll(text, filepath.Base(w.rt.executable)+" ", "tmt ")
