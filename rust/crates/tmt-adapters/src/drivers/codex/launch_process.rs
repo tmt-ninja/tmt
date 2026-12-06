@@ -122,6 +122,40 @@ impl NpmShim {
     }
 }
 
+struct ProbeEvidence {
+    comm: &'static str,
+    exe: &'static str,
+    argv: &'static str,
+}
+
+impl ProbeEvidence {
+    const EMPTY: Self = Self {
+        comm: "unread",
+        exe: "unread",
+        argv: "unread",
+    };
+
+    fn refuse(
+        &self,
+        launch: &ForegroundLaunch<'_>,
+        step: &str,
+        deadline: Instant,
+    ) -> ProcessObservation {
+        if let Some(report) = launch.report_refusal {
+            report(&format!(
+                "Codex npm foreground refused: step={step}, comm={}, exe={}, argv={}, remaining_ms={}",
+                self.comm,
+                self.exe,
+                self.argv,
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis()
+            ));
+        }
+        ProcessObservation::Unknown
+    }
+}
+
 pub(super) fn observe(
     runner: &dyn CommandRunner,
     launch: ForegroundLaunch<'_>,
@@ -129,16 +163,16 @@ pub(super) fn observe(
     deadline: Instant,
 ) -> ProcessObservation {
     if Instant::now() >= deadline {
-        return ProcessObservation::Unknown;
+        return ProbeEvidence::EMPTY.refuse(&launch, "deadline", deadline);
     }
     let environment = match ProviderEnvironment::capture() {
         Ok(environment) => environment,
-        Err(_) => return ProcessObservation::Unknown,
+        Err(_) => return ProbeEvidence::EMPTY.refuse(&launch, "environment", deadline),
     };
     let shim = match NpmShim::selected(launch.command, &environment) {
         Ok(Some(shim)) => shim,
         Ok(None) => return child.clone(),
-        Err(()) => return ProcessObservation::Unknown,
+        Err(()) => return ProbeEvidence::EMPTY.refuse(&launch, "package_selection", deadline),
     };
     observe_selected(runner, launch, child, &shim, deadline, |pid| {
         tmt_sys::process_executable(i32::try_from(pid).ok()?).map(PathBuf::from)
@@ -148,7 +182,7 @@ pub(super) fn observe(
 enum InterpreterObservation {
     Pending,
     RecheckNode,
-    Refused,
+    Refused(&'static str),
 }
 
 /// Linux may label the shebang interpreter with the selected script's
@@ -159,6 +193,7 @@ fn observe_interpreter(
     shim: &NpmShim,
     deadline: Instant,
     executable: impl Fn(u64) -> Option<PathBuf>,
+    evidence: &mut ProbeEvidence,
 ) -> InterpreterObservation {
     const INTERPRETER: &str = "/usr/bin/env";
     let same_launcher = || {
@@ -167,16 +202,22 @@ fn observe_interpreter(
             Ok(ProcessObservation::Live(current)) if &current == launcher
         )
     };
-    if !same_launcher()
-        || !executable(launcher.pid()).is_some_and(|path| {
-            fs::canonicalize(path)
-                .ok()
-                .zip(fs::canonicalize(INTERPRETER).ok())
-                .is_some_and(|(actual, expected)| actual == expected)
-        })
-    {
-        return InterpreterObservation::Refused;
+    if !same_launcher() {
+        return InterpreterObservation::Refused("interpreter_incarnation");
     }
+    let Some(path) = executable(launcher.pid()) else {
+        evidence.exe = "unavailable";
+        return InterpreterObservation::Refused("interpreter_executable");
+    };
+    let matches_env = fs::canonicalize(path)
+        .ok()
+        .zip(fs::canonicalize(INTERPRETER).ok())
+        .is_some_and(|(actual, expected)| actual == expected);
+    if !matches_env {
+        evidence.exe = "other";
+        return InterpreterObservation::Refused("interpreter_executable");
+    }
+    evidence.exe = "env";
     let Ok(out) = query_ps(
         &runner,
         &[
@@ -188,29 +229,41 @@ fn observe_interpreter(
         deadline,
         32 * 1024,
     ) else {
-        return InterpreterObservation::Refused;
+        evidence.argv = "unavailable";
+        return InterpreterObservation::Refused("interpreter_argv_read");
     };
     let Ok(args) = std::str::from_utf8(&out.stdout) else {
-        return InterpreterObservation::Refused;
+        evidence.argv = "invalid_utf8";
+        return InterpreterObservation::Refused("interpreter_argv_read");
     };
-    if !shim.unchanged() || !same_launcher() || Instant::now() >= deadline {
-        return InterpreterObservation::Refused;
-    }
     let mut words = args.split_whitespace();
-    if words.next() == Some(INTERPRETER)
+    let observed = if words.next() == Some(INTERPRETER)
         && words.next() == Some("node")
         && words
             .next()
             .is_some_and(|script| fs::canonicalize(script).ok().as_ref() == Some(&shim.script))
     {
+        evidence.argv = "env_shim";
         InterpreterObservation::Pending
     } else if shim.matches_arguments(args) {
         // comm and the executable saw env, but argv already saw our Node
         // invocation. This sample can only ask for fresh Node evidence.
+        evidence.argv = "node_shim";
         InterpreterObservation::RecheckNode
     } else {
-        InterpreterObservation::Refused
+        evidence.argv = "other";
+        return InterpreterObservation::Refused("interpreter_argv_mismatch");
+    };
+    if !shim.unchanged() {
+        return InterpreterObservation::Refused("interpreter_package_changed");
     }
+    if !same_launcher() {
+        return InterpreterObservation::Refused("interpreter_incarnation");
+    }
+    if Instant::now() >= deadline {
+        return InterpreterObservation::Refused("deadline");
+    }
+    observed
 }
 
 fn is_node(comm: &str) -> bool {
@@ -228,12 +281,17 @@ fn observe_selected(
     executable: impl Fn(u64) -> Option<PathBuf>,
 ) -> ProcessObservation {
     let ProcessObservation::Live(launcher) = child else {
-        return ProcessObservation::Unknown;
+        return ProbeEvidence::EMPTY.refuse(&launch, "owned_launcher", deadline);
     };
+    let mut evidence = ProbeEvidence::EMPTY;
     loop {
-        if Instant::now() >= deadline || !shim.unchanged() {
-            return ProcessObservation::Unknown;
+        if Instant::now() >= deadline {
+            return evidence.refuse(&launch, "deadline", deadline);
         }
+        if !shim.unchanged() {
+            return evidence.refuse(&launch, "package_changed", deadline);
+        }
+        evidence = ProbeEvidence::EMPTY;
         let read_comm = || {
             query_ps(
                 &runner,
@@ -250,25 +308,35 @@ fn observe_selected(
             .and_then(|out| String::from_utf8(out.stdout).ok())
         };
         let Some(command) = read_comm() else {
-            return ProcessObservation::Unknown;
+            evidence.comm = "unavailable";
+            return evidence.refuse(&launch, "comm_read", deadline);
         };
         let mut node = is_node(&command);
-        if !node {
+        if node {
+            evidence.comm = "node";
+        } else {
             let comm = OsStr::new(command.trim());
-            if Path::new(comm).file_name() != Some(OsStr::new("env"))
-                && Some(comm) != shim.selected.file_name()
+            evidence.comm = if Path::new(comm).file_name() == Some(OsStr::new("env")) {
+                "env"
+            } else if Some(comm) == shim.selected.file_name() {
+                "shim_basename"
+            } else {
+                evidence.comm = "other";
+                return evidence.refuse(&launch, "comm_mismatch", deadline);
+            };
+            match observe_interpreter(runner, launcher, shim, deadline, &executable, &mut evidence)
             {
-                return ProcessObservation::Unknown;
-            }
-            match observe_interpreter(runner, launcher, shim, deadline, &executable) {
                 InterpreterObservation::Pending => (),
                 InterpreterObservation::RecheckNode => {
                     node = read_comm().is_some_and(|command| is_node(&command));
                     if !node {
-                        return ProcessObservation::Unknown;
+                        return evidence.refuse(&launch, "node_comm_recheck", deadline);
                     }
+                    evidence.comm = "node_after_interpreter";
                 }
-                InterpreterObservation::Refused => return ProcessObservation::Unknown,
+                InterpreterObservation::Refused(step) => {
+                    return evidence.refuse(&launch, step, deadline);
+                }
             }
         }
         if node {
@@ -285,13 +353,21 @@ fn observe_selected(
             ) {
                 Ok(out) => match String::from_utf8(out.stdout) {
                     Ok(text) => text,
-                    Err(_) => return ProcessObservation::Unknown,
+                    Err(_) => {
+                        evidence.argv = "invalid_utf8";
+                        return evidence.refuse(&launch, "node_argv_read", deadline);
+                    }
                 },
-                Err(_) => return ProcessObservation::Unknown,
+                Err(_) => {
+                    evidence.argv = "unavailable";
+                    return evidence.refuse(&launch, "node_argv_read", deadline);
+                }
             };
             if !shim.matches_arguments(&args) {
-                return ProcessObservation::Unknown;
+                evidence.argv = "other";
+                return evidence.refuse(&launch, "node_argv_mismatch", deadline);
             }
+            evidence.argv = "node_shim";
             match evidence::observe_direct_main_child(
                 &runner,
                 launcher,
@@ -318,17 +394,26 @@ fn observe_selected(
                     if unchanged_args && shim.unchanged() && Instant::now() < deadline {
                         return ProcessObservation::Live(native);
                     }
-                    return ProcessObservation::Unknown;
+                    if !unchanged_args {
+                        evidence.argv = "unconfirmed";
+                        return evidence.refuse(&launch, "node_argv_recheck", deadline);
+                    }
+                    let step = if Instant::now() >= deadline {
+                        "deadline"
+                    } else {
+                        "package_changed"
+                    };
+                    return evidence.refuse(&launch, step, deadline);
                 }
                 Ok(None) => (),
-                _ => return ProcessObservation::Unknown,
+                Err(_) => return evidence.refuse(&launch, "native_child_proof", deadline),
             }
         }
         // Observation readiness, never a launch or delivery retry. Share the
         // caller's existing monotonic deadline, without opening a writer.
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return ProcessObservation::Unknown;
+            return evidence.refuse(&launch, "deadline", deadline);
         }
         std::thread::sleep(remaining.min(Duration::from_millis(10)));
     }
@@ -472,6 +557,7 @@ mod tests {
                     command: &command,
                     owner: &owner,
                     pane_pid: 4,
+                    report_refusal: None,
                 },
                 &ProcessObservation::Live(incarnation(10)),
                 &shim,
@@ -515,7 +601,8 @@ mod tests {
                     ForegroundLaunch {
                         command: &command,
                         owner: &owner,
-                        pane_pid: 4
+                        pane_pid: 4,
+                        report_refusal: None,
                     },
                     &ProcessObservation::Live(incarnation(10)),
                     &shim,
@@ -550,7 +637,8 @@ mod tests {
                 ForegroundLaunch {
                     command: &command,
                     owner: &owner,
-                    pane_pid: 4
+                    pane_pid: 4,
+                    report_refusal: None,
                 },
                 &ProcessObservation::Live(incarnation(10)),
                 &shim,
@@ -586,7 +674,8 @@ mod tests {
                 ForegroundLaunch {
                     command: &command,
                     owner: &owner,
-                    pane_pid: 4
+                    pane_pid: 4,
+                    report_refusal: None,
                 },
                 &ProcessObservation::Live(incarnation(10)),
                 &shim,
@@ -638,7 +727,8 @@ mod tests {
                 ForegroundLaunch {
                     command: &command,
                     owner: &owner,
-                    pane_pid: 4
+                    pane_pid: 4,
+                    report_refusal: None,
                 },
                 &ProcessObservation::Live(incarnation(10)),
                 &shim,

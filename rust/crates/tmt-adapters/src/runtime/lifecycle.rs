@@ -40,6 +40,8 @@ pub struct ForegroundLaunch<'a> {
     pub command: &'a super::RuntimeCommand,
     pub owner: &'a ProcessIncarnation,
     pub pane_pid: u64,
+    /// Opt-in, refusal-only diagnostics. Never contains raw process arguments.
+    pub report_refusal: Option<fn(&str)>,
 }
 
 /// A runtime-owned explanation and recovery action. This is presentation, never
