@@ -223,6 +223,9 @@ func (s *RequestService) selectResult(ctx context.Context, id core.RequestID, ex
 	var result core.ResponseLookup
 	err := s.transact(ctx, !explicit, func(r records, now uint64) error {
 		if explicit {
+			if err := pruneRequests(r, now); err != nil {
+				return err
+			}
 			selected, err := selectResultID(r, id, now)
 			if err != nil {
 				return err
