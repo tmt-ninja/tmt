@@ -77,16 +77,42 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		result.Outcome = "not-running"
 		return result, nil
 	}
-	noSignal := false
-	fault := func(code, message string) (any, *api.Fault) {
-		return nil, &api.Fault{Code: code, Message: message, Signalled: &noSignal}
+	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil)
+	signalled := fence != nil && fence.signalled
+	switch report := report.(type) {
+	case stopReport:
+		reportStopAPI(result, report)
+		return result, nil
+	case *output.Failure:
+		if report.Code == "IDENTITY_ERROR" {
+			return nil, identityActionUnavailable(&signalled)
+		}
+		return nil, &api.Fault{Code: report.Code, Message: report.Message, Signalled: &signalled}
+	default:
+		return nil, identityActionUnavailable(&signalled)
+	}
+}
+
+// verifiedStop is native verified_stop identity.rs stop_identity, shared by
+// tmt stop and identity.stop: the remembered session and its registered
+// driver, the binding's proven ownership and exact recorded session, then the
+// verified stop. The fence it returns records whether a signal was sent.
+func (app application) verifiedStop(ctx context.Context, root home.Root, binder bindingCLI, closePane bool,
+	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(),
+) (output.Report, *stopAPIFence) {
+	if binding == nil {
+		stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
+		if closePane {
+			stopped.Pane = "none"
+		}
+		return stopped, nil
 	}
 	if resume == nil || resume.Selected == nil {
-		return fault("RESUME_UNAVAILABLE", "The member has no recorded agent session, so its process cannot be proven; no agent was stopped.")
+		return stopRefusal("RESUME_UNAVAILABLE", stopNoRememberedSession), nil
 	}
 	saved := resume.Selected
 	if !saved.Driver.HasNativeResumeRuntime() {
-		return fault("RESUME_UNSUPPORTED", fmt.Sprintf("The %s driver is not registered; no agent was stopped.", saved.Driver))
+		return stopRefusal("RESUME_UNSUPPORTED", fmt.Sprintf("The %s driver is not registered; no agent was stopped.", saved.Driver)), nil
 	}
 	probe := func(ctx context.Context) core.BindingEvidence {
 		return lifecycleBindingEvidence(ctx, root, binder, identity, *binding)
@@ -95,24 +121,13 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 	state := probe(probeCtx)
 	cancel()
 	if state != core.BindingActive && state != core.BindingEndpointLost {
-		return fault("RUNTIME_CONFLICT", "The old binding's ownership could not be verified.")
+		return stopVerification("RUNTIME_CONFLICT", "The old binding's ownership could not be verified."), nil
 	}
 	if binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession {
-		return fault("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session.")
+		return stopVerification("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
 	}
-	fence := stopAPIFence{resume: *resume, evidence: probe, root: root}
-	switch report := app.stopWithAuxiliaryCleanup(ctx, root, action.Close, identity, binding, &fence).(type) {
-	case stopReport:
-		reportStopAPI(result, report)
-		return result, nil
-	case *output.Failure:
-		if report.Code == "IDENTITY_ERROR" {
-			return nil, identityActionUnavailable(&fence.signalled)
-		}
-		return nil, &api.Fault{Code: report.Code, Message: report.Message, Signalled: &fence.signalled}
-	default:
-		return nil, identityActionUnavailable(&fence.signalled)
-	}
+	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting}
+	return app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence), fence
 }
 
 func reportStopAPI(result *identityActionResult, report stopReport) {

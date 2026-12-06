@@ -569,8 +569,14 @@ func validateOperands(parsed invocation) string {
 		if kind := parsed.options["kind"]; parsed.has("kind") && !slices.Contains([]string{"decision", "review", "fyi"}, kind) {
 			return fmt.Sprintf("Invalid value '%s' for '--kind'.", kind)
 		}
-	case "reply":
-		return validateContent(parsed, parsed.has("message"))
+	case "reply", "result":
+		id := parsed.operands[0]
+		if len(id) == 0 || len(id) > 256 || !utf8.ValidString(id) {
+			return "Request ID must contain 1 through 256 UTF-8 bytes."
+		}
+		if parsed.path[0] == "reply" {
+			return validateContent(parsed, parsed.has("message"))
+		}
 	case "answer":
 		if !parsed.has("request") && len(parsed.operands) == 0 {
 			return "Usage: name who is waiting (" + flavor.Binary + " answer <from> <text>) or choose --request <id>."

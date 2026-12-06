@@ -38,6 +38,28 @@ func (c Client) InputActivity(ctx context.Context, identity core.Identity, bindi
 		return nil, nil
 	}
 
+	return c.readInputActivity(ctx, pane)
+}
+
+// ReplyNoticeInputActivity preserves the native host-only observation for an
+// unmanaged reply notice. Known process evidence uses the ordinary verifier.
+func (c Client) ReplyNoticeInputActivity(ctx context.Context, identity core.Identity, binding core.Binding) (*uint64, error) {
+	if !LegacyReplyNoticeBinding(binding) {
+		return c.InputActivity(ctx, identity, binding)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	active, err := c.ObserveLegacyReplyNotice(ctx, identity, binding)
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return nil, err
+	}
+	if err != nil || !active {
+		return nil, nil
+	}
+	return c.readInputActivity(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
+}
+
+func (c Client) readInputActivity(ctx context.Context, pane ports.PaneRef) (*uint64, error) {
 	output, err := c.run(ctx, pane.Server, evidenceMaxBytes, nil, "list-clients", "-F", inputActivityFormat)
 	if err != nil {
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
