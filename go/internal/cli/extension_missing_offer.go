@@ -188,9 +188,12 @@ func (app application) installOfferedExtension(ctx context.Context, product, tar
 		view.settleProduct(product, verb, failed, warning)
 		view.close()
 	}
-	if target == "" {
+	if refusal := platformRefusal("EXTENSION_UNSUPPORTED"); refusal != nil || target == "" {
 		complete(true, false)
-		return bindingFailure("EXTENSION_UNSUPPORTED", fmt.Sprintf("No %s artifact supports this platform.", product), 1)
+		if refusal == nil {
+			refusal = bindingFailure("EXTENSION_UNSUPPORTED", fmt.Sprintf("No %s artifact supports this platform.", product), 1)
+		}
+		return refusal
 	}
 	// The preview is advisory. The ordinary installer selects the release and
 	// keeps the selected installation's channel if one is already present.

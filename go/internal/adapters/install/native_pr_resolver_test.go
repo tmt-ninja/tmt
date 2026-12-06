@@ -395,7 +395,7 @@ func TestNativePRCatalogRequiresExactProductCoverage(t *testing.T) {
 		want string
 	}{
 		{name: "CLI and validated extension group"},
-		{"missing extension target", func(c *nativePRCatalog) { c.Candidates = c.Candidates[:7] }, "PR product verification does not cover all native targets."},
+		{"missing extension target", func(c *nativePRCatalog) { c.Candidates = c.Candidates[:len(c.Candidates)-1] }, "PR product verification does not cover all native targets."},
 		{"mismatched preparation", func(c *nativePRCatalog) { c.Candidates[3].Verification.PrepareRunID++ }, "PR product verification does not cover all native targets."},
 		{"duplicate payload", func(c *nativePRCatalog) { c.Candidates[1].PayloadArtifact.ID = c.Candidates[0].PayloadArtifact.ID }, "Duplicate or unordered PR candidate."},
 		{"unsorted target", func(c *nativePRCatalog) { c.Candidates[0], c.Candidates[1] = c.Candidates[1], c.Candidates[0] }, "Duplicate or unordered PR candidate."},
@@ -412,11 +412,52 @@ func TestNativePRCatalogRequiresExactProductCoverage(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := parseNativePRCatalog(raw, 42, catalog.HeadSHA, 2000)
-			if test.want == "" && (err != nil || len(got.Candidates) != 8) ||
+			if test.want == "" && (err != nil || len(got.Candidates) != 2*len(nativePRTargets)) ||
 				test.want != "" && (err == nil || err.Error() != test.want || got.Candidates != nil) {
 				t.Fatalf("parsed catalog = %+v, %v, want %q", got, err, test.want)
 			}
 		})
+	}
+}
+
+// Native pr_catalog/tests.rs
+// a_catalog_needs_the_three_supported_targets_and_tolerates_an_older_intel_candidate
+// (#7275): a catalog from before the Intel Mac drop still parses, and each
+// supported target stays required.
+func TestPRCatalogNeedsTheSupportedTargetsAndToleratesAnOlderIntelCandidate(t *testing.T) {
+	parse := func(catalog nativePRCatalog) (nativePRCatalog, error) {
+		t.Helper()
+		raw, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parseNativePRCatalog(raw, 42, catalog.HeadSHA, 2000)
+	}
+	older := fixturePRCatalogDocument()
+	var candidates []nativePRCandidate
+	for _, candidate := range older.Candidates {
+		if candidate.Target == "x86_64-unknown-linux-musl" {
+			intel := candidate
+			intel.Target = release.RetiredTarget
+			intel.Archive.Name = "tmt-" + intel.Product + "-" + release.RetiredTarget + ".tar.gz"
+			intel.PayloadArtifact.ID += 500
+			intel.PayloadArtifact.Name = fmt.Sprintf("tmt-pr-rc-payload-v2-pr42-%s-%s-9001-a2", intel.Product, release.RetiredTarget)
+			candidates = append(candidates, intel)
+		}
+		candidates = append(candidates, candidate)
+	}
+	older.Candidates = candidates
+	if got, err := parse(older); err != nil || len(got.Candidates) != 2*(len(nativePRTargets)+1) {
+		t.Fatalf("older catalog with Intel = %+v, %v", got, err)
+	}
+	for _, target := range nativePRTargets {
+		without := older
+		without.Candidates = slices.DeleteFunc(slices.Clone(older.Candidates), func(candidate nativePRCandidate) bool {
+			return candidate.Target == target
+		})
+		if _, err := parse(without); err == nil || err.Error() != "PR product verification does not cover all native targets." {
+			t.Fatalf("catalog without %s = %v, want refused", target, err)
+		}
 	}
 }
 

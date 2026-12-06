@@ -340,7 +340,13 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 		{name: "missing exact", channel: NativeStable, exact: "1.2.3", defect: "record not found", wantRequests: 1},
 		{name: "wrong exact channel", channel: NativeStable, exact: "1.2.3-alpha.4"},
 		{name: "record size and digest", channel: NativeAlpha, defect: "record changed", wantRequests: 2},
-		{name: "four targets required", channel: NativeAlpha, defect: "four targets", wantRequests: 2},
+		{name: "three supported targets required", channel: NativeAlpha, defect: "missing target", wantRequests: 2},
+		// Native release_tests.rs (#7275): an index from before the Intel Mac
+		// drop is read and its Intel archive never chosen; a malformed retired
+		// entry or an unknown target still refuses.
+		{name: "older index with Intel Mac", channel: NativeAlpha, defect: "retired target", wantRequests: 4, wantEvents: "selected download downloaded verifying verified"},
+		{name: "retired target malformed", channel: NativeAlpha, defect: "retired target malformed", wantRequests: 2},
+		{name: "unknown target", channel: NativeAlpha, defect: "unknown target", wantRequests: 2},
 		{name: "manifest bytes", channel: NativeAlpha, defect: "manifest changed", wantRequests: 3, wantEvents: "selected"},
 		{name: "manifest identity", channel: NativeAlpha, defect: "manifest version", wantRequests: 3, wantEvents: "selected"},
 		{name: "manifest ambiguity", channel: NativeAlpha, defect: "manifest ambiguous", wantRequests: 3, wantEvents: "selected"},
@@ -395,8 +401,15 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 			for _, nativeTarget := range nativeTargets {
 				record.Archives[nativeTarget] = asset("tmt-colab-"+nativeTarget+".tar.gz", compressed)
 			}
-			if tc.defect == "four targets" {
+			switch tc.defect {
+			case "missing target":
 				delete(record.Archives, nativeTargets[1])
+			case "retired target":
+				record.Archives[RetiredTarget] = asset("tmt-colab-"+RetiredTarget+".tar.gz", compressed)
+			case "retired target malformed":
+				record.Archives[RetiredTarget] = asset("other.tar.gz", compressed)
+			case "unknown target":
+				record.Archives["riscv64gc-unknown-linux-musl"] = asset("tmt-colab-riscv64gc-unknown-linux-musl.tar.gz", compressed)
 			}
 			recordBody := marshal(record)
 			pointer := marshal(nativePointer{nativeIdentity: identity, Channel: tc.channel,
@@ -477,7 +490,7 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 					verified = true
 					return nil
 				}})
-			success := (tc.defect == "" || tc.skip && tc.defect == "manifest checksum") && tc.wantRequests > 0
+			success := (tc.defect == "" || tc.defect == "retired target" || tc.skip && tc.defect == "manifest checksum") && tc.wantRequests > 0
 			if (err == nil) != success || verified != (success && !tc.skip) ||
 				considered != strings.Contains(tc.wantEvents, "downloaded") ||
 				(success && evidence.ReleaseID != record.ReleaseID) || (!success && evidence != (NativeReleaseEvidence{})) ||
