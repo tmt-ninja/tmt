@@ -20,6 +20,7 @@
     "@tanstack/react-router": "1.170.33",
     "@tmt/browser-ui": "workspace:*",
     "@tmt/colab-client": "workspace:*",
+    "@tmt/remote-client": "workspace:*",
     "dompurify": "3.4.17",
     "htm": "3.1.1",
     "lexical": "0.52.0",

@@ -41,7 +41,11 @@ import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
 import { blockTree } from './block-projection.js';
 import type { BlockRecord } from './block-model.js';
-import { blockLabel, ReplyBlockReferenceContext } from './reply-block-references.js';
+import {
+  blockLabel,
+  ReplyBlockReferenceContext,
+  ReplyPageReferenceContext,
+} from './reply-block-references.js';
 import { ThreadSendFailureProvider } from './comment-send-failures.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
@@ -59,7 +63,8 @@ import {
   HostedShell,
 } from '@tmt/browser-ui/react';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
-import { shortPageId, validPagePrefix } from './short-links.js';
+import { registeredDoors } from '@tmt/remote-client/registered-doors';
+import { shortLocation, shortPageId, validPagePrefix } from './short-links.js';
 import {
   hintFragment,
   hintSearch,
@@ -137,7 +142,12 @@ import {
   type ShippedPage,
 } from './embedded-page.js';
 import { AnnotationInput } from './annotation-input.js';
-import { rememberPages, SwitcherSourceStore } from './quick-switcher-source.js';
+import {
+  onRememberedPages,
+  rememberedPages,
+  rememberPages,
+  SwitcherSourceStore,
+} from './quick-switcher-source.js';
 import { noteOpened } from './recently-opened.js';
 import { QuickSwitcherHost, QuickSwitcherModalPresence } from './quick-switcher-dialog.js';
 import {
@@ -3073,6 +3083,56 @@ function OpenPage({
         : undefined,
     [snapshot.id, structuredBlocks, view.pageType, view.blocks, blockDeepLink],
   );
+  // #7354: the pages a Chat or comment citation may name, on every page kind: the list the space
+  // home last loaded, and this page by its current title and icon. Any other ID stays text.
+  const listedPages = useSyncExternalStore(onRememberedPages, () =>
+    rememberedPages(transport, space),
+  );
+  // The remotes this browser registered in Remote, read without creating or changing that store:
+  // their Colab links become chips named by alias, opened through the bar (#7354).
+  const [registeredRemotes, setRegisteredRemotes] = useState<ReadonlyMap<string, string>>();
+  useEffect(() => {
+    let current = true;
+    void registeredDoors().then((doors) => {
+      const remotes = new Map<string, string>();
+      for (const { alias, origin } of doors)
+        if (origin !== location.origin && !remotes.has(origin)) remotes.set(origin, alias);
+      if (current) setRegisteredRemotes(remotes);
+    });
+    return () => {
+      current = false;
+    };
+  }, [snapshot.id]);
+  const replyPageScope = useMemo(() => {
+    const pages = new Map<string, { title: string; icon?: string }>();
+    for (const page of listedPages ?? [])
+      pages.set(page.id, {
+        title: page.titleMissing ? text.unknownPageTitle : page.title,
+        ...(page.summary?.icon ? { icon: page.summary.icon } : {}),
+      });
+    pages.set(snapshot.id, {
+      title: view.title || snapshot.title || text.unknownPageTitle,
+      ...(view.icon ? { icon: view.icon } : {}),
+    });
+    return {
+      pages,
+      hrefForPage: (id: string) => shortLocation(id, inShell()),
+      remotes: registeredRemotes,
+      openOutside: (href: string) =>
+        requestPageLink(
+          { type: 'colab.render.link', renderId: crypto.randomUUID(), href, newTab: true },
+          true,
+        ),
+    };
+  }, [
+    listedPages,
+    snapshot.id,
+    snapshot.title,
+    view.title,
+    view.icon,
+    registeredRemotes,
+    requestPageLink,
+  ]);
   // A block anchor whose block the page deleted (#6725); HTML anchors are never gone.
   const anchorGone = (anchor: ThreadAnchor) =>
     view.pageType === 'blocks' && 'block' in anchor && !!view.blocks?.[anchor.block]?.deleted;
@@ -5035,11 +5095,13 @@ function OpenPage({
                       : undefined
                   }
                 >
-                  <ReplyBlockReferenceContext value={replyBlockScope}>
-                    <ThreadSendFailureProvider key={snapshot.id}>
-                      {content}
-                    </ThreadSendFailureProvider>
-                  </ReplyBlockReferenceContext>
+                  <ReplyPageReferenceContext value={replyPageScope}>
+                    <ReplyBlockReferenceContext value={replyBlockScope}>
+                      <ThreadSendFailureProvider key={snapshot.id}>
+                        {content}
+                      </ThreadSendFailureProvider>
+                    </ReplyBlockReferenceContext>
+                  </ReplyPageReferenceContext>
                 </PendingMessageContext>
               )}
             </AgentActivityProvider>
