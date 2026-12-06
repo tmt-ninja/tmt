@@ -3159,8 +3159,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   superseded and can be deleted.
   For go-1 (Digest): the paste closing is native now
   (output.RequestWithReply, one SharedClosingGuidance after the last
-  replyable item, the line counted in the fitting budget), and the
-  test-oracle busy_timeout sites on the CLI-34 line remain theirs.
+  replyable item, the line counted in the fitting budget).
   For Core: native's unmanaged root-move refusal prints 'files.. Run'
   (rename.rs formats a cause that already ends with a period); Go matches
   the bytes, so a fix starts in native.
@@ -3392,16 +3391,13 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     samples /dev/ttys* every 10 s. On failure it prints both kernel log
     lines and the holders of /dev/ttys*. Dispatch it again at the next real
     hit: the devfs line confirms (1), and a count near 511 confirms (2).
-  - [ ] Test oracle reads (handoff to go-1): read-only oracle opens need a
-    bounded busy_timeout. With modernc's default of 0, a Core process
-    holding the WAL recover lock fails the read with SQLITE_BUSY_RECOVERY
-    (261); probe run 47405840430 hit it in
-    TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations/go.
-    The api and workspace packages now open through `readOnlyOracleDSN`
-    (`_pragma=busy_timeout(5000)`), and so does test/parity. Still on a zero
-    timeout: internal/cli/run_pi_managed_test.go (piSnapshotDSN) and
-    test/e2e/exchange_test.go:347. Production read-only opens keep a zero
-    timeout, as native storage does.
+  - [x] Private SQLite oracle reads wait for transient WAL contention.
+    `f19602a6fd` routes `piSnapshotDSN` and the exchange fixture's
+    `readOnlyDB` through `storagetest.ReadOnlyOracleDSN`
+    (`mode=ro`, `busy_timeout(5000)`), matching the existing bounded API,
+    workspace and schema parity fixture reads. Pi retains its bounded
+    retry for busy recovery that bypasses the SQLite busy handler.
+    Production workspace reads keep native's zero wait.
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.
