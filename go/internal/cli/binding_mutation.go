@@ -992,8 +992,10 @@ func (b bindingCLI) compensatePublication(ctx context.Context, reservation core.
 // for a deterministic refusal when temporary, in one transaction, like
 // native operations.rs abandon_creation. An identity chosen by id, a
 // resume, a remembered start and guarded add create nothing, as in native.
-// The refusal is what the user acts on; native reports a failed cleanup
-// only as a secondary error.
+// The refusal is what the user acts on: native CleanupFailed renders as
+// binding_failure(error).with_secondary_error(cleanup) (binding_error.rs),
+// and tmt-command-output keeps secondary errors out of the human and JSON
+// output, so a failed settle returns the refusal unchanged.
 func (b bindingCLI) settleCreation(ctx context.Context, selected bindingSelection, failure *output.Failure) *output.Failure {
 	if selected.id != "" || selected.guardedName || selected.resume != nil || selected.freshResume != nil ||
 		selected.rememberedStart != nil || selected.name.CanonicalName() == "" {
