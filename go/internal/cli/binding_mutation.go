@@ -989,8 +989,9 @@ func (b bindingCLI) compensatePublication(ctx context.Context, reservation core.
 // checks first and creates with the reservation. When the name had no
 // identity, the failure is therefore preceded by that creation here: kept
 // for an uncertain outcome (a later retry binds it), and retired at once
-// for a deterministic refusal when temporary, in one transaction, like
-// native operations.rs abandon_creation. An identity chosen by id, a
+// for a deterministic refusal when temporary, in abandon_creation's own
+// transaction (native operations.rs:1025-1060). A failed creation is the
+// command's error instead, as native creates before binding. An identity chosen by id, a
 // resume, a remembered start and guarded add create nothing, as in native.
 // The refusal is what the user acts on: native CleanupFailed renders as
 // binding_failure(error).with_secondary_error(cleanup) (binding_error.rs),
@@ -1003,19 +1004,26 @@ func (b bindingCLI) settleCreation(ctx context.Context, selected bindingSelectio
 	}
 	refused := failure.Code == "PANE_ALREADY_BOUND" || failure.Code == "NAME_ALREADY_ACTIVE" ||
 		failure.Code == "PANE_NOT_FOUND" || failure.Code == "PANE_CHANGED"
-	_ = b.store.Write(ctx, func(tx ports.StoreTx) error {
+	// Native commits the creation in its own transaction first; its
+	// failure is the command's error (BindingError::Repository).
+	var created *core.Identity
+	if err := b.store.Write(ctx, func(tx ports.StoreTx) error {
 		current, err := readBindingSelection(tx, selected)
 		if err != nil || current.identity != nil {
 			return err
 		}
-		created, err := insertBindingIdentity(tx, selected, b.now())
-		if err != nil || !refused || created.Lifetime != core.LifetimeTemporary {
-			return err
-		}
-		retired, err := tx.Identities().Retire(*created, nil, true, b.now())
-		if err == nil && !retired {
-			err = bindingUnverified()
-		}
+		created, err = insertBindingIdentity(tx, selected, b.now())
+		return err
+	}); err != nil {
+		return bindingRejected(err)
+	}
+	if created == nil || !refused || created.Lifetime != core.LifetimeTemporary {
+		return failure
+	}
+	// abandon_creation's own transaction; a failed retire is only native's
+	// secondary error.
+	_ = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		_, err := tx.Identities().Retire(*created, nil, true, b.now())
 		return err
 	})
 	return failure

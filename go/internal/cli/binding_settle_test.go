@@ -88,12 +88,47 @@ func TestSettleCreationLeavesNativeRowsAndKeepsTheRefusal(t *testing.T) {
 			t.Fatalf("%s: second settle rows %q, want %q", row.failure.code, got, want)
 		}
 	}
+	// The creation's own transaction fails: native returns that repository
+	// error (binding_failure's RECONCILIATION_FAILED), not the refusal.
 	refusal := bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
 	b := bindingCLI{store: failingWriteStore{}, now: now}
-	if got := b.settleCreation(t.Context(), bindingSelection{name: name}, refusal); got != refusal ||
-		got.Code != "PANE_ALREADY_BOUND" || got.Message != "Pane is already bound to another name." || got.Status != 5 {
-		t.Fatalf("a failed cleanup changed the refusal: %+v", got)
+	if got := b.settleCreation(t.Context(), bindingSelection{name: name}, refusal); got == nil ||
+		got.Code != "RECONCILIATION_FAILED" || got.Status != 1 {
+		t.Fatalf("a failed creation = %+v, want the repository failure", got)
 	}
+	// The retire's transaction fails: the creation stays committed and the
+	// refusal is returned unchanged (the cleanup is a secondary error).
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	b = bindingCLI{store: &secondWriteFails{Store: store}, now: now}
+	if got := b.settleCreation(t.Context(), bindingSelection{name: name}, refusal); got != refusal {
+		t.Fatalf("a failed retire changed the refusal: %+v", got)
+	}
+	var kept bool
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName("retry")
+		kept = identity != nil
+		return err
+	}); err != nil || !kept {
+		t.Fatalf("the committed creation is gone after a failed retire: %v", err)
+	}
+}
+
+type secondWriteFails struct {
+	ports.Store
+	writes int
+}
+
+func (s *secondWriteFails) Write(ctx context.Context, fn func(ports.StoreTx) error) error {
+	s.writes++
+	if s.writes == 2 {
+		return errors.New("cleanup cause")
+	}
+	return s.Store.Write(ctx, fn)
 }
 
 type outputFailureRow struct {

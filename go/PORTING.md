@@ -2506,9 +2506,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   and bindRememberedStart publishes through its member or host evidence.
   `TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative` pairs the
   external case (run, unbind, a hand-started Claude in the herdr pane).
-  Open: a built-in member pair, and native's hint output on a built-in or
-  external pane with nothing remembered (Go now prints the hint there; it
-  was silent).
+  With nothing remembered such a start prints the unbound hint, like
+  native: provider_hook_command.rs observed_hook_pane (:1133) resolves the
+  caller through Host::for_verified_caller for any host, bind_remembered
+  refusals fall to Caller::Unbound{marked: false} (:1058-1063), and a
+  starting event on it encodes context_command::unbound_text (:1640-1648);
+  Go was silent off tmux. A caller Go cannot observe stays silent (native
+  Unobserved when there is no caller pane; a host failure is native Err).
+  Open: a built-in member pair.
 - [x] `CLI-29b2` follow-up: ordinary `resume` and `--retry` on tmux and
   PTY (`run_bound` → `bind_existing_identity`). Reconcile after the
   existing preflights and before reservation. The writer verifies the
