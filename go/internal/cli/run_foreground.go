@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"reflect"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
@@ -176,6 +177,8 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	held := holdChildSignals()
+	defer held.release()
 	child := exec.Command(command.Path, command.Args...)
 	child.Dir, child.Env = command.Dir, command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
@@ -183,6 +186,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not start the requested provider. No agent was launched.", 1)
 		return refuse(failure)
 	}
+	held.forward(child.Process)
 	processSpawned = true
 	app.recordLaunchPreset(ctx, store, *entry.binding, intent.Owner, plan, stderr)
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
@@ -652,12 +656,15 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	held := holdChildSignals()
+	defer held.release()
 	child := exec.Command(plan.command.Path, plan.command.Args...)
 	child.Dir, child.Env = plan.command.Dir, plan.command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
 	if err := child.Start(); err != nil {
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
+	held.forward(child.Process)
 	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
 	builtin := entry.binding.Server.Host == "pty"
 	// Native run.rs startup_live: a built-in launch first gives the owned
@@ -757,4 +764,47 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
 	}
 	return process.ForegroundExit(waited)
+}
+
+// childSignals is native InteractiveChild's ChildSignals (interactive.rs):
+// SIGTERM and SIGHUP sent to run are registered just before the spawn and
+// reach only the direct child, while run keeps waiting until that child is
+// reaped, so the child's own status becomes run's status. A signal that
+// arrives before the spawn is held and forwarded once the child exists. Like
+// native, run does not restore the default disposition until it returns.
+type childSignals struct {
+	signals chan os.Signal
+	done    chan struct{}
+	stopped chan struct{}
+}
+
+func holdChildSignals() *childSignals {
+	held := &childSignals{signals: make(chan os.Signal, 2), done: make(chan struct{})}
+	signal.Notify(held.signals, syscall.SIGTERM, syscall.SIGHUP)
+	return held
+}
+
+// forward relays held and later signals to child. The process handle refuses
+// a signal once Wait has reaped the child, so a reused PID is never signalled.
+func (h *childSignals) forward(child *os.Process) {
+	h.stopped = make(chan struct{})
+	go func() {
+		defer close(h.stopped)
+		for {
+			select {
+			case received := <-h.signals:
+				_ = child.Signal(received)
+			case <-h.done:
+				return
+			}
+		}
+	}()
+}
+
+func (h *childSignals) release() {
+	signal.Stop(h.signals)
+	close(h.done)
+	if h.stopped != nil {
+		<-h.stopped
+	}
 }
