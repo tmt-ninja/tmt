@@ -40,6 +40,17 @@ authentication, duplicate framing headers, queries/fragments, percent escapes/do
 slashes on remote routes. Cookies are admitted only as the door session described under signed
 envelopes. No unauthenticated GET inventory.
 
+**Colab origins (#7353).** A space's Colab origin set is exactly this door's origin,
+`http://127.0.0.1:<port>`, which is also the origin the Colab app is served from, so a page reads it as
+`location.origin` and the door serves no origin list. There is no LAN binding, tunnel host or separate
+short-link host: short links are paths on this origin. On it, a Colab page link is `/p/<id>` (redirected
+to `/colab/p/<id>`), `/colab/p/<id>` or the reader entry `/read/<linkId>`, with `<id>` and `<linkId>` 4 to
+64 of `[A-Za-z0-9_-]`. Any other origin, including `localhost:<port>`, IPv6 loopback, another scheme or
+another port, is an outside link. Recognizing an origin only decides how a link is displayed; it grants
+nothing. Before the door gains any binding other than loopback, it must first publish that origin set
+through an owner read. [`colab-origins-v1.json`](colab-origins-v1.json) holds the accepted and refused forms;
+the Remote tests check them against the door's own routes.
+
 | HTTP route        | Message-layer action                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `POST /append`    | One signed request or session.open control envelope; authenticate before durable adoption/core access. |

@@ -376,3 +376,59 @@ pub(crate) fn page_refusal(path: &str, status: u16) -> Reply {
     reply.status = status;
     reply
 }
+
+/// The Colab page link forms `colab-origins-v1.json` publishes for link display (#7353) are
+/// exactly the door's own short page, app and reader routes, so a client's classifier and the
+/// door cannot drift.
+#[cfg(test)]
+mod colab_origin_tests {
+    use super::{app_extension, app_route, short_page};
+    use crate::mount::Mounts;
+    use serde_json::Value;
+    use std::path::PathBuf;
+
+    /// The page ID a door route opens for `path`, if any, and that route.
+    fn page_route(path: &str) -> Option<(&'static str, String)> {
+        if let Some(id) = short_page(path) {
+            return Some(("page", format!("/colab/p/{id}")));
+        }
+        if let Some(id) = path.strip_prefix("/colab/p/")
+            && app_route(path)
+            && app_extension(path) == Some("colab")
+            && short_page(&format!("/p/{id}")).is_some()
+        {
+            return Some(("page", path.to_owned()));
+        }
+        Mounts::valid_short_route(path)
+            .then_some(path)
+            .filter(|path| path.starts_with("/read/"))
+            .map(|path| ("reader", path.to_owned()))
+    }
+
+    #[test]
+    fn the_published_colab_link_forms_are_the_door_routes() {
+        let vectors: Value = serde_json::from_slice(
+            &std::fs::read(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../../contracts/colab-origins-v1.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(vectors["origin"], "http://127.0.0.1:<port>");
+        let accepted = vectors["pagePaths"]["accepted"].as_array().unwrap();
+        assert!(!accepted.is_empty());
+        for form in accepted {
+            let path = form["path"].as_str().unwrap();
+            let (kind, route) = page_route(path).unwrap_or_else(|| panic!("{path} is no route"));
+            assert_eq!(form["kind"], kind, "{path}");
+            assert_eq!(form["route"], route.as_str(), "{path}");
+        }
+        let refused = vectors["pagePaths"]["refused"].as_array().unwrap();
+        assert!(!refused.is_empty());
+        for path in refused {
+            let path = path.as_str().unwrap();
+            assert_eq!(page_route(path), None, "{path}");
+        }
+    }
+}
