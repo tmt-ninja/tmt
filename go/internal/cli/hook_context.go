@@ -242,11 +242,9 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	}
 	encoded := encodeHookEventContext("UserPromptSubmit", text)
 	if handoff != "" && encoded != "" {
-		if writer, ok := store.(interface {
-			ConfirmDigestPromptHandoff(context.Context, core.IdentityID, core.DigestChecklistID, uint64) error
-		}); ok {
-			_ = writer.ConfirmDigestPromptHandoff(ctx, target.binding.IdentityID, handoff, hookNowMs())
-		}
+		// Native provider_hook_command.rs:2743–2754 ignores digest::confirm_prompt_handoff
+		// errors after encoding the hook output. The unconfirmed batch can be offered again.
+		_ = store.ConfirmDigestPromptHandoff(ctx, target.binding.IdentityID, handoff, hookNowMs())
 	}
 	return encoded, true, nil
 }

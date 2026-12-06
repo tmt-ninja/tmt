@@ -76,12 +76,15 @@ func TestEncodeHookEventContextKeepsSessionStartAndPromptWireBytes(t *testing.T)
 func TestManagedPromptCommitFencesRenderingAndPublication(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		wake        bool
 		drift       bool
 		commitDrift bool
 		decline     bool
 		wantWrites  int
 	}{
 		{name: "committed", wantWrites: 1},
+		{name: "confirmation error keeps encoded context", wake: true, wantWrites: 1},
+		{name: "declined wake stays unconfirmed", wake: true, decline: true, wantWrites: 1},
 		{name: "extension changes preferences", drift: true},
 		{name: "preferences change at writer", commitDrift: true, wantWrites: 1},
 		{name: "writer declines", decline: true, wantWrites: 1},
@@ -97,8 +100,14 @@ func TestManagedPromptCommitFencesRenderingAndPublication(t *testing.T) {
 			store := &managedPromptFixture{current: core.ResumeSnapshot{Identity: identity, PriorBinding: &binding,
 				Selected: &core.ResumeSession{Driver: target.driver, ProviderSession: target.session},
 				Fence:    core.ResumeFence{Version: 2}}, driftAtWrite: tc.commitDrift}
+			const checklistID = core.DigestChecklistID("ecdd5283-1747-4aed-a11f-11915e1e6d83")
+			var prompt *string
+			if tc.wake {
+				prompt = new(digest.WakeLine(checklistID, 1))
+				store.confirmErr = errors.New("confirmation unavailable")
+			}
 			apply := 0
-			output, committed, err := commitManagedPrompt(t.Context(), store, target, nil, func() (string, error) {
+			output, committed, err := commitManagedPrompt(t.Context(), store, target, prompt, func() (string, error) {
 				if store.reads != 1 || store.writes != 0 {
 					t.Fatal("rendering must precede the recheck and write")
 				}
@@ -120,16 +129,48 @@ func TestManagedPromptCommitFencesRenderingAndPublication(t *testing.T) {
 			} else if err != nil || committed == tc.decline || (output != "") == tc.decline {
 				t.Fatalf("prompt = %q, %v, %v", output, committed, err)
 			}
+			if tc.wake {
+				if store.handoffRead.IdentityID != identity.ID || store.handoffRead.ChecklistID == nil ||
+					*store.handoffRead.ChecklistID != checklistID {
+					t.Fatalf("prompt handoff read = %+v", store.handoffRead)
+				}
+				if tc.decline {
+					if store.confirmed != "" {
+						t.Fatalf("declined hook confirmed %q", store.confirmed)
+					}
+				} else if store.confirmed != checklistID || store.confirmedIdentity != identity.ID ||
+					store.confirmedAfterWrites != 1 || !strings.Contains(output, "fixture wake item") {
+					t.Fatalf("confirmation = %q/%q after %d writes, context = %q",
+						store.confirmedIdentity, store.confirmed, store.confirmedAfterWrites, output)
+				}
+			}
 		})
 	}
 }
 
 type managedPromptFixture struct {
 	ports.Store
-	current      core.ResumeSnapshot
-	reads        int
-	writes       int
-	driftAtWrite bool
+	current              core.ResumeSnapshot
+	reads                int
+	writes               int
+	driftAtWrite         bool
+	handoffRead          core.DigestChecklistQuery
+	confirmErr           error
+	confirmed            core.DigestChecklistID
+	confirmedIdentity    core.IdentityID
+	confirmedAfterWrites int
+}
+
+func (f *managedPromptFixture) ReadDigestPromptHandoff(_ context.Context, query core.DigestChecklistQuery) (core.DigestChecklistPage, error) {
+	f.handoffRead = query
+	return core.DigestChecklistPage{Total: 1, Items: []core.DigestItem{{Prompt: new("fixture wake item")}}}, nil
+}
+
+func (f *managedPromptFixture) ConfirmDigestPromptHandoff(_ context.Context, identity core.IdentityID, id core.DigestChecklistID, _ uint64) error {
+	f.confirmedIdentity = identity
+	f.confirmed = id
+	f.confirmedAfterWrites = f.writes
+	return f.confirmErr
 }
 
 func (f *managedPromptFixture) Read(_ context.Context, fn func(ports.StoreTx) error) error {

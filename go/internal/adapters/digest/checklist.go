@@ -273,18 +273,15 @@ func wakeChecklist(prompt string) core.DigestChecklistID {
 
 // PromptContext expands only this identity's own still-unconfirmed idle checklist.
 // Errors are advisory and preserve the ordinary verified prompt context.
-func PromptContext(ctx context.Context, store ports.Store, id core.IdentityID, driver core.DriverName,
+func PromptContext(ctx context.Context, store ports.DigestPromptHandoffStore, id core.IdentityID, driver core.DriverName,
 	prompt, contextText string, now uint64,
 ) (string, core.DigestChecklistID) {
 	measure, limit, margin := promptBudget(driver)
 	checklistID := wakeChecklist(prompt)
-	reader, ok := store.(interface {
-		ReadDigestPromptHandoff(context.Context, core.DigestChecklistQuery) (core.DigestChecklistPage, error)
-	})
-	if measure == nil || checklistID == "" || !ok {
+	if measure == nil || checklistID == "" {
 		return contextText, ""
 	}
-	page, err := reader.ReadDigestPromptHandoff(ctx, core.DigestChecklistQuery{
+	page, err := store.ReadDigestPromptHandoff(ctx, core.DigestChecklistQuery{
 		IdentityID: id, ChecklistID: &checklistID, Limit: checklistItems, NowMs: now,
 	})
 	if err != nil || len(page.Items) == 0 || page.Total != uint64(len(page.Items)) {
@@ -308,15 +305,8 @@ func DeliverChecklist(ctx context.Context, store ports.DigestStore, input ClaimI
 		return nil, err
 	}
 	if claim.wakeLine {
-		writer, ok := store.(interface {
-			SettleDigestWakeLine(context.Context, core.DigestSettlement) (bool, error)
-		})
-		if !ok {
-			return nil, errors.Join(errors.New("Digest wake-line settlement unavailable"),
-				SettleClaim(ctx, store, claim.Batch, ports.DeliveryNotStarted, false, uint64(time.Now().UnixMilli())))
-		}
 		outcome, _, _ := send(ctx, claim.Text)
-		return &outcome, settleClaim(ctx, writer.SettleDigestWakeLine, claim.Batch, outcome, false, uint64(time.Now().UnixMilli()))
+		return &outcome, settleClaim(ctx, store.SettleDigestWakeLine, claim.Batch, outcome, false, uint64(time.Now().UnixMilli()))
 	}
 	outcome, started, _ := send(ctx, claim.Text)
 	return &outcome, SettleClaim(ctx, store, claim.Batch, outcome, started, uint64(time.Now().UnixMilli()))
@@ -329,10 +319,7 @@ func DeliverIdleChecklist(ctx context.Context, store ports.DigestStore, input Cl
 	if target.Launch.Driver != core.DriverAgy {
 		return DeliverChecklist(ctx, store, input, target.Send)
 	}
-	writer, ok := store.(interface {
-		StartDigestReplyCapture(context.Context, core.RequestID, string, uint64) (bool, error)
-	})
-	if !ok || target.sendAfterProof == nil {
+	if target.sendAfterProof == nil {
 		return nil, errors.New("Agy Digest reply capture unavailable")
 	}
 	input.capturesReplies = true
@@ -343,7 +330,7 @@ func DeliverIdleChecklist(ctx context.Context, store ports.DigestStore, input Cl
 	var captureErr error
 	start := func(ctx context.Context) error {
 		if claim.replyRequest != "" {
-			_, captureErr = writer.StartDigestReplyCapture(ctx, claim.replyRequest, claim.Text, uint64(time.Now().UnixMilli()))
+			_, captureErr = store.StartDigestReplyCapture(ctx, claim.replyRequest, claim.Text, uint64(time.Now().UnixMilli()))
 		}
 		return captureErr
 	}
