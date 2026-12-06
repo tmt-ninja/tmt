@@ -86,12 +86,12 @@ func acceptResponse(r records, id core.RequestID, body string, proof core.Receip
 	if err := proof.Verify(id, attempt.AttemptID, attempt.Route); err != nil {
 		return core.FinalResponse{}, nil, err
 	}
-	policy, err := deliveryPolicy(r, id)
+	refusal, err := answerRefusal(r, *attempt, now)
 	if err != nil {
 		return core.FinalResponse{}, nil, err
 	}
-	if err := firstFinalRefusal(*attempt, policy.mode, now); err != nil {
-		return core.FinalResponse{}, nil, err
+	if refusal != nil {
+		return core.FinalResponse{}, nil, refusal
 	}
 	if notice != nil {
 		if err := releaseGoneWaiter(r, attempt, notice.gone, now); err != nil {
@@ -113,6 +113,26 @@ func acceptResponse(r records, id core.RequestID, body string, proof core.Receip
 
 func responseExpired() *core.RequestFailure {
 	return requestFailure("RESPONSE_EXPIRED", "Final response can no longer be accepted or is no longer retained.", 1)
+}
+
+// answerRefusal distinguishes policy refusals from repository failures.
+func answerRefusal(r records, attempt core.RequestAttempt, now uint64) (refusal, err error) {
+	policy, err := deliveryPolicy(r, attempt.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	if policy.mode == "passthrough" {
+		return firstFinalRefusal(attempt, policy.mode, now), nil
+	}
+	var terminalSend bool
+	if err := r.one("SELECT EXISTS(SELECT 1 FROM terminal_sends WHERE request_id=?)", attempt.RequestID).
+		Scan(&terminalSend); err != nil {
+		return nil, err
+	}
+	if terminalSend {
+		return requestFailure("TERMINAL_SEND_ANSWER_REQUIRED", "This request asks to type a line into a terminal; answer it with Allow or Deny on the board or in Colab Chat.", 1), nil
+	}
+	return firstFinalRefusal(attempt, policy.mode, now), nil
 }
 
 func firstFinalRefusal(attempt core.RequestAttempt, mode string, now uint64) error {
