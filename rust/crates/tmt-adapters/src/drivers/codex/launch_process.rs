@@ -1,12 +1,17 @@
 //! The selected npm launcher and its native foreground are different processes.
 use crate::{
     bounded_file,
-    process::{CommandRunner, ps::query_ps, runtime::ProcessObservation},
+    process::{
+        CommandRunner,
+        ps::query_ps,
+        runtime::{ProcessObservation, observe_runtime_process},
+    },
     runtime::{evidence, lifecycle::ForegroundLaunch},
     skill_installation::ProviderEnvironment,
 };
 use serde::Deserialize;
 use std::{
+    ffi::OsStr,
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -117,6 +122,40 @@ impl NpmShim {
     }
 }
 
+struct ProbeEvidence {
+    comm: &'static str,
+    exe: &'static str,
+    argv: &'static str,
+}
+
+impl ProbeEvidence {
+    const EMPTY: Self = Self {
+        comm: "unread",
+        exe: "unread",
+        argv: "unread",
+    };
+
+    fn refuse(
+        &self,
+        launch: &ForegroundLaunch<'_>,
+        step: &str,
+        deadline: Instant,
+    ) -> ProcessObservation {
+        if let Some(report) = launch.report_refusal {
+            report(&format!(
+                "Codex npm foreground refused: step={step}, comm={}, exe={}, argv={}, remaining_ms={}",
+                self.comm,
+                self.exe,
+                self.argv,
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis()
+            ));
+        }
+        ProcessObservation::Unknown
+    }
+}
+
 pub(super) fn observe(
     runner: &dyn CommandRunner,
     launch: ForegroundLaunch<'_>,
@@ -124,18 +163,113 @@ pub(super) fn observe(
     deadline: Instant,
 ) -> ProcessObservation {
     if Instant::now() >= deadline {
-        return ProcessObservation::Unknown;
+        return ProbeEvidence::EMPTY.refuse(&launch, "deadline", deadline);
     }
     let environment = match ProviderEnvironment::capture() {
         Ok(environment) => environment,
-        Err(_) => return ProcessObservation::Unknown,
+        Err(_) => return ProbeEvidence::EMPTY.refuse(&launch, "environment", deadline),
     };
     let shim = match NpmShim::selected(launch.command, &environment) {
         Ok(Some(shim)) => shim,
         Ok(None) => return child.clone(),
-        Err(()) => return ProcessObservation::Unknown,
+        Err(()) => return ProbeEvidence::EMPTY.refuse(&launch, "package_selection", deadline),
     };
-    observe_selected(runner, launch, child, &shim, deadline)
+    observe_selected(runner, launch, child, &shim, deadline, |pid| {
+        tmt_sys::process_executable(i32::try_from(pid).ok()?).map(PathBuf::from)
+    })
+}
+
+enum InterpreterObservation {
+    Pending,
+    RecheckNode,
+    Refused(&'static str),
+}
+
+/// Linux may label the shebang interpreter with the selected script's
+/// basename. This only proves a pending transition on the owned launcher.
+fn observe_interpreter(
+    runner: &dyn CommandRunner,
+    launcher: &tmt_core::endpoint::ProcessIncarnation,
+    shim: &NpmShim,
+    deadline: Instant,
+    executable: impl Fn(u64) -> Option<PathBuf>,
+    evidence: &mut ProbeEvidence,
+) -> InterpreterObservation {
+    const INTERPRETER: &str = "/usr/bin/env";
+    let same_launcher = || {
+        matches!(
+            observe_runtime_process(&runner, launcher.pid(), deadline),
+            Ok(ProcessObservation::Live(current)) if &current == launcher
+        )
+    };
+    if !same_launcher() {
+        return InterpreterObservation::Refused("interpreter_incarnation");
+    }
+    let Some(path) = executable(launcher.pid()) else {
+        evidence.exe = "unavailable";
+        return InterpreterObservation::Refused("interpreter_executable");
+    };
+    let matches_env = fs::canonicalize(path)
+        .ok()
+        .zip(fs::canonicalize(INTERPRETER).ok())
+        .is_some_and(|(actual, expected)| actual == expected);
+    if !matches_env {
+        evidence.exe = "other";
+        return InterpreterObservation::Refused("interpreter_executable");
+    }
+    evidence.exe = "env";
+    let Ok(out) = query_ps(
+        &runner,
+        &[
+            "-o".into(),
+            "args=".into(),
+            "-p".into(),
+            launcher.pid().to_string().into(),
+        ],
+        deadline,
+        32 * 1024,
+    ) else {
+        evidence.argv = "unavailable";
+        return InterpreterObservation::Refused("interpreter_argv_read");
+    };
+    let Ok(args) = std::str::from_utf8(&out.stdout) else {
+        evidence.argv = "invalid_utf8";
+        return InterpreterObservation::Refused("interpreter_argv_read");
+    };
+    let mut words = args.split_whitespace();
+    let observed = if words.next() == Some(INTERPRETER)
+        && words.next() == Some("node")
+        && words
+            .next()
+            .is_some_and(|script| fs::canonicalize(script).ok().as_ref() == Some(&shim.script))
+    {
+        evidence.argv = "env_shim";
+        InterpreterObservation::Pending
+    } else if shim.matches_arguments(args) {
+        // comm and the executable saw env, but argv already saw our Node
+        // invocation. This sample can only ask for fresh Node evidence.
+        evidence.argv = "node_shim";
+        InterpreterObservation::RecheckNode
+    } else {
+        evidence.argv = "other";
+        return InterpreterObservation::Refused("interpreter_argv_mismatch");
+    };
+    if !shim.unchanged() {
+        return InterpreterObservation::Refused("interpreter_package_changed");
+    }
+    if !same_launcher() {
+        return InterpreterObservation::Refused("interpreter_incarnation");
+    }
+    if Instant::now() >= deadline {
+        return InterpreterObservation::Refused("deadline");
+    }
+    observed
+}
+
+fn is_node(comm: &str) -> bool {
+    Path::new(comm.trim())
+        .file_name()
+        .is_some_and(|name| name == "node" || name == "nodejs" || name == "node-MainThread")
 }
 
 fn observe_selected(
@@ -144,33 +278,68 @@ fn observe_selected(
     child: &ProcessObservation,
     shim: &NpmShim,
     deadline: Instant,
+    executable: impl Fn(u64) -> Option<PathBuf>,
 ) -> ProcessObservation {
     let ProcessObservation::Live(launcher) = child else {
-        return ProcessObservation::Unknown;
+        return ProbeEvidence::EMPTY.refuse(&launch, "owned_launcher", deadline);
     };
+    let mut evidence = ProbeEvidence::EMPTY;
     loop {
-        if Instant::now() >= deadline || !shim.unchanged() {
-            return ProcessObservation::Unknown;
+        if Instant::now() >= deadline {
+            return evidence.refuse(&launch, "deadline", deadline);
         }
-        let command = match query_ps(
-            &runner,
-            &[
-                "-o".into(),
-                "comm=".into(),
-                "-p".into(),
-                launcher.pid().to_string().into(),
-            ],
-            deadline,
-            16 * 1024,
-        ) {
-            Ok(out) => match String::from_utf8(out.stdout) {
-                Ok(text) => text,
-                Err(_) => return ProcessObservation::Unknown,
-            },
-            Err(_) => return ProcessObservation::Unknown,
+        if !shim.unchanged() {
+            return evidence.refuse(&launch, "package_changed", deadline);
+        }
+        evidence = ProbeEvidence::EMPTY;
+        let read_comm = || {
+            query_ps(
+                &runner,
+                &[
+                    "-o".into(),
+                    "comm=".into(),
+                    "-p".into(),
+                    launcher.pid().to_string().into(),
+                ],
+                deadline,
+                16 * 1024,
+            )
+            .ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
         };
-        let name = Path::new(command.trim()).file_name();
-        if name.is_some_and(|n| n == "node" || n == "nodejs" || n == "node-MainThread") {
+        let Some(command) = read_comm() else {
+            evidence.comm = "unavailable";
+            return evidence.refuse(&launch, "comm_read", deadline);
+        };
+        let mut node = is_node(&command);
+        if node {
+            evidence.comm = "node";
+        } else {
+            let comm = OsStr::new(command.trim());
+            evidence.comm = if Path::new(comm).file_name() == Some(OsStr::new("env")) {
+                "env"
+            } else if Some(comm) == shim.selected.file_name() {
+                "shim_basename"
+            } else {
+                evidence.comm = "other";
+                return evidence.refuse(&launch, "comm_mismatch", deadline);
+            };
+            match observe_interpreter(runner, launcher, shim, deadline, &executable, &mut evidence)
+            {
+                InterpreterObservation::Pending => (),
+                InterpreterObservation::RecheckNode => {
+                    node = read_comm().is_some_and(|command| is_node(&command));
+                    if !node {
+                        return evidence.refuse(&launch, "node_comm_recheck", deadline);
+                    }
+                    evidence.comm = "node_after_interpreter";
+                }
+                InterpreterObservation::Refused(step) => {
+                    return evidence.refuse(&launch, step, deadline);
+                }
+            }
+        }
+        if node {
             let args = match query_ps(
                 &runner,
                 &[
@@ -184,13 +353,21 @@ fn observe_selected(
             ) {
                 Ok(out) => match String::from_utf8(out.stdout) {
                     Ok(text) => text,
-                    Err(_) => return ProcessObservation::Unknown,
+                    Err(_) => {
+                        evidence.argv = "invalid_utf8";
+                        return evidence.refuse(&launch, "node_argv_read", deadline);
+                    }
                 },
-                Err(_) => return ProcessObservation::Unknown,
+                Err(_) => {
+                    evidence.argv = "unavailable";
+                    return evidence.refuse(&launch, "node_argv_read", deadline);
+                }
             };
             if !shim.matches_arguments(&args) {
-                return ProcessObservation::Unknown;
+                evidence.argv = "other";
+                return evidence.refuse(&launch, "node_argv_mismatch", deadline);
             }
+            evidence.argv = "node_shim";
             match evidence::observe_direct_main_child(
                 &runner,
                 launcher,
@@ -217,19 +394,26 @@ fn observe_selected(
                     if unchanged_args && shim.unchanged() && Instant::now() < deadline {
                         return ProcessObservation::Live(native);
                     }
-                    return ProcessObservation::Unknown;
+                    if !unchanged_args {
+                        evidence.argv = "unconfirmed";
+                        return evidence.refuse(&launch, "node_argv_recheck", deadline);
+                    }
+                    let step = if Instant::now() >= deadline {
+                        "deadline"
+                    } else {
+                        "package_changed"
+                    };
+                    return evidence.refuse(&launch, step, deadline);
                 }
                 Ok(None) => (),
-                _ => return ProcessObservation::Unknown,
+                Err(_) => return evidence.refuse(&launch, "native_child_proof", deadline),
             }
-        } else if name.is_none_or(|n| n != "env") {
-            return ProcessObservation::Unknown;
         }
         // Observation readiness, never a launch or delivery retry. Share the
         // caller's existing monotonic deadline, without opening a writer.
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return ProcessObservation::Unknown;
+            return evidence.refuse(&launch, "deadline", deadline);
         }
         std::thread::sleep(remaining.min(Duration::from_millis(10)));
     }
@@ -261,6 +445,299 @@ mod tests {
             },
             ProviderEnvironment::from_parts(root, root, vec![root.join("bin")], []),
         )
+    }
+
+    fn incarnation(pid: u64) -> tmt_core::endpoint::ProcessIncarnation {
+        tmt_core::endpoint::ProcessIncarnation::new(pid, "fixture-start").unwrap()
+    }
+
+    /// Models the exact launched shim before its interpreter execs Node, then
+    /// the continuing launcher and its direct native child.
+    struct InterpreterHandoff<'a> {
+        shim: &'a NpmShim,
+        comm_reads: std::cell::Cell<usize>,
+        deadline: Instant,
+        first_comm: &'static str,
+        becomes_node: bool,
+        wrong_script: bool,
+        straddled: bool,
+        changed: bool,
+        sampled_argv: std::cell::Cell<bool>,
+    }
+
+    impl CommandRunner for InterpreterHandoff<'_> {
+        fn execute(
+            &self,
+            request: crate::process::CommandRequest<'_>,
+        ) -> Result<crate::process::CommandOutput, crate::process::CommandError> {
+            assert_eq!(request.deadline, self.deadline);
+            let output = if request.args[3] == "-A" {
+                "1 0 init\n4 1 sh\n5 4 tmt\n10 5 node\n20 10 codex\n".into()
+            } else if request.args[4] == "comm=" {
+                let reads = self.comm_reads.get() + 1;
+                self.comm_reads.set(reads);
+                if reads == 1 || !self.becomes_node {
+                    self.first_comm.into()
+                } else {
+                    "node\n".into()
+                }
+            } else {
+                assert_eq!(request.args[4], "args=");
+                self.sampled_argv.set(true);
+                let first = self.comm_reads.get() == 1 || !self.becomes_node;
+                let script = if first && self.wrong_script {
+                    Path::new("/wrong/codex.js")
+                } else {
+                    &self.shim.selected
+                };
+                let interpreter = if first && !self.straddled {
+                    "/usr/bin/env node"
+                } else {
+                    "/usr/bin/node"
+                };
+                format!("{interpreter} {}", script.display())
+            };
+            Ok(crate::process::CommandOutput {
+                stdout: output.into_bytes(),
+                stderr: vec![],
+            })
+        }
+
+        fn process_observation(&self, pid: u64, deadline: Instant) -> Option<ProcessObservation> {
+            assert_eq!(deadline, self.deadline);
+            let current = if pid == 10 && self.changed && self.sampled_argv.get() {
+                tmt_core::endpoint::ProcessIncarnation::new(pid, "other-start").unwrap()
+            } else {
+                incarnation(pid)
+            };
+            Some(ProcessObservation::Live(current))
+        }
+
+        fn process_link(
+            &self,
+            pid: u64,
+            deadline: Instant,
+        ) -> Option<crate::process::ancestry::ProcessLink> {
+            Some(crate::process::ancestry::ProcessLink {
+                observation: self.process_observation(pid, deadline).unwrap(),
+                parent: match pid {
+                    20 => 10,
+                    10 => 5,
+                    5 => 4,
+                    4 => 1,
+                    _ => return None,
+                },
+                start: crate::process::ancestry::StartOrder::precise(1, 0),
+            })
+        }
+    }
+
+    #[test]
+    fn interpreter_handoff_requires_final_native_proof() {
+        let directory = TestDirectory::new();
+        let (command, environment) = shim(&directory.path);
+        let shim = NpmShim::selected(&command, &environment).unwrap().unwrap();
+        let owner = incarnation(5);
+        for first_comm in ["codex", "env"] {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let runner = InterpreterHandoff {
+                shim: &shim,
+                comm_reads: 0.into(),
+                deadline,
+                first_comm,
+                becomes_node: true,
+                wrong_script: false,
+                straddled: false,
+                changed: false,
+                sampled_argv: false.into(),
+            };
+            let observed = observe_selected(
+                &runner,
+                ForegroundLaunch {
+                    command: &command,
+                    owner: &owner,
+                    pane_pid: 4,
+                    report_refusal: None,
+                },
+                &ProcessObservation::Live(incarnation(10)),
+                &shim,
+                deadline,
+                |pid| {
+                    assert_eq!(pid, 10);
+                    Some("/usr/bin/env".into())
+                },
+            );
+            assert_eq!(observed, ProcessObservation::Live(incarnation(20)));
+            assert_eq!(runner.comm_reads.get(), 2);
+        }
+    }
+
+    #[test]
+    fn unproved_interpreter_refuses_without_reobserving() {
+        let directory = TestDirectory::new();
+        let (command, environment) = shim(&directory.path);
+        let shim = NpmShim::selected(&command, &environment).unwrap().unwrap();
+        let owner = incarnation(5);
+        for (comm, wrong_script, executable) in [
+            ("foreign", false, "/usr/bin/env"),
+            ("codex", true, "/usr/bin/env"),
+            ("codex", false, "/bin/sh"),
+        ] {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let runner = InterpreterHandoff {
+                shim: &shim,
+                comm_reads: 0.into(),
+                deadline,
+                first_comm: comm,
+                becomes_node: true,
+                wrong_script,
+                straddled: false,
+                changed: false,
+                sampled_argv: false.into(),
+            };
+            assert_eq!(
+                observe_selected(
+                    &runner,
+                    ForegroundLaunch {
+                        command: &command,
+                        owner: &owner,
+                        pane_pid: 4,
+                        report_refusal: None,
+                    },
+                    &ProcessObservation::Live(incarnation(10)),
+                    &shim,
+                    deadline,
+                    |_| Some(executable.into()),
+                ),
+                ProcessObservation::Unknown,
+                "comm={comm}, wrong_script={wrong_script}, executable={executable}"
+            );
+            assert_eq!(runner.comm_reads.get(), 1);
+        }
+        fs::write(
+            &shim.package,
+            br#"{"name":"wrong","bin":{"codex":"bin/codex.js"}}"#,
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let runner = InterpreterHandoff {
+            shim: &shim,
+            comm_reads: 0.into(),
+            deadline,
+            first_comm: "codex",
+            becomes_node: true,
+            wrong_script: false,
+            straddled: false,
+            changed: false,
+            sampled_argv: false.into(),
+        };
+        assert_eq!(
+            observe_selected(
+                &runner,
+                ForegroundLaunch {
+                    command: &command,
+                    owner: &owner,
+                    pane_pid: 4,
+                    report_refusal: None,
+                },
+                &ProcessObservation::Live(incarnation(10)),
+                &shim,
+                deadline,
+                |_| panic!("invalid package must refuse before reading the executable"),
+            ),
+            ProcessObservation::Unknown
+        );
+        assert_eq!(runner.comm_reads.get(), 0);
+    }
+
+    #[test]
+    fn interpreter_that_never_becomes_node_does_not_admit() {
+        let directory = TestDirectory::new();
+        let (command, environment) = shim(&directory.path);
+        let shim = NpmShim::selected(&command, &environment).unwrap().unwrap();
+        let owner = incarnation(5);
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let runner = InterpreterHandoff {
+            shim: &shim,
+            comm_reads: 0.into(),
+            deadline,
+            first_comm: "codex",
+            becomes_node: false,
+            wrong_script: false,
+            straddled: false,
+            changed: false,
+            sampled_argv: false.into(),
+        };
+        assert_eq!(
+            observe_selected(
+                &runner,
+                ForegroundLaunch {
+                    command: &command,
+                    owner: &owner,
+                    pane_pid: 4,
+                    report_refusal: None,
+                },
+                &ProcessObservation::Live(incarnation(10)),
+                &shim,
+                deadline,
+                |_| Some("/usr/bin/env".into()),
+            ),
+            ProcessObservation::Unknown
+        );
+        assert!(runner.comm_reads.get() > 0);
+        assert!(Instant::now() >= deadline);
+    }
+
+    #[test]
+    fn straddled_exec_rechecks_node_before_native_proof() {
+        assert_straddled_observation(false, false, ProcessObservation::Live(incarnation(20)), 2);
+    }
+
+    #[test]
+    fn straddled_exec_refuses_a_changed_incarnation_or_wrong_shim() {
+        assert_straddled_observation(true, false, ProcessObservation::Unknown, 1);
+        assert_straddled_observation(false, true, ProcessObservation::Unknown, 1);
+    }
+
+    fn assert_straddled_observation(
+        changed: bool,
+        wrong_script: bool,
+        expected: ProcessObservation,
+        comm_reads: usize,
+    ) {
+        let directory = TestDirectory::new();
+        let (command, environment) = shim(&directory.path);
+        let shim = NpmShim::selected(&command, &environment).unwrap().unwrap();
+        let owner = incarnation(5);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let runner = InterpreterHandoff {
+            shim: &shim,
+            comm_reads: 0.into(),
+            deadline,
+            first_comm: "env",
+            becomes_node: true,
+            wrong_script,
+            straddled: true,
+            changed,
+            sampled_argv: false.into(),
+        };
+        assert_eq!(
+            observe_selected(
+                &runner,
+                ForegroundLaunch {
+                    command: &command,
+                    owner: &owner,
+                    pane_pid: 4,
+                    report_refusal: None,
+                },
+                &ProcessObservation::Live(incarnation(10)),
+                &shim,
+                deadline,
+                |_| Some("/usr/bin/env".into()),
+            ),
+            expected
+        );
+        assert_eq!(runner.comm_reads.get(), comm_reads);
     }
 
     #[test]

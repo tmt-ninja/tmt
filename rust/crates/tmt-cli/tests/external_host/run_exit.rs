@@ -382,6 +382,7 @@ child.on('exit', (code, signal) => {{ if (signal) process.kill(process.pid,signa
         command
             .env("PATH", path)
             .env("TMT_TEST_NPM_NATIVE_PEER", "1")
+            .env("TMT_NPM_LAUNCH_DEBUG", "1")
             .env("NODE_DISABLE_COMPILE_CACHE", "1");
         let launch_started = std::time::Instant::now();
         let mut run = Launched::start(&fixture, command);
@@ -437,6 +438,7 @@ child.on('exit', (code, signal) => {{ if (signal) process.kill(process.pid,signa
             let (status, stderr) = run.finish();
             assert_eq!(status, Some(7), "{stderr}");
             if invalid_package {
+                assert!(stderr.contains("step=package_selection, comm=unread, exe=unread, argv=unread, remaining_ms="), "{stderr}");
                 assert_eq!(
                     row(&fixture),
                     baseline,

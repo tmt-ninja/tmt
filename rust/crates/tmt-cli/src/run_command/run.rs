@@ -881,6 +881,9 @@ pub(super) fn run_bound(
                     command: lease.command(launch_command),
                     owner,
                     pane_pid: binding.pane_pid,
+                    report_refusal: (std::env::var_os("TMT_NPM_LAUNCH_DEBUG").as_deref()
+                        == Some("1".as_ref()))
+                    .then_some(diagnostic as fn(&str)),
                 },
                 &owned_evidence,
                 observation_deadline,
