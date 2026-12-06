@@ -79,7 +79,7 @@
      ],
      [
       "dont",
-      "Fill a badge with the accent red; red fills belong to the primary action."
+      "Fill a badge like a primary action; status marks and words carry its meaning."
      ]
     ]
    },
@@ -174,6 +174,14 @@
     "usage": "import { ChartBlock, chartBlockValue } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<ChartBlock kind=\"stacked-bar\" title=\"Done and added\" categories={days} series={[{ name: 'Done', values }, { name: 'Added', values: added }]} />\n<ChartBlock kind=\"bar\" title=\"Pass rate (%)\" categories={days} series={[{ name: 'Pass', values: [625, 980] }]} decimals={1} />\nchartBlockValue(625, 1); // '62.5', as the chart shows it"
    },
    {
+    "slug": "chat",
+    "title": "Chat",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/chat\"></tmt-ui-component-docs></div>",
+    "path": "components/chat",
+    "description": "Message bubbles, agent activity, and the composer for a page conversation.",
+    "usage": "import { BrowserChatBubble, BrowserChatComposer, BrowserChatTyping } from '@tmt/browser-ui/chat';"
+   },
+   {
     "slug": "checkbox",
     "title": "Checkbox",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/checkbox\"></tmt-ui-component-docs></div>",
@@ -228,6 +236,14 @@
     ]
    },
    {
+    "slug": "divider-block",
+    "title": "Divider block",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/divider-block\"></tmt-ui-component-docs></div>",
+    "path": "components/divider-block",
+    "description": "A horizontal rule between document sections.",
+    "usage": "import { DividerBlock } from '@tmt/browser-ui/blocks';\n\n<DividerBlock />"
+   },
+   {
     "slug": "dropdown-menu",
     "title": "Dropdown menu",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/dropdown-menu\"></tmt-ui-component-docs></div>",
@@ -242,6 +258,14 @@
     "path": "components/ds-scope",
     "description": "A sized stage that confines component layers, responsive layout and modal effects.",
     "usage": "import { DsScope, Button } from '@tmt/browser-ui/ui';\n\n<DsScope style={{ width: '100%', height: 320 }}><Button>Action</Button></DsScope>"
+   },
+   {
+    "slug": "emoji-picker",
+    "title": "Emoji picker",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/emoji-picker\"></tmt-ui-component-docs></div>",
+    "path": "components/emoji-picker",
+    "description": "Choose an emoji by category or search by English or Traditional Chinese keywords.",
+    "usage": "import { BrowserEmojiPicker } from '@tmt/browser-ui/emoji-picker';"
    },
    {
     "slug": "empty",
@@ -304,7 +328,7 @@
     "title": "Mockup block",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/mockup-block\"></tmt-ui-component-docs></div>",
     "path": "components/mockup-block",
-    "description": "A sized design-system stage with device widths and theme controls.",
+    "description": "A design-system mockup in its own frame: Auto at its content size, or a 390 or 1440 screen scaled to the column, in Light, Dark or Both.",
     "usage": "import { MockupBlock } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<MockupBlock system=\"tmt-gui\" version=\"follow\">…</MockupBlock>"
    },
    {
@@ -348,6 +372,14 @@
     "usage": "import { QuestionBlock } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<QuestionBlock title=\"Which screen first?\" agent=\"gui-lead\" choices={['Insert', 'Handle']} onSend={sendAnswer} />"
    },
    {
+    "slug": "quote-block",
+    "title": "Quote block",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/quote-block\"></tmt-ui-component-docs></div>",
+    "path": "components/quote-block",
+    "description": "A quoted passage with a logical start rule.",
+    "usage": "import { QuoteBlock } from '@tmt/browser-ui/blocks';\n\n<QuoteBlock>Make the change easy to review.</QuoteBlock>"
+   },
+   {
     "slug": "rich-input",
     "title": "Rich input",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/rich-input\"></tmt-ui-component-docs></div>",
@@ -384,6 +416,32 @@
     "path": "components/sheet",
     "description": "A drawer from the edge for settings and detail that keep the page in view.",
     "usage": "import { Sheet, SheetTrigger, SheetContent } from '@tmt/browser-ui/ui';\n\n<Sheet>\n  <SheetTrigger asChild><Button type=\"button\">Open</Button></SheetTrigger>\n  <SheetContent side=\"right\">…</SheetContent>\n</Sheet>"
+   },
+   {
+    "slug": "side-rail",
+    "title": "Side rail and panel",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/side-rail\"></tmt-ui-component-docs></div>",
+    "path": "components/side-rail",
+    "description": "A page’s own tools along the window’s end, and the Chat and Comments panel they open: it pushes the page from 1280px, lies over it narrower, and is a sheet above a bottom bar on a phone.",
+    "usage": "import { BrowserSidePanel, BrowserSideRail } from '@tmt/browser-ui/side-rail';",
+    "dos": [
+     [
+      "do",
+      "Keep the rail’s order: Chat, Comments, Select, Tidy to-dos."
+     ],
+     [
+      "do",
+      "Put the page’s More menu in `end`: the column’s foot on a wide window, the phone bar’s last item."
+     ],
+     [
+      "do",
+      "Let the panel push the page from 1280px, so nothing on the page is covered."
+     ],
+     [
+      "dont",
+      "Put the outline in the panel: the outline strip stays its own control."
+     ]
+    ]
    },
    {
     "slug": "skeleton",
@@ -432,6 +490,28 @@
     "path": "components/textarea",
     "description": "A multi-line field for messages and notes.",
     "usage": "import { Textarea } from '@tmt/browser-ui/ui';\n\n<Textarea aria-label=\"Message\" placeholder=\"Message #sample-squad\" />"
+   },
+   {
+    "slug": "thread-list",
+    "title": "Thread list",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/thread-list\"></tmt-ui-component-docs></div>",
+    "path": "components/thread-list",
+    "description": "The Comments panel’s threads as cards: each names its quote, the latest message and a quiet line with replies or its state; a card opens its thread. One tab stop, arrow keys between cards.",
+    "usage": "import { BrowserThreadList } from '@tmt/browser-ui/thread-list';",
+    "dos": [
+     [
+      "do",
+      "Order open threads first by newest activity, then resolved ones."
+     ],
+     [
+      "do",
+      "Name the quote as the reader saw it: the selected words, or the block."
+     ],
+     [
+      "dont",
+      "Put actions on a card: Resolve and Reply live in the thread it opens."
+     ]
+    ]
    },
    {
     "slug": "todo",

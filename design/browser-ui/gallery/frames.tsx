@@ -22,23 +22,21 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Settings } from 'lucide-react';
 import {
   BrowserAction,
   BrowserDialog,
   BrowserDrawer,
   BrowserPanel,
   BrowserField,
-  BrowserHeader,
-  BrowserIconAction,
   BrowserList,
   BrowserListRow,
   BrowserMenu,
   BrowserNotifications,
   BrowserShell,
+  BrowserTopBar,
   HostedShell,
   useShellBar,
-  useShellTools,
+  useTopBarReady,
   type BrowserNotification,
 } from '../src/react.js';
 import {
@@ -46,6 +44,7 @@ import {
   shellCount,
   shellRail,
   type ShellAnswer,
+  type ShellCommonControls,
   type ShellView,
 } from '../src/shell.js';
 import { startShellHost, type ShellSlot } from '../src/shell-host.js';
@@ -104,49 +103,19 @@ const answer: ShellAnswer = {
   ],
 };
 
+/** The product's root installs the common controls: search and pairing sit in the pill's menu, and
+ * the route's bar keeps only its own title (#7026). */
+const shellCommon: ShellCommonControls = {
+  openSearch() {},
+  remote: { kind: 'unconfirmed', href: '/remote/' },
+};
+
 function ShellHeader() {
-  const bar = useShellBar();
-  const tools = useShellTools();
-  return bar && tools ? (
-    <>
-      {createPortal(
-        <BrowserHeader
-          productLabel="Colab"
-          title="Pages"
-          inShell
-          actions={
-            <BrowserIconAction
-              type="button"
-              variant="text"
-              label="Settings"
-              icon={<Settings />}
-              onActivate={noop}
-            />
-          }
-        />,
-        bar,
-      )}
-      {createPortal(
-        <BrowserIconAction
-          type="button"
-          variant="text"
-          label="Search pages"
-          icon={
-            <>
-              <Search />
-              <kbd>⌘K</kbd>
-            </>
-          }
-          onActivate={noop}
-        />,
-        tools.search,
-      )}
-      {createPortal(
-        <BrowserAction type="button" variant="text" label="Remote · 2" onActivate={noop} />,
-        tools.chip,
-      )}
-    </>
-  ) : null;
+  // A route's header renders only inside a shell, which gives it the bar, and only once the shell
+  // has installed its common controls: the bar adopts them on mount.
+  const inShell = useShellBar();
+  const ready = useTopBarReady();
+  return inShell && ready ? <BrowserTopBar title={<h1>Pages</h1>} /> : null;
 }
 
 export function ShellFrame({ params }: { params: URLSearchParams }) {
@@ -201,7 +170,7 @@ export function ShellFrame({ params }: { params: URLSearchParams }) {
   );
   if (!mounted) return <p>Shell disposed</p>;
   return (
-    <BrowserShell view={view} select={() => true}>
+    <BrowserShell view={view} select={() => true} commonControls={shellCommon}>
       <ShellHeader />
       <div
         ref={openDrawer}
@@ -766,14 +735,21 @@ export function ShellSection() {
       </UiTheme>
       <FramePair title="Shared common top bar · React adapter" frame="topbar" height={400} />
       <FramePair
+        title="Shared common top bar · flat surface"
+        note="The same sticky bar and controls, with the page surface showing through and no bottom rule."
+        frame="topbar"
+        params={{ surface: 'flat' }}
+        height={400}
+      />
+      <FramePair
         title="Shared common top bar · native renderer"
         frame="topbar"
         params={{ renderer: 'native' }}
         height={400}
       />
       <FramePair
-        title="BrowserShell · rail expanded with module menu"
-        note="mountShell renders the rail and module menu; BrowserShell hosts React and its header through useShellBar."
+        title="BrowserShell · the pill and the bar"
+        note="mountShell renders the tmt pill and the menu it opens; BrowserShell hosts React, and the route's BrowserTopBar adopts the common bar."
         frame="shell"
         height={420}
         width={1080}
@@ -810,7 +786,7 @@ export function ShellSection() {
       />
       <FramePair title="Phone (390 px, ≤900 px layout)" frame="shell" width={390} height={560} />
       <FramePair
-        title="Phone navigation drawer"
+        title="Phone menu, open"
         frame="shell"
         width={390}
         height={560}

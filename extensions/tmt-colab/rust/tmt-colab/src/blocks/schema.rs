@@ -9,176 +9,581 @@ use crate::{
     },
     limits,
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use tmt_colab_model::values;
 
-/// The fifteen block types a page can insert. A table's rows are blocks too (type `row`), but only
-/// `table add-row` makes one.
-pub const TYPES: [&str; 15] = [
-    "paragraph",
-    "heading",
-    "list",
-    "todo",
-    "table",
-    "card",
-    "question",
-    "callout",
-    "code",
-    "image",
-    "mockup",
-    "work-bundle",
-    "page-view",
-    "chart",
-    "diagram",
-];
-pub const ROW: &str = "row";
-/// The parent of a block that sits on the page itself.
-pub const ROOT: &str = "root";
-
-/// A block of this type has text, and may carry marks only when `rich`.
-pub fn has_text(block_type: &str) -> bool {
-    matches!(
-        block_type,
-        "paragraph" | "heading" | "list" | "todo" | "callout" | "code" | "question" | "diagram"
-    )
-}
-/// The types a block may change between, keeping its ID, its text and what points at it (#6742).
-pub const RETYPE: [&str; 6] = ["paragraph", "heading", "list", "todo", "callout", "code"];
-
-/// Whether a block of `block_type` may hold the prop `name` with this `value`: a retype keeps a
-/// prop the two types share only when its value is one the new type allows (#6742).
-pub fn keeps_prop(block_type: &str, name: &str, value: &Value) -> bool {
-    schema(block_type)
-        .iter()
-        .find(|(key, _)| *key == name)
-        .is_some_and(|(_, kind)| check_prop(kind, value).is_ok())
-}
-
-pub fn rich(block_type: &str) -> bool {
-    matches!(
-        block_type,
-        "paragraph" | "heading" | "list" | "todo" | "callout"
-    )
-}
-
-enum Prop {
+/// Validator and schema metadata for one block prop.
+pub enum Prop {
     Bool,
     Enum(&'static [&'static str]),
     Int(u64, u64),
     Text(usize),
     Date,
     Id,
-    Custom(fn(&Value) -> Result<()>),
+    Custom(fn(&Value) -> Result<()>, &'static str),
+}
+
+/// One prop of a block type's schema.
+pub struct PropSpec {
+    pub name: &'static str,
+    pub kind: Prop,
+    pub required: bool,
+    pub default: Option<&'static str>,
+}
+
+impl PropSpec {
+    const fn opt(name: &'static str, kind: Prop) -> Self {
+        Self {
+            name,
+            kind,
+            required: false,
+            default: None,
+        }
+    }
+    const fn opt_default(name: &'static str, kind: Prop, default: &'static str) -> Self {
+        Self {
+            name,
+            kind,
+            required: false,
+            default: Some(default),
+        }
+    }
+    const fn req(name: &'static str, kind: Prop) -> Self {
+        Self {
+            name,
+            kind,
+            required: true,
+            default: None,
+        }
+    }
+    pub fn to_json(&self) -> Value {
+        let mut map = Map::new();
+        map.insert("name".into(), json!(self.name));
+        match self.kind {
+            Prop::Bool => {
+                map.insert("type".into(), json!("boolean"));
+            }
+            Prop::Enum(values) => {
+                map.insert("type".into(), json!("enum"));
+                map.insert("values".into(), json!(values));
+            }
+            Prop::Int(min, max) => {
+                map.insert("type".into(), json!("integer"));
+                map.insert("min".into(), json!(min));
+                map.insert("max".into(), json!(max));
+            }
+            Prop::Text(max) => {
+                map.insert("type".into(), json!("string"));
+                map.insert("maxBytes".into(), json!(max));
+            }
+            Prop::Date => {
+                map.insert("type".into(), json!("date"));
+                map.insert("format".into(), json!("YYYY-MM-DD"));
+            }
+            Prop::Id => {
+                map.insert("type".into(), json!("uuid"));
+            }
+            Prop::Custom(_, shape) => {
+                map.insert("type".into(), json!("custom"));
+                map.insert("shape".into(), json!(shape));
+            }
+        }
+        if self.required {
+            map.insert("required".into(), json!(true));
+        }
+        if let Some(default) = self.default {
+            map.insert("default".into(), json!(default));
+        }
+        Value::Object(map)
+    }
+    pub fn summary(&self) -> String {
+        let mut kind = match self.kind {
+            Prop::Bool => "bool".to_owned(),
+            Prop::Enum(values) => values.join("|"),
+            Prop::Int(min, max) => format!("{min}..{max}"),
+            Prop::Text(max) => format!("text(<={max}B)"),
+            Prop::Date => "YYYY-MM-DD".to_owned(),
+            Prop::Id => "uuid".to_owned(),
+            Prop::Custom(_, shape) => shape.to_owned(),
+        };
+        if self.required {
+            kind.push_str(", required");
+        }
+        if let Some(default) = self.default {
+            kind.push_str(&format!(", default {default}"));
+        }
+        format!("{} ({kind})", self.name)
+    }
+}
+
+/// Minimal insert example for a block type, checked against real admission in tests.
+pub struct BlockExample {
+    pub props: Option<&'static str>,
+    pub text: Option<&'static str>,
+}
+
+/// Complete declarative specification of one insertable block type: the single owner read by
+/// admission, `tmt colab block --help`, and `tmt colab block types [--json]`.
+pub struct BlockTypeSpec {
+    pub name: &'static str,
+    pub purpose: &'static str,
+    pub has_text: bool,
+    pub rich: bool,
+    pub props: &'static [PropSpec],
+    pub example: BlockExample,
+}
+
+impl BlockTypeSpec {
+    pub fn example_command(&self) -> String {
+        let mut cmd = format!("tmt colab block insert PAGE --type {}", self.name);
+        if let Some(props) = self.example.props {
+            cmd.push_str(&format!(" --props '{props}'"));
+        }
+        if let Some(text) = self.example.text {
+            if text.contains('\n') {
+                let escaped = text.replace('\n', "\\n");
+                cmd.push_str(&format!(" --text $'{escaped}'"));
+            } else {
+                cmd.push_str(&format!(" --text '{text}'"));
+            }
+        }
+        cmd.push_str(" --json");
+        cmd
+    }
+    pub fn to_json(&self) -> Value {
+        let mut example = Map::new();
+        if let Some(props) = self.example.props {
+            example.insert(
+                "props".into(),
+                serde_json::from_str(props).expect("valid example props JSON"),
+            );
+        }
+        if let Some(text) = self.example.text {
+            example.insert("text".into(), json!(text));
+        }
+        example.insert("command".into(), json!(self.example_command()));
+        json!({
+            "type": self.name,
+            "purpose": self.purpose,
+            "hasText": self.has_text,
+            "richText": self.rich,
+            "retypeable": RETYPE.contains(&self.name),
+            "props": self.props.iter().map(PropSpec::to_json).collect::<Vec<_>>(),
+            "example": Value::Object(example),
+        })
+    }
 }
 
 const INDENT: Prop = Prop::Int(0, 2);
 
-fn schema(block_type: &str) -> &'static [(&'static str, Prop)] {
-    match block_type {
-        "paragraph" => &[("tone", Prop::Enum(&["default", "muted"]))],
-        // `progress` overrides whether the heading's section counts as progress (#6619): absent is
-        // automatic, `done` marks it done by hand, `off` keeps it out of the count.
-        "heading" => &[
-            ("level", Prop::Int(2, 3)),
-            ("progress", Prop::Enum(&["done", "off"])),
+/// The single declarative table of all insertable block types. A table's rows are blocks
+/// too (type `row`), but only `table add-row` makes one.
+pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
+    BlockTypeSpec {
+        name: "paragraph",
+        purpose: "Body prose paragraph (supports rich text marks).",
+        has_text: true,
+        rich: true,
+        props: &[PropSpec::opt_default(
+            "tone",
+            Prop::Enum(&["default", "muted"]),
+            "default",
+        )],
+        example: BlockExample {
+            props: None,
+            text: Some("Key update."),
+        },
+    },
+    BlockTypeSpec {
+        name: "quote",
+        purpose: "A quoted passage with rich text marks.",
+        has_text: true,
+        rich: true,
+        props: &[],
+        example: BlockExample {
+            props: None,
+            text: Some("A quoted passage."),
+        },
+    },
+    BlockTypeSpec {
+        name: "divider",
+        purpose: "A horizontal break between parts of the document.",
+        has_text: false,
+        rich: false,
+        props: &[],
+        example: BlockExample {
+            props: None,
+            text: None,
+        },
+    },
+    BlockTypeSpec {
+        name: "heading",
+        purpose: "Section heading (levels 2-3); starts a progress section.",
+        has_text: true,
+        rich: true,
+        props: &[
+            PropSpec::opt_default("level", Prop::Int(2, 3), "2"),
+            // `progress` overrides whether the heading's section counts as progress (#6619): absent is
+            // automatic and `off` keeps it out of the count. `done`, the retired hand mark (#6997), is
+            // still read from older pages but counts for nothing, and no op can write it.
+            PropSpec::opt_default("progress", Prop::Enum(&["done", "off"]), "auto"),
+            // `topic` marks an H2 as a topic, the page's big ticket (#7243): an H2 only.
+            PropSpec::opt_default("topic", Prop::Bool, "false"),
         ],
-        "list" => &[
-            ("style", Prop::Enum(&["bullet", "number"])),
-            ("indent", INDENT),
+        example: BlockExample {
+            props: Some(r#"{"level":2}"#),
+            text: Some("Plan"),
+        },
+    },
+    BlockTypeSpec {
+        name: "list",
+        purpose: "Bulleted or numbered list item (indent 0-2).",
+        has_text: true,
+        rich: true,
+        props: &[
+            PropSpec::opt_default("style", Prop::Enum(&["bullet", "number"]), "bullet"),
+            PropSpec::opt_default("indent", INDENT, "0"),
         ],
-        "todo" => &[
-            ("checked", Prop::Bool),
-            ("assignee", Prop::Text(128)),
-            ("due", Prop::Date),
+        example: BlockExample {
+            props: Some(r#"{"style":"bullet"}"#),
+            text: Some("First item"),
+        },
+    },
+    BlockTypeSpec {
+        name: "todo",
+        purpose: "Checkable task item with optional assignee, due date, and indent.",
+        has_text: true,
+        rich: true,
+        props: &[
+            PropSpec::opt_default("checked", Prop::Bool, "false"),
+            PropSpec::opt("assignee", Prop::Text(128)),
+            PropSpec::opt("due", Prop::Date),
             // The comment thread whose Ask made this to-do (#6474); the only link to the request.
-            ("thread", Prop::Id),
-            ("indent", INDENT),
+            PropSpec::opt("thread", Prop::Id),
+            PropSpec::opt_default("indent", INDENT, "0"),
         ],
-        "table" => &[
-            ("label", Prop::Text(256)),
-            ("columns", Prop::Custom(columns)),
-            ("header", Prop::Bool),
-            ("density", Prop::Enum(&["roomy", "compact"])),
+        example: BlockExample {
+            props: Some(r#"{"checked":false}"#),
+            text: Some("Ship release"),
+        },
+    },
+    BlockTypeSpec {
+        name: "table",
+        purpose: "Structured table; add rows with `block table PAGE TABLE add-row`.",
+        has_text: false,
+        rich: false,
+        props: &[
+            PropSpec::opt("label", Prop::Text(256)),
+            PropSpec::opt(
+                "columns",
+                Prop::Custom(columns, "array[{id, name, width?, hideNarrow?}]"),
+            ),
+            PropSpec::opt_default("header", Prop::Bool, "true"),
+            PropSpec::opt_default("density", Prop::Enum(&["roomy", "compact"]), "roomy"),
         ],
-        "card" => &[
-            ("variant", Prop::Enum(&["card", "section"])),
-            ("title", Prop::Text(256)),
-            ("meta", Prop::Text(128)),
-            ("collapsible", Prop::Bool),
-            ("collapsed", Prop::Bool),
+        example: BlockExample {
+            props: Some(
+                r#"{"columns":[{"id":"item","name":"Item"},{"id":"owner","name":"Owner"}]}"#,
+            ),
+            text: None,
+        },
+    },
+    BlockTypeSpec {
+        name: "card",
+        purpose: "Grouped container or collapsible section holding child blocks (no nested cards).",
+        has_text: false,
+        rich: false,
+        props: &[
+            PropSpec::opt_default("variant", Prop::Enum(&["card", "section"]), "card"),
+            PropSpec::opt("title", Prop::Text(256)),
+            PropSpec::opt("meta", Prop::Text(128)),
+            PropSpec::opt_default("collapsible", Prop::Bool, "false"),
+            PropSpec::opt_default("collapsed", Prop::Bool, "false"),
         ],
-        "question" => &[
-            ("kind", Prop::Enum(&["single", "multiple", "short"])),
-            ("agent", Prop::Text(128)),
-            ("choices", Prop::Custom(choices)),
-            ("other", Prop::Bool),
-            ("otherMax", Prop::Int(1, 2000)),
-            ("state", Prop::Enum(&["waiting", "answered", "dismissed"])),
-            ("answer", Prop::Text(2000)),
+        example: BlockExample {
+            props: Some(r#"{"title":"Details","collapsible":true}"#),
+            text: None,
+        },
+    },
+    BlockTypeSpec {
+        name: "question",
+        purpose: "Interactive question awaiting a reader's single, multiple, or short answer.",
+        has_text: true,
+        rich: false,
+        props: &[
+            PropSpec::opt_default(
+                "kind",
+                Prop::Enum(&["single", "multiple", "short"]),
+                "single",
+            ),
+            PropSpec::opt("agent", Prop::Text(128)),
+            PropSpec::opt("choices", Prop::Custom(choices, "array[string] (<=20)")),
+            PropSpec::opt_default("other", Prop::Bool, "false"),
+            PropSpec::opt("otherMax", Prop::Int(1, 2000)),
+            PropSpec::opt_default(
+                "state",
+                Prop::Enum(&["waiting", "answered", "dismissed"]),
+                "waiting",
+            ),
+            PropSpec::opt("answer", Prop::Text(2000)),
         ],
-        "callout" => &[
-            (
+        example: BlockExample {
+            props: Some(r#"{"kind":"single","choices":["Ship now","Wait"]}"#),
+            text: Some("Ready to ship?"),
+        },
+    },
+    BlockTypeSpec {
+        name: "callout",
+        purpose: "Highlighted status or notice box with optional label and heading.",
+        has_text: true,
+        rich: true,
+        props: &[
+            PropSpec::opt(
                 "tone",
                 Prop::Enum(&["working", "waiting", "review", "blocked"]),
             ),
-            ("label", Prop::Text(64)),
-            ("heading", Prop::Text(256)),
+            PropSpec::opt("label", Prop::Text(64)),
+            PropSpec::opt("heading", Prop::Text(256)),
         ],
-        "code" => &[("language", Prop::Text(32)), ("filename", Prop::Text(256))],
-        "image" => &[
-            ("images", Prop::Custom(images)),
-            ("files", Prop::Custom(files)),
-            ("layout", Prop::Enum(&["carousel", "grid", "single"])),
-            ("size", Prop::Enum(&["s", "m", "l"])),
-            ("variant", Prop::Enum(&["image", "file"])),
+        example: BlockExample {
+            props: Some(r#"{"tone":"waiting","heading":"Blocked"}"#),
+            text: Some("Waiting on review."),
+        },
+    },
+    BlockTypeSpec {
+        name: "code",
+        purpose: "Monospace code block with optional language and filename.",
+        has_text: true,
+        rich: false,
+        props: &[
+            PropSpec::opt("language", Prop::Text(32)),
+            PropSpec::opt("filename", Prop::Text(256)),
         ],
-        "mockup" => &[
-            ("system", Prop::Text(64)),
-            ("lock", Prop::Text(64)),
-            ("preset", Prop::Enum(&["390", "1440", "custom"])),
-            ("width", Prop::Int(1, 4000)),
-            ("height", Prop::Int(0, 100_000)),
-            ("toolbarLabels", Prop::Text(512)),
-            ("markup", Prop::Custom(markup)),
+        example: BlockExample {
+            props: Some(r#"{"language":"sh"}"#),
+            text: Some("tmt colab ls --json"),
+        },
+    },
+    BlockTypeSpec {
+        name: "image",
+        purpose: "Image gallery or file attachment list (https:// or colab-attachment:).",
+        has_text: false,
+        rich: false,
+        props: &[
+            PropSpec::opt(
+                "images",
+                Prop::Custom(
+                    images,
+                    "array[{src, alt?, caption?, tag?, filename?, status?}]",
+                ),
+            ),
+            PropSpec::opt(
+                "files",
+                Prop::Custom(files, "array[{name, size?, type?, href?}]"),
+            ),
+            PropSpec::opt_default(
+                "layout",
+                Prop::Enum(&["carousel", "grid", "single"]),
+                "single",
+            ),
+            PropSpec::opt_default("size", Prop::Enum(&["s", "m", "l"]), "m"),
+            PropSpec::opt_default("variant", Prop::Enum(&["image", "file"]), "image"),
         ],
-        "work-bundle" => &[
-            ("page", Prop::Id),
-            ("number", Prop::Int(1, u32::MAX as u64)),
-            ("work", Prop::Text(2000)),
-            ("editable", Prop::Bool),
-            ("tickets", Prop::Custom(tickets)),
+        example: BlockExample {
+            props: Some(
+                r#"{"images":[{"src":"https://example.com/preview.png","alt":"Preview"}]}"#,
+            ),
+            text: None,
+        },
+    },
+    BlockTypeSpec {
+        name: "mockup",
+        purpose: "Sandboxed design-system UI mockup rendered from component markup.",
+        has_text: false,
+        rich: false,
+        props: &[
+            PropSpec::opt("system", Prop::Text(64)),
+            PropSpec::opt("lock", Prop::Text(64)),
+            PropSpec::opt_default(
+                "preset",
+                Prop::Enum(&["auto", "390", "1440", "custom"]),
+                "auto",
+            ),
+            PropSpec::opt("width", Prop::Int(1, 4000)),
+            PropSpec::opt("theme", Prop::Enum(&["light", "dark", "both"])),
+            // Legacy (#7244): accepted so stored blocks stay valid; the page fits the content.
+            PropSpec::opt("height", Prop::Int(0, 100_000)),
+            PropSpec::opt("toolbarLabels", Prop::Text(512)),
+            PropSpec::req("markup", Prop::Custom(markup, "string (<=64KiB markup)")),
         ],
-        "page-view" => &[
-            ("label", Prop::Text(128)),
-            ("rows", Prop::Custom(rows)),
-            ("filters", Prop::Custom(filters)),
-            ("columns", Prop::Custom(column_names)),
-            ("sort", Prop::Enum(&["updated", "title"])),
-            ("limit", Prop::Int(1, 200)),
-            (
+        example: BlockExample {
+            props: Some(
+                r#"{"system":"tmt-gui","markup":"<tmt-ui-card heading=\"Preview\"></tmt-ui-card>"}"#,
+            ),
+            text: None,
+        },
+    },
+    BlockTypeSpec {
+        name: "work-bundle",
+        purpose: "Work item summary card linked to a page and optional GitHub tickets.",
+        has_text: false,
+        rich: false,
+        props: &[
+            PropSpec::req("page", Prop::Id),
+            PropSpec::opt("number", Prop::Int(1, u32::MAX as u64)),
+            PropSpec::opt("work", Prop::Text(2000)),
+            PropSpec::opt_default("editable", Prop::Bool, "false"),
+            PropSpec::opt("tickets", Prop::Custom(tickets, "array[{label, href}]")),
+        ],
+        example: BlockExample {
+            props: Some(r#"{"page":"10000000-0000-4000-8000-000000000001","number":1}"#),
+            text: None,
+        },
+    },
+    BlockTypeSpec {
+        name: "page-view",
+        purpose: "Embedded filtered/sorted view over pages or rows.",
+        has_text: false,
+        rich: false,
+        props: &[
+            PropSpec::opt("label", Prop::Text(128)),
+            PropSpec::opt("rows", Prop::Custom(rows, "array[object] (<=200, <=24KiB)")),
+            PropSpec::opt(
+                "filters",
+                Prop::Custom(filters, "array[{field: project|state|owner, value}]"),
+            ),
+            PropSpec::opt(
+                "columns",
+                Prop::Custom(column_names, "array[string] (<=32)"),
+            ),
+            PropSpec::opt_default("sort", Prop::Enum(&["updated", "title"]), "updated"),
+            PropSpec::opt("limit", Prop::Int(1, 200)),
+            PropSpec::opt_default(
                 "groupBy",
                 Prop::Enum(&["state", "project", "owner", "none"]),
+                "none",
             ),
-            ("state", Prop::Enum(&["auto", "loading", "empty", "error"])),
-            ("density", Prop::Enum(&["compact", "comfortable"])),
-            ("selected", Prop::Text(128)),
-            ("selectable", Prop::Bool),
+            PropSpec::opt_default(
+                "state",
+                Prop::Enum(&["auto", "loading", "empty", "error"]),
+                "auto",
+            ),
+            PropSpec::opt_default(
+                "density",
+                Prop::Enum(&["compact", "comfortable"]),
+                "comfortable",
+            ),
+            PropSpec::opt("selected", Prop::Text(128)),
+            PropSpec::opt_default("selectable", Prop::Bool, "false"),
         ],
-        // A chart is data only (#6746): the page draws it, nothing in it is markup or script.
-        "chart" => &[
-            ("kind", Prop::Enum(&["bar", "stacked-bar", "meter"])),
-            ("title", Prop::Custom(chart_title)),
-            ("categories", Prop::Custom(categories)),
-            ("series", Prop::Custom(chart_series)),
-            ("max", Prop::Int(1, 9_007_199_254_740_991)),
+        example: BlockExample {
+            props: Some(r#"{"label":"Open work","sort":"updated"}"#),
+            text: None,
+        },
+    },
+    // A chart is data only (#6746): the page draws it, nothing in it is markup or script.
+    BlockTypeSpec {
+        name: "chart",
+        purpose: "Data chart (bar, stacked-bar, or meter) drawn in the design system.",
+        has_text: false,
+        rich: false,
+        props: &[
+            PropSpec::req("kind", Prop::Enum(&["bar", "stacked-bar", "meter"])),
+            PropSpec::req(
+                "title",
+                Prop::Custom(chart_title, "non-empty string (<=128B)"),
+            ),
+            PropSpec::req(
+                "categories",
+                Prop::Custom(categories, "array[string] (1..=60)"),
+            ),
+            PropSpec::req(
+                "series",
+                Prop::Custom(chart_series, "array[{name, values: (int|null)[]}] (1..=8)"),
+            ),
+            PropSpec::opt_default("max", Prop::Int(1, 9_007_199_254_740_991), "100"),
             // Values are whole numbers; one is shown divided by 10^decimals (625 at 1 is 62.5).
-            ("decimals", Prop::Int(0, 3)),
+            PropSpec::opt_default("decimals", Prop::Int(0, 3), "0"),
         ],
-        // A diagram's text is its Mermaid source (#6746); the page draws only what it admits.
-        "diagram" => &[("title", Prop::Text(128))],
-        _ => &[],
+        example: BlockExample {
+            props: Some(
+                r#"{"kind":"bar","title":"Pass rate (%)","categories":["Mon","Tue"],"series":[{"name":"Pass","values":[625,980]}],"decimals":1}"#,
+            ),
+            text: None,
+        },
+    },
+    // A diagram's text is its Mermaid source (#6746); the page draws only what it admits.
+    BlockTypeSpec {
+        name: "diagram",
+        purpose: "Mermaid diagram (flowchart, sequence, state, gantt, or class) in block text.",
+        has_text: true,
+        rich: false,
+        props: &[PropSpec::opt("title", Prop::Text(128))],
+        example: BlockExample {
+            props: Some(r#"{"title":"Release"}"#),
+            text: Some("flowchart LR\n  A[Build] --> B[Ship]"),
+        },
+    },
+];
+
+const fn type_names<const N: usize>(specs: &[BlockTypeSpec; N]) -> [&'static str; N] {
+    let mut out = [""; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = specs[i].name;
+        i += 1;
     }
+    out
+}
+
+/// The block types a page can insert, derived directly from [`BLOCK_TYPES`].
+pub const TYPES: [&str; 17] = type_names(&BLOCK_TYPES);
+pub const ROW: &str = "row";
+/// The parent of a block that sits on the page itself.
+pub const ROOT: &str = "root";
+
+/// Look up the declarative schema for one insertable block type.
+pub fn type_spec(block_type: &str) -> Option<&'static BlockTypeSpec> {
+    BLOCK_TYPES.iter().find(|spec| spec.name == block_type)
+}
+
+/// A block of this type has text, and may carry marks only when `rich`.
+pub fn has_text(block_type: &str) -> bool {
+    type_spec(block_type).is_some_and(|spec| spec.has_text)
+}
+/// The types a block may change between, keeping its ID, its text and what points at it (#6742).
+pub const RETYPE: [&str; 7] = [
+    "paragraph",
+    "heading",
+    "list",
+    "todo",
+    "quote",
+    "callout",
+    "code",
+];
+
+/// Whether a block of `block_type` may hold the prop `name` with this `value`: a retype keeps a
+/// prop the two types share only when its value is one the new type allows (#6742).
+pub fn keeps_prop(block_type: &str, name: &str, value: &Value) -> bool {
+    schema(block_type)
+        .iter()
+        .find(|prop| prop.name == name)
+        .is_some_and(|prop| check_prop(&prop.kind, value).is_ok())
+}
+
+/// A prop value pages may still hold but no op may write (#6997): progress is counted from the
+/// page's to-dos alone, so a heading cannot be marked done by hand.
+pub fn retired_prop(block_type: &str, name: &str, value: &Value) -> bool {
+    block_type == "heading" && name == "progress" && value == "done"
+}
+
+pub fn rich(block_type: &str) -> bool {
+    type_spec(block_type).is_some_and(|spec| spec.rich)
+}
+
+fn schema(block_type: &str) -> &'static [PropSpec] {
+    type_spec(block_type).map_or(&[], |spec| spec.props)
 }
 
 /// What a type's props may hold in all, as canonical JSON bytes.
@@ -368,7 +773,7 @@ fn check_prop(kind: &Prop, value: &Value) -> Result<()> {
         Prop::Text(max) => plain(value, *max).map(drop),
         Prop::Date => require(date(text(value)?)),
         Prop::Id => id(value).map(drop),
-        Prop::Custom(check) => check(value),
+        Prop::Custom(check, _) => check(value),
     }
 }
 
@@ -377,16 +782,20 @@ pub fn validate_props(block_type: &str, props: &Value) -> Result<()> {
     let map = object(props)?;
     require(canonical(props)?.len() <= props_bytes(block_type))?;
     for (key, value) in map {
-        let (_, kind) = schema(block_type)
+        let prop = schema(block_type)
             .iter()
-            .find(|(name, _)| name == key)
+            .find(|prop| prop.name == key)
             .ok_or(Invalid)?;
-        check_prop(kind, value)?;
+        check_prop(&prop.kind, value)?;
     }
     // A mockup draws nothing without its markup, a work card nothing without its page, and a chart
     // nothing without its kind, title and data.
     match block_type {
         "mockup" => require(map.contains_key("markup")),
+        // A topic is an H2 (#7243).
+        "heading" if map.get("topic") == Some(&Value::Bool(true)) => {
+            require(map.get("level").is_none_or(|level| level == 2))
+        }
         "work-bundle" => require(map.contains_key("page")),
         "chart" => chart(map),
         _ => Ok(()),
@@ -503,6 +912,47 @@ mod tests {
         assert!(invalid.len() > 50);
         for case in invalid {
             assert!(validate(&case["blocks"]).is_err(), "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn every_admitted_type_is_in_catalog_and_every_example_passes_admission() {
+        let mut seen = std::collections::BTreeSet::new();
+        assert_eq!(BLOCK_TYPES.len(), TYPES.len());
+        for (index, spec) in BLOCK_TYPES.iter().enumerate() {
+            assert_eq!(TYPES[index], spec.name);
+            assert!(seen.insert(spec.name), "duplicate type {}", spec.name);
+            assert!(!spec.purpose.is_empty(), "empty purpose for {}", spec.name);
+            let mut op = json!({
+                "op": "insert",
+                "id": format!("20000000-0000-4000-8000-{:012x}", index + 1),
+                "type": spec.name,
+            });
+            if let Some(props) = spec.example.props {
+                let parsed: Value = serde_json::from_str(props)
+                    .unwrap_or_else(|err| panic!("{} example props JSON: {err}", spec.name));
+                op["props"] = parsed;
+            }
+            if let Some(text) = spec.example.text {
+                op["text"] = json!(text);
+            }
+            let applied = crate::blocks::ops::apply(
+                &empty(),
+                &json!({ "ops": [op] }),
+                &json!({ "timeMs": 1_700_000_000_000u64 }),
+            )
+            .unwrap_or_else(|err| panic!("{} example rejected by admission: {err:?}", spec.name));
+            validate(&applied.next).unwrap_or_else(|err| {
+                panic!("{} example failed schema validate: {err:?}", spec.name)
+            });
+            let entry = spec.to_json();
+            assert_eq!(entry["type"], spec.name);
+            assert_eq!(entry["hasText"], spec.has_text);
+            assert!(
+                entry["example"]["command"]
+                    .as_str()
+                    .is_some_and(|cmd| cmd.contains(&format!("--type {}", spec.name)))
+            );
         }
     }
 }

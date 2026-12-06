@@ -121,6 +121,26 @@ for (const deviceDraft of [false, true])
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(draftValue);
   });
 
+test('a replacement owner session retries a held draft read and offers the old typing once', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(async (value) => {
+    const path = '/test/page-reentry-browser.tsx';
+    await (await import(/* @vite-ignore */ path)).mount({ mode: 'owner-read-replaced', value });
+  }, draftValue);
+  await app(page).getByRole('link', { name: 'Alpha plan' }).click();
+  await page.evaluate(() => window.fixtureOwnerDraftRead);
+  const notice = app(page).locator('.deleted-draft-notice').getByRole('status');
+  await expect(notice).toHaveCount(0);
+
+  await page.evaluate(() => window.fixtureReplaceDraftAdmission?.());
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText(draftValue.trim());
+  await expect(app(page).getByText('Text already on the page.', { exact: true })).toBeVisible();
+  await expect(app(page).getByRole('button', { name: 'Keep and continue' })).toBeEnabled();
+});
+
 test('a missing old draft key shows the recovery notice and preserves the sealed draft', async ({
   page,
 }) => {

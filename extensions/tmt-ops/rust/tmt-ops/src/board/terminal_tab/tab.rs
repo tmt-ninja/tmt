@@ -63,6 +63,7 @@ pub(in crate::board) enum FrameMenu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::board) enum FrameHit {
     Back,
+    Rename,
     Menu(FrameMenu),
     Resume,
     Relaunch(RelaunchKind),
@@ -305,6 +306,13 @@ impl Tab {
 
     pub(in crate::board) fn add_hit(&self, area: Rect, hit: FrameHit) {
         self.hits.borrow_mut().push((area, hit));
+    }
+
+    pub(in crate::board) fn rename_drawn(&self) -> bool {
+        self.hits
+            .borrow()
+            .iter()
+            .any(|(_, hit)| *hit == FrameHit::Rename)
     }
 
     /// Where the header drew `menu`'s button, so the menu opens under it.

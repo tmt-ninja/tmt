@@ -6,7 +6,7 @@
   overflow: hidden;
   height: 12px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-pill);
   background: var(--tmt-ui-surface-paper);
 }
 .tmt-ui-meter-fill {

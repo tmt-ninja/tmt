@@ -285,3 +285,21 @@ fn process_probe_failures_keep_their_kind_in_the_caller_result() {
         if error.kind == CommandFailure::Timeout)
     );
 }
+
+/// #7362: a hook's host read never outlives the hook; the 3 s cap only tightens it.
+#[test]
+fn a_hook_host_read_stays_within_the_hook_deadline() {
+    let hook = Instant::now() + Duration::from_millis(200);
+    let probe = Probe::new([Ok("42 41 /bin/sh\n41 1 codex\n"), Ok("codex --yolo\n")]);
+    let caller = CodexCaller::new(
+        &probe,
+        CallerEnvironment {
+            thread_id: Some(SESSION.into()),
+            process_id: 42,
+        },
+    );
+    assert!(caller.observe_host_until(hook).unwrap().is_some());
+    let calls = probe.calls.borrow();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|(_, deadline)| *deadline <= hook));
+}

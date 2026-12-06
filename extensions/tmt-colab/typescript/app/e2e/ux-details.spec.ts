@@ -44,7 +44,7 @@ for (const width of [1440, 390])
       const input = page.getByRole('combobox', { name: 'Message', exact: true });
       await input.fill('Review this page.');
       await expect(
-        page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+        page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
       ).toBeEnabled();
       await shot('1-ready-send');
 
@@ -100,8 +100,14 @@ for (const width of [1440, 390])
       await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
       await multi.fill('@alpha @beta Review this page.');
       await multi.press('Enter');
-      await expect(page.getByTestId('ask-state')).toHaveCount(2);
-      if (phase === 'after') await expect(page.getByTestId('ask-state').last()).toHaveText('Sent');
+      if (phase === 'before') await expect(page.getByTestId('ask-state')).toHaveCount(2);
+      else {
+        await expect(page.getByTestId('ask-state')).toHaveCount(0);
+        await expect(page.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText([
+          'Waiting for approval',
+          'beta is working on a reply',
+        ]);
+      }
       await shot('5-recipient-status');
 
       await page.goto('/');
@@ -136,7 +142,9 @@ for (const width of [1440, 390])
         mimeType: 'image/webp',
         buffer: Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64'),
       });
-      await page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await page
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       const row = page.getByTestId('message-attachment');
       await expect(row).toBeVisible();
       if (phase === 'after') {

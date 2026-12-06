@@ -145,14 +145,24 @@ impl App {
 
     /// The key bound to `member-back`, as the board writes keys.
     pub(in crate::board) fn member_back_label(&self) -> String {
+        if let Some(keys) = &self.driver_keys
+            && keys.driver == crate::config::KeyDriver::Hosted
+            && keys.configured
+            && let Some(key) = &keys.return_key
+        {
+            return key.clone();
+        }
         let bindings = self.workspace_bindings();
-        let mut keys: Vec<_> = bindings
+        // The first bound key by its name, shown with its label (ctrl-g as ^G).
+        bindings
             .iter()
             .filter(|(_, action)| action.verb == Verb::Ui(OpsUiAction::MemberBack))
-            .map(|(key, _)| crate::board::view::footer::key_label(key).to_owned())
-            .collect();
-        keys.sort();
-        keys.into_iter().next().unwrap_or_else(|| "Ctrl-g".into())
+            .map(|(key, _)| key.as_str())
+            .min()
+            .map_or_else(
+                || "Ctrl-g".into(),
+                |key| crate::board::view::footer::key_label(key).to_owned(),
+            )
     }
 
     /// Every roster member by name, with the state its dot shows: waiting or blocked when its
@@ -311,6 +321,20 @@ impl App {
 
     /// The key is bound to `member-back` (Ctrl-g by default). It never reaches the member.
     pub(in crate::board) fn back_key(&self, key: KeyEvent) -> bool {
+        if self
+            .driver_keys
+            .as_ref()
+            .is_some_and(|keys| keys.driver == crate::config::KeyDriver::Hosted && keys.configured)
+        {
+            return matches!(
+                self.hosted_key_action(key),
+                Some(
+                    crate::config::KeyAction::GoToBoard
+                        | crate::config::KeyAction::Back
+                        | crate::config::KeyAction::Popup
+                )
+            );
+        }
         event_name(key).is_some_and(|name| {
             self.workspace_bindings()
                 .get(&name)
@@ -318,8 +342,19 @@ impl App {
         })
     }
 
-    /// While the frame is up every key is the program's, byte for byte, except the back key; a
-    /// dialog or a menu takes its own keys first.
+    fn hosted_key_action(&self, key: KeyEvent) -> Option<&crate::config::KeyAction> {
+        let keys = self
+            .driver_keys
+            .as_ref()
+            .filter(|keys| keys.driver == crate::config::KeyDriver::Hosted && keys.configured)?;
+        let name = event_name(key)?;
+        keys.settings
+            .entries()
+            .find_map(|(_, key)| (key.event_name() == name).then_some(&key.action))
+    }
+
+    /// A dialog or menu takes its own keys first. The back key and the extra terminal's drawn
+    /// rename key belong to the board. Other keys go to the program.
     pub(in crate::board) fn frame_key(
         &mut self,
         key: KeyEvent,
@@ -328,11 +363,23 @@ impl App {
         if self.back_key(key) {
             return Some((self.close_member_frame(), TerminalKeyOwner::Board));
         }
+        if let Some(crate::config::KeyAction::Command(argv)) = self.hosted_key_action(key) {
+            return Some((
+                Effect::Act(super::super::app::Request::Run(argv.clone())),
+                TerminalKeyOwner::Board,
+            ));
+        }
         if let Some(dialog) = self.frame_dialog() {
             return Some((self.dialog_key(dialog, key), TerminalKeyOwner::Board));
         }
         if let Some(menu) = self.terminal.menu() {
             return Some((self.frame_menu_key(menu, key), TerminalKeyOwner::Board));
+        }
+        if key.code == KeyCode::Char('e')
+            && key.modifiers.is_empty()
+            && self.terminal.rename_drawn()
+        {
+            return Some((self.frame_act(FrameHit::Rename), TerminalKeyOwner::Board));
         }
         if self
             .terminal_view()
@@ -522,6 +569,7 @@ impl App {
         };
         match hit {
             FrameHit::Back => self.close_member_frame(),
+            FrameHit::Rename => self.open_terminal_rename(&identity),
             FrameHit::Menu(menu) => {
                 let open = self.terminal.menu() != Some(menu);
                 self.terminal.set_menu(open.then_some(menu));

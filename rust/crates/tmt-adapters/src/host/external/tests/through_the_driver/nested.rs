@@ -537,11 +537,17 @@ fn a_nested_caller_reads_one_pinned_chain_and_one_tmux_pane() {
     );
 }
 
-/// Counts the pinned reads a runner is asked for, and runs everything.
+/// Counts pinned-chain reads. A native link read no longer marks one: the plain caller
+/// chain reads links natively too (#6705), so the count comes from the pinned reader itself.
 #[derive(Clone)]
 struct Counting<R> {
     inner: R,
-    pinned: Rc<RefCell<usize>>,
+}
+
+impl<R> Counting<R> {
+    fn pinned() -> usize {
+        crate::process::ancestry::PINNED_READS.with(std::cell::Cell::get)
+    }
 }
 
 impl<R: CommandRunner> CommandRunner for Counting<R> {
@@ -550,19 +556,10 @@ impl<R: CommandRunner> CommandRunner for Counting<R> {
         pid: u64,
         deadline: Instant,
     ) -> Option<crate::process::ancestry::ProcessLink> {
-        *self.pinned.borrow_mut() += 1;
         self.inner.process_link(pid, deadline)
     }
 
     fn execute(&self, request: CommandRequest<'_>) -> Result<CommandOutput, CommandError> {
-        let args: Vec<_> = request
-            .args
-            .iter()
-            .map(|arg| arg.to_string_lossy())
-            .collect();
-        if args.iter().any(|arg| arg == "ppid=") && args.iter().any(|arg| arg == "lstart=") {
-            *self.pinned.borrow_mut() += 1;
-        }
         self.inner.execute(request)
     }
 }
@@ -633,8 +630,8 @@ fn a_caller_named_by_one_host_or_none_reads_no_pinned_chain() {
     let chain = ancestors();
     let counting = |pane| Counting {
         inner: Nested { pane },
-        pinned: Rc::default(),
     };
+    let before = Counting::<Nested>::pinned();
     let external = counting(None);
     let (pid, _) = live();
     let host = choose(
@@ -645,7 +642,7 @@ fn a_caller_named_by_one_host_or_none_reads_no_pinned_chain() {
         false,
     );
     assert_eq!(host.unwrap(), HostKind::External(fake()));
-    assert_eq!(*external.pinned.borrow(), 0);
+    assert_eq!(Counting::<Nested>::pinned(), before);
     let builtin = counting(Some(chain[0]));
     let caller = CallerEnvironment {
         tmux: Some("/tmp/nest.sock,1,0".into()),
@@ -665,7 +662,7 @@ fn a_caller_named_by_one_host_or_none_reads_no_pinned_chain() {
         (host.primary, host.pinned_caller_pane()),
         (HostKind::Tmux, None)
     );
-    assert_eq!(*builtin.pinned.borrow(), 0);
+    assert_eq!(Counting::<Nested>::pinned(), before);
 }
 
 #[test]
@@ -680,12 +677,19 @@ fn a_failed_cleanup_is_an_error_of_its_own() {
     }
 }
 
+/// A selection budget no loaded test runner exhausts (#7151). These cases spawn the fake
+/// driver for real, and an ordinary command reads a spent budget as doubt, which keeps tmux:
+/// under the 1 s production budget a slow runner turned an expected Herdr answer into tmux.
+/// The budget itself is tested by its own cases ("the 1 s budget", the passed deadline).
+const SELECTION: Duration = Duration::from_secs(60);
+
 /// The host an ordinary command picks for the caller in `world`: the fake
 /// host's variable, whose driver answers `pane`, and the tmux variables `env`.
 /// A selection read that fails to clean up is an error and chooses no host.
 fn ordinary_result(world: &World, pane: Pane, env: TmuxEnv) -> Result<HostKind, HostError> {
     with_caller(pane, env, CALLER, false, |environment, records| {
-        crate::host::Host::for_caller_with_drivers(environment, world.clone(), records)
+        let deadline = Instant::now() + SELECTION;
+        crate::host::Host::for_caller_within(environment, world.clone(), records, deadline)
             .map(|host| host.primary)
     })
 }
@@ -791,7 +795,7 @@ fn a_changed_process_up_to_the_external_pane_keeps_tmux() {
         |environment, records| {
             let host = crate::host::Host::of(HostKind::Tmux, herdr_in_tmux()).with_drivers(records);
             assert!(
-                host.nearest_nested_external(environment, Instant::now() + Duration::from_secs(1))
+                host.nearest_nested_external(environment, Instant::now() + SELECTION)
                     .unwrap()
                     .is_some()
             );
@@ -919,7 +923,7 @@ fn a_failed_cleanup_in_host_selection_chooses_no_host() {
             CALLER,
             false,
             |environment, records| {
-                let deadline = Instant::now() + Duration::from_secs(1);
+                let deadline = Instant::now() + SELECTION;
                 crate::host::Host::for_caller_within(environment, world.clone(), records, deadline)
                     .map(|host| host.primary)
             },

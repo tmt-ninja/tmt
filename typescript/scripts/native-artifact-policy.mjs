@@ -128,7 +128,8 @@ export function selectNativeArtifact(
   const declaration =
     product !== 'cli' && product !== 'driver-herdr' && assets.includes('TMT-USES.json');
   const carried = companionFiles(product).filter((companion) => assets.includes(companion));
-  const hosted = product === 'colab' && (release || assets.includes(hostedRoot));
+  // Earlier Colab manifests may still declare this tree; validate it when it is present.
+  const hosted = product === 'colab' && assets.includes(hostedRoot);
   assert.deepEqual(
     assets.sort(),
     [

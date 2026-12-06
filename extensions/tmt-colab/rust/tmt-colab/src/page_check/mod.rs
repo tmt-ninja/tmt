@@ -9,7 +9,7 @@
 
 mod anchors;
 mod design;
-pub use design::{design_message, space_findings};
+pub use design::{design_message, release_tokens, space_findings};
 mod group;
 mod hints;
 mod image;
@@ -619,6 +619,35 @@ fn inspect(tree: &tree::Tree) -> Report {
         ..Report::default()
     };
     question::check(tree, &ordinals, &mut report);
+    for &(id, ordinal) in &ordinals {
+        if tree.name(id) != "code"
+            || !tree.attr(id, "class").is_some_and(|classes| {
+                classes
+                    .split_ascii_whitespace()
+                    .any(|class| class == "language-mermaid")
+            })
+            || !tree.parent_element(id).is_some_and(|pre| {
+                tree.name(pre) == "pre"
+                    && tree.parent_element(pre).is_some_and(|figure| {
+                        tree.name(figure) == "figure" && tree.attr(figure, "data-diagram").is_some()
+                    })
+            })
+        {
+            continue;
+        }
+        if let Some(finding) = crate::blocks::diagram::check(&tree.text(id)) {
+            report.findings.push(Finding {
+                fix: None,
+                element: "code".into(),
+                ordinal,
+                id: None,
+                line: tree.line(id),
+                severity: Severity::Warning,
+                code: finding.code,
+                questions_skipped: None,
+            });
+        }
+    }
     let images: Vec<(tree::Id, usize)> = ordinals
         .iter()
         .copied()
@@ -666,6 +695,7 @@ pub fn codes() -> Vec<&'static str> {
         "question-marker-misplaced",
         "question-choice-description-invalid",
     ];
+    codes.extend(crate::blocks::diagram::CODES);
     codes.extend(question::RULES.iter().map(|(code, _)| *code));
     codes.extend(group::RULES.iter().map(|(code, _)| *code));
     codes.extend(group::LABEL_CODES);

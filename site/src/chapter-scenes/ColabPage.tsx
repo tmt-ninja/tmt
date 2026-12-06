@@ -9,10 +9,10 @@ import { Window } from "../scenes/Window";
 // with every comment in.
 const COMMENTS = 4;
 const WHO = [
-  { name: "builder", machine: 0, tone: "text-t-link", edge: "border-l-(--t-link)" },
-  { name: "tester", machine: 1, tone: "text-t-link", edge: "border-l-(--t-link)" },
-  { name: "Mei", machine: 2, tone: "text-t-working", edge: "border-l-(--t-working)" },
-  { name: "docs", machine: 2, tone: "text-t-review", edge: "border-l-(--t-review)" },
+  { name: "builder", tone: "text-t-link", edge: "border-l-(--t-link)" },
+  { name: "tester", tone: "text-t-link", edge: "border-l-(--t-link)" },
+  { name: "reviewer", tone: "text-t-link", edge: "border-l-(--t-link)" },
+  { name: "docs", tone: "text-t-review", edge: "border-l-(--t-review)" },
 ];
 
 export function ColabPage() {
@@ -86,12 +86,7 @@ export function ColabPage() {
                 key={text}
                 className={`animate-[grow_0.35s_ease-out] border-l-[3px] py-1 pl-2.5 text-[13px] leading-snug motion-reduce:animate-none ${WHO[k].edge}`}
               >
-                <b className={`block font-mono text-[11px] ${WHO[k].tone}`}>
-                  {WHO[k].name}
-                  <em className="ml-1.5 font-normal text-t-dim not-italic">
-                    {colab.machines[WHO[k].machine]}
-                  </em>
-                </b>
+                <b className={`block font-mono text-[11px] ${WHO[k].tone}`}>{WHO[k].name}</b>
                 {text}
               </div>
             ))}
@@ -107,19 +102,6 @@ export function ColabPage() {
           </div>
         </div>
       </Window>
-      <ol className="m-0 mt-3.5 grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-3">
-        {colab.roadmap.map((step, k) => (
-          <li
-            key={step.title}
-            className={`border-t-[3px] pt-2 text-[13.5px] leading-snug ${
-              k === 0 ? "border-waiting text-text" : "border-rule text-muted"
-            }`}
-          >
-            <b className="block font-mono text-text">{step.title}</b>
-            {step.text}
-          </li>
-        ))}
-      </ol>
     </div>
   );
 }

@@ -274,65 +274,24 @@ fn accepted(id: &str, intent: &Intent, receipt: &Value) -> Result<Value, RemoteE
 
 pub struct Operations {
     core: CoreClient,
-    cloud_identity: Arc<dyn crate::core::CloudIdentityQuery>,
-    cloud_final: Arc<dyn crate::core::CloudFinalDelivery>,
     stop: Arc<AtomicBool>,
     input_limit: usize,
     /// Unconfirmed cleanup forbids another write until restart acquires the child-held lease.
     retry_safe: AtomicBool,
     management: Option<Arc<crate::devices::Devices>>,
-    member_observations: Arc<dyn crate::members::observations::MemberObservationSource>,
-    owner_invitations: Arc<dyn crate::management::invitation_requests::OwnerInvitationPort>,
-    firestore: Arc<dyn crate::readiness::FirestoreEvidenceSource>,
 }
 impl Operations {
     pub fn new(core: CoreClient, stop: Arc<AtomicBool>, input_limit: usize) -> Self {
         Self {
-            cloud_identity: Arc::new(core.clone()),
-            cloud_final: Arc::new(core.clone()),
             core,
             stop,
             input_limit,
             retry_safe: AtomicBool::new(true),
             management: None,
-            member_observations: Arc::new(crate::members::observations::NoMemberObservations),
-            owner_invitations: Arc::new(crate::management::invitation_requests::NoOwnerInvitations),
-            firestore: Arc::new(crate::readiness::NotConfigured),
         }
-    }
-    /// Composition port for the public UUID-pinned Core query; never supplied by wire input.
-    pub fn with_cloud_identity(mut self, query: Arc<dyn crate::core::CloudIdentityQuery>) -> Self {
-        self.cloud_identity = query;
-        self
-    }
-    pub fn with_cloud_final(mut self, delivery: Arc<dyn crate::core::CloudFinalDelivery>) -> Self {
-        self.cloud_final = delivery;
-        self
     }
     pub fn with_management(mut self, devices: Arc<crate::devices::Devices>) -> Self {
         self.management = Some(devices);
-        self
-    }
-    pub fn with_owner_invitations(
-        mut self,
-        source: Arc<dyn crate::management::invitation_requests::OwnerInvitationPort>,
-    ) -> Self {
-        self.owner_invitations = source;
-        self
-    }
-    pub fn with_member_observations(
-        mut self,
-        source: Arc<dyn crate::members::observations::MemberObservationSource>,
-    ) -> Self {
-        self.member_observations = source;
-        self
-    }
-    /// Shares the same recorded-evidence owner as the optional control status view.
-    pub fn with_firestore(
-        mut self,
-        evidence: Arc<dyn crate::readiness::FirestoreEvidenceSource>,
-    ) -> Self {
-        self.firestore = evidence;
         self
     }
     fn api(&self, input: &[u8]) -> Result<Value, RemoteError> {
@@ -347,83 +306,12 @@ impl Operations {
         }
         result
     }
-    /// Local reads for the serving worker; no provider traffic and no new dispatch.
-    pub(crate) fn cloud_final_for(
-        &self,
-        store: &mut Store,
-        grant: &Grant,
-        machine: &str,
-        operation: &str,
-    ) -> Result<Option<crate::cloud_inbox::finals::Final>, RemoteError> {
-        let (tx, now) = store.authorized_at(grant, now_ms)?;
-        let final_id = crate::cloud_inbox::finals::id(operation)?;
-        let attempted: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM cloud_transport WHERE peer_id=?1 AND kind='outbox' AND id=?2 AND attempted=1)",
-            [machine, &final_id], |row| row.get(0),
-        ).map_err(database)?;
-        if attempted {
-            return Ok(None);
-        }
-        let request = crate::cloud_inbox::finals::mapped_request(&tx, grant, operation, now)?;
-        let detail = self.api(
-            json!({"version":1,"operation":"requests.show",
-            "input":{"requestId":request}})
-            .to_string()
-            .as_bytes(),
-        )?;
-        let result = result_state(&request, Ok(detail), false)?;
-        let final_value = if result["state"] == "replied" {
-            let final_value = crate::cloud_inbox::finals::Final {
-                version: 1,
-                operation_id: operation.into(),
-                request_id: request,
-                response: result["message"].as_str().ok_or_else(invalid)?.into(),
-            };
-            final_value.validate()?;
-            Some(final_value)
-        } else {
-            None
-        };
-        tx.commit().map_err(database)?;
-        Ok(final_value)
-    }
     pub(crate) fn append(&self, permit: &MessagePermit) -> Result<Vec<u8>, RemoteError> {
         let operation = permit.message.envelope().operation;
-        if operation == "squads.summary" {
-            return crate::squads::store::receive(permit);
-        }
-        if operation == "final" {
-            if !self.retry_safe.load(Ordering::Acquire) {
-                return Err(RemoteError::new(
-                    "REMOTE_CLOSED",
-                    "Core cleanup is unconfirmed; restart the serving owner before another write.",
-                ));
-            }
-            let result =
-                crate::cloud_inbox::finals::deliver(permit, self.cloud_final.as_ref(), &self.stop);
-            if result
-                .as_ref()
-                .is_err_and(|error| error.code == "REMOTE_CORE_UNCERTAIN")
-            {
-                self.retry_safe.store(false, Ordering::Release);
-            }
-            return result;
-        }
-        if permit.cloud() && operation == "check" {
-            // Core's atomic UUID-pinned query arrives in #4536. Never use the local
-            // legacy list/name lookup for cloud delivery while that seam is absent.
-            return Err(RemoteError::new(
-                "REMOTE_CLOUD_UPGRADE_REQUIRED",
-                "Upgrade Remote and Core to use this cloud operation; pairing is unchanged.",
-            ));
-        }
         if operation.starts_with("remote.") {
             return crate::management::append(
                 permit,
                 self.management.as_deref().ok_or_else(invalid)?,
-                self.firestore.as_ref(),
-                self.member_observations.as_ref(),
-                self.owner_invitations.as_ref(),
             );
         }
         if operation == "capabilities" {
@@ -440,11 +328,12 @@ impl Operations {
                 "requests.show",
                 "result",
             ];
-            if permit.cloud() && permit.grant.permits_scope("agents.read") {
-                supported.push("squads.summary");
-            }
             if permit.owner_browser() && permit.grant.permits_scope("talk") {
-                supported.push("requests.sendNow");
+                supported.extend([
+                    "requests.sendNow",
+                    "terminalSends.list",
+                    "terminalSends.answer",
+                ]);
             }
             if self.management.is_some() && permit.owner_browser() {
                 supported.extend([
@@ -462,17 +351,15 @@ impl Operations {
                     "remote.members.sending",
                     "remote.members.revoke",
                     "remote.name.set",
-                    "remote.invites.create",
-                    "remote.invites.list",
-                    "remote.invites.cancel",
-                    "remote.invites.pending",
-                    "remote.invites.confirm",
                 ]);
             }
             return permit.response(&json!({"version":1,"profile":"local-v1","binding":"loopback-http",
                 "operations":supported,"limits":{"inputBytes":self.input_limit,"outputBytes":crate::core::OUTPUT_LIMIT,
                     "callsPerDevicePerMinute":crate::budgets::CALLS,"newSendsPerDevicePerMinute":crate::budgets::SENDS,
                     "outstandingHeldPerDevice":crate::budgets::HELDS,"approvalsPerRecipientPerMinute":crate::budgets::APPROVALS}}));
+        }
+        if operation.starts_with("terminalSends.") {
+            return self.terminal_sends(permit);
         }
         if crate::admission::RemoteOperation::parse(operation).is_some_and(|operation| {
             matches!(
@@ -492,58 +379,15 @@ impl Operations {
                 if value.input.operation_id != permit.message.envelope().id {
                     return Err(invalid());
                 }
-                if permit.cloud()
-                    && (value.input.expected_name.is_none() || value.created_at_ms.is_none())
-                {
-                    return Err(crate::cloud_command::upgrade());
-                }
-                if !permit.cloud()
-                    && (value.input.expected_name.is_some() || value.created_at_ms.is_some())
-                {
+                if value.input.expected_name.is_some() || value.created_at_ms.is_some() {
                     return Err(invalid());
-                }
-                if value.input.expected_name.as_ref().is_some_and(|name| {
-                    name.is_empty() || name.len() > 128 || name.chars().any(char::is_control)
-                }) {
-                    return Err(invalid());
-                }
-                if value.input.recipient_ids.is_empty() {
-                    // Recover an adopted UUID rather than resolving a name again after a rename.
-                    let known = match permit.with_store(|store| {
-                        store.owned(&permit.grant, &value.input.operation_id, now_ms()?)
-                    }) {
-                        Ok(owned) => Some(owned),
-                        Err(error)
-                            if error.owned_read()
-                                == Some(crate::error::OwnedReadFailure::Unavailable) =>
-                        {
-                            None
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    let (ids, name) = if let Some(known) = known {
-                        let intent =
-                            frozen_dispatch(known.frozen.as_deref().ok_or_else(invalid)?)?.input;
-                        (intent.recipient_ids, intent.expected_name)
-                    } else {
-                        let target = self.core.cloud_target(
-                            value.input.expected_name.as_deref().ok_or_else(invalid)?,
-                            &self.stop,
-                        )?;
-                        (vec![target.id], Some(target.name))
-                    };
-                    value.input.recipient_ids = ids;
-                    value.input.expected_name = name;
                 }
                 permits(&permit.grant, &value.input)?;
                 value.input.message =
                     format!("[remote: {}]\n{}", permit.grant.name, value.input.message);
-                let mut wire = json!({"version":1,"operation":"dispatch.create","originator":"anonymous",
+                let wire = json!({"version":1,"operation":"dispatch.create","originator":"anonymous",
                     "input":{"operationId":value.input.operation_id,"recipientIds":value.input.recipient_ids,
                     "message":value.input.message,"kind":value.input.kind}});
-                if let Some(name) = value.input.expected_name {
-                    wire["input"]["expectedName"] = json!(name);
-                }
                 let frozen = wire.to_string().into_bytes();
                 if frozen.len() > self.input_limit {
                     return Err(invalid());
@@ -900,6 +744,52 @@ impl Operations {
         let reply = self.send_now_reply(&input.request_id, answer);
         permit.response(&reply)
     }
+    /// `terminalSends.list` and `terminalSends.answer` (#7184): the person's Allow or Deny for a
+    /// line an agent asked to type into a member's terminal. Refused here, with Core never
+    /// called, unless the grant is the owner's own browser. The answer carries this device's
+    /// name as where it was given, never a client's claim; Core answers each send once, so a
+    /// retry after an unknown outcome reads `TERMINAL_SEND_NOT_OPEN` and the list or the
+    /// request shows what happened. Its audit row commits with the call.
+    fn terminal_sends(&self, permit: &MessagePermit) -> Result<Vec<u8>, RemoteError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Answer {
+            send_id: String,
+            allow: bool,
+        }
+        if !permit.owner_browser() {
+            return Err(RemoteError::new(
+                "REMOTE_SCOPE_DENIED",
+                "Allowing a terminal line is for the owner's own browser.",
+            ));
+        }
+        let operation = permit.message.envelope().operation;
+        let reply = if operation == "terminalSends.list" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Empty {}
+            read_input::<Empty>(permit)?;
+            let ask = json!({"version":1,"operation":"terminalSends.list","input":{}});
+            self.api(ask.to_string().as_bytes())
+        } else {
+            let input: Answer = read_input(permit)?;
+            let reference = request_reference(&input.send_id)?;
+            let digest = crate::journal::intent(&permit.message)?;
+            let ask = json!({"version":1,"operation":"terminalSends.answer",
+                "input":{"sendId":input.send_id,"allow":input.allow,"via":permit.grant.name}});
+            permit.with_store(|store| {
+                store.terminal_send_answer(
+                    &permit.grant,
+                    permit.message.envelope().id,
+                    &reference,
+                    &digest,
+                    now_ms,
+                    || self.api(ask.to_string().as_bytes()),
+                )
+            })?
+        };
+        permit.response(&reply?)
+    }
     /// What the ask came to, from Core's own answers and never a guess: `sent` only when Core
     /// typed it; `refused` with Core's code when it typed nothing; `unconfirmed` when it may have
     /// typed it, which includes every failure on this side of the call (a timeout, an interruption,
@@ -978,12 +868,8 @@ impl Operations {
     fn resolve(&self, frozen: &[u8], retry: bool, grant: &Grant) -> Result<Value, RemoteError> {
         let intent = frozen_dispatch(frozen)?.input;
         let id = &intent.operation_id;
-        if let Some(name) = &intent.expected_name
-            && let Err(error) =
-                self.cloud_identity
-                    .identity_show(&intent.recipient_ids[0], name, &self.stop)
-        {
-            return Ok(json!({"state":"refused","operationId":id,"reason":error.code}));
+        if intent.expected_name.is_some() {
+            return Ok(json!({"state":"refused","operationId":id,"reason":"REMOTE_CLOSED"}));
         }
         let show = json!({"version":1,"operation":"dispatch.show","input":{"operationId":id}});
         match self.api(show.to_string().as_bytes()) {
@@ -996,17 +882,7 @@ impl Operations {
                 if !grant.live_at(now_ms()?) {
                     return Err(RemoteError::new("REMOTE_CLOSED", "Device authority ended."));
                 }
-                let core_wire = if intent.expected_name.is_some() {
-                    let mut value: Value = serde_json::from_slice(frozen).map_err(|_| invalid())?;
-                    value["input"]
-                        .as_object_mut()
-                        .ok_or_else(invalid)?
-                        .remove("expectedName");
-                    serde_json::to_vec(&value).map_err(|_| invalid())?
-                } else {
-                    frozen.to_vec()
-                };
-                match self.api(&core_wire) {
+                match self.api(frozen) {
                     Ok(receipt) => accepted(id, &intent, &receipt),
                     Err(error) if error.code == "DISPATCH_INVALID" => {
                         Ok(json!({"state":"refused","operationId":id,"reason":error.code}))
@@ -1085,6 +961,37 @@ impl Store {
                 operation: "requests.sendNow",
                 operation_id: None,
                 resources: &[request.to_owned()],
+                digest,
+                revision: grant.revision,
+                decision: "dispatching",
+                code: "",
+            },
+        )?;
+        let result = action();
+        tx.commit().map_err(database)?;
+        Ok(result)
+    }
+    /// The person's answer to a terminal send is ordered against revocation like send-now:
+    /// authority and the audit row commit with the bounded core call.
+    pub(crate) fn terminal_send_answer<T>(
+        &mut self,
+        grant: &Grant,
+        envelope: &str,
+        send: &str,
+        digest: &[u8],
+        clock: impl FnOnce() -> Result<u64, RemoteError>,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, RemoteError> {
+        let (tx, now) = self.authorized_at(grant, clock)?;
+        audit::append(
+            &tx,
+            audit::AuditMetadata {
+                time: now,
+                client: &grant.client_id,
+                request: envelope,
+                operation: "terminalSends.answer",
+                operation_id: None,
+                resources: &[send.to_owned()],
                 digest,
                 revision: grant.revision,
                 decision: "dispatching",

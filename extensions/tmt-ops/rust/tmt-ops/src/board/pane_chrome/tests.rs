@@ -6,15 +6,15 @@ use tmt_cli_style::Depth;
 mod routing;
 
 #[test]
-fn digest_panes_share_focus_chrome_without_stacked_rules_or_a_false_back_hint() {
-    use crate::board::{app::Effect, shell::OpsTab};
+fn activity_sections_stay_bounded_without_stacked_rules_or_a_false_back_hint() {
+    use crate::board::{app::Effect, orchestration::Section, shell::OpsTab};
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     for depth in [Depth::TrueColor, Depth::None] {
         for (width, height) in [(80, 36), (100, 35), (100, 36), (100, 37), (160, 36)] {
             let mut app = app(depth);
             app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
-            assert_eq!(app.shell.tab, OpsTab::Digest);
+            assert_eq!(app.shell.tab, OpsTab::Activity);
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let mut draw = |app: &mut App| {
                 terminal
@@ -24,44 +24,32 @@ fn digest_panes_share_focus_chrome_without_stacked_rules_or_a_false_back_hint() 
                     })
                     .unwrap();
                 let buffer = terminal.backend().buffer();
-                let lines: Vec<_> = (0..height)
-                    .map(|y| {
-                        (0..width)
-                            .map(|x| buffer[(x, y)].symbol())
-                            .collect::<String>()
-                    })
+                let lines: Vec<String> = buffer
+                    .content
+                    .chunks(usize::from(width))
+                    .map(|cells| cells.iter().map(|cell| cell.symbol()).collect())
                     .collect();
                 assert_eq!(crate::test_support::stacked_rules(&lines), None);
-                if let Some(y) = lines.iter().position(|line| line.contains("· Exchanges")) {
-                    assert!(lines[y + 1].contains("from"), "{:?}", lines[y + 1]);
+                assert!(!lines.last().unwrap().contains("Esc back"));
+                for heading in ["Agents by TOK", "Who can talk to whom"] {
+                    assert!(
+                        lines.iter().any(|line| line.contains(heading)),
+                        "{width}x{height} {heading}\n{}",
+                        lines.join("\n")
+                    );
                 }
-                let focused: Vec<_> = lines
-                    .into_iter()
-                    // Title rows only: the Details tab chips mark their shown tab with `▸` too.
-                    .filter(|line| line.contains("▸━"))
-                    .collect();
-                assert_eq!(focused.len(), 1, "{focused:?}");
-                focused.into_iter().next().unwrap()
             };
-            let title = draw(&mut app);
-            assert!(title.contains("▸━ Agents by TOK"), "{title}");
-            assert!(!title.contains("Esc back"));
+            draw(&mut app);
             let selected = app.workspace.selected.clone();
+            assert_eq!(app.orchestration.focus(), Section::Agents);
             assert_eq!(
                 app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
                 Effect::None
             );
-            assert_eq!(app.focused_pane(), Some(Pane::Replies));
-            let title = draw(&mut app);
-            assert!(title.contains("· 1d"), "{title}");
-            assert_eq!(
-                app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
-                Effect::None
-            );
-            assert_eq!(app.focused_pane(), Some(Pane::Rows));
-            assert_eq!(app.shell.tab, OpsTab::Digest);
+            assert_eq!(app.orchestration.focus(), Section::Matrix);
+            draw(&mut app);
+            assert_eq!(app.shell.tab, OpsTab::Activity);
             assert_eq!(app.workspace.selected, selected);
-            assert!(draw(&mut app).contains("▸━ Agents by TOK"));
         }
     }
 }
@@ -84,7 +72,11 @@ fn the_focused_pane_has_a_heavy_bright_frame_and_the_others_light_dim_lines() {
     for depth in [Depth::TrueColor, Depth::None] {
         for ascii in [false, true] {
             let mut app = app(depth);
-            app.cron_glyphs = GlyphSet::from_ascii(ascii);
+            app.glyphs = if ascii {
+                Glyphs::Ascii
+            } else {
+                Glyphs::Unicode
+            };
             let (heavy, light, vertical_heavy, vertical_light, corner) = if ascii {
                 ("=", "-", "#", "|", "+")
             } else {
@@ -122,7 +114,7 @@ fn the_focused_pane_has_a_heavy_bright_frame_and_the_others_light_dim_lines() {
             }
             let title = (2..52).map(|x| buffer[(x, 1)].symbol()).collect::<String>();
             assert!(
-                title.contains(if ascii { "> Agents" } else { "▸ Agents" }),
+                title.contains(if ascii { "> Agents" } else { " Agents " }) && !title.contains("▸"),
                 "{title}"
             );
             let x = (2..52).find(|x| buffer[(*x, 1)].symbol() == "A").unwrap();
@@ -226,7 +218,7 @@ fn long_focused_titles_keep_the_back_hint_and_short_panes_keep_only_the_top_rule
     assert!(title.contains("· Esc back"), "{title}");
     assert_eq!(buffer[(2, 1)].symbol(), "┏");
     let short = (2..52).map(|x| buffer[(x, 9)].symbol()).collect::<String>();
-    assert!(short.starts_with("━━ ▸ "), "{short}");
+    assert!(short.starts_with("━━ long"), "{short}");
     assert_eq!(buffer[(2, 11)].symbol(), " ");
     assert_eq!(buffer[(3, 11)].symbol(), "k");
 }
@@ -305,7 +297,11 @@ fn design_system_pane_rule_matches_the_unboxed_board_control_rule() {
                     ] {
                         let mut app =
                             crate::board::app::workspace::tests::capture_case("agents", look);
-                        app.cron_glyphs = GlyphSet::from_ascii(ascii);
+                        app.glyphs = if ascii {
+                            Glyphs::Ascii
+                        } else {
+                            Glyphs::Unicode
+                        };
                         app.focus = if focused { 0 } else { 1 };
                         let area = Rect::new(0, 0, width, 1);
                         let mut original = Buffer::empty(area);
@@ -377,7 +373,11 @@ fn design_system_pane_frame_matches_the_board_frame() {
                     for ascii in [false, true] {
                         let mut app =
                             crate::board::app::workspace::tests::capture_case("agents", look);
-                        app.cron_glyphs = GlyphSet::from_ascii(ascii);
+                        app.glyphs = if ascii {
+                            Glyphs::Ascii
+                        } else {
+                            Glyphs::Unicode
+                        };
                         app.focus = if focused { 0 } else { 1 };
                         let area = Rect::new(0, 0, width, height);
                         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -426,7 +426,11 @@ fn design_system_pane_frame_keeps_the_reply_hint_when_the_title_is_clipped() {
         for ascii in [false, true] {
             let mut app = app(depth);
             app.focus = 1;
-            app.cron_glyphs = GlyphSet::from_ascii(ascii);
+            app.glyphs = if ascii {
+                Glyphs::Ascii
+            } else {
+                Glyphs::Unicode
+            };
             let title = "A long title that is far too wide to fit beside the reply hint";
             let area = Rect::new(0, 0, 40, 6);
             let mut terminal = Terminal::new(TestBackend::new(40, 6)).unwrap();

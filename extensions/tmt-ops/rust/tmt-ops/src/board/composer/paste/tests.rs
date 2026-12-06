@@ -630,7 +630,7 @@ pub(in crate::board) fn capture_case(
         workspace.squad_looks.insert(squad.room_id.clone(), look);
     }
     if scene == "paste-ascii" {
-        app.cron_glyphs = crate::board::overview::cron_counts::GlyphSet::Ascii;
+        app.glyphs = tmt_cli_style::Glyphs::Ascii;
     }
     if matches!(scene, "paste-terminal-ten" | "paste-terminal-eleven") {
         key(&mut app, KeyCode::Enter);

@@ -12,7 +12,7 @@
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-command);
   border: var(--tmt-ui-action-border-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-field);
   box-shadow: none;
   opacity: 1;
   cursor: pointer;
@@ -40,11 +40,7 @@
 .tmt-ui-action[data-variant='primary']:not(:disabled):where(
     :not([aria-busy='true'])
   ):focus-visible {
-  background: color-mix(in srgb, var(--tmt-ui-color-accent-fill) 90%, var(--tmt-ui-ref-ink-950));
-}
-/* One focus frame (#3998): the accent fill uses the contrasting text colour for its edge. */
-.tmt-ui-action[data-variant='primary']:focus-visible {
-  border-color: var(--tmt-ui-color-selected-text);
+  background: var(--tmt-ui-color-accent-strong);
 }
 .tmt-ui-action[data-variant='primary']:disabled {
   border-color: var(--tmt-ui-surface-rule);
@@ -183,4 +179,10 @@
     min-height: 35px;
     padding: 8px 10px;
   }
+}
+
+/* The offset reveals the surface between the filled control and the outline. */
+.tmt-ui-action[data-variant='primary']:focus-visible {
+  outline: 2px solid var(--tmt-ui-color-focus);
+  outline-offset: 2px;
 }

@@ -6,10 +6,10 @@
 //! pointer and the published hit list share one source.
 
 use ratatui::{layout::Rect, style::Style, text::Span};
-use tmt_cli_style::Role;
+use tmt_cli_style::{Glyphs, Role};
 use unicode_width::UnicodeWidthStr;
 
-use super::{overview::cron_counts::GlyphSet, view_state::Order, workspace::columns::TokHeading};
+use super::{view_state::Order, workspace::columns::TokHeading};
 use crate::config::{OpsSort, OverviewDirection};
 
 /// A sortable squad-tree header.
@@ -65,11 +65,11 @@ pub enum Control {
 pub(in crate::board) struct Marks {
     order: Order,
     hover: Option<Control>,
-    glyphs: GlyphSet,
+    glyphs: Glyphs,
 }
 
 impl Marks {
-    pub(in crate::board) fn new(order: Order, hover: Option<Control>, glyphs: GlyphSet) -> Self {
+    pub(in crate::board) fn new(order: Order, hover: Option<Control>, glyphs: Glyphs) -> Self {
         Self {
             order,
             hover,
@@ -79,7 +79,7 @@ impl Marks {
 
     /// The direction of the sorted header, `↕` on a hovered one; never colour alone.
     pub(in crate::board) fn mark(&self, header: Header) -> Option<&'static str> {
-        let ascii = matches!(self.glyphs, GlyphSet::Ascii);
+        let ascii = matches!(self.glyphs, Glyphs::Ascii);
         match header.direction(&self.order) {
             Some(OverviewDirection::Ascending) => Some(if ascii { "^" } else { "↑" }),
             Some(OverviewDirection::Descending) => Some(if ascii { "v" } else { "↓" }),

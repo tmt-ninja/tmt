@@ -352,8 +352,11 @@ fn marks_are_set_cleared_and_split_by_an_edit() {
     for bad in [
         json!({"from": 0, "to": 12, "mark": "bold", "value": true}),
         json!({"from": 3, "to": 3, "mark": "bold", "value": true}),
-        json!({"from": 0, "to": 4, "mark": "underline", "value": true}),
+        json!({"from": 0, "to": 4, "mark": "overline", "value": true}),
         json!({"from": 0, "to": 4, "mark": "link", "value": "javascript:alert(1)"}),
+        json!({"from": 0, "to": 4, "mark": "color", "value": "#ff0000"}),
+        json!({"from": 0, "to": 4, "mark": "highlight", "value": true}),
+        json!({"from": 0, "to": 4, "mark": "strike", "value": "yes"}),
         json!({"from": 0, "to": 4, "mark": "bold", "value": "yes"}),
         json!({"from": 0, "to": 4, "mark": "agent", "value": true}),
     ] {
@@ -371,6 +374,274 @@ fn marks_are_set_cleared_and_split_by_an_edit() {
     .next;
     let marked = json!([{"op": "text", "id": bid(2), "format": {"from": 0, "to": 3, "mark": "bold", "value": true}}]);
     assert_eq!(run(&code, marked).unwrap_err(), Refusal::Invalid);
+}
+
+#[test]
+fn autolink_links_the_urls_an_op_writes() {
+    let link = |from: u64, to: u64, url: &str| json!({"from": from, "to": to, "mark": "link", "value": url});
+    // An inserted block's text: each bare URL, without its sentence's full stop.
+    let a = must(
+        &empty(),
+        json!([
+            {"op": "insert", "id": bid(1), "type": "paragraph", "text": "See https://a.example. And (https://b.example/x)", "autolink": true},
+            {"op": "insert", "id": bid(2), "type": "paragraph", "text": "No https://c.example"},
+            {"op": "insert", "id": bid(3), "type": "code", "text": "https://d.example", "autolink": true},
+        ]),
+    );
+    assert_eq!(
+        a.next[bid(1)]["text"]["marks"],
+        json!([
+            link(4, 21, "https://a.example"),
+            link(28, 47, "https://b.example/x")
+        ])
+    );
+    assert_eq!(a.next[bid(2)]["text"]["marks"], json!([])); // not asked
+    assert_eq!(a.next[bid(3)]["text"]["marks"], json!([])); // code text carries no marks
+    schema::validate(&a.next).unwrap();
+
+    // A replace links only what it wrote: a bare URL elsewhere in the text stays as it is.
+    let base = page_with_text("old https://keep.example and x");
+    let b = must(
+        &base,
+        json!([{"op": "text", "id": bid(1), "replace": {"find": "and x", "with": "and https://new.example"}, "autolink": true}]),
+    );
+    assert_eq!(
+        b.next[bid(1)]["text"]["marks"],
+        json!([link(29, 48, "https://new.example")])
+    );
+
+    // A merged set: each hunk's text lands where the earlier hunks moved it.
+    let c = must(
+        &base,
+        json!([{"op": "text", "id": bid(1), "base": "old https://keep.example and x", "set": "older https://keep.example and http://y.example", "autolink": true}]),
+    );
+    assert_eq!(
+        text_of(&c.next),
+        "older https://keep.example and http://y.example"
+    );
+    assert_eq!(
+        c.next[bid(1)]["text"]["marks"],
+        json!([link(31, 47, "http://y.example")])
+    );
+
+    // A table's new and set cells.
+    let table = must(&empty(), json!([
+        {"op": "insert", "id": bid(1), "type": "table", "props": {"columns": [{"id": "a", "name": "Link"}]}},
+    ])).next;
+    let d = must(
+        &table,
+        json!([
+            {"op": "table", "id": bid(1), "action": "add-row", "row": bid(10), "cells": {"a": "https://row.example"}, "autolink": true},
+            {"op": "table", "id": bid(1), "action": "add-row", "row": bid(11), "cells": {"a": "plain"}},
+            {"op": "table", "id": bid(1), "action": "set-cell", "row": bid(11), "column": "a", "text": "see https://cell.example", "autolink": true},
+        ]),
+    );
+    assert_eq!(
+        d.next[bid(10)]["cells"]["a"]["marks"],
+        json!([link(0, 19, "https://row.example")])
+    );
+    assert_eq!(
+        d.next[bid(11)]["cells"]["a"]["marks"],
+        json!([link(4, 24, "https://cell.example")])
+    );
+    assert_eq!(
+        run(&base, json!([{"op": "text", "id": bid(1), "replace": {"find": "and x", "with": "and y"}, "autolink": "yes"}])).unwrap_err(),
+        Refusal::Invalid
+    );
+}
+
+/// The text a writer gets by replaying an applied batch's steps on the block's text before it.
+fn replayed(before: &Value, applied: &Applied, key: &str) -> Value {
+    let mut text = match before.get(key) {
+        Some(block) => RichText::from_value(&block["text"], true, 1 << 20).unwrap(),
+        None => RichText::plain(""),
+    };
+    for step in &applied.steps {
+        match step {
+            Step::Put { id, block } if id == key => {
+                text = RichText::from_value(&block["text"], true, 1 << 20).unwrap();
+            }
+            Step::Splice {
+                id,
+                from,
+                to,
+                text: with,
+                ..
+            } if id == key => text.splice(*from, *to, with),
+            Step::Format {
+                id,
+                from,
+                to,
+                mark,
+                value,
+                ..
+            } if id == key => text.format(*from, *to, mark, value.as_deref()).unwrap(),
+            _ => {}
+        }
+    }
+    text.to_value()
+}
+
+#[test]
+fn markdown_turns_what_an_op_writes_into_marks() {
+    let mark = |from: u64, to: u64, name: &str| json!({"from": from, "to": to, "mark": name});
+    let valued = |from: u64, to: u64, name: &str, value: &str| json!({"from": from, "to": to, "mark": name, "value": value});
+    // An inserted block: every construct, then autolink on the converted text.
+    let a = must(
+        &empty(),
+        json!([
+            {"op": "insert", "id": bid(1), "type": "paragraph", "text": "**Fri**, ~~restart~~ `serve`, [guide](https://g.example) [now]{.highlight-yellow .color-red} https://x.example", "markdown": true, "autolink": true},
+            {"op": "insert", "id": bid(2), "type": "paragraph", "text": "**kept**"},
+            {"op": "insert", "id": bid(3), "type": "code", "text": "**code**", "markdown": true},
+        ]),
+    );
+    assert_eq!(
+        a.next[bid(1)]["text"],
+        json!({"s": "Fri, restart serve, guide now https://x.example", "marks": [
+            mark(0, 3, "bold"),
+            mark(5, 12, "strike"),
+            mark(13, 18, "code"),
+            valued(20, 25, "link", "https://g.example"),
+            valued(26, 29, "color", "red"),
+            valued(26, 29, "highlight", "yellow"),
+            valued(30, 47, "link", "https://x.example"),
+        ]})
+    );
+    assert_eq!(replayed(&empty(), &a, &bid(1)), a.next[bid(1)]["text"]);
+    assert_eq!(text_of_block(&a.next, 2), "**kept**"); // not asked
+    assert_eq!(text_of_block(&a.next, 3), "**code**"); // code text stays literal
+    schema::validate(&a.next).unwrap();
+
+    // A replace converts what it wrote; literal Markdown elsewhere stays.
+    let base = page_with_text("keep *this* and x");
+    let b = must(
+        &base,
+        json!([{"op": "text", "id": bid(1), "replace": {"find": "and x", "with": "and **y**"}, "markdown": true}]),
+    );
+    assert_eq!(
+        b.next[bid(1)]["text"],
+        json!({"s": "keep *this* and y", "marks": [mark(16, 17, "bold")]})
+    );
+    assert_eq!(replayed(&base, &b, &bid(1)), b.next[bid(1)]["text"]);
+
+    // A merged set: delimiters written around kept text convert, after a concurrent edit moved it.
+    let moved = must(
+        &base,
+        json!([{"op": "text", "id": bid(1), "replace": {"find": "keep", "with": "please keep"}}]),
+    )
+    .next;
+    let c = must(
+        &moved,
+        json!([{"op": "text", "id": bid(1), "base": "keep *this* and x", "set": "keep *this* and **x**", "markdown": true}]),
+    );
+    assert_eq!(
+        c.next[bid(1)]["text"],
+        json!({"s": "please keep *this* and x", "marks": [mark(23, 24, "bold")]})
+    );
+    assert_eq!(replayed(&moved, &c, &bid(1)), c.next[bid(1)]["text"]);
+
+    // A table's new and set cells.
+    let table = must(&empty(), json!([
+        {"op": "insert", "id": bid(1), "type": "table", "props": {"columns": [{"id": "a", "name": "Note"}]}},
+    ])).next;
+    let d = must(
+        &table,
+        json!([
+            {"op": "table", "id": bid(1), "action": "add-row", "row": bid(10), "cells": {"a": "_new_"}, "markdown": true},
+            {"op": "table", "id": bid(1), "action": "add-row", "row": bid(11), "cells": {"a": "plain"}},
+            {"op": "table", "id": bid(1), "action": "set-cell", "row": bid(11), "column": "a", "text": "[x]{.underline}", "markdown": true},
+        ]),
+    );
+    assert_eq!(
+        d.next[bid(10)]["cells"]["a"],
+        json!({"s": "new", "marks": [mark(0, 3, "italic")]})
+    );
+    assert_eq!(
+        d.next[bid(11)]["cells"]["a"],
+        json!({"s": "x", "marks": [mark(0, 1, "underline")]})
+    );
+    assert_eq!(
+        run(&base, json!([{"op": "text", "id": bid(1), "replace": {"find": "and x", "with": "and y"}, "markdown": 1}])).unwrap_err(),
+        Refusal::Invalid
+    );
+}
+
+#[test]
+fn paragraph_markdown_turns_written_leading_markers_into_document_blocks() {
+    let initial = must(
+        &empty(),
+        json!([
+            {"op":"insert", "id":bid(1), "type":"paragraph", "text":"> **Quoted** text", "markdown":true},
+            {"op":"insert", "id":bid(2), "type":"paragraph", "text":"---", "markdown":true},
+            {"op":"insert", "id":bid(3), "type":"paragraph", "text":"Original."},
+            {"op":"insert", "id":bid(4), "type":"paragraph", "text":"Replace this"},
+            {"op":"insert", "id":bid(5), "type":"paragraph", "text":"> Old marker"},
+            {"op":"insert", "id":bid(6), "type":"paragraph", "text":r"\> Literal", "markdown":true},
+            {"op":"insert", "id":bid(7), "type":"paragraph", "text":r"\---", "markdown":true},
+            {"op":"insert", "id":bid(8), "type":"code", "text":"---", "markdown":true},
+            {"op":"insert", "id":bid(9), "type":"paragraph", "text":"> Opt out", "markdown":false},
+            {"op":"insert", "id":bid(10), "type":"paragraph", "text":"--- inline", "markdown":true},
+            {"op":"insert", "id":bid(11), "type":"table", "props":{"columns":[{"id":"a","name":"Note"}]}},
+            {"op":"table", "id":bid(11), "action":"add-row", "row":bid(12), "cells":{"a":"> **Cell**"}, "markdown":true}
+        ]),
+    );
+    let base = initial.next;
+    assert_eq!(base[bid(1)]["type"], "quote");
+    assert_eq!(
+        base[bid(1)]["text"],
+        json!({
+            "s":"Quoted text","marks":[{"from":0,"to":6,"mark":"bold"}]
+        })
+    );
+    assert_eq!(base[bid(2)]["type"], "divider");
+    assert!(base[bid(2)].get("text").is_none());
+    assert_eq!(
+        base[bid(12)]["cells"]["a"],
+        json!({
+            "s":"> Cell","marks":[{"from":2,"to":6,"mark":"bold"}]
+        })
+    );
+    for (id, kind, text) in [
+        (6, "paragraph", "> Literal"),
+        (7, "paragraph", "---"),
+        (8, "code", "---"),
+        (9, "paragraph", "> Opt out"),
+        (10, "paragraph", "--- inline"),
+    ] {
+        assert_eq!(base[bid(id)]["type"], kind);
+        assert_eq!(base[bid(id)]["text"]["s"], text);
+    }
+
+    let remote = must(&base, json!([
+        {"op":"text", "id":bid(3), "replace":{"find":"Original.","with":"Original. Remote addition."}}
+    ])).next;
+    let changed = must(
+        &remote,
+        json!([
+            {"op":"text", "id":bid(3), "base":"Original.", "set":"> Original.", "markdown":true},
+            {"op":"text", "id":bid(4), "replace":{"find":"Replace this","with":"---"}, "markdown":true},
+            {"op":"text", "id":bid(5), "replace":{"find":"marker","with":"**marker**"}, "markdown":true},
+            {"op":"text", "id":bid(6), "replace":{"find":"Literal","with":"Still literal"}, "markdown":true},
+            {"op":"text", "id":bid(7), "base":"---", "set":"--- ", "markdown":true}
+        ]),
+    );
+    assert_eq!(changed.next[bid(3)]["type"], "quote");
+    assert_eq!(
+        changed.next[bid(3)]["text"]["s"],
+        "Original. Remote addition."
+    );
+    assert_eq!(changed.next[bid(4)]["type"], "divider");
+    assert!(changed.next[bid(4)].get("text").is_none());
+    assert_eq!(changed.next[bid(4)]["pos"], remote[bid(4)]["pos"]);
+    assert_eq!(changed.next[bid(5)]["type"], "paragraph");
+    assert_eq!(changed.next[bid(5)]["text"]["s"], "> Old marker");
+    assert_eq!(changed.next[bid(6)]["type"], "paragraph");
+    assert_eq!(changed.next[bid(7)]["type"], "paragraph");
+    schema::validate(&changed.next).unwrap();
+}
+
+fn text_of_block(doc: &Value, n: u32) -> String {
+    doc[bid(n)]["text"]["s"].as_str().unwrap().to_owned()
 }
 
 #[test]

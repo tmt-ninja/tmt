@@ -740,3 +740,131 @@ fn marked_dispatch_reserves_under_the_person_cap_and_unmark_does_not_replay() {
         .dispatch_request(overflow, 1, || expired)
         .unwrap();
 }
+
+#[test]
+fn an_answered_request_is_kept_later_like_one_marked_when_sent() {
+    use crate::storage::KeptAdd;
+    use tmt_core::request::{Originator, SubmitResponse};
+
+    let mut fixture = Fixture::new();
+    let person = fixture.recipients[0].clone();
+    let agent = fixture.recipients[1].clone();
+    fixture
+        .oracle()
+        .execute(
+            "INSERT INTO identity_metadata(identity_id,key,value) VALUES(?,'user','true')",
+            [&person],
+        )
+        .unwrap();
+    let mut input = fixture.input();
+    input.recipient_ids = vec![agent.clone()];
+    input.originator = Originator::Explicit(person.clone());
+    let receipt = fixture
+        .storage
+        .dispatch_request(input.clone(), 1, || NOW)
+        .unwrap();
+    let key = receipt.items[0].request_id.clone();
+    let add = |fixture: &mut Fixture, who: &str, key: &str, at: u64| {
+        fixture.storage.add_kept_reply(who, key, at).unwrap()
+    };
+    assert_eq!(add(&mut fixture, &person, &key, NOW), KeptAdd::NoAnswer);
+    assert_eq!(
+        add(
+            &mut fixture,
+            &person,
+            "req_00000000-0000-4000-8000-000000000000",
+            NOW
+        ),
+        KeptAdd::NotFound
+    );
+
+    let (_, proof, _) = RequestService::new(&mut fixture.storage, || NOW)
+        .answer_target(&agent, Some(&person), Some(&key))
+        .unwrap();
+    let exact = "The answer, kept after the fact.";
+    RequestService::new(&mut fixture.storage, || NOW + 1)
+        .submit_response_with_hint(
+            SubmitResponse {
+                request_id: key.clone(),
+                proof,
+                body: exact.into(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(add(&mut fixture, &agent, &key, NOW + 2), KeptAdd::NotYours);
+    let KeptAdd::Kept(item) = add(&mut fixture, &person, &key, NOW + 2) else {
+        panic!("the person's answered request is kept");
+    };
+    assert_eq!(
+        item,
+        serde_json::json!({"key": key, "memberId": agent, "source": "request",
+            "atMs": NOW + 1, "excerpt": exact})
+    );
+    assert_eq!(
+        add(&mut fixture, &person, &key, NOW + 2),
+        KeptAdd::Kept(item.clone())
+    );
+    assert!(fixture.storage.remove_kept_reply(&person, &key).unwrap());
+    assert_eq!(
+        add(&mut fixture, &person, &key, NOW + 2),
+        KeptAdd::Kept(item)
+    );
+
+    // Kept like a send-time mark: ordinary cleanup past every deadline leaves it.
+    let expired = NOW + tmt_core::retention::RESPONSE_ACCEPTANCE_WINDOW_MS + 1;
+    RequestService::new(&mut fixture.storage, || expired)
+        .cleanup()
+        .unwrap();
+    assert_eq!(
+        fixture
+            .storage
+            .show_kept_reply(&person, &key)
+            .unwrap()
+            .unwrap()["text"],
+        exact
+    );
+    // Unpinned past its expiry, the answer cannot be kept again.
+    assert!(fixture.storage.remove_kept_reply(&person, &key).unwrap());
+    assert_eq!(add(&mut fixture, &person, &key, expired), KeptAdd::NotFound);
+
+    // The same 64-per-person budget: full is refused and writes nothing.
+    let receipt = fixture
+        .storage
+        .dispatch_request(
+            DispatchInput {
+                operation_id: "bbbb0000-0000-4000-8000-000000000001".into(),
+                ..input.clone()
+            },
+            1,
+            || expired,
+        )
+        .unwrap();
+    let answered = receipt.items[0].request_id.clone();
+    let (_, proof, _) = RequestService::new(&mut fixture.storage, || expired)
+        .answer_target(&agent, Some(&person), Some(&answered))
+        .unwrap();
+    RequestService::new(&mut fixture.storage, || expired)
+        .submit_response_with_hint(
+            SubmitResponse {
+                request_id: answered.clone(),
+                proof,
+                body: "Another answer.".into(),
+            },
+            None,
+        )
+        .unwrap();
+    input.keep_reply = true;
+    for counter in 0..64 {
+        input.operation_id = format!("cccc0000-0000-4000-8000-{counter:012x}");
+        fixture
+            .storage
+            .dispatch_request(input.clone(), 1, || expired)
+            .unwrap();
+    }
+    assert_eq!(
+        add(&mut fixture, &person, &answered, expired),
+        KeptAdd::Full
+    );
+    assert!(!fixture.storage.request_has_keep_mark(&answered).unwrap());
+}

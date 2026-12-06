@@ -1,10 +1,19 @@
 /* The Team dashboard follows the concept website: the page's own head, then one card holding the
  * maintainer's lines, three count tiles and the Pages list beside the selected page. */
 .shell-page {
+  --shell-page-max: 1680px;
   container-type: inline-size;
   width: 100%;
-  max-width: 1680px;
+  max-width: var(--shell-page-max);
   margin: 0 auto;
+}
+/* In the shell, the head row is the pill's row (#7305): no lead above it, and the column's start
+   lets it clear the pill. */
+.tmt-ui-shell[data-hosted-topbar] .shell-page.tmt-ui-page {
+  --tmt-ui-scroll-under-gutter: calc(
+    max(0px, (100vi - var(--shell-page-max)) / 2) + var(--tmt-ui-page-padding-inline)
+  );
+  padding-block-start: 0;
 }
 .shell-state {
   margin: 0;
@@ -70,7 +79,7 @@
   margin: 0;
   padding: 18px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
   color: inherit;
   font: inherit;

@@ -1,11 +1,13 @@
 import './page-outline.css';
-import { ChevronDown, List } from 'lucide-react';
-import { BrowserSegments } from '@tmt/browser-ui/react';
+import { ChevronDown, List, Pin } from 'lucide-react';
+import { BrowserIconAction, BrowserProgressBar } from '@tmt/browser-ui/react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { text } from './strings.js';
 import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
-import { sectionProgress, sectionTotals } from './section-view.js';
+import { sectionProgress, type OutlineSectionCount } from './section-view.js';
+import { centeredScrollTop, scrollEdgeFade } from './frame-geometry.js';
+import { topicMembers } from './topics.js';
 
 /** A page's visible headings (structured blocks or HTML), kept in the trusted parent; the page view
  * and the shared reader (#6470) render it. */
@@ -14,28 +16,65 @@ export function PageOutline({
   locate,
   compact = false,
   sections,
+  sectionCounts,
   collapsedRail = false,
+  inlinePinFits = false,
+  waiting = 0,
 }: {
-  headings: readonly { id: string; title: string; level: number }[];
+  /** `topic` marks a topic H2 (#7243): the strip groups it with its sub-headings, and its row
+   * sits on the topic tint with the Topic chip. */
+  headings: readonly { id: string; title: string; level: number; topic?: boolean }[];
   locate(id: string): { top(): number; scrollTo(keyboard: boolean): void } | undefined;
   compact?: boolean;
-  /** The page's counted sections by heading ID (#6619): a mark and count beside each, and the
-   * total in the title row. A heading without one is an explanatory heading and gets no mark. */
+  /** The page's counted sections by heading ID (#6619): a mark and count beside each. A heading
+   * without one is an explanatory heading and gets no mark. */
   sections?: readonly SectionSummary[];
+  /** Display-only per-heading to-do counts (#7108): lets headings past the 64-section contract
+   * cap still draw a plain bar and `done/total` without computed-state colour. */
+  sectionCounts?: readonly OutlineSectionCount[];
   /** The shell around the page has its side menu collapsed (#6833): on a wide screen the outline is
-   * a strip of bars at the right edge that floats the whole list while a pointer is over it. */
+   * a strip of bars that floats the whole list while a pointer is over it. */
   collapsedRail?: boolean;
+  /** Whether the container has room beside the content and marker lane for a pinned inline column
+   * (#7108). When false, a pinned outline falls back to the strip without losing the pin preference. */
+  inlinePinFits?: boolean;
+  /** The page's question blocks still waiting for an answer (#6997): the panel says how many. */
+  waiting?: number;
 }) {
   const bySection = new Map((sections ?? []).map((section) => [section.id, section]));
-  const totals = sections?.length ? sectionTotals(sections) : undefined;
+  const byCount = new Map((sectionCounts ?? []).map((entry) => [entry.id, entry]));
+  const hasSections = Boolean(sections?.length || sectionCounts?.length);
   const phone = useMedia('(max-width: 640px)');
   const wide = useMedia('(min-width: 901px)');
-  const strip = collapsedRail && wide;
   const [floating, setFloating] = useState(false);
+  // A pinned panel (#6997) stays open until it is unpinned: a pointer leaving, a click outside and a
+  // jump to a section leave it. The choice is remembered for the next page.
+  const [pinned, setPinned] = useState(() => {
+    try {
+      return localStorage.getItem('tmt:colab:outline-pin') === 'pinned';
+    } catch {
+      return false;
+    }
+  });
+  const strip = collapsedRail && wide;
+  const pin = (next: boolean) => {
+    setPinned(next);
+    try {
+      if (next) localStorage.setItem('tmt:colab:outline-pin', 'pinned');
+      else localStorage.removeItem('tmt:colab:outline-pin');
+    } catch {
+      /* The page stays usable without storage. */
+    }
+  };
   const stripButton = useRef<HTMLButtonElement>(null);
+  const stripTicks = useRef<HTMLSpanElement>(null);
+  // A framed jump can move the sticky panel away from the stationary pointer as it reaches the
+  // bar. A real pointer move still dismisses it when it leaves the outline.
+  const pickedAt = useRef<{ x: number; y: number } | null>(null);
+  const inlinePinned = strip && pinned && inlinePinFits;
   useEffect(() => {
-    if (!strip) setFloating(false);
-  }, [strip]);
+    if (!strip || inlinePinned) setFloating(false);
+  }, [strip, inlinePinned]);
   const [preference, setPreference] = useState<boolean | undefined>(() => {
     try {
       const saved = localStorage.getItem('tmt:colab:outline');
@@ -53,6 +92,45 @@ export function PageOutline({
   const expanded = menu ? menuOpen : (preference ?? (!phone && !compact));
   const nav = useRef<HTMLElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!strip || !floating) {
+      pickedAt.current = null;
+      return;
+    }
+    const close = () => setFloating(false);
+    const pointermove = (event: PointerEvent) => {
+      const point = pickedAt.current;
+      if (
+        !point ||
+        (Math.abs(event.clientX - point.x) < 1 && Math.abs(event.clientY - point.y) < 1)
+      )
+        return;
+      pickedAt.current = null;
+      if (!nav.current?.contains(event.target as Node)) close();
+    };
+    const pointerdown = (event: PointerEvent) => {
+      if (!nav.current?.contains(event.target as Node)) close();
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const focused = document.activeElement;
+      const focusInOutline = nav.current?.contains(focused);
+      if (!focusInOutline && focused !== document.body) return;
+      event.stopPropagation();
+      close();
+      if (focusInOutline) stripButton.current?.focus();
+    };
+    document.addEventListener('pointerdown', pointerdown, true);
+    document.addEventListener('pointermove', pointermove, true);
+    document.addEventListener('keydown', keydown, true);
+    window.addEventListener('blur', close);
+    return () => {
+      document.removeEventListener('pointerdown', pointerdown, true);
+      document.removeEventListener('pointermove', pointermove, true);
+      document.removeEventListener('keydown', keydown, true);
+      window.removeEventListener('blur', close);
+    };
+  }, [strip, floating]);
   useEffect(() => {
     if (!menu || !menuOpen) return;
     const keydown = (event: KeyboardEvent) => {
@@ -84,13 +162,21 @@ export function PageOutline({
   useEffect(() => () => window.clearTimeout(jump.current?.timer), []);
   // A click leaves the toggle focused without a frame, until the keyboard is used on it.
   const [pointer, setPointer] = useState(false);
-  // Whether more of a long list is below its visible part, which the bottom edge fades.
+  // Whether more of a long list or strip is above/below its visible part (#7108).
   const list = useRef<HTMLOListElement>(null);
-  const [more, setMore] = useState(false);
+  const [listFade, setListFade] = useState({ moreTop: false, moreBottom: false });
+  const [stripFade, setStripFade] = useState({ moreTop: false, moreBottom: false });
   useEffect(() => {
     const node = list.current;
     if (!node) return;
-    const measure = () => setMore(node.scrollTop + node.clientHeight < node.scrollHeight - 1);
+    const measure = () =>
+      setListFade(
+        scrollEdgeFade({
+          scrollTop: node.scrollTop,
+          clientHeight: node.clientHeight,
+          scrollHeight: node.scrollHeight,
+        }),
+      );
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     node.addEventListener('scroll', measure, { passive: true });
@@ -99,7 +185,68 @@ export function PageOutline({
       observer.disconnect();
       node.removeEventListener('scroll', measure);
     };
-  }, [expanded, floating, headings]);
+  }, [expanded, floating, inlinePinned, headings]);
+  useEffect(() => {
+    const node = stripTicks.current;
+    if (!node) return;
+    const measure = () =>
+      setStripFade(
+        scrollEdgeFade({
+          scrollTop: node.scrollTop,
+          clientHeight: node.clientHeight,
+          scrollHeight: node.scrollHeight,
+        }),
+      );
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    node.addEventListener('scroll', measure, { passive: true });
+    measure();
+    return () => {
+      observer.disconnect();
+      node.removeEventListener('scroll', measure);
+    };
+  }, [strip, inlinePinned, headings]);
+  // Keep the current tick centered inside a long scrollable strip (#7108).
+  useEffect(() => {
+    const container = stripTicks.current;
+    if (!container) return;
+    const active = container.querySelector<HTMLElement>('.page-outline-bar[data-current]');
+    if (!active) return;
+    container.scrollTop = centeredScrollTop({
+      itemOffsetTop: active.offsetTop,
+      itemHeight: active.offsetHeight,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+    });
+    setStripFade(
+      scrollEdgeFade({
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+      }),
+    );
+  }, [current, strip, inlinePinned, headings]);
+  // Keep the current section row centered when the popover opens or inside the pinned column (#7108).
+  useEffect(() => {
+    const container = list.current;
+    if (!container || (!floating && !inlinePinned)) return;
+    const active = container.querySelector<HTMLElement>('button[aria-current]');
+    if (!active) return;
+    const item = active.closest('li') ?? active;
+    container.scrollTop = centeredScrollTop({
+      itemOffsetTop: item.offsetTop,
+      itemHeight: item.offsetHeight,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+    });
+    setListFade(
+      scrollEdgeFade({
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+      }),
+    );
+  }, [current, floating, inlinePinned, headings]);
   useEffect(() => {
     if (!headings.length) return;
     const update = () => {
@@ -200,9 +347,19 @@ export function PageOutline({
   // One list of headings: in the column, the phone bar, the compact menu and the strip's float.
   function rows() {
     return (
-      <ol className="page-outline-list" ref={list} data-more={more || undefined}>
+      <ol
+        className="page-outline-list"
+        ref={list}
+        data-more={listFade.moreBottom || undefined}
+        data-more-top={listFade.moreTop || undefined}
+        data-more-bottom={listFade.moreBottom || undefined}
+      >
         {headings.map((heading, index) => (
-          <li key={heading.id} data-level={heading.level}>
+          <li
+            key={heading.id}
+            data-level={heading.level}
+            data-topic={heading.topic ? '' : undefined}
+          >
             <button
               type="button"
               title={heading.title}
@@ -225,8 +382,8 @@ export function PageOutline({
                   target.scrollTo(keyboard);
                 };
                 if (strip) {
-                  setFloating(false);
-                  if (keyboard) stripButton.current?.focus();
+                  if (!inlinePinned && !keyboard)
+                    pickedAt.current = { x: event.clientX, y: event.clientY };
                   scrollToHeading();
                 } else if (menu) {
                   setMenuOpen(false);
@@ -244,29 +401,66 @@ export function PageOutline({
                 } else scrollToHeading();
               }}
             >
-              <OutlineRow title={heading.title} section={bySection.get(heading.id)} />
+              <OutlineRow
+                title={heading.title}
+                topic={heading.topic}
+                section={bySection.get(heading.id)}
+                count={byCount.get(heading.id)}
+              />
             </button>
           </li>
         ))}
       </ol>
     );
   }
+  if (inlinePinned) {
+    return (
+      <nav
+        className="page-outline"
+        data-inline-pinned=""
+        data-pinned=""
+        aria-label={text.pageOutline}
+        ref={nav}
+      >
+        <div className="page-outline-inline-head">
+          <span className="page-outline-float-title">{text.outline}</span>
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={text.outlineUnpin}
+            pressed
+            icon={<Pin aria-hidden="true" />}
+            onActivate={() => pin(false)}
+          />
+        </div>
+        <WaitingLine count={waiting} />
+        {rows()}
+      </nav>
+    );
+  }
   if (strip) {
-    const close = (refocus: boolean) => {
-      setFloating(false);
-      if (refocus) stripButton.current?.focus();
-    };
+    const open = floating;
     return (
       <nav
         className="page-outline"
         data-strip=""
+        data-pinned={pinned ? '' : undefined}
         aria-label={text.pageOutline}
         ref={nav}
         onPointerEnter={(event) => {
           if (event.pointerType !== 'touch') setFloating(true);
         }}
         onPointerLeave={(event) => {
-          if (event.pointerType !== 'touch' && !nav.current?.contains(document.activeElement))
+          // Keyboard focus inside keeps the list open; a pointer's click does not, since the pin is
+          // what keeps it (#6997).
+          const point = pickedAt.current;
+          if (
+            point &&
+            Math.abs(event.clientX - point.x) < 1 &&
+            Math.abs(event.clientY - point.y) < 1
+          )
+            return;
+          if (event.pointerType !== 'touch' && !nav.current?.querySelector(':focus-visible'))
             setFloating(false);
         }}
         onFocus={(event) => {
@@ -277,50 +471,62 @@ export function PageOutline({
             setFloating(true);
         }}
         onBlur={(event) => {
-          if (!nav.current?.contains(event.relatedTarget as Node | null)) setFloating(false);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && floating) close(true);
+          if (event.relatedTarget && !nav.current?.contains(event.relatedTarget as Node))
+            setFloating(false);
         }}
       >
         <button
           ref={stripButton}
           type="button"
           className="page-outline-strip"
-          aria-expanded={floating}
-          aria-label={
-            totals
-              ? `${text.outline}, ${text.sections.outlineSummary(totals.done, totals.total)}`
-              : text.outline
-          }
+          aria-expanded={open}
+          aria-label={text.outline}
           // A pointer's hover has opened it already; a key toggles it.
           onClick={(event) => setFloating(event.detail === 0 ? !floating : true)}
         >
-          {totals && (
-            <span className="page-outline-strip-total" aria-hidden="true">
-              {text.sections.count(totals.done, totals.total)}
-            </span>
-          )}
-          {headings.map((heading, index) => (
-            <OutlineBar
-              key={heading.id}
-              level={heading.level}
-              section={bySection.get(heading.id)}
-              current={index === current}
-            />
-          ))}
+          <span
+            ref={stripTicks}
+            className="page-outline-strip-ticks"
+            tabIndex={-1}
+            data-more-top={stripFade.moreTop || undefined}
+            data-more-bottom={stripFade.moreBottom || undefined}
+          >
+            {/* A topic and its sub-headings form one tinted group (#7243). */}
+            {stripGroups(headings).map((group) => {
+              const bars = group.items.map(({ heading, index }) => (
+                <OutlineBar
+                  key={heading.id}
+                  level={heading.level}
+                  topic={heading.topic}
+                  section={bySection.get(heading.id)}
+                  count={byCount.get(heading.id)}
+                  current={index === current}
+                />
+              ));
+              return group.topic ? (
+                <span key={group.topic} className="page-outline-topic">
+                  {bars}
+                </span>
+              ) : (
+                bars
+              );
+            })}
+          </span>
         </button>
-        {floating && (
+        {open && (
           <div className="page-outline-float">
             <div className="page-outline-float-head">
-              {text.outline}
-              {totals && (
-                <span className="page-outline-progress">
-                  {text.sections.outlineSummary(totals.done, totals.total)}
-                </span>
-              )}
+              <span className="page-outline-float-title">{text.outline}</span>
+              <BrowserIconAction
+                type="button"
+                variant="text"
+                label={pinned ? text.outlineUnpin : text.outlinePin}
+                pressed={pinned}
+                icon={<Pin aria-hidden="true" />}
+                onActivate={() => pin(!pinned)}
+              />
             </div>
-            {totals && <PageMeter done={totals.done} total={totals.total} />}
+            <WaitingLine count={waiting} />
             {rows()}
           </div>
         )}
@@ -356,21 +562,16 @@ export function PageOutline({
         }}
       >
         <List className="page-outline-icon" aria-hidden="true" />
-        <span className="page-outline-desktop">
-          {text.outline}
-          {totals && (
-            <span className="page-outline-progress">
-              {' · '}
-              {text.sections.outlineSummary(totals.done, totals.total)}
-            </span>
-          )}
-        </span>
+        <span className="page-outline-desktop">{text.outline}</span>
         <span className="page-outline-phone">{headings[current]?.title}</span>
         {/* The phone bar says where the reader is: on a page of counted sections, the current
             section's progress (#6953); on any other page, the heading's place in the list. */}
         <span className="page-outline-count">
-          {totals ? (
-            <PhoneProgress section={bySection.get(headings[current]?.id ?? '')} />
+          {hasSections ? (
+            <PhoneProgress
+              section={bySection.get(headings[current]?.id ?? '')}
+              count={byCount.get(headings[current]?.id ?? '')}
+            />
           ) : (
             <>
               {current + 1} / {headings.length}
@@ -379,50 +580,136 @@ export function PageOutline({
         </span>
         <ChevronDown className="page-outline-chevron" data-expanded={expanded} aria-hidden="true" />
       </button>
-      {expanded && totals && <PageMeter done={totals.done} total={totals.total} />}
+      {expanded && <WaitingLine count={waiting} />}
       {expanded && rows()}
     </nav>
   );
 }
 
-/** The page's share of done sections under the outline's title row (#6953). */
-function PageMeter({ done, total }: { done: number; total: number }) {
+/** How many of the page's questions wait on the reader (#6997), under the outline's title row. */
+function WaitingLine({ count }: { count: number }) {
+  if (!count) return null;
   return (
-    <div
-      className="tmt-ui-meter page-outline-meter"
-      style={{ '--tmt-ui-meter-fill': Math.round((done / total) * 100) } as CSSProperties}
-      aria-hidden="true"
-    >
-      <div className="tmt-ui-meter-fill" />
-    </div>
+    <p className="page-outline-waiting">
+      <span className="page-outline-ask" aria-hidden="true">
+        ?
+      </span>
+      {text.sections.questionsWaiting(count)}
+    </p>
   );
 }
 
-/** The current section's pills and count in the phone bar (#6953); a plain heading has neither. */
-function PhoneProgress({ section }: { section?: SectionSummary }) {
-  if (!section) return null;
+/** The current section's bar and count in the phone bar (#6953, continuous since #6997); a plain
+ * heading has neither. Past the 64-section contract cap, a heading still shows its plain count
+ * without computed-state colour (#7108). */
+function PhoneProgress({
+  section,
+  count,
+}: {
+  section?: SectionSummary;
+  count?: OutlineSectionCount;
+}) {
+  if (!section) {
+    if (!count || count.total === 0) return null;
+    return (
+      <>
+        <BrowserProgressBar size="s" share={count.done / count.total} />
+        <span>
+          {count.done}/{count.total}
+        </span>
+      </>
+    );
+  }
   const view = sectionProgress(section);
   return (
     <>
-      {view.pills.length > 0 && <BrowserSegments size="s" states={view.pills} />}
-      <span data-tone={view.tone}>{view.short}</span>
+      <QuestionChip count={view.questions} />
+      {section.total > 0 && <BrowserProgressBar size="s" share={view.share} tone={view.tone} />}
+      {view.short && <span data-tone={view.tone}>{view.short}</span>}
     </>
   );
 }
 
-/** One outline row: the title, the section's pills and its count; a plain heading has only its title
- * (#6953). */
-function OutlineRow({ title, section }: { title: string; section?: SectionSummary }) {
-  if (!section) return <span className="page-outline-title">{title}</span>;
+/** A section's waiting questions (#6997): "? 1" in the waiting tone, named in words. */
+function QuestionChip({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <span className="page-outline-questions" title={text.sections.questionsWaiting(count)}>
+      <span aria-hidden="true">{text.sections.questionChip(count)}</span>
+      <span className="tmt-ui-visually-hidden">{text.sections.questionsWaiting(count)}</span>
+    </span>
+  );
+}
+
+/** The strip's ticks in order, a topic's with its sub-headings' in one group (#7243). */
+function stripGroups<Heading extends { id: string; level: number; topic?: boolean }>(
+  headings: readonly Heading[],
+) {
+  const members = topicMembers(headings);
+  const groups: { topic?: string; items: { heading: Heading; index: number }[] }[] = [];
+  headings.forEach((heading, index) => {
+    const topic = members.get(heading.id);
+    const last = groups.at(-1);
+    if (last && topic && last.topic === topic) last.items.push({ heading, index });
+    else groups.push({ ...(topic && { topic }), items: [{ heading, index }] });
+  });
+  return groups;
+}
+
+/** One outline row: the title, the section's bar and its count; a plain heading has only its title
+ * (#6953, continuous since #6997). Rows past the 64-section contract cap show their plain bar and
+ * `done/total` count with no computed-state colour (#7108). */
+function OutlineRow({
+  title,
+  topic,
+  section,
+  count,
+}: {
+  title: string;
+  topic?: boolean;
+  section?: SectionSummary;
+  count?: OutlineSectionCount;
+}) {
+  // A topic's row carries the Topic chip before its title (#7243).
+  const chip = topic && (
+    <span className="page-outline-topic-chip tmt-ui-chip">
+      <span className="tmt-ui-chip-label">{text.topic.chip}</span>
+    </span>
+  );
+  if (!section) {
+    if (!count || count.total === 0)
+      return (
+        <>
+          {chip}
+          <span className="page-outline-title">{title}</span>
+        </>
+      );
+    return (
+      <>
+        {chip}
+        <span className="page-outline-title">{title}</span>
+        <BrowserProgressBar size="s" share={count.done / count.total} />
+        <span className="page-outline-section-count">
+          {count.done}/{count.total}
+        </span>
+      </>
+    );
+  }
   const view = sectionProgress(section);
   return (
     <>
+      {chip}
       <span className="page-outline-title">{title}</span>
-      {view.pills.length > 0 && <BrowserSegments size="s" states={view.pills} />}
-      <span className="page-outline-section-count" data-tone={view.tone} title={view.word}>
-        {view.short}
-        {view.short !== view.word && <span className="tmt-ui-visually-hidden">, {view.word}</span>}
-      </span>
+      <QuestionChip count={view.questions} />
+      {section.total > 0 && <BrowserProgressBar size="s" share={view.share} tone={view.tone} />}
+      {view.short && (
+        <span className="page-outline-section-count" data-tone={view.tone} title={view.word}>
+          {view.short}
+          {view.short !== view.word && (
+            <span className="tmt-ui-visually-hidden">, {view.word}</span>
+          )}
+        </span>
+      )}
     </>
   );
 }
@@ -431,25 +718,37 @@ function OutlineRow({ title, section }: { title: string; section?: SectionSummar
  * when it waits or is blocked; a plain heading is a thin rule. A level-3 heading's bar is shorter. */
 function OutlineBar({
   level,
+  topic,
   section,
+  count,
   current,
 }: {
   level: number;
+  /** A topic H2's tick is thick and long (#7243). */
+  topic?: boolean;
   section?: SectionSummary;
+  count?: OutlineSectionCount;
   current: boolean;
 }) {
   const view = section && sectionProgress(section);
+  const share = view ? view.share : count && count.total > 0 ? count.done / count.total : undefined;
   return (
     <span
       className="page-outline-bar"
       data-level={level}
-      data-plain={section ? undefined : ''}
+      data-topic={topic ? '' : undefined}
+      data-plain={share === undefined ? '' : undefined}
       data-tone={view?.tone}
       data-current={current ? '' : undefined}
       style={
-        view ? ({ '--page-outline-share': `${view.share * 100}%` } as CSSProperties) : undefined
+        share !== undefined
+          ? ({ '--page-outline-share': `${share * 100}%` } as CSSProperties)
+          : undefined
       }
       aria-hidden="true"
-    />
+    >
+      {/* A section waiting on the reader carries a "?" beside its tick (#6997). */}
+      {view?.questions ? <span className="page-outline-ask">?</span> : null}
+    </span>
   );
 }

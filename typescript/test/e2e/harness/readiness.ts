@@ -214,7 +214,10 @@ export async function waitForCapture(
     if (predicate(output)) return output;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error(`Timed out waiting for mock-agent pane output.\n${readCapture()}`);
+  // Name the unmet condition: every pane read shares this wait, not only mock agents.
+  throw new Error(
+    `Timed out waiting for pane output matching ${predicate.toString()}\n${readCapture()}`
+  );
 }
 
 /** Appended events are committed only by their newline; reread the tail on the next poll. */

@@ -93,7 +93,7 @@ fn every_tab_uses_the_selected_uuid_and_held_limits_without_commands() {
         let _no_commands = crate::runner::forbid_commands();
         let (mut app, members, names) = observed_app(now);
         let mut terminal = Terminal::new(TestBackend::new(160, 44)).unwrap();
-        for tab in [OpsTab::Agents, OpsTab::Digest] {
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
             app.shell.tab = tab;
             for (id, name, expected) in [
                 (&members[0], &names[0], "142k / 258k"),
@@ -231,7 +231,7 @@ fn shrinking_drops_whole_segments_in_the_approved_order() {
                 assert!(text.contains(segment), "{width}: {text}");
             }
         }
-        for value in ["Claude 5h 62%", "│ Ben ctx 142k", "● 28"] {
+        for value in ["Claude 5h 62%", "│ Ben ctx 142k", "✓ 28"] {
             assert!(text.contains(value), "{width}: missing {value}: {text}");
         }
     }

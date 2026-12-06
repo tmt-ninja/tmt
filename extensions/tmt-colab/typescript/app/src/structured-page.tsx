@@ -1,23 +1,36 @@
+import { markBlockArrival } from './reply-block-references.js';
+import {
+  FRAME_MARKER_GAP,
+  FRAME_MARKER_LANE,
+  FRAME_MARKER_TARGET,
+  placeStructuredComments,
+  type StructuredAnnotation,
+} from './frame-geometry.js';
 import { ticketLinks, type TicketLinks } from './ticket-links.js';
 // The parts draw on the design system's UI layer (buttons, selects, chips), as the router's do.
 import '@tmt/browser-ui/ui.css';
 import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress } from './section-view.js';
 import {
+  Fragment,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
 import {
   BrowserAction,
+  BrowserDialog,
   BrowserIconAction,
   BrowserNotice,
-  BrowserSegments,
 } from '@tmt/browser-ui/react';
+import { createPortal } from 'react-dom';
+import { isTopic, topicMembers } from './topics.js';
 import { MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
   Block,
@@ -50,8 +63,10 @@ import {
   calloutLabels,
   CardBlock,
   CodeTextBlock,
+  DividerBlock,
   HeadingBlock,
   ListItemBlock,
+  QuoteBlock,
   TableBlock,
   TextBlock,
   TodoBlock,
@@ -70,7 +85,13 @@ import {
 } from './block-model.js';
 import { PageMenu } from './page-menu.js';
 import { indentOf, listNumber, type QuestionEdit } from './block-ops.js';
-import { mockupSource, mockupStage, pageViewSpec, workBundleProps } from './block-parts.js';
+import {
+  mockupSource,
+  mockupStage,
+  mockupThemed,
+  pageViewSpec,
+  workBundleProps,
+} from './block-parts.js';
 import {
   blockQuestion,
   QuestionEditor,
@@ -87,7 +108,7 @@ import {
 } from './block-images.js';
 import type { Theme } from './theme.js';
 import { Button, Input } from '@tmt/browser-ui/ui';
-import { BLOCK_CELL_BYTES } from './blocks.js';
+import { BLOCK_CELL_BYTES, richType } from './blocks.js';
 import { BlockTextEditor, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
@@ -111,6 +132,8 @@ const INSERT_ROWS = new Map(
 /** The design system's look for each block type the editor draws so far (#6005 step 1). */
 const KIND: Partial<Record<BlockRecord['type'], BlockKind>> = {
   paragraph: 'text',
+  quote: 'quote',
+  divider: 'divider',
   heading: 'heading',
   list: 'list-item',
   todo: 'todo',
@@ -122,10 +145,12 @@ const KIND: Partial<Record<BlockRecord['type'], BlockKind>> = {
   mockup: 'mockup',
 };
 
-/** What the page shows a block as, for assistive technology: its type and opening text. */
+/** What the page shows a block as, for assistive technology: its type and opening text. A topic
+ * says so (#7243), since its visible chip is hidden from the group's reading. */
 export function blockLabel(block: BlockRecord): string {
   const opening = (block.text ?? '').trim().slice(0, 40);
-  return opening ? `${block.type}: ${opening}` : block.type;
+  const kind = isTopic(block) ? 'topic' : block.type;
+  return opening ? `${kind}: ${opening}` : kind;
 }
 
 type RecoveryDraft = import('./block-drafts.js').BlockDraft;
@@ -191,7 +216,7 @@ export interface StructuredPageProps {
   sections?: ReadonlyMap<string, SectionSummary>;
   /** `whole` when no text in the block was selected: the block itself is annotated. */
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
-  annotations?: ReadonlyMap<string, readonly { id: string; ordinal: number; open: boolean }[]>;
+  annotations?: ReadonlyMap<string, readonly StructuredAnnotation[]>;
   onOpenAnnotation?(id: string): void;
   /** The focused text block's (or table cell's, by row and `column`) text while it is edited, and
    * where its caret goes on a page change. */
@@ -231,6 +256,10 @@ export interface StructuredPageProps {
   /** Renders a mockup's page source in the sandboxed render frame inside `host` (the router's
    * renderer, with HTML pages' admission); absent draws the mockup unavailable. */
   mountMockup?: MountMockup;
+  diagramTellLabel?: string;
+  /** Why Tell waits, while the page's agent is busy (#7157). */
+  diagramTellBlocked?: string;
+  onTellDiagram?(id: string, message: string, trigger: HTMLElement): void;
   /** The page's question registry and discussion, for question blocks to answer through. */
   questionPage?: QuestionPage;
   /** The page's attachment list and authorized read, for image blocks; absent draws each image in
@@ -244,12 +273,18 @@ export interface StructuredPageProps {
   onQuestionEdit?(id: string, edit: QuestionEdit): void;
   /** A question's editor opens, or closes (`undefined`). */
   onAuthor?(id: string | undefined): void;
+  /** The H2 whose topic mark waits on its confirm dialog (#7243). */
+  topicAsk?: string;
+  /** The topic dialog's answer: mark it, or leave it as it is. */
+  onAnswerTopic?(mark: boolean): void;
   /** A link in a block was activated (a click at rest, ⌘-click while typing): the page's trusted
    * open path decides, as for any page link. */
   onLink?(href: string, newTab: boolean): void;
   references?: TicketLinks;
   /** A URL pasted over a selected range of the focused block; true when the page linked it. */
   onPasteUrl?(id: string, url: string, text: string, range: TextRange): boolean;
+  /** The link popover's Apply (a URL) or Remove link (`null`) on a range of the focused block. */
+  onSetLink?(id: string, url: string | null, text: string, range: TextRange): boolean;
   /** Text or HTML pasted into the focused block; true when the page made blocks of it (#6742). */
   onPasteStructure?(
     id: string,
@@ -299,6 +334,7 @@ export interface StructuredPageProps {
   onHoverMention?(entry: string): void;
   /** Where a mark naming a block on another page points (#6208); it opens through `onLink`. */
   blockPageHref?(page: string, block: string): string;
+  canCopyBlockLink?(id: string): boolean;
   anchorBlock?: string;
   /** Files dropped or pasted on the page, after the block they landed on (#6202). */
   onAttach?(files: File[], after?: string): void;
@@ -333,7 +369,6 @@ interface Pointer {
   drag?: Drag;
   startDrag(id: string, event: React.PointerEvent<HTMLButtonElement>): void;
   wasDrag(): boolean;
-  observeComment(node: HTMLSpanElement | null): (() => void) | undefined;
   commentTooltipHost: HTMLDivElement | null;
   /** Whether a redraw may focus the selected block (#6611). */
   focus: FocusRestore;
@@ -356,6 +391,11 @@ interface FocusRestore {
 export function StructuredPage(props: StructuredPageProps) {
   const blockImages = useBlockImageSession(props.imageSource);
   const root = useRef<HTMLDivElement>(null);
+  // The page's topics, by their H2s (#7243).
+  const topics = props.tree
+    .children(PAGE_PARENT)
+    .filter(isTopic)
+    .map((block) => block.id);
   const anchor = props.anchorBlock;
   const jumpedToAnchor = useRef(false);
   useEffect(() => {
@@ -363,6 +403,8 @@ export function StructuredPage(props: StructuredPageProps) {
   }, [anchor]);
   useEffect(() => {
     if (!anchor || jumpedToAnchor.current) return;
+    const block = props.tree.get(anchor);
+    if (!block || block.deleted || block.type === 'row') return;
     const target = root.current?.querySelector<HTMLElement>(
       `[data-block-id="${CSS.escape(anchor)}"]`,
     );
@@ -370,6 +412,7 @@ export function StructuredPage(props: StructuredPageProps) {
     if (!target) return;
     jumpedToAnchor.current = true;
     target.scrollIntoView({ block: 'start' });
+    markBlockArrival(target);
   }, [anchor, props.tree]);
   const [hovered, setHovered] = useState<string>();
   // The last block the pointer entered: typing hides its handle, and the next move shows it again.
@@ -420,59 +463,34 @@ export function StructuredPage(props: StructuredPageProps) {
     };
   }, [focus]);
   if (!props.selectionFocus) focus.applied = undefined;
-  const commentSlots = useRef(new Map<HTMLSpanElement, Element | null>());
-  const commentObserver = useRef<ResizeObserver>(undefined);
-  const observeComment = useCallback((node: HTMLSpanElement | null) => {
-    if (!node) return;
-    const block = node.parentElement;
-    const column = node.closest('.structured-page-stage');
-    const canvas = node.closest('.canvas-structured');
-    if (!block || !column || !canvas) return;
-    const markers = block.querySelector(':scope > .structured-annotation-markers');
-    const slots = commentSlots.current;
-    slots.set(node, markers);
-    const observer = (commentObserver.current ??= new ResizeObserver(() => {
-      const available = canvas.getBoundingClientRect();
-      const layout = [...slots].map(([slot, markers]) => {
-        // Where the action stands beside its row, whichever placement it has now: the row's
-        // border box and the slot's width do not change with the inside placement's end padding,
-        // so that placement never feeds back into this decision (#6957).
-        const row = slot.parentElement!.getBoundingClientRect();
-        const { width } = slot.getBoundingClientRect();
-        const left =
-          row.right +
-          (parseFloat(getComputedStyle(slot).getPropertyValue('--colab-comment-gap')) || 0);
-        const right = left + width;
-        const marker = markers?.getBoundingClientRect();
-        return {
-          slot,
-          shown: width > 0,
-          beside:
-            left >= available.left &&
-            right <= available.right &&
-            (!marker || marker.width === 0 || right <= marker.left || left >= marker.right),
-        };
+  const commentInput = useRef({ tree: props.tree, annotations: props.annotations });
+  commentInput.current = { tree: props.tree, annotations: props.annotations };
+  useLayoutEffect(() => {
+    const documentBox = root.current;
+    if (!documentBox) return;
+    const layout = () => {
+      const { annotations, tree } = commentInput.current;
+      placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
+    };
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        layout();
       });
-      // A gutter too narrow for the action puts it inside its row's end (#6957).
-      for (const { slot, shown, beside } of layout) {
-        slot.toggleAttribute('data-fits', shown);
-        slot.toggleAttribute('data-inside', shown && !beside);
-      }
-    }));
-    observer.observe(column);
-    observer.observe(canvas);
-    observer.observe(node);
-    observer.observe(block);
-    if (markers) observer.observe(markers);
+    };
+    const resize = new ResizeObserver(schedule);
+    const mutations = new MutationObserver(schedule);
+    resize.observe(documentBox);
+    mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
+    documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
+    layout();
     return () => {
-      slots.delete(node);
-      observer.unobserve(node);
-      observer.unobserve(block);
-      if (markers) observer.unobserve(markers);
-      if (!slots.size) {
-        observer.disconnect();
-        commentObserver.current = undefined;
-      }
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      mutations.disconnect();
+      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
     };
   }, []);
   const [commentTooltipHost, setCommentTooltipHost] = useState<HTMLDivElement | null>(null);
@@ -482,7 +500,6 @@ export function StructuredPage(props: StructuredPageProps) {
     startDrag: start,
     wasDrag,
     focus,
-    observeComment,
     commentTooltipHost,
   };
   const act = (action: BlockMenuAction, id: string) => {
@@ -524,6 +541,14 @@ export function StructuredPage(props: StructuredPageProps) {
       )}
       <BlockDocument
         ref={root}
+        data-comment-lane=""
+        style={
+          {
+            '--colab-comment-lane': `${FRAME_MARKER_LANE}px`,
+            '--colab-comment-gap': `${FRAME_MARKER_GAP}px`,
+            '--colab-comment-target': `${FRAME_MARKER_TARGET}px`,
+          } as CSSProperties
+        }
         // The page takes the gutter away at phone width: the design system then draws the handle
         // at the block's end (#6742).
         data-narrow={narrow ? '' : undefined}
@@ -606,6 +631,7 @@ export function StructuredPage(props: StructuredPageProps) {
             failedText={props.failedFirstText}
           />
         )}
+        {topics.length > 0 && <TopicSurfaces topics={topics} />}
         <BlockImagesContext.Provider value={blockImages}>
           <Blocks {...props} parent={PAGE_PARENT} pointer={pointer} onAction={act} />
         </BlockImagesContext.Provider>
@@ -614,6 +640,12 @@ export function StructuredPage(props: StructuredPageProps) {
         )}
         {drag && <DragGhost drag={drag} tree={props.tree} root={root.current} />}
       </BlockDocument>
+      {props.topicAsk && (
+        <TopicConfirm
+          heading={props.tree.get(props.topicAsk)}
+          onAnswer={(mark) => props.onAnswerTopic?.(mark)}
+        />
+      )}
       {props.onAnnotateBlock && <div ref={setCommentTooltipHost} />}
       {props.onAttach && (
         <input
@@ -732,15 +764,58 @@ function Blocks({
   ...rest
 }: StructuredPageProps & { parent: string; pointer: Pointer }): ReactNode {
   const drag = pointer.drag;
-  // One flat list keyed by block: nested arrays are keyed by their index, so a block inserted above
-  // would move every later block to another array and remount its text editor, losing the keys it
-  // took (#6221).
-  return tree.children(parent).flatMap((block) => [
+  const scope = useId();
+  const siblings = tree.children(parent);
+  const itemId = (id: string) => `${scope}-list-item-${id}`;
+  // A topic and the blocks under it, up to the next H2, share one surface (#7243): on the page's
+  // own level only.
+  const topics =
+    parent === PAGE_PARENT
+      ? topicMembers(
+          siblings.map((block) => ({
+            id: block.id,
+            ...(block.type === 'heading' && { level: headingLevel(block), topic: isTopic(block) }),
+          })),
+        )
+      : undefined;
+  const lists = new Map<string, string[]>();
+  const indents = new Map<string, number>();
+  let run: string[] | undefined;
+  for (const block of siblings) {
+    if (block.type === 'list' || block.type === 'todo') {
+      if (!run) {
+        run = [];
+        lists.set(block.id, run);
+      }
+      run.push(itemId(block.id));
+      indents.set(block.id, indentOf(block) + 1);
+    } else {
+      run = undefined;
+    }
+  }
+  // Keep the focusable blocks keyed in one flat DOM run (#6221). ARIA ownership gives each
+  // consecutive list a semantic parent without reparenting or remounting its active editor.
+  return siblings.flatMap((block) => [
+    lists.has(block.id) && (
+      <div
+        key={`list-${block.id}`}
+        data-list-owner=""
+        role="list"
+        aria-owns={lists.get(block.id)!.join(' ')}
+      />
+    ),
     drag?.target?.lineBefore === block.id && <BlockDropLine key={`drop-${block.id}`} />,
     <Block
       key={block.id}
       data-block-id={block.id}
+      {...(indents.has(block.id) && {
+        id: itemId(block.id),
+        role: 'listitem',
+        'aria-level': indents.get(block.id),
+      })}
+      data-block-file-failure={JSON.stringify(rest.uploads?.get(block.id)?.diagnostic)}
       data-deleted-draft={rest.drafts?.has(block.id) || undefined}
+      data-topic={topics?.get(block.id)}
       label={blockLabel(block)}
       kind={KIND[block.type]}
       level={block.type === 'heading' ? headingLevel(block) : undefined}
@@ -798,14 +873,13 @@ function Blocks({
         rest.onAnnotateBlock?.(block.text?.trim() || undefined, event.currentTarget, true);
       }}
       ref={(node: HTMLDivElement | null) => {
-        if (
-          !node ||
-          rest.annotationMode ||
-          rest.selectionFocus !== block.id ||
-          node.contains(document.activeElement)
-        )
-          return;
+        if (!node || rest.annotationMode || rest.selectionFocus !== block.id) return;
         const active = document.activeElement;
+        if (node.contains(active)) {
+          // The outline can focus this block before its selection is drawn.
+          pointer.focus.applied = block.id;
+          return;
+        }
         const lost = !active || active === document.body;
         if (pointer.focus.applied !== block.id || (lost && pointer.focus.inBlocks)) {
           pointer.focus.applied = block.id;
@@ -820,7 +894,7 @@ function Blocks({
         // The handle, a menu and a control in the block (a to-do's checkbox) take their own click.
         if (
           target.closest(
-            '[data-slot="block-handle"], [data-slot="block-menu"], input, button, a[href]',
+            '[data-slot="block-handle"], [data-slot="block-menu"], input, button, a[href], summary',
           )
         )
           return;
@@ -857,7 +931,7 @@ function Blocks({
           rest.onFocus?.(block.id, clickedAt(event, block.text));
       }}
     >
-      {(rest.onAnnotateBlock || rest.annotations?.get(block.id)?.some((item) => item.open)) && (
+      {rest.annotations?.get(block.id)?.some((item) => item.open) && (
         <div className="structured-annotation-markers">
           {rest.annotations
             ?.get(block.id)
@@ -868,6 +942,7 @@ function Blocks({
                 type="button"
                 className="annotation-number"
                 data-colab-thread=""
+                data-structured-marker={item.id}
                 aria-label={`Open comment ${item.ordinal}`}
                 onClick={(event) => {
                   if (event.isTrusted) rest.onOpenAnnotation?.(item.id);
@@ -880,7 +955,6 @@ function Blocks({
       )}
       {rest.onAnnotateBlock && pointer.commentTooltipHost && !rest.drafts?.has(block.id) && (
         <BlockCommentAction
-          observe={pointer.observeComment}
           tooltipHost={pointer.commentTooltipHost}
           shown={!drag && pointer.hovered === block.id}
           activate={() => rest.onAction?.('comment', block.id)}
@@ -909,6 +983,7 @@ function Blocks({
           onTyped: rest.onDraftChange,
           onKey: undefined,
           onPasteUrl: undefined,
+          onSetLink: undefined,
           onPasteStructure: undefined,
         })}
       />
@@ -958,6 +1033,7 @@ function Blocks({
           active={rest.blockMenu.active}
           list={rest.blockMenu.list}
           canComment={!!rest.onAnnotateBlock}
+          canCopy={!!rest.canCopyBlockLink?.(block.id)}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -985,16 +1061,14 @@ function Blocks({
 function BlockCommentAction({
   shown,
   activate,
-  observe,
   tooltipHost,
 }: {
   shown: boolean;
   activate(): void;
-  observe: Pointer['observeComment'];
   tooltipHost: HTMLElement;
 }) {
   return (
-    <span ref={observe} className="structured-comment-action" data-shown={shown || undefined}>
+    <span className="structured-comment-action" data-shown={shown || undefined}>
       <BrowserIconAction
         type="button"
         label={strings.blockActions.commentOnBlock}
@@ -1129,6 +1203,7 @@ function ActionsPopover({
   active,
   list,
   canComment,
+  canCopy,
   onAction,
   onHoverAction,
   onClose,
@@ -1138,6 +1213,7 @@ function ActionsPopover({
   /** Turn into's own list is open (#6742). */
   list?: 'turn-into';
   canComment: boolean;
+  canCopy: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -1212,15 +1288,19 @@ function ActionsPopover({
             );
           })}
         {!list &&
-          blockMenuActions(block, undefined, canComment)
-            .filter((id) => !id.startsWith('progress-'))
+          blockMenuActions(block, undefined, canComment, canCopy)
+            .filter((id) => !id.startsWith('progress-') && !id.startsWith('topic-'))
             .map((id) => {
               // Turn into (#6742) opens its list in this menu; the rest are the catalog's actions.
               const action = actions.find((entry) => entry.id === id);
               const label =
-                id === 'comment' || id === 'edit-question' || id === 'turn-into'
+                id === 'comment' ||
+                id === 'copy-link' ||
+                id === 'edit-question' ||
+                id === 'turn-into'
                   ? {
                       comment: strings.blockActions.comment,
+                      'copy-link': strings.blockActions.copyLink,
                       'edit-question': strings.blockActions.editQuestion,
                       'turn-into': strings.blockActions.turnInto,
                     }[id]
@@ -1245,10 +1325,11 @@ function ActionsPopover({
                 </BlockMenuItem>
               );
             })}
-        {/* A heading's section setting (#6619), after the block's own actions. */}
+        {/* An H2's topic mark (#7243) and a heading's section setting (#6619), after the block's own
+            actions. */}
         {!list &&
           blockMenuActions(block)
-            .filter((id) => id.startsWith('progress-'))
+            .filter((id) => id.startsWith('progress-') || id.startsWith('topic-'))
             .map((id) => (
               <BlockMenuItem
                 key={id}
@@ -1260,15 +1341,140 @@ function ActionsPopover({
                   onAction?.(id, block.id);
                 }}
               >
-                {id === 'progress-done'
-                  ? strings.sections.markDone
-                  : id === 'progress-off'
-                    ? strings.sections.notProgress
-                    : strings.sections.automatic}
+                {
+                  {
+                    'progress-off': strings.sections.notProgress,
+                    'progress-auto': strings.sections.automatic,
+                    'topic-on': strings.topic.mark,
+                    'topic-off': strings.topic.unmark,
+                  }[id as 'progress-off' | 'progress-auto' | 'topic-on' | 'topic-off']
+                }
               </BlockMenuItem>
             ))}
       </BlockMenu>
     </div>
+  );
+}
+
+/** The surface under each topic (#7243): one rounded rect from the topic's H2 to the last block
+ * before the next H2, across the column. It sits in the document's own box, so it scrolls with the
+ * blocks, and is drawn behind them, so a block's own tints (selection, a drag) stay on top. It is
+ * measured from the blocks whenever one moves or resizes: a reorder, an edit, a card or toggle
+ * opening, an image or a font arriving. */
+function TopicSurfaces({ topics }: { topics: readonly string[] }) {
+  const layer = useRef<HTMLDivElement>(null);
+  const key = topics.join(' ');
+  useLayoutEffect(() => {
+    const surfaces = layer.current;
+    const body = surfaces?.parentElement;
+    if (!surfaces || !body) return;
+    const measure = () => {
+      const spans = new Map<string, { top: number; bottom: number }>();
+      for (const block of body.querySelectorAll<HTMLElement>(':scope > [data-topic]')) {
+        const id = block.dataset.topic!;
+        const top = block.offsetTop;
+        const bottom = top + block.offsetHeight;
+        const span = spans.get(id);
+        spans.set(
+          id,
+          span
+            ? { top: Math.min(span.top, top), bottom: Math.max(span.bottom, bottom) }
+            : { top, bottom },
+        );
+      }
+      // Each write only on a change: setting `hidden` again still records a mutation, which the
+      // observers below would answer with another pass, forever.
+      for (const surface of surfaces.children as HTMLCollectionOf<HTMLElement>) {
+        const span = spans.get(surface.dataset.topic!);
+        if (surface.hidden !== !span) surface.hidden = !span;
+        if (!span) continue;
+        const top = `${span.top - TOPIC_INSET}px`;
+        const height = `${span.bottom - span.top + 2 * TOPIC_INSET}px`;
+        if (surface.style.top !== top) surface.style.top = top;
+        if (surface.style.height !== height) surface.style.height = height;
+      }
+    };
+    // Each block's size, and the document's: a resize anywhere moves the blocks after it.
+    const sizes = new ResizeObserver(measure);
+    const watch = () => {
+      sizes.disconnect();
+      sizes.observe(body);
+      for (const child of body.children) if (child !== surfaces) sizes.observe(child);
+    };
+    // A block added, removed or moved, and a block joining or leaving a topic.
+    const order = new MutationObserver(() => {
+      watch();
+      measure();
+    });
+    order.observe(body, { childList: true });
+    const marks = new MutationObserver(measure);
+    marks.observe(body, { subtree: true, attributeFilter: ['data-topic', 'open', 'hidden'] });
+    document.fonts?.addEventListener('loadingdone', measure);
+    watch();
+    measure();
+    return () => {
+      sizes.disconnect();
+      order.disconnect();
+      marks.disconnect();
+      document.fonts?.removeEventListener('loadingdone', measure);
+    };
+  }, [key]);
+  return (
+    <div ref={layer} className="structured-topic-surfaces" aria-hidden="true">
+      {topics.map((id) => (
+        <div key={id} className="structured-topic-surface" data-topic={id} />
+      ))}
+    </div>
+  );
+}
+/** How far a topic's surface reaches past its first and last block. */
+const TOPIC_INSET = 12;
+
+/** Marking an H2 as a topic asks first (#7243); unmarking does not. */
+function TopicConfirm({
+  heading,
+  onAnswer,
+}: {
+  heading: BlockRecord | undefined;
+  onAnswer(mark: boolean): void;
+}) {
+  const cancel = useRef<HTMLSpanElement>(null);
+  const title = (heading?.text ?? '').trim().slice(0, 80);
+  return createPortal(
+    <BrowserDialog
+      open
+      presentation="confirm"
+      title={strings.topic.confirmTitle(title)}
+      initialFocus={() => cancel.current?.querySelector('button') ?? null}
+      // Cancel and Escape go back to the heading the menu was on.
+      focusFallback={() =>
+        heading
+          ? document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(heading.id)}"]`)
+          : null
+      }
+      onDismiss={() => onAnswer(false)}
+      actions={
+        <>
+          <span ref={cancel}>
+            <BrowserAction
+              type="button"
+              variant="secondary"
+              label={strings.commentCancel}
+              onActivate={() => onAnswer(false)}
+            />
+          </span>
+          <BrowserAction
+            type="button"
+            variant="primary"
+            label={strings.topic.confirm}
+            onActivate={() => onAnswer(true)}
+          />
+        </>
+      }
+    >
+      <p>{strings.topic.confirmBody}</p>
+    </BrowserDialog>,
+    document.body,
   );
 }
 
@@ -1328,25 +1534,30 @@ function InsertPopover({
         placement={sheet ? 'sheet' : side}
         activeId={menu.active && `block-insert-${menu.active}`}
       >
-        {menu.entries.map((entry) => {
+        {menu.entries.map((entry, index) => {
           const row = INSERT_ROWS.get(entry.id);
+          const group = entry.group;
           return (
-            <BlockMenuItem
-              key={entry.id}
-              id={`block-insert-${entry.id}`}
-              icon={row?.icon}
-              description={row?.description}
-              shortcut={entry.shortcut}
-              active={entry.id === menu.active}
-              onMouseMove={movedOver(onHover, entry.id)}
-              // Choosing never takes focus from the editor.
-              onMouseDown={(event) => {
-                event.preventDefault();
-                onPick?.(entry.id);
-              }}
-            >
-              {entry.label}
-            </BlockMenuItem>
+            <Fragment key={entry.id}>
+              {group && menu.entries[index - 1]?.group !== group && (
+                <BlockMenuGroup>{group}</BlockMenuGroup>
+              )}
+              <BlockMenuItem
+                id={`block-insert-${entry.id}`}
+                icon={row?.icon}
+                description={row?.description}
+                shortcut={entry.shortcut}
+                active={entry.id === menu.active}
+                onMouseMove={movedOver(onHover, entry.id)}
+                // Choosing never takes focus from the editor.
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  onPick?.(entry.id);
+                }}
+              >
+                {entry.label}
+              </BlockMenuItem>
+            </Fragment>
           );
         })}
         {menu.entries.length === 0 && <BlockMenuEmpty>{strings.blockInsert.empty}</BlockMenuEmpty>}
@@ -1456,64 +1667,69 @@ export type MountMockup = (
   theme?: Theme,
   /** Called when the frame settles: drawn (its components or the design system's notice) or not. */
   onReady?: () => void,
+  /** Lay the markup out at its natural width, centred (an Auto stage, #7244). */
+  fit?: boolean,
+  /** With `fit`: the narrowest width the markup fits in, each time it changes. */
+  onFitWidth?: (width: number) => void,
 ) => Promise<{ destroy(): void; setTheme(theme?: Theme): void }>;
 
 /**
- * How a block page draws a mockup's toolbar: the choice Ben's answer on Colab page ce0e285f makes
- * (#6749). `collapsed` folds it behind Mockup settings and offers a full-size view when the preview
- * is scaled down past reading; `open` keeps it showing. Either way the preview lines up with the
- * text column.
- */
-const MOCKUP_TOOLBAR: 'open' | 'collapsed' = 'collapsed';
-
-/**
- * A mockup block (#6005): DS `MockupBlock`'s stage around a sandboxed render frame. The markup is
- * untrusted page markup: it renders only in the frame, as an HTML page does, and never enters the
- * parent's DOM. A new source replaces the frame; the full-size view draws a frame of its own.
+ * A mockup block (#6005, #7244): DS `MockupBlock`'s frame around a sandboxed render frame per stage.
+ * The markup is untrusted page markup: it renders only in a frame, as an HTML page does, and never
+ * enters the parent's DOM. A frame paints one theme, so Both and the full-screen view each draw
+ * their own; a new source replaces them.
  */
 function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup }) {
   const source = mockupSource(block);
   const [failed, setFailed] = useState(false);
   // A new source, or a frame host that has come back, tries again.
   useEffect(() => setFailed(false), [source, mount]);
-  // The stage's theme control is this viewer's: the frame paints it, and Viewer follows the app.
-  const [theme, setTheme] = useState<Theme>();
+  // The toolbar's size is this viewer's: Auto lays the markup out in the frame at its natural width.
   const stage = mockupStage(block);
+  const [size, setSize] = useState(stage.size);
+  useEffect(() => setSize(stage.size), [stage.size]);
   return (
     <MockupBlock
       system={typeof block.props.system === 'string' ? block.props.system : 'tmt-gui'}
-      width={stage.width}
-      height={stage.height}
+      size={stage.size}
+      theme={stage.theme}
+      themed={mockupThemed(block)}
+      reportsFit
+      labels={typeof block.props.toolbarLabels === 'string' ? block.props.toolbarLabels : undefined}
       unavailable={!mount || failed}
-      toolbar={MOCKUP_TOOLBAR}
-      onSettingsChange={(settings) =>
-        setTheme(settings.theme === 'viewer' ? undefined : settings.theme)
-      }
-      fullSize={mount && <MockupCanvas source={source} mount={mount} theme={theme} />}
+      onSettingsChange={(settings) => setSize(settings.size)}
     >
-      {mount && (
-        <MockupCanvas
-          source={source}
-          mount={mount}
-          theme={theme}
-          onFailed={() => setFailed(true)}
-        />
-      )}
+      {mount &&
+        (({ theme, full, fitWidth }) => (
+          <MockupCanvas
+            source={source}
+            mount={mount}
+            theme={theme}
+            fit={size === 'auto'}
+            onFitWidth={fitWidth}
+            onFailed={full ? undefined : () => setFailed(true)}
+          />
+        ))}
     </MockupBlock>
   );
 }
 
-/** One sandboxed frame drawing a mockup's markup, saying it is loading until the frame draws. */
+/** One sandboxed frame drawing a mockup's markup, saying it is loading until the frame draws. `fit`
+ * lays the markup out at its natural width, centred (Auto). */
 function MockupCanvas({
   source,
   mount,
   theme,
   onFailed,
+  fit,
+  onFitWidth,
 }: {
   source: string;
   mount: MountMockup;
   theme?: Theme;
   onFailed?: () => void;
+  fit: boolean;
+  onFitWidth?: (width: number) => void;
 }) {
   // The stage may draw its content again (a new size, a theme): the frame follows the node it is in.
   const [node, setNode] = useState<HTMLDivElement | null>(null);
@@ -1523,6 +1739,8 @@ function MockupCanvas({
   themeRef.current = theme;
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
+  const fitWidthRef = useRef(onFitWidth);
+  fitWidthRef.current = onFitWidth;
   const frame = useRef<Awaited<ReturnType<MountMockup>>>(undefined);
   useEffect(() => frame.current?.setTheme(theme), [theme]);
   useEffect(() => {
@@ -1532,7 +1750,12 @@ function MockupCanvas({
     const drawn = () => {
       if (!controller.signal.aborted) setReady(true);
     };
-    mount(node, source, controller.signal, themeRef.current, drawn).then(
+    const fitWidth = (width: number) => {
+      if (!controller.signal.aborted) fitWidthRef.current?.(width);
+    };
+    // Out of Auto, the page lays out at the stage's width: nothing to fit.
+    if (!fit) fitWidthRef.current?.(0);
+    mount(node, source, controller.signal, themeRef.current, drawn, fit, fitWidth).then(
       (handle) => {
         if (controller.signal.aborted) handle.destroy();
         else {
@@ -1550,7 +1773,7 @@ function MockupCanvas({
       frame.current = undefined;
       node.replaceChildren();
     };
-  }, [node, mount, source]);
+  }, [node, mount, source, fit]);
   return (
     <>
       {!ready && (
@@ -1564,8 +1787,8 @@ function MockupCanvas({
 }
 
 /**
- * A table block: its cells are plain text, each edited in place as a block's text is (the one
- * editor moves to the focused cell), and a table with no rows offers Add a row. A click on a cell
+ * A table block: its cells draw their marks at rest and are edited in place as a block's text is
+ * (the one editor moves to the focused cell), and a table with no rows offers Add a row. A click on a cell
  * focuses it; the row and column come from the cell's own marker, never from its text.
  */
 const COLUMN_MENU = ['rename', 'move-left', 'move-right', 'add', 'remove'] as const;
@@ -1590,6 +1813,8 @@ function Table({
   onRowAction,
   onColumnAction,
   references,
+  onLink,
+  blockPageHref,
 }: StructuredPageProps & { block: BlockRecord }) {
   const columns = tableColumns(block.props);
   const rows = tree.rows(block.id);
@@ -1756,8 +1981,13 @@ function Table({
               <span key={column.id} data-cell-row={row.id} data-cell-column={column.id}>
                 <MarkedText
                   text={value}
-                  derivedLinks={references && ticketLinks(value, undefined, references.href)}
+                  marks={row.cellMarks?.[column.id]}
+                  derivedLinks={
+                    references && ticketLinks(value, row.cellMarks?.[column.id], references.href)
+                  }
                   onDerivedLink={references?.open}
+                  blockHref={(id, page) => (page ? blockPageHref?.(page, id) : `#block-${id}`)}
+                  onLink={onLink}
                 />
               </span>
             );
@@ -1833,6 +2063,11 @@ function Content({
       onKey={(event, value, caret, range) => onKey?.(block.id, event, value, caret, range) ?? false}
       onLink={(href) => rest.onLink?.(href, true)}
       onPasteUrl={(url, value, range) => rest.onPasteUrl?.(block.id, url, value, range) ?? false}
+      onSetLink={
+        rest.onSetLink && richType(block.type)
+          ? (url, value, range) => rest.onSetLink?.(block.id, url, value, range) ?? false
+          : undefined
+      }
       onPasteStructure={(html, plain, value, range) =>
         rest.onPasteStructure?.(block.id, html, plain, value, range) ?? false
       }
@@ -1858,19 +2093,31 @@ function Content({
         </HeadingBlock>
       );
       const section = rest.sections?.get(block.id);
-      if (!section) return heading;
-      const view = sectionProgress(section);
-      // The section's progress is one line under the heading (#6953), never in its text or its
-      // editor: its pills, a to-do each, and its count.
+      const topic = isTopic(block);
+      if (!section && !topic) return heading;
+      const view = section && sectionProgress(section);
+      // The topic chip goes before the heading, the visible count after it; both outside its editor.
       return (
-        <div className="structured-section-heading" data-level={headingLevel(block)}>
+        <div className="structured-section-heading">
+          {topic && (
+            <span
+              className="structured-topic-chip tmt-ui-chip"
+              contentEditable={false}
+              aria-hidden="true"
+            >
+              <span className="tmt-ui-chip-label">{strings.topic.chip}</span>
+            </span>
+          )}
           {heading}
-          <div className="structured-section-progress" contentEditable={false}>
-            {view.pills.length > 0 && <BrowserSegments states={view.pills} />}
-            <span className="structured-section-count" data-tone={view.tone}>
+          {view && (
+            <span
+              className="structured-section-count"
+              contentEditable={false}
+              data-tone={view.tone}
+            >
               {view.count}
             </span>
-          </div>
+          )}
         </div>
       );
     }
@@ -1913,6 +2160,8 @@ function Content({
           variant={block.props.variant === 'section' ? 'section' : 'card'}
           title={typeof block.props.title === 'string' ? block.props.title : undefined}
           meta={typeof block.props.meta === 'string' ? block.props.meta : undefined}
+          collapsible={block.props.collapsible === true}
+          collapsed={block.props.collapsed === true}
         >
           <Blocks
             tree={tree}
@@ -1938,6 +2187,10 @@ function Content({
           {text}
         </Callout>
       );
+    case 'quote':
+      return <QuoteBlock>{text}</QuoteBlock>;
+    case 'divider':
+      return <DividerBlock />;
     case 'paragraph':
       return (
         <TextBlock placeholder="" editing={typing}>
@@ -1967,6 +2220,13 @@ function Content({
           title={typeof block.props.title === 'string' ? block.props.title : undefined}
           source={block.text ?? ''}
           editing={typing}
+          tellLabel={rest.diagramTellLabel}
+          tellBlocked={rest.diagramTellBlocked}
+          onTell={
+            rest.onTellDiagram
+              ? (message, trigger) => rest.onTellDiagram?.(block.id, message, trigger)
+              : undefined
+          }
         >
           {text}
         </DiagramBlock>

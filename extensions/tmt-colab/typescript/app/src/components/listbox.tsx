@@ -106,7 +106,6 @@ export function Listbox<Value extends string>({
   );
   const focusIndex =
     activeIndex >= 0 ? activeIndex : selectedIndex >= 0 ? selectedIndex : firstIndex;
-  const labelId = `${id}-label`;
   const listId = `${id}-list`;
   const optionId = (index: number) =>
     `${id}-option-${presentation === 'results' ? encodeURIComponent(options[index].value) : index}`;
@@ -365,7 +364,7 @@ export function Listbox<Value extends string>({
       role="listbox"
       aria-multiselectable={multiple || undefined}
       id={listId}
-      aria-labelledby={labelId}
+      aria-label={label}
       hidden={!open}
     >
       {options.some((option) => option.group)
@@ -398,9 +397,6 @@ export function Listbox<Value extends string>({
       className={`tmt-listbox tmt-listbox-input ${presentation === 'results' ? 'tmt-listbox-results' : ''}`}
       ref={root}
     >
-      <span className="tmt-listbox-label" id={labelId}>
-        {label}
-      </span>
       {inputTrigger.render({
         ref: setTrigger,
         role: 'combobox',

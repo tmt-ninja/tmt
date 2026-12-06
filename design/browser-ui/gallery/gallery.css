@@ -212,7 +212,7 @@
   z-index: 2;
   padding: 2px var(--tmt-ui-space-s);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-text);
   font: 12px / 1.5 var(--tmt-ui-font-body);
@@ -342,7 +342,7 @@
   text-align: center;
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   font-size: 12px;
 }
 .gallery-focus {

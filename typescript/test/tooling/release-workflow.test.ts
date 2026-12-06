@@ -118,28 +118,20 @@ describe('required manifest packaging cache restore (#2076)', () => {
 
 describe('signature-limited native install wiring (#1806)', () => {
   const upgrade = read('.github/workflows/native-release-upgrade-prove.yml');
-  const script = read('scripts/install-native-verification-dependencies.sh');
   const selected = (source: string, owner: string, next: string) =>
     source.split(`  ${owner}:\n`)[1].split(`  ${next}:\n`)[0];
   function requireWiring(source: string, labels: string[]) {
     for (const label of labels) {
       const step = source.split('\n      - ').find((part) => part.startsWith(`name: ${label}\n`))!;
-      expect(step).toContain('TARGET: ${{ matrix.target }}');
-      expect(step).toContain('if [ "$TARGET" = x86_64-apple-darwin ]; then');
-      expect(step).toContain(
-        '"$GITHUB_WORKSPACE/scripts/install-native-verification-dependencies.sh"'
-      );
-      expect(step).toMatch(
-        /\n          else\n            pnpm (?:--filter tmt --fail-if-no-match )?install --frozen-lockfile --ignore-scripts\n          fi/
-      );
+      const command =
+        label === 'Install trusted CLI verification dependencies'
+          ? 'pnpm --filter tmt --fail-if-no-match install --frozen-lockfile --ignore-scripts'
+          : 'pnpm install --frozen-lockfile --ignore-scripts';
+      expect(step).toContain(`run: ${command}`);
       expect(step).not.toContain('continue-on-error');
     }
   }
-  it('shares both reviewed owners with rehearsal and keeps the package filter tied to the manifest', () => {
-    expect(/^CLI_PACKAGE='([^']+)'$/m.exec(script)?.[1]).toBe(
-      JSON.parse(read('typescript/package.json')).name
-    );
-    expect(script.match(/--filter "\$CLI_PACKAGE"/g)).toHaveLength(1);
+  it('keeps frozen verification installs in preparation and the upgrade proof', () => {
     requireWiring(selected(prepare, 'verify', 'upgrade-fetch'), [
       'Install verification dependencies',
       'Install trusted CLI verification dependencies',
@@ -153,22 +145,13 @@ describe('signature-limited native install wiring (#1806)', () => {
     );
     expect(prepare).toContain('uses: ./.github/workflows/native-release-upgrade-prove.yml');
   });
-  it('rejects removing the controller or the x64-only boundary', () => {
+  it('rejects a verification install that permits lifecycle scripts or lockfile drift', () => {
     const owner = selected(upgrade, 'prove', 'conclude');
-    expect(() =>
-      requireWiring(
-        owner.replaceAll(
-          'scripts/install-native-verification-dependencies.sh',
-          'scripts/missing.sh'
-        ),
-        ['Install verification dependencies']
-      )
-    ).toThrow();
-    expect(() =>
-      requireWiring(owner.replaceAll('x86_64-apple-darwin', 'aarch64-apple-darwin'), [
-        'Install verification dependencies',
-      ])
-    ).toThrow();
+    for (const option of ['--ignore-scripts', '--frozen-lockfile']) {
+      expect(() =>
+        requireWiring(owner.replaceAll(option, ''), ['Install verification dependencies'])
+      ).toThrow();
+    }
   });
   it('pins inert pre-merge and runtime main-push counterparts, and refuses an absent incident', () => {
     const manifest = JSON.parse(read('.github/release-parity.json'));
@@ -227,7 +210,7 @@ describe('compiled CLI schema preparation order', () => {
     const install = installs[0];
     expect(install.split('\n')).toContain("        if: inputs.product == 'cli'");
     expect(install.split('\n')).toContain('        working-directory: typescript');
-    expect(install).toContain(`            ${trustedInstallCommand}`);
+    expect(install).toContain(`        run: ${trustedInstallCommand}`);
     const setup = steps.findIndex((step) => step.startsWith('name: Set up Node.js and pnpm\n'));
     const preparation = steps.indexOf(install);
     const final = steps.findIndex((step) =>
@@ -247,9 +230,9 @@ describe('compiled CLI schema preparation order', () => {
     expect(candidate?.split('\n')).toContain(
       '        working-directory: release-source/typescript'
     );
-    expect(candidate).toContain('            pnpm install --frozen-lockfile --ignore-scripts');
+    expect(candidate).toContain('        run: pnpm install --frozen-lockfile --ignore-scripts');
     const activation = read('.github/actions/setup-tooling/action.yml');
-    expect(activation).toContain('default: 26.12.1');
+    expect(activation).toContain('default: 26.14.0');
     expect(activation).toContain('default: 10.33.0');
     const provision = activation.indexOf(
       '"$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 5 npm pack corepack@0.36.0 --pack-destination "$corepack_dir" --silent'
@@ -270,9 +253,6 @@ describe('compiled CLI schema preparation order', () => {
   }
   function requireSchemaOrder(source: string) {
     const { build, assemble, verify } = blocks(source);
-    expect(build).toContain(
-      "inputs.product == 'cli' && matrix.target == 'x86_64-apple-darwin' && 'x64'"
-    );
     const capture = build.indexOf('name: Capture compiled CLI schema');
     expect(capture).toBeGreaterThan(
       build.indexOf('name: Verify plan, archive and binary versions')
@@ -356,7 +336,7 @@ describe('compiled CLI schema preparation order', () => {
       expect(() => requireTrustedCliPreparation(prepare.replace(verify, changed))).toThrow();
     }
   );
-  it.each(['capture', 'carrier', 'evidence', 'snapshot', 'source', 'rosetta'])(
+  it.each(['capture', 'carrier', 'evidence', 'snapshot', 'source'])(
     'detects removal of the %s obligation',
     (guard) => {
       const changed = prepare.replace(
@@ -366,7 +346,6 @@ describe('compiled CLI schema preparation order', () => {
           evidence: '--schema-evidence',
           snapshot: '--schema-snapshot',
           source: '--source-root "$PWD"',
-          rosetta: "inputs.product == 'cli' && matrix.target == 'x86_64-apple-darwin' && 'x64'",
         }[guard]!,
         'REMOVED'
       );
@@ -395,7 +374,10 @@ describe('independent release-tag concurrency guard', () => {
       const workflow = read(`.github/workflows/${file}`);
       const groups = [...workflow.matchAll(/^\s*group:\s*(.+)$/gm)].map((match) => match[1]);
       if (file === 'release.yml') {
-        expect(groups).toEqual(['release-cut']); // Only allocation is serialized.
+        expect(groups).toEqual([
+          "${{ github.event_name == 'workflow_dispatch' && inputs.deferred_origin != '' && 'release-cut-deferred-main' || 'release-cut' }}",
+          "${{ needs.deferred-wait.result == 'success' && 'release-cut' || format('release-cut-job-{0}', github.run_id) }}",
+        ]);
       } else if (file === 'release-index-bootstrap.yml') {
         // Historical pointer writes are serialized; this workflow publishes no release.
         expect(groups).toEqual(['release-index-bootstrap']);
@@ -494,7 +476,7 @@ describe('release version gate workflow boundaries', () => {
     expect(processTests).toContain('git diff --exit-code HEAD --');
     expect(processTests).toContain('Synthetic alpha installation fixture debug build:');
   });
-  it('keeps caller-selected x64 Node through Intel version injection and final verification', () => {
+  it('keeps caller-selected Node through version injection and final verification', () => {
     const verify = job(prepare, 'verify');
     const setup = verify.indexOf('uses: ./.github/actions/setup-tooling');
     const injection = verify.indexOf('uses: ./.github/actions/inject-release-version');
@@ -502,11 +484,8 @@ describe('release version gate workflow boundaries', () => {
     expect(setup).toBeGreaterThan(0);
     expect(injection).toBeGreaterThan(setup);
     expect(finalVerification).toBeGreaterThan(injection);
-    expect(verify.slice(setup, injection)).toContain(
-      "architecture: ${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}"
-    );
     const action = read('.github/actions/inject-release-version/action.yml');
-    // Node selection belongs to the caller; another setup defaults back to runner arm64.
+    // Node selection belongs to the caller.
     expect(action).not.toMatch(/uses:.*(?:setup-node|setup-tooling)|GITHUB_PATH|export PATH=/);
     expect(verify.slice(injection, finalVerification)).not.toMatch(
       /uses:.*(?:setup-node|setup-tooling)/
@@ -542,9 +521,9 @@ describe('release version gate workflow boundaries', () => {
       'native-release-upgrade-prove.yml:prove',
       'release-version-injection.yml:injection',
     ]);
-    expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.12.1');
+    expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.14.0');
   });
-  it('keeps native injection on pinned heads and all four hosts outside PRs, with no publishing privileges', () => {
+  it('keeps native injection on pinned heads and all three hosts outside PRs, with no publishing privileges', () => {
     const injection = read('.github/workflows/release-version-injection.yml');
     expect(injection).toContain('github.event.pull_request.head.sha || github.sha');
     expect(injection).toContain('product: [cli, ops, remote, colab, digest]');
@@ -556,7 +535,7 @@ describe('release version gate workflow boundaries', () => {
     expect(products?.includes('ops')).toBe(
       !!map.components.ops && map.components.ops.release !== false
     );
-    // A PR runs the Linux hosts only; main pushes and the daily schedule keep both macOS hosts (#2547).
+    // A PR runs the Linux hosts only; main pushes and the daily schedule keep the Apple Silicon host (#2547).
     // The host list is chosen per event: an `exclude` would leave product-less macOS include rows.
     const hostLists =
       /host: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[[^']+\])' \|\| '(\[[^']+\])'\) \}\}/.exec(
@@ -571,11 +550,7 @@ describe('release version gate workflow boundaries', () => {
       { target: 'x86_64-unknown-linux-musl', runner: 'ubuntu-24.04' },
     ];
     expect(pullRequestHosts).toEqual(linux);
-    expect(otherHosts).toEqual([
-      { target: 'aarch64-apple-darwin', runner: 'macos-15' },
-      { target: 'x86_64-apple-darwin', runner: 'macos-15-intel' },
-      ...linux,
-    ]);
+    expect(otherHosts).toEqual([{ target: 'aarch64-apple-darwin', runner: 'macos-15' }, ...linux]);
     expect(injection).not.toMatch(/^ {8}(include|exclude):/m);
     expect(injection).not.toMatch(/matrix\.(target|runner)\b/);
     expect(injection).toMatch(/^ {2}push:\n {4}branches: \[main\]$/m);
@@ -930,7 +905,7 @@ describe('live main release cuts (release.yml)', () => {
     expect(release).toContain("- cron: '17 * * * *'");
     expect(release.split(/^jobs:/m)[0]).not.toMatch(/paths(?:-ignore)?:/);
     expect(release).toMatch(/dry_run:\n(?: {8}[^\n]*\n)*? {8}default: true/);
-    expect(release).toContain('group: release-cut');
+    expect(release).toContain("|| 'release-cut' }}");
     expect(release).toContain('cancel-in-progress: false');
   });
   it('records admission after the gate and skips all cut work on cadence', () => {
@@ -941,13 +916,33 @@ describe('live main release cuts (release.yml)', () => {
     );
     expect(cut).toContain("if: steps.mode.outputs.live == 'true'");
     expect(cut).toMatch(
-      /name: Draft immutable source cuts and dispatch their native gates\n        if: steps.mode.outputs.reason != 'cadence'/
+      /name: Draft immutable source cuts and dispatch their native gates\n        if: steps.mode.outputs.live == 'true' \|\| steps.mode.outputs.dry == 'true'/
     );
-    expect(cut).toContain("if: always() && steps.mode.outputs.reason != 'cadence'");
+    expect(cut).toContain(
+      "if: always() && (steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true')"
+    );
+  });
+  it('requests a protected deferred run only from a cadence-skipped push', () => {
+    const wait = job(release, 'deferred-wait');
+    const cut = job(release, 'cut');
+    expect(wait).toContain(
+      "github.event_name == 'workflow_dispatch' && inputs.deferred_origin != ''"
+    );
+    expect(wait).toContain('environment: release-deferred');
+    expect(wait).toContain('permissions: {}');
+    expect(wait).not.toContain('concurrency:');
+    expect(cut).toContain('needs: deferred-wait');
+    expect(cut).toContain(
+      "inputs.deferred_origin != '' && needs.deferred-wait.result == 'success'"
+    );
+    expect(cut).toContain(
+      "name: Request deferred release cut\n        if: github.event_name == 'push' && steps.mode.outputs.reason == 'cadence'"
+    );
+    expect(cut).toContain('node typescript/scripts/release-mode.mjs enqueue');
   });
   it('captures trusted main with frozen rendering dependencies and bounded REST mutation only', () => {
     const cut = job(release, 'cut');
-    expect(cut).toContain("if: github.ref == 'refs/heads/main'");
+    expect(cut).toContain("!cancelled() && github.ref == 'refs/heads/main'");
     expect(cut).toContain('environment: release');
     expect(cut).toContain('persist-credentials: false');
     expect(cut).toContain('fetch-depth: 0');
@@ -993,9 +988,18 @@ describe('release upgrade proof (native-release-upgrade.yml)', () => {
     );
   });
 
-  it('proves on the same four hosts as the bundle verification', () => {
-    expect(targets(proveWf)).toHaveLength(4);
-    expect(targets(proveWf)).toEqual(targets(prepare));
+  it('builds on the same three targets and proves install and upgrade on the same three supported hosts', () => {
+    expect(targets(job(prepare, 'build'))).toEqual([
+      ['aarch64-apple-darwin', 'macos-15'],
+      ['aarch64-unknown-linux-musl', 'ubuntu-24.04-arm'],
+      ['x86_64-unknown-linux-musl', 'ubuntu-24.04'],
+    ]);
+    expect(targets(proveWf)).toEqual([
+      ['aarch64-apple-darwin', 'macos-15'],
+      ['aarch64-unknown-linux-musl', 'ubuntu-24.04-arm'],
+      ['x86_64-unknown-linux-musl', 'ubuntu-24.04'],
+    ]);
+    expect(targets(proveWf)).toEqual(targets(job(prepare, 'verify')));
   });
 
   it('only reads releases: write access is for seeing draft assets, and nothing is written', () => {
@@ -1625,8 +1629,8 @@ describe('public install smoke (native-release-smoke.yml)', () => {
     expect(smokeWorkflow).toMatch(/type: choice\n {8}options:\n {10}- cli\n {10}- ops/);
   });
 
-  it('installs on the same four hosts as the upgrade proof', () => {
-    expect(targets(smokeWorkflow)).toHaveLength(4);
+  it('installs on the same three hosts as the upgrade proof', () => {
+    expect(targets(smokeWorkflow)).toHaveLength(3);
     expect(targets(smokeWorkflow)).toEqual(
       targets(read('.github/workflows/native-release-upgrade-prove.yml'))
     );
@@ -1847,7 +1851,7 @@ describe('post-publication Project reconciliation', () => {
 });
 
 describe('PR-only authenticated public install proof', () => {
-  it('uses the production action on the same four hosts with read-only permissions', () => {
+  it('uses the production action on the same three hosts with read-only permissions', () => {
     const proof = read('.github/workflows/public-install-smoke-pr.yml');
     const smoke = read('.github/workflows/native-release-smoke.yml');
     const matrix = (text: string) =>
@@ -1860,7 +1864,7 @@ describe('PR-only authenticated public install proof', () => {
       /workflow_dispatch|workflow_call|pull_request_target|: write|release-publish|dispatches|continue-on-error/
     );
     expect(matrix(proof)).toEqual(matrix(smoke));
-    expect(matrix(proof)).toHaveLength(4);
+    expect(matrix(proof)).toHaveLength(3);
     expect(proof).toContain('uses: ./.github/actions/public-install-smoke');
     expect(proof).toContain('repos/$GITHUB_REPOSITORY/releases/latest');
     expect(proof).toContain('persist-credentials: false');
@@ -1946,7 +1950,7 @@ describe('owner-authorized release index bootstrap', () => {
     expect(backfill).toContain('environment: release');
     expect(backfill).toContain('timeout-minutes: 15');
     expect(backfill).toContain('persist-credentials: false');
-    expect(backfill).toContain('node-version: 26.12.1');
+    expect(backfill).toContain('node-version: 26.14.0');
     expect(backfill).not.toMatch(/^\s+(if|ref):|continue-on-error|--force|git push/m);
     for (const [ref, status] of [
       ['refs/heads/main', 0],
@@ -2192,7 +2196,7 @@ describe('Node 26 userland Corepack acquisition', () => {
       /FROM node:|corepack/
     );
     expect(read('typescript/test/native/runtime.Dockerfile')).toMatch(
-      /FROM node:26\.12\.1-alpine@sha256:[a-f0-9]{64}/
+      /FROM node:26\.14\.0-alpine@sha256:[a-f0-9]{64}/
     );
   });
 });

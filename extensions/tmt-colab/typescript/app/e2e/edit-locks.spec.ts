@@ -49,6 +49,11 @@ async function open(page: Page) {
     .poll(() => page.evaluate(() => document.documentElement.scrollHeight))
     .toBeGreaterThan(2000);
   await page.evaluate(() => window.scrollTo(0, 300));
+  // Scrolled, an HTML page joins its title into the bar's pill (#7148): measure once it has.
+  await expect(page.locator('#ask-page-fixture .tmt-ui-topbar')).toHaveAttribute(
+    'data-pill-title',
+    '',
+  );
   return source;
 }
 async function geometry(page: Page) {

@@ -25,14 +25,14 @@ so components are tagged templates, and `{...}` values are escaped like React te
 <div id="app"></div>
 <script>
   const { React, createRoot, html, icons } = tmt;
-  const projects = ['Build', 'Review', 'Deploy'];
+  const projects = [['Build', 'text-working'], ['Review', 'text-waiting'], ['Deploy', 'text-blocked']];
   function App() {
     const [query, setQuery] = React.useState('');
-    const matches = projects.filter((name) => name.toLowerCase().includes(query.toLowerCase()));
+    const matches = projects.filter(([name]) => name.toLowerCase().includes(query.toLowerCase()));
     return html`
       <section class="flex flex-col gap-4">
-        <label><${icons.Search} /> Filter <input value=${query} onInput=${(e) => setQuery(e.target.value)} /></label>
-        <ul>${matches.map((name) => html`<li key=${name}>${name}</li>`)}</ul>
+        <label><${icons.Search} aria-label="Search" /> <input placeholder="Filter" value=${query} onInput=${(e) => setQuery(e.target.value)} /></label>
+        <ul>${matches.map(([name, tone]) => html`<li key=${name} class=${tone}>${name}</li>`)}</ul>
       </section>
     `;
   }

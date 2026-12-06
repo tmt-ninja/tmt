@@ -63,7 +63,7 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   CLI-owned or unknown native inputs require full scope.
 - Colab browser source/test/spec trees select Code quality, browser lanes and the gating
   `colab-chrome` job without the full native gate.
-  Native chrome CSS, hosted-build inputs, entry/build/config, public assets,
+  Native chrome CSS, release-build inputs, entry/build/config, public assets,
   vectors, native skills and unknown inputs retain full verification. Unconditional
   app quality/build checks the renderer-style generator; browser selectors are independent.
 - Colab `contracts/colab-v1.md` prose selects Code quality, whose app unit tests
@@ -72,7 +72,7 @@ CI scope, ownership, binary consumption and version inheritance are separate con
 - Workspace Rust checks retain every member, without retired product exclusions
   or producers. Reject empty Remote discovery before execution.
 
-The required `Unit tests` context collects three parallel consumers. Retained
+The required `Unit tests` context collects two parallel consumers. Retained
 tooling uses four Vitest workers in CI; local runs keep two. The shell project
 contains the onboarding contracts and alone installs zsh. Both projects use one
 source-file inventory; the collector requires their successful results and a
@@ -82,34 +82,10 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
-Remote and Colab Rules emulators run in the selected Rules consumer, requiring
-full scope. The collector requires it only when either Rules flag is true.
-`remote_firestore` covers Remote's suite, fixtures, `rules.rs` or
-`ci.yml`; `colab_firestore` covers Colab's `firestore/`, `deploy-declaration-*`
-vectors, emulator suite or `ci.yml`. The [workflow](../../../../.github/workflows/ci.yml)
-owns Java/Node pins. All hosted Firebase CLI consumers use the
-[locked installer](../../../../.github/actions/setup-firebase-tools/action.yml): one isolated
-`package-lock.json`, `npm ci --ignore-scripts`, and its local `firebase` binary on PATH;
-no global or floating install. Installer changes select Remote Rules, native sync and hosted-reader proofs. Remote uses hosted Temurin; Colab's digest-pinned
-image uses the same pins, `--rm --init --network none`, a read-only extension mount
-and no credentials. Both fail closed within step bounds, without retries or cache.
-
-[Remote squads emulator qualifier](../../../../.github/workflows/remote-squads-emulator.yml)
-is advisory and outside required aggregates: PRs and main pushes touching Remote Rust,
-the workflow, shared Firebase installer, its script, `rust/Cargo.toml` or `rust/Cargo.lock` run
-[the qualifier script](../../../../typescript/scripts/remote-squads-qualifier.mjs). It reads
-the Remote squads README command at run time, because Remote's emulator guard keeps the
-default-off feature out of `.github/`. It runs against loopback Auth and Firestore emulators
-with the same pins and compiles first, so the qualifier step stays bounded at 10 minutes.
-
 ## Worker gates
 
 `Native Rust contracts` aggregates fmt/Clippy, workspace test/build, native process
-and MSRV. In the full scope, the Clippy worker also lints every tmt-remote target with
-the default-off emulator feature through
-[the Remote emulator lint script](../../../../typescript/scripts/remote-emulator-lint.mjs),
-so a stale caller in a feature-gated test fails a required check. It compiles only,
-with no emulator, credential or account, and the guard keeps the flag out of `.github/`.
+and MSRV. In the full scope, the Clippy worker lints all workspace targets.
 MSRV reads `rust/Cargo.toml` and checks every retained package target; process
 verification discovers every retained suite without a product blacklist.
 Full/Ops scopes require every selected worker; `none` skips the aggregate. Invalid
@@ -161,9 +137,9 @@ schedule run both macOS runtime builds and packed installs; each main push also 
 `release-rehearsal.yml` for the products it selects, in its own workflow so main verification
 never waits on macOS, whose prepare stages build, verify and upgrade-prove both Darwin targets; `release-version-injection.yml` runs its macOS hosts on main push and
 daily (PRs run Linux only); and every release's `native-release-prepare.yml` assembles and
-proves all four targets before any publish. A macOS-only break is found after merge and
+proves all three targets before any publish. A macOS-only break is found after merge and
 fixed forward. The [runtime smoke matrix](../../tmt-e2e/references/runtime-smoke-matrix.md)
-owns Rosetta wrapping, installed-byte architecture admission and advisory Intel coverage.
+owns installed-byte architecture admission.
 
 `Code quality` verifies the private browser leaf with frozen, lifecycle-script-free
 installation and nonempty filtered CSS-equality/type/lint/format/package checks.
@@ -179,8 +155,11 @@ selects app-suite inputs, `ci.yml`, or `chrome.rs`, `socket.rs`, `assets.rs` and
 and applies the complete-listed-case guard (`colab-native-spec-report.mjs`) with one worker
 and no retries. `Native package matrix` requires it: selected means success, unselected
 means skipped; no required name changes. It restores caches without saving, except
-Chromium on main. Chromium-only CI jobs use `install-chromium-deps`, the one pinned
-Chromium package list through the bounded apt action; browser downloads stay separate.
+Chromium on main. Chromium-only CI jobs use `install-chromium-deps` for one pinned
+package list. It installs offline on Ubuntu 24.04 and 26.04 from an exact main-written
+archive cache keyed by Ubuntu version, runner image version, architecture and package
+list, or uses bounded apt on a miss.
+Browser downloads stay separate.
 The Colab three-engine safety net retains Playwright's own dependency installation.
 
 `browser-ui` runs the design gallery's six computed-style audits and overlay motion checks
@@ -193,8 +172,7 @@ closed CI/tooling/workspace inputs in `ci-scope.mjs`; a tooling
 guard follows the gallery's local import graph and refuses inputs outside that selector.
 PR and merge-group diffs select it independently of native scope; main-full and weekly/manual
 full runs also select it. Unrelated product-only changes and cache seeds do not. It uses the
-same pinned Chromium cache and `install-chromium-deps` action as `colab-chrome`;
-the shared action owns the pinned package list and bounded apt installation.
+same pinned Chromium cache and `install-chromium-deps` action as `colab-chrome`.
 The existing `Native package matrix` requires selected success (unselected means skipped),
 and complete-main includes it; no required-check name changes. Only synthetic gallery
 failure traces are retained, one artifact per matrix entry, for seven days. The leaf remains developer tooling, with no
@@ -261,8 +239,7 @@ CI disables dev debug info/incremental compilation; release profiles follow mani
 CI consumers and `colab-browser.yml` use [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
 to retain the requested host toolchain before restore, preserving components,
 targets and manifest MSRV; runner-image extras are removed only on disposable Actions VMs.
-`native-intel.yml` retains Intel `runtime-${TARGET}` setup; the upgrade proof keeps
-its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`. Pairing/project-release,
+The upgrade proof keeps its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`. Pairing/project-release,
 bundle/prepare metadata and `release.yml` keep their own environment families,
 without CI dev-debug settings; release prepare/version injection use separate
 product/target keys. [Workflow definitions](../../../../.github/workflows) own these
@@ -295,7 +272,7 @@ the suite selected. Standalone TUI docs tests stay in their gallery lane.
 worker/no retries/no Rust; native-executable specs skip with a named reason, so
 the run proves the browser components only. Bounded logs/failure traces last seven days. Whole-file weights in
 `e2e/shard-weights.json` use `typescript/scripts/colab-acceptance-shards.mjs`;
-helper/matrix share eleven whole-file shards under the unchanged 720-second modeled
+helper/matrix share fourteen whole-file shards under a 900-second modeled
 wall guard (`colab-component-shards.test.ts`, run by Code quality on every PR and merge
 group, so a spec-only change that skips Unit tests still runs it), assigning each spec exactly once, including
 new default-weight files. Keep the 20-minute job/30-second test limits, one worker
@@ -304,26 +281,16 @@ and always install system dependencies. Dot/JSON reporters share the results art
 per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
-`colab-hosted` PRs run the bundle spec for `colab_hosted` or `colab_hosted_emulator`. The
-same job's final step runs `e2e/served.spec.ts` against the embedded binary and a private
+`colab-served` runs `e2e/served.spec.ts` and the native suite of every spec importing
+`e2e/isolated-door.ts`. The CI scope test checks the importer inventory and the
+workflow's file and suite filters. The embedded proof uses a private
 expected-byte copy of `dist` (checkout `dist` is hidden and restored by an exit trap) when
-`selectColabHosted` selects the exact serve/door/assets/reader-entry inputs. There
+a schedule or manual run exercises the full app, or a PR changes an exact
+serve/door/assets/reader-entry input or an input selected by `selectColabApp`. There
 `COLAB_SERVE_REQUIRED=1` fails a missing binary, and the JSON report guard requires every
 listed case to pass exactly once with zero skips; component-only runs keep the named
 missing-native skip. Record the first three real timings on #3126; stop and report if the
 served step exceeds 90 seconds or the job 15 minutes.
-`selectHostedReaderEmulator` in `ci-scope.mjs` selects hosted-reader inputs (Objects,
-Catchup/reader keys), signed-proof client, native producer/composer and Remote
-production Rust/assets/SDK; it excludes client tests, Remote tests/docs and the
-test-only Colab pin. The [shared action](../../../../.github/actions/hosted-reader-emulator/action.yml)
-owns Java and the populated emulator cache, consumes the same locked Firebase installer, and uses the unchanged owner wrapper,
-private state, loopback demo Auth/Firestore and Chromium. The qualifier follows the
-ordinary spec because it rebuilds Remote with `test-emulator`. Full label/weekly/manual
-acceptance runs it once on shard 1 after ordinary acceptance, even on failure,
-unless cancelled; build hashes are recorded first. It adds no permission/aggregate;
-on failure, the action retains proof test-results and two demo-emulator logs for
-three days. The wrapper copies only those logs before removing its private world.
-
 Real-binary acceptance runs weekly/manually or on `colab-acceptance` PRs. Only adding
 that exact label triggers acceptance; removing it never does. Opening a PR never does:
 a PR created with the label also gets its `labeled` event, which starts the one wave for
@@ -331,7 +298,7 @@ that head. Pushes and reopening a labelled PR start a wave. Label edits skip
 selector/interop; job concurrency prevents cancelling in-flight checks. Four shards
 use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
-per file. Each tests the default merge ref and records head/merge SHAs in
+per direct file. Each tests the default merge ref and records head/merge SHAs in
 `tested-head.txt`, builds the app then all three executables once, and runs Ubuntu
 x64 Chromium with one worker in 30 minutes. Rust restores never save. Seven-day
 evidence retains only source/build hashes/outcomes with bounded assertion
@@ -342,8 +309,9 @@ print the bounded private-JSON summary; acceptance never cancels active runs.
 
 Full scope calls `workspace-partitions.yml` under the workspace worker ID; Ops
 keeps Cargo/architecture verification. The producer retains independent Cargo/libtest
-discovery, separate doctests, dev build and selected native sync. Required `partitions`
-(K) admits 2 or 3. Each Ubuntu consumer admits producer source/run/toolchain/archive digest
+discovery with a nonempty active Remote inventory, separate doctests and a development build. A package-only `cargo check --locked -p tmt-remote --tests` type-checks Remote
+without workspace feature unification. Required `partitions`
+(K) admits 2–4 for full scope and 2–3 for Ops. Each Ubuntu consumer admits producer source/run/toolchain/archive digest
 separately from execution attempt, proves its slice and records actual PASS identities.
 The always-run collector rejects missing/skipped/failed/overlapping/foreign results
 before native aggregation; counts never replace exact non-ignored case coverage.
@@ -352,7 +320,7 @@ Producer/consumers share pinned nextest and record actual Cargo/rustc versions.
 Consumers install pinned Rust for tests using Cargo metadata, pass real Cargo in
 `CARGO`, extract/run without cache restore or build. Only the admitted main producer
 writes caches. Phase evidence covers compile/list/archive/extract/execute; Actions
-steps retain setup/transfer/emulator/collection cost. Separate VMs own cleanup;
+steps retain setup/transfer/collection cost. Separate VMs own cleanup;
 local heavy proofs require Infra's run grant. All phases drain captured output
 before returning or throwing, keeping names/details/summary in job logs and phase artifacts. Identity failures name the partition, binary/case and terminal status; leaked handles remain rejected and are distinguished from missing completion evidence. `nextest list` (inventory, slice checks and downloaded-archive extraction/listing) has a 60 s command bound; compile/archive/execute retain 18 min. A timeout names the phase and bound while preserving its original cause/output and `timeoutMs`/`errorCode` phase evidence. It is not retried.
 
@@ -362,7 +330,10 @@ closure IDs/digests. Schema 2 separates producer from actual execution attempt;
 result names contain both. Cargo-built runtime examples are archive inputs and
 consumers verify restored executable paths before testing.
 
-`ci.yml` runs K=3 partitions (#3284). Recovery admits K=2 or 3; collection selects each partition's latest actual success
+`ci.yml` uses four consumers for full scope (#7096). Ops retains its existing
+Cargo/architecture route without consumers. The trusted-main workspace result
+requires collection bound to the requested count. Recovery admits 2–4 partitions
+and selects each partition's latest actual success
 within three attempts of one producer generation. Newer failed/cancelled/incomplete executions refuse,
 never falling back. Attempt start time plus exact earlier-success fingerprint
 identifies copied retained jobs with new IDs. Ambiguous/unavailable metadata,
@@ -378,8 +349,8 @@ hashes with unchanged aggregate counts and exact-once proof. Failed-jobs recover
 is [qualified for unchanged-source K=2](https://github.com/pj-tmt/tmt/issues/3571#issuecomment-6250385665)
 within these bounds; missing/expired/ambiguous evidence or changed producer requires
 re-run all jobs. This grants no publication/workflow-dispatch authority.
-The four workspace job p90 budgets use the weekly report's 31–35 samples for both
-events; other MG limits stay unchanged.
+Existing workspace job budgets retain their measured rows during the transition.
+Record a budget for partition 4 after hosted PR and merge-group measurements.
 Infra reverts if those runs exceed the pre-rollout 886 s MG median wall or 13.9
 workspace runner-minutes, or show an unexplained equivalence failure.
 Budget provenance stays in the JSON below.
@@ -437,7 +408,7 @@ condition. An entry may list both, or name a `releaseOnly` reason instead. The r
 rehearsal is mainPush coverage: it rehearses the products the push's `before..sha` diff
 selects. A push superseded while pending, or one whose selection missed an input, is
 rehearsed by the nightly all-products `release-rehearsal.yml`, and no release skips the
-four-target prepare proofs. Separate
+three-target prepare proofs. Separate
 selectors (such as
 `release-rehearsal.mjs`) name `selection.source`, which must emit the output.
 Always-selected verification uses `selection.kind: "always"` and the actual incident

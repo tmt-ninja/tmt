@@ -4,6 +4,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
@@ -17,7 +18,7 @@ import {
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 import Database from 'better-sqlite3';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -30,8 +31,8 @@ import {
   type Sandbox,
 } from '../support/cli-process.js';
 import { install } from '../support/native-installation.js';
-import { legacyCronSource, retainedCronSource } from '../support/ops-state.js';
-import { locateTmux, privateTmux } from '../support/private-tmux.js';
+import { seedCompletedOpsKeySetup } from '../support/ops-state.js';
+import { assertPrivateSocket, locateTmux, privateTmux } from '../support/private-tmux.js';
 
 // Scenario-local selector: the built squad extension, never an installed copy.
 const squadExecutable =
@@ -39,14 +40,20 @@ const squadExecutable =
   fileURLToPath(new URL('../../../rust/target/debug/tmt-ops', import.meta.url));
 
 /** The sandbox's own tmux server: a private socket under its root, the real tmux on PATH. */
-function startPrivateTmux(sandbox: Sandbox, name: string, config?: string) {
+function startPrivateTmux(
+  sandbox: Sandbox,
+  name: string,
+  config?: string,
+  { setupComplete = true } = {}
+) {
+  if (setupComplete) seedCompletedOpsKeySetup(sandbox.globalDir, 'tmux');
   const executable = locateTmux();
   sandbox.env.PATH = [path.dirname(executable), sandbox.env.PATH].join(path.delimiter);
   return privateTmux({ root: sandbox.root, name, env: sandbox.env, executable, config });
 }
 
 /** Puts the sole shipped `tmt-ops` command on the sandbox PATH. */
-function installSquad(sandbox: Sandbox): string {
+function installSquad(sandbox: Sandbox, boardHost?: 'hosted'): string {
   if (!path.isAbsolute(squadExecutable) || !statSync(squadExecutable).isFile()) {
     throw new Error(`Build tmt-ops first (cargo build -p tmt-ops): ${squadExecutable}`);
   }
@@ -55,6 +62,7 @@ function installSquad(sandbox: Sandbox): string {
   symlinkSync(squadExecutable, path.join(bin, 'tmt-ops'));
   sandbox.env.PATH = `${bin}${path.delimiter}${sandbox.env.PATH ?? ''}`;
   sandbox.env.XDG_CACHE_HOME = path.join(sandbox.root, 'cache');
+  if (boardHost) seedCompletedOpsKeySetup(sandbox.globalDir, boardHost);
   return bin;
 }
 
@@ -1334,18 +1342,20 @@ o = "run touch ${marker}"
         completions.push(await runCli(direct, ['__complete', '--', 's']));
       }
       expect(completions[0].stdout).toBe('skill\nsquad\n');
-      const skill = await runCli(sandbox, ['ops', 'skill', 'show']);
-      expect(skill.stdout).toContain('`ctrl-r` refreshes without discarding entered text');
-      expect(skill.stdout).toContain('an explicit `f5 = "refresh"` binding');
-      expect(skill.stdout).not.toContain('Ctrl-R');
-      expect(skill.stdout).toBe(
+      const shipped = (file: string) =>
         readFileSync(
           fileURLToPath(
-            new URL('../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md', import.meta.url)
+            new URL(`../../../extensions/tmt-ops/skills/tmt-ops/${file}`, import.meta.url)
           ),
           'utf8'
-        )
-      );
+        );
+      const skill = await runCli(sandbox, ['ops', 'skill', 'show']);
+      expect(skill.stdout).toBe(shipped('SKILL.md'));
+      const appearance = await runCli(sandbox, ['ops', 'skill', 'show', 'appearance']);
+      expect(appearance.stdout).toContain('`ctrl-r` refreshes without discarding entered text');
+      expect(appearance.stdout).toContain('an explicit `f5 = "refresh"` binding');
+      expect(appearance.stdout).not.toContain('Ctrl-R');
+      expect(appearance.stdout).toBe(shipped('references/appearance.md'));
     });
   });
 
@@ -2096,7 +2106,13 @@ o = "run touch ${marker}"
           .filter((key) => !['colors', 'digest'].includes(key))
           .sort()
       );
-      expect(skill).toContain('- A row has the optional `colors` key');
+      const views = readFileSync(
+        fileURLToPath(
+          new URL('../../../extensions/tmt-ops/skills/tmt-ops/references/views.md', import.meta.url)
+        ),
+        'utf8'
+      );
+      expect(views).toContain('- A row has the optional `colors` key');
       expect(skill).toContain('- A row has the optional `digest` object');
       expect(Object.keys(rows[0].digest).sort()).toEqual([
         'active',
@@ -3197,7 +3213,7 @@ sort = ["-name"]
     });
   });
 
-  it('installs tmux hotkeys only with consent, through the stable launcher, and removes only its line', async () => {
+  it('generates tmux hotkeys with consent and leaves the user configuration intact', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
@@ -3213,12 +3229,12 @@ sort = ["-name"]
       const hotkeys = (args: string[]) => ops(sandbox, ['hotkeys', ...args]);
 
       const printed = await hotkeys(['install', '--print']);
-      expect(printed.body).toMatchObject({ target: conf, creates: true, collisions: [] });
+      expect(printed.body).toMatchObject({ target: conf, targetExists: false, collisions: [] });
       expect(printed.body.bindings).toContain(
         `bind-key -N "tmt ops popup" S display-popup -E -w 90% -h 85% "exec '${launcher}' ops ui --popup"`
       );
       expect(printed.body.bindings).toContain(
-        `bind-key -N "tmt ops back" G run-shell "'${launcher}' ops squad back"`
+        `bind-key -N "tmt ops back" G run-shell -b "TMUX_PANE=#{pane_id} '${launcher}' ops hotkeys invoke return"`
       );
       expect(printed.body.skipped).toEqual([]);
       expect(printed.body.bindings).not.toContain(sandbox.cli.executable);
@@ -3245,12 +3261,15 @@ sort = ["-name"]
       writeFileSync(conf, original);
 
       const squadToml = path.join(sandbox.globalDir, 'ops.toml');
-      writeFileSync(squadToml, `${readOpsConfig(squadToml)}\n[tmux]\npopup = "C-s"\nback = "b"\n`);
+      writeFileSync(
+        squadToml,
+        `${readOpsConfig(squadToml)}\n[tmux]\npopup = "C-s"\nback = "b"\nback_action = "back"\n`
+      );
       const installed = await hotkeys(['install', '--yes']);
-      expect(installed.body).toMatchObject({ installed: true, changed: true, creates: false });
+      expect(installed.body).toMatchObject({ installed: true, changed: true, targetExists: true });
       const line = `source-file -q '${squadFile}' # tmt ops hotkeys`;
-      expect(readFileSync(conf, 'utf8')).toBe(`${original}\n${line}\n`);
-      expect(readFileSync(installed.body.backup, 'utf8'), 'byte-exact backup').toBe(original);
+      expect(installed.body.line).toBe(line);
+      expect(readFileSync(conf, 'utf8')).toBe(original);
       const bindings = readFileSync(squadFile, 'utf8');
       expect(bindings).toContain(`bind-key -N "tmt ops popup" C-s display-popup`);
       expect(bindings).toContain(
@@ -3258,8 +3277,11 @@ sort = ["-name"]
       );
       const again = await hotkeys(['install', '--yes']);
       expect(again.body).toMatchObject({ installed: true, changed: false });
-      expect(again.body.backup, 'a no-op writes no backup').toBeUndefined();
-      expect(readFileSync(conf, 'utf8')).toBe(`${original}\n${line}\n`);
+      expect(readFileSync(conf, 'utf8')).toBe(original);
+
+      // The user chooses whether future tmux sessions load the generated bindings.
+      const sourced = `${original}\n${line}\n`;
+      writeFileSync(conf, sourced);
 
       const shown = await hotkeys(['show']);
       expect(shown.body).toMatchObject({
@@ -3276,92 +3298,41 @@ sort = ["-name"]
       expect(report).toContain('hint: tmt ops hotkeys install\n');
 
       const removed = await hotkeys(['remove', '--yes']);
-      expect(removed.body).toMatchObject({ removed: [conf], changed: true, unbound: [] });
-      expect(readFileSync(conf, 'utf8'), 'only the owned line is gone').toBe(`${original}\n`);
+      expect(removed.body).toMatchObject({ removed: [squadFile], changed: true, unbound: [] });
+      expect(readFileSync(squadFile, 'utf8')).toBe('');
+      expect(readFileSync(conf, 'utf8')).toBe(sourced);
+      expect((await hotkeys(['show'])).body.installed).toBe(false);
       expect((await hotkeys(['remove', '--yes'])).body.changed).toBe(false);
     });
   });
 
-  it('replaces only the exact former hotkey source line after consent and retains the old file', async () => {
-    await withSandbox(async (sandbox) => {
-      installSquad(sandbox);
-      await identity(sandbox, 'Ben');
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
-      const conf = path.join(sandbox.home, '.tmux.conf');
-      const former = path.join(sandbox.globalDir, 'squad.tmux.conf');
-      const current = path.join(sandbox.globalDir, 'ops.tmux.conf');
-      const formerLine = `source-file -q '${former}' # tmt squad hotkeys`;
-      const foreign = `${formerLine} # my custom line\r\n`;
-      const retained = '# user settings\r\n' + foreign;
-      const original = retained + formerLine + '\n';
-      const oldBindings = '# old generated bindings remain available\n';
-      writeFileSync(conf, original);
-      writeFileSync(former, oldBindings);
-      const hotkeys = (args: string[]) => ops(sandbox, ['hotkeys', ...args]);
-      expect((await hotkeys(['show'])).body).toMatchObject({ installed: true, current: false });
-      expect((await hotkeys(['install'])).body.error.code).toBe('SQUAD_CONSENT_REQUIRED');
-      expect(readFileSync(conf, 'utf8')).toBe(original);
-      expect(existsSync(current)).toBe(false);
-      const installed = await hotkeys(['install', '--yes']);
-      expect(installed.body).toMatchObject({ installed: true, changed: true });
-      expect(readFileSync(installed.body.backup, 'utf8')).toBe(original);
-      expect(readFileSync(conf, 'utf8')).toBe(
-        retained + `source-file -q '${current}' # tmt ops hotkeys\n`
-      );
-      expect(readFileSync(former, 'utf8')).toBe(oldBindings);
-      expect(readFileSync(current, 'utf8')).toContain(' ops ui --popup');
-      // A resumed installation must retire the exact former line even when
-      // the current generated file and its source line are already present.
-      const currentConfig = readFileSync(conf, 'utf8');
-      writeFileSync(conf, currentConfig + formerLine + '\n');
-      expect((await hotkeys(['install', '--yes'])).body.changed).toBe(true);
-      expect(readFileSync(conf, 'utf8')).toBe(currentConfig);
-      expect((await hotkeys(['install', '--yes'])).body.changed).toBe(false);
-      expect((await hotkeys(['remove', '--yes'])).body.changed).toBe(true);
-      expect(readFileSync(conf, 'utf8')).toBe(retained);
-      expect(readFileSync(former, 'utf8')).toBe(oldBindings);
-    });
-  });
-
-  it('keeps a dotfile-managed tmux.conf a link and refuses a dangling one', async () => {
+  it('keeps a dotfile-managed tmux.conf and its former source line intact', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
       await squad(sandbox, ['init', 'product', '--me', 'Ben']);
       const dotfiles = path.join(sandbox.root, 'dotfiles');
       mkdirSync(dotfiles);
-      const real = path.join(dotfiles, 'tmux.conf');
-      writeFileSync(real, 'set -g mouse on\n');
+      const tmuxConfig = path.join(dotfiles, 'tmux.conf');
       const conf = path.join(sandbox.home, '.tmux.conf');
+      const former = path.join(sandbox.globalDir, 'squad.tmux.conf');
+      const generated = path.join(sandbox.globalDir, 'ops.tmux.conf');
+      const original = `# user settings\r\nsource-file -q '${former}' # tmt squad hotkeys\n`;
+      const oldBindings = '# old generated bindings remain available\n';
+      writeFileSync(tmuxConfig, original);
+      writeFileSync(former, oldBindings);
       symlinkSync('../dotfiles/tmux.conf', conf);
       const hotkeys = (args: string[]) => ops(sandbox, ['hotkeys', ...args]);
 
       const printed = await hotkeys(['install', '--print']);
-      expect(printed.body).toMatchObject({ target: conf, creates: false });
-      expect(realpathSync(printed.body.resolved)).toBe(realpathSync(real));
-      const installed = await hotkeys(['install', '--yes']);
-      expect(installed.body.changed).toBe(true);
-      expect(lstatSync(conf).isSymbolicLink(), 'the link stays a link').toBe(true);
-      expect(readFileSync(real, 'utf8')).toMatch(
-        /^set -g mouse on\nsource-file -q .* # tmt ops hotkeys\n$/
-      );
-      expect(realpathSync(path.dirname(installed.body.backup))).toBe(realpathSync(dotfiles));
-      const removed = await hotkeys(['remove', '--yes']);
-      expect(removed.body.changed).toBe(true);
-      expect(lstatSync(conf).isSymbolicLink()).toBe(true);
-      expect(readFileSync(real, 'utf8')).toBe('set -g mouse on\n');
+      expect(printed.body).toMatchObject({ target: conf, targetExists: true });
+      expect((await hotkeys(['install', '--yes'])).body.changed).toBe(true);
+      expect(readFileSync(generated, 'utf8')).toContain(' ops ui --popup');
+      expect((await hotkeys(['remove', '--yes'])).body.changed).toBe(true);
 
-      // A dangling link: install refuses and creates nothing; --print still helps.
-      unlinkSync(conf);
-      symlinkSync(path.join(sandbox.root, 'missing', 'tmux.conf'), conf);
-      const dangling = await hotkeys(['install', '--yes']);
-      expect(dangling.body.error.code).toBe('SQUAD_ACTION_REFUSED');
-      expect(dangling.body.error.message).toContain('--print');
-      expect(existsSync(path.join(sandbox.root, 'missing'))).toBe(false);
       expect(lstatSync(conf).isSymbolicLink()).toBe(true);
-      const help = await hotkeys(['install', '--print']);
-      expect(help.status).toBe(0);
-      expect(help.body.resolved).toBeNull();
+      expect(readFileSync(tmuxConfig, 'utf8')).toBe(original);
+      expect(readFileSync(former, 'utf8')).toBe(oldBindings);
     });
   });
 });
@@ -3460,8 +3431,6 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
   it('retains every accepted concurrent job write, refuses stale previews, and lands independent checklist edits', async () => {
     await withSandbox(async (sandbox) => {
       await squadWithWorker(sandbox);
-      // Complete adoption before racing independent configuration CAS operations.
-      expect((await squad(sandbox, ['cron', 'ls', '--squad', 'product'])).status).toBe(0);
       const adds = await Promise.all(
         Array.from({ length: 8 }, (_, n) =>
           squad(sandbox, ['cron', 'add', 'product', 'worker', '--every', '1h', `reminder ${n}`])
@@ -3528,7 +3497,7 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
     });
   }, 120_000);
 
-  it('imports the previous release files on first use and keeps them renamed, never deleted', async () => {
+  it('refuses a database written by a newer Ops with an upgrade hint and changes nothing', async () => {
     await withSandbox(async (sandbox) => {
       await squadWithWorker(sandbox);
       const root = await dataRoot(sandbox);
@@ -3536,78 +3505,23 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
       const room = parseWholeStdout(
         await runCli(sandbox, ['room', 'show', 'squad-product', '--json'])
       ).room as { id: string };
-      const checklist = '55555555-5555-4555-8555-555555555555';
-      const item = '66666666-6666-4666-8666-666666666666';
+      const create = (title: string, item: string) => [
+        'checklist',
+        'create',
+        title,
+        '--room',
+        room.id,
+        '--checklist',
+        '55555555-5555-4555-8555-555555555555',
+        '--item',
+        item,
+        '--expect-inventory',
+        'absent',
+      ];
       expect(
-        (
-          await squad(sandbox, [
-            'checklist',
-            'create',
-            'Kept item',
-            '--room',
-            room.id,
-            '--checklist',
-            checklist,
-            '--item',
-            item,
-            '--expect-inventory',
-            'absent',
-          ])
-        ).status
+        (await squad(sandbox, create('one', '66666666-6666-4666-8666-666666666666'))).status
       ).toBe(0);
-      const worker = (
-        parseWholeStdout(await runCli(sandbox, ['identity', 'show', 'worker', '--json']))
-          .identity as { id: string }
-      ).id;
-      const jobBytes = legacyCronSource(room.id, worker, 'kept reminder');
-      const checklistBytes = storedDocument(database, 'checklist', room.id);
-
-      // Rewind to the previous release: both documents are files and no database exists.
-      for (const name of ['ops.db', 'ops.db-wal', 'ops.db-shm']) {
-        rmSync(path.join(root, 'ops', name), { force: true });
-      }
-      const cron = path.join(root, 'ops', 'cron');
-      const room_ = path.join(root, 'ops', 'checklist', room.id);
-      mkdirSync(cron, { recursive: true, mode: 0o700 });
-      mkdirSync(room_, { recursive: true, mode: 0o700 });
-      writeFileSync(path.join(cron, 'jobs.json'), jobBytes, { mode: 0o600 });
-      writeFileSync(path.join(room_, 'items.json'), checklistBytes, { mode: 0o600 });
-
-      const listed = await squad(sandbox, ['cron', 'ls', '--squad', 'product']);
-      expect(listed.status, JSON.stringify(listed.body)).toBe(0);
-      expect(listed.body.jobs).toHaveLength(1);
-      expect(listed.body.jobs[0]).toMatchObject({ id: 'c1', message: 'kept reminder' });
-      const retained = await squad(sandbox, ['checklist', 'ls', '--room', room.id]);
-      expect(retained.status, JSON.stringify(retained.body)).toBe(0);
-      expect(retained.body.current.items).toMatchObject([{ id: item, title: 'Kept item' }]);
-
-      expect(retainedCronSource(database)).toEqual(jobBytes);
-      expect(storedDocument(database, 'checklist', room.id)).toEqual(checklistBytes);
-      expect(existsSync(path.join(cron, 'jobs.json'))).toBe(false);
-      expect(existsSync(path.join(room_, 'items.json'))).toBe(false);
-      const archivedJobs = readdirSync(cron).filter((name) =>
-        name.startsWith('jobs.json.migrated-')
-      );
-      const archivedItems = readdirSync(room_).filter((name) =>
-        name.startsWith('items.json.migrated-')
-      );
-      expect(archivedJobs).toHaveLength(1);
-      expect(archivedItems).toHaveLength(1);
-      expect(archivedJobs[0]).toMatch(/^jobs\.json\.migrated-\d{4}-\d{2}-\d{2}$/);
-      expect(readFileSync(path.join(cron, archivedJobs[0]!))).toEqual(jobBytes);
-      expect(readFileSync(path.join(room_, archivedItems[0]!))).toEqual(checklistBytes);
-    });
-  }, 120_000);
-
-  it('refuses a database written by a newer Ops with an upgrade hint and changes nothing', async () => {
-    await withSandbox(async (sandbox) => {
-      await squadWithWorker(sandbox);
-      const root = await dataRoot(sandbox);
-      const database = opsDatabase(root);
-      expect(
-        (await squad(sandbox, ['cron', 'add', 'product', 'worker', '--every', '1h', 'one'])).status
-      ).toBe(0);
-      const before = storedDocument(database, 'cron');
+      const before = storedDocument(database, 'checklist', room.id);
       const newer = new Database(database);
       newer
         .prepare(
@@ -3616,15 +3530,15 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
         .run();
       newer.close();
       for (const args of [
-        ['cron', 'ls', '--squad', 'product'],
-        ['cron', 'add', 'product', 'worker', '--every', '1h', 'two'],
+        ['checklist', 'ls', '--room', room.id],
+        create('two', '77777777-7777-4777-8777-777777777777'),
       ]) {
         const refused = await squad(sandbox, args);
         expect(refused.status).toBe(1);
-        expect(refused.body.error.code).toBe('SQUAD_CRON_STORE_NEWER');
+        expect(refused.body.error.code).toBe('CHECKLIST_STORAGE_ERROR');
         expect(refused.body.error.message).toContain('Upgrade Ops');
       }
-      expect(storedDocument(database, 'cron')).toEqual(before);
+      expect(storedDocument(database, 'checklist', room.id)).toEqual(before);
     });
   }, 120_000);
 });
@@ -3906,7 +3820,8 @@ describe('Squad cron management', () => {
       expect(
         (await canonicalJob(sandbox, (await canonicalJobs(sandbox))[0].jobId)).definition.message
       ).toBe(message);
-      expect(statSync(opsDatabase(root)).mode & 0o777).toBe(0o600);
+      // Jobs live in Core: cron commands never create the Ops database.
+      expect(existsSync(opsDatabase(root))).toBe(false);
       const config = path.join(sandbox.globalDir, 'ops.toml');
       const originalConfig = readOpsConfig(config);
       const denied = await squad(sandbox, [
@@ -4980,215 +4895,6 @@ sys.exit(result.returncode)
   }, 30_000);
 });
 
-describe('Ops path migration with unchanged Squad commands', () => {
-  it('leaves legacy files untouched for help, completion and embedded skill reads', async () => {
-    await withSandbox(async (sandbox) => {
-      installSquad(sandbox);
-      mkdirSync(sandbox.globalDir, { recursive: true });
-      const old = path.join(sandbox.globalDir, 'squad.toml');
-      const bytes = '# not read by offline commands\ninvalid [';
-      writeFileSync(old, bytes);
-      for (const args of [
-        ['ops', 'squad', '--help'],
-        ['ops', 'squad', 'cron', '--help'],
-        ['ops', 'skill', 'show'],
-      ]) {
-        const result = await runCli(sandbox, args);
-        expect(result.status, result.stderr).toBe(0);
-      }
-      const direct = { ...sandbox, cli: { executable: squadExecutable, args: [] } };
-      expect((await runCli(direct, ['__complete', '--', 'squad', 'cron', ''])).status).toBe(0);
-      expect(readFileSync(old, 'utf8')).toBe(bytes);
-      expect(existsSync(path.join(sandbox.globalDir, 'ops.toml'))).toBe(false);
-      expect(existsSync(path.join(sandbox.globalDir, '.ops-paths.lock'))).toBe(false);
-    });
-  });
-
-  it('keeps legacy jobs/config visible while the old clock is live, then preserves cron and checklist bytes and fires the migrated job', async () => {
-    await withSandbox(async (sandbox) => {
-      installSquad(sandbox);
-      await identity(sandbox, 'Ben');
-      const owner = await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
-      expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
-      const room = (
-        parseWholeStdout(await runCli(sandbox, ['room', 'show', 'squad-product', '--json']))
-          .room as { id: string }
-      ).id;
-      const checklist = '55555555-5555-4555-8555-555555555555';
-      const item = '66666666-6666-4666-8666-666666666666';
-      expect(
-        (
-          await squad(sandbox, [
-            'checklist',
-            'create',
-            'Retained checklist',
-            '--room',
-            room,
-            '--checklist',
-            checklist,
-            '--item',
-            item,
-            '--expect-inventory',
-            'absent',
-          ])
-        ).status
-      ).toBe(0);
-      const root = parseWholeStdout(
-        await runCli(sandbox, ['api'], {
-          stdin: JSON.stringify({ version: 1, operation: 'storage.root', input: {} }),
-        })
-      ).dataRoot as string;
-      const config = path.join(sandbox.globalDir, 'ops.toml');
-      const configBytes = Buffer.concat([
-        Buffer.from('# user comments survive exactly\n'),
-        Buffer.from(readOpsConfig(config)),
-      ]);
-      writeFileSync(config, configBytes);
-      const opsRoot = path.join(root, 'ops');
-      const database = opsDatabase(root);
-      // This fixture retains the shipped v2 schema and independently chooses a
-      // due anchor; no expected migration output is generated by migration.
-      const jobBytes = legacyCronSource(
-        room,
-        owner,
-        'legacy tmt sq / tmt-squad job',
-        Date.now() - 10_000
-      );
-      const stored = JSON.parse(jobBytes.toString('utf8'));
-      const legacyDb = new Database(database);
-      legacyDb
-        .prepare(
-          "INSERT INTO documents(kind,key,body) VALUES('cron','',?) ON CONFLICT(kind,key) DO UPDATE SET body=excluded.body"
-        )
-        .run(jobBytes);
-      legacyDb.close();
-      const checklistBytes = storedDocument(database, 'checklist', room);
-      renameSync(config, path.join(sandbox.globalDir, 'squad.toml'));
-      renameSync(opsRoot, path.join(root, 'squad'));
-      unlinkSync(path.join(sandbox.globalDir, '.ops-paths-v1'));
-      unlinkSync(path.join(sandbox.globalDir, '.ops-paths-cutover-v1'));
-      const backup = path.join(sandbox.globalDir, 'squad.toml.bak-user');
-      writeFileSync(backup, 'user backup');
-      const lease = path.join(root, 'squad', 'cron', 'clock.json');
-      mkdirSync(path.join(root, 'squad', 'cron'), { recursive: true, mode: 0o700 });
-      writeFileSync(path.join(root, 'squad', 'cron', 'clock.lock'), '');
-      writeFileSync(
-        lease,
-        JSON.stringify({
-          version: 1,
-          pid: 123,
-          pane: '%41',
-          sinceMs: Date.now() - 1000,
-          expiresMs: Date.now() + 120_000,
-        })
-      );
-      const heldLease = readFileSync(lease);
-      const pending = await squad(sandbox, ['cron', 'ls', '--squad', 'product']);
-      expect(pending.status, JSON.stringify(pending.body)).toBe(0);
-      expect(pending.body.jobs).toHaveLength(1);
-      expect(pending.body.jobs[0]).toMatchObject({
-        id: 'c1',
-        ownerId: owner,
-        message: stored.jobs[0].message,
-      });
-      expect(pending.stderr.match(/Ops migration deferred/g)).toHaveLength(1);
-      expect(pending.stderr).toContain('PID 123 in pane %41');
-      expect(pending.stderr).toContain('until that board exits');
-      const board = await ops(sandbox, ['ui', '--squad', 'product']);
-      expect(board.status).toBe(0);
-      expect(
-        board.body.sections
-          .flatMap((section: { rows: { name: string }[] }) => section.rows)
-          .map((row: { name: string }) => row.name)
-      ).toContain('worker');
-      expect(board.stderr.match(/Ops migration deferred/g)).toHaveLength(1);
-      const competitor = await squad(sandbox, ['cron', 'tick']);
-      expect(competitor.status).toBe(1);
-      expect(competitor.body.error.code).toBe('SQUAD_CRON_CUTOVER_CLOCK_PRESENT');
-      expect(competitor.body.error.message).toContain('Close the existing Ops clock');
-      expect(readFileSync(lease)).toEqual(heldLease);
-      expect(await canonicalJobs(sandbox)).toEqual([]);
-      expect(existsSync(path.join(root, 'tick', 'clock.json'))).toBe(false);
-      expect(existsSync(config)).toBe(false);
-      expect(existsSync(opsRoot)).toBe(false);
-      expect(readFileSync(path.join(sandbox.globalDir, 'squad.toml'))).toEqual(configBytes);
-      unlinkSync(lease);
-      const migrated = await squad(sandbox, ['cron', 'ls', '--squad', 'product']);
-      expect(migrated.status).toBe(0);
-      expect(migrated.body.jobs[0]).toMatchObject({
-        id: 'c1',
-        revision: 1,
-        ownerId: owner,
-        schedule: stored.jobs[0].schedule,
-      });
-      expect(readFileSync(config)).toEqual(configBytes);
-      expect(retainedCronSource(database)).toEqual(jobBytes);
-      expect(storedDocument(database, 'checklist', room)).toEqual(checklistBytes);
-      expect(readFileSync(backup, 'utf8')).toBe('user backup');
-      expect(existsSync(path.join(root, 'squad'))).toBe(false);
-      expect(existsSync(path.join(sandbox.globalDir, 'squad.toml'))).toBe(false);
-      const archives = readdirSync(root).filter((name) => name.startsWith('squad.migrated-'));
-      expect(archives).toHaveLength(1);
-      expect(storedDocument(path.join(root, archives[0]!, 'ops.db'), 'cron')).toEqual(jobBytes);
-      const retained = await squad(sandbox, ['checklist', 'ls', '--room', room]);
-      expect(retained.status).toBe(0);
-      expect(retained.body.current.items).toMatchObject([
-        { id: item, title: 'Retained checklist', revision: 1 },
-      ]);
-      const jobs = await canonicalJobs(sandbox);
-      expect(jobs).toHaveLength(1);
-      // The retained anchor is a due calendar slot; wall-clock now is usually not.
-      const dueSlot = stored.jobs[0].schedule.anchorMs;
-      const offCalendar = await runCli(sandbox, ['api'], {
-        stdin: JSON.stringify({
-          version: 1,
-          operation: 'orchestration.job.run',
-          originator: 'anonymous',
-          input: { jobId: jobs[0].jobId, revision: jobs[0].revision, slotMs: dueSlot + 1 },
-        }),
-      });
-      expect(offCalendar.status).toBe(1);
-      expect(parseWholeStdout(offCalendar)).toMatchObject({
-        error: { code: 'ORCH_INPUT_INVALID' },
-      });
-      const run = parseWholeStdout(
-        await runCli(sandbox, ['api'], {
-          stdin: JSON.stringify({
-            version: 1,
-            operation: 'orchestration.job.run',
-            originator: 'anonymous',
-            input: { jobId: jobs[0].jobId, revision: jobs[0].revision, slotMs: dueSlot },
-          }),
-        })
-      );
-      expect(run).toMatchObject({ outcome: 'accepted', created: true });
-      const db = new Database(sandbox.database, { readonly: true });
-      try {
-        expect(
-          db
-            .prepare(
-              "SELECT recipient_identity_id AS recipient, message_text AS message FROM request_attempts WHERE request_kind='request'"
-            )
-            .all()
-        ).toEqual([{ recipient: owner, message: stored.jobs[0].message }]);
-      } finally {
-        db.close();
-      }
-      // After completion even invalid newly created legacy input is ignored.
-      writeFileSync(path.join(sandbox.globalDir, 'squad.toml'), 'invalid legacy [');
-      const reappeared = await squad(sandbox, ['cron', 'ls']);
-      expect(reappeared.status).toBe(0);
-      expect(reappeared.stderr).toContain('has reappeared');
-      expect(reappeared.stderr).toContain('Its settings are not used');
-      expect(reappeared.stderr).toContain('ops.toml');
-      expect(readFileSync(path.join(sandbox.globalDir, 'squad.toml'), 'utf8')).toBe(
-        'invalid legacy ['
-      );
-    });
-  }, 60_000);
-});
-
 describe('member session foreground handoff', () => {
   it.each([
     { move: false, host: 'tmux', unbound: undefined, reload: false },
@@ -5200,7 +4906,7 @@ describe('member session foreground handoff', () => {
     'copies or confirms the exact UUID command with restored modes: %j',
     async ({ move, host, unbound, reload }) => {
       await withSandbox(async (sandbox) => {
-        const bin = installSquad(sandbox);
+        const bin = installSquad(sandbox, 'hosted');
         await identity(sandbox, 'Ben');
         const recipient = await identity(sandbox, 'worker');
         expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
@@ -5309,7 +5015,7 @@ describe('composer terminal input', () => {
     'preserves multiline source and restores terminal modes: %j',
     async (scenario) => {
       await withSandbox(async (sandbox) => {
-        installSquad(sandbox);
+        installSquad(sandbox, 'hosted');
         const sender = await identity(sandbox, 'Ben');
         const recipient = await identity(sandbox, 'worker');
         expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
@@ -5371,6 +5077,333 @@ describe('composer terminal input', () => {
 // waiting. Measured on a release build: placeholder 0.5 ms, first frame 111 ms, fresh
 // board 235 ms, a tab switch repaints in 10 ms. The budgets are ten times that, so only
 // blocking work placed ahead of a frame fails, not a loaded CI machine.
+describe('Ops return keys in private hosts', () => {
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+  function entries(sandbox: Sandbox): { pane: string; room: string | null }[] {
+    const directory = path.join(sandbox.root, 'cache', 'tmt-ops', 'board-panes');
+    if (!existsSync(directory)) return [];
+    return readdirSync(directory)
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => JSON.parse(readFileSync(path.join(directory, file), 'utf8')));
+  }
+
+  it('uses the installed tmux return command to select the live board for the caller squad', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      const scratch = startPrivateTmux(sandbox, 'return', undefined, { setupComplete: false });
+      const { tmux } = scratch;
+      const worker = tmux(['new-session', '-d', '-s', 'return', '-P', '-F', '#{pane_id}', 'cat']);
+      const server = tmux(['display-message', '-p', '#{pid}']);
+      const session = tmux(['display-message', '-p', '-t', worker, '#{session_id}']).slice(1);
+      sandbox.env.TMUX = `${scratch.socket},${server},${session}`;
+      sandbox.env.TMUX_PANE = worker;
+      const conf = path.join(sandbox.home, '.tmux.conf');
+      const userConfig = '# fixture keys\r\nset -g mouse off\n';
+      writeFileSync(conf, userConfig);
+      let client: ReturnType<typeof spawn> | undefined;
+      try {
+        await identity(sandbox, 'Ben');
+        const bound = await runCli(sandbox, ['add', worker, 'runner', '--json']);
+        expect(bound.status, bound.stderr).toBe(0);
+        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(sandbox, ['add', 'runner'])).status).toBe(0);
+        const config = path.join(sandbox.globalDir, 'ops.toml');
+        writeFileSync(config, readOpsConfig(config) + '\n[tmux]\nback = "G"\n');
+        const launch = (name: string, suffix = '') =>
+          tmux([
+            'new-window',
+            '-d',
+            '-t',
+            'return',
+            '-P',
+            '-F',
+            '#{pane_id}',
+            '-n',
+            name,
+            `exec ${quote(sandbox.cli.executable)} ops ui${suffix}`,
+          ]);
+        const board = launch('board', ' --squad product');
+        await vi.waitFor(
+          () =>
+            expect(entries(sandbox).find((entry) => entry.pane === board)?.room).toEqual(
+              expect.any(String)
+            ),
+          { timeout: 10_000 }
+        );
+        const other = launch('other');
+        await vi.waitFor(
+          () =>
+            expect(entries(sandbox)).toEqual(
+              expect.arrayContaining([expect.objectContaining({ pane: other, room: null })])
+            ),
+          { timeout: 10_000 }
+        );
+        assertPrivateSocket(scratch.socket, sandbox.root);
+        const env = { ...sandbox.env };
+        delete env.TMUX;
+        delete env.TMUX_PANE;
+        client = spawn(
+          scratch.executable,
+          ['-S', scratch.socket, '-C', 'attach-session', '-t', 'return'],
+          {
+            env,
+            stdio: ['pipe', 'ignore', 'ignore'],
+          }
+        );
+        client.stdout?.resume();
+        let clientError = '';
+        client.stderr?.on('data', (data) => {
+          clientError += data.toString();
+        });
+        await vi.waitFor(() =>
+          expect(tmux(['list-clients', '-F', '#{client_pid}']), clientError).toBe(
+            String(client?.pid)
+          )
+        );
+        tmux(['select-window', '-t', worker]);
+        const install = await ops(sandbox, ['hotkeys', 'install', '--yes', '--config', conf]);
+        expect(install.body.installed).toBe(true);
+        expect(tmux(['list-keys', '-T', 'prefix', 'G'])).toContain('ops hotkeys invoke return');
+        const result = await ops(sandbox, ['hotkeys', 'invoke', 'return']);
+        expect(result.body).toMatchObject({ hotkeyAction: 'go-to-board', pane: board });
+        expect(tmux(['list-clients', '-F', '#{pane_id}'])).toBe(board);
+        writeFileSync(config, readOpsConfig(config).replace('back = "G"', 'back = "F12"'));
+        tmux(['bind-key', '-T', 'prefix', 'F11', 'last-window']);
+        const updated = await ops(sandbox, ['hotkeys', 'install', '--yes', '--config', conf]);
+        expect(updated.status, updated.stderr).toBe(0);
+        expect(tmux(['list-keys', '-T', 'prefix', 'F12'])).toContain('ops hotkeys invoke return');
+        expect(scratch.run(['list-keys', '-T', 'prefix', 'G']).status).not.toBe(0);
+        expect(tmux(['list-keys', '-T', 'prefix', 'F11'])).toContain('last-window');
+        expect(readFileSync(conf, 'utf8')).toBe(userConfig);
+        for (const pane of [board, other]) tmux(['send-keys', '-t', pane, 'q']);
+        await vi.waitFor(() => expect(entries(sandbox)).toEqual([]), { timeout: 10_000 });
+      } finally {
+        client?.stdin?.end();
+        scratch.stop();
+        await vi.waitFor(() => expect(() => process.kill(Number(server), 0)).toThrow(), {
+          timeout: 10_000,
+        });
+      }
+    });
+  }, 60_000);
+
+  it.skipIf(!process.env.TMT_TEST_HERDR)(
+    'uses Herdr’s prefix+G on a live board and opens a zoomed split when none is open',
+    async () => {
+      await withSandbox(async (sandbox) => {
+        const bin = installSquad(sandbox);
+        const directory = mkdtempSync(path.join(path.dirname(sandbox.root), 'ops-hdr-'));
+        const socket = path.join(directory, 's.sock');
+        assertPrivateSocket(socket, directory, {
+          ...process.env,
+          TMUX: process.env.HERDR_SOCKET_PATH,
+        });
+        expect(socket).not.toBe(process.env.HERDR_SOCKET_PATH);
+        const config = path.join(directory, 'herdr.toml');
+        const bindingLog = path.join(sandbox.root, 'herdr-key.log');
+        const invocation = `PATH=${quote(bin)}:$PATH ${quote(sandbox.cli.executable)} ops hotkeys invoke return --json >>${quote(bindingLog)} 2>&1; exit $?`;
+        const userConfig = `onboarding = false
+[terminal]
+shell_mode = "non_login"
+[update]
+version_check = false
+manifest_check = false
+
+# BEGIN tmt ops herdr keys
+[[keys.command]]
+key = "prefix+G"
+type = "pane"
+command = ${JSON.stringify(invocation)}
+# END tmt ops herdr keys
+`;
+        writeFileSync(config, userConfig);
+        const executable = process.env.TMT_TEST_HERDR!;
+        for (const key of ['TMUX', 'TMUX_PANE', 'TMT_HOME', 'HERDR_ENV', 'HERDR_PANE_ID']) {
+          delete sandbox.env[key];
+        }
+        sandbox.env.PATH = `${path.dirname(executable)}${path.delimiter}${sandbox.env.PATH}`;
+        sandbox.env.HERDR_SOCKET_PATH = socket;
+        sandbox.env.HERDR_CONFIG_PATH = config;
+        sandbox.env.SHELL = '/bin/sh';
+        const env = { ...sandbox.env };
+        const run = (...args: string[]) =>
+          spawnSync(executable, args, {
+            env,
+            encoding: 'utf8',
+            timeout: 8_000,
+          });
+        const reply = (...args: string[]) => {
+          const result = run(...args);
+          expect(result.status, result.stderr).toBe(0);
+          return JSON.parse(result.stdout).result;
+        };
+        const server = spawn(executable, ['server'], { env, stdio: 'ignore' });
+        const scratch = startPrivateTmux(sandbox, 'herdr-client', undefined, {
+          setupComplete: false,
+        });
+        try {
+          await vi.waitFor(() =>
+            expect(run('status', 'server').stdout).toContain('status: running')
+          );
+          const driver = path.join(path.dirname(sandbox.cli.executable), 'tmt-driver-herdr');
+          expect((await runCli(sandbox, ['driver', 'install', driver, '--yes'])).status).toBe(0);
+          await identity(sandbox, 'Ben');
+          expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+          const opsConfig = path.join(sandbox.globalDir, 'ops.toml');
+          writeFileSync(opsConfig, readOpsConfig(opsConfig) + '\n[herdr]\nback = "G"\n');
+          const board = reply('workspace', 'create', '--label', 'board', '--focus').root_pane;
+          const boardError = path.join(sandbox.root, 'board.stderr');
+          const core = quote(sandbox.cli.executable);
+          const opsCommand = `TMT_EXECUTABLE=${core} ${quote(squadExecutable)}`;
+          const fromPane = async (pane: string, name: string, invocation: string) => {
+            const output = path.join(sandbox.root, name);
+            const partial = output + '.part';
+            const command = `${invocation} --json >${quote(partial)} 2>>${quote(boardError)}; mv ${quote(partial)} ${quote(output)}`;
+            expect(run('pane', 'run', pane, command).status).toBe(0);
+            await vi.waitFor(
+              () => expect(existsSync(output), readOpsConfig(boardError)).toBe(true),
+              {
+                timeout: 10_000,
+              }
+            );
+            return JSON.parse(readFileSync(output, 'utf8'));
+          };
+          expect(
+            (await fromPane(board.pane_id, 'client.json', `${core} focus --client`)).client
+          ).toMatch(/^herdr:/);
+          expect(
+            run(
+              'pane',
+              'run',
+              board.pane_id,
+              `${opsCommand} ui --squad product 2>>${quote(boardError)}`
+            ).status
+          ).toBe(0);
+          await vi
+            .waitFor(
+              () =>
+                expect(entries(sandbox), readOpsConfig(boardError)).toEqual(
+                  expect.arrayContaining([
+                    expect.objectContaining({ pane: board.terminal_id, room: expect.any(String) }),
+                  ])
+                ),
+              { timeout: 10_000 }
+            )
+            .catch((error) => {
+              const process = reply('pane', 'process-info', '--pane', board.pane_id);
+              const capture = run('pane', 'read', board.pane_id, '--lines', '16', '--raw');
+              throw new Error(
+                `The Herdr board did not register. ${JSON.stringify(process)}\n${capture.stdout}\n${readOpsConfig(boardError)}`,
+                { cause: error }
+              );
+            });
+          const other = reply('workspace', 'create', '--label', 'other board', '--focus').root_pane;
+          expect(
+            run('pane', 'run', other.pane_id, `${opsCommand} ui 2>>${quote(boardError)}`).status
+          ).toBe(0);
+          await vi.waitFor(
+            () =>
+              expect(entries(sandbox)).toEqual(
+                expect.arrayContaining([
+                  expect.objectContaining({ pane: other.terminal_id, room: null }),
+                ])
+              ),
+            { timeout: 10_000 }
+          );
+          const caller = reply('workspace', 'create', '--label', 'caller', '--focus').root_pane;
+          expect(await fromPane(caller.pane_id, 'bind.json', `${core} name runner`)).toMatchObject({
+            name: 'runner',
+            pane: caller.terminal_id,
+          });
+          expect((await squad(sandbox, ['add', 'runner'])).status).toBe(0);
+          const client = scratch.tmux([
+            'new-session',
+            '-d',
+            '-x',
+            '115',
+            '-y',
+            '36',
+            '-P',
+            '-F',
+            '#{pane_id}',
+            `exec env -u TMUX -u TMUX_PANE TERM=xterm-256color ${quote(executable)}`,
+          ]);
+          const screen = () => scratch.tmux(['capture-pane', '-p', '-t', client]);
+          const press = (...keys: string[]) => scratch.tmux(['send-keys', '-t', client, ...keys]);
+          await vi.waitFor(() => expect(screen()).toContain('caller'), { timeout: 10_000 });
+          const focusCaller = async (record: string) => {
+            expect(
+              await fromPane(caller.pane_id, record, `${core} focus ${quote(caller.terminal_id)}`)
+            ).toMatchObject({ focused: { pane: caller.terminal_id } });
+            await vi.waitFor(() =>
+              expect(reply('pane', 'current').pane.terminal_id).toBe(caller.terminal_id)
+            );
+          };
+          await focusCaller('first-caller-focus.json');
+          const members = await fromPane(caller.pane_id, 'listed.json', `${core} ls`);
+          expect(
+            members.identities.find((member: { name: string }) => member.name === 'runner')
+          ).toMatchObject({
+            presence: 'active',
+            pane: caller.terminal_id,
+          });
+          const pressReturn = async (expected: Record<string, unknown>) => {
+            writeFileSync(bindingLog, '');
+            press('C-b', 'G');
+            await vi.waitFor(
+              () => expect(JSON.parse(readOpsConfig(bindingLog))).toMatchObject(expected),
+              {
+                timeout: 10_000,
+              }
+            );
+          };
+          await pressReturn({ hotkeyAction: 'go-to-board', pane: board.terminal_id });
+          await vi.waitFor(() => {
+            expect(reply('pane', 'current').pane.terminal_id).toBe(board.terminal_id);
+            const panes = reply('pane', 'list').panes.map(
+              (pane: { terminal_id: string }) => pane.terminal_id
+            );
+            expect(panes.sort()).toEqual(
+              [board.terminal_id, caller.terminal_id, other.terminal_id].sort()
+            );
+          });
+          expect(run('pane', 'close', board.pane_id).status).toBe(0);
+          expect(run('pane', 'close', other.pane_id).status).toBe(0);
+          await focusCaller('fallback-caller-focus.json');
+          await pressReturn({ hotkeyAction: 'popup' });
+          await vi.waitFor(
+            () => {
+              const fresh = entries(sandbox).find((entry) => entry.pane !== board.terminal_id);
+              expect(fresh).toBeDefined();
+              const current = reply('pane', 'current').pane;
+              expect(current.terminal_id).toBe(fresh?.pane);
+              const panes = reply('pane', 'list').panes.map(
+                (pane: { terminal_id: string }) => pane.terminal_id
+              );
+              expect(panes.sort()).toEqual([caller.terminal_id, current.terminal_id].sort());
+              const { snapshot } = reply('api', 'snapshot');
+              expect(snapshot.layouts).toEqual(
+                expect.arrayContaining([
+                  expect.objectContaining({ focused_pane_id: current.pane_id, zoomed: true }),
+                ])
+              );
+            },
+            { timeout: 10_000 }
+          );
+          expect(readFileSync(config, 'utf8')).toBe(userConfig);
+        } finally {
+          run('server', 'stop');
+          scratch.stop();
+          await vi.waitFor(() => expect(server.exitCode).not.toBeNull(), { timeout: 10_000 });
+          expect(existsSync(socket)).toBe(false);
+          rmSync(directory, { recursive: true });
+        }
+      });
+    },
+    60_000
+  );
+});
+
 describe('large board responsiveness', () => {
   const quitBoard = async (
     scratch: ReturnType<typeof startPrivateTmux>,
@@ -5628,6 +5661,12 @@ describe('large board responsiveness', () => {
             },
             { timeout: 10_000, interval: 50 }
           );
+          // Acceptance makes the row visible before Core settles its wake.
+          // The board shows the unavailable recipient's outcome after settlement.
+          await vi.waitFor(
+            () => expect(screen()).toContain('✕ not sent, the agent could not be reached'),
+            { timeout: 10_000, interval: 50 }
+          );
           const delivered = await runCli(sandbox, ['api'], {
             stdin: JSON.stringify({
               version: 1,
@@ -5638,7 +5677,7 @@ describe('large board responsiveness', () => {
           expect(delivered.status, delivered.stdout + delivered.stderr).toBe(0);
           const state = JSON.parse(delivered.stdout).messageState;
           expect(state.state).toBe('not_sent');
-          await vi.waitFor(() => expect(screen()).toContain(`✗ ${state.reason.text}`), {
+          await vi.waitFor(() => expect(screen()).toContain(`✕ ${state.reason.text}`), {
             timeout: 10_000,
             interval: 50,
           });
@@ -6194,7 +6233,7 @@ describe('large board responsiveness', () => {
           interval: 50,
         });
         tmux(['send-keys', '-t', pane, '2']);
-        await vi.waitFor(() => expect(screen()).toContain('Estimate basis…'), {
+        await vi.waitFor(() => expect(screen()).toContain('1d ▾'), {
           timeout: 10_000,
           interval: 25,
         });
@@ -6211,9 +6250,68 @@ describe('large board responsiveness', () => {
           timeout: 5_000,
           interval: 25,
         });
-        // The control opens the Evidence window over the board; Esc closes it again.
         const evidence = 'Estimate basis · Evidence';
         expect(screen()).not.toContain(evidence);
+        // Give the Settings and Actions lists room to show the rows we click.
+        tmux(['resize-window', '-t', pane, '-y', '44']);
+        tmux(['send-keys', '-t', pane, ',']);
+        await vi.waitFor(() => expect(screen()).toContain('Actions'), {
+          timeout: 5_000,
+          interval: 25,
+        });
+        click('Actions');
+        await vi.waitFor(() => expect(screen()).toContain('› Actions'), {
+          timeout: 5_000,
+          interval: 25,
+        });
+        tmux(['send-keys', '-t', pane, 'Enter']);
+        await vi.waitFor(() => expect(screen()).toContain('┌ Actions '), {
+          timeout: 5_000,
+          interval: 25,
+        });
+        const selectedAction = (frame: string) => {
+          const rows = frame.split('\n');
+          const top = rows.findIndex((row) => row.includes('┌ Actions '));
+          if (top < 0) return undefined;
+          const left = rows[top]!.indexOf('┌ Actions ');
+          for (let index = top + 1; index < rows.length; index++) {
+            const row = rows[index]!;
+            if (row.startsWith('└', left)) break;
+            const selected = row.slice(left).match(/^│[^│›]*›\s*([^│]+)│/);
+            if (selected) {
+              return { offset: index - top, text: selected[0], label: selected[1]!.trim() };
+            }
+          }
+          return undefined;
+        };
+        // Distinct Actions rows can have the same label.
+        let selected = await vi.waitFor(
+          () => {
+            const frame = screen();
+            const row = selectedAction(frame);
+            expect(row, frame).toBeTruthy();
+            return row;
+          },
+          { timeout: 5_000, interval: 25 }
+        );
+        for (let presses = 0; !/^Checklist(?:\s|$)/.test(selected?.label ?? ''); presses++) {
+          expect(
+            presses,
+            `Checklist not selected after 60 Down presses:\n${screen()}`
+          ).toBeLessThan(60);
+          const before = selected;
+          tmux(['send-keys', '-t', pane, 'Down']);
+          selected = await vi.waitFor(
+            () => {
+              const frame = screen();
+              const after = selectedAction(frame);
+              expect(after, frame).toBeTruthy();
+              expect(after, frame).not.toEqual(before);
+              return after;
+            },
+            { timeout: 5_000, interval: 25 }
+          );
+        }
         click('Estimate basis…');
         await vi.waitFor(() => expect(screen()).toContain(evidence), {
           timeout: 5_000,
@@ -6224,6 +6322,7 @@ describe('large board responsiveness', () => {
           timeout: 5_000,
           interval: 25,
         });
+        tmux(['send-keys', '-t', pane, 'Escape']);
         tmux(['send-keys', '-t', pane, 'q']);
         await vi.waitFor(
           () =>
@@ -6796,7 +6895,7 @@ describe('send now chip', () => {
         ]);
         tmux(['send-keys', '-t', pane, 'Enter']);
         await vi.waitFor(
-          () => expect(screen()).toMatch(/SQUAD \/ AGENT[^\n]*STATE\s+ACTIVITY 1h\s+TOK 1h\s+◷/),
+          () => expect(screen()).toMatch(/SQUAD \/ AGENT[^\n]*STATE\s+HELD\s+ACTIVITY 1h\s+TOK 1h/),
           { timeout: 30_000, interval: 50 }
         );
         tmux(['send-keys', '-t', pane, 'Right']);

@@ -28,6 +28,10 @@ pub enum Fault {
     StaleBase,
     Invalid,
     Capacity,
+    QuestionCapacity {
+        current: usize,
+        requested: usize,
+    },
     Missing,
     Inactive,
     Denied,
@@ -68,7 +72,7 @@ impl Fault {
         match self {
             Self::StaleBase => "COLAB_STALE_BASE",
             Self::Invalid | Self::ThreadNotFound => "COLAB_INPUT_INVALID",
-            Self::Capacity => "COLAB_CAPACITY",
+            Self::Capacity | Self::QuestionCapacity { .. } => "COLAB_CAPACITY",
             Self::Missing | Self::AttachmentNotFound => "COLAB_STATE_MISSING",
             Self::Inactive => "COLAB_PAGE_INACTIVE",
             Self::Denied => "COLAB_DENIED",
@@ -108,6 +112,13 @@ impl std::fmt::Display for Fault {
                     size(crate::decoder::UPDATE_BYTES),
                     crate::decoder::WRITE_TAIL_UPDATES,
                     size(crate::decoder::WRITE_TAIL_BYTES)
+                );
+            }
+            Self::QuestionCapacity { current, requested } => {
+                return write!(
+                    f,
+                    "This page allows at most {} live question blocks. It currently has {current}, and this write would leave {requested}. Nothing was written.",
+                    crate::limits::QUESTION_PAGE
                 );
             }
             Self::ThreadNotFound => "Thread not found on this page.",
@@ -160,7 +171,7 @@ impl std::fmt::Display for Fault {
                 "The text to replace occurs more than once in the block. Quote more of it. Nothing was written."
             }
             Self::BlockMarkup => {
-                "A mockup's markup does not pass the page check. Save it to a file and run `tmt colab page check FILE` to see what to fix. Nothing was written."
+                "A mockup's markup does not pass the page check, which includes the design-system checks for its pin. Save it to a file that starts with the block's pin (<meta name=\"tmt-ds\" content=\"tmt-gui\">) and run `tmt colab page check FILE` to see what to fix. Nothing was written."
             }
             Self::BlockAttachment => {
                 "An image or file names an attachment (`colab-attachment:` plus the full ID or 8 hex digits of one) that this page does not hold, or the change removes an attachment a block still shows. Attach the file first (`tmt colab block attach`), or delete the block before detaching. Nothing was written."
@@ -1069,6 +1080,9 @@ impl From<crate::blocks::ops::Refusal> for Fault {
             Refusal::TextNotFound => Self::BlockTextNotFound,
             Refusal::TextAmbiguous => Self::BlockTextAmbiguous,
             Refusal::Capacity => Self::Capacity,
+            Refusal::QuestionCapacity { current, requested } => {
+                Self::QuestionCapacity { current, requested }
+            }
             Refusal::Markup => Self::BlockMarkup,
             Refusal::Attachment => Self::BlockAttachment,
         }
@@ -1123,8 +1137,10 @@ fn prepare_structured(
         decoder::{ContentBatch, StructuredEdit},
         publication::PublicationKind,
     };
-    if action.kind == crate::decoder::StructuredKind::Conversion
-        && action.expected_revision.is_none()
+    if matches!(
+        action.kind,
+        crate::decoder::StructuredKind::Conversion | crate::decoder::StructuredKind::Resources
+    ) && action.expected_revision.is_none()
     {
         return Err(Fault::Invalid.into());
     }
@@ -1151,7 +1167,9 @@ fn prepare_structured(
         body: action.body.clone(),
         attribution,
     };
-    let prepared = s.prepare_structured_batch(key, page, &edit, decoder)?;
+    // The browser brings its operation ID and may save a partial diagram draft.
+    let prepared =
+        s.prepare_structured_batch(key, page, &edit, action.operation_id.is_none(), decoder)?;
     let receipt = prepared.receipt.clone();
     let ContentBatch::Updates(updates) = prepared.batch else {
         return Ok((

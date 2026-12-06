@@ -1,1 +1,0 @@
-{"indexes":[],"fieldOverrides":[{"collectionGroup":"checkpoints","fieldPath":"epoch","indexes":[{"order":"DESCENDING","queryScope":"COLLECTION"}]},{"collectionGroup":"docs","fieldPath":"expiresAt","indexes":[{"order":"DESCENDING","queryScope":"COLLECTION"}]},{"collectionGroup":"docs","fieldPath":"sequence","indexes":[{"order":"ASCENDING","queryScope":"COLLECTION"}]}]}

@@ -136,6 +136,16 @@ impl std::error::Error for CommandError {
     }
 }
 
+/// A native read of one process's text. Only `Read` carries text; a `Denied` process
+/// (another user's, readable only by setuid `ps`) and an `Unreadable` one are never
+/// completed with a ps read (#7366).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeText<T> {
+    Read(T),
+    Denied,
+    Unreadable,
+}
+
 pub trait CommandRunner {
     /// Native process evidence, when this runner owns real local effects.
     /// Scripted runners retain the ps protocol unless they supply this evidence.
@@ -166,6 +176,18 @@ pub trait CommandRunner {
     /// A process with its parent and start order from one native read, or
     /// None to retain the bounded ps fallback.
     fn process_link(&self, _pid: u64, _deadline: Instant) -> Option<ancestry::ProcessLink> {
+        None
+    }
+
+    /// The process's command name exactly as `ps -o comm=` prints it (Linux
+    /// `/proc/<pid>/comm`, macOS `argv[0]`), or None to retain the ps read (#7362, #7366).
+    fn process_name(&self, _pid: u64, _deadline: Instant) -> Option<NativeText<String>> {
+        None
+    }
+
+    /// The process's argument vector, which `ps -o args=` joins with spaces, or None to
+    /// retain the ps read (#7366).
+    fn process_argv(&self, _pid: u64, _deadline: Instant) -> Option<NativeText<Vec<String>>> {
         None
     }
 
@@ -256,6 +278,14 @@ impl<R: CommandRunner + ?Sized> CommandRunner for &R {
         (**self).process_link(pid, deadline)
     }
 
+    fn process_name(&self, pid: u64, deadline: Instant) -> Option<NativeText<String>> {
+        (**self).process_name(pid, deadline)
+    }
+
+    fn process_argv(&self, pid: u64, deadline: Instant) -> Option<NativeText<Vec<String>>> {
+        (**self).process_argv(pid, deadline)
+    }
+
     fn process_observation(
         &self,
         pid: u64,
@@ -328,6 +358,14 @@ impl CommandRunner for SupervisedProbeRunner {
         process_info::link(pid, deadline)
     }
 
+    fn process_name(&self, pid: u64, deadline: Instant) -> Option<NativeText<String>> {
+        process_info::name(pid, deadline)
+    }
+
+    fn process_argv(&self, pid: u64, deadline: Instant) -> Option<NativeText<Vec<String>>> {
+        process_info::argv(pid, deadline)
+    }
+
     fn process_observation(
         &self,
         pid: u64,
@@ -390,6 +428,14 @@ impl CommandRunner for UnixCommandRunner {
 
     fn process_link(&self, pid: u64, deadline: Instant) -> Option<ancestry::ProcessLink> {
         process_info::link(pid, deadline)
+    }
+
+    fn process_name(&self, pid: u64, deadline: Instant) -> Option<NativeText<String>> {
+        process_info::name(pid, deadline)
+    }
+
+    fn process_argv(&self, pid: u64, deadline: Instant) -> Option<NativeText<Vec<String>>> {
+        process_info::argv(pid, deadline)
     }
 
     fn process_observation(

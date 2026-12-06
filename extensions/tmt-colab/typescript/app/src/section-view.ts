@@ -1,5 +1,4 @@
 import '@tmt/browser-ui/work.css';
-import type { BrowserSegmentState } from '@tmt/browser-ui/react';
 import { SECTIONS, SECTION_TITLE, type SectionState, type SectionSummary } from './bootstrap.js';
 import type { BlockRecord } from './block-model.js';
 import { text } from './strings.js';
@@ -46,60 +45,56 @@ export function sectionMark(section: SectionSummary): SectionMarkView {
           : undefined;
   // The count says done, in progress and not started by itself; other states add their word.
   const plain = state === 'done' || state === 'working' || state === 'not-started';
-  // A heading marked done by hand says Done until its to-dos agree (#6687), never "0/3" beside a
-  // done mark.
-  const handDone = section.manual === 'done' && section.done < section.total;
   const count =
-    section.total === 0 || handDone
+    section.total === 0
       ? word
       : plain
         ? t.count(section.done, section.total)
         : `${t.count(section.done, section.total)} · ${word}`;
-  const short = section.total === 0 || handDone ? word : t.count(section.done, section.total);
+  const short = section.total === 0 ? word : t.count(section.done, section.total);
   return { shape, ...(tone ? { tone } : {}), count, word, short };
 }
 
-/** The most pills a section draws (#6953): beyond it each pill stands for a share of its to-dos, so a
- * row never grows; the count stays exact. */
-export const SECTION_PILLS = 10;
-
-/** How a counted section's progress draws in the outline and under its heading (#6953): one bar
- * language, a pill per to-do, filled as they are done; a section that needs the reader or is blocked
- * takes that tone, the only colour. */
+/** How a counted section's progress draws in the outline and under its heading: one continuous bar
+ * filled to its share of checked to-dos, its count beside it (#6997). A blocked section takes the
+ * blocked tone; a section waiting on the reader keeps its real progress, and its waiting questions
+ * are a separate "? N" mark (`questions`). */
 export interface SectionProgressView {
-  pills: BrowserSegmentState[];
-  /** The share the strip's bar fills, 0 to 1: whole for a finished section or one in a tone. */
+  /** The share its bar fills, 0 to 1: whole for a finished or blocked section. */
   share: number;
-  tone?: 'waiting' | 'blocked';
+  tone?: 'blocked';
   /** The state word, for an accessible name. */
   word: string;
-  /** The outline's count: "3/5", or the word when it says more ("Done", "Needs you"). */
+  /** Question blocks still waiting for an answer: the "? N" mark, 0 when none. */
+  questions: number;
+  /** The outline's count: "3/5", "2/2" when every to-do is checked, "Done" for one finished
+   * otherwise (a released pull request), "Blocked", or empty when its questions are all it has. */
   short: string;
-  /** Under the heading: "3/5", "Done", or the count with its word ("0/2 · Needs you"). */
+  /** Beside the heading: "3/5", "2/2", "Done", or the count with its word ("0/2 · Needs you"). */
   count: string;
 }
 
 export function sectionProgress(section: SectionSummary): SectionProgressView {
   const { state, done, total } = section;
   const word = sectionWord(state);
-  // A heading marked done by hand (#6687) is in the done state whatever its to-dos say: all its pills
-  // are done and it says Done.
+  // Done is counted (#6997): every to-do checked, or a pull request released.
   const finished = state === 'done';
-  const tone = state === 'blocked' ? 'blocked' : state === 'needs-you' ? 'waiting' : undefined;
-  const size = Math.min(total, SECTION_PILLS);
-  const filled = finished ? size : total > SECTION_PILLS ? Math.round((done / total) * size) : done;
-  const rest: BrowserSegmentState = tone ?? 'todo';
-  const pills = Array.from({ length: size }, (_, index) => (index < filled ? 'done' : rest));
+  const tone = state === 'blocked' ? 'blocked' : undefined;
   const plain = state === 'working' || state === 'not-started';
   const fraction = t.count(done, total);
+  const questions = section.questions ?? 0;
+  // Progress is mechanical (#6997): a section whose to-dos are all checked says N/N, not a word.
+  const counted = total > 0 && done === total;
   return {
-    pills,
     share: finished || tone ? 1 : total ? done / total : 0,
     ...(tone ? { tone } : {}),
     word,
-    short: finished || tone || !total ? (finished ? sectionWord('done') : word) : fraction,
+    questions,
+    short: finished && !counted ? word : tone ? word : total ? fraction : questions ? '' : word,
     count: finished
-      ? sectionWord('done')
+      ? counted
+        ? fraction
+        : word
       : !total
         ? word
         : plain
@@ -135,14 +130,6 @@ export function sectionTotals(sections: readonly SectionSummary[]) {
     done: sections.filter((section) => section.state === 'done').length,
     total: sections.length,
   };
-}
-
-export function segmentState(state: SectionState): BrowserSegmentState {
-  if (state === 'done') return 'done';
-  if (state === 'blocked') return 'blocked';
-  if (state === 'needs-you') return 'waiting';
-  if (state === 'not-started' || state === 'unchecked') return 'todo';
-  return 'working';
 }
 
 /** The section a status detail names: the first one waiting on a person or blocked. */
@@ -188,29 +175,89 @@ function cutTitle(title: string) {
  * unless the heading says otherwise. A section with no pull request takes its state from the blocks
  * alone; one with a link keeps the state the serve's facts gave it, which needs GitHub.
  */
-export function liveSections(
-  blocks: readonly BlockRecord[],
-  served: readonly SectionSummary[] | undefined,
-): SectionSummary[] {
-  interface Open {
-    id: string;
-    title: string;
-    level: number;
-    done: number;
-    total: number;
-    questions: number;
-    blocked: boolean;
-    pulls: Set<string>;
-    manual?: 'done' | 'off';
+/** A page of blocks' checked and all to-dos (#6997), as the serve's `todoCount` counts them. */
+export function pageTodoCount(blocks: readonly BlockRecord[]): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  for (const block of blocks) {
+    if (block.type !== 'todo') continue;
+    total += 1;
+    if (block.props.checked === true) done += 1;
   }
-  const found: Open[] = [];
-  const open: Open[] = [];
+  return { done, total };
+}
+
+/** One heading's own to-dos for the Tidy panel (#7157); `id` is absent for those before any heading.
+ * `level` nests a subsection under the heading above it, as the page does. */
+export interface TodoGroup {
+  readonly id?: string;
+  readonly title?: string;
+  readonly level: number;
+  readonly todos: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly checked: boolean;
+  }[];
+}
+
+/** A page of blocks' to-dos under the nearest heading above each, in document order (#7157). Each
+ * to-do appears once; a heading is listed when it or a subsection under it holds a to-do. */
+export function pageTodoGroups(blocks: readonly BlockRecord[]): TodoGroup[] {
+  const groups: {
+    id?: string;
+    title?: string;
+    level: number;
+    todos: TodoGroup['todos'][number][];
+    kept: boolean;
+  }[] = [];
+  const open: (typeof groups)[number][] = [];
+  let current: (typeof groups)[number] = { level: 0, todos: [], kept: false };
+  groups.push(current);
+  for (const block of blocks) {
+    if (block.type === 'heading') {
+      const level = typeof block.props.level === 'number' ? block.props.level : 2;
+      while (open.length && open.at(-1)!.level >= level) open.pop();
+      current = { id: block.id, title: cutTitle(block.text ?? ''), level, todos: [], kept: false };
+      groups.push(current);
+      open.push(current);
+    } else if (block.type === 'todo') {
+      current.todos.push({
+        id: block.id,
+        text: block.text ?? '',
+        checked: block.props.checked === true,
+      });
+      current.kept = true;
+      for (const section of open) section.kept = true;
+    }
+  }
+  return groups.filter((group) => group.kept).map(({ kept: _kept, ...group }) => group);
+}
+
+interface ScannedSection {
+  id: string;
+  title: string;
+  level: number;
+  done: number;
+  total: number;
+  questions: number;
+  blocked: boolean;
+  pulls: Set<string>;
+  /** `progress: off` (#6619): not counted. A retired hand-marked `done` (#6997) is automatic. */
+  excluded: boolean;
+}
+
+function scanSections(
+  blocks: readonly BlockRecord[],
+  waiting: ReadonlySet<string>,
+): ScannedSection[] {
+  const found: ScannedSection[] = [];
+  const open: ScannedSection[] = [];
   for (const block of blocks) {
     if (block.type === 'heading') {
       const level = typeof block.props.level === 'number' ? block.props.level : 2;
       while (open.length && open.at(-1)!.level >= level) open.pop();
       const progress = block.props.progress;
-      const section: Open = {
+      const section: ScannedSection = {
         id: block.id,
         title: cutTitle(block.text ?? ''),
         level,
@@ -219,7 +266,7 @@ export function liveSections(
         questions: 0,
         blocked: false,
         pulls: new Set(),
-        ...(progress === 'done' || progress === 'off' ? { manual: progress } : {}),
+        excluded: progress === 'off',
       };
       found.push(section);
       open.push(section);
@@ -233,21 +280,54 @@ export function liveSections(
       if (block.type === 'todo') {
         section.total += 1;
         if (block.props.checked === true) section.done += 1;
-      } else if (block.type === 'question' && block.props.state === 'waiting')
-        section.questions += 1;
+      } else if (block.type === 'question' && waiting.has(block.id)) section.questions += 1;
       else if (block.type === 'callout' && block.props.tone === 'blocked') section.blocked = true;
       for (const link of links) section.pulls.add(link);
     }
   }
+  return found;
+}
+
+/** Display-only per-heading to-do counts for an open page's outline (#7108): uncapped so headings
+ * past the 64-section contract limit still show their plain `done/total` and bar without computed
+ * states or altering page-level totals. */
+export interface OutlineSectionCount {
+  readonly id: string;
+  readonly done: number;
+  readonly total: number;
+}
+
+export function outlineSectionCounts(blocks: readonly BlockRecord[]): OutlineSectionCount[] {
+  return scanSections(blocks, new Set())
+    .filter((section) => !section.excluded && section.total > 0)
+    .map(({ id, done, total }) => ({ id, done, total }));
+}
+
+/** Each heading's progress as the page outline names it (#7157): its live section's own count,
+ * else the uncapped outline count past the section cap (#7108). A heading with progress off has
+ * neither, so it gets none. */
+export function sectionCountLabels(
+  sections: Iterable<SectionSummary>,
+  counts: readonly OutlineSectionCount[],
+): Map<string, string> {
+  const labels = new Map(counts.map(({ id, done, total }) => [id, t.count(done, total)]));
+  for (const section of sections) labels.set(section.id, sectionProgress(section).count);
+  return labels;
+}
+
+export function liveSections(
+  blocks: readonly BlockRecord[],
+  served: readonly SectionSummary[] | undefined,
+  /** The question blocks still waiting for an answer (#6997): the answer is in the page's
+   * discussion, never in the block's props. */
+  waiting: ReadonlySet<string> = new Set(),
+): SectionSummary[] {
+  const found = scanSections(blocks, waiting);
   const byId = new Map((served ?? []).map((section) => [section.id, section]));
   return found
-    .filter((section) =>
-      section.manual === 'off'
-        ? false
-        : section.manual === 'done' ||
-          section.total > 0 ||
-          section.pulls.size > 0 ||
-          section.questions > 0,
+    .filter(
+      (section) =>
+        !section.excluded && (section.total > 0 || section.pulls.size > 0 || section.questions > 0),
     )
     .slice(0, SECTIONS)
     .map((section): SectionSummary => {
@@ -277,17 +357,15 @@ export function liveSections(
                   ? byTodos
                   : 'unchecked';
       const state: SectionState =
-        section.manual === 'done'
-          ? 'done'
-          : section.pulls.size > 0
-            ? withPulls
-            : complete
-              ? 'done'
-              : section.blocked
-                ? 'blocked'
-                : section.questions > 0
-                  ? 'needs-you'
-                  : byTodos;
+        section.pulls.size > 0
+          ? withPulls
+          : complete
+            ? 'done'
+            : section.blocked
+              ? 'blocked'
+              : section.questions > 0
+                ? 'needs-you'
+                : byTodos;
       return {
         id: section.id,
         title: section.title,
@@ -295,7 +373,7 @@ export function liveSections(
         done: section.done,
         total: section.total,
         state,
-        ...(section.manual === 'done' ? { manual: 'done' as const } : {}),
+        ...(section.questions > 0 ? { questions: section.questions } : {}),
       };
     });
 }

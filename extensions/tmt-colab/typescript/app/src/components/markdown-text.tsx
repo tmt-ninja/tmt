@@ -9,12 +9,14 @@ import './markdown-text.css';
  * parsed tree, so an author's text is never markup; mentions still become chips in the text. */
 export function MarkdownText({
   value,
+  tree: suppliedTree,
   names = [],
   className = '',
   origin,
   ...attributes
 }: {
   value: string;
+  tree?: readonly Block[];
   names?: readonly string[];
   className?: string;
   /** The app's origin, for same-space links; the document's own unless a test supplies one. */
@@ -22,7 +24,10 @@ export function MarkdownText({
   'data-testid'?: string;
   'data-empty'?: boolean;
 }) {
-  const tree = useMemo(() => parseMarkdown(value, origin ?? location.origin), [value, origin]);
+  const tree = useMemo(
+    () => suppliedTree ?? parseMarkdown(value, origin ?? location.origin),
+    [value, origin, suppliedTree],
+  );
   return (
     <div {...attributes} className={`markdown-body ${className}`}>
       {blocksOf(tree, names)}

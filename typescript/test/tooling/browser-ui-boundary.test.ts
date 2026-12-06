@@ -62,6 +62,12 @@ const GRAPH_POLICIES: Record<string, { packages: string[]; graphs?: string[] }> 
     graphs: ['./react'],
   },
   './data-table': { packages: ['react', 'lucide-react'], graphs: ['./ui'] },
+  './chat': { packages: ['react', 'lucide-react'], graphs: ['./ui'] },
+  // The rail's buttons and the panel's tabs are the root graph's icon action and tabs.
+  './side-rail': { packages: ['react', 'lucide-react'], graphs: ['./react'] },
+  './emoji-picker': { packages: ['react', 'lucide-react'], graphs: ['./react', './ui'] },
+  // The thread cards are plain buttons with their own styles.
+  './thread-list': { packages: ['react'] },
   './manage-list': { packages: ['react', 'lucide-react'], graphs: ['./ui'] },
   './pattern-parts': { packages: ['react', 'lucide-react'], graphs: ['./react', './ui'] },
   // './react' names the root graph: the shared static-drawing parts (table, notice, command).

@@ -1,4 +1,4 @@
-import { ClientError, RefusalError, ReopenSessionError, budget, invitationPage, invitations, management, members, reopenSession } from "/sdk/remote-v1.js";
+import { ClientError, RefusalError, ReopenSessionError, management, members, reopenSession } from "/sdk/remote-v1.js";
 //#region src/remote-routes.ts
 var REMOTE_ITEMS = [
 	{
@@ -6,20 +6,6 @@ var REMOTE_ITEMS = [
 		path: "/remote/",
 		label: "My Remotes",
 		title: "My Remotes",
-		page: "settings"
-	},
-	{
-		id: "create",
-		path: "/remote/create",
-		label: "Create a Remote",
-		title: "Create a Remote",
-		page: "settings"
-	},
-	{
-		id: "join",
-		path: "/remote/join",
-		label: "Join a Remote",
-		title: "Join a Remote",
 		page: "settings"
 	},
 	{
@@ -37,27 +23,11 @@ var REMOTE_ITEMS = [
 		page: "settings"
 	},
 	{
-		id: "invites",
-		path: "/remote/invites",
-		label: "Invites",
-		title: "Invites",
-		page: "settings",
-		adminOnly: true
-	},
-	{
 		id: "my-devices",
 		path: "/remote/my-devices",
 		label: "My devices",
 		title: "My devices",
 		page: "settings"
-	},
-	{
-		id: "service",
-		path: "/remote/service",
-		label: "Service & upgrade",
-		title: "Service & upgrade",
-		page: "settings",
-		adminOnly: true
 	},
 	{
 		id: "settings",
@@ -304,6 +274,17 @@ function claimIconActionTooltip(owner, dismiss) {
 	};
 }
 function iconActionTooltipPosition(anchor, tooltipWidth, tooltipHeight, viewport, gutter, side) {
+	if (side === "start") {
+		const maxWidth = Math.max(0, anchor.left - viewport.left - gutter);
+		const maxHeight = Math.max(0, viewport.height - gutter * 2);
+		const height = Math.min(tooltipHeight, maxHeight);
+		return {
+			left: anchor.left - Math.min(tooltipWidth, maxWidth),
+			top: Math.max(viewport.top + gutter, Math.min((anchor.top + anchor.bottom - height) / 2, viewport.top + viewport.height - gutter - height)),
+			maxWidth,
+			maxHeight
+		};
+	}
 	const maxWidth = Math.max(0, viewport.width - gutter * 2);
 	const width = Math.min(tooltipWidth, maxWidth);
 	const leftEdge = viewport.left + gutter;
@@ -334,7 +315,9 @@ function placeIconActionTooltip(anchor, tooltip, side) {
 			if (scope) tooltip.hidden = true;
 			return;
 		}
-		const gutter = Number.parseFloat(view.getComputedStyle(tooltip).paddingTop) || 0;
+		tooltip.style.padding = side === "start" ? "0 var(--tmt-ui-toggle-gap) 0 0" : "";
+		const padding = view.getComputedStyle(tooltip);
+		const gutter = Number.parseFloat(side === "start" ? padding.paddingRight : padding.paddingTop) || 0;
 		const scopeBox = scope?.getBoundingClientRect();
 		const bounds = scopeBox ?? {
 			left: viewport?.offsetLeft ?? 0,
@@ -425,7 +408,7 @@ function bindIconActionTooltip(wrapper, button, tooltip, placement) {
 			return;
 		}
 		if (isOpen()) return;
-		const anchor = placement ? placement.anchor() : button;
+		const anchor = placement?.anchor ? placement.anchor() : button;
 		if (!anchor?.isConnected) return;
 		release = claimIconActionTooltip(scope ?? document, dismiss);
 		if (scope) {
@@ -987,6 +970,60 @@ function createIcon(name, doc = document) {
 		svg.append(node);
 	}
 	return svg;
+}
+//#endregion
+//#region src/remote-menu.ts
+function remoteMenu(actions, shell = void 0) {
+	if (!shell) return () => {};
+	const href = (view) => new URL(remotePath(view), location.href).href;
+	let projection;
+	let people;
+	function paint() {
+		const view = projection?.current.connection;
+		const showing = remoteItem(location.pathname)?.id;
+		const recovery = view?.action;
+		const items = REMOTE_ITEMS.map((route) => {
+			return {
+				id: route.id,
+				label: route.label,
+				href: href(route.id),
+				current: route.id === showing,
+				total: route.id === "remotes" ? projection?.rows.length : route.id === "members" ? people : void 0,
+				totalLabel: route.id === "members" && people ? `${people} ${people === 1 ? "person" : "people"}` : void 0
+			};
+		});
+		shell.setMenu({
+			title: "Remote",
+			groups: [{
+				leading: true,
+				label: "This Remote",
+				items,
+				action: recovery ? {
+					icon: "link",
+					label: recovery,
+					onActivate: () => actions.recover(recovery)
+				} : void 0
+			}]
+		});
+	}
+	paint();
+	window.addEventListener("popstate", paint, { signal: shell.signal });
+	const refresh = () => {
+		paint();
+		actions.refresh();
+	};
+	const entered = (event) => {
+		const menu = event.target?.closest?.(".tmt-ui-module-menu, .tmt-ui-rail-sub");
+		if (menu && !menu.contains(event.relatedTarget)) refresh();
+	};
+	document.addEventListener("pointerover", entered, { signal: shell.signal });
+	document.addEventListener("focusin", entered, { signal: shell.signal });
+	return (next, memberCount) => {
+		projection = next;
+		people = memberCount;
+		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
+		paint();
+	};
 }
 //#endregion
 //#region ../../../../design/browser-ui/src/overlay.ts
@@ -1589,92 +1626,6 @@ function mountBrowserMenu(container, initial) {
 	};
 }
 //#endregion
-//#region ../../../../design/browser-ui/src/rail-state.ts
-/**
-* Whether the wide screen's side menu (the shell's rail) is collapsed (#6833): one value per
-* device and origin, the shell's to apply and any host's to read, so a page's outline can follow
-* it. A browser without storage keeps the menu expanded and remembers nothing.
-*/
-var railStorageKey = "tmt-shell-rail";
-var listeners = /* @__PURE__ */ new Set();
-var collapsed = read();
-function read() {
-	try {
-		return globalThis.localStorage?.getItem(railStorageKey) === "collapsed";
-	} catch {
-		return false;
-	}
-}
-globalThis.addEventListener?.("storage", (event) => {
-	if (event.key !== "tmt-shell-rail" && event.key !== null) return;
-	const next = read();
-	if (next === collapsed) return;
-	collapsed = next;
-	for (const listener of listeners) listener();
-});
-//#endregion
-//#region src/remote-menu.ts
-function remoteMenu(actions, shell = void 0) {
-	if (!shell) return () => {};
-	const href = (view) => new URL(remotePath(view), location.href).href;
-	let projection;
-	function paint() {
-		const view = projection?.current.connection;
-		const showing = remoteItem(location.pathname)?.id;
-		const item = (id) => {
-			return {
-				id,
-				label: REMOTE_ITEMS.find((candidate) => candidate.id === id).label,
-				href: href(id),
-				current: showing === id
-			};
-		};
-		const recovery = view?.action;
-		shell.setMenu({
-			title: "Remote",
-			groups: [{ items: [{
-				...item("remotes"),
-				current: [
-					"remotes",
-					"create",
-					"join"
-				].includes(showing ?? ""),
-				total: projection?.rows.length
-			}] }, {
-				label: "This machine",
-				items: [item("members"), item("my-devices")],
-				action: recovery ? {
-					icon: "link",
-					label: recovery,
-					onActivate: () => actions.recover(recovery)
-				} : void 0
-			}],
-			settings: {
-				...item("settings"),
-				label: "Remote settings",
-				current: showing === "settings" || showing === "service"
-			}
-		});
-	}
-	paint();
-	window.addEventListener("popstate", paint, { signal: shell.signal });
-	const refresh = () => {
-		paint();
-		actions.refresh();
-	};
-	const entered = (event) => {
-		const menu = event.target?.closest?.(".tmt-ui-module-menu, .tmt-ui-rail-sub");
-		if (menu && !menu.contains(event.relatedTarget)) refresh();
-	};
-	document.addEventListener("pointerover", entered, { signal: shell.signal });
-	document.addEventListener("focusin", entered, { signal: shell.signal });
-	return (next) => {
-		projection = next;
-		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
-		paint();
-	};
-}
-//#endregion
 //#region ../../../../design/browser-ui/src/list-table-host.ts
 /** Framework-free owner for the same table presentation used by the React entry. */
 function createListTable(columns, label, className) {
@@ -1762,105 +1713,6 @@ function base64url(bytes) {
 	return text;
 }
 //#endregion
-//#region src/operations.ts
-/** Known refusal; send/operation return pre-effect codes as state instead. */
-var RefusalError$1 = class extends Error {
-	code;
-	retryAfterMs;
-	limit;
-	settingsUrl;
-	scope;
-	constructor(code, retryAfterMs, limit, settingsUrl, scope) {
-		super(`Remote operation refused: ${code}.`);
-		this.code = code;
-		this.retryAfterMs = retryAfterMs;
-		this.limit = limit;
-		this.settingsUrl = settingsUrl;
-		this.scope = scope;
-		this.name = "RefusalError";
-	}
-};
-new TextEncoder();
-new TextDecoder("utf-8", { fatal: true });
-//#endregion
-//#region src/firebase-bootstrap.ts
-/** Hosted public configuration is a corruption-checked carrier, never an access grant. */
-var encoder$1 = new TextEncoder();
-var decoder$1 = new TextDecoder("utf-8", { fatal: true });
-var LINK_BYTES = 8192;
-function valid$1(condition) {
-	if (!condition) throw new RefusalError$1("REMOTE_INPUT_INVALID");
-}
-function object(value, keys) {
-	valid$1(typeof value === "object" && value !== null && !Array.isArray(value));
-	const record = value;
-	valid$1(Object.keys(record).sort().join(",") === [...keys].sort().join(","));
-	return record;
-}
-function parsePublicWebConfig(value) {
-	const r = object(value, [
-		"apiKey",
-		"appId",
-		"authDomain",
-		"projectId"
-	]);
-	valid$1(typeof r.projectId === "string" && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(r.projectId));
-	valid$1(r.authDomain === `${r.projectId}.firebaseapp.com`);
-	for (const key of ["apiKey", "appId"]) valid$1(typeof r[key] === "string" && /^[\x20-\x7e]{1,256}$/.test(r[key]));
-	return Object.freeze(r);
-}
-function canonical(value) {
-	if (typeof value !== "object" || value === null) return JSON.stringify(value);
-	const r = value;
-	return `{${Object.keys(r).sort().map((k) => `${JSON.stringify(k)}:${canonical(r[k])}`).join(",")}}`;
-}
-async function checksum(value) {
-	return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder$1.encode(canonical(value)))), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-async function verifyHostedLink(link, origin) {
-	try {
-		valid$1(typeof link === "string" && encoder$1.encode(link).length <= LINK_BYTES);
-		const url = new URL(link);
-		valid$1(url.origin === origin && url.protocol === "https:" && url.pathname === "/pair" && url.search === "" && url.username === "" && url.password === "");
-		const fragment = url.hash.slice(1);
-		valid$1(/^[A-Za-z0-9_-]+$/.test(fragment));
-		const bytes = Uint8Array.from(atob(fragment.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-		const text = decoder$1.decode(bytes);
-		const raw = JSON.parse(text);
-		const hasSite = typeof raw === "object" && raw !== null && Object.hasOwn(raw, "hostingSite");
-		const r = object(raw, [
-			"version",
-			"kind",
-			"publicWebConfig",
-			"checksum",
-			...hasSite ? ["hostingSite"] : []
-		]);
-		valid$1(r.version === 1 && r.kind === "firestore" && typeof r.checksum === "string" && /^[a-f0-9]{64}$/.test(r.checksum));
-		const publicConfig = parsePublicWebConfig(r.publicWebConfig);
-		let site = publicConfig.projectId;
-		if (hasSite) {
-			const selected = r.hostingSite;
-			valid$1(typeof selected === "string" && /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?$/.test(selected) && selected !== publicConfig.projectId);
-			site = selected;
-		}
-		valid$1(origin === `https://${site}.web.app`);
-		valid$1(await checksum({
-			kind: r.kind,
-			publicWebConfig: publicConfig,
-			version: r.version,
-			...hasSite ? { hostingSite: site } : {}
-		}) === r.checksum && text === canonical(r));
-		valid$1(link === `${origin}/pair#${base64url(bytes)}`);
-		return Object.freeze({
-			origin,
-			publicWebConfig: publicConfig,
-			...hasSite ? { hostingSite: site } : {}
-		});
-	} catch {
-		throw new RefusalError$1("REMOTE_INPUT_INVALID");
-	}
-}
-//#endregion
 //#region src/browser-store.ts
 /** Private origin-local opener. Public registry APIs never expose the device record. */
 function request(open) {
@@ -1870,10 +1722,13 @@ function request(open) {
 		pending.onerror = () => reject(pending.error ?? /* @__PURE__ */ new Error("Device storage failed."));
 	});
 }
-async function deviceObjects(mode) {
+async function openDevice() {
 	const opening = indexedDB.open("tmt-remote", 1);
 	opening.onupgradeneeded = () => opening.result.createObjectStore("device");
-	return (await request(() => opening)).transaction("device", mode).objectStore("device");
+	return request(() => opening);
+}
+async function deviceObjects(mode) {
+	return (await openDevice()).transaction("device", mode).objectStore("device");
 }
 var REGISTRY = "remotes-v1";
 async function readRegistry() {
@@ -1913,8 +1768,6 @@ function registryView(catalog, observed) {
 		url: entry?.url ?? currentDoor(observed.pageUrl),
 		reference: entry,
 		thisMachine,
-		backend: entry?.kind === "firestore" ? "Firebase" : "Local",
-		project: entry?.project ?? null,
 		role: thisMachine ? observed.role : void 0,
 		roleLabel: remoteRole(thisMachine ? observed.role : void 0),
 		connection: remoteState(observed.state, thisMachine)
@@ -1963,17 +1816,6 @@ async function reference(alias, address) {
 		url = new URL(address);
 	} catch {
 		valid(false);
-	}
-	if (url.protocol === "https:" && url.hostname.endsWith(".web.app") && url.pathname === "/pair") {
-		const { publicWebConfig: config } = await verifyHostedLink(address, url.origin).catch(() => {
-			valid(false);
-		});
-		return {
-			name: alias,
-			kind: "firestore",
-			url: address,
-			project: config.projectId
-		};
 	}
 	valid(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
 	return {
@@ -2049,7 +1891,6 @@ async function parseHandoff(fragment) {
 async function buildHandoff(destination, value, page) {
 	const checked = await reference(destination.name, destination.url);
 	valid(checked.kind === destination.kind && checked.project === destination.project);
-	if (checked.kind === "firestore") return checked.url;
 	const catalog = await parseCatalog(value);
 	const params = new URLSearchParams({ "tmt-remotes": base64url(encoder.encode(json(catalog))) });
 	if (page !== void 0) params.set("tmt-page", base64url(encoder.encode(JSON.stringify(hint(page)))));
@@ -2113,8 +1954,32 @@ async function snapshot() {
 	try {
 		const raw = await readRegistry();
 		valid(raw === void 0 || typeof raw === "string" && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT);
-		const catalog = raw === void 0 ? empty : await parseCatalog(JSON.parse(raw));
-		valid(raw === void 0 || raw === json(catalog));
+		if (raw === void 0) return {
+			raw,
+			catalog: empty
+		};
+		const saved = fields(JSON.parse(raw), ["version", "entries"]);
+		valid(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
+		const entries = saved.entries.filter((entry) => {
+			return fields(entry, [
+				"name",
+				"kind",
+				"url",
+				"project"
+			]).kind !== "firestore";
+		});
+		valid(raw === JSON.stringify({
+			version: 1,
+			entries: saved.entries
+		}));
+		const catalog = await parseCatalog({
+			version: 1,
+			entries
+		});
+		valid(JSON.stringify({
+			version: 1,
+			entries
+		}) === json(catalog));
 		return {
 			raw,
 			catalog
@@ -2181,24 +2046,24 @@ var remoteRegistry = {
 //#endregion
 //#region src/remote-registry-page.ts
 /** Remote pages' public-reference consumer. It never probes a foreign origin or shares a key. */
-function node$2(tag, text = "") {
+function node(tag, text = "") {
 	const result = document.createElement(tag);
 	result.textContent = text;
 	return result;
 }
 function paintConnection(state, connection) {
 	state.dataset.tone = connection.text === "Connected" ? "working" : connection.text === "Offline" ? "blocked" : "neutral";
-	const mark = node$2("span");
+	const mark = node("span");
 	mark.className = browserUiClasses.stateMark;
 	mark.dataset.shape = "dot";
 	mark.setAttribute("aria-hidden", "true");
-	const label = node$2("span", connection.text);
+	const label = node("span", connection.text);
 	label.className = browserUiClasses.chipLabel;
 	state.replaceChildren(mark, label);
 }
 function action(text, run, variant) {
-	const button = node$2("button");
-	const label = node$2("span", text);
+	const button = node("button");
+	const label = node("span", text);
 	label.className = browserUiClasses.actionLabel;
 	button.append(label);
 	if (variant) button.dataset.variant = variant;
@@ -2209,13 +2074,13 @@ function action(text, run, variant) {
 }
 var fieldCount = 0;
 function field(label, value) {
-	const wrapper = node$2("div");
+	const wrapper = node("div");
 	wrapper.className = browserUiClasses.field;
-	const input = node$2("input");
+	const input = node("input");
 	input.id = `remote-field-${++fieldCount}`;
 	input.className = browserUiClasses.fieldControl;
 	input.value = value;
-	const text = node$2("label", label);
+	const text = node("label", label);
 	text.className = browserUiClasses.fieldLabel;
 	text.htmlFor = input.id;
 	wrapper.append(text, input);
@@ -2223,9 +2088,6 @@ function field(label, value) {
 		label: wrapper,
 		input
 	};
-}
-function kindLabel(entry) {
-	return entry.kind === "local" ? "Local" : "Firebase";
 }
 function remoteRegistryPage(initialBlocked = () => "", shell) {
 	let heldBy = initialBlocked;
@@ -2279,16 +2141,11 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	const list = table.body;
 	list.id = "remote-list";
 	oldList.replaceWith(table.root);
-	const footer = node$2("p");
+	const footer = node("p");
 	footer.className = "remote-list-footer";
 	table.root.after(footer);
 	const head = document.getElementById("remote-head");
 	const actions = head.querySelector(".remote-head-actions");
-	const primary = actions.querySelector("a[data-variant=primary]");
-	if (primary) {
-		primary.prepend(createIcon("plus"));
-		actions.prepend(primary);
-	}
 	const subheader = createPageSubheader({
 		title: "My Remotes",
 		subtitle: "Names and addresses stay in this browser.",
@@ -2296,29 +2153,15 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	});
 	head.replaceChildren(...subheader.childNodes);
 	head.className = subheader.className;
+	head.setAttribute("data-shell-head-row", "");
 	const subtitle = head.querySelector(".tmt-ui-subheader-text p");
 	const status = document.getElementById("remote-status");
-	const joinHost = document.getElementById("remote-join");
-	const joinMenu = mountBrowserMenu(joinHost, {
-		label: "Join a Remote",
-		triggerText: "Join",
-		items: [{
-			key: "invite",
-			label: "Join with an invitation"
-		}, {
-			key: "address",
-			label: "Remember a Remote",
-			separated: true
-		}],
-		onSelect: (key) => {
-			if (key === "address") openAdd();
-			else (shell ?? void 0)?.navigate(new URL(remotePath("join"), location.href).href);
-		}
-	});
-	const join = joinHost.querySelector("button");
+	const join = action("Remember a Remote", () => openAdd());
+	join.dataset.variant = "primary";
+	join.prepend(createIcon("plus"));
+	actions.append(join);
 	let rowMenus = [];
 	(shell ?? void 0)?.signal.addEventListener("abort", () => {
-		joinMenu.dispose();
 		rowMenus.forEach((item) => item.dispose());
 	}, { once: true });
 	let observed = "Checking";
@@ -2358,21 +2201,21 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const dialog = (title, opener) => {
 		currentDialog?.close();
-		const box = node$2("dialog");
+		const box = node("dialog");
 		box.className = browserUiClasses.dialog;
-		const header = node$2("header");
+		const header = node("header");
 		header.className = browserUiClasses.dialogHeader;
-		const heading = node$2("h2", title);
+		const heading = node("h2", title);
 		heading.id = "remote-dialog-heading";
 		header.append(heading);
 		box.setAttribute("aria-labelledby", heading.id);
-		const content = node$2("div");
+		const content = node("div");
 		content.className = browserUiClasses.dialogBody;
-		const body = node$2("div");
-		const message = node$2("p");
+		const body = node("div");
+		const message = node("p");
 		message.setAttribute("role", "status");
 		content.append(body, message);
-		const buttons = node$2("footer");
+		const buttons = node("footer");
 		buttons.className = browserUiClasses.dialogActions;
 		box.append(header, content, buttons);
 		document.body.append(box);
@@ -2414,25 +2257,25 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const importView = (plan) => {
 		const view = dialog("Add these remotes to this browser?", join);
-		view.body.append(node$2("p", "Only names and addresses are copied. No keys, pairings or drafts."));
+		view.body.append(node("p", "Only names and addresses are copied. No keys, pairings or drafts."));
 		const choices = [];
 		for (const row of plan.rows) {
-			const item = node$2("section");
+			const item = node("section");
 			item.className = browserUiClasses.section;
-			const name = node$2("h3", row.entry.name);
+			const name = node("h3", row.entry.name);
 			name.className = browserUiClasses.sectionHeading;
 			name.dataset.variant = "title";
-			item.append(name, node$2("p", `${kindLabel(row.entry)} · ${row.entry.url}`));
+			item.append(name, node("p", row.entry.url));
 			if (row.status === "duplicate") {
-				item.append(node$2("p", `Already added as ${row.existingName}`));
+				item.append(node("p", `Already added as ${row.existingName}`));
 				choices.push(() => null);
 			} else if (row.status === "collision") {
-				item.append(node$2("p", `You already have a remote named ${row.entry.name}`));
+				item.append(node("p", `You already have a remote named ${row.entry.name}`));
 				const alias = field("Remote name", row.suggestedName);
-				const skip = node$2("input");
+				const skip = node("input");
 				skip.type = "checkbox";
 				skip.className = browserUiClasses.checkbox;
-				const skipLabel = node$2("label", "Skip");
+				const skipLabel = node("label", "Skip");
 				skipLabel.className = browserUiClasses.checkboxLabel;
 				skipLabel.prepend(skip);
 				item.append(alias.label, skipLabel);
@@ -2453,8 +2296,8 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 		view.box.showModal();
 	};
 	const confirmAdd = (entry, opener) => {
-		const view = dialog(entry.kind === "firestore" ? `Add Firebase remote ${entry.project}?` : `Add remote ${entry.name}?`, opener);
-		view.body.append(node$2("p", entry.kind === "firestore" ? new URL(entry.url).host : entry.url));
+		const view = dialog(`Add remote ${entry.name}?`, opener);
+		view.body.append(node("p", entry.url));
 		view.buttons.append(action("Add", () => {
 			save(() => remoteRegistry.add(entry.name, entry.url), view);
 		}), action("Cancel", view.end));
@@ -2476,11 +2319,11 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	};
 	const remove = (entry, opener) => {
 		const view = dialog(`Forget ${entry.name} in this browser?`, opener);
-		view.body.append(node$2("p", "This only removes the entry here. It does not sign out or revoke access."));
+		view.body.append(node("p", "This only removes the entry here. It does not sign out or revoke access."));
 		view.buttons.append(action("Forget", () => {
 			save(() => remoteRegistry.remove(entry.name), view).then((saved) => {
 				if (!saved) return;
-				status.replaceChildren(node$2("span", `Forgot ${entry.name} in this browser. Access is unchanged. `), action("Undo", () => {
+				status.replaceChildren(node("span", `Forgot ${entry.name} in this browser. Access is unchanged. `), action("Undo", () => {
 					remoteRegistry.add(entry.name, entry.url).then(async () => {
 						await render();
 						status.textContent = `Restored ${entry.name}.`;
@@ -2500,7 +2343,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 		const visibleSummary = observed === "Connected" && observedRole === "owner" ? summary : void 0;
 		summaryListeners.forEach((listener) => listener(visibleSummary));
 		if (subtitle) subtitle.textContent = `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} · Names and addresses stay in this browser.`;
-		footer.replaceChildren(node$2("span", `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} in this view`), node$2("span", "Saved in this browser · Forget leaves access unchanged"));
+		footer.replaceChildren(node("span", `${projection.rows.length} ${projection.rows.length === 1 ? "remote" : "remotes"} in this view`), node("span", "Saved in this browser · Forget leaves access unchanged"));
 		listeners.forEach((listener) => listener(projection));
 		const existing = [...list.children];
 		if (existing.length === projection.rows.length && existing.every((row, index) => {
@@ -2523,21 +2366,21 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 				else open.href = entry.thisMachine ? new URL(remotePath("overview"), location.href).href : entry.url;
 				open.title = !entry.thisMachine ? blocked() : "";
 			}
-			menu(projection);
+			menu(projection, visibleSummary?.memberCount ?? void 0);
 			return;
 		}
 		rowMenus.forEach((item) => item.dispose());
 		rowMenus = [];
 		list.replaceChildren(...projection.rows.map((entry) => {
-			const leading = node$2("div");
+			const leading = node("div");
 			leading.className = browserUiClasses.listLeading;
-			leading.append(createIcon(entry.backend === "Local" ? "terminal" : "box"));
-			const title = node$2("div");
+			leading.append(createIcon("terminal"));
+			const title = node("div");
 			title.className = browserUiClasses.listTitle;
 			title.dataset.phone = "name";
-			const label = node$2("span");
+			const label = node("span");
 			label.className = `${browserUiClasses.listLabel} remote-label`;
-			const open = node$2("a", entry.name);
+			const open = node("a", entry.name);
 			open.href = entry.thisMachine ? new URL(remotePath("overview"), location.href).href : entry.url;
 			open.dataset.action = "open";
 			open.setAttribute("role", "link");
@@ -2561,9 +2404,9 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			});
 			label.append(open);
 			const chip = (text) => {
-				const box = node$2("span");
+				const box = node("span");
 				box.className = browserUiClasses.chip;
-				const value = node$2("span", text);
+				const value = node("span", text);
 				value.className = browserUiClasses.chipLabel;
 				box.append(value);
 				return box;
@@ -2577,18 +2420,18 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			role.className += " remote-role";
 			role.dataset.role = "";
 			role.dataset.roleTone = entry.role === "owner" ? "selected" : entry.role === void 0 ? "muted" : "neutral";
-			const description = node$2("span", `${entry.backend}${entry.project ? ` · ${entry.project}` : ""} · ${entry.url}`);
+			const description = node("span", entry.url);
 			description.className = browserUiClasses.listDescription;
 			title.append(label, description);
-			const state = node$2("div");
+			const state = node("div");
 			state.className = `${browserUiClasses.listState} ${browserUiClasses.chip} remote-stage`;
 			paintConnection(state, entry.connection);
-			const actions = node$2("div");
+			const actions = node("div");
 			actions.className = browserUiClasses.listActions;
 			actions.dataset.phone = "menu";
 			if (entry.reference) {
 				const reference = entry.reference;
-				const destructive = node$2("span", "Forget");
+				const destructive = node("span", "Forget");
 				destructive.className = "remote-forget";
 				const rowMenu = mountBrowserMenu(actions, {
 					label: `Actions for ${entry.name}`,
@@ -2609,9 +2452,9 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 				});
 				rowMenus.push(rowMenu);
 			}
-			const memberCount = node$2("span", entry.thisMachine && observedRole === "owner" && summary?.memberCount != null ? String(summary.memberCount) : "");
+			const memberCount = node("span", entry.thisMachine && observedRole === "owner" && summary?.memberCount != null ? String(summary.memberCount) : "");
 			memberCount.dataset.summary = "members";
-			const lastActive = node$2("span", entry.thisMachine && observedRole === "owner" && summary?.lastActiveAtMs != null ? new Date(summary.lastActiveAtMs).toLocaleString() : "");
+			const lastActive = node("span", entry.thisMachine && observedRole === "owner" && summary?.lastActiveAtMs != null ? new Date(summary.lastActiveAtMs).toLocaleString() : "");
 			lastActive.dataset.summary = "active";
 			const row = table.row([
 				leading,
@@ -2628,7 +2471,7 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 			row.dataset.kind = entry.reference?.kind ?? "local";
 			return row;
 		}));
-		menu(projection);
+		menu(projection, visibleSummary?.memberCount ?? void 0);
 	};
 	const render = async () => {
 		try {
@@ -2668,7 +2511,6 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 	if (fragment && !["#remotes", "#add-remote"].includes(fragment)) receive(fragment);
 	window.addEventListener("hashchange", () => {
 		const value = location.hash;
-		if (location.pathname === remotePath("join")) return;
 		if (!value || ["#remotes", "#add-remote"].includes(value)) return;
 		history.replaceState(null, "", location.pathname + location.search);
 		receive(value);
@@ -2718,626 +2560,6 @@ function remoteRegistryPage(initialBlocked = () => "", shell) {
 		}
 	});
 }
-var service_commands_default = {
-	status: "tmt remote status --layers",
-	preview: "tmt remote deploy firestore --project='<project-id>' --region='<region>' --defaults --json",
-	deploy: "tmt remote deploy firestore --project='<project-id>' --region='<region>' --defaults",
-	nodeVersion: "node --version",
-	firebaseVersion: "firebase --version",
-	firebaseInstall: "npm install -g firebase-tools@15.29.0",
-	firebaseLogin: "firebase login",
-	join: "tmt remote join <code>"
-};
-//#endregion
-//#region src/service-commands.ts
-/** Copy-only terminal references. Native grammar tests admit the same product catalog. */
-var serviceCommands = Object.freeze(service_commands_default);
-/** Accept concrete native input spellings only; no shell syntax can enter a printed command. */
-function deploymentCommands(project, region) {
-	if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)) throw new Error("Enter a Firebase project ID: 6–30 lowercase letters, digits or hyphens.");
-	if (!/^[a-z0-9-]{1,32}$/.test(region)) throw new Error("Enter the database region from your Firebase project.");
-	const fill = (template) => template.replace("<project-id>", project).replace("<region>", region);
-	return {
-		preview: fill(service_commands_default.preview),
-		deploy: fill(service_commands_default.deploy)
-	};
-}
-//#endregion
-//#region src/firestore.ts
-var firestoreTitles = {
-	sharing: "Page sharing",
-	operations: "Colab sync",
-	attachments: "File storage (paid add-on)"
-};
-var firestoreItems = {
-	project: "Project",
-	"sign-in": "Sign-in",
-	rules: "Rules",
-	indexes: "Firestore indexes",
-	"plan-tier": "Firebase plan",
-	quota: "Free-plan quota",
-	support: "Availability in this release"
-};
-var firestoreReasons = {
-	project: {
-		"not-configured": ["No Firebase project is set up.", true],
-		"access-lost": ["tmt can no longer reach the Firebase project.", true],
-		"not-checked": ["The Firebase project has not been checked.", false]
-	},
-	"sign-in": {
-		"provider-disabled": ["Sign-in is not enabled for the project.", true],
-		"permission-missing": ["This account isn't allowed to turn on sign-in for the project.", false],
-		"not-checked": ["Sign-in has not been checked.", false]
-	},
-	rules: {
-		"not-deployed": ["Firestore rules are not deployed.", true],
-		"out-of-date": ["Firestore rules are out of date.", true],
-		partial: ["Firestore rules are only partly deployed.", true],
-		"not-checked": ["Firestore rules have not been checked.", false]
-	},
-	indexes: {
-		building: [
-			"Firestore indexes are still building.",
-			true,
-			"Wait a few minutes, then run tmt remote deploy firestore."
-		],
-		"not-ready": [
-			"Firestore indexes have not been verified as ready.",
-			true,
-			"Run tmt remote deploy firestore."
-		],
-		"not-checked": [
-			"Firestore index readiness has not been checked.",
-			true,
-			"Run tmt remote deploy firestore."
-		]
-	},
-	"plan-tier": {
-		"paid-plan-required": ["This needs a paid Firebase plan.", false],
-		"not-checked": ["The Firebase plan has not been checked.", false]
-	},
-	quota: {
-		"headroom-low": ["Today's free Firebase quota is almost used up.", false],
-		exhausted: ["Today's free Firebase quota is used up.", false],
-		"not-checked": ["The free Firebase quota has not been checked.", false]
-	},
-	support: { "not-implemented": ["This isn't available in this release yet.", false] }
-};
-//#endregion
-//#region src/command-copy.ts
-/** A terminal reference with best-effort Copy and inline status; it never executes the command. */
-function commandCopy(text) {
-	const command = document.createElement("div");
-	command.className = browserUiClasses.command;
-	const code = document.createElement("code");
-	code.className = browserUiClasses.commandText;
-	code.textContent = text;
-	const copy = document.createElement("button");
-	copy.className = browserUiClasses.commandCopy;
-	copy.type = "button";
-	copy.setAttribute("aria-label", `Copy ${text}`);
-	copy.append(createIcon("copy"), "Copy");
-	const feedback = document.createElement("span");
-	feedback.className = browserUiClasses.commandFeedback;
-	feedback.setAttribute("role", "status");
-	copy.addEventListener("click", async () => {
-		try {
-			await navigator.clipboard.writeText(text);
-			feedback.textContent = "Copied.";
-		} catch {
-			feedback.textContent = "Copy failed. Select the command and copy it manually.";
-		}
-	});
-	command.append(code, copy, feedback);
-	return command;
-}
-//#endregion
-//#region src/firestore-page.ts
-/** Read-only settings presentation; all evidence was validated on the signed SDK lane. */
-var states = {
-	enabled: [
-		"✓",
-		"Enabled",
-		"working"
-	],
-	building: [
-		"◌",
-		"Building",
-		"waiting"
-	],
-	"not-enabled": [
-		"—",
-		"Not enabled",
-		"review"
-	],
-	unknown: [
-		"○",
-		"Not checked",
-		"waiting"
-	]
-};
-function node$1(tag, text = "") {
-	const element = document.createElement(tag);
-	element.textContent = text;
-	return element;
-}
-function mark(state) {
-	const [icon, text, tone] = states[state];
-	const label = node$1("span");
-	label.dataset.tone = tone;
-	label.className = browserUiClasses.listState;
-	const symbol = node$1("span", icon);
-	symbol.setAttribute("aria-hidden", "true");
-	label.append(symbol, document.createTextNode(` ${text}`));
-	return label;
-}
-function allowance(amount, bytes, period) {
-	let written = amount.toLocaleString("en-US");
-	if (bytes) {
-		const matched = [
-			[1024 ** 3, "GiB"],
-			[1024 ** 2, "MiB"],
-			[1024, "KiB"]
-		].find(([size]) => amount % size === 0);
-		written = matched ? `${(amount / matched[0]).toLocaleString("en-US")} ${matched[1]}` : `${written} bytes`;
-	}
-	return `${written}${period ? ` per ${period}` : ""}`;
-}
-function link(text, href) {
-	const anchor = node$1("a", text);
-	anchor.href = href;
-	anchor.target = "_blank";
-	anchor.rel = "noopener noreferrer";
-	return anchor;
-}
-function checks() {
-	const section = node$1("section");
-	section.className = "firestore-layer";
-	section.setAttribute("aria-label", "Checks before an update");
-	section.append(node$1("h3", "Before an update"));
-	const rows = [{
-		id: "version",
-		title: "Deployed version and required version",
-		detail: "Version comparison is not available here. Check this Remote’s setup in this machine’s terminal before upgrading.",
-		command: serviceCommands.status
-	}, {
-		id: "changes",
-		title: "What will change and account permissions",
-		detail: "No deployment plan or account permissions have been checked here. Use the Firebase account that manages the project to preview both in this machine’s terminal.",
-		command: serviceCommands.preview
-	}];
-	for (const row of rows) {
-		const item = node$1("section");
-		item.dataset.serviceCheck = row.id;
-		const title = node$1("h4", `${row.title}: `);
-		title.append(mark("unknown"));
-		item.append(title, node$1("p", row.detail), commandCopy(row.command));
-		section.append(item);
-	}
-	section.append(node$1("p", "Replace <project-id> and <region> with your Firebase project and its region. The preview command does not authorize deployment."));
-	return section;
-}
-function guidance() {
-	const section = node$1("section");
-	section.className = "firestore-layer";
-	section.append(node$1("h3", "Where to check and make changes"));
-	const steps = node$1("ol");
-	const consoleStep = node$1("li", "In the provider console, choose your Firebase project. Review its sign-in, database rules and usage. ");
-	consoleStep.append(link("Open Firebase console", "https://console.firebase.google.com/"));
-	const permissionStep = node$1("li", "In the provider console, open Project settings → Users and permissions. Ask the project administrator for missing access. ");
-	permissionStep.append(link("Firebase roles and permissions", "https://firebase.google.com/docs/projects/iam/roles"));
-	steps.append(node$1("li", "In this machine’s terminal, install the Firebase CLI and sign in with the account that manages the project."), consoleStep, node$1("li", "In this machine’s terminal, copy the preview command above to review changes and check permissions. Review and authorize any deployment there."), permissionStep, node$1("li", "After you act in the terminal or provider console, return here and use Refresh values. That rechecks this machine’s saved setup facts; it does not run a live provider check."));
-	section.append(steps);
-	return section;
-}
-function paidStorage() {
-	const paid = node$1("p", "Paid Firebase Blaze usage and separate consent are required when file storage becomes available. ");
-	paid.append(link("Firebase pricing plans", "https://firebase.google.com/docs/projects/billing/firebase-pricing-plans"));
-	return paid;
-}
-function futureServices(includeStorage = false) {
-	const section = node$1("section");
-	section.className = "firestore-layer";
-	section.setAttribute("aria-label", "Other services");
-	section.append(node$1("h3", "Other services"));
-	if (includeStorage) section.append(node$1("p", "File storage (paid add-on) — Not available in this release."), paidStorage());
-	section.append(node$1("p", "Cloudflare — Coming soon."));
-	return section;
-}
-var painted = /* @__PURE__ */ new WeakMap();
-function renderFirestore(target, access, view, options = {}) {
-	const projection = JSON.stringify([
-		access,
-		view,
-		options.commands
-	]);
-	if (painted.get(target) === projection) return;
-	painted.set(target, projection);
-	const announcement = options.announcement ?? document.getElementById("firestore-announcement");
-	const summary = access === "checking" ? "" : access !== "confirmed" || !view ? "Service status could not be confirmed." : !view.firestoreLayers.length ? "Firestore is not configured." : view.firestoreLayers.map((layer) => `${firestoreTitles[layer.layer]}: ${layer.prerequisites.some((item) => item.item === "support" && item.reason === "not-implemented") ? "Not available in this release" : states[layer.state][1]}.`).join(" ");
-	if (summary && announcement.textContent !== summary) announcement.textContent = summary;
-	target.replaceChildren();
-	if (access !== "confirmed" || !view) {
-		target.append(node$1("p", access === "checking" ? "Checking service status…" : "Service status could not be confirmed."));
-		if (access !== "checking" && options.commands !== false) target.append(checks(), guidance(), futureServices(true));
-		target.dataset.tone = access === "checking" ? "waiting" : "blocked";
-		return;
-	}
-	target.dataset.tone = "review";
-	target.append(node$1("p", view.firestoreLayers.length ? "Cloud service: Firebase (Firestore)." : "Firestore is not configured."));
-	target.append(node$1("p", "These setup facts come from this machine. They are not a live check of your Firebase project."));
-	for (const layer of view.firestoreLayers) {
-		const group = node$1("section");
-		group.className = "firestore-layer";
-		group.dataset[options.prefix ? `${options.prefix}Layer` : "layer"] = layer.layer;
-		const title = firestoreTitles[layer.layer];
-		if (layer.prerequisites.some((p) => p.item === "support" && p.reason === "not-implemented")) {
-			const line = node$1("h3", `${title} — Not available in this release.`);
-			group.append(line);
-			if (layer.layer === "attachments") group.append(paidStorage());
-		} else {
-			const heading = node$1("h3", `${title} `);
-			heading.append(mark(layer.state));
-			group.append(heading);
-			const list = node$1("ul");
-			for (const item of layer.prerequisites) {
-				const row = node$1("li");
-				row.dataset[options.prefix ? `${options.prefix}Item` : "item"] = item.item;
-				const displayState = item.item === "indexes" && item.state !== "enabled" ? item.reason === "building" ? "building" : "unknown" : item.state;
-				row.append(node$1("span", `${firestoreItems[item.item]}: `), mark(displayState));
-				if (item.reason) row.append(node$1("p", firestoreReasons[item.item][item.reason][0]));
-				if (item.next && options.commands !== false) {
-					const nextLine = firestoreReasons[item.item][item.reason][2];
-					const hint = node$1("p", nextLine ?? "Run this in this machine’s terminal:");
-					row.append(hint, commandCopy(item.next));
-				}
-				list.append(row);
-			}
-			group.append(list);
-			if (layer.layer === "sharing" && layer.state === "enabled") group.append(node$1("p", "Each client stops itself before the free-plan limits. TMT does not check the project's remaining quota, so Firebase may still refuse requests."));
-		}
-		target.append(group);
-	}
-	if (options.commands !== false) target.append(checks(), guidance());
-	target.append(futureServices(!view.firestoreLayers.some((layer) => layer.layer === "attachments")));
-	const details = node$1("details");
-	details.id = `${options.prefix ? `${options.prefix}-` : ""}firestore-budget`;
-	details.className = browserUiClasses.disclosure;
-	details.append(node$1("summary", "Firestore free-plan limits"));
-	const published = view.firestoreBudget;
-	details.append(node$1("h3", `Published limits as of ${published.readOn}`));
-	const table = node$1("table");
-	table.className = browserUiClasses.table;
-	const head = node$1("tr");
-	for (const text of ["Limit", "Published allowance"]) {
-		const cell = node$1("th", text);
-		cell.scope = "col";
-		head.append(cell);
-	}
-	const thead = node$1("thead");
-	thead.append(head);
-	table.append(thead);
-	const body = node$1("tbody");
-	for (const [key, label, per, bytes] of budget.publishedLimitRows) {
-		const row = node$1("tr");
-		const title = node$1("th", label);
-		title.scope = "row";
-		row.append(title, node$1("td", allowance(published.limits[key], bytes, per)));
-		body.append(row);
-	}
-	table.append(body);
-	details.append(table);
-	details.append(node$1("p", "Google may change these limits. They are shared by the whole Firebase project. Daily limits reset around midnight Pacific time."));
-	details.append(node$1("p", "Remote can't see your actual usage; check it in the Firebase console."));
-	details.append(node$1("p", `Each device warns at ${published.guard.warnPercent}% and stops at ${published.guard.refusePercent}% of its share of the daily limits.`));
-	target.append(details);
-}
-//#endregion
-//#region src/create-page.ts
-/** A terminal/provider-console guide over the retained management observation, never a deploy runner. */
-function node(tag, text = "") {
-	const element = document.createElement(tag);
-	element.textContent = text;
-	return element;
-}
-function external(text, href) {
-	const link = node("a", text);
-	link.href = href;
-	link.target = "_blank";
-	link.rel = "noopener noreferrer";
-	return link;
-}
-function createPage(target, options) {
-	const { signal } = options;
-	let type = "local";
-	let step = 1;
-	const visited = /* @__PURE__ */ new Set();
-	let rechecking = false;
-	const buttons = [];
-	const panels = [];
-	const titles = [
-		"Type",
-		"Prepare",
-		"Details",
-		"Review",
-		"Check result"
-	];
-	const steps = node("ol");
-	steps.className = "create-steps";
-	steps.setAttribute("aria-label", "Create guide progress");
-	steps.setAttribute("aria-description", "Done marks visited guide steps, not checked prerequisites or deployment completion.");
-	const content = node("div");
-	const reference = (command) => {
-		const block = commandCopy(command);
-		block.querySelector("code").replaceChildren(...command.split(/( +)/).map((part) => {
-			if (/^ +$/.test(part)) return document.createTextNode(part);
-			const token = node("span", part);
-			token.className = "create-command-token";
-			return token;
-		}));
-		return block;
-	};
-	const actions = node("div");
-	actions.className = `${browserUiClasses.actions} create-actions`;
-	const action = (label, run, primary = false) => {
-		const button = node("button");
-		button.type = "button";
-		button.className = browserUiClasses.action;
-		if (primary) button.dataset.variant = "primary";
-		const text = node("span", label);
-		text.className = browserUiClasses.actionLabel;
-		button.append(text);
-		button.addEventListener("click", run, { signal });
-		return button;
-	};
-	const field = (label, hint) => {
-		const wrap = node("label");
-		wrap.className = browserUiClasses.field;
-		const name = node("span", label);
-		name.className = browserUiClasses.fieldLabel;
-		const input = node("input");
-		input.className = browserUiClasses.fieldControl;
-		input.autocomplete = "off";
-		input.spellcheck = false;
-		const description = node("span", hint);
-		description.className = browserUiClasses.fieldDescription;
-		wrap.append(name, input, description);
-		return {
-			wrap,
-			input
-		};
-	};
-	for (const [index, title] of titles.entries()) {
-		const item = node("li");
-		const button = action(`${index + 1} ${title}`, () => show(index + 1));
-		button.className = `${browserUiClasses.action} ${browserUiClasses.chip} create-step`;
-		item.append(button);
-		steps.append(item);
-		buttons.push(button);
-		const panel = node("section");
-		panel.className = "create-step-panel";
-		panel.dataset.createStep = String(index + 1);
-		panel.hidden = true;
-		const heading = node("h2", title);
-		heading.className = "create-step-heading";
-		panel.append(heading);
-		panels.push(panel);
-		content.append(panel);
-	}
-	const choose = node("fieldset");
-	choose.className = browserUiClasses.choices;
-	const legend = node("legend", "Choose a connection type");
-	legend.className = browserUiClasses.choicesLegend;
-	choose.append(legend);
-	for (const [value, label, detail] of [
-		[
-			"local",
-			"This machine",
-			"Use the door on this machine. No cloud account is needed."
-		],
-		[
-			"firebase",
-			"Firebase · Free Spark plan",
-			"Follow the terminal and console steps for an existing Firebase project."
-		],
-		[
-			"cloudflare",
-			"Cloudflare · Coming soon",
-			"Not available in this release."
-		]
-	]) {
-		const row = node("label");
-		row.className = browserUiClasses.choice;
-		const radio = node("input");
-		radio.type = "radio";
-		radio.name = "create-type";
-		radio.value = value;
-		radio.className = browserUiClasses.radio;
-		radio.checked = value === type;
-		radio.disabled = value === "cloudflare";
-		radio.addEventListener("change", () => {
-			if (radio.checked && (value === "local" || value === "firebase")) {
-				type = value;
-				visited.clear();
-				show(1, false);
-			}
-		}, { signal });
-		const copy = node("span");
-		const name = node("span", label);
-		name.className = browserUiClasses.choiceText;
-		const description = node("span", detail);
-		description.className = browserUiClasses.choiceDescription;
-		copy.append(name, description);
-		row.append(radio, copy);
-		choose.append(row);
-	}
-	panels[0].append(choose);
-	panels[1].querySelector("h2").textContent = "Prepare Firebase";
-	const card = node("div");
-	card.className = `${browserUiClasses.card} create-prerequisites`;
-	card.append(node("p", "Not checked: the browser cannot check these. Do them in this machine’s terminal or the Firebase console."));
-	const checks = node("ul");
-	checks.className = "create-checks";
-	for (const [label, detail, commands] of [
-		[
-			"Node.js",
-			"Check the installed version in this machine’s terminal.",
-			[serviceCommands.nodeVersion]
-		],
-		[
-			"Firebase CLI",
-			"Check or install the supported CLI in this machine’s terminal.",
-			[serviceCommands.firebaseVersion, serviceCommands.firebaseInstall]
-		],
-		[
-			"Your Firebase account",
-			"Sign in from this machine’s terminal. Firebase opens its own sign-in page.",
-			[serviceCommands.firebaseLogin]
-		],
-		[
-			"Project and Authentication",
-			"In the Firebase console, choose an existing Spark project and select Authentication → Get started.",
-			[]
-		]
-	]) {
-		const row = node("li");
-		const mark = node("span", "◌");
-		mark.className = "create-check-mark";
-		mark.setAttribute("role", "img");
-		mark.setAttribute("aria-label", "Not checked");
-		const copy = node("div");
-		copy.append(node("strong", label), node("p", detail));
-		for (const command of commands) copy.append(reference(command));
-		if (!commands.length) copy.append(external("Open Firebase console", "https://console.firebase.google.com/"));
-		row.append(mark, copy);
-		checks.append(row);
-	}
-	card.append(checks);
-	panels[1].append(card);
-	const firebaseInputs = node("div");
-	const project = field("Firebase project ID", "Use your existing project ID from the Firebase console. No account inventory is read here.");
-	const region = field("Database region", "The region cannot change after authorization. Use the region of an existing database.");
-	const invalid = node("p");
-	invalid.className = browserUiClasses.fieldError;
-	invalid.setAttribute("role", "alert");
-	firebaseInputs.append(project.wrap, region.wrap, invalid, node("p", "Defaults use the (default) database, a new Web App and dedicated Hosting site, and anonymous sign-in. No paid features are set up."));
-	const name = node("p");
-	const localState = node("p");
-	const rename = action("Name in this browser", () => options.registry.renameCurrent(rename));
-	const unsubscribe = options.registry.watch((view) => {
-		name.textContent = `Name in this browser: ${view.current.name}. This names the current known Remote only.`;
-		localState.textContent = `This door’s observed connection: ${view.current.connection.text}.`;
-	});
-	signal.addEventListener("abort", unsubscribe, { once: true });
-	panels[2].append(firebaseInputs, name, rename, node("p", "Names stay in this browser. A browser name is never a Firebase deployment input."));
-	const review = node("div");
-	panels[3].append(review);
-	const result = panels[4];
-	const resultCard = node("div");
-	resultCard.className = `${browserUiClasses.card} create-result-card`;
-	const completion = node("p");
-	const saved = node("div");
-	saved.className = "create-saved-facts";
-	const announcement = node("p");
-	announcement.className = browserUiClasses.visuallyHidden;
-	announcement.setAttribute("role", "status");
-	const refreshReason = node("p");
-	refreshReason.id = "create-recheck-reason";
-	const refreshFeedback = node("p");
-	refreshFeedback.setAttribute("role", "status");
-	const refresh = action("Recheck saved facts", () => {
-		if (signal.aborted || rechecking || !options.canRefresh()) return;
-		rechecking = true;
-		updateRefresh();
-		refreshFeedback.textContent = "";
-		options.refresh(refresh).catch(() => {
-			if (!signal.aborted) refreshFeedback.textContent = "Saved facts could not be checked. Keep the original terminal result.";
-		}).finally(() => {
-			if (signal.aborted) return;
-			rechecking = false;
-			updateRefresh();
-		});
-	});
-	refresh.dataset.variant = "secondary";
-	refresh.setAttribute("aria-describedby", refreshReason.id);
-	refresh.disabled = true;
-	const overview = action("Open this Remote", () => options.navigate("/remote/overview"));
-	const invites = action("Invite someone", () => options.navigate("/remote/members"), true);
-	resultCard.append(completion, localState, announcement, saved, refresh, refreshReason, refreshFeedback);
-	result.append(resultCard);
-	const back = action("Back", () => show(step === 3 && type === "local" ? 1 : step - 1));
-	const next = action("Continue", () => show(step === 1 && type === "local" ? 3 : step + 1), true);
-	const cancel = action("Cancel", () => options.navigate("/remote/"));
-	actions.append(cancel, back, next, overview, invites);
-	target.append(steps, content, actions);
-	function show(selected, focus = true) {
-		if (signal.aborted || selected < 1 || selected > 5 || selected === 2 && type === "local") return;
-		let commands;
-		if (type === "firebase" && selected >= 4) try {
-			commands = deploymentCommands(project.input.value, region.input.value);
-		} catch (error) {
-			show(3, false);
-			invalid.textContent = error instanceof Error ? error.message : "Check the project and region.";
-			project.input.focus();
-			return;
-		}
-		invalid.textContent = "";
-		if (selected !== step) visited.add(step);
-		step = selected;
-		panels.forEach((panel, index) => {
-			panel.hidden = index + 1 !== step;
-		});
-		buttons.forEach((button, index) => {
-			const number = index + 1;
-			const state = number === step ? "current" : visited.has(number) ? "done" : "upcoming";
-			button.querySelector("span").textContent = `${state === "done" ? "✓ " : ""}${number} ${titles[index]}`;
-			button.dataset.stepState = state;
-			button.setAttribute("aria-label", `${number} ${titles[index]} · ${state}`);
-			if (number === step) button.setAttribute("aria-current", "step");
-			else button.removeAttribute("aria-current");
-			button.disabled = type === "local" && number === 2;
-		});
-		firebaseInputs.hidden = type !== "firebase";
-		review.replaceChildren();
-		if (commands) {
-			review.append(node("h3", "Preview changes and permissions · Not checked"), node("p", "Copy this preview into this machine’s terminal with the Firebase account that manages the project. It does not authorize deployment."), reference(commands.preview));
-			const terminal = node("section");
-			terminal.append(node("h3", "Your terminal step"), node("p", "In your own terminal, review the captured changes, including replacement of Security rules or Hosting files, and answer y/N there. The browser does not approve or execute this step."), reference(commands.deploy));
-			review.append(terminal);
-		} else review.append(node("p", "This machine uses its current door. No cloud account or deployment is needed. Open Overview to check the connection."));
-		completion.textContent = type === "firebase" ? "Deployment completion · Not checked. A copied command or enabled layer does not verify a completed deployment. For a partial or unknown result, keep the printed record and follow the original run’s terminal guidance; do not reset it or repeat unknown work." : "No cloud deployment is involved. The connection below is the existing observation, not a new setup check.";
-		saved.hidden = type !== "firebase";
-		refresh.hidden = type !== "firebase";
-		overview.hidden = step !== 5;
-		invites.hidden = step !== 5 || type !== "firebase";
-		actions.dataset.step = String(step);
-		updateRefresh();
-		back.hidden = step === 1;
-		cancel.hidden = step !== 1;
-		next.hidden = step === 5;
-		if (focus) {
-			const heading = panels[step - 1].querySelector("h2");
-			heading.tabIndex = -1;
-			heading.focus();
-		}
-	}
-	function updateRefresh(access) {
-		refresh.disabled = rechecking || access === "checking" || !options.canRefresh();
-		refreshReason.textContent = !refresh.disabled ? "" : rechecking || access === "checking" ? "Checking the existing saved facts." : "Pair this browser and confirm readable management access to recheck saved facts.";
-		refreshReason.hidden = type !== "firebase" || !refresh.disabled;
-	}
-	updateRefresh();
-	show(1, false);
-	return { observe(access, view) {
-		if (signal.aborted) return;
-		updateRefresh(access);
-		renderFirestore(saved, access, view, {
-			commands: false,
-			announcement,
-			prefix: "create"
-		});
-	} };
-}
 //#endregion
 //#region src/management-page.ts
 var ManagementPage = class {
@@ -3345,8 +2567,6 @@ var ManagementPage = class {
 	reopen;
 	settings;
 	devices;
-	firestore;
-	firestoreAccess = "checking";
 	intent;
 	outcome;
 	access = "checking";
@@ -3359,7 +2579,6 @@ var ManagementPage = class {
 	notice = "";
 	freshAttempted = false;
 	cursor = null;
-	firestoreRead;
 	get onFirstPage() {
 		return this.cursor === null;
 	}
@@ -3379,9 +2598,6 @@ var ManagementPage = class {
 		this.busy = true;
 		this.removalPreview = void 0;
 		this.accessRefusal = void 0;
-		this.firestoreRead = void 0;
-		this.firestore = void 0;
-		this.firestoreAccess = "checking";
 		const read = async () => {
 			const settings = await this.client.settings();
 			const devices = await this.client.devices({
@@ -3408,26 +2624,11 @@ var ManagementPage = class {
 				await read();
 			}
 		} catch (error) {
-			this.firestoreAccess = "unconfirmed";
 			this.failedAccess(error);
 			if (this.outcome) this.describeOutcome();
 			else this.notice = "Current access could not be confirmed. Use the local CLI.";
 		} finally {
 			this.busy = false;
-		}
-	}
-	/** Optional serialized observation owns no management busy window. */
-	async observeFirestore() {
-		const read = this.client.settings({ firestore: true });
-		this.firestoreRead = read;
-		try {
-			const view = await read;
-			if (this.firestoreRead !== read) return;
-			this.firestore = view;
-			this.firestoreAccess = "confirmed";
-		} catch {
-			if (this.firestoreRead !== read) return;
-			this.firestoreAccess = "unconfirmed";
 		}
 	}
 	async previewRemoval() {
@@ -3718,20 +2919,8 @@ var MembersPage = class {
 		return intent.kind === "rename" ? member.displayName === intent.input.name : intent.kind === "sending" ? member.sendingEnabled === intent.input.enabled : member.revokedAtMs !== null && !member.sendingEnabled;
 	}
 };
-/** Optional pending/unknown observations; no recorded work is not a cleanup success. */
-function pendingMemberObservations(view) {
-	if (!view) return "";
-	const notices = [];
-	if (view.invitation?.state === "current" && view.invitation.cleanup === "unconfirmed") notices.push("Invitation cleanup is unconfirmed.");
-	if (view.routes.state === "unavailable") notices.push("Access update status is unavailable.");
-	if (view.routes.state === "recorded") {
-		if (view.routes.publicationPending) notices.push("An access update is awaiting delivery.");
-		if (view.routes.removalPending) notices.push("An access removal is awaiting cleanup.");
-	}
-	return notices.join(" ");
-}
 /** Mount the People presentation around the retained member view and its original-outcome owner. */
-function mountMembersPage(root, page, signal, otherBusy, changed = () => {}, observations) {
+function mountMembersPage(root, page, signal, otherBusy, changed = () => {}) {
 	const node = (tag, text = "") => {
 		const value = document.createElement(tag);
 		value.textContent = text;
@@ -4079,10 +3268,6 @@ function mountMembersPage(root, page, signal, otherBusy, changed = () => {}, obs
 		first.disabled = more.disabled = !available() || !!draftReason();
 		facts.textContent = !view ? "" : [view.members.length ? "" : "No people in this page.", view.administrator ? "" : "Only a designated admin can change sending or remove people. Use tmt remote members on this machine."].filter(Boolean).join(" ");
 		facts.hidden = !facts.textContent;
-		if (observations) {
-			observations.textContent = pendingMemberObservations(view);
-			observations.hidden = !observations.textContent;
-		}
 		if (view && !draftsLoaded) {
 			draftsLoaded = true;
 			try {
@@ -4249,455 +3434,6 @@ function mountMembersPage(root, page, signal, otherBusy, changed = () => {}, obs
 		heldBy
 	};
 }
-//#endregion
-//#region src/issued-invitations-page.ts
-/** One view's observations and original effect. The signed service owns authority and storage. */
-var IssuedInvitationsPage = class {
-	client;
-	reopen;
-	history;
-	outcome;
-	secret;
-	intent;
-	access = "checking";
-	busy = false;
-	generation = 0;
-	disposed = false;
-	cursor = null;
-	constructor(client, reopen) {
-		this.client = client;
-		this.reopen = reopen;
-	}
-	get onFirstPage() {
-		return this.cursor === null;
-	}
-	get canRecover() {
-		return !!this.intent && this.outcome?.state === "unknown" && !this.busy && !this.disposed;
-	}
-	async refresh(cursor = this.cursor) {
-		if (this.busy || this.disposed) return;
-		const turn = ++this.generation;
-		this.busy = true;
-		try {
-			const page = await this.client.list({ cursor });
-			if (!this.current(turn)) return;
-			this.history = page;
-			this.cursor = cursor;
-			this.access = "live";
-		} catch {
-			if (this.current(turn)) {
-				this.history = void 0;
-				this.access = "unconfirmed";
-			}
-		} finally {
-			if (this.current(turn)) this.busy = false;
-		}
-	}
-	async create(operationId) {
-		await this.submit(Object.freeze({
-			kind: "create",
-			operationId
-		}));
-	}
-	async cancel(operationId, offerId) {
-		await this.submit(Object.freeze({
-			kind: "cancel",
-			operationId,
-			offerId
-		}));
-	}
-	async submit(intent) {
-		if (this.disposed || this.busy || this.access !== "live" || this.outcome?.state === "unknown") throw new Error("Invitation controls are unavailable.");
-		this.secret = void 0;
-		this.intent = intent;
-		this.outcome = void 0;
-		this.busy = true;
-		const turn = ++this.generation;
-		try {
-			const result = intent.kind === "create" ? await this.client.create({ operationId: intent.operationId }) : await this.client.cancel({
-				operationId: intent.operationId,
-				offerId: intent.offerId
-			});
-			if (!this.current(turn)) return;
-			const creation = intent.kind === "create" ? result : void 0;
-			const createdSecret = creation?.state === "committed" ? creation.secret : void 0;
-			if (!this.matches(result, intent)) {
-				this.outcome = this.unknown(intent.operationId);
-				return;
-			}
-			if (intent.kind === "create" && result.state === "committed") {
-				this.outcome = {
-					operationId: result.operationId,
-					state: result.state,
-					sessionEnded: result.sessionEnded,
-					result: result.result
-				};
-				if (createdSecret) this.secret = Object.freeze({ ...createdSecret });
-			} else this.outcome = result;
-		} catch {
-			if (this.current(turn)) this.outcome = this.unknown(intent.operationId);
-		} finally {
-			if (this.current(turn)) this.busy = false;
-		}
-	}
-	/** Recovery reads the original metadata only; it never sends a new effect or recovers a secret. */
-	async recover() {
-		if (!this.canRecover) return;
-		const intent = this.intent;
-		this.secret = void 0;
-		this.busy = true;
-		const turn = ++this.generation;
-		try {
-			const client = await this.reopen();
-			if (!this.current(turn)) return;
-			this.client = client;
-			const result = await client.operation(intent.operationId);
-			if (!this.current(turn)) return;
-			this.outcome = this.matches(result, intent) ? result : this.unknown(intent.operationId);
-		} catch {
-			if (this.current(turn)) this.access = "unconfirmed";
-		} finally {
-			if (this.current(turn)) this.busy = false;
-		}
-	}
-	/** The create result is shown only until its dialog is closed. */
-	clearSecret() {
-		this.secret = void 0;
-	}
-	dispose() {
-		this.disposed = true;
-		this.generation++;
-		this.busy = false;
-		this.clearSecret();
-		this.history = void 0;
-	}
-	current(turn) {
-		return !this.disposed && this.generation === turn;
-	}
-	unknown(operationId) {
-		return {
-			operationId,
-			state: "unknown",
-			reason: "effect_outcome_unconfirmed"
-		};
-	}
-	matches(result, intent) {
-		if (result.operationId !== intent.operationId) return false;
-		if (result.state !== "committed") return true;
-		const invitation = result.result.invitation;
-		return intent.kind === "create" ? invitation.state === "created" : (invitation.state === "cancelled" || invitation.state === "not-active") && invitation.offerId === intent.offerId;
-	}
-};
-//#endregion
-//#region src/invites-page.ts
-var STATES = {
-	open: {
-		label: "Open",
-		tone: "working"
-	},
-	"awaiting-owner": {
-		label: "Awaiting you",
-		tone: "waiting"
-	},
-	confirmed: { label: "Confirmed" },
-	refused: { label: "Refused" },
-	cancelled: { label: "Cancelled" },
-	expired: {
-		label: "Expired",
-		tone: "blocked"
-	},
-	interrupted: {
-		label: "Interrupted · needs action",
-		tone: "waiting"
-	},
-	unconfirmed: {
-		label: "Unconfirmed · needs action",
-		tone: "waiting"
-	}
-};
-var ACTIVE = ["open", "awaiting-owner"];
-/** Bounded copy for the contract's create and cancel refusal reasons. */
-var REFUSALS = {
-	REMOTE_INVITATION_BUSY: "Another invitation request is in progress on this machine. Try again when it finishes.",
-	REMOTE_INVITATION_CAPACITY: "This Remote has too many open invitations. Cancel one first.",
-	REMOTE_INVITATION_STOPPED: "The invitation request stopped before it finished. Nothing was created. Try again.",
-	REMOTE_INVITATION_UNAVAILABLE: "Invitations are unavailable right now. Check this Remote on this machine.",
-	REMOTE_MANAGEMENT_READ_ONLY: "This browser is read-only for this Remote.",
-	REMOTE_INTENT_CONFLICT: "This request conflicts with an earlier one. Refresh, then try again."
-};
-/** The short label names an invitation; the full offer ID stays in its title and copy action. */
-function invitationLabel(offerId) {
-	return `inv-${offerId.slice(0, 4)}`;
-}
-function ago(at, now) {
-	const minutes = Math.max(0, Math.floor((now - at) / 6e4));
-	if (minutes < 1) return "Just now";
-	if (minutes < 60) return `${minutes} min ago`;
-	if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
-	return minutes < 2880 ? "Yesterday" : `${Math.floor(minutes / 1440)} days ago`;
-}
-/** Mount Invites around the retained issued-invitations model. The created code lives only in
-* the open dialog and the model's memory; closing the dialog clears both. */
-function mountInvitesPage(root, page, signal, options) {
-	const now = options.now ?? Date.now;
-	const node = (tag, text = "") => {
-		const value = document.createElement(tag);
-		value.textContent = text;
-		return value;
-	};
-	const button = (text) => {
-		const value = node("button", text);
-		value.type = "button";
-		value.className = browserUiClasses.action;
-		return value;
-	};
-	const status = node("p", "Checking invitations…");
-	status.setAttribute("role", "status");
-	const facts = node("p");
-	const table = createListTable([
-		{
-			id: "icon",
-			label: "",
-			hideBelow: "phone"
-		},
-		{
-			id: "invitation",
-			label: "Invitation"
-		},
-		{
-			id: "status",
-			label: "Status"
-		},
-		{
-			id: "issued",
-			label: "Issued",
-			hideBelow: "phone"
-		},
-		{
-			id: "expires",
-			label: "Expires"
-		},
-		{
-			id: "actions",
-			label: ""
-		}
-	], "Invitations", "remote-invites-table remote-phone-rows");
-	const footer = node("p");
-	footer.className = "invites-list-footer";
-	const first = button("First invitations");
-	const more = button("Next invitations");
-	const original = node("p");
-	const recover = button("Check original outcome");
-	root.replaceChildren(status, facts, table.root, footer, first, more, original, recover);
-	let menus = [];
-	let localNotice = "";
-	let dialog;
-	function heldBy() {
-		if (page.busy) return "An invitation request is in progress. Wait for its outcome.";
-		if (page.outcome?.state === "unknown") return "An invitation change is unconfirmed. Check its original outcome first.";
-		return "";
-	}
-	function available() {
-		return page.access === "live" && !page.busy && !options.otherBusy() && page.outcome?.state !== "unknown";
-	}
-	async function run(action) {
-		const pending = action();
-		render();
-		options.changed();
-		try {
-			await pending;
-		} catch {
-			localNotice = "This action could not start. Review current access and try again.";
-		}
-		if (!signal.aborted) {
-			render();
-			options.changed();
-		}
-	}
-	async function refresh(cursor) {
-		if (page.busy || options.otherBusy()) return;
-		localNotice = "";
-		await run(() => page.refresh(cursor));
-	}
-	async function invite() {
-		if (!available()) return;
-		localNotice = "";
-		await run(() => page.create(crypto.randomUUID()));
-		if (page.secret) showSecret(page.secret);
-		if (page.outcome?.state === "committed") await refresh(null);
-	}
-	async function cancel(offerId) {
-		if (!available()) return;
-		localNotice = "";
-		await run(() => page.cancel(crypto.randomUUID(), offerId));
-		if (page.outcome?.state === "committed") await refresh(null);
-	}
-	function copyRow(text, label) {
-		const row = node("div");
-		row.className = "invite-secret-row";
-		const value = node("code", text);
-		value.className = "invite-secret";
-		value.title = text;
-		const copy = button(label);
-		const feedback = node("span");
-		feedback.setAttribute("role", "status");
-		copy.addEventListener("click", async () => {
-			try {
-				await navigator.clipboard.writeText(text);
-				feedback.textContent = "Copied.";
-			} catch {
-				feedback.textContent = "Copy failed. Select the text and copy it manually.";
-			}
-		});
-		row.append(value, copy, feedback);
-		return row;
-	}
-	function showSecret(secret) {
-		dialog?.close();
-		const box = node("dialog");
-		box.className = `${browserUiClasses.dialog} invite-dialog`;
-		const header = node("header");
-		header.className = browserUiClasses.dialogHeader;
-		const heading = node("h2", "Invitation created");
-		heading.id = "invite-dialog-heading";
-		box.setAttribute("aria-labelledby", heading.id);
-		const close = node("button");
-		close.type = "button";
-		close.className = "tmt-ui-icon-action";
-		close.setAttribute("aria-label", "Close");
-		close.append(createIcon("x"));
-		header.append(heading, close);
-		const body = node("div");
-		body.className = browserUiClasses.dialogBody;
-		const expiry = page.outcome?.state === "committed" && "expiresAtMs" in page.outcome.result.invitation ? Math.max(1, Math.round((page.outcome.result.invitation.expiresAtMs - now()) / 6e4)) : void 0;
-		body.append(node("p", `Give this code or link to one person. It works once${expiry ? ` and expires in ${expiry} min` : ""}.`), copyRow(secret.code, "Copy code"), ...secret.link ? [copyRow(secret.link, "Copy link")] : [], Object.assign(node("p", "This code is shown only now. After you close this, it can't be shown again."), { className: "invite-secret-note" }));
-		const actions = node("footer");
-		actions.className = browserUiClasses.dialogActions;
-		const done = button("Done");
-		done.dataset.variant = "primary";
-		actions.append(done);
-		box.append(header, body, actions);
-		for (const end of [close, done]) end.addEventListener("click", () => box.close());
-		box.addEventListener("close", () => {
-			box.remove();
-			page.clearSecret();
-			if (dialog === box) dialog = void 0;
-			render();
-		}, { once: true });
-		dialog = box;
-		document.body.append(box);
-		box.showModal();
-	}
-	signal.addEventListener("abort", () => dialog?.close(), { once: true });
-	recover.addEventListener("click", () => void run(() => page.recover()), { signal });
-	first.addEventListener("click", () => void refresh(null), { signal });
-	more.addEventListener("click", () => void refresh(page.history?.nextCursor ?? null), { signal });
-	function outcomeText() {
-		const outcome = page.outcome;
-		if (!outcome || !page.intent) return "";
-		if (outcome.state === "unknown") return page.intent.kind === "create" ? "Creating this invitation is unconfirmed. Check its original outcome before inviting again." : "Cancelling this invitation is unconfirmed. Check its original outcome first.";
-		if (outcome.state === "refused") return REFUSALS[outcome.reason] ?? "The request was refused. Review current access or use tmt remote invite on this machine.";
-		const invitation = outcome.result.invitation;
-		if (invitation.state === "created") return page.secret ? "Invitation created." : "Invitation created. Its code is no longer shown; invite again for a new one.";
-		if (invitation.state === "not-active") return "That invitation was no longer open. Nothing changed.";
-		if (invitation.state === "cancelled") return "Invitation cancelled. Anyone who already joined keeps access.";
-		return "";
-	}
-	function render() {
-		if (signal.aborted) return;
-		const view = page.history;
-		status.textContent = localNotice || outcomeText() || (page.access === "live" ? "" : page.access === "checking" ? "Checking invitations…" : "Invitations could not be confirmed. Use tmt remote invite on this machine.");
-		status.hidden = !status.textContent;
-		facts.textContent = view && !view.invitations.length ? "No invitations in the last 7 days." : "";
-		facts.hidden = !facts.textContent;
-		table.root.hidden = !view?.invitations.length;
-		original.textContent = page.outcome?.state === "unknown" && page.intent ? `Original change ${page.intent.operationId}` : "";
-		original.hidden = !original.textContent;
-		recover.hidden = page.outcome?.state !== "unknown";
-		recover.disabled = !page.canRecover || options.otherBusy();
-		first.hidden = page.onFirstPage;
-		more.hidden = !view?.nextCursor;
-		first.disabled = more.disabled = !available();
-		footer.replaceChildren(node("span", view ? `${view.invitations.length} ${view.invitations.length === 1 ? "invitation" : "invitations"} · newest first` : ""), node("span", "Cancel an open invitation in the row menu"));
-		footer.hidden = !view?.invitations.length;
-		menus.forEach((menu) => menu.dispose());
-		menus = [];
-		table.body.replaceChildren(...(view?.invitations ?? []).map((invitation) => {
-			const leading = node("span");
-			leading.className = browserUiClasses.listLeading;
-			leading.append(createIcon("link"));
-			const title = node("div");
-			title.className = browserUiClasses.listTitle;
-			title.dataset.phone = "name";
-			const label = node("span", invitationLabel(invitation.offerId));
-			label.className = `${browserUiClasses.listLabel} invite-id`;
-			label.title = invitation.offerId;
-			title.append(label);
-			if (invitation.state === "awaiting-owner") {
-				const hint = node("span", "Someone used this code · confirm or refuse in the row menu");
-				hint.className = browserUiClasses.listDescription;
-				title.append(hint);
-			}
-			const state = STATES[invitation.state];
-			const chip = node("span");
-			chip.className = `${browserUiClasses.chip} remote-stage`;
-			if (state.tone) chip.dataset.tone = state.tone;
-			const mark = node("span");
-			mark.className = browserUiClasses.stateMark;
-			mark.dataset.shape = "dot";
-			mark.setAttribute("aria-hidden", "true");
-			const text = node("span", state.label);
-			text.className = browserUiClasses.chipLabel;
-			chip.append(mark, text);
-			const active = ACTIVE.includes(invitation.state) && invitation.expiresAtMs > now();
-			const expires = node("span", active ? `in ${Math.max(1, Math.ceil((invitation.expiresAtMs - now()) / 6e4))} min` : "—");
-			const actions = node("div");
-			actions.className = browserUiClasses.listActions;
-			actions.dataset.phone = "menu";
-			menus.push(mountBrowserMenu(actions, {
-				label: `Actions for ${label.textContent}`,
-				items: [
-					...invitation.state === "awaiting-owner" ? [{
-						key: "confirm",
-						label: "Confirm or refuse…"
-					}] : [],
-					{
-						key: "copy",
-						label: "Copy invitation ID"
-					},
-					...ACTIVE.includes(invitation.state) ? [{
-						key: "cancel",
-						label: "Cancel invitation",
-						disabled: !available(),
-						separated: true
-					}] : []
-				],
-				onSelect(key) {
-					if (key === "confirm") options.confirm();
-					else if (key === "cancel") cancel(invitation.offerId);
-					else navigator.clipboard.writeText(invitation.offerId).catch(() => {});
-				}
-			}));
-			const row = table.row([
-				leading,
-				title,
-				chip,
-				node("span", ago(invitation.issuedAtMs, now())),
-				expires,
-				actions
-			]);
-			row.dataset.offer = invitation.offerId;
-			return row;
-		}));
-	}
-	render();
-	return {
-		render,
-		refresh: () => refresh(null),
-		invite,
-		heldBy
-	};
-}
 /**
 * Decides when a busy mark is visible: only after busy has lasted the delay,
 * then for at least the hold, so short work never flashes a mark.
@@ -4740,7 +3476,7 @@ function createBusyMarkGate(onChange) {
 }
 //#endregion
 //#region src/settings-page.ts
-/** The Remote management tabs (Members, My devices, Settings and Service & upgrade): run once per mount of
+/** The Remote management tabs (People, My devices and Settings): run once per mount of
 * their markup. This bundle is loaded apart from the SDK, so the app hands it its part of the
 * shell and the route's one remotes controller. */
 async function settingsPage(shell, registry, initial) {
@@ -4804,40 +3540,13 @@ async function settingsPage(shell, registry, initial) {
 	let page;
 	let people;
 	let peopleView;
-	let invitationAttached = false;
-	let invites;
-	let invitesView;
-	let invitesUnread = false;
-	const inviteButton = shell ? document.getElementById("remote-invite") : null;
-	if (inviteButton && !inviteButton.querySelector(":scope > svg")) inviteButton.prepend(createIcon("link"));
-	/** Only the connected owner browser reads or changes issued invitations. */
-	const mayInvite = () => !!page && page.access === "live" && people?.roster?.administrator === true;
-	let invitationSession;
 	const registryState = registry ?? remoteRegistryPage(void 0, shell);
-	const invitationRoot = shell && document.getElementById("owner-invitation");
-	const ownerInvitations = invitationRoot ? invitationPage(invitationRoot, shell?.signal, void 0, () => !!page && (page.access !== "live" || people?.roster?.administrator !== true || page.busy || page.outcome?.state === "unknown" || !!people?.busy || people?.outcome?.state === "unknown"), () => {
-		if (!page) return;
-		render();
-		if (remoteItem(location.pathname)?.id === "members" && page.access === "live" && peopleView && !people?.roster && !people?.busy && !ownerInvitations?.heldBy()) peopleView.refresh();
-	}) : void 0;
-	const otherHold = () => ownerInvitations?.heldBy() || invitesView?.heldBy() || (people?.busy ? "A People request is in progress." : people?.outcome?.state === "unknown" ? "A People change is unconfirmed. Check its original outcome first." : "");
-	const guideTarget = shell && document.getElementById("remote-create");
-	const guide = shell && guideTarget ? createPage(guideTarget, {
-		signal: shell.signal,
-		registry: registryState,
-		navigate: (path) => shell.navigate(new URL(path, location.href).href),
-		canRefresh: () => !!page && page.access === "live",
-		refresh: (owner) => run(() => refreshView(), owner)
-	}) : void 0;
-	function renderService() {
-		renderFirestore(element("firestore-content"), page.firestoreAccess, page.firestore);
-		guide?.observe(page.firestoreAccess, page.firestore);
-	}
+	const otherHold = () => people?.busy ? "A People request is in progress." : people?.outcome?.state === "unknown" ? "A People change is unconfirmed. Check its original outcome first." : "";
 	registryState.blockedBy(() => {
 		if (!page) return "";
 		if (page.busy) return "A request is in progress. Wait for its outcome.";
 		if (page.outcome?.state === "unknown") return "Another change is still unconfirmed. Check the saved value first.";
-		const peopleReason = peopleView?.heldBy() || ownerInvitations?.heldBy() || invitesView?.heldBy();
+		const peopleReason = peopleView?.heldBy();
 		if (peopleReason) return peopleReason;
 		for (const device of page.devices?.devices ?? []) {
 			const name = rows.get(device.clientId)?.querySelector("input");
@@ -4889,7 +3598,7 @@ async function settingsPage(shell, registry, initial) {
 		if (markOwner) markSlot(markOwner).dataset.busy = String(shown);
 	});
 	function syncBusyMark() {
-		for (const button of document.querySelectorAll("button.tmt-ui-action")) if (!button.closest("#remotes, #remote-head, #remote-switcher, #remote-context, #remote-local-name, #remote-locked, #remote-create, #remote-join-guide, #owner-invitation, #people")) markSlot(button);
+		for (const button of document.querySelectorAll("button.tmt-ui-action")) if (!button.closest("#remotes, #remote-head, #remote-switcher, #remote-context, #remote-local-name, #people")) markSlot(button);
 		busyMark.set(page.busy);
 	}
 	function saveState(form, hint, changed, valid) {
@@ -4961,34 +3670,12 @@ async function settingsPage(shell, registry, initial) {
 	function render() {
 		if (people && page.access === "lost" && people.access !== "lost") people.invalidateAccess(true);
 		else if (people && page.access !== "live" && ["checking", "live"].includes(people.access)) people.invalidateAccess();
-		const owner = mayInvite();
-		if (!owner && invitationAttached) {
-			invitationAttached = false;
-			ownerInvitations?.();
-		} else if (owner && !invitationAttached && invitationSession) {
-			invitationAttached = true;
-			ownerInvitations?.(invitationSession);
-		}
-		if (!owner && invitationRoot && !ownerInvitations?.heldBy()) {
-			const status = invitationRoot.querySelector("#invitation-status");
-			if (status) status.textContent = page.access === "live" && people?.access === "live" && people.roster?.administrator === false ? "To confirm an invitation in a browser, use the owner browser set up on this machine. Use tmt remote members on this machine." : "Invitation access is unconfirmed. Use tmt remote members on this machine.";
-		}
-		ownerInvitations?.update();
 		peopleView?.render();
-		invitesView?.render();
-		readInvites();
-		const invitesContent = document.getElementById("invites-content");
-		if (invitesContent) invitesContent.hidden = people?.roster?.administrator === false;
-		if (inviteButton) {
-			inviteButton.hidden = !owner;
-			fence(inviteButton, !owner || !!invites?.busy || !!otherHold());
-		}
 		registryState(page.access === "live" ? "Connected" : page.access === "lost" ? "Access ended" : page.access === "checking" ? "Checking" : "Unconfirmed", void 0, managementRole(page.access, page.settings?.capabilities.settingsWrite) ?? null);
 		if (confirmation) {
 			const target = page.devices?.devices.find((device) => device.clientId === confirmation.clientId);
 			if (!page.writable || !target || targetSignature(target) !== confirmation.signature) cancelConfirmation();
 		}
-		renderService();
 		const capacity = capacityCopy(page.accessRefusal);
 		const access = capacity ?? {
 			checking: "Checking current access…",
@@ -5254,7 +3941,6 @@ async function settingsPage(shell, registry, initial) {
 	async function refreshView(cursor) {
 		await page.refresh(cursor);
 		render();
-		if (page.access === "live") page.observeFirestore().then(renderService);
 	}
 	async function change(intent, owner) {
 		if (otherHold()) return;
@@ -5390,42 +4076,16 @@ async function settingsPage(shell, registry, initial) {
 	if (shell) window.addEventListener("popstate", () => {
 		if (!page) return;
 		render();
-		if (remoteItem(location.pathname)?.id === "members" && page.access === "live" && peopleView && !people?.roster && !people?.busy && !ownerInvitations?.heldBy()) peopleView.refresh();
-		enterInvites();
+		if (remoteItem(location.pathname)?.id === "members" && page.access === "live" && peopleView && !people?.roster && !people?.busy) peopleView.refresh();
 	}, { signal: shell?.signal });
-	/** Invites reads once per entry or explicit refresh, after People confirms this browser is the
-	* owner. An entry that meets another request in flight reads when that request settles. */
-	async function enterInvites() {
-		invitesUnread = remoteItem(location.pathname)?.id === "invites";
-		await readInvites();
-	}
-	async function readInvites() {
-		if (!invitesUnread || remoteItem(location.pathname)?.id !== "invites") return;
-		if (!page || page.access !== "live") return;
-		if (!people?.roster && !people?.busy && !otherHold()) await peopleView?.refresh();
-		if (!mayInvite() || !invites || invites.busy || otherHold()) return;
-		invitesUnread = false;
-		await invitesView?.refresh();
-	}
-	inviteButton?.addEventListener("click", () => {
-		if (!invitesView || !mayInvite()) return;
-		if (remoteItem(location.pathname)?.id !== "invites") {
-			shell?.navigate(new URL("/remote/invites", location.href).href);
-			if (remoteItem(location.pathname)?.id !== "invites") return;
-		}
-		invitesView.invite();
-	});
 	async function initialize(session) {
 		if (page) return;
 		shell?.observedSession?.(session);
-		invitationSession = session;
 		const reopen = async () => {
 			const next = await reopenSession(session, { retry: "bounded" });
 			if (management(next).clientId !== page.clientId) throw new Error("The paired browser changed.");
 			session = next;
-			invitationSession = session;
 			shell?.observedSession?.(session);
-			if (invitationAttached) ownerInvitations?.(session);
 			return session;
 		};
 		page = new ManagementPage(management(session), async () => management(await reopen()));
@@ -5436,36 +4096,16 @@ async function settingsPage(shell, registry, initial) {
 				"REMOTE_SESSION_ENDED",
 				"REMOTE_SESSION_EVICTED"
 			].includes(error.code), accessRefused);
-			peopleView = mountMembersPage(peopleRoot, people, shell.signal, () => page.access !== "live" || page.busy || page.outcome?.state === "unknown" || !!ownerInvitations?.heldBy(), () => {
+			peopleView = mountMembersPage(peopleRoot, people, shell.signal, () => page.access !== "live" || page.busy || page.outcome?.state === "unknown", () => {
 				if (page) render();
-			}, document.getElementById("people-observation"));
-			const invitesRoot = document.getElementById("invites-content");
-			if (invitesRoot) {
-				invites = new IssuedInvitationsPage(invitations(session), async () => invitations(await reopen()));
-				invitesView = mountInvitesPage(invitesRoot, invites, shell.signal, {
-					otherBusy: () => !mayInvite() || page.busy || page.outcome?.state === "unknown" || !!people?.busy || people?.outcome?.state === "unknown" || !!ownerInvitations?.heldBy(),
-					changed: () => {
-						if (page) render();
-					},
-					confirm: () => {
-						if (remoteItem(location.pathname)?.id !== "members") shell?.navigate(new URL("/remote/members", location.href).href);
-						const section = document.getElementById("owner-invitation");
-						section?.scrollIntoView({ block: "start" });
-						(section?.querySelector("#invitation-candidate:not([hidden]) input") ?? section?.querySelector("#invitation-refresh"))?.focus();
-					}
-				});
-			}
+			});
 		}
 		await run(() => refreshView());
 		if (page.access === "live") {
 			if (remoteItem(location.pathname)?.id === "members") await peopleView?.refresh();
-			await enterInvites();
 		}
 	}
 	function unavailable(error, report = true) {
-		invitationAttached = false;
-		ownerInvitations?.();
-		guide?.observe("unconfirmed");
 		const capacity = capacityCopy(error instanceof RefusalError ? error : void 0);
 		const ended = error instanceof RefusalError && [
 			"REMOTE_DEVICE_REVOKED",
@@ -5494,11 +4134,7 @@ async function settingsPage(shell, registry, initial) {
 			return;
 		}
 		if (!page) initialize(session).catch(unavailable);
-		else if (page.access === "live") {
-			invitationSession = session;
-			if (invitationAttached) ownerInvitations?.(session);
-			else render();
-		}
+		else if (page.access === "live") render();
 	};
 }
 //#endregion

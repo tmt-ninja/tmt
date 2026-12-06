@@ -47,8 +47,11 @@ code {
 }
 .docs-segment {
   display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--tmt-ui-surface-command);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   overflow: hidden;
 }
 .docs-segment > :is(button, a),
@@ -60,8 +63,8 @@ code {
   font: var(--tmt-ui-ref-size-2) var(--tmt-ui-font-body);
   cursor: pointer;
 }
-.docs-segment > :is(button, a) + :is(button, a) {
-  border-left: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+.docs-segment > :is(button, a) {
+  border-radius: var(--tmt-ui-radius-field);
 }
 /* The design-system switcher (#5821): one segment per system, the current one selected. */
 .docs-systems > a {
@@ -69,8 +72,8 @@ code {
   white-space: nowrap;
 }
 .docs-segment > :is(button[aria-pressed='true'], a[aria-current='page']) {
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-color-accent-fill);
+  color: var(--tmt-ui-color-on-accent);
 }
 .docs-menu-button {
   display: none;
@@ -116,7 +119,7 @@ code {
 }
 .docs-nav a {
   padding: var(--tmt-ui-ref-space-1) var(--tmt-ui-ref-space-2);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-ref-size-3);
   text-decoration: none;
@@ -180,7 +183,7 @@ code {
 }
 .docs-article :not(pre) > code {
   padding: 0.1em 0.35em;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-code);
 }
 .docs-muted {
@@ -194,7 +197,7 @@ code {
   justify-content: center;
   padding: var(--tmt-ui-ref-space-6);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-sheet);
 }
 .docs-canvas-hero {
@@ -251,7 +254,7 @@ code {
   display: flex;
   flex-direction: column;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-code);
 }
 .docs-snippet pre {
@@ -267,7 +270,7 @@ code {
   margin: var(--tmt-ui-ref-space-2) var(--tmt-ui-ref-space-2) 0;
   padding: 2px var(--tmt-ui-ref-space-2);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-secondary);
   font: var(--tmt-ui-ref-size-2) var(--tmt-ui-font-body);
@@ -282,7 +285,7 @@ code {
   padding: var(--tmt-ui-ref-space-4);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-top: 2px solid var(--tmt-ui-color-working);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
 }
 .docs-do[data-kind='dont'] {
   border-top-color: var(--tmt-ui-color-blocked);
@@ -329,7 +332,7 @@ code {
   gap: var(--tmt-ui-ref-space-1);
   padding: var(--tmt-ui-ref-space-4);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   text-decoration: none;
 }
 .docs-card:hover {
@@ -338,6 +341,97 @@ code {
 .docs-card span {
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-ref-size-3);
+}
+/* The Design overview's cards (#7113): a live preview over the name and the tag, and the whole card
+   is its name's link. The preview is a picture here; its page is where it is used. An example is
+   centred when it fits and drawn from its top and start when it does not, never a middle slice;
+   paint containment keeps a fixed or floating part of it inside its card. */
+.docs-overview-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: var(--tmt-ui-ref-space-3);
+}
+.docs-overview-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: var(--tmt-ui-ref-space-3);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+}
+.docs-overview-card:hover {
+  background: var(--tmt-ui-surface-hover);
+}
+.docs-overview-preview {
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+  block-size: 96px;
+  margin-block-end: var(--tmt-ui-ref-space-2);
+  overflow: hidden;
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-paper);
+  pointer-events: none;
+  contain: layout paint;
+}
+/* An example lays out at a phone's column width and is drawn smaller, so a wide part (a block
+   document, a table) keeps its shape instead of wrapping a letter per line. The inset keeps an
+   example that starts at its very corner (a chart's caption) inside the preview's rounded clip:
+   8px drawn at 0.68 is 5.4px, past the 5.3px an 18px corner takes at 45 degrees. */
+.docs-overview-stage {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 300px;
+  padding: var(--tmt-ui-ref-space-2);
+  zoom: 0.68;
+}
+/* A token card draws its page small, from its top. A sample that draws nothing (a broken token
+   page) leaves the card its title and line, with no box. */
+.docs-overview-preview[data-sample] {
+  align-items: start;
+  justify-content: start;
+  box-sizing: border-box;
+  block-size: 120px;
+  padding: var(--tmt-ui-ref-space-2);
+}
+.docs-overview-preview[data-sample] > .docs-overview-stage {
+  inline-size: 520px;
+  padding: 0;
+  zoom: 0.4;
+}
+/* The canvas shows each preview's first example that draws something to see; a preview with none
+   (a broken token page, a part that draws only a lone control) leaves the card its title and line.
+   What is not shown is not drawn at all, so nothing in it can scroll the page. The choice measures
+   every example inside one task (`data-measuring` on the cards), between two frames, so no part
+   sees itself shown and redraws. */
+.docs-overview-cards:not([data-measuring])
+  .docs-overview-stage[data-chosen]
+  > .docs-overview-example:not([data-shown]),
+.docs-overview-cards:not([data-measuring]) .docs-overview-preview[data-empty] {
+  display: none;
+}
+.docs-overview-card > a {
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.docs-overview-card > a::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+.docs-overview-card > a:focus-visible {
+  outline: none;
+}
+.docs-overview-card > a:focus-visible::after {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+}
+.docs-overview-card > span {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-ref-size-2);
 }
 .docs-principles {
   margin: 0;
@@ -375,7 +469,7 @@ code {
   width: 32px;
   height: 32px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .docs-article .docs-swatch code {
   padding: 0;
@@ -448,7 +542,7 @@ code {
 .docs-command {
   width: min(100%, 420px);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   overflow: hidden;
 }
 .docs-sheet-body {
@@ -540,7 +634,7 @@ code {
   left: 0;
   width: 24px;
   height: 20px;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-color-text);
   transition-property: left;
 }
@@ -725,6 +819,22 @@ code {
 .pattern-page {
   color: var(--tmt-ui-color-secondary);
 }
+/* The reader pattern's shell: its own box, so the side rail marks it and not the docs page. */
+.pattern-shell {
+  position: relative;
+  min-height: 420px;
+}
+/* Comments' caption under the panel's tabs: counter, filter, then the thread's actions. */
+.pattern-caption {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+.pattern-filter {
+  padding: 0 var(--tmt-ui-space-s);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-control);
+}
 .pattern-counter {
   padding: 0 var(--tmt-ui-ref-space-1);
   font-variant-numeric: tabular-nums;
@@ -873,4 +983,39 @@ code {
 .docs-more-examples > summary {
   cursor: pointer;
   color: var(--tmt-ui-color-secondary);
+}
+
+.docs-chat-example {
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+  inline-size: min(100%, 384px);
+  min-inline-size: 0;
+  margin-inline: auto;
+  padding: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-menu);
+  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-surface-sheet);
+}
+.docs-chat-example-transcript {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+}
+
+/* The side rail's stages scroll sideways inside the docs column when wider than it. */
+.docs-side-rail-frame {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.docs-side-rail-shell {
+  min-height: 100%;
+}
+
+/* A thread list in a panel-wide column, as Comments shows it. */
+.docs-thread-list-frame {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--tmt-ui-space-m);
+  background: var(--tmt-ui-surface-sheet);
 }

@@ -122,6 +122,12 @@ for (const width of [1440, 390, 320])
     expect(await bar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     // Nothing under the title: no summary row, at any width.
     await expect(page.locator('.work-band:visible')).toHaveCount(0);
+    // A phone's title row carries the page's icon, which the reader cannot change (#6997).
+    if (width < 641)
+      await expect(
+        page.locator('.page-mobile-title').getByRole('img', { name: 'Page icon 🧭' }),
+      ).toHaveText('🧭');
+    await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
     await mark.click();
     const details = page.locator('.page-status-details:visible');
     await expect(details.locator('.page-status-headline')).toContainText(

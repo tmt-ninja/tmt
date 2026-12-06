@@ -42,7 +42,10 @@ for (const [width, theme] of [
     expect(await layer.evaluate((node) => node.matches(':popover-open'))).toBe(true);
     expect(await layer.evaluate((node) => node.matches(':modal'))).toBe(false);
     await expect(cards(page).first()).toHaveCSS('border-width', '1px');
-    await expect(cards(page).first()).toHaveCSS('border-radius', tokens.browser.metric.radius);
+    await expect(cards(page).first()).toHaveCSS(
+      'border-radius',
+      tokens.browser.metric['radius-card'],
+    );
     // A floating layer: the one overlay shadow.
     await expect(cards(page).first()).not.toHaveCSS('box-shadow', 'none');
     await expect(cards(page).first()).toHaveCSS('animation-name', 'none');

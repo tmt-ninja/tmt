@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import {
   $createTextNode,
@@ -7,6 +7,7 @@ import {
   $isRangeSelection,
   HISTORY_PUSH_TAG,
   KEY_DOWN_COMMAND,
+  PASTE_COMMAND,
   COMMAND_PRIORITY_HIGH,
   SKIP_DOM_SELECTION_TAG,
 } from 'lexical';
@@ -18,6 +19,7 @@ import { AgentChip } from './agent-chip.js';
 import {
   $bindMessageMentions,
   $createMention,
+  $createBlockCitation,
   $resolvePendingMessageMentions,
   $insertMentionTrigger,
   $messageCaret,
@@ -32,15 +34,26 @@ import {
 import { RichInputChipView, RichInputCore, RICH_INPUT_RESET_TAG } from '@tmt/browser-ui/rich-input';
 import { RichInputControl } from '@tmt/browser-ui/rich-input-control';
 import type { ComposerEdit } from './message-composer-edit.js';
+import { blockReference, ReplyBlockReferenceContext } from '../reply-block-references.js';
 import './message-composer.css';
 
 /** One plaintext editing boundary; the parent owns draft, recipients, admission and effects. */
 export function MessageComposer(props: MessageComposerProps) {
+  const scope = useContext(ReplyBlockReferenceContext);
+  const document = useMemo(
+    () => ({
+      ...messageDocument,
+      replace(edit: ComposerEdit) {
+        $replaceMessage(edit.value, edit.mentions, scope);
+      },
+    }),
+    [scope],
+  );
   return (
     <MessageMentionContext value={{ candidates: props.candidates, disabled: props.disabled }}>
       <RichInputChipView value={MessageMentionView}>
-        <RichInputCore {...props} document={messageDocument}>
-          <MessageField {...props} />
+        <RichInputCore {...props} document={document}>
+          {props.frame ? props.frame(<MessageField {...props} />) : <MessageField {...props} />}
         </RichInputCore>
       </RichInputChipView>
     </MessageMentionContext>
@@ -51,14 +64,14 @@ const messageDocument = {
   read(previous: ComposerEdit): ComposerEdit {
     return { value: $messageText(), mentions: $messageMentions(), edited: previous.edited };
   },
-  replace(edit: ComposerEdit) {
-    $replaceMessage(edit.value, edit.mentions);
-  },
   equal: sameComposerContent,
 };
 
 function MessageField(props: MessageComposerProps) {
   const [editor] = useLexicalComposerContext();
+  const blockScope = useContext(ReplyBlockReferenceContext);
+  const latestBlockScope = useRef(blockScope);
+  latestBlockScope.current = blockScope;
   const current = useRef(props);
   current.current = props;
   const [{ query, open }, setSuggestions] = useState<{
@@ -78,11 +91,13 @@ function MessageField(props: MessageComposerProps) {
       if (!root) return;
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        // Wait until the containing drawer or floating panel is open and ready for focus.
+        // Wait until the containing drawer or side panel tab is open and ready for focus.
         const admitted = () =>
           !cancelled &&
           root.isConnected &&
-          !!root.closest('dialog[open], .tmt-ui-panel:not([hidden])') &&
+          !!root.closest(
+            'dialog[open], .tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden])',
+          ) &&
           !current.current.disabled &&
           current.current.activation?.id === activationId;
         if (!admitted()) return;
@@ -136,6 +151,21 @@ function MessageField(props: MessageComposerProps) {
         event.target instanceof HTMLElement && !!event.target.closest("[data-variant='chip']"),
       COMMAND_PRIORITY_HIGH,
     );
+    const paste = editor.registerCommand(
+      PASTE_COMMAND,
+      (event) => {
+        const scope = latestBlockScope.current;
+        if (!scope || current.current.disabled || !(event instanceof ClipboardEvent)) return false;
+        if (event.clipboardData?.files.length) return false;
+        const value = event.clipboardData?.getData('text/plain').trim();
+        const selection = $getSelection();
+        if (!value || !$isRangeSelection(selection) || !blockReference(value, scope)) return false;
+        event.preventDefault();
+        selection.insertNodes([$createBlockCitation(value)]);
+        return true;
+      },
+      COMMAND_PRIORITY_HIGH,
+    );
     const bind = editor.registerNodeTransform(TextNode, () => {
       if (!editor.isComposing() && current.current.candidates)
         $bindMessageMentions(current.current.candidates);
@@ -178,6 +208,7 @@ function MessageField(props: MessageComposerProps) {
     );
     return () => {
       chipKeys();
+      paste();
       bind();
       listener();
     };

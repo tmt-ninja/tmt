@@ -1,4 +1,10 @@
-import { commentsClose, commentsRegion, openPanel } from '../test/comments-region.js';
+import {
+  backToComments,
+  commentsClose,
+  commentsRegion,
+  discussionThread,
+  openPanel,
+} from '../test/comments-region.js';
 import { pageAction, showResolvedOn, selectDiscussion } from '../test/page-actions.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -209,7 +215,7 @@ for (const width of [1440, 390]) {
           (node) => (window as unknown as { retainedComposer: Element }).retainedComposer === node,
         ),
       ).toBe(true);
-      await expect(composer.locator('.thread-state')).toHaveAttribute(
+      await expect(composer.locator('.annotation-quote')).toHaveAttribute(
         'title',
         'Exact selected text',
       );
@@ -228,14 +234,9 @@ for (const width of [1440, 390]) {
         }),
       );
       await page.screenshot({ path: `${captureDir}/annotation-${width}-${theme}-updated.png` });
+      // The window leads Comments at every width, so its top stays put as it grows (#7026, m3).
       expect(Math.abs(after.x - position.x)).toBeLessThan(2);
-      expect(
-        Math.abs(
-          width === 390
-            ? after.y + after.height - position.y - position.height
-            : after.y - position.y,
-        ),
-      ).toBeLessThan(2);
+      expect(Math.abs(after.y - position.y)).toBeLessThan(2);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - scroll)).toBeLessThan(2);
       expect((await run(page, 'proof')).sends).toEqual([]);
       await input.press('Enter');
@@ -261,7 +262,7 @@ for (const width of [1440, 390]) {
         page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
       ).toHaveCount(1);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - threadScroll)).toBeLessThan(2);
-      await thread.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+      await backToComments(page).click();
       await panel(page, 'chat');
       const chat = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
       const chatDraft = '@Agent 1 A Chat draft during another edit.';
@@ -271,7 +272,7 @@ for (const width of [1440, 390]) {
       await expect.poll(() => messageText(chat)).toBe(continuedChatDraft);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - chatScroll)).toBeLessThan(2);
       await page.screenshot({ path: `${captureDir}/chat-${width}-${theme}-updated.png` });
-      await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+      await commentsClose(page, 'empty').click();
       await panel(page, 'comments');
       await selectDiscussion(page, 'Exact selected text');
       await expect.poll(() => messageText(reply)).toBe(continuedThreadDraft);
@@ -285,7 +286,10 @@ for (const width of [1440, 390]) {
       await change(page, source);
       await select(page);
       await input.fill('@Agent 1 This belongs to the previous page only.');
-      await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Annotate selection' })
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .click();
       await page.evaluate(() => (location.hash = '/pages/notes'));
       await expect(
         page.frameLocator('#ask-page-fixture iframe').locator('#other-page'),
@@ -314,7 +318,7 @@ for (const width of [1440, 390]) {
       });
       await expect(input).toHaveAttribute('contenteditable', 'false');
       await expect(composer).toBeVisible();
-      await expect(composer.locator('.thread-state')).toHaveAttribute(
+      await expect(composer.locator('.annotation-quote')).toHaveAttribute(
         'title',
         'Exact selected text',
       );
@@ -325,18 +329,28 @@ for (const width of [1440, 390]) {
       await expect(notice).toContainText(text.notConnected);
       await expect(notice).toContainText(text.failurePageGone);
       await expect(notice).not.toContainText(text.limit);
+      // The retained draft stays in Comments under the panel's own ended notice and fits the
+      // viewport. A wide window keeps the page's notice clear of the panel; a phone's sheet lies over
+      // the page (#7026).
+      const ended = commentsRegion(page).locator('.panel-notice');
+      await expect(ended).toBeVisible();
       await expect
         .poll(async () => {
-          const card = await notice.boundingBox();
-          const draft = await composer.boundingBox();
-          if (!card || !draft) return false;
-          // A tall notice can leave more usable room above it on a phone. The retained
-          // draft must fit the viewport and stay clear of the notice in either placement.
-          const separate = draft.y >= card.y + card.height || draft.y + draft.height <= card.y;
+          const [card, said, draft] = await Promise.all([
+            notice.boundingBox(),
+            ended.boundingBox(),
+            composer.boundingBox(),
+          ]);
+          if (!card || !said || !draft) return false;
+          const apart =
+            draft.x >= card.x + card.width ||
+            draft.x + draft.width <= card.x ||
+            draft.y >= card.y + card.height ||
+            draft.y + draft.height <= card.y;
           return (
-            separate &&
+            (width <= 760 || apart) &&
+            draft.y >= said.y + said.height &&
             draft.height > 0 &&
-            draft.y >= 0 &&
             draft.y + draft.height <= (page.viewportSize()?.height ?? 0)
           );
         })
@@ -370,43 +384,43 @@ for (const width of [1440, 390]) {
       const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
       const input = dialog.getByRole('combobox', { name: 'Message', exact: true });
       await expect(input).toBeFocused();
-      await input.evaluate((node) => Object.assign(window, { anchoredInput: node }));
       const scroll = await page.evaluate(() => window.scrollY);
-      const before = (await dialog.boundingBox())!;
       mkdirSync(captureDir, { recursive: true });
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-empty.png` });
       await input.fill('First plain turn without an agent.');
       await input.press('Enter');
-      const thread = dialog.getByTestId('comment-thread');
+      const thread = discussionThread(page);
       await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
-      await expect(input).toHaveText('', { useInnerText: true });
-      expect(
-        await input.evaluate(
-          (node) => (window as unknown as { anchoredInput: Element }).anchoredInput === node,
-        ),
-      ).toBe(true);
-      await expect(openPanel(page)).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+      const composer = thread.getByRole('combobox', { name: 'Message', exact: true });
+      await expect(composer).toHaveText('', { useInnerText: true });
+      await expect(openPanel(page)).toHaveCount(1);
       expect((await run(page, 'proof')).sends).toHaveLength(0);
-      expect(Math.abs((await dialog.boundingBox())!.x - before.x)).toBeLessThan(2);
-      const sent = (await dialog.boundingBox())!;
-      expect(
-        Math.abs(
-          width === 390 ? sent.y + sent.height - before.y - before.height : sent.y - before.y,
-        ),
-      ).toBeLessThan(2);
+      const spacing = await thread.evaluate((node) => {
+        const panel = node.closest('.comments-panel[data-view="discussion"]')!;
+        const status = panel.querySelector('.discussion-status')!;
+        const sent = node.getBoundingClientRect();
+        return {
+          inset: sent.left - panel.getBoundingClientRect().left,
+          padding: parseFloat(getComputedStyle(panel).paddingLeft),
+          afterStatus: sent.top - status.getBoundingClientRect().bottom,
+          statusMargin: parseFloat(getComputedStyle(status).marginBottom),
+        };
+      });
+      expect(spacing.inset).toBe(spacing.padding);
+      expect(spacing.afterStatus).toBe(spacing.statusMargin);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - scroll)).toBeLessThan(2);
-      await annotationInput(dialog, 'Agent 1');
-      await input.fill('@Agent 1 Second turn from the same window.');
-      await input.press('Enter');
+      await annotationInput(thread, 'Agent 1');
+      await composer.fill('@Agent 1 Second turn from the same window.');
+      await composer.press('Enter');
       await expect(thread.getByTestId('comment-entry')).toHaveCount(2);
       await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-      await expect(
-        thread.getByText('Agent 1 Second turn from the same window.', { exact: true }),
-      ).toBeInViewport({ ratio: 1 });
+      const sentBody = thread.getByTestId('comment-entry').last().locator('.comment-body');
+      await expect(sentBody).toHaveText('@Agent 1 Second turn from the same window.');
+      await expect(sentBody).toBeInViewport({ ratio: 1 });
       const threadId = await thread.getAttribute('data-thread-id');
-      const editorBox = (await input.boundingBox())!;
-      await expect(dialog.locator('.annotation-reply-label')).toBeHidden();
-      const hintBox = (await dialog.locator('.annotation-hint').boundingBox())!;
+      const editorBox = (await composer.boundingBox())!;
+      const hintBox = (await thread.locator('.annotation-hint[role="status"]').boundingBox())!;
       expect(hintBox.y).toBeGreaterThan(editorBox.y + editorBox.height);
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-sent.png` });
       // Shared top-layer menus fit the viewport, independently of the history scroller.
@@ -427,30 +441,42 @@ for (const width of [1440, 390]) {
       await latestTurn.getByRole('button', { name: 'Cancel', exact: true }).click();
       await page.evaluate(async (fixture) => (await import(fixture)).windowReply(24), fixture);
       await expect(thread.getByTestId('ask-reply')).toHaveText('Exact associated agent reply.');
-      const messages = thread.locator('.thread-messages');
+      const history = thread.locator('.thread-messages');
+      const scroller = commentsRegion(page).locator('.discussion-region[data-panel="comments"]');
+      await expect(history).toHaveCSS('overflow-y', 'visible');
+      await expect(scroller).toHaveCSS('overflow-y', 'auto');
       await expect
         .poll(() =>
-          messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
+          scroller.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
         )
         .toBeLessThanOrEqual(1);
-      expect(await messages.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-      const header = thread.locator('.thread-bar');
+      expect(await scroller.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+      const header = commentsRegion(page).locator('.discussion-caption');
       const headerBefore = (await header.boundingBox())!;
-      const inputBefore = (await input.boundingBox())!;
-      await messages.evaluate((node) => {
+      const layout = await scroller.evaluate((node) => ({
+        scroller: node.getBoundingClientRect().height,
+        panel: node
+          .querySelector('.comments-panel[data-view="discussion"]:not([hidden])')!
+          .getBoundingClientRect().height,
+      }));
+      expect(layout.panel).toBe(Math.round(layout.panel));
+      expect(layout.scroller).toBe(Math.round(layout.scroller));
+      const inputBefore = (await composer.boundingBox())!;
+      await scroller.evaluate((node) => {
         node.scrollTop = 0;
       });
       expect((await header.boundingBox())!.y).toBe(headerBefore.y);
-      expect((await input.boundingBox())!.y).toBe(inputBefore.y);
+      expect((await composer.boundingBox())!.y).toBe(inputBefore.y);
+      await expect(composer).toBeInViewport({ ratio: 1 });
       await run(page, 'unrelatedWindowUpdate');
       await expect(
         page.getByRole('heading', { name: 'Unrelated live title', exact: true }),
       ).toBeVisible();
-      expect(await messages.evaluate((node) => node.scrollTop)).toBe(0);
+      expect(await scroller.evaluate((node) => node.scrollTop)).toBe(0);
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-history.png` });
       await run(page, 'updateWindowReply');
       await expect(thread.getByTestId('ask-reply')).toHaveText('Updated associated agent reply.');
-      expect(await messages.evaluate((node) => node.scrollTop)).toBe(0);
+      expect(await scroller.evaluate((node) => node.scrollTop)).toBe(0);
       await expect(thread.getByRole('button', { name: 'New messages', exact: true })).toHaveCount(
         0,
       );
@@ -467,19 +493,24 @@ for (const width of [1440, 390]) {
             8
           );
         });
-      expect(await messages.evaluate((node) => node.clientHeight)).toBeGreaterThanOrEqual(
+      expect(await scroller.evaluate((node) => node.clientHeight)).toBeGreaterThanOrEqual(
         readableTurn,
       );
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-reply.png` });
-      await input.fill('@Agent 1 Exact unsent draft retained on collapse.');
-      // The title row scrolls away with the page: the bar's empty middle is the click outside.
-      const topBar = (await page.locator('.tmt-ui-topbar:visible').boundingBox())!;
-      await page.mouse.click(topBar.x + topBar.width / 2, topBar.y + topBar.height / 2);
-      await expect(dialog).toHaveCount(0);
+      await composer.fill('@Agent 1 Exact unsent draft retained on collapse.');
+      // Use a real parent-document outside click. The empty bar passes through to the frame.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page
+        .locator('#ask-page-fixture .page-mobile-title')
+        .getByRole('heading', { name: 'Unrelated live title', exact: true })
+        .click();
+      await expect(thread).toHaveCount(0);
       // The associated marker opens the thread's Discussion view with its quote, draft and bound mention.
       const marker = page
         .frameLocator('#ask-page-fixture iframe')
         .locator(`[data-colab-thread$="${threadId}"]`);
+      // A phone's Comments sheet lies over the page: the reader closes it to reach the marker (#7026).
+      if (width === 390) await commentsClose(page, 'discussion').click();
       await marker.click();
       const drawer = commentsRegion(page);
       const discussion = drawer.getByTestId('comment-thread');
@@ -490,13 +521,11 @@ for (const width of [1440, 390]) {
         useInnerText: true,
       });
       await expect(discussion.locator('.annotation-hint[role="status"]')).toContainText(
-        'Asks Agent 1 · Enter to send',
+        'Send to Agent 1 · Enter to send',
       );
       await expect
         .poll(() =>
-          discussion
-            .locator('.thread-messages')
-            .evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
+          scroller.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
         )
         .toBeLessThanOrEqual(1);
       await expect(discussion.locator('.thread-state')).toHaveAttribute(
@@ -514,7 +543,7 @@ for (const width of [1440, 390]) {
       const state = page.getByTestId('discussion-state');
       // Resolve stands in the panel's header; an open thread has no state line.
       const headerActions = page.locator(
-        '.tmt-ui-panel[data-panel="comments"]:not([hidden]) .tmt-ui-drawer-header-actions',
+        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="comments"]) .discussion-caption',
       );
       await headerActions.getByRole('button', { name: 'Resolve', exact: true }).click();
       await expect(state).toContainText(text.threadResolved);

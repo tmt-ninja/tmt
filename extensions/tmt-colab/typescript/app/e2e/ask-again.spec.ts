@@ -67,9 +67,16 @@ for (const surface of ['chat', 'thread'])
       await expect(input).toHaveText('My next draft.', { useInnerText: true });
       await input.focus();
       expect(await input.evaluate(() => document.getSelection()?.anchorOffset)).toBe(caret);
-      await expect(page.getByTestId('ask-state').last()).toHaveText('Sent');
-      // One status per recipient: Ask again replaces alpha's line instead of adding one (#5911).
-      await expect(page.getByTestId('ask-state')).toHaveCount(2);
+      if (surface === 'chat') {
+        await expect(page.getByTestId('chat-agent-placeholder').getByRole('status')).toHaveText([
+          'beta is working on a reply',
+          'alpha is working on a reply',
+        ]);
+        await expect(page.getByTestId('ask-state')).toHaveCount(0);
+      } else {
+        await expect(page.getByTestId('ask-state').last()).toHaveText('Sent');
+        await expect(page.getByTestId('ask-state')).toHaveCount(2);
+      }
     });
 
 test('two trusted activations while preparation waits produce one fresh operation', async ({
@@ -115,11 +122,13 @@ for (const mode of ['uncertain', 'unknown', 'held'])
     ).toHaveCount(0);
     const proof = await run(page, 'proof');
     expect(proof.writes).toBe(1);
-    await expect(page.getByTestId('ask-state').last()).toHaveText('Sent');
-    if (mode === 'held')
-      await expect(page.getByTestId('ask-state').first()).toHaveText(
-        'alpha · Waiting for approval',
-      );
+    const placeholders = page.getByTestId('chat-agent-placeholder').getByRole('status');
+    await expect(placeholders).toHaveText(
+      mode === 'held'
+        ? ['Waiting for approval', 'beta is working on a reply']
+        : ['beta is working on a reply'],
+    );
+    if (mode === 'held') await expect(page.getByTestId('ask-state')).toHaveCount(0);
     if (mode === 'uncertain')
       await expect(page.getByRole('button', { name: 'Abandon tracking', exact: true })).toHaveCount(
         1,

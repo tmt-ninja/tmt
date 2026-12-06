@@ -25,6 +25,15 @@ mod labels;
 mod panels;
 pub(in crate::board) mod workspace;
 
+/// The Agents body: its panes, the Usage band, and the column the band is the top of.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::board) struct AgentsBody {
+    pub placement: super::conversation::layout::Placement,
+    pub usage: ratatui::layout::Rect,
+    /// The whole body, or the list column when the panes are side by side.
+    pub column: ratatui::layout::Rect,
+}
+
 /// What the refresh worker loaded for one squad.
 pub struct RateView {
     pub settings: crate::config::TokenRate,
@@ -223,6 +232,7 @@ pub enum Request {
         request: String,
         to: String,
     },
+    Held(super::digest::held::Want),
     KeptShow {
         member_id: String,
         key: String,
@@ -230,6 +240,16 @@ pub enum Request {
     KeptRemove {
         member_id: String,
         key: String,
+    },
+    /// Keep an existing reply of this agent's conversation.
+    KeptAdd {
+        member_id: String,
+        key: String,
+    },
+    /// The person's Allow or Decline of a line an agent asked to type (#7184).
+    TerminalSendAnswer {
+        request: String,
+        allow: bool,
     },
     Status(Box<super::status_update::Action>),
     /// Save this tab order to `[tabs] order` (tab keys, in order).
@@ -248,6 +268,7 @@ pub enum Request {
         edit: crate::config::LabelEdit,
     },
     WorkspaceOperation(super::workspace::manage::Change),
+    DeleteSquadLeadPreview(crate::membership::workspace::RoomTarget),
     MemberPlacement(Box<super::workspace::placement::Save>),
     /// A cron job control, with its actor, job and viewed revision resolved.
     CronPreview(Box<super::cronboard::preview::Task>),
@@ -282,13 +303,21 @@ impl Request {
             | Self::Annotate { .. }
             | Self::ChecklistAsk { .. } => "Sending…",
             Self::SendNow { .. } => "Sending now…",
+            Self::Held(want) => match want.operation {
+                super::digest::held::Operation::Read => "Reading held messages…",
+                _ => "Offering held messages…",
+            },
             Self::KeptShow { .. } => "Loading kept reply…",
             Self::KeptRemove { .. } => "Removing kept reply…",
+            Self::KeptAdd { .. } => "Keeping reply…",
+            Self::TerminalSendAnswer { allow: true, .. } => "Allowing the line…",
+            Self::TerminalSendAnswer { .. } => "Declining the line…",
             Self::Status(_) => "Updating status…",
             Self::WorkspacePreferences { .. } => "Saving workspace preferences…",
             Self::MemberLabel { .. } => "Saving label…",
             Self::LabelEdit { .. } => "Saving labels…",
             Self::WorkspaceOperation(_) => "Applying workspace operation…",
+            Self::DeleteSquadLeadPreview(_) => "Reviewing the leads update…",
             Self::MemberPlacement(_) => "Saving member placement…",
             Self::CronPreview(_) => "Reading the timer preview…",
             Self::Cron(_) => "Updating the job…",
@@ -298,6 +327,9 @@ impl Request {
     /// Sending changes request state, and a saved order changes the tabs, so
     /// the view reloads afterwards.
     pub fn sends(&self) -> bool {
+        if let Self::Held(want) = self {
+            return want.operation != super::digest::held::Operation::Read;
+        }
         matches!(
             self,
             Self::Talk { .. }
@@ -332,6 +364,11 @@ pub enum Effect {
     /// The settings overlay in this squad's context, reached from the Workspace settings menu.
     SquadSettings(String),
     HostAction,
+    DriverKeys(ratatui::layout::Rect),
+    SaveDriverKey(Box<crate::hotkeys::SaveKey>),
+    RefreshDriverKeys,
+    CloseDriverKeys,
+    CopyDriverInstructions,
     SaveSetting,
     ResetSetting,
     CycleTokenWindow,
@@ -359,6 +396,9 @@ pub enum Effect {
 /// What a menu entry does: run a binding, or reply to one open request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
+    DriverKeys(ratatui::layout::Rect),
+    EditDriverKey(&'static str),
+    SetupDriverKeys,
     LabelTarget(super::workspace::OpsTarget),
     MemberLabel {
         expected: std::sync::Arc<crate::config::WorkspaceLabels>,
@@ -439,6 +479,7 @@ pub enum Choice {
     OrchestrationApply(Box<serde_json::Value>),
     /// Run an Orchestration task the person confirmed (a job's pause, resume or run now).
     OrchestrationTask(Box<super::orchestration::write::Task>),
+    MatrixScope(super::orchestration::route_matrix::MatrixScope),
     /// A rule between menu groups: painted, never chosen.
     Rule,
     /// The muted line above a menu's rows: painted, never chosen, not counted.
@@ -740,6 +781,9 @@ pub(super) enum Overlay {
     QuotaDetails,
     EstimateBasis,
     OrchestrationWhy,
+    ActivityPlan,
+    ActivityJob,
+    Held,
     Unread,
     Discovery,
     MemberSession,
@@ -752,11 +796,13 @@ pub(super) enum Overlay {
     Standalone,
     Confirm,
     ProviderAnswer,
+    TerminalKeys,
+    TerminalRename,
     PastePreview,
 }
 impl Overlay {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 27] = [
+    pub(super) const ALL: [Self; 32] = [
         Self::Workspace,
         Self::Recovery,
         Self::Help,
@@ -771,6 +817,9 @@ impl Overlay {
         Self::QuotaDetails,
         Self::EstimateBasis,
         Self::OrchestrationWhy,
+        Self::ActivityPlan,
+        Self::ActivityJob,
+        Self::Held,
         Self::Unread,
         Self::Discovery,
         Self::MemberSession,
@@ -783,6 +832,8 @@ impl Overlay {
         Self::Standalone,
         Self::Confirm,
         Self::ProviderAnswer,
+        Self::TerminalKeys,
+        Self::TerminalRename,
         Self::PastePreview,
     ];
     fn id(self) -> tmt_tui::app::ComponentId {
@@ -802,7 +853,10 @@ impl Overlay {
                 Self::QuotaDetails => "quota-details",
                 Self::EstimateBasis => "estimate-basis",
                 Self::OrchestrationWhy => "orchestration-why",
+                Self::ActivityPlan => "activity-plan",
+                Self::ActivityJob => "activity-job",
                 Self::Unread => "unread",
+                Self::Held => "held",
                 Self::Discovery => "discovery",
                 Self::MemberSession => "member-session",
                 Self::Notes => "notes",
@@ -812,6 +866,8 @@ impl Overlay {
                 Self::UsageControls => "usage-controls",
                 Self::Confirm => "confirm",
                 Self::ProviderAnswer => "provider-answer",
+                Self::TerminalKeys => "terminal-keys",
+                Self::TerminalRename => "terminal-rename",
                 Self::PastePreview => "paste-preview",
                 Self::OfflineResume => "offline-resume",
                 Self::Standalone => "run-command",
@@ -892,11 +948,15 @@ pub struct App {
     pub(super) selected_request: super::refresh::SelectedRequest,
     pub(super) buttons: super::buttons::State,
     pub(super) pane_resize: super::pane_resize::State,
-    /// Injected by the renderer, never inferred from NO_COLOR or stored preferences.
-    pub cron_glyphs: super::overview::cron_counts::GlyphSet,
+    /// The terminal's locale-selected glyph mode, independent of colour.
+    pub glyphs: tmt_cli_style::Glyphs,
     pub(in crate::board) conversation_return: Option<super::shell::OpsTab>,
     pub(in crate::board) monitor_details: Option<super::overview::detail::Details>,
-    pub(in crate::board) invoker_tmux: bool,
+    pub(in crate::board) driver: crate::config::KeyDriver,
+    pub(super) driver_keys: Option<crate::hotkeys::KeyObservation>,
+    pub(super) terminal_keys: Option<super::terminal_keys::Form>,
+    pub(super) terminal_rename: Option<super::member_terminals::RenameForm>,
+    pub(super) terminal_keys_draft: Option<super::terminal_keys::Form>,
     /// Terminal-owner observation for hints only; never persisted or inferred.
     pub(in crate::board) keyboard_enhanced: bool,
     pub(super) shell: super::shell::OpsShell,
@@ -919,11 +979,11 @@ pub struct App {
     pub(in crate::board) terminals: super::member_terminals::Terminals,
     pub(in crate::board) overview_rows: RefCell<super::overview::monitor::Cache>,
     pub(in crate::board) digest_rows: RefCell<super::digest_dashboard::Cache>,
+    pub(in crate::board) held: super::digest::held::State,
     /// The Digest tab's window, kept by the view-state layer.
     pub(in crate::board) digest_window: crate::config::DigestWindow,
     pub(in crate::board) digest_cost: bool,
     pub(in crate::board) digest_each: usize,
-    pub(in crate::board) digest_inline: Option<super::digest::Inline>,
     /// The Details tab shown on the Digest tab.
     pub(super) estimate_basis: Option<RefCell<super::digest_dashboard::EstimateBasis>>,
     pub(in crate::board) digest_allowance: super::digest_dashboard::AllowanceScroll,
@@ -957,6 +1017,8 @@ pub struct App {
     pub(super) cron: super::cronboard::State,
     pub(super) home_leads: super::home_leads::State,
     pub(in crate::board) kept_replies: super::kept_replies::KeptRepliesState,
+    /// The open Talk thread's terminal sends (#7184).
+    pub(in crate::board) terminal_sends: super::terminal_send::Sends,
     pub(super) unread: super::unread::publish::Session,
     /// What the configured label sources last supplied for member rows.
     pub(super) labels: crate::labels::Supplied,
@@ -1005,7 +1067,6 @@ pub struct App {
     pub selected: usize,
     pub notice: Option<String>,
     pub(super) notice_clock: super::notice::Clock,
-    pub(super) migration_notice: Option<String>,
     /// Why `tmt whoami` could not name this pane, when it failed outright.
     pub(super) caller_failure: Option<String>,
     pub(in crate::board) usage_chart: RefCell<super::overview::chart::host::State>,
@@ -1082,6 +1143,8 @@ pub struct App {
     /// Where tabs were last drawn.
     pub tab_hits: RefCell<Vec<TabHit>>,
     body_width: u16,
+    /// The terminal area of the coming frame: layout decisions made on input read it.
+    pub(in crate::board) screen: ratatui::layout::Rect,
 }
 
 pub(super) fn matches(row: &Value, needle: &str) -> bool {
@@ -1174,6 +1237,14 @@ pub(in crate::board) enum NewlineKey {
 }
 
 impl NewlineKey {
+    /// The key shown on the inline Run composer.
+    pub(in crate::board) fn inline_label(self) -> &'static str {
+        match self {
+            Self::Shift => "⇧⏎",
+            Self::Alt => "Alt+Enter",
+        }
+    }
+
     /// The footer caption, in words.
     pub(in crate::board) fn hint(self) -> &'static str {
         match self {
@@ -1196,11 +1267,17 @@ impl App {
         self.newline_key().hint()
     }
 
+    #[cfg(test)]
     pub fn new(squad: Option<String>) -> Self {
+        // Fixtures, including the HOME oracle, capture Unicode regardless of locale.
+        Self::with_glyphs(squad, tmt_cli_style::Glyphs::Unicode)
+    }
+
+    pub(super) fn with_glyphs(squad: Option<String>, glyphs: tmt_cli_style::Glyphs) -> Self {
         Self {
             standalone: Default::default(),
             selected_request: Default::default(),
-            cron_glyphs: super::overview::cron_counts::GlyphSet::from_ascii(false),
+            glyphs,
             current: squad,
             local_zone: Some(jiff::tz::TimeZone::system()),
             loading_since: Some(Instant::now()),
@@ -1919,6 +1996,7 @@ impl App {
                 && !self.references.agents.is_empty())
         {
             self.references = references;
+            self.sync_terminal_links();
         }
         self.squad_keys = snapshot.squad_keys;
 
@@ -1976,7 +2054,7 @@ impl App {
                         .and_then(|old| old.home.as_ref())
                         .and_then(|old| old.workspace.forms.as_ref()));
                     if !next.is_empty() && next != previous {
-                        self.scrolls.scroll(Pane::Replies, Step::Top);
+                        self.scroll_pane(Pane::Replies, Step::Top);
                     }
                 }
                 let now = Instant::now();
@@ -2302,7 +2380,7 @@ impl App {
                 .and_then(|target| self.target_squad(&RowTarget::Workspace(target.clone())))
                 .filter(|name| !name.is_empty()),
             scope: self.workspace_scope(),
-            invoker_tmux: self.invoker_tmux,
+            driver: self.driver,
             ops,
         }
     }
@@ -2459,10 +2537,7 @@ impl App {
                     collapsed.insert(Pane::Replies);
                 }
             }
-            super::shell::OpsTab::Orchestration => {
-                collapsed.extend([Pane::Rows, Pane::Replies]);
-            }
-            super::shell::OpsTab::Digest => {
+            super::shell::OpsTab::Activity => {
                 let policy = self.digest_panels();
                 if !policy.shown(crate::config::DigestPanel::List) {
                     collapsed.insert(Pane::Rows);
@@ -2486,58 +2561,91 @@ impl App {
         &self,
         area: ratatui::layout::Rect,
     ) -> Option<super::conversation::layout::Placement> {
-        use super::conversation::layout::{self, Preference};
-        let snapshot = self.workspace_snapshot()?;
-        let mut placement = if self.shell.tab == super::shell::OpsTab::Agents {
-            // The Usage band is the top of the tab, as on Overview; the columns sit below it.
-            let usage = self.overview_usage_band(area);
-            let below = ratatui::layout::Rect::new(
-                area.x,
-                area.y + usage.height,
-                area.width,
-                area.height.saturating_sub(usage.height),
-            );
-            let mut placement = layout::agents_tree(
-                below,
-                match snapshot.preferences.layout {
-                    crate::config::OpsLayout::Auto => Preference::Auto,
-                    crate::config::OpsLayout::Side => Preference::Side,
-                    crate::config::OpsLayout::Stack => Preference::Stack,
-                },
-                self.focused() == Pane::Replies,
-            );
-            // The Panels list and side switches claim the whole body for the other pane.
-            let policy = self.overview_panels();
-            let whole = match (placement.list, placement.conversation) {
-                (Some(list), Some(conversation)) => list.union(conversation),
-                (Some(only), None) | (None, Some(only)) => only,
-                (None, None) => below,
-            };
-            if !policy.shown(crate::config::OverviewPanel::Monitor) {
-                placement = layout::Placement {
-                    list: None,
-                    conversation: Some(whole),
-                };
-            } else if !policy.side_shown() && !self.conversation_revealed() {
-                placement = layout::Placement {
-                    list: Some(whole),
-                    conversation: None,
-                };
-            }
-            placement
-        } else {
-            self.digest_placement(area)
-        };
+        if self.shell.tab == super::shell::OpsTab::Activity {
+            self.workspace_snapshot()?;
+            return Some(super::conversation::layout::Placement {
+                list: super::activity_tab::usage_area(self, area),
+                conversation: None,
+            });
+        }
+        self.agents_body(area).map(|layout| layout.placement)
+    }
+
+    /// The Agents body of `area`: its panes and the Usage band. Side by side, the columns take the
+    /// whole body and the band is the top of the list column; otherwise the band is the top of the
+    /// body and the panes sit below it.
+    pub(in crate::board) fn agents_body(&self, area: ratatui::layout::Rect) -> Option<AgentsBody> {
+        use super::conversation::layout::{self, Placement, Preference};
         use crate::action::ResizeBoundary as Boundary;
-        if self.shell.tab == super::shell::OpsTab::Agents {
-            placement = self.pane_resize.panes(
-                placement,
+        let snapshot = self.workspace_snapshot()?;
+        let preference = match snapshot.preferences.layout {
+            crate::config::OpsLayout::Auto => Preference::Auto,
+            crate::config::OpsLayout::Side => Preference::Side,
+            crate::config::OpsLayout::Stack => Preference::Stack,
+        };
+        let focused = self.focused() == Pane::Replies;
+        let policy = self.overview_panels();
+        let both = policy.shown(crate::config::OverviewPanel::Monitor)
+            && (policy.side_shown() || self.conversation_revealed());
+        let columns = layout::agents_tree(area, preference, focused);
+        if both && columns.columns().is_some() {
+            let mut placement = self.pane_resize.panes(
+                columns,
                 Boundary::AgentsColumns,
                 Boundary::AgentsRows,
                 self.agents_list_min_columns(),
             );
+            let column = placement.list.expect("side-by-side list");
+            let usage = self.usage_band(column, layout::LIST_MIN_ROWS);
+            placement.list = Some(ratatui::layout::Rect {
+                y: column.y + usage.height,
+                height: column.height - usage.height,
+                ..column
+            });
+            return Some(AgentsBody {
+                placement,
+                usage,
+                column,
+            });
         }
-        Some(placement)
+        // The Usage band is the top of the tab, as on Overview; the stacked panes sit below it.
+        let usage = self.usage_band(area, layout::LIST_MIN_ROWS + layout::CONVERSATION_MIN_ROWS);
+        let below = ratatui::layout::Rect::new(
+            area.x,
+            area.y + usage.height,
+            area.width,
+            area.height.saturating_sub(usage.height),
+        );
+        let placement = layout::agents_tree(below, preference, focused);
+        // The Panels list and side switches claim the whole body for the other pane.
+        let whole = match (placement.list, placement.conversation) {
+            (Some(list), Some(conversation)) => list.union(conversation),
+            (Some(only), None) | (None, Some(only)) => only,
+            (None, None) => below,
+        };
+        let placement = if !policy.shown(crate::config::OverviewPanel::Monitor) {
+            Placement {
+                list: None,
+                conversation: Some(whole),
+            }
+        } else if !both {
+            Placement {
+                list: Some(whole),
+                conversation: None,
+            }
+        } else {
+            placement
+        };
+        Some(AgentsBody {
+            placement: self.pane_resize.panes(
+                placement,
+                Boundary::AgentsColumns,
+                Boundary::AgentsRows,
+                self.agents_list_min_columns(),
+            ),
+            usage,
+            column: area,
+        })
     }
 
     pub fn focused_pane(&self) -> Option<Pane> {
@@ -2555,7 +2663,7 @@ impl App {
     }
 
     /// Focuses the pane drawn under the pointer, if any.
-    fn focus_at(&mut self, column: u16, row: u16) {
+    pub(super) fn focus_at(&mut self, column: u16, row: u16) {
         let Some(pane) = self
             .pointer_pane(column, row)
             .filter(|pane| !self.collapsed_panes().contains(pane))
@@ -2753,6 +2861,15 @@ impl App {
             let loading = self.current.clone().unwrap_or_default();
             return self.say(format!("Loading {loading}…"));
         }
+        // In Activity's Digest owner view, `o` chooses the owner instead.
+        if action.verb == Verb::Digest
+            && self.shell.tab == super::shell::OpsTab::Activity
+            && self
+                .orchestration
+                .on_page(super::orchestration::DeckPage::Owner)
+        {
+            return self.owner_control(super::orchestration::Control::OwnerChoose);
+        }
         // The Digest tab's `all` row is everybody: its digest is the one global switch.
         if action.verb == Verb::Digest
             && member.is_none()
@@ -2840,11 +2957,11 @@ impl App {
             return effect;
         }
         if action.verb == Verb::Jump && self.workspace_snapshot().is_some() {
-            if !self.invoker_tmux {
+            if self.driver == crate::config::KeyDriver::Hosted {
                 self.conversation_return = Some(self.shell.tab);
                 return self.workspace_action(crate::action::OpsUiAction::Inspect);
             }
-            if let Err(reason) = super::overview::actions::host(&row, self.invoker_tmux) {
+            if let Err(reason) = super::overview::actions::host(&row, self.driver) {
                 return self.say(reason);
             }
         }
@@ -3012,7 +3129,7 @@ impl App {
                 choice: Choice::Action(Action::parse("quota-details").expect("quota action")),
             });
         }
-        if self.shell.tab == super::shell::OpsTab::Digest {
+        if self.shell.tab == super::shell::OpsTab::Activity {
             entries.push(MenuEntry {
                 chip: None,
                 separator: false,
@@ -3340,7 +3457,7 @@ impl App {
                 to: send.name.clone(),
             }
         };
-        if self.shell.tab == super::shell::OpsTab::Digest
+        if self.shell.tab == super::shell::OpsTab::Activity
             && matches!(verb, Verb::Talk | Verb::Reply)
         {
             // The admitted UUID remains the recipient; the existing conversation
@@ -3445,6 +3562,12 @@ impl App {
 
     pub(super) fn choose(&mut self, choice: Choice) -> Effect {
         match choice {
+            Choice::DriverKeys(anchor) => {
+                self.open_driver_keys(anchor);
+                Effect::DriverKeys(anchor)
+            }
+            Choice::EditDriverKey(slot) => self.edit_terminal_key(slot, false),
+            Choice::SetupDriverKeys => self.edit_terminal_key("back", true),
             Choice::LabelTarget(target) => {
                 if !matches!(target, super::workspace::OpsTarget::Member { .. })
                     || self
@@ -3469,6 +3592,7 @@ impl App {
                 })
             }
             Choice::OrchestrationTask(task) => Effect::Orchestration(*task),
+            Choice::MatrixScope(scope) => self.matrix_pick(scope),
             Choice::Unavailable(reason) => self.say(reason),
             Choice::CloseTerminal { identity, terminal } => {
                 self.close_terminal_confirmed(&identity, &terminal)
@@ -3560,17 +3684,79 @@ impl App {
             Choice::Action(action) => self.perform(&action),
             Choice::Cron(request) => Effect::Act(Request::Cron(request)),
             Choice::Dismiss => Effect::None,
-            Choice::Digest(set) => {
-                self.digest_inline = None;
-                Effect::Act(Request::Digest(set))
-            }
+            Choice::Digest(set) => Effect::Act(Request::Digest(set)),
             Choice::DigestBarsMenu => self.digest_bars_menu(),
             Choice::DigestBars(each) => {
                 self.digest_each = each;
+                self.orchestration.bar = None;
                 Effect::None
             }
             Choice::DigestCustom(granted) => self.digest_custom(*granted),
         }
+    }
+
+    pub(super) fn open_driver_keys(&mut self, anchor: ratatui::layout::Rect) {
+        let Some(keys) = &self.driver_keys else {
+            return;
+        };
+        let plain = |label: String| MenuEntry {
+            chip: None,
+            separator: false,
+            key: String::new(),
+            label,
+            choice: Choice::Heading,
+        };
+        let driver = match keys.driver {
+            crate::config::KeyDriver::Hosted => "TMT hosted",
+            crate::config::KeyDriver::Tmux => "tmux",
+            crate::config::KeyDriver::Herdr => "Herdr",
+        };
+        let heading = keys.pane.as_ref().map_or_else(
+            || driver.to_owned(),
+            |pane| format!("{driver} · Board pane {}", super::notes::single_line(pane)),
+        );
+        let mut entries = vec![plain(heading)];
+        let selected = entries.len();
+        entries.extend(keys.rows.iter().map(|row| {
+            let mut entry = plain(format!(
+                "{} · {}",
+                row.label,
+                super::notes::single_line(&row.description)
+            ));
+            entry.choice = Choice::EditDriverKey(row.slot);
+            if row.taken {
+                entry.chip = Some(MenuChip {
+                    glyph: "◆".into(),
+                    role: tmt_cli_style::Role::Waiting,
+                });
+            }
+            entry
+        }));
+        if keys.return_key.is_none() {
+            entries.push(MenuEntry {
+                choice: Choice::SetupDriverKeys,
+                ..plain("Set up a return key".into())
+            });
+        }
+        entries.push(MenuEntry {
+            chip: None,
+            separator: false,
+            key: crate::config::HOST_ACTION_KEY.into(),
+            label: format!(
+                "Change what {} does on an agent",
+                crate::config::HOST_ACTION_KEY
+            ),
+            choice: Choice::HostAction,
+        });
+        self.menu = Some(Menu {
+            link: None,
+            prefill: String::new(),
+            title: "Terminal keys".into(),
+            entries,
+            selected,
+            anchor: Some(anchor),
+            surface: Default::default(),
+        });
     }
 
     /// Attach the selected member occurrence to the shared UUID draft owner.
@@ -3650,6 +3836,11 @@ impl App {
     }
 
     pub(super) fn paste(&mut self, text: &str) -> Effect {
+        if self.terminal_rename.is_some() {
+            return self
+                .overlay_event(&Event::Paste(text.to_owned()))
+                .unwrap_or(Effect::None);
+        }
         if let Some(effect) = self.frame_paste(text) {
             return effect;
         }
@@ -3816,8 +4007,12 @@ impl App {
             KeyCode::Char('x')
                 if key.kind != ratatui::crossterm::event::KeyEventKind::Release
                     && matches!(input.compose, Compose::Talk { .. })
-                    && matches!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SUPER) =>
+                    && matches!(
+                        key.modifiers,
+                        KeyModifiers::CONTROL | KeyModifiers::SUPER | KeyModifiers::ALT
+                    ) =>
             {
+                // tmux can deliver Super+x as Alt+x. Authored Alt bindings take precedence.
                 let selection = input.text.selection();
                 if selection.is_empty() {
                     return Effect::None;
@@ -3887,7 +4082,7 @@ impl App {
             if !matches!(input.compose, Compose::Talk { .. }) {
                 return None;
             }
-            let command = super::composer::shell_prefix(input.text.as_str())?;
+            let command = super::composer::shell_prefix(input.text.as_str())?.command;
             Some((
                 command.to_owned(),
                 input.draft_key.clone(),
@@ -3899,11 +4094,14 @@ impl App {
             let Some(key) = key else {
                 return self.say("Select a member; nothing was run.");
             };
-            if !no_folds || !tmt_pty_protocol::valid_command(&command) {
+            let Some(command) = no_folds
+                .then(|| tmt_pty_protocol::script(&command))
+                .flatten()
+            else {
                 return self.say(
-                    "Enter one visible shell command of at most 4096 bytes; nothing was run.",
+                    "Enter a script of at most 4,096 bytes without attachments; nothing was run.",
                 );
-            }
+            };
             if self
                 .input
                 .as_ref()
@@ -4177,10 +4375,13 @@ impl App {
                 super::member_links::Target::File(path) => self.file_popover(&path, anchor),
                 super::member_links::Target::Command(shown) => self.command_popover(&shown, anchor),
                 super::member_links::Target::Member(_)
+                | super::member_links::Target::Terminal(_)
                 | super::member_links::Target::Work(_)
                 | super::member_links::Target::Checklist(_)
                 | super::member_links::Target::FenceCopy { .. }
-                | super::member_links::Target::FenceRun { .. } => Effect::None,
+                | super::member_links::Target::FenceRun { .. }
+                | super::member_links::Target::TalkRun { .. }
+                | super::member_links::Target::TerminalSend { .. } => Effect::None,
             };
         }
         let Some(menu) = &mut self.menu else {
@@ -4191,7 +4392,7 @@ impl App {
             KeyCode::Char('z') if direct_jump => menu
                 .entries
                 .iter()
-                .find(|entry| entry.key == "z")
+                .find(|entry| entry.key == crate::config::HOST_ACTION_KEY)
                 .map(|entry| entry.choice.clone()),
             KeyCode::Esc | KeyCode::Char('q') => None,
             KeyCode::Up | KeyCode::Char('k') => {
@@ -4275,12 +4476,16 @@ impl App {
     }
 
     pub(super) fn overlay(&self) -> Option<Overlay> {
-        if self.confirm.is_some() {
+        if self.terminal_rename.is_some() {
+            Some(Overlay::TerminalRename)
+        } else if self.confirm.is_some() {
             Some(Overlay::Confirm)
         } else if self.standalone.shown() {
             Some(Overlay::Standalone)
         } else if self.provider_answer.shown() {
             Some(Overlay::ProviderAnswer)
+        } else if self.terminal_keys.is_some() {
+            Some(Overlay::TerminalKeys)
         } else if self.paste_preview_shown() {
             Some(Overlay::PastePreview)
         } else if self.monitor_details.is_some() {
@@ -4305,8 +4510,19 @@ impl App {
             Some(Overlay::QuotaDetails)
         } else if self.estimate_basis.is_some() {
             Some(Overlay::EstimateBasis)
+        } else if self
+            .orchestration
+            .form
+            .as_ref()
+            .is_some_and(|form| form.shown)
+        {
+            Some(Overlay::ActivityPlan)
+        } else if self.orchestration.job_text.is_some() {
+            Some(Overlay::ActivityJob)
         } else if self.orchestration.why.is_some() {
             Some(Overlay::OrchestrationWhy)
+        } else if self.held.panel.is_some() {
+            Some(Overlay::Held)
         } else if self.unread_overlay.is_some() {
             Some(Overlay::Unread)
         } else if self.switch_tool_shown() {
@@ -4345,6 +4561,8 @@ impl App {
     fn overlay_input(&mut self, overlay: Overlay, event: &Event) -> Option<Effect> {
         match overlay {
             Overlay::ProviderAnswer => Some(self.provider_answer_event(event)),
+            Overlay::TerminalKeys => Some(self.terminal_keys_event(event)),
+            Overlay::TerminalRename => Some(self.terminal_rename_event(event)),
             Overlay::PastePreview => Some(self.paste_preview_event(event)),
             Overlay::Standalone => Some(self.standalone_event(event)),
             Overlay::Workspace => self.workspace_form_event(event),
@@ -4381,7 +4599,18 @@ impl App {
             }
             Overlay::EstimateBasis => self.estimate_basis_event(event),
             Overlay::OrchestrationWhy => self.orchestration_why_event(event),
+            Overlay::ActivityPlan => Some(self.activity_plan_event(event)),
+            Overlay::ActivityJob => {
+                if matches!(event, Event::Key(key) if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')))
+                {
+                    self.orchestration.job_text = None;
+                } else {
+                    self.orchestration.job_text.as_ref()?.input(event);
+                }
+                Some(Effect::None)
+            }
             Overlay::Unread => self.unread_overlay_event(event),
+            Overlay::Held => Some(self.held_event(event)),
             Overlay::MemberSession => self.member_session_event(event),
             Overlay::OfflineResume => self.offline_resume_event(event),
             Overlay::Notes => self.notes_event(event),
@@ -4514,7 +4743,10 @@ impl App {
         };
         let traced_key = if matches!(key.code, KeyCode::Char(_))
             && (self.provider_answer.owns_typing()
-                || self.overlay() == Some(Overlay::Standalone)
+                || matches!(
+                    self.overlay(),
+                    Some(Overlay::Standalone | Overlay::TerminalRename)
+                )
                 || self
                     .input
                     .as_ref()
@@ -4554,8 +4786,15 @@ impl App {
         self.composer.unread_hover.set(false);
         self.unread_hover.set(None);
         self.idle_alert_hover = None;
+        self.kept_replies.hover = None;
         if key.kind == ratatui::crossterm::event::KeyEventKind::Release {
             return Effect::None;
+        }
+        if self.terminal_rename.is_some() {
+            return self.overlay_event(&Event::Key(key)).unwrap_or(Effect::None);
+        }
+        if let Some(effect) = self.keep_picker_key(key) {
+            return effect;
         }
         if key.code == KeyCode::Esc && self.pane_resize.cancel_drag() {
             self.invalidate_frame_geometry();
@@ -4578,13 +4817,6 @@ impl App {
                 return self.standalone.stop();
             }
             return Effect::Quit;
-        }
-        if self.menu.is_none()
-            && !self.modal_open()
-            && self.input.is_none()
-            && let Some(effect) = self.digest_inline_key(key)
-        {
-            return effect;
         }
         if let Some(effect) = self.standalone_moving_key(key) {
             return effect;
@@ -4637,11 +4869,7 @@ impl App {
             && let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name))
             && matches!(
                 action.verb,
-                Verb::Ui(
-                    crate::action::OpsUiAction::Agents
-                        | crate::action::OpsUiAction::DigestDashboard
-                        | crate::action::OpsUiAction::Orchestration
-                )
+                Verb::Ui(crate::action::OpsUiAction::Agents | crate::action::OpsUiAction::Activity)
             )
         {
             let mut cleanup = Effect::None;
@@ -4726,14 +4954,12 @@ impl App {
         if typing
             && key.modifiers.contains(KeyModifiers::ALT)
             && let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name))
+            && action.verb != Verb::Ui(crate::action::OpsUiAction::KeepReply)
         {
             return self.perform(&action);
         }
-        if self.input.is_some()
-            && !self.modal_open()
-            && self
-                .composer_projection()
-                .is_some_and(|projection| projection.focused)
+        if owner == super::shell::OpsInputOwner::Composer
+            && self.owns_keep_reply_key()
             && let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name))
             && action.verb == Verb::Ui(crate::action::OpsUiAction::KeepReply)
         {
@@ -4747,6 +4973,7 @@ impl App {
             && self
                 .composer_projection()
                 .is_some_and(|projection| projection.focused)
+            && !self.ctrl_l_is_checklist()
             && let Some(action) = self.bindings().remove("ctrl-l")
         {
             return self.perform(&action);
@@ -4755,11 +4982,20 @@ impl App {
             && key.code == KeyCode::Char('l')
             && key.modifiers == KeyModifiers::CONTROL
             && self.conversation_checklist_key().is_some()
+            && self.ctrl_l_is_checklist()
             && self
                 .composer_projection()
                 .is_some_and(|projection| projection.focused)
         {
             return self.open_notes_from_input();
+        }
+        if self.workspace_strip_enabled()
+            && self.talk_run_reader()
+            && key.code == KeyCode::Char('l')
+            && key.modifiers == KeyModifiers::CONTROL
+            && self.ctrl_l_is_checklist()
+        {
+            return self.open_notes();
         }
         if self.right_tab == super::shell::RightTab::Checklist
             && self.notes_overlay.is_some()
@@ -4879,6 +5115,7 @@ impl App {
         self.tab_hits.borrow_mut().clear();
         self.workspace_action_hits.borrow_mut().clear();
         self.cron_scope_hits.borrow_mut().clear();
+        self.held.clear_hits();
         self.workspace_strip_hits.borrow_mut().clear();
         self.selection_ink_regions.borrow_mut().clear();
         self.unread_hits.borrow_mut().clear();
@@ -5095,7 +5332,9 @@ impl App {
         })
         .flatten();
         let count_changed = count != self.unread_hover.replace(count);
-        let changed = unread_overlay_changed
+        let held_changed = self.held_hover((event.column, event.row).into());
+        let changed = held_changed
+            || unread_overlay_changed
             || chart_changed
             || notes_changed
             || resize_changed
@@ -5146,7 +5385,7 @@ impl App {
             _ => None,
         };
         if let Some(lines) = lines {
-            if self.shell.tab == super::shell::OpsTab::Digest
+            if self.shell.tab == super::shell::OpsTab::Activity
                 && self
                     .digest_allowance
                     .wheel((event.column, event.row).into(), lines > 0)
@@ -5168,15 +5407,24 @@ impl App {
     }
 
     pub fn mouse(&mut self, event: MouseEvent, now: Instant) -> Effect {
+        if self.terminal_rename.is_some() {
+            return self
+                .overlay_event(&Event::Mouse(event))
+                .unwrap_or(Effect::None);
+        }
         if event.kind == MouseEventKind::Moved {
             self.member_link_mouse(event);
             self.kept_replies_mouse(event);
+            self.keep_hover(event);
             self.move_pointer(event);
             return Effect::None;
         }
         // Only the visible lift owns the pointer.
         if self.moving.as_ref().is_some_and(|moving| moving.lifted()) {
             return Effect::None;
+        }
+        if let Some(effect) = self.keep_click(event) {
+            return effect;
         }
         if let Some(effect) = self.frame_mouse(event) {
             return effect;
@@ -5400,6 +5648,9 @@ impl App {
             return effect;
         }
         if !self.loading() && event.kind == MouseEventKind::Down(MouseButton::Left) {
+            if let Some(effect) = self.held_click((event.column, event.row).into()) {
+                return effect;
+            }
             let strip = self
                 .workspace_strip_hits
                 .borrow()
@@ -5525,7 +5776,7 @@ impl App {
         {
             return self.cycle_token_window();
         }
-        if self.shell.tab == super::shell::OpsTab::Orchestration
+        if self.shell.tab == super::shell::OpsTab::Activity
             && !self.modal_open()
             && let Some(effect) = self.orchestration_mouse(event)
         {
@@ -5542,8 +5793,7 @@ impl App {
         if let (MouseEventKind::Down(MouseButton::Left), Some(hit)) = (event.kind, tab) {
             let action = match hit.tab {
                 0 => crate::action::OpsUiAction::Agents,
-                1 => crate::action::OpsUiAction::DigestDashboard,
-                2 => crate::action::OpsUiAction::Orchestration,
+                1 => crate::action::OpsUiAction::Activity,
                 _ => return Effect::None,
             };
             self.focus = 0;
@@ -5609,7 +5859,7 @@ impl App {
     }
 
     pub(super) fn selected_read(&self) -> Option<super::refresh::SelectedRead> {
-        if self.shell.tab == super::shell::OpsTab::Orchestration && self.unread_overlay.is_none() {
+        if self.shell.tab == super::shell::OpsTab::Activity && self.unread_overlay.is_none() {
             return Some(super::refresh::SelectedRead::Orchestration(
                 self.orchestration.read(),
             ));
@@ -6230,7 +6480,11 @@ pub(crate) mod tests {
 
     #[test]
     fn composer_cut_copies_the_exact_selection_and_removes_only_that_range() {
-        for cut in [KeyModifiers::CONTROL, KeyModifiers::SUPER] {
+        for cut in [
+            KeyModifiers::CONTROL,
+            KeyModifiers::SUPER,
+            KeyModifiers::ALT,
+        ] {
             let mut app = workspace_composer();
             assert_eq!(press(&mut app, KeyCode::Enter), Effect::None);
             app.paste("keep e\u{301}界");
@@ -6243,7 +6497,10 @@ pub(crate) mod tests {
             release.kind = ratatui::crossterm::event::KeyEventKind::Release;
             assert_eq!(app.key(release), Effect::None);
             assert_eq!(
-                app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT)),
+                app.key(KeyEvent::new(
+                    KeyCode::Char('x'),
+                    KeyModifiers::ALT | KeyModifiers::CONTROL,
+                )),
                 Effect::None
             );
             assert!(matches!(
@@ -6255,6 +6512,21 @@ pub(crate) mod tests {
             assert_eq!(editor.as_str(), "keep ");
             assert_eq!(editor.selection(), 5..5);
         }
+    }
+
+    #[test]
+    fn authored_alt_x_keeps_precedence_over_cut() {
+        let mut app = workspace_composer();
+        composer_bindings(&mut app, "[bind]\nalt-x = 'refresh'\n");
+        assert_eq!(press(&mut app, KeyCode::Enter), Effect::None);
+        app.paste("keep 界");
+        app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        let before = app.input.as_ref().unwrap().text.clone();
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT)),
+            Effect::Refresh
+        );
+        assert_eq!(app.input.as_ref().unwrap().text, before);
     }
 
     #[test]
@@ -7555,7 +7827,7 @@ mod token_window_tests {
         assert_eq!(app.go("other".into()), Effect::None);
         assert_eq!(app.current.as_deref(), Some(super::super::ALL));
         app.workspace_action(crate::action::OpsUiAction::Agents);
-        app.workspace_action(crate::action::OpsUiAction::DigestDashboard);
+        app.workspace_action(crate::action::OpsUiAction::Activity);
         app.sample_home(Ok(&receipt), time + Duration::from_secs(10));
         assert_eq!(
             app.home_usage("product", time + Duration::from_secs(10))

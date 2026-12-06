@@ -9,7 +9,7 @@ export interface FoundationProps {
 
 /** <tmt-ui-pattern>: props from its schema, slots as nodes. */
 export interface PatternProps {
-  page?: "list-row" | "empty-state" | "status-line" | "tabs-row" | "list-controls" | "dense-table" | "fab-window" | "add-dialog" | "needs-you" | "work-band" | "sending-rows" | "loading-error" | "confirm-notify" | "blocks-document" | "blocks-insert" | "blocks-menu" | "blocks-drag" | "blocks-delete" | "blocks-selection";
+  page?: "list-row" | "empty-state" | "status-line" | "tabs-row" | "list-controls" | "dense-table" | "fab-window" | "add-dialog" | "needs-you" | "work-band" | "sending-rows" | "loading-error" | "confirm-notify" | "blocks-document" | "blocks-insert" | "blocks-menu" | "blocks-drag" | "blocks-delete" | "blocks-selection" | "shell" | "page-layouts" | "responsive";
   children?: ReactNode;
 }
 
@@ -129,7 +129,7 @@ export interface BlockDocumentProps {
 /** <tmt-ui-block>: props from its schema, slots as nodes. */
 export interface BlockProps {
   label?: string;
-  kind?: "heading" | "text" | "list-item" | "todo" | "table" | "card" | "callout" | "code";
+  kind?: "heading" | "text" | "quote" | "divider" | "list-item" | "todo" | "table" | "card" | "callout" | "code";
   state?: "idle" | "hover" | "selected" | "dragging";
   selected?: boolean;
   readonly?: boolean;
@@ -155,6 +155,18 @@ export interface HeadingBlockProps {
   children?: ReactNode;
 }
 
+/** <tmt-ui-quote-block>: props from its schema, slots as nodes. */
+export interface QuoteBlockProps {
+
+  children?: ReactNode;
+}
+
+/** <tmt-ui-divider-block>: props from its schema, slots as nodes. */
+export interface DividerBlockProps {
+
+  children?: ReactNode;
+}
+
 /** <tmt-ui-text-block>: props from its schema, slots as nodes. */
 export interface TextBlockProps {
   tone?: "default" | "muted";
@@ -175,6 +187,7 @@ export interface TodoProps {
   assignee?: string;
   due?: string;
   overdue?: boolean;
+  indent?: "0" | "1" | "2";
   children?: ReactNode;
 }
 
@@ -193,6 +206,8 @@ export interface CardBlockProps {
   variant?: "card" | "section";
   heading?: string;
   meta?: string;
+  collapsible?: boolean;
+  collapsed?: boolean;
   children?: ReactNode;
 }
 
@@ -267,7 +282,8 @@ export interface ChartBlockProps {
 export interface MockupBlockProps {
   system?: string;
   lock?: string;
-  preset?: "390" | "1440" | "custom";
+  preset?: "auto" | "390" | "1440" | "custom";
+  theme?: "light" | "dark" | "both";
   width?: string;
   height?: string;
   "toolbar-labels"?: string;
@@ -569,6 +585,7 @@ export interface DialogDrawerPanelProps {
 /** <tmt-ui-shell>: props from its schema, slots as nodes. */
 export interface ShellProps {
   items?: string;
+  open?: boolean;
   children?: ReactNode;
 }
 

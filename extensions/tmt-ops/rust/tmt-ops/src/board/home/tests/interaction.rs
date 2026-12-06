@@ -366,24 +366,36 @@ fn flat_header_words_counts_and_missing_evidence_are_text_while_marks_keep_roles
             theme: Theme::new(base),
             depth,
         };
-        let line = paint::summary(app.view.as_ref().unwrap().home.as_ref().unwrap(), 160, look);
+        use tmt_cli_style::Glyphs;
+        let home = app.view.as_ref().unwrap().home.as_ref().unwrap();
         let fg = |role| look.role(role).fg.unwrap_or_default();
         let mut terminal = Terminal::new(TestBackend::new(160, 1)).unwrap();
-        terminal
-            .draw(|frame| frame.render_widget(Paragraph::new(line), frame.area()))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let text = buffer
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
-        for word in ["Agents", "blocked", "idle"] {
-            let x = text[..text.find(word).unwrap()].width() as u16;
-            assert_eq!(buffer[(x, 0)].fg, fg(Role::Text), "{word}");
+        for (glyphs, marks) in [
+            (Glyphs::Unicode, ["●", "◌", "✕"]),
+            (Glyphs::Ascii, ["*", ".", "x"]),
+        ] {
+            let line = paint::summary(home, 160, look, glyphs);
+            terminal
+                .draw(|frame| frame.render_widget(Paragraph::new(line), frame.area()))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let text = buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            for word in ["Agents", "blocked", "idle"] {
+                let x = text[..text.find(word).unwrap()].width() as u16;
+                assert_eq!(buffer[(x, 0)].fg, fg(Role::Text), "{word}");
+            }
+            for (mark, role) in marks
+                .into_iter()
+                .zip([Role::Working, Role::Muted, Role::Blocked])
+            {
+                let x = text[..text.find(mark).unwrap()].width() as u16;
+                assert_eq!(buffer[(x, 0)].fg, fg(role), "{glyphs:?}: {mark}");
+            }
         }
-        let x = text[..text.find("✗").unwrap()].width() as u16;
-        assert_eq!(buffer[(x, 0)].fg, fg(Role::Blocked));
         let usage = header_usage();
         let line = paint::usage(&usage, 160, look).unwrap();
         terminal
@@ -559,7 +571,7 @@ fn names_that_are_not_stable_ids_never_reach_the_scene_identity() {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             assert!(
-                text.contains("● 1 online") && text.contains("Agents"),
+                text.contains("✓ 1 online") && text.contains("Agents"),
                 "{squad:?}/{width}"
             );
             assert!(!text.contains('\n') && !text.contains('\t'));

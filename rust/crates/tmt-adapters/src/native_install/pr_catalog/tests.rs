@@ -215,3 +215,29 @@ fn application_schema_accepts_the_bounded_source_closure_and_refuses_overflow() 
         );
     }
 }
+
+#[test]
+fn a_catalog_needs_the_three_supported_targets_and_tolerates_an_older_intel_candidate() {
+    // The frozen fixture predates the Intel Mac drop (#7273): it still carries Intel.
+    let original: Value = serde_json::from_slice(FIXTURE).unwrap();
+    let catalog = parse(FIXTURE).unwrap();
+    assert!(
+        catalog
+            .candidates
+            .iter()
+            .any(|candidate| candidate.target == RETIRED_TARGET)
+    );
+    let without = |target: &str| {
+        let mut catalog = original.clone();
+        catalog["candidates"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|candidate| candidate["target"] != target);
+        serde_json::to_vec(&catalog).unwrap()
+    };
+    // Current releases list only the three supported targets.
+    assert_eq!(parse(&without(RETIRED_TARGET)).unwrap().candidates.len(), 3);
+    for target in TARGETS {
+        assert!(parse(&without(target)).is_err(), "{target} is required");
+    }
+}

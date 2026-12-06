@@ -125,7 +125,7 @@ pub(super) struct Sent {
     /// Only the listed preview survives: the full prompt is no longer retained.
     pub truncated: bool,
     pub capture: Option<Capture>,
-    pub message_state_label: Option<String>,
+    pub message_state: Option<crate::requests::DeliveryFeedback>,
     /// Core's `canSendNow` from the same `messageState` as the label.
     pub can_send_now: bool,
     /// Core's `messageState.state == "working"`, from the same `messageState` as the label.
@@ -150,10 +150,15 @@ pub(super) enum Capture {
     NoAnswer,
 }
 impl Capture {
-    pub(super) fn delivery_fallback(&self) -> &'static str {
+    pub(super) fn delivery_fallback(&self) -> crate::requests::DeliveryFeedback {
+        use crate::requests::{DeliveryFeedback, FeedbackState};
         match self {
-            Self::Pending | Self::Bound => "⠹ working…",
-            Self::Answered { .. } | Self::NoAnswer => "✓ delivered",
+            Self::Pending | Self::Bound => {
+                DeliveryFeedback::new(FeedbackState::Working, "working…")
+            }
+            Self::Answered { .. } | Self::NoAnswer => {
+                DeliveryFeedback::new(FeedbackState::Delivered, "delivered")
+            }
         }
     }
 
@@ -399,7 +404,7 @@ impl App {
                     text: send["text"].as_str()?.into(),
                     truncated: send["truncated"].as_bool().unwrap_or(false),
                     capture: Capture::read(send),
-                    message_state_label: crate::requests::message_state_label(send),
+                    message_state: crate::requests::message_state(send),
                     can_send_now: crate::requests::can_send_now(send),
                     working: crate::requests::is_working(send),
                     keep_reply: crate::board::kept_replies::KeepReplyMark::from_wire(
@@ -795,7 +800,7 @@ impl App {
             if let Some(reason) = reason
                 && self.kept_replies.notified_unkept.insert(request.to_owned())
             {
-                self.set_notice(Some(format!("Reply not kept: {reason}. ^T retries.")), true);
+                self.set_notice(Some(format!("Reply not kept: {reason}.")), true);
             }
         }
         self.row_details.agent_sent.push((key, sent));

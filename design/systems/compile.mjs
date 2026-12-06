@@ -56,6 +56,16 @@ function tokensCss() {
  * page root, and its theme is the frame's `data-theme`. */
 function pageUiCss() {
   const css = readFileSync(join(repo, 'design/browser-ui/generated/ui.css'), 'utf8');
+  // A stage with a theme of its own (`data-theme` on an element inside the page) gets that theme's
+  // static tokens, but the island variables derived from them were resolved once at the root and
+  // inherit as the root's values: an outline badge in a dark stage painted the light page's text
+  // (#7244). Each themed element derives them again from its own tokens.
+  const base = /^\[data-tmt-ui\] \{([^}]*)\}/m.exec(stripComments(css));
+  if (!base) throw new Error('ui.css: the island variables block moved');
+  const derived = base[1]
+    .split(';')
+    .map((declaration) => declaration.trim())
+    .filter((declaration) => declaration.includes('var(--tmt-ui-'));
   const scoped = stripComments(css)
     .replaceAll("[data-tmt-ui]:not([data-tmt-theme='light'])", ":root:not([data-theme='light'])")
     .replaceAll("[data-tmt-ui][data-tmt-theme='system']", ':root')
@@ -63,7 +73,7 @@ function pageUiCss() {
     .replaceAll("[data-tmt-ui][data-tmt-theme='dark']", ":root[data-theme='dark']")
     .replaceAll('[data-tmt-ui]', ':root')
   if (/data-tmt-ui|data-tmt-theme/.test(scoped)) throw new Error('ui.css: an island selector was left');
-  return scoped;
+  return `${scoped}\n[data-theme]:not(:root){${derived.join(';')}}`;
 }
 
 /** Keep nested stages' UI theme variables local, including stages opposite the page theme. */

@@ -35,13 +35,14 @@ export function unconfirmedDrafts(
 export function savedDrafts(
   drafts: ReadonlyMap<string, ComposerEdit>,
   threads: readonly ThreadView[] | undefined,
+  activeDraft?: string,
 ): SavedDraft[] {
   const live = new Set(
     (threads ?? []).filter((t) => !t.deleted).map((t) => `${t.ref.writer}:${t.ref.id}`),
   );
   const result: SavedDraft[] = [];
   for (const [key, edit] of drafts) {
-    if (key.startsWith('unconfirmed:')) continue;
+    if (key === activeDraft || key.startsWith('unconfirmed:')) continue;
     if (key === CHAT_DRAFT || !persistable(edit)) continue;
     if (key.startsWith('{')) {
       try {

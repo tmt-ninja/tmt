@@ -114,7 +114,7 @@ thread comment and a person Resolve, then attempts to notify only the named agen
 notification can be unavailable or uncertain; do not infer delivery from the read state, and do
 not automatically resend. Read the ordinary thread with `tmt colab threads PAGE --json`.
 Use `&read=<full UUID>` after the path in an owner/paired fragment.
-This is only navigation, never admission. Do not put it into a hosted reader link or remove a
+This is only navigation, never admission. Do not put it into a shared reader link or remove a
 reader seed to manufacture an owner link.
 
 The [recommended-reading contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#recommended-reading)

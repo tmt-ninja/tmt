@@ -41,7 +41,9 @@ pub(crate) fn open_connection(serving: &Serving, file: &str) -> Result<Connectio
 pub struct Store {
     pub(crate) connection: Connection,
     pub(crate) data_root: std::path::PathBuf,
-    pub(crate) carrier_capacity: i64,
+    /// Grant reads, so a test can count what a pass reads.
+    #[cfg(test)]
+    pub(crate) grant_reads: std::sync::atomic::AtomicUsize,
 }
 /// Stable per-machine identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,20 +97,14 @@ impl Store {
     }
     /// Opening requires the held serve lock: there is never a second opener.
     pub fn open(serving: &Serving) -> Result<Self, RemoteError> {
-        Self::open_with_carrier_capacity(serving, crate::journal::OPERATIONS)
-    }
-    pub(crate) fn open_with_carrier_capacity(
-        serving: &Serving,
-        carrier_capacity: i64,
-    ) -> Result<Self, RemoteError> {
         let layout = serving.layout();
         let mut connection = open_connection(serving, "remote.db")?;
         migrate(&mut connection, &MIGRATIONS)?;
         // The held serving lease proves there is no surviving memory ceremony.
-        crate::invitations::history::interrupt(&connection, crate::pairing::now_ms()?)?;
         Ok(Self {
             connection,
-            carrier_capacity,
+            #[cfg(test)]
+            grant_reads: Default::default(),
             data_root: layout
                 .directory
                 .parent()
@@ -471,6 +467,9 @@ impl Store {
         Ok(member_id)
     }
     pub fn grant(&self, client_id: &str) -> Result<Option<Grant>, RemoteError> {
+        #[cfg(test)]
+        self.grant_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match self.connection.query_row(
             &format!("SELECT {GRANT_COLUMNS} FROM grants WHERE client_id = ?1"),
             [client_id],
@@ -678,12 +677,6 @@ pub(crate) fn revoke_in(
     connection
         .execute(
             "DELETE FROM settings_designation WHERE client_id=?1",
-            [client_id],
-        )
-        .map_err(database)?;
-    connection
-        .execute(
-            "UPDATE cloud_peer_routes SET revoked=1,pending=1 WHERE client_id=?1 AND revoked=0",
             [client_id],
         )
         .map_err(database)?;
@@ -1217,7 +1210,7 @@ mod tests {
         let mut store = Store {
             connection,
             data_root: root.clone(),
-            carrier_capacity: crate::journal::OPERATIONS,
+            grant_reads: Default::default(),
         };
         store.machine().unwrap();
         let grant = Grant {

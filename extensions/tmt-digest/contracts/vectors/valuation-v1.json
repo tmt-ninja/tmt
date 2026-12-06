@@ -1,6 +1,6 @@
 {
   "contract": "../digest-v1.md#valuation",
-  "description": "Independent quote/ratio results. Standard list rates per token class verified 2026-11-27 on each row's source page; these are list-price estimates, not bills. tokens.input is Core's input count, which includes cached input and cache writes; cacheWrite null means the source reported none. The weighted-members case sums (100 avoided,100 observed) and (100 avoided,900 observed), never averages 50% and 10%. The mismatched-pricing-versions case is never summed: the total is unavailable and consumers say the prices differ.",
+  "description": "Independent quote/ratio results. Standard list rates per token class verified 2026-11-27 on each row's source page; these are list-price estimates, not bills. tokens.input is Core's input count, which includes cached input and cache writes; cacheWrite null means the source reported none. The weighted-members case sums (100 avoided,100 observed) and (100 avoided,900 observed), never averages 50% and 10%. The mismatched-pricing-versions case is never summed: the total is unavailable and consumers say the prices differ. tokens.cacheWrite1h is the part of cacheWrite written for one hour (absent is 0); an Anthropic model prices it at twice its input rate and the rest of cacheWrite at the cacheWrite rate.",
   "quotes": [
     {
       "name": "openai-sol",
@@ -22,13 +22,15 @@
           "uncachedInput": 2700,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 200000,
           "cacheWrite": 2500000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -54,13 +56,15 @@
           "uncachedInput": 2700,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2500000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -86,13 +90,15 @@
           "uncachedInput": 2700,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 4000000,
           "cachedInput": 200000,
           "cacheWrite": 5000000,
-          "output": 20000000
+          "output": 20000000,
+          "cacheWrite1h": 8000000
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -118,13 +124,15 @@
           "uncachedInput": 2700,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2500000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": 4000000
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -150,13 +158,15 @@
           "uncachedInput": 0,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2500000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -254,13 +264,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 500000,
           "cachedInput": 50000,
           "cacheWrite": 500000,
-          "output": 3000000
+          "output": 3000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -286,13 +298,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 250000,
           "cachedInput": 25000,
           "cacheWrite": 250000,
-          "output": 1500000
+          "output": 1500000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -318,13 +332,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 200000,
           "cacheWrite": 2000000,
-          "output": 12000000
+          "output": 12000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -350,13 +366,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 300000,
           "cachedInput": 30000,
           "cacheWrite": 300000,
-          "output": 2500000
+          "output": 2500000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -382,13 +400,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 750000,
           "cachedInput": 75000,
           "cacheWrite": 750000,
-          "output": 3750000
+          "output": 3750000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -414,13 +434,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 750000,
           "cachedInput": 75000,
           "cacheWrite": 750000,
-          "output": 3750000
+          "output": 3750000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -446,13 +468,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2000000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -478,13 +502,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 750000,
           "cachedInput": 75000,
           "cacheWrite": 750000,
-          "output": 3750000
+          "output": 3750000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -510,13 +536,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 750000,
           "cachedInput": 75000,
           "cacheWrite": 750000,
-          "output": 3750000
+          "output": 3750000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -542,13 +570,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 750000,
           "cachedInput": 75000,
           "cacheWrite": 750000,
-          "output": 3750000
+          "output": 3750000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -574,13 +604,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2000000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -606,13 +638,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2000000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -638,13 +672,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2000000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -718,13 +754,15 @@
           "uncachedInput": 2700,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2500000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -750,13 +788,15 @@
           "uncachedInput": 2700,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 8000000,
           "cachedInput": 400000,
           "cacheWrite": 10000000,
-          "output": 40000000
+          "output": 40000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -782,13 +822,15 @@
           "uncachedInput": 300000,
           "cachedInput": 600000,
           "cacheWrite": 100000,
-          "output": 50000
+          "output": 50000,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 4000000,
           "cachedInput": 200000,
           "cacheWrite": 5000000,
-          "output": 20000000
+          "output": 20000000,
+          "cacheWrite1h": 8000000
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -814,13 +856,15 @@
           "uncachedInput": 600000,
           "cachedInput": 400000,
           "cacheWrite": null,
-          "output": 10000
+          "output": 10000,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2500000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": true,
         "lowerBoundReason": "cache_write_unreported"
@@ -846,13 +890,15 @@
           "uncachedInput": 1000000,
           "cachedInput": 0,
           "cacheWrite": null,
-          "output": 1000
+          "output": 1000,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2000000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -878,13 +924,15 @@
           "uncachedInput": 2,
           "cachedInput": 20,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 250000,
           "cachedInput": 25000,
           "cacheWrite": 250000,
-          "output": 1500000
+          "output": 1500000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -922,13 +970,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 2000000,
           "cachedInput": 100000,
           "cacheWrite": 2000000,
-          "output": 10000000
+          "output": 10000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -954,13 +1004,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 4000000,
           "cachedInput": 200000,
           "cacheWrite": 4000000,
-          "output": 20000000
+          "output": 20000000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -986,13 +1038,15 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 1500000,
           "cachedInput": 150000,
           "cacheWrite": 1500000,
-          "output": 7500000
+          "output": 7500000,
+          "cacheWrite1h": null
         },
         "lowerBound": false,
         "lowerBoundReason": null
@@ -1018,13 +1072,50 @@
           "uncachedInput": 2000,
           "cachedInput": 0,
           "cacheWrite": 0,
-          "output": 0
+          "output": 0,
+          "cacheWrite1h": 0
         },
         "usdMicrosPerMillion": {
           "input": 750000,
           "cachedInput": 75000,
           "cacheWrite": 750000,
-          "output": 3750000
+          "output": 3750000,
+          "cacheWrite1h": null
+        },
+        "lowerBound": false,
+        "lowerBoundReason": null
+      }
+    },
+    {
+      "name": "anthropic-one-hour-writes",
+      "model": "claude-opus-5-5",
+      "observedAtMs": 1000,
+      "tokens": {
+        "input": 1000000,
+        "cached": 600000,
+        "cacheWrite": 100000,
+        "cacheWrite1h": 80000,
+        "output": 50000
+      },
+      "expected": {
+        "usdMicros": 3060000,
+        "modelId": "claude-opus-5-5",
+        "modelObservedAtMs": 1000,
+        "pricingVersion": "2026-11-27",
+        "effectiveFrom": null,
+        "tokens": {
+          "uncachedInput": 300000,
+          "cachedInput": 600000,
+          "cacheWrite": 100000,
+          "cacheWrite1h": 80000,
+          "output": 50000
+        },
+        "usdMicrosPerMillion": {
+          "input": 4000000,
+          "cachedInput": 200000,
+          "cacheWrite": 5000000,
+          "cacheWrite1h": 8000000,
+          "output": 20000000
         },
         "lowerBound": false,
         "lowerBoundReason": null

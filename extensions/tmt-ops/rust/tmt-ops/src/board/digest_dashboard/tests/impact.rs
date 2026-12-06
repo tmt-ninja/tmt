@@ -158,20 +158,10 @@ fn install_chart(app: &mut App, scene: &str, now: u64) {
         Delivery,
         model::{Point, WindowSeries},
     };
-    let window = if scene == "digest-chart-month" {
-        DigestWindow::Month
-    } else {
-        DigestWindow::Day
-    };
-    let bucket = if window == DigestWindow::Month {
-        86_400_000
-    } else {
-        3_600_000
-    };
-    let count = if window == DigestWindow::Month {
-        30
-    } else {
-        24
+    let (window, bucket, count) = match scene {
+        "digest-chart-week" => (DigestWindow::Week, 86_400_000, 7),
+        "digest-chart-month" => (DigestWindow::Month, 86_400_000, 30),
+        _ => (DigestWindow::Day, 3_600_000, 24),
     };
     let from = now - window.range().milliseconds();
     let mut report = super::super::metrics::report(app).unwrap().clone();
@@ -283,42 +273,18 @@ fn install_chart(app: &mut App, scene: &str, now: u64) {
             tmt_ops::cron::ClockStatus::NoClock,
         )));
     }
-    if scene == "digest-inline-mode" {
-        let choose = crate::labels::Choose::parse("digest", &serde_json::json!({"kind":"choose","argv":["digest",MEMBER,"{value}"],"current":"default","options":[{"label":"Use default","value":"default"},{"label":"Auto","value":"auto"},{"label":"Off","value":"off"}]})).unwrap();
-        app.digest_inline = Some(crate::board::digest::Inline {
-            target: app.workspace.selected.clone().unwrap(),
-            granted: Some(crate::board::digest::Granted {
-                ask: crate::board::digest::Ask {
-                    squad: "product".into(),
-                    member: "worker".into(),
-                    choose,
-                },
-                actor: crate::management::ManagementActor {
-                    id: "user".into(),
-                    name: "User".into(),
-                },
-            }),
-            field: 0,
-            mode: 0,
-            caps: Some((300_000, 5)),
-            visible: Default::default(),
-        });
-    }
 }
 
 #[test]
 fn digest_redesign_chart_join_preserves_gaps_clock_alignment_and_cache_identity() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = capture_case("digest-chart-gaps", crate::look::Look::default());
-    let first = super::super::chart_buckets(&app);
+    let first = super::super::chart_bars(&app);
     assert!(first[0].used.is_some() && first[0].saved.is_some());
     assert!(first[2].used.is_none());
     assert!(first[3].saved.is_none());
     select_worker(&mut app);
-    assert!(std::rc::Rc::ptr_eq(
-        &first,
-        &super::super::chart_buckets(&app)
-    ));
+    assert!(std::rc::Rc::ptr_eq(&first, &super::super::chart_bars(&app)));
     let mut report = super::super::metrics::report(&app).unwrap().clone();
     report.seats[0].window_series.as_mut().unwrap().from_ms += 1;
     app.usage_report
@@ -326,23 +292,9 @@ fn digest_redesign_chart_join_preserves_gaps_clock_alignment_and_cache_identity(
             since: TokRange::Day,
             result: Ok(report),
         });
-    let shifted = super::super::chart_buckets(&app);
+    let shifted = super::super::chart_bars(&app);
     assert!(!std::rc::Rc::ptr_eq(&first, &shifted));
     assert!(shifted.iter().all(|point| point.used.is_none()));
-}
-
-#[test]
-fn digest_redesign_delivery_eligibility_is_a_countdown_and_null_delivery_is_hidden() {
-    let _no_commands = crate::runner::forbid_commands();
-    let mut app = capture_case("digest-chart-day", crate::look::Look::default());
-    let now = app.labels.digest().unwrap().0.observed_at_ms;
-    let panel = super::super::details::panel_text(&app, now, app.selected_row()).join("\n");
-    assert!(panel.contains("next eligible in 1 min"), "{panel}");
-    assert!(panel.contains("8 → 2"));
-    assert!(panel.contains("unattributed"));
-    app.labels = crate::labels::Supplied::from_document("digest", &valued_document(), false);
-    let panel = super::super::details::panel_text(&app, now, app.selected_row()).join("\n");
-    assert!(!panel.contains("last "));
 }
 
 /// The summary rows alone, as a `width`×`height` string per line.
@@ -364,7 +316,7 @@ fn both_totals_units_keep_independent_coverage_and_money_never_enters_the_chart(
     for scene in SCENES.iter().filter(|scene| **scene != "impact-basis") {
         let mut app = capture_case(scene, crate::look::Look::default());
         let shown = paint(&mut app, 160, 50);
-        for label in ["Range", "█ used  █ saved", "Saved ·", "Models", "Timers"] {
+        for label in ["Range", "Saved    ", "TOK saved", "Agents by TOK", "Rules"] {
             assert!(shown.contains(label), "{scene}: {label}: {shown}");
         }
         let sum = super::super::savings(&app);
@@ -376,10 +328,21 @@ fn both_totals_units_keep_independent_coverage_and_money_never_enters_the_chart(
         }
         app.digest_cost = true;
         let compact = summary_lines(&app, 160, 3);
-        assert!(compact[1].contains("Window list-price equivalent"));
-        assert!(compact[1].contains("not a bill"));
+        let cost = crate::board::savings::savings_value(&sum, crate::config::SavingsUnit::Cost);
+        if let Some(estimate) = cost.0 {
+            let amount = estimate.strip_suffix(" at list price").unwrap();
+            assert!(compact[1].starts_with(&format!("{amount} saved")));
+            assert!(compact[1].contains("list price"), "{scene}: {}", compact[1]);
+        } else {
+            assert!(compact[1].contains("TOK saved"), "{scene}: {}", compact[1]);
+            assert!(!compact[1].contains('$'), "{scene}: {}", compact[1]);
+        }
         let full = summary_lines(&app, 160, 8);
-        assert!(full[1].contains("█ used  █ saved") && !full[1].contains("used $"));
+        assert!(full[3].starts_with("Used ") && full[4].starts_with("Saved "));
+        assert!(
+            full[2..7].iter().all(|row| !row.contains('$')),
+            "{scene}: {full:?}"
+        );
     }
 }
 
@@ -454,7 +417,7 @@ fn impact_click(app: &App, choice: &Choice) -> ratatui::crossterm::event::MouseE
 fn painted_impact_controls_activate_through_the_digest_mouse_route() {
     let _no_commands = crate::runner::forbid_commands();
     for width in [80, 160] {
-        for choice in [Choice::DigestWindowMenu, Choice::DigestBasis] {
+        for choice in [Choice::DigestWindowMenu, Choice::DigestBarsMenu] {
             let mut app = capture_case("impact-complete", crate::look::Look::default());
             let selected = app.workspace.selected.clone();
             paint(&mut app, width, 32);
@@ -466,10 +429,9 @@ fn painted_impact_controls_activate_through_the_digest_mouse_route() {
                     Some("Digest window"),
                     "the painted window chip must open its menu on Digest"
                 ),
-                Choice::DigestBasis => assert!(
-                    app.estimate_basis.is_some(),
-                    "the painted Basis button must open its evidence"
-                ),
+                Choice::DigestBarsMenu => {
+                    assert!(app.menu.is_some(), "the bars chip opens its menu")
+                }
                 _ => unreachable!(),
             }
             assert_eq!(app.workspace.selected, selected);
@@ -482,7 +444,7 @@ fn painted_impact_controls_activate_through_the_digest_mouse_route() {
 #[test]
 fn painted_impact_controls_keep_search_loading_overlay_and_geometry_fences() {
     let _no_commands = crate::runner::forbid_commands();
-    for choice in [Choice::DigestWindowMenu, Choice::DigestBasis] {
+    for choice in [Choice::DigestWindowMenu, Choice::DigestBarsMenu] {
         for fence in ["search", "loading", "overlay", "invalidated", "tab-change"] {
             let mut app = capture_case("impact-complete", crate::look::Look::default());
             paint(&mut app, 160, 32);
@@ -530,18 +492,15 @@ fn basis_opens_the_evidence_modal_and_leaves_hidden_details_hidden() {
 }
 
 #[test]
-fn the_single_panel_has_amounts_once_and_provenance_stays_in_estimate_basis() {
+fn activity_amounts_keep_provenance_in_estimate_basis() {
     use super::super::details;
     let mut app = valued_board();
     press(&mut app, '2');
     select_worker(&mut app);
     let row = app.selected_row();
-    let panel = details::panel_text(&app, 121_000, row).join("\n");
     let evidence = details::evidence(&app, 121_000, row).join("\n");
-    for amount in ["18.2k", "18%"] {
-        assert_eq!(panel.matches(amount).count(), 1, "{panel}");
-        assert!(!evidence.contains(amount));
-    }
+    assert!(!evidence.contains("18.2k"));
+    assert!(!evidence.contains("18%"));
     for fact in [
         "$2.00 per 1M",
         "price table 2026-10-14",
@@ -550,20 +509,7 @@ fn the_single_panel_has_amounts_once_and_provenance_stays_in_estimate_basis() {
         details::METHOD,
     ] {
         assert!(evidence.contains(fact), "{evidence}");
-        assert!(!panel.contains(fact));
     }
-    assert!(panel.contains("inherited from workspace"));
-}
-
-#[test]
-fn selected_row_and_panel_share_the_digest_percent() {
-    let mut app = capture_case("digest-spec", crate::look::Look::default());
-    select_worker(&mut app);
-    let sum = super::super::metrics::savings(&app, &[MEMBER]);
-    let list = super::super::table::saved(&sum, SavingsUnit::Percent);
-    assert_ne!(list, "—");
-    let panel = super::super::details::panel_text(&app, 121_000, app.selected_row()).join("\n");
-    assert!(panel.contains(&format!("{list} of input")), "{panel}");
 }
 
 #[test]
@@ -615,29 +561,66 @@ fn money_never_skips_an_unfit_context_field() {
     }
 }
 
+/// The keyboard walk over the Activity chart at each layout width: ←→ moves a drawn
+/// marker one bar, the line below names that bar, and the marker stops at both ends.
 #[test]
-fn chart_axis_stays_inside_the_plot_and_shows_the_selected_window() {
+fn activity_chart_names_the_picked_bar_and_arrows_stop_at_the_ends() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let _no_commands = crate::runner::forbid_commands();
-    let mut app = capture_case("digest-chart-day", crate::look::Look::default());
-    for (window, start, middle) in [
-        (DigestWindow::Day, "−24h", "−12h"),
-        (DigestWindow::Week, "−7d", "−3.5d"),
-        (DigestWindow::Month, "−30d", "−15d"),
+    let named = |shown: &str| -> String {
+        let line = shown
+            .lines()
+            .find(|line| line.contains("· used "))
+            .unwrap_or_else(|| panic!("no bar line: {shown}"));
+        let start = line[..line.find("· used ").unwrap()].rfind("▸ ").unwrap();
+        line[start..].trim_end().to_owned()
+    };
+    for (scene, window, bars, word) in [
+        ("digest-chart-day", DigestWindow::Day, 24, "hour"),
+        ("digest-chart-week", DigestWindow::Week, 7, "day"),
+        ("digest-chart-month", DigestWindow::Month, 30, "day"),
     ] {
-        app.digest_window = window;
-        for width in [100, 120, 160] {
-            let rows = summary_lines(&app, width, 8);
-            let axis = &rows[4];
+        for width in [240, 160, 100] {
+            let mut app = capture_case(scene, crate::look::Look::default());
+            assert_eq!(app.digest_window(), window);
+            app.orchestration.section = crate::board::orchestration::Section::Chart;
+            let shown = paint(&mut app, width, 40);
             assert!(
-                axis.contains(start) && axis.contains(middle) && axis.contains("now"),
-                "{window:?} {width}: {axis}"
+                !shown.to_lowercase().contains("bucket"),
+                "{scene} {width}: {shown}"
             );
-            if width >= 120 {
-                assert!(
-                    axis.chars().skip((width - 40) as usize).all(|c| c == ' '),
-                    "{axis}"
-                );
+            assert!(
+                shown.contains(&format!("←→ {word}")),
+                "{scene} {width}: {shown}"
+            );
+            assert_eq!(app.orchestration.chart_bars.get(), bars, "{scene} {width}");
+            assert!(shown.contains('▲'), "{scene} {width}: marker");
+            let latest = named(&shown);
+            let mut seen = vec![latest.clone()];
+            for code in [KeyCode::Left, KeyCode::Right] {
+                for _ in 0..bars + 2 {
+                    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+                    let shown = paint(&mut app, width, 40);
+                    assert!(shown.contains('▲'), "{scene} {width}: marker drawn");
+                    seen.push(named(&shown));
+                }
+                let end = if code == KeyCode::Left { 0 } else { bars - 1 };
+                assert_eq!(app.orchestration.bar, Some(end), "{scene} {width}: stops");
             }
+            // Each step left named a different bar until the first; then it stayed.
+            let left = &seen[..bars + 3];
+            assert_eq!(
+                left.iter().collect::<std::collections::BTreeSet<_>>().len(),
+                bars,
+                "{scene} {width}: {left:?}"
+            );
+            assert_eq!(seen.last(), Some(&latest), "{scene} {width}");
+            app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            assert_ne!(
+                app.orchestration.focus(),
+                crate::board::orchestration::Section::Chart,
+                "{scene} {width}: Tab leaves the chart"
+            );
         }
     }
 }
@@ -646,10 +629,9 @@ fn chart_axis_stays_inside_the_plot_and_shows_the_selected_window() {
 fn review_scenes_prove_unavailable_zero_timer_and_all_scope() {
     let _no_commands = crate::runner::forbid_commands();
     for (scene, expected) in [
-        ("digest-zero-and-no-source", "no usage source"),
-        ("digest-populated-timer", "check status"),
-        ("digest-all-readonly", "all · 1d"),
-        ("digest-dollar-totals", "█ used  █ saved"),
+        ("digest-zero-and-no-source", "data incomplete"),
+        ("digest-all-readonly", "Agents by TOK"),
+        ("digest-dollar-totals", "Saved    "),
     ] {
         let mut app = capture_case(scene, crate::look::Look::default());
         let shown = paint(&mut app, 160, 50);
@@ -774,9 +756,9 @@ pub(in crate::board) fn spec_fixture(look: crate::look::Look) -> crate::board::a
         result: Ok(report),
     });
     app.limits = Some(
-        [("claude", 65.0), ("codex", 46.0)]
+        [("claude", 65.0, 0.3), ("codex", 46.0, 4.0)]
             .into_iter()
-            .map(|(name, left)| Standing {
+            .map(|(name, left, per_hour)| Standing {
                 current: None,
                 provider: Provider::named(name),
                 latest: Some(Reading {
@@ -789,7 +771,12 @@ pub(in crate::board) fn spec_fixture(look: crate::look::Look) -> crate::board::a
                 }),
                 burn: Some(0.4),
                 trend: None,
-                rates: Rates::measured(Some(4.0), Some(3.0), Some(2.0), Some(1.0)),
+                rates: Rates::measured(
+                    Some(per_hour),
+                    Some(per_hour),
+                    Some(per_hour),
+                    Some(per_hour),
+                ),
             })
             .collect(),
     );
@@ -817,73 +804,6 @@ fn populated_spec_fixture_draws_in_each_look_and_small_viewports() {
             assert!(shown.contains("Digest"), "{name} {width}x{height}: {shown}");
         }
     }
-}
-
-#[test]
-fn spec_panel_keeps_delivery_savings_models_and_timer_at_160_by_36() {
-    let mut app = spec_fixture(crate::look::Look::default());
-    let shown = paint(&mut app, 160, 36);
-    for section in ["Delivery", "Saved ·", "Models ·", "Timers", "check status"] {
-        assert!(shown.contains(section), "missing {section}: {shown}");
-    }
-}
-
-#[test]
-fn compressed_activity_keeps_a_mixed_observed_and_missing_pair() {
-    use ratatui::{Terminal, backend::TestBackend};
-    let look = crate::board::home::tests::oracle::looks()
-        .into_iter()
-        .find(|(name, _)| *name == "NO_COLOR")
-        .unwrap()
-        .1;
-    let mut app = spec_fixture(look);
-    let report = super::super::metrics::report(&app).unwrap();
-    let points = &report
-        .seat(MEMBER)
-        .unwrap()
-        .window_series
-        .as_ref()
-        .unwrap()
-        .points;
-    let pair = points
-        .chunks(2)
-        .position(|hours| {
-            hours.iter().any(|hour| hour.complete && hour.tokens > 0)
-                && hours.iter().any(|hour| !hour.complete)
-        })
-        .expect("fixture needs a mixed pair");
-    let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
-    terminal
-        .draw(|frame| {
-            crate::board::view::prepare(&mut app, frame.area());
-            crate::board::view::render(frame, &app);
-        })
-        .unwrap();
-    let buffer = terminal.backend().buffer();
-    let lines = buffer
-        .content
-        .chunks(160)
-        .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
-        .collect::<Vec<_>>();
-    let header = lines
-        .iter()
-        .position(|row| row.contains("AGENT") && row.contains("ACTIVITY"))
-        .unwrap();
-    let x = lines[header].find("ACTIVITY").unwrap();
-    let y = (header + 1..lines.len())
-        .find(|y| {
-            buffer.content[*y * 160..*y * 160 + x]
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>()
-                .contains("tui-1")
-        })
-        .unwrap();
-    let symbol = buffer[(x as u16 + pair as u16, y as u16)].symbol();
-    assert!(
-        !matches!(symbol, "·" | " "),
-        "mixed pair must show the observed activity, got {symbol:?}"
-    );
 }
 
 #[test]
@@ -929,11 +849,6 @@ fn spec_fixture_has_a_timer_and_unread_observation() {
         );
     }
     assert!(
-        super::super::details::panel_text(&app, crate::status::now_ms(), app.selected_row())
-            .iter()
-            .any(|line| line.contains("check status"))
-    );
-    assert!(
         rows.iter()
             .filter_map(|row| app.activity_label_at(
                 row,
@@ -942,11 +857,6 @@ fn spec_fixture_has_a_timer_and_unread_observation() {
             ))
             .any(|label| label.state == "idle" && label.age.is_some()),
         "fixture needs timed idle states"
-    );
-    assert!(
-        super::super::details::panel_text(&app, crate::status::now_ms(), app.selected_row())
-            .iter()
-            .any(|line| line.contains("Timers | 1 on"))
     );
     let report = super::super::metrics::report(&app).unwrap();
     let ids: Vec<_> = rows.iter().filter_map(super::super::metrics::id).collect();
@@ -971,205 +881,13 @@ fn spec_fixture_has_a_timer_and_unread_observation() {
 }
 
 #[test]
-fn spec_legend_saved_mark_uses_the_chart_accent() {
-    use ratatui::{Terminal, backend::TestBackend};
-    let mut app = spec_fixture(crate::look::Look::default());
-    let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
-    terminal
-        .draw(|frame| {
-            crate::board::view::prepare(&mut app, frame.area());
-            crate::board::view::render(frame, &app);
-        })
-        .unwrap();
-    let row = terminal
-        .backend()
-        .buffer()
-        .content
-        .chunks(160)
-        .find(|row| {
-            row.iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>()
-                .contains("█ used  █ saved")
-        })
-        .unwrap();
-    let marks = row
-        .iter()
-        .filter(|cell| cell.symbol() == "█")
-        .collect::<Vec<_>>();
-    assert_eq!(
-        marks[1].fg,
-        app.look().role(tmt_cli_style::Role::Accent).fg.unwrap()
-    );
-}
-
-#[test]
-fn compact_delivery_shows_summary_and_editor_uses_one_caps_row() {
-    let mut app = spec_fixture(crate::look::Look::default());
-    let shown = paint(&mut app, 100, 36);
-    assert!(
-        shown.contains("Delivery · Auto · held 3 · next eligible"),
-        "{shown}"
-    );
-    assert!(
-        !shown.contains("mode  Auto"),
-        "mode chips belong to edit: {shown}"
-    );
-    let mut edit = capture_case("digest-inline-mode", crate::look::Look::default())
-        .digest_inline
-        .take()
-        .unwrap();
-    for field in [1, 2] {
-        edit.field = field;
-        let lines = edit.lines();
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(
-            lines[1].contains("max hold 5 min ▾") && lines[1].contains("max messages 5 ▾"),
-            "{lines:?}"
-        );
-        assert!(
-            !lines.iter().any(|line| line.contains("↑↓ field")),
-            "{lines:?}"
-        );
-    }
-}
-
-#[test]
-fn exchange_columns_stay_compact_and_keep_a_twelve_cell_row_name() {
-    let mut app = capture_case("impact-complete", crate::look::Look::default());
-    let workspace = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
-    workspace.roster.members.get_mut(MEMBER).unwrap().name = "codex-worker".into();
-    let row = workspace.rows.iter_mut().find(|(target, _)| matches!(target,
-        crate::board::workspace::OpsTarget::Member { identity_id, .. } if identity_id == MEMBER
-    )).unwrap();
-    row.1["name"] = serde_json::json!("codex-worker");
-    app.workspace_reconcile();
-    let shown = paint(&mut app, 160, 50);
-    let header = shown
-        .lines()
-        .find(|line| line.contains("from\\to"))
-        .unwrap();
-    let after = header.split_once("from\\to").unwrap().1;
-    assert!(
-        after.find(|c: char| !c.is_whitespace()).unwrap() < 16,
-        "{header}"
-    );
-    assert!(
-        shown.lines().any(|line| line.contains("codex-worker")),
-        "{shown}"
-    );
-}
-
-#[test]
-fn spec_exchanges_include_observed_sender_totals() {
-    for (width, height) in [(160, 36), (100, 36)] {
-        let mut app = capture_case("digest-spec", crate::look::Look::default());
-        let shown = paint(&mut app, width, height);
-        let matrix = shown
-            .split_once("from\\to")
-            .expect("matrix header")
-            .1
-            .split_once("Delivery")
-            .expect("delivery section")
-            .0;
-        for column in ["agent-3", "agent-2", "agent-1", "tui-1", "sum"] {
-            assert!(
-                matrix.contains(column),
-                "{width}: missing {column}: {matrix}"
-            );
-        }
-    }
-}
-
-#[test]
-fn direction_a_keeps_all_three_detail_sections_visible_at_100_by_36() {
-    crate::status::with_now_ms(1_791_600_000_000, || {
-        for (name, look) in crate::board::home::tests::oracle::looks() {
-            let mut app = capture_case("digest-spec", look);
-            let shown = paint(&mut app, 100, 36);
-            for section in ["Delivery", "Saved ·", "Models ·"] {
-                assert!(shown.contains(section), "{name}: missing {section}");
-            }
-            assert!(
-                shown.contains("used ") && shown.contains(" · saved "),
-                "{name}: missing selected savings"
-            );
-            assert!(
-                shown.contains("claude-opus-5-5"),
-                "{name}: missing selected model"
-            );
-        }
-    });
-}
-
-#[test]
-fn direction_a_uses_a_quiet_agents_rule_at_160_by_36() {
-    crate::status::with_now_ms(1_791_600_000_000, || {
-        for (name, look) in crate::board::home::tests::oracle::looks() {
-            let mut app = capture_case("digest-spec", look);
-            let shown = paint(&mut app, 160, 36);
-            assert!(shown.contains("Agents by TOK"), "{name}");
-            assert!(
-                shown.contains("/ Search"),
-                "{name}: missing list search hint"
-            );
-            assert!(
-                !shown.contains("┏━ ▸ Agents by TOK"),
-                "{name}: heavy frame remains"
-            );
-        }
-    });
-}
-
-#[test]
-fn inline_editor_is_visible_and_usable_in_the_real_detail_panel() {
-    let mut app = capture_case("digest-inline-mode", crate::look::Look::default());
-    let shown = paint(&mut app, 160, 36);
-    assert!(
-        app.digest_inline
-            .as_ref()
-            .is_some_and(|edit| edit.visible.get()),
-        "{shown}"
-    );
-    assert_eq!(
-        shown.matches("max hold").count(),
-        1,
-        "the editor must reuse the visible caps: {shown}"
-    );
-    let effect = app.key(ratatui::crossterm::event::KeyEvent::new(
-        ratatui::crossterm::event::KeyCode::Right,
-        ratatui::crossterm::event::KeyModifiers::NONE,
-    ));
-    assert_eq!(effect, Effect::None);
-    assert_eq!(app.digest_inline.as_ref().unwrap().mode, 1);
-}
-
-#[test]
-fn spec_saved_panel_has_distinct_used_and_saved_series() {
-    let app = capture_case("digest-spec", crate::look::Look::default());
-    let lines =
-        super::super::details::panel_text(&app, crate::status::now_ms(), app.selected_row());
-    assert!(lines.iter().any(|line| line.starts_with("used trend ")));
-    assert!(lines.iter().any(|line| line.starts_with("saved trend ")));
-}
-
-#[test]
-fn spec_models_use_a_proportion_bar_for_observed_model_totals() {
-    let mut app = capture_case("digest-spec", crate::look::Look::default());
-    let shown = paint(&mut app, 160, 50);
-    let model = shown.split_once("claude-opus-5-5").expect("model row").1;
-    assert!(
-        model.chars().take(55).any(|c| c == '█'),
-        "model needs a gauge: {model}"
-    );
-}
-
-#[test]
 fn spec_list_names_activity_window_and_missing_sources() {
     let mut app = capture_case("digest-spec", crate::look::Look::default());
     let shown = paint(&mut app, 160, 36);
-    assert!(shown.contains("ACTIVITY · last 1d"), "{shown}");
-    assert!(shown.contains("rows ·"), "{shown}");
+    assert!(
+        shown.contains("1d ▾") && shown.contains("Agents by TOK"),
+        "{shown}"
+    );
     assert!(
         !shown.contains("more ↓ · · ="),
         "duplicate footer separator: {shown}"
@@ -1179,7 +897,7 @@ fn spec_list_names_activity_window_and_missing_sources() {
         "aggregate held must fit as a number: {shown}"
     );
     let all_rows = paint(&mut app, 160, 50);
-    assert!(all_rows.contains("no usage source"), "{all_rows}");
+    assert!(all_rows.contains("data incomplete"), "{all_rows}");
 }
 
 #[test]
@@ -1187,83 +905,19 @@ fn spec_summary_has_unit_choices_and_one_compact_allowance_row() {
     crate::status::with_now_ms(1_791_600_000_000, || {
         let mut app = capture_case("digest-spec", crate::look::Look::default());
         let shown = paint(&mut app, 160, 36);
-        for expected in [
-            "Digest ● on",
-            "TOK    $",
-            "Allowance Claude 65%",
-            "runs out",
-            "saved = context",
-        ] {
+        for expected in ["Digest ✓ on", "TOK    $", "65%", "out", "Agents by TOK"] {
             assert!(shown.contains(expected), "missing {expected}: {shown}");
         }
         let allowance = shown
-            .split_once("Allowance ")
-            .unwrap()
-            .1
-            .split_once("saved = context")
-            .unwrap()
-            .0;
+            .chars()
+            .collect::<Vec<_>>()
+            .chunks(160)
+            .map(|cells| cells.iter().collect::<String>())
+            .find(|line| line.starts_with("Allowance "))
+            .unwrap();
         assert!(
             !allowance.contains('…'),
             "160-column provider summaries must fit: {allowance}"
-        );
-    });
-}
-
-#[test]
-fn selected_panel_contains_exchanges_below_the_member_title() {
-    let mut app = capture_case("digest-spec", crate::look::Look::default());
-    let shown = paint(&mut app, 160, 36);
-    let member = shown.find("tui-1 · 1d").expect("selected member title");
-    let exchanges = shown.find("Exchanges").expect("exchanges section");
-    assert!(
-        member < exchanges,
-        "member panel must contain exchanges: {shown}"
-    );
-    assert!(
-        shown.contains("┬─"),
-        "the selected panel needs its divider: {shown}"
-    );
-}
-
-#[test]
-fn direction_a_compact_details_keep_every_original_value_scrollable() {
-    crate::status::with_now_ms(1_791_600_000_000, || {
-        let app = capture_case("digest-spec", crate::look::Look::default());
-        let original =
-            super::super::details::panel_text(&app, 1_791_600_000_000, app.selected_row());
-        let compact =
-            super::super::render::detail_lines(&app, 94, 5, 1_791_600_000_000, app.selected_row())
-                .into_iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>();
-        for expected in original.iter().filter(|line| {
-            !line.starts_with("── ")
-                && !line.starts_with("Status observed:")
-                && !line.starts_with("mode Auto")
-                && !line.starts_with("held ")
-        }) {
-            assert!(
-                compact.join(" ").contains(expected),
-                "lost {expected:?}: {compact:?}"
-            );
-        }
-        for (index, heading) in ["Delivery", "Saved ·", "Models ·"].iter().enumerate() {
-            assert!(compact[index].contains(heading), "{compact:?}");
-        }
-        assert!(
-            compact[0].contains("held 3") && compact[0].contains("next eligible"),
-            "{compact:?}"
-        );
-        assert!(
-            compact
-                .iter()
-                .any(|line| line.contains("last 11:39 (8 → 2)")),
-            "{compact:?}"
-        );
-        assert!(
-            compact.iter().any(|line| line.contains("held")),
-            "no held value: {compact:?}"
         );
     });
 }
@@ -1275,7 +929,7 @@ fn aggregate_chart_keeps_observed_buckets_when_members_have_no_source() {
     let mut app = capture_case("digest-spec", crate::look::Look::default());
     let rows = app.workspace_rows();
     let ids: Vec<_> = rows.iter().filter_map(super::super::metrics::id).collect();
-    let buckets = super::super::summary::capture_buckets(&app, &ids);
+    let buckets = super::super::summary::capture_bars(&app, &ids);
     assert!(
         buckets
             .iter()
@@ -1291,7 +945,7 @@ fn aggregate_chart_keeps_observed_buckets_when_members_have_no_source() {
         "partial total must be marked: {total}"
     );
     let shown = paint(&mut app, 160, 36);
-    assert!(shown.contains("█ used  █ saved"), "chart legend: {shown}");
+    assert!(shown.contains("Saved    "), "chart rows: {shown}");
 
     let mut report = super::super::metrics::report(&app).unwrap().clone();
     report.seats.clear();
@@ -1299,7 +953,7 @@ fn aggregate_chart_keeps_observed_buckets_when_members_have_no_source() {
         since: DigestWindow::Day.range(),
         result: Ok(report),
     });
-    let buckets = super::super::summary::capture_buckets(&app, &ids);
+    let buckets = super::super::summary::capture_bars(&app, &ids);
     assert_eq!(
         buckets.len(),
         24,

@@ -49,7 +49,7 @@ The state supplies defaults which a plan can override: **awake** receives direct
 
 ### Receiving and wake-up
 
-Held requests remain in the inbox. When a restriction releases, Digest can wake a ready agent with one line such as `you have N messages, K urgent: tmt inbox`; the agent reads its own inbox. Sleep changing to focus can release urgent messages while ordinary messages remain held. Wakes are spaced at least one second apart, and an offline, busy or approval-blocked agent remains pending. The notification does not answer the requests. Digest must be installed and its tick running for continued holding and release.
+Held requests remain in the inbox. When a restriction releases, Digest can wake an eligible agent. On idle Claude Code and Codex seats without a channel, the typed `▚ TMT Digest · <n> items waiting · <id>` line is expanded by the prompt hook into the checklist. Read the checklist there and use the original receipts. Sleep changing to focus can release urgent messages while ordinary messages remain held. Wakes are spaced at least one second apart. Requests remain pending if the agent is offline, busy or waiting for approval and delivery cannot go ahead. The wake line does not answer any request. Keep the Digest tick running for continued holding and release.
 
 <Callout title="A plan is not an interruption.">
   Saving a plan does not stop running work or make a busy agent ready. Delivery still follows the
@@ -83,10 +83,10 @@ $ tmt tick run
 $ tmt tick timer preview
 `}</Cmd>
 
-Jobs belong to agents and carry a schedule and message. Inspect, add, edit, pause, resume, reassign or remove them through `tmt orch job`; changes preview before consent. A manual pause remains until explicitly resumed. A routine policy hold can retain one observed slot for release; it is separate from a manual pause. Acceptance of a request does not mean delivery or completion.
+Core stores scheduled jobs, including jobs created in Ops. Jobs belong to agents and carry a schedule and message. Inspect, add, edit, pause, resume, reassign or remove them through `tmt orch job`; changes preview before consent. A manual pause remains until explicitly resumed. A routine policy hold can retain one observed slot for release; it is separate from a manual pause. Acceptance of a request does not mean delivery or completion.
 
 `tmt tick` runs the current minute's jobs, Digest and workspace capture; `tmt tick run` holds the clock in the foreground until interrupted. An Ops board can also hold the clock. Only one clock owns the lease, and time with no clock does not create a backlog to replay. No timer is installed automatically. If you want an optional per-user timer, inspect `tmt tick timer preview` first; installing or removing it requires your consent. The timer runs a finite tick each minute, without starting the separate Ops idle-alert worker.
 
 ### In Ops
 
-Open the **Orchestration** tab on the terminal Ops board to inspect slots, plans, member policies and routes. Changes show a preview for confirmation. The CLI also provides text and `--json` for scripts.
+Open **Activity** (`2`) on the terminal Ops board. Select a cell in **Who can talk to whom** and read its sending status and available details in the behavior card. Use `[` and `]` to reach **Rules** in the deck. In the two-column layout, the deck sits below the matrix and above the card. Select a rule to see what it sets, when it applies and whom it affects. Review Core’s preview before confirming a change. The CLI also provides text and `--json` for scripts.

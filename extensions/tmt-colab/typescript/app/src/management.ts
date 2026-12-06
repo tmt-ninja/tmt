@@ -556,17 +556,38 @@ export class ManagementClient implements ManagementPort {
     this.storage = storagePort(mount);
   }
   async snapshot(signal?: AbortSignal, context?: { page: string; exclude?: boolean }) {
-    const boot = await discover(
-      this.mount,
-      (space, owner) => verifyRegistration(this.registration, space, owner),
-      signal,
-      { locate: this.locate },
-    );
+    const catalog = () =>
+      discover(
+        this.mount,
+        (space, owner) => verifyRegistration(this.registration, space, owner),
+        signal,
+        { locate: this.locate },
+      );
+    const boot = await catalog();
     const page = context?.exclude
       ? boot.pages.find((p) => p.pageId !== context.page)
       : (boot.pages.find((p) => p.pageId === context?.page) ?? boot.pages[0]);
-    const log = page ? await managementLog(this.mount, boot, page, this.registration, signal) : [];
-    return { boot, log };
+    if (!page) return { boot, log: [] };
+    try {
+      return { boot, log: await managementLog(this.mount, boot, page, this.registration, signal) };
+    } catch (error) {
+      if (
+        context ||
+        signal?.aborted ||
+        !(error instanceof ManagementError) ||
+        error.code !== 'UNAVAILABLE'
+      )
+        throw error;
+      // A list read may have picked a page that was deleted before its socket could open.
+      // Only a fresh catalog with that page tombstoned permits one new list snapshot.
+      const latest = await catalog();
+      if (!latest.pageIds.some((item) => item.pageId === page.pageId && item.deleted)) throw error;
+      const next = latest.pages[0];
+      return {
+        boot: latest,
+        log: next ? await managementLog(this.mount, latest, next, this.registration, signal) : [],
+      };
+    }
   }
   async read(id: string, signal?: AbortSignal): Promise<ManagementView> {
     const { boot, log } = await this.snapshot(signal, { page: id });

@@ -195,7 +195,7 @@
   flex: none;
   width: 32px;
   height: 32px;
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-ref-ink-900);
 }
 .mock-ninja-mark > svg {

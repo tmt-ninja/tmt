@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { openModuleNavigation } from '../test/home-list.js';
 
@@ -132,7 +132,10 @@ test('a Work home row shows status details from its dot and opens its page from 
   const owner = home.locator('.tmt-ui-work-owner').filter({ hasText: 'gui-3' }).first();
   await expect(owner).toBeVisible();
   await expect(owner).toHaveJSProperty('tagName', 'SPAN');
-  await home.getByRole('link', { name: 'Mockup toolbar has no spacing' }).click();
+  // The page's icon (#6997) leads the title; the link keeps the title alone as its name.
+  const link = home.getByRole('link', { name: 'Mockup toolbar has no spacing', exact: true });
+  await expect(link.locator('.page-list-icon')).toHaveText('🎨');
+  await link.click();
   await expect(page).toHaveURL(/#\/pages\/|\/pages\//);
 });
 
@@ -149,6 +152,16 @@ for (const width of [390, 1440])
     const home = page.locator('#list-fixture');
     const rows = home.locator('.tmt-ui-work-row');
     await expect(rows).toHaveCount(8);
+    if (width === 390) {
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const { scrollWidth, clientWidth } = document.documentElement;
+            return { scrollWidth, clientWidth };
+          }),
+        )
+        .toEqual({ scrollWidth: 390, clientWidth: 390 });
+    }
     await home.getByRole('button', { name: '3 In progress' }).click();
     await home.getByRole('button', { name: '30 days' }).click();
     await expect(rows).toHaveCount(3);
@@ -334,60 +347,102 @@ for (const width of [1440, 390])
         }, url);
       await openWork('/colab/all?stage=all&q=Mockup');
       const branch = page.locator('#list-fixture');
-      const tabs = branch.getByRole('tablist', { name: 'Work', exact: true });
-      await expect(tabs).toHaveCSS('display', 'flex');
-      const home = tabs.getByRole('tab', { name: 'Home', exact: true });
-      const list = tabs.getByRole('tab', { name: 'List', exact: true });
+      const views = branch.locator('.tmt-ui-rail-leading .tmt-ui-rail-sub-items');
+      const home = views.getByRole('link', { name: 'Work', exact: true });
+      const list = views.getByRole('link', { name: /^All pages · [1-9]\d* total(?:, .+)?$/ });
       await expect(page).toHaveURL(/\/colab\/work\/list\?/);
-      await expect(list).toHaveAttribute('aria-selected', 'true');
+      await expect(branch.getByRole('tablist', { name: 'Work' })).toHaveCount(0);
       await expect(branch.locator('[data-page-list]')).toBeVisible();
       const rail = branch.locator('nav.tmt-ui-rail');
-      if (width === 390) await openModuleNavigation(page, branch);
+      // The drawer, or a wide screen's menu floated from the pill (#6997).
+      await openModuleNavigation(page, branch);
+      await expect(rail.locator('.tmt-ui-shell-brand-machine')).toBeVisible();
+      await expect(views).toHaveAttribute('aria-label', 'Colab');
+      await expect(views.locator('.tmt-ui-module-menu-label')).toHaveText(['Work', 'All pages']);
+      await expect(rail.getByRole('link', { name: 'Home', exact: true })).toHaveCount(1);
+      await expect(list.locator('.tmt-ui-shell-count')).toHaveText(/^[1-9]\d*$/);
+      await expect(list).toHaveAttribute('aria-current', 'page');
+      expect((await views.boundingBox())!.y).toBeLessThan(
+        (await rail.locator('.tmt-ui-rail-item').first().boundingBox())!.y,
+      );
+      await expect(rail.locator('.tmt-ui-shell-brand-machine')).toHaveText('· studio-mac');
       await expect(rail.locator('[data-id="all"]')).toBeVisible();
       await expect(rail.locator('[data-id="all"]')).toHaveAttribute('aria-current', 'page');
       await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
       await expect(rail.locator('[data-id="home"][aria-current="page"]')).toHaveCount(0);
-      if (width === 390) {
-        if (process.env.COLAB_CAPTURE_DIR)
-          await page.screenshot({
-            path: await capturePath(`work-list-rail-${width}-${theme}.png`),
-          });
-        await page.keyboard.press('Escape');
-        const drawer = branch.getByRole('button', { name: 'Open navigation' });
-        await expect(drawer).toHaveAttribute('aria-expanded', 'false');
-        await drawer.evaluate((button) => button.blur());
-      }
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({
+          path: await capturePath(`work-list-rail-${width}-${theme}.png`),
+        });
+      await page.keyboard.press('Escape');
+      // Escape closes the menu at every width and its pill says so (#7026).
+      const opener = branch
+        .getByRole('button', { name: /^tmt · / })
+        .locator('visible=true')
+        .first();
+      await expect(opener).toHaveAttribute('aria-expanded', 'false');
+      await expect(rail).toBeHidden();
+      await opener.evaluate((button) => (button as HTMLElement).blur());
       const bar = branch.locator('.tmt-ui-topbar:visible');
-      await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveText('List');
-      await expect(bar.locator('.colab-work-view-prefix')).toHaveText('Work');
-      const search = branch.locator('.page-list-search-box');
-      await expect(search).toBeVisible();
-      expect((await tabs.boundingBox())!.x).toBeCloseTo((await search.boundingBox())!.x, 0);
-      expect((await tabs.boundingBox())!.y).toBeGreaterThan(
-        (await bar.boundingBox())!.y + (await bar.boundingBox())!.height,
+      // Work List is a top view of the Work module and shows no crumb in the bar (#7113).
+      await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+      await expect(bar.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
+      await expect(opener.locator('.tmt-ui-shell-open-mark')).toHaveCSS('border-radius', '50%');
+      await expect(opener.locator('.tmt-ui-shell-open-mark > .tmt-brand-mark')).toHaveCSS(
+        'border-radius',
+        '50%',
       );
+      const search = branch.locator('.page-list-search-box');
+      const stageTabs = branch.locator('.page-stage-tabs [role="tablist"]');
+      await expect(search).toBeVisible();
+      const catalog = branch.locator('.colab-catalog-head');
+      expect((await catalog.boundingBox())!.x).toBeCloseTo((await stageTabs.boundingBox())!.x, 0);
+      if (width < 761) {
+        expect((await catalog.boundingBox())!.x).toBeCloseTo((await search.boundingBox())!.x, 0);
+      } else {
+        expect(
+          Math.abs((await stageTabs.boundingBox())!.y - (await search.boundingBox())!.y),
+        ).toBeLessThanOrEqual(12);
+      }
+      // All pages starts below the pill on desktop and at the bar's bottom on phones.
+      const barBox = (await bar.boundingBox())!;
+      const pillBox = (await opener.boundingBox())!;
+      const head = (await catalog.boundingBox())!;
+      if (width < 901) expect(head.y).toBe(barBox.y + barBox.height);
+      else {
+        expect(head.y - pillBox.y - pillBox.height).toBe(24);
+        expect(head.y).toBe(71);
+        const heading = (await catalog.getByRole('heading', { name: 'All pages' }).boundingBox())!;
+        expect(heading.x).toBe(head.x);
+      }
       const title = branch.getByText('Mockup toolbar has no spacing', { exact: true });
       await expect(title).toBeVisible();
       const bookmark = page.url();
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: await capturePath(`work-list-${width}-${theme}.png`) });
-      await list.focus();
-      await page.keyboard.press('ArrowLeft');
-      await expect(home).toHaveAttribute('aria-selected', 'true');
+      await opener.focus();
+      await opener.press('Enter');
+      await expect(list).toBeFocused();
+      await page.keyboard.press('ArrowUp');
       await expect(home).toBeFocused();
+      await home.press('Enter');
       await expect(page).toHaveURL(/\/colab\/work(?:\?|$)/);
       const heading = branch.locator('[data-work-home] .work-home-title');
       await expect(heading).toBeVisible();
-      await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveText('Home');
-      await expect(rail.locator('[data-id="home"]')).toHaveAttribute('aria-current', 'page');
+      // Work Home is the module's top page and shows no crumb in the bar (#7113).
+      await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+      await expect(bar.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
+      await openModuleNavigation(page, branch);
+      await expect(home).toHaveAttribute('aria-current', 'page');
       await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
-      await expect(rail.locator('[data-id="all"]')).not.toBeVisible();
-      expect((await tabs.boundingBox())!.x).toBeCloseTo((await heading.boundingBox())!.x, 0);
+      await expect(list).toBeVisible();
+      await expect(list).not.toHaveAttribute('aria-current');
+      await page.keyboard.press('Escape');
       if (process.env.COLAB_CAPTURE_DIR) {
         await page.screenshot({
           path: await capturePath(`work-home-focus-${width}-${theme}.png`),
         });
-        await home.evaluate((button) => button.blur());
+        await opener.evaluate((button) => button.blur());
         await page.screenshot({ path: await capturePath(`work-home-${width}-${theme}.png`) });
         const todoMode = branch.getByRole('button', { name: 'To-dos only' });
         await todoMode.press('Enter');
@@ -402,16 +457,194 @@ for (const width of [1440, 390])
       }
       await page.goBack();
       await expect(page).toHaveURL(bookmark);
-      await expect(list).toHaveAttribute('aria-selected', 'true');
+      await openModuleNavigation(page, branch);
+      await expect(list).toHaveAttribute('aria-current', 'page');
+      await page.keyboard.press('Escape');
       await expect(title).toBeVisible();
       await page.goForward();
-      await expect(home).toHaveAttribute('aria-selected', 'true');
+      await openModuleNavigation(page, branch);
+      await expect(home).toHaveAttribute('aria-current', 'page');
       await list.click();
-      await expect(list).toHaveAttribute('aria-selected', 'true');
+      await openModuleNavigation(page, branch);
+      await expect(list).toHaveAttribute('aria-current', 'page');
+      await page.keyboard.press('Escape');
       await expect(branch.locator('[data-page-list]')).toBeVisible();
       await page.goto(bookmark);
       await openWork();
-      await expect(list).toHaveAttribute('aria-selected', 'true');
+      await openModuleNavigation(page, branch);
+      await expect(list).toHaveAttribute('aria-current', 'page');
+      await page.keyboard.press('Escape');
       await expect(title).toBeVisible();
       await expect(page).toHaveURL(bookmark);
+    });
+
+test('the same pinned pages appear in List and Work To-dos even with no open to-dos (#7158)', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const fixture = '/test/page-list-browser.tsx';
+    await (await import(fixture)).mountPageList('work-pinned', '/work/list');
+  });
+  const fixture = page.locator('#list-fixture');
+  const pins = fixture.getByRole('list', { name: 'Pinned pages', exact: true });
+  const names = [
+    '夜のレビュー：共有ページと進捗',
+    'Review 2',
+    'A deliberately long page title that must truncate cleanly without pushing other columns outside the list',
+  ];
+  await expect(pins.getByRole('link')).toHaveText(names);
+  const menu = await openModuleNavigation(page, fixture);
+  await menu.locator('.tmt-ui-rail-leading a[data-id="work-home"]').click();
+  const home = fixture.locator('[data-work-home]');
+  await expect(home).toBeVisible();
+  await expect(pins.getByRole('link')).toHaveText(names);
+  await home.getByRole('button', { name: 'To-dos only', exact: true }).click();
+  await expect(home.getByText('No to-dos to show for this project selection.')).toBeVisible();
+  await expect(home.locator('.work-home-todo')).toHaveCount(0);
+  await expect(pins.getByRole('link')).toHaveText(names);
+});
+
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`Work Home pins match List cards at ${width} ${theme} (#7223)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto('/');
+      await page.evaluate(async () => {
+        const fixture = '/test/page-list-browser.tsx';
+        await (await import(fixture)).mountPageList('work-pinned', '/work/list');
+      });
+
+      const fixture = page.locator('#list-fixture');
+      const pins = fixture.getByRole('list', { name: 'Pinned pages', exact: true });
+      const card = pins.locator('.tmt-page-list-pin').filter({
+        has: page.getByRole('link', { name: 'Review 2', exact: true }),
+      });
+      const measure = async (head: string) => {
+        await expect(pins).toBeVisible();
+        await expect(card).toBeVisible();
+        const style = await card.evaluate((node) => {
+          const paint = getComputedStyle(node);
+          const project = getComputedStyle(node.querySelector('.tmt-page-list-project')!);
+          return {
+            border: paint.borderTop,
+            borderStyle: paint.borderTopStyle,
+            borderWidth: paint.borderTopWidth,
+            radius: paint.borderRadius,
+            font: paint.fontFamily,
+            projectFont: project.fontFamily,
+            projectBorder: project.borderTop,
+          };
+        });
+        const header = await fixture.locator(head).boundingBox();
+        const stack = await pins.boundingBox();
+        expect(header).not.toBeNull();
+        expect(stack).not.toBeNull();
+        return { ...style, headerGap: stack!.y - (header!.y + header!.height) };
+      };
+
+      const projectChip = fixture
+        .locator('.page-list-table')
+        .getByRole('row')
+        .filter({ has: page.getByRole('link', { name: 'Review 2', exact: true }) })
+        .locator('.tmt-page-list-project');
+      await expect(projectChip).toHaveText('blog');
+      const projectFont = await projectChip.evaluate((node) => getComputedStyle(node).fontFamily);
+      const list = await measure('.colab-catalog-head');
+      expect(list).toMatchObject({
+        borderStyle: 'solid',
+        borderWidth: '1px',
+        headerGap: 12,
+        projectFont,
+      });
+      expect(list.radius).not.toBe('0px');
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`list-pins-${width}-${theme}.png`) });
+
+      const menu = await openModuleNavigation(page, fixture);
+      await menu.locator('.tmt-ui-rail-leading a[data-id="work-home"]').click();
+      await expect(fixture.locator('[data-work-home]')).toBeVisible();
+      expect(await measure('.work-home-head')).toEqual(list);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`work-pins-${width}-${theme}.png`) });
+    });
+
+// #7297: a chosen toggle's label stays readable on its own fill in every state, including under
+// the pointer, where the page's accent hover used to paint it in its fill: the view segments, and
+// the project chips, which share that ink fill.
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`the Work view segments keep a readable label in every state at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto('/');
+      await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
+      await page.evaluate(async () => {
+        const path = '/test/page-list-browser.tsx';
+        await (await import(path)).mountPageList('work-home', '/colab/work');
+      });
+      const home = page.locator('#list-fixture');
+      const group = home.getByRole('group', { name: 'Work Home view', exact: true });
+      // The label's colour against the first opaque background behind it, as a WCAG ratio.
+      const ratio = (control: Locator) =>
+        control.evaluate((node) => {
+          const rgba = (value: string) => {
+            const parts = value.match(/[\d.]+/g)!.map(Number);
+            return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+          };
+          let backdrop: Element | null = node;
+          while (backdrop && rgba(getComputedStyle(backdrop).backgroundColor)[3] === 0)
+            backdrop = backdrop.parentElement;
+          const luminance = (rgb: number[]) => {
+            const [r, g, b] = rgb.slice(0, 3).map((c) => {
+              const v = c / 255;
+              return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const a = luminance(rgba(getComputedStyle(node).color));
+          const b = luminance(rgba(getComputedStyle(backdrop ?? document.body).backgroundColor));
+          return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100;
+        });
+      const contrast = (name: string) => ratio(group.getByRole('button', { name, exact: true }));
+      const ratios: Record<string, number> = {};
+      for (const [chosen, other] of [
+        ['Pages only', 'To-dos only'],
+        ['To-dos only', 'Pages only'],
+      ]) {
+        const segment = group.getByRole('button', { name: chosen, exact: true });
+        await segment.click();
+        await expect(segment).toHaveAttribute('aria-pressed', 'true');
+        await page.mouse.move(0, 0);
+        ratios[`${chosen} chosen, rest`] = await contrast(chosen);
+        ratios[`${other} not chosen, rest`] = await contrast(other);
+        await segment.hover();
+        ratios[`${chosen} chosen, hover`] = await contrast(chosen);
+        await page.mouse.down();
+        ratios[`${chosen} chosen, pressed`] = await contrast(chosen);
+        await page.mouse.up();
+        await expect(segment).toHaveAttribute('aria-pressed', 'true');
+        await group.getByRole('button', { name: other, exact: true }).hover();
+        ratios[`${other} not chosen, hover`] = await contrast(other);
+        await page.mouse.move(0, 0);
+        await page.keyboard.press('Shift');
+        await segment.focus();
+        expect(await segment.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+        ratios[`${chosen} chosen, focus-visible`] = await contrast(chosen);
+      }
+      // The chosen project chip, All, shares the segments' ink fill and the same hover.
+      const all = home
+        .getByRole('group', { name: 'Project', exact: true })
+        .getByRole('button', { name: /^All/ });
+      await expect(all).toHaveAttribute('aria-pressed', 'true');
+      await page.mouse.move(0, 0);
+      ratios['All project chosen, rest'] = await ratio(all);
+      await all.hover();
+      ratios['All project chosen, hover'] = await ratio(all);
+      // Body text on its surface: at least 4.5:1 for every control in every state.
+      for (const [state, ratio] of Object.entries(ratios))
+        expect(ratio, `${state} at ${width} ${theme}`).toBeGreaterThanOrEqual(4.5);
     });

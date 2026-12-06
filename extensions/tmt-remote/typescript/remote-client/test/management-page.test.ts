@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'vite-plus/test';
 import { ManagementPage, type PageIntent } from '../src/management-page.js';
 import type { RemoteManagement, ManagementOutcome } from '../src/management.js';
@@ -15,8 +14,6 @@ function fixture() {
   let mutationError: unknown;
   let readError: unknown;
   let writable = true;
-  let firestoreError: unknown;
-  let firestoreGate: Promise<void> | undefined;
   const remote: RemoteManagement = {
     clientId: '11111111-1111-4111-8111-111111111111',
     async previewRemoveOthers() {
@@ -25,20 +22,8 @@ function fixture() {
     async removeOthers(input) {
       return this.set({ operationId: input.operationId, setting: 'open', value: true });
     },
-    async settings(options?: { firestore: true }) {
-      if (options && firestoreGate) await firestoreGate;
-      if (options && firestoreError) throw firestoreError;
+    async settings() {
       return {
-        firestoreLayers: [],
-        firestoreBudget: JSON.parse(
-          readFileSync(
-            new URL(
-              '../../../rust/tmt-remote/tests/fixtures/firestore_budget/limits-member.json',
-              import.meta.url,
-            ),
-            'utf8',
-          ),
-        ),
         settings: {
           open: true,
           source: 'default',
@@ -100,12 +85,6 @@ function fixture() {
     },
     failMutation: (error: unknown) => {
       mutationError = error;
-    },
-    holdFirestore: (gate: Promise<void>) => {
-      firestoreGate = gate;
-    },
-    failFirestore: (error: unknown) => {
-      firestoreError = error;
     },
     failRead: (error: unknown) => {
       readError = error;
@@ -352,53 +331,6 @@ test('unknown sending toggle keeps its frozen boolean and recovers only the orig
   assert.deepEqual(f.counts(), { effectCalls: 1, readCalls: 1, reopens: 1 });
 });
 
-test('optional Firestore failure clears evidence without losing access, original outcome or drafts', async () => {
-  const f = fixture();
-  await f.page.refresh();
-  await f.page.observeFirestore();
-  assert.equal(f.page.firestoreAccess, 'confirmed');
-  assert.deepEqual(f.page.firestore!.firestoreLayers, []);
-  await f.page.submit(input());
-  const original = f.page.intent;
-  const outcome = f.page.outcome;
-  const notice = f.page.notice;
-  f.failFirestore(new RefusalError('REMOTE_INPUT_INVALID'));
-  await f.page.refresh();
-  await f.page.observeFirestore();
-  assert.equal(f.page.access, 'live');
-  assert.equal(f.page.firestoreAccess, 'unconfirmed');
-  assert.equal(f.page.firestore, undefined);
-  assert.equal(f.page.intent, original);
-  assert.equal(f.page.outcome, outcome);
-  assert.equal(f.page.notice, notice);
-  assert.equal(f.counts().reopens, 0);
-});
-
-test('deferred Firestore observation never keeps management busy and refresh invalidates stale evidence', async () => {
-  const f = fixture();
-  let release!: () => void;
-  f.holdFirestore(
-    new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  );
-  await f.page.refresh();
-  const optional = f.page.observeFirestore();
-  assert.equal(f.page.busy, false);
-  assert.equal(f.page.writable, true);
-  assert.equal(f.page.access, 'live');
-  assert.ok(f.page.settings && f.page.devices);
-  assert.equal(f.page.firestoreAccess, 'checking');
-  assert.equal(f.page.firestore, undefined);
-  await f.page.refresh();
-  release();
-  await optional;
-  assert.equal(f.page.firestoreAccess, 'checking');
-  assert.equal(f.page.firestore, undefined, 'old read cannot overwrite a new refresh');
-  await f.page.observeFirestore();
-  assert.equal(f.page.firestoreAccess, 'confirmed');
-});
-
 for (const [intent, expected] of [
   [
     { kind: 'setting', input: { operationId: 'original', setting: 'open', value: false } },
@@ -569,10 +501,10 @@ for (const step of ['settings', 'devices'] as const) {
       let attempts = 0;
       if (step === 'settings') {
         const original = f.remote.settings.bind(f.remote);
-        f.remote.settings = (async (options?: { firestore: true }) => {
+        f.remote.settings = async () => {
           if (++attempts === 1) throw new RefusalError(code);
-          return options ? original(options) : original();
-        }) as RemoteManagement['settings'];
+          return original();
+        };
       } else {
         const original = f.remote.devices.bind(f.remote);
         f.remote.devices = async (input) => {

@@ -6,16 +6,22 @@ import '../src/style.css';
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { MessageComposer, type ComposerEdit } from '../src/components/message-composer.js';
-import { mount, setAgents, setCreator, setSurface, setInitialEdit } from './annotation-browser.js';
+import {
+  mount,
+  panelSlot,
+  setAgents,
+  setCreator,
+  setSurface,
+  setInitialEdit,
+} from './annotation-browser.js';
 import { destination, id } from './ask-fixtures.js';
 
 if (!new URL(location.href).searchParams.has('field')) {
   mount('multi');
   const popover = document.getElementById('annotation-fixture')!;
-  popover.className = 'annotation-popover';
+  panelSlot(popover);
   popover.setAttribute('role', 'dialog');
   popover.setAttribute('aria-label', 'Annotation baseline');
-  popover.style.left = '12px';
   // The reused fixture host is <main>; production SelectionAnnotation uses <div>.
   popover.style.minHeight = '0';
   const toolbar = document.createElement('nav');
@@ -86,10 +92,7 @@ export function mountMentions(state: 'online' | 'offline' | 'not-found' | 'same-
   setSurface('chat');
   mount('held');
   const host = document.getElementById('annotation-fixture')!;
-  host.className = 'annotation-popover';
-  host.style.flexDirection = 'column';
-  host.style.left = '12px';
-  host.style.top = '80px';
+  panelSlot(host);
   host.style.minHeight = '0';
   document.querySelector('[aria-label="Fixture position"]')?.remove();
 }

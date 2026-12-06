@@ -56,7 +56,6 @@ impl Drop for Fake {
     }
 }
 
-const LS: &str = "ops squad ls --json";
 const DIGEST: &str = "digest usage report --since 24h --json";
 
 fn body(reads: &Reads, target: Target) -> Value {
@@ -80,6 +79,12 @@ fn routes_accept_exactly_the_named_reads_and_no_query_or_other_path() {
             Target::route(&format!("digest/savings/{segment}")),
             Some(Target::Savings(range))
         );
+        for interval in Interval::ALL {
+            assert_eq!(
+                Target::route(&format!("digest/savings/{segment}/{}", interval.text())),
+                Some(Target::Simulation(range, interval))
+            );
+        }
     }
     for unrouted in [
         "",
@@ -110,6 +115,18 @@ fn routes_accept_exactly_the_named_reads_and_no_query_or_other_path() {
         "digest/savings?since=7d",
         "digest/savings/7d?x=1",
         "digest/7d/savings",
+        "digest/savings/24h/1m",
+        "digest/savings/24h/20m",
+        "digest/savings/24h/5M",
+        "digest/savings/24h/300s",
+        "digest/savings/24h/5m/",
+        "digest/savings/24h/5m/x",
+        "digest/savings/24h//5m",
+        "digest/savings/1h/5m",
+        "digest/savings//5m",
+        "digest/savings/5m",
+        "digest/savings/24h/5m?x=1",
+        "digest/24h/5m",
         "ops?x=1",
     ] {
         assert_eq!(Target::route(unrouted), None, "{unrouted}");
@@ -436,7 +453,9 @@ fn the_vector_paths_that_are_no_read_are_no_route() {
             .unwrap()
             .strip_prefix("<prefix>/x/-/")
             .unwrap();
-        let rest = rest.replace("{24h|7d|30d}", "24h");
+        let rest = rest
+            .replace("{24h|7d|30d}", "24h")
+            .replace("{2m|5m|10m|15m}", "5m");
         assert!(Target::route(&rest).is_some(), "{name}: {rest}");
     }
 }
@@ -487,58 +506,48 @@ fn the_vector_bounds_are_the_door_bounds() {
     assert_eq!(bounds["limitsBytes"], limits::READ_LIMITS_BYTES);
 }
 
+/// The simulation read runs one fixed argv per route, with the configured flush count, and keeps
+/// its own slot: the measured savings read of the same range is a separate read (#7347).
 #[test]
-fn squad_summary_uses_only_the_public_roster_and_reports_missing_failed_or_changed_ops_as_unavailable()
- {
+fn a_simulation_recomputes_only_its_named_interval_beside_the_measured_savings() {
     let fake = Fake::new();
+    let report = |interval_ms: u64| {
+        json!({"version": 1, "since": "24h", "members": [], "total": {},
+            "recompute": {"intervalMs": interval_ms, "estimate": true}})
+    };
     fake.answer(
-        LS,
-        r#"{"squads":[{"squad":{"name":"tmt-core","lead":null},"sections":[]}]}"#,
+        "digest decisions --report --since 24h --json",
+        &json!({"version": 1, "since": "24h", "members": [], "total": {}}).to_string(),
     );
-    // The background roster budget is independent of the browser's wait.
-    let summary = fake
-        .reads()
-        .with_wait(Duration::ZERO)
-        .squad_summary("Studio")
-        .unwrap();
-    assert_eq!(summary.squads().unwrap()[0].squad, "tmt-core");
-    assert_eq!(fake.calls(), [LS]);
-    fake.set(LS, "exit", "2");
-    fake.answer(
-        LS,
-        r#"{"error":{"code":"USAGE_ERROR","message":"Ops absent"}}"#,
-    );
-    assert!(
-        fake.reads()
-            .squad_summary("Studio")
-            .unwrap()
-            .squads()
-            .is_none()
-    );
-    fake.set(LS, "exit", "1");
-    fake.answer(LS, r#"{"error":{"code":"FAILED","message":"Ops failed"}}"#);
-    assert!(
-        fake.reads()
-            .squad_summary("Studio")
-            .unwrap()
-            .squads()
-            .is_none()
-    );
-    fake.set(LS, "exit", "0");
-    for changed in [
-        "not-json",
-        r#"{"squads":{}}"#,
-        r#"{"squads":[{"squad":null}]}"#,
-    ] {
-        fake.answer(LS, changed);
-        let unavailable = fake.reads().squad_summary("Studio").unwrap();
-        let value = serde_json::to_value(unavailable).unwrap();
-        assert_eq!(value["status"], "unavailable");
-        assert_eq!(value["machineName"], "Studio");
-        assert!(value.get("squads").is_none());
+    for interval in Interval::ALL {
+        fake.answer(
+            &format!(
+                "digest decisions --report --since 24h --recompute {} --json",
+                interval.text()
+            ),
+            &report(interval.ms()).to_string(),
+        );
     }
+    let reads = fake.reads();
+    let measured = body(&reads, Target::Savings(Range::Day));
+    assert_eq!(measured["state"], "ok");
+    assert!(measured.get("interval").is_none());
+    for interval in Interval::ALL {
+        let simulated = body(&reads, Target::Simulation(Range::Day, interval));
+        assert_eq!(simulated["state"], "ok", "{simulated}");
+        assert_eq!(simulated["interval"], interval.text());
+        assert_eq!(
+            simulated["report"]["recompute"]["intervalMs"],
+            interval.ms()
+        );
+    }
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1 + Interval::ALL.len(), "{calls:?}");
     assert!(
-        fake.calls().iter().all(|argv| argv == LS),
-        "no cron read or fallback"
+        calls.iter().all(|call| !call.contains("--flush-count")),
+        "{calls:?}"
     );
+    // A finished answer is reused for its own route only.
+    body(&reads, Target::Simulation(Range::Day, Interval::Five));
+    assert_eq!(fake.calls().len(), 1 + Interval::ALL.len());
 }

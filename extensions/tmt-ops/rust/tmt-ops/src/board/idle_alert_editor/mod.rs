@@ -45,7 +45,7 @@ enum Control {
     Discard,
 }
 const PRESETS: [&str; 4] = ["15m", "30m", "1h", "2h"];
-const INVALID: &str = "✗ invalid · use a time like 20m or 2h";
+const INVALID: &str = "✕ invalid · use a time like 20m or 2h";
 impl Controller {
     /// A loaded editor whose On/Off or After differs from the saved setting.
     fn unsaved(&self) -> bool {
@@ -76,7 +76,7 @@ impl Controller {
         }
     }
     fn draft(&self) -> Result<crate::config::IdleAlert, String> {
-        let config = self.config.as_ref().ok_or("◌ Loading idle alert…")?;
+        let config = self.config.as_ref().ok_or("⠋ Loading idle alert…")?;
         config
             .preview_setting(Some(&self.name), "idle_alert.after", self.after.as_str())
             .and_then(|draft| draft.idle_alert(&self.name))
@@ -105,7 +105,7 @@ impl Controller {
             .iter()
             .find(|s| s.room_id == self.room && s.name == self.name)
         else {
-            return vec!["✗ Changed · squad no longer observed. Close and reopen.".into()];
+            return vec!["✕ Changed · squad no longer observed. Close and reopen.".into()];
         };
         let lead = squad
             .lead
@@ -237,7 +237,7 @@ impl App {
         }
         c.shown = false;
         c.invalidate();
-        let text = format!("◌ Saving idle alert · {}. {reopen}", c.name);
+        let text = format!("⠋ Saving idle alert · {}. {reopen}", c.name);
         self.say(&text)
     }
     pub(in crate::board) fn open_idle_alert(&mut self, room: Option<String>) -> Effect {
@@ -344,7 +344,7 @@ impl App {
                     c.config = Some(*config);
                 }
             }
-            Err(error) => c.notice = Some(format!("✗ Refused · {}", error.message)),
+            Err(error) => c.notice = Some(format!("✕ Refused · {}", error.message)),
         }
         c.invalidate();
         Effect::None
@@ -457,7 +457,7 @@ impl App {
                 }
                 Control::Save => {
                     if !c.readable.get() {
-                        c.notice = Some("✗ Refused · enlarge to review the whole form.".into());
+                        c.notice = Some("✕ Refused · enlarge to review the whole form.".into());
                     } else if let Err(error) = c.draft() {
                         c.notice = Some(error);
                     } else {

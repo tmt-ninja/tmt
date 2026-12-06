@@ -1,3 +1,4 @@
+import vectors from '../../../contracts/vectors/diagram-admission-v1.json';
 import { expect, it } from 'vite-plus/test';
 import {
   DIAGRAM_LINES,
@@ -201,4 +202,19 @@ it('reads the line, the caret excerpt and the detail from a Mermaid error', () =
   // A message without a caret is read whole.
   expect(diagramError('Lexical error')).toEqual({ excerpt: 'Lexical error' });
   expect(diagramError(new Error('x'.repeat(700))).excerpt).toHaveLength(601);
+});
+
+it('matches native admission for shared diagram sources', () => {
+  for (const vector of vectors) {
+    const source =
+      vector.source + (vector.repeat?.repeat(vector.count ?? 0) ?? '') + (vector.suffix ?? '');
+    const expected = vector.reason
+      ? {
+          ok: false,
+          reason: vector.reason,
+          ...(vector.reason === 'lines' ? { limit: vector.limit } : {}),
+        }
+      : { ok: true };
+    expect(admitDiagram(source), JSON.stringify(vector)).toMatchObject(expected);
+  }
 });

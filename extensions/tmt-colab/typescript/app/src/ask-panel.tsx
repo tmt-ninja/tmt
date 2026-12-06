@@ -1,4 +1,4 @@
-import { AgentActivityLine, useMessageStates } from './components/agent-activity.js';
+import { AgentActivityLine, isChatPending, useMessageStates } from './components/agent-activity.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import type { AnswerBatchContext, CommentContext } from './thread-store.js';
 import { BrowserAction, BrowserIconAction, BusyMark, useBusyMark } from '@tmt/browser-ui/react';
@@ -18,9 +18,10 @@ import type { RemoteAgent } from './ask-remote.js';
 import type { AskDestination } from './ask-intent.js';
 import type { AgentDirectoryObservation } from './live-ask.js';
 import type { SendIdentityNotice } from './send-identity-notice.js';
-import { text } from './strings.js';
+import { FAILED_MARK, text } from './strings.js';
 import { agentSentence } from './components/agent-chip.js';
 import { MarkdownText } from './components/markdown-text.js';
+import { ReplyText } from './components/reply-text.js';
 import { ConversationTurn } from './components/conversation-turn.js';
 import { conversationRecordKey } from './conversation-record-key.js';
 
@@ -32,6 +33,10 @@ export interface AskBinding {
   /** Status-only read; never the effect-bearing Ask destination admission path. */
   observeDestinations?(): Promise<AgentDirectoryObservation>;
   destinations(): Promise<(AskDestination & { presence?: RemoteAgent['presence'] })[]>;
+  /** Whether the last `destinations()` read still stands; absent counts as fresh (#7087). */
+  destinationsFresh?(): boolean;
+  /** Called when the agents differ from the last `destinations()` read (#7087). */
+  onDestinationsChanged?(listener: () => void): () => void;
   prepare(input: {
     quote: string;
     comment: string;
@@ -64,6 +69,8 @@ export interface PageAsk {
   issuedAt: number;
   machine: string;
   state: LedgerState;
+  /** A signed intent exists, but no delivery state has been recorded. */
+  intentOnly?: true;
   canTrack: boolean;
   reason?: string | null;
   requestId?: string | null;
@@ -117,7 +124,7 @@ export function AskPanel({
   dayHeadings?: readonly ReactNode[];
   /** Inline only: draws the person's message once, in the first exchange. It is drawn even before
    * any Ask records, in the same element, so a first record never remounts it (#5911). */
-  renderUser?(status: ReactNode, delivery: ReactNode): ReactNode;
+  renderUser?(status: ReactNode, delivery: ReactNode, actions?: ReactNode): ReactNode;
   retryInput?: AskRetryInput;
 }) {
   const chat = useContext(ConversationPresentation) === 'chat';
@@ -254,7 +261,52 @@ export function AskPanel({
       record.canTrack &&
       recipientRecords.every(provablyUnsent) &&
       recipientRecords.at(-1) === record;
-    const status = record.reply === undefined && (
+    // ChatPanel owns in-flight status. The actions still belong to the operation they act on.
+    const chatPending = chat && isChatPending(record, shared);
+    const actions = !readOnly && (canSendNow || canRecheck) && (
+      <span
+        className="conversation-status-actions"
+        data-paired={(canSendNow && canRecheck) || undefined}
+      >
+        {canSendNow && (
+          <BrowserAction
+            type="button"
+            variant="text"
+            label={progress?.phase === 'outcome' ? text.sendNowTryAgain : text.sendNow}
+            disabled={disabled || progress?.phase === 'sending'}
+            onActivate={(event) => {
+              if (event.isTrusted && record.canTrack) void action(record, 'sendNow');
+            }}
+          />
+        )}
+        {canRecheck && (
+          <>
+            <BrowserIconAction
+              type="button"
+              variant="text"
+              label={text.askRecheck}
+              icon={<RotateCw />}
+              disabled={disabled}
+              onActivate={(event) => {
+                if (event.isTrusted && record.canTrack) void action(record, 'recheck');
+              }}
+            />
+            {record.state === 'uncertain' && (
+              <button
+                className="ask-status-action"
+                disabled={disabled}
+                onClick={(event) => {
+                  if (event.isTrusted) void action(record, 'abandon');
+                }}
+              >
+                {text.askAbandon}
+              </button>
+            )}
+          </>
+        )}
+      </span>
+    );
+    const status = record.reply === undefined && !chatPending && (
       <span
         className="conversation-status"
         aria-label={`Ask ${agent}`}
@@ -267,7 +319,9 @@ export function AskPanel({
               record.state === 'dispatching'
             ) && (
               <span className="ask-state-mark" aria-hidden>
-                {chat && deliveryState.label === text.askNotDelivered ? '✗' : deliveryState.mark}
+                {chat && deliveryState.label === text.askNotDelivered
+                  ? FAILED_MARK
+                  : deliveryState.mark}
               </span>
             )}
             {record.state === 'accepted' && !record.resultUnavailable ? (
@@ -297,49 +351,7 @@ export function AskPanel({
             retryOf={record.operationId}
           />
         )}
-        {!readOnly && (canSendNow || canRecheck) && (
-          <span
-            className="conversation-status-actions"
-            data-paired={(canSendNow && canRecheck) || undefined}
-          >
-            {canSendNow && (
-              <BrowserAction
-                type="button"
-                variant="text"
-                label={progress?.phase === 'outcome' ? text.sendNowTryAgain : text.sendNow}
-                disabled={disabled || progress?.phase === 'sending'}
-                onActivate={(event) => {
-                  if (event.isTrusted && record.canTrack) void action(record, 'sendNow');
-                }}
-              />
-            )}
-            {canRecheck && (
-              <>
-                <BrowserIconAction
-                  type="button"
-                  variant="text"
-                  label={text.askRecheck}
-                  icon={<RotateCw />}
-                  disabled={disabled}
-                  onActivate={(event) => {
-                    if (event.isTrusted && record.canTrack) void action(record, 'recheck');
-                  }}
-                />
-                {record.state === 'uncertain' && (
-                  <button
-                    className="ask-status-action"
-                    disabled={disabled}
-                    onClick={(event) => {
-                      if (event.isTrusted) void action(record, 'abandon');
-                    }}
-                  >
-                    {text.askAbandon}
-                  </button>
-                )}
-              </>
-            )}
-          </span>
-        )}
+        {actions}
       </span>
     );
     // Only the page-level ask list carries identities; no surface shows the delivered bytes on demand.
@@ -360,7 +372,9 @@ export function AskPanel({
     );
     const supporting = record.resultUnavailable
       ? `${text.askDeliveryAccepted} ${text.askFinalUnavailable}`
-      : record.reply === undefined && !['dispatching', 'accepted'].includes(record.state)
+      : !chatPending &&
+          record.reply === undefined &&
+          !['dispatching', 'accepted'].includes(record.state)
         ? stateCopy
         : undefined;
     const controls = (
@@ -385,31 +399,51 @@ export function AskPanel({
       </>
     );
     const reply = record.reply !== undefined && (
-      <ConversationTurn
-        role="agent"
-        data-conversation-record={conversationRecordKey('reply', record.writer, record.operationId)}
-        author={record.agentName || text.askAgentLabel}
-        at={record.issuedAt}
-        authorTitle={record.agent}
-        bylineTestId="ask-reply-attribution"
-        aria-label={text.askReply}
+      <ReplyText value={record.reply} name={record.agentName}>
+        {({ body, references }) => (
+          <ConversationTurn
+            role="agent"
+            data-conversation-record={conversationRecordKey(
+              'reply',
+              record.writer,
+              record.operationId,
+            )}
+            author={record.agentName || text.askAgentLabel}
+            at={record.issuedAt}
+            authorTitle={record.agent}
+            bylineTestId="ask-reply-attribution"
+            aria-label={text.askReply}
+            references={references}
+          >
+            {body}
+            {record.reply === '' && <p>{text.askEmptyReply}</p>}
+          </ConversationTurn>
+        )}
+      </ReplyText>
+    );
+    const pendingActions = chatPending && record.canTrack && actions && (
+      <span
+        className="conversation-status"
+        aria-label={`Ask ${agent}`}
+        data-message-state={shared?.state}
+        data-chat-recheck-only={!canSendNow && canRecheck ? '' : undefined}
       >
-        <MarkdownText
-          data-testid="ask-reply"
-          data-empty={record.reply === ''}
-          value={record.reply}
-          names={[record.agentName]}
-        />
-        {record.reply === '' && <p>{text.askEmptyReply}</p>}
-      </ConversationTurn>
+        {actions}
+      </span>
     );
-    const delivery = (
-      <>
-        {controls}
-        {details}
-      </>
-    );
-    return { record, status, delivery, reply };
+    const delivery =
+      !chat ||
+      supporting ||
+      details ||
+      errors.has(record.operationId) ||
+      record.state === 'refused' ||
+      record.state === 'uncertain' ? (
+        <>
+          {controls}
+          {details}
+        </>
+      ) : undefined;
+    return { record, status, delivery, pendingActions, reply };
   });
   // A person's message shows one status per recipient: Ask again replaces that recipient's line in
   // place, keyed by the recipient, instead of adding a line (#5911).
@@ -435,7 +469,7 @@ export function AskPanel({
               {null}
             </div>,
           ]
-        : turns.map(({ record, status, delivery, reply }, index) => {
+        : turns.map(({ record, status, delivery, pendingActions, reply }, index) => {
             return (
               <div
                 className="conversation-exchange"
@@ -460,19 +494,36 @@ export function AskPanel({
                         )}
                       </>
                     ) : undefined,
-                    <>
-                      {current.map((turn) => (
-                        <div key={recipientKey(turn.record)}>{turn.delivery}</div>
-                      ))}
-                    </>,
+                    current.some((turn) => turn.delivery) ? (
+                      <>
+                        {current.map(
+                          (turn) =>
+                            turn.delivery && (
+                              <div key={recipientKey(turn.record)}>{turn.delivery}</div>
+                            ),
+                        )}
+                      </>
+                    ) : undefined,
+                    current.some((turn) => turn.pendingActions) ? (
+                      <>
+                        {current.map(
+                          (turn) =>
+                            turn.pendingActions && (
+                              <span key={recipientKey(turn.record)}>{turn.pendingActions}</span>
+                            ),
+                        )}
+                      </>
+                    ) : undefined,
                   )
                 ) : (
                   <ConversationTurn
                     role="user"
+                    writer={record.writer}
                     author={record.deviceName || text.commentDevice}
                     at={record.issuedAt}
                     authorTitle={record.writer}
                     status={status}
+                    actions={pendingActions}
                     delivery={delivery}
                   >
                     <MarkdownText value={record.message} names={[record.agentName]} />

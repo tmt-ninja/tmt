@@ -340,19 +340,24 @@ describe('direct provider conversation discovery', { concurrent: false }, () => 
         ]);
         fixture.tmux(['send-keys', '-t', pane, 'Enter']);
         await waitForFileContent(checkpoint, { description: 'Codex thread turnover complete' });
+        // Read the turnover state while the provider is still paused, but assert it
+        // only after the calls' stderr is known, so a failure names its cause (#7049).
+        let turnover: unknown;
+        let binding: unknown;
         try {
           const database = new Database(path.join(fixture.globalDir, 'tmt.db'), {
             readonly: true,
           });
           try {
-            expect(
-              database
-                .prepare(`SELECT b.observed_provider_session_id AS observed,
+            turnover = database
+              .prepare(`SELECT b.observed_provider_session_id AS observed,
               p.provider_session_id AS remembered, b.last_transition AS transition FROM bindings b
               JOIN identity_session_preferences p ON p.identity_id=b.identity_id
               WHERE b.identity_id=?`)
-                .get(identity.id)
-            ).toEqual({ observed: sessions[1], remembered: sessions[1], transition: 'resumed' });
+              .get(identity.id);
+            binding = database
+              .prepare('SELECT * FROM bindings WHERE identity_id=?')
+              .get(identity.id);
           } finally {
             database.close();
           }
@@ -367,6 +372,20 @@ describe('direct provider conversation discovery', { concurrent: false }, () => 
           stdout: string;
           stderr: string;
         }>;
+        const evidence = JSON.stringify(
+          { binding, stderr: calls.map((call) => call.stderr) },
+          null,
+          2
+        );
+        expect(
+          calls.filter((call) => call.stderr.includes('caller session not recorded')),
+          evidence
+        ).toEqual([]);
+        expect(turnover, evidence).toEqual({
+          observed: sessions[1],
+          remembered: sessions[1],
+          transition: 'resumed',
+        });
         const offset = mode === 'hook-switch' ? 2 : 0;
         expect(calls).toHaveLength(7 + offset);
         expect(calls.every((call) => call.code === 0)).toBe(true);

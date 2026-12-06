@@ -8,7 +8,6 @@ export const SHELL_TEST = 'test/tooling/onboarding.test.ts';
 export const UNIT_CONSUMER_NAMES = {
   tooling: 'Retained tooling tests',
   shell: 'Shell onboarding contracts',
-  rules: 'Selected Rules suites',
 };
 export function toolingGroup(file) {
   assert(
@@ -56,19 +55,14 @@ export function createUnitPlan(discovery, cwd) {
   });
   return { files, tests };
 }
-export function checkUnitResults(results, remoteRules, colabRules) {
-  equal(Object.keys(results), ['tooling', 'shell', 'rules'], 'Unexpected unit consumer inventory.');
-  assert(
-    ['true', 'false'].includes(remoteRules) && ['true', 'false'].includes(colabRules),
-    'Missing Rules selection.'
+export function checkUnitResults(results) {
+  equal(
+    Object.keys(results),
+    Object.keys(UNIT_CONSUMER_NAMES),
+    'Unexpected unit consumer inventory.'
   );
   assert.equal(results.tooling, 'success', 'Selected tooling consumer did not succeed.');
   assert.equal(results.shell, 'success', 'Selected shell consumer did not succeed.');
-  assert.equal(
-    results.rules,
-    remoteRules === 'true' || colabRules === 'true' ? 'success' : 'skipped',
-    'Rules consumer does not match its selection.'
-  );
 }
 function readJson(file) {
   assert(statSync(file).size <= 16 * 1024 * 1024, `Unit report exceeds 16 MiB: ${file}`);
@@ -164,15 +158,10 @@ function main(args) {
       })
     );
   } else if (command === 'results' && paths.length === 0) {
-    checkUnitResults(
-      {
-        tooling: process.env.TOOLING_RESULT,
-        shell: process.env.SHELL_RESULT,
-        rules: process.env.RULES_RESULT,
-      },
-      process.env.REMOTE_RULES,
-      process.env.COLAB_RULES
-    );
+    checkUnitResults({
+      tooling: process.env.TOOLING_RESULT,
+      shell: process.env.SHELL_RESULT,
+    });
   } else if (command === 'verify' && paths.length === 2) {
     const consumers = Object.fromEntries(
       ['tooling', 'shell'].map((group, index) => [

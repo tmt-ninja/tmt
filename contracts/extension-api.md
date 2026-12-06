@@ -150,6 +150,7 @@ remain independent of storage access.
 | `keptReplies.list`       | Optional `memberId`, `limit`, `before`                                                                                                                                        | `items`, `nextBefore` ([Kept replies](#kept-replies))                                                                                                                                                                                                                                  |
 | `keptReplies.show`       | `key`                                                                                                                                                                         | The exact retained reply ([Kept replies](#kept-replies))                                                                                                                                                                                                                               |
 | `keptReplies.remove`     | `key`                                                                                                                                                                         | `key`, `removed: true` ([Kept replies](#kept-replies))                                                                                                                                                                                                                                 |
+| `keptReplies.add`        | `key`                                                                                                                                                                         | The kept item: `key`, `memberId`, `source`, `atMs`, `excerpt` ([Kept replies](#kept-replies))                                                                                                                                                                                          |
 | `requests.sendNow`       | `requestId`; the envelope names the caller (originator or the user)                                                                                                           | `status` (`sent`/`already`), `requestId`, `state`; a refusal is a `SEND_NOW_*` or `DELIVERY_*` fault ([Send now](request-response-v1.md#send-now))                                                                                                                                     |
 | `requests.ack`           | `items`: 1–50 of `{requestId, revision}`; the envelope names the originator                                                                                                   | `items`: per request `{requestId, revision, status}`; `status` is `acknowledged`, `already`, `conflict` (with `current`) or `notFound`                                                                                                                                                 |
 | `workspace.capture`      | Empty object                                                                                                                                                                  | Bounded `attempted`, `published`, `skipped` counts and, when a record did not publish, a closed-token `reasons` count object for recorded sockets only (see [Workspace recovery](workspace-v1.md#capture-triggers-and-public-backstop))                                                |
@@ -163,7 +164,11 @@ remain independent of storage access.
 | `terminal.open`          | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `terminalId`, `socket`, `pane`, `directory`: opens an extra terminal under a member on any host (see [below](#terminals-under-a-member))                                                                                                                                 |
 | `terminal.run`           | `identityId`, `terminalId`, `command`                                                                                                                                         | `identityId`, `terminalId`, `submitted: true`; confirmed submission, never command completion                                                                                                                                                                                          |
 | `terminal.list`          | `identityId` (canonical UUID), or `identityIds` (1 to 256)                                                                                                                    | `identityId`, `terminals`: a member's extra terminals on any host, read-only; `lists` for `identityIds` (see [below](#terminals-under-a-member))                                                                                                                                       |
+| `terminal.rename`        | `terminalId`, `name` (string or null)                                                                                                                                         | `terminalId`, `name`: the live extra terminal's cleaned display name or null (see [below](#terminals-under-a-member))                                                                                                                                                                  |
+| `terminal.read`          | `terminalId`                                                                                                                                                                  | `terminalId`, `cols`, `rows`, `cursor`, `text`: one live extra terminal's visible screen as plain text, read-only (see [below](#terminals-under-a-member))                                                                                                                             |
 | `terminal.close`         | `terminalId`, optional `force` (bool)                                                                                                                                         | `terminalId`, `closed`: closes one extra terminal (see [below](#terminals-under-a-member))                                                                                                                                                                                             |
+| `terminalSends.list`     | `{}`                                                                                                                                                                          | `sends`: the lines agents asked to type into another member's terminal that wait for the person or settled in the last 10 minutes, oldest first (see [below](#terminal-sends))                                                                                                         |
+| `terminalSends.answer`   | `sendId`, `allow` (bool), optional `via` (string)                                                                                                                             | The person's Allow or Deny for one waiting line, once; the settled send, or a refusal (see [below](#terminal-sends))                                                                                                                                                                   |
 | `forms.list`             | optional `identityId` (canonical UUID)                                                                                                                                        | `forms`: the open provider forms, oldest first (see [below](#provider-forms))                                                                                                                                                                                                          |
 | `forms.answer`           | `formId`, `answer`                                                                                                                                                            | Sends a client's answer to an open form as the provider's captured keys, once; `{formId, delivered}` or a refusal (see [below](#provider-forms))                                                                                                                                       |
 | `dispatch.show`          | `operationId`                                                                                                                                                                 | Immutable acceptance receipt                                                                                                                                                                                                                                                           |
@@ -372,7 +377,7 @@ compatible. [Shared vectors](recent-responses-v1.json) pin bounds, ordering, exp
 - Every input has its original `requestId`, a `sender` object (unknown attribution is `{}`, never guessed), and `delivery: "delivered" | "uncertain"`. A merely held/claimed, unhanded Digest item has no input entry. An uncertain handoff is explicitly uncertain, not confirmed input. Input text comes from the existing retained request body; `availability` is `retained | unavailable`. Available text is capped at 16,384 UTF-8 bytes on a scalar boundary with `truncated` and `originalBytes`; unavailable text omits those three fields and gets a display caption. No second stored copy of a request body is introduced.
 - `responses` contains the canonical recent-final items referenced by this page. Final entries have `availability: "retained" | "unavailable"`. An unavailable final has no body, and gets a coverage caption. Every retained final participates in this stream, including replies unassociated with a person's input. The existing `responses.recent` operation and numeric cursor keep their meanings; its items additionally gain optional `inputBatchId`.
 - Explicit `tmt reply` has `kind: "reply"`, `requestId`, `availability`, and the same bounded `text/truncated/originalBytes` body fields. It is deduped by requestId, independently of any separately emitted provider final. No content comparison is performed. The original request relationship remains authoritative; no provider-final answer is substituted for a submitted reply.
-- `failure` exists only for a capture failure Core actually recorded, not inferred from absence. Codes are bounded `worker_error | budget_timeout | storage_error`; the UI caption is the agreed `✗ reply not captured · see the agent's pane`. A total storage failure may prevent even this projection; the API then reports unavailable through its existing error path. Core initialization provisions a separate SQLite hook queue; hooks never create it or change its journal mode. With a compatible queue, Stop first durably appends there. A verified text-bearing end refused as `NoAdmittedStart` or `NotApplicable` writes this caption as `worker_error` in its recorded batch, unless exact replay of retained full text is proven; queued and direct capture share that disposition. The event-id receipt and failure commit atomically, so replaying one event adds nothing and two distinct misses in one batch have distinct entry IDs and both render. Failure placement never changes newer activity or passthrough state, and requires the recorded identity/binding fence. A verified text-bearing refused end without a recorded batch instead writes an unbatched `worker_error` entry, with no `inputBatchId`, after rechecking the active identity and exact running binding, provider/session and process incarnation under the capture writer. An unbatched failure claims no input or request association; Ops and other clients must not attach it to a nearby prompt. Event-ID replay is the only deduplication for these unassociated entries; text from another batch proves nothing. A newer prompt supplies no correlation and its activity, batch, requests and passthrough stay untouched; a replacement binding/session/process or retired identity cannot authorize this projection. A missing previously recorded batch never falls back to unbatched placement. Direct capture treats the absence of a batch at preparation as an exact coordinate too: it cannot adopt a batch opened by a newer prompt. Confirmed unpublished text reuses the corresponding recorded-batch or unbatched authority and event fence with `storage_error` or `budget_timeout`; an unpublished provisional locator never creates a batch for a diagnostic. An append error gets bounded exact-event queue/receipt readback; unavailable evidence stays unknown and never authorizes replay or a terminal failure receipt. Accepted queue work stays pending after worker startup failure, with retained bounded startup diagnostics and existing finite recovery; it is never a false failure caption. There is no new pending-chat projection. An otherwise compatible Core store with a missing or incompatible queue keeps the existing bounded direct-capture path and its diagnostics. A finite detached flusher commits capture plus an event-id receipt atomically, then acknowledges the queue entry. Replaying the same event id is a no-op; distinct continuations keep their finals. The final belongs to the input batch verified at enqueue, even after a newer prompt or rebind; delayed ingestion leaves newer activity and turn state untouched. Replaying the same event ID remains a no-op even after its body expires. A different event's ordinary Stop dedupes only exact text in that recorded batch when neither final was truncated and the candidate body is still readable at the capture transaction's clock. An expired-but-unpruned body cannot suppress a different event. A different final is retained there even if its prompt boundary was missed; if either side was truncated, equality is unprovable and the final is kept. For a turn already active before this rule, a Stop with no existing batch records a provisional id that ingestion creates; queued Stops for that turn share it. A retired identity or a missing previously recorded batch refuses with a durable ingestion failure receipt. Timeline reads never drain the queue.
+- `failure` exists only for a capture failure Core actually recorded, not inferred from absence. Codes are bounded `worker_error | budget_timeout | storage_error`; the UI caption is the agreed `✕ reply not captured · see the agent's pane`. A total storage failure may prevent even this projection; the API then reports unavailable through its existing error path. Core initialization provisions a separate SQLite hook queue; hooks never create it or change its journal mode. With a compatible queue, Stop first durably appends there. A verified text-bearing end refused as `NoAdmittedStart` or `NotApplicable` writes this caption as `worker_error` in its recorded batch, unless exact replay of retained full text is proven; queued and direct capture share that disposition. The event-id receipt and failure commit atomically, so replaying one event adds nothing and two distinct misses in one batch have distinct entry IDs and both render. Failure placement never changes newer activity or passthrough state, and requires the recorded identity/binding fence. A verified text-bearing refused end without a recorded batch instead writes an unbatched `worker_error` entry, with no `inputBatchId`, after rechecking the active identity and exact running binding, provider/session and process incarnation under the capture writer. An unbatched failure claims no input or request association; Ops and other clients must not attach it to a nearby prompt. Event-ID replay is the only deduplication for these unassociated entries; text from another batch proves nothing. A newer prompt supplies no correlation and its activity, batch, requests and passthrough stay untouched; a replacement binding/session/process or retired identity cannot authorize this projection. A missing previously recorded batch never falls back to unbatched placement. Direct capture treats the absence of a batch at preparation as an exact coordinate too: it cannot adopt a batch opened by a newer prompt. Confirmed unpublished text reuses the corresponding recorded-batch or unbatched authority and event fence with `storage_error` or `budget_timeout`; an unpublished provisional locator never creates a batch for a diagnostic. An append error gets bounded exact-event queue/receipt readback; unavailable evidence stays unknown and never authorizes replay or a terminal failure receipt. Accepted queue work stays pending after worker startup failure, with retained bounded startup diagnostics and existing finite recovery; it is never a false failure caption. There is no new pending-chat projection. An otherwise compatible Core store with a missing or incompatible queue keeps the existing bounded direct-capture path and its diagnostics. A finite detached flusher commits capture plus an event-id receipt atomically, then acknowledges the queue entry. Replaying the same event id is a no-op; distinct continuations keep their finals. The final belongs to the input batch verified at enqueue, even after a newer prompt or rebind; delayed ingestion leaves newer activity and turn state untouched. Replaying the same event ID remains a no-op even after its body expires. A different event's ordinary Stop dedupes only exact text in that recorded batch when neither final was truncated and the candidate body is still readable at the capture transaction's clock. An expired-but-unpruned body cannot suppress a different event. A different final is retained there even if its prompt boundary was missed; if either side was truncated, equality is unprovable and the final is kept. For a turn already active before this rule, a Stop with no existing batch records a provisional id that ingestion creates; queued Stops for that turn share it. A retired identity or a missing previously recorded batch refuses with a durable ingestion failure receipt. Timeline reads never drain the queue.
 - `coverage`/`capture` retain their existing explicit incomplete-history and capture-off meanings. The page contains at most 50 entries and at most 50 referenced final bodies; every inline body has the 16 KiB projection cap. Stored links follow existing request/response retention and scrubbing. No past timeline is manufactured from timestamps for legacy data; legacy finals remain readable as unbatched finals.
 - Captured-send projections also gain optional `inputBatchId`; the existing `answer.responseId`, first-answer copy, and recent-final `requestId` are unchanged. The first final remains the initial input's answer. For example, committed order can be a person's input, its final, another sender's Digest input, then a continued final.
 
@@ -532,8 +537,8 @@ live binding and refuses, as `tmt resume` does, so the second call is
 
 `shell.run` executes a user-submitted command once on this machine, in the current
 working directory of the exact live member. Input is `{identityId, command}`; the
-canonical member UUID is required. The command uses the same single-line, 4096-byte
-`valid_command` admission as `terminal.run`. The caller cannot supply a directory,
+canonical member UUID is required. The command uses the same script admission as
+`terminal.run` and runs as the single `-c` argument, after CRLF becomes LF. The caller cannot supply a directory,
 shell or argument vector. Core resolves the bound member and its current cwd from
 fresh local host evidence; stale, unknown, remote or unavailable evidence refuses
 before starting rather than falling back to another directory.
@@ -581,7 +586,7 @@ membership. A kept result owns its own terminal UUID.
 - `terminal.command.target {identityId}` observes the exact bound local member. The
   result is `{cwd, bindingId, paneIncarnation}`. Unknown or remote targets refuse.
   `terminal.command.run` takes `target` and, for Local or member targets, the exact
-  user-confirmed single-line `command`. A local target is `{kind:"local", cwd}` with an
+  user-confirmed `command` script (the `terminal.run` admission; one `-c` argument). A local target is `{kind:"local", cwd}` with an
   absolute, existing cwd. A member target is
   `{kind:"member", identityId, roomId?, cwd, bindingId, paneIncarnation}`.
   Core re-observes all member launch evidence before spawn and refuses drift. A rerun target
@@ -676,10 +681,16 @@ directory}` once the new supervisor names its owner. `terminalId` and `pane` are
 - `terminal.run` `{identityId, terminalId, command}` submits one human-confirmed command
   to an existing extra terminal's shell. It answers `{identityId, terminalId, submitted: true}`
   after the supervisor queues the exact command as paste plus Enter. This confirms submission,
-  not execution or exit. The command is nonblank UTF-8, at most 4096 bytes, one line with no
-  control, bidi or hidden formatting characters; violations are `API_INPUT_INVALID`.
-  Extensions show the entire command verbatim before offering Run; opening a mention is
-  read-only and choosing Run is the person's confirmation. Multi-line commands are Copy only.
+  not execution or exit. The command is a script: nonblank UTF-8, at most 4096 bytes after
+  CRLF becomes LF, where LF and TAB are the only control characters and no bidi or hidden
+  formatting characters appear; violations are `API_INPUT_INVALID`. Extensions show the entire
+  script, every line, verbatim before offering Run; opening a mention is read-only and choosing
+  Run is the person's confirmation. A command without LF or TAB is queued as typed. One with
+  either runs as one unit: the supervisor writes it to an owner-only file beside its socket and
+  queues one line that `eval`s the file's text after removing it, so no line or TAB reaches the
+  prompt as typed input and no variable is left in the shell. Only a supervisor whose shell is
+  POSIX-compatible offers this; any other, and an older supervisor, refuses such a script with
+  `TERMINAL_RUN_UNSUPPORTED` before anything is queued.
   The operation uses the shell's current directory; no cwd, argv or new process is supplied.
   Core checks the member's current binding, then the terminal supervisor compares its recorded
   identity and owner process PID/start against that launch and checks the shell is in the
@@ -698,7 +709,7 @@ directory}` once the new supervisor names its owner. `terminalId` and `pane` are
   unconfirmed open, stop; after a confirmed open, call run once and retain the terminal even
   if run refuses. This local same-user operation grants no Remote/browser execution scope.
 - `terminal.list` `{identityId}` answers `{identityId, terminals: [{terminalId,
-socket, pane, busy, createdMs, shell?, program?}]}`, oldest first, with the same identity errors. It
+socket, pane, busy, createdMs, shell?, program?, name?}]}`, oldest first, with the same identity errors. It
   opens no stream and types nothing. All supervisors are asked at once within 500 ms;
   one that does not answer is left out. `busy` means a program other than the shell runs in
   the foreground.
@@ -716,6 +727,31 @@ terminals}]}` with the same terminal fields, one entry per requested identity th
     control characters (escape sequences included) and bidirectional overrides and cuts each
     name to 64 bytes on a UTF-8 boundary. An unknown or empty name is left out, and so is
     each name from a terminal started by an earlier tmt that does not report them.
+  - `name` is the optional display name assigned with `terminal.rename`. It is omitted
+    when unset or when the supervisor predates rename.
+- `terminal.rename` `{terminalId, name}` sets the display name of a live extra terminal
+  and answers `{terminalId, name}` with the cleaned name. Pass `null` to clear it. The
+  answer then contains `name: null`. The same display rules as `shell` and `program`
+  apply, including the 64-byte UTF-8 bound. An empty string or a string that cleans
+  to nothing is `TERMINAL_NAME_INVALID`. An unknown or ended terminal is
+  `TERMINAL_NOT_FOUND`. An older supervisor is `TERMINAL_RENAME_UNSUPPORTED` and
+  still lists normally. `API_UNAVAILABLE` means the name could not be confirmed.
+  Set and clear are idempotent for the same value and live terminal ID. The name
+  is held in supervisor memory for that terminal's lifetime. It survives a board
+  restart, disappears on close, and is not stored. Rename sends no terminal input.
+- `terminal.read` `{terminalId}` answers `{terminalId, cols, rows, cursor: {row, col},
+text}`: the live extra terminal's visible screen, without scrollback, as plain text with
+  one line per row and trailing spaces trimmed. If a program uses the alternate screen, that
+  screen is read. Core asks the terminal's supervisor for one snapshot and applies it to an
+  empty terminal of the snapshot's size, as a stream view does. The read sends `Hello`,
+  `Snapshot` and `Detach` only. It never sends `Resize`, `Input` or `TakeSole`, so the
+  size and input of anyone viewing the terminal are unchanged. Cell text is untrusted: Core
+  drops control, bidirectional and hidden format characters. The snapshot is at most
+  1,048,576 bytes, and a larger screen fails whole as `API_UNAVAILABLE`, never as a clipped
+  screen. The whole read is bounded by 1 s. An unknown or ended terminal is
+  `TERMINAL_NOT_FOUND`. A supervisor that does not answer in time, or drops the reader, is
+  `API_UNAVAILABLE`. Any local caller of this API may read; a read needs no identity. A
+  message refers to a terminal as `tmt/terminal/<terminalId>`.
 - `terminal.close` `{terminalId, force?}` answers `{terminalId, closed: true}` once
   the supervisor hung up its shell and ended. A busy terminal without `force: true` is
   `TERMINAL_BUSY`, and nothing is sent; a caller confirms, then calls again with
@@ -734,6 +770,52 @@ also close all of the member's terminals at once within one 5 s bound. That clos
 advisory: the member action stands, and its answer adds `terminalsLeft`, the ids still
 running, only when some are. The stream on a terminal's `socket` is
 [terminal stream v1](terminal-stream-v1.md) with the member stream's access rules.
+
+### Terminal sends
+
+`tmt terminal send <tmt/terminal/id> <line>` types one line, then Enter, into a member's extra
+terminal (#7184). The sender is the identity bound to the pane the command runs from; there is no
+option or envelope field that names it, and without a bound pane the command refuses with
+`CALLER_IDENTITY_AMBIGUOUS`. The line is one nonblank line of the `terminal.run` script text with
+no LF, CR or TAB (`TERMINAL_SEND_INVALID`); there are no raw keys. Core asks the terminal's
+supervisor who owns it; an unknown or ended terminal is `TERMINAL_NOT_FOUND`.
+
+- The owning member and the configured person type directly through the owner's
+  `terminal.run` admission and its refusals: `{state: "typed", terminalId}`.
+- Any other sender's line is a request from the sender to the configured person, with text
+  naming the member, terminal and line. It answers
+  `{state: "pending", sendId, terminalId, expiresAtMs}`; `sendId` is that request's id. One sender sends at most one line a second to one
+  terminal (`TERMINAL_SEND_RATE`), and at most 3 lines wait on one terminal
+  (`TERMINAL_SEND_QUEUE_FULL`); a refusal stores nothing. With no configured person it is
+  `TERMINAL_SEND_NO_PERSON`.
+
+Only the person's Allow or Deny answers such a request. An ordinary `tmt reply`, `tmt answer` or
+response submission is refused with `TERMINAL_SEND_ANSWER_REQUIRED`. A line nobody answers within
+10 minutes expires. Core records the request's final for each outcome, so the sender reads it as an
+ordinary result: `Allowed: the line was typed into <member> › <terminal>.`, `Denied: nothing was
+typed.`, `Expired: nobody answered within 10 minutes; nothing was typed.`, or `Allowed, but nothing
+was typed into <member> › <terminal>: <CODE>.` when typing was refused.
+
+`terminalSends.list` `{}` first settles expired lines, then answers `{sends: [...]}` for every line
+still waiting and every line settled in the last 10 minutes, oldest first, so each open card can
+show how it ended. Each has `sendId`, `terminalId`, `memberId`, `member`, `senderId`, `sender`,
+`line`, `createdAtMs`, `expiresAtMs`, `state` (`pending`; `allowed` while it is typed; then
+`typed`, `denied`, `expired` or `failed`), `failure`, `answeredVia` and `settledAtMs` when known,
+and `terminal`, the terminal's name or `Terminal N` by its place among the member's live
+terminals, when its supervisor still answers as that member.
+
+`terminalSends.answer` `{sendId, allow, via?}` answers one pending, unexpired line once; any other
+is `TERMINAL_SEND_NOT_OPEN`. `via` is a label of at most 64 bytes for where the person answered
+(Remote sets its device name). Deny settles it at once. Allow rechecks that the terminal still runs
+under the member that owned it when the line was sent, then types it through that member's
+`terminal.run` admission; a refusal there (`TERMINAL_BUSY`, `TERMINAL_STALE`, `TERMINAL_NOT_FOUND`
+and the rest) settles it as `failed` with that code, and nothing was typed. The answer is the
+settled send, as in the list, with `state` `typed`, `denied` or `failed`, plus `failure`,
+`answeredVia` and `settledAtMs` when known. Core cannot tell which client calls it, as with
+`forms.answer`. Request history and `requests.show` carry the same line on the request as
+`terminalSend: {terminalId, memberId, line, state, expiresAtMs, settledAtMs, failure?,
+answeredVia?}`, where a pending line past its expiry reads `expired`. Changes advance
+`changes.cursor`.
 
 ### Provider forms
 
@@ -859,14 +941,23 @@ UUID is `{outcome:"not-found", identityId}`. Neither writes anything on those
 outcomes. They are the operations behind `tmt stop` and `tmt rm` and share one
 implementation with them.
 
-**Stop.** `identity.stop` runs the verified stop: the agent is stopped only when it
-is a private main process proven by PID and start under a verified pane ownership,
-with one TERM, a 3 s allowance, no KILL and no retry. The binding and the remembered
-session stay, so `tmt resume` works afterwards; a stopped built-in member is no
-longer restored by default. Success, `{outcome, identityId, name}`, means the agent
-is proven not running:
+**Stop.** `identity.stop` stops only a private main process proven by PID and
+start under a verified pane binding. On tmux and the built-in host, the lifecycle
+driver's graceful quit is sent one key at a time, each only after rechecking the
+binding and the exact process. tmux then checks the agent leads the pane's
+foreground; on the built-in host the member's supervisor makes that check and
+types the key, and it types only Escape, Enter or a short slash command. Claude
+uses Escape, `/exit`, then Enter. Codex uses `/quit` and Enter.
+After up to 10 s to exit, Core rechecks ownership and sends one TERM if the
+agent is still running. After another 10 s, it rechecks again before sending one
+KILL to the same incarnation, then observes exit for up to 3 s. Without a safe
+quit input path (third-party hosts, a built-in supervisor from before this
+control, or a driver without quit), Core starts at TERM. Failed proof refuses the action without retry. The binding
+and remembered session stay, so `tmt resume` works afterwards. A stopped
+built-in member is no longer restored by default. Success,
+`{outcome, identityId, name}`, means the agent is proven not running:
 
-- `stopped`: it was running and exited after the TERM.
+- `stopped`: it was running and its exit was confirmed.
 - `already-ended`: the recorded process had already ended; nothing was signalled.
 - `not-running`: the identity has no binding; nothing was signalled and `pane` is absent.
 
@@ -881,8 +972,9 @@ On every host, `close` also closes the member's
 [extra terminals](#terminals-under-a-member); `terminalsLeft` lists any still running.
 
 **Every `identity.stop` fault means the agent may still be running.** It uses the
-ordinary fault envelope plus `signalled` (bool): whether a TERM was, or may have
-been, sent. A stop fault never proves the agent ended, so a caller does not treat
+ordinary fault envelope plus `signalled` (bool): whether a TERM or KILL was, or may have
+been, sent. The message identifies the failed stop phase when an action or its
+exit observation fails. A stop fault never proves the agent ended, so a caller does not treat
 it as permission to delete; it may still call `identity.remove`, whose own check
 refuses `AGENT_RUNNING` while a recorded agent is alive or unproven (a hand-bound
 pane with no recorded agent removes).
@@ -913,11 +1005,11 @@ calls, not one transaction: what keeps the guarantee is the remove's own recheck
 | stop         | `stopped`, `pane: kept` with `paneReason`                                                                                      | —             | not running       | remove; show the reason                                                                                    |
 | stop         | `already-ended` or `not-running`                                                                                               | —             | not running       | remove                                                                                                     |
 | stop, remove | `conflict` or `not-found`                                                                                                      | —             | unchanged         | refresh; nothing was written                                                                               |
-| stop         | `RUNTIME_CONFLICT`: shared server, nested runtime, the pane process, a suspended or unverifiable process, or ownership changed | false         | may run           | the person quits it in its pane                                                                            |
-| stop         | `IDENTITY_CONFLICT`: the binding or session changed before the TERM                                                            | false         | may run           | refresh                                                                                                    |
+| stop         | `RUNTIME_CONFLICT`: shared server, nested runtime, the pane process, a suspended or unverifiable process, or ownership changed | false or true | may run           | the person quits it in its pane                                                                            |
+| stop         | `IDENTITY_CONFLICT`: the binding or session changed before a stop action                                                       | false or true | may run           | refresh                                                                                                    |
 | stop         | `RESUME_UNAVAILABLE`: no recorded agent session                                                                                | false         | unproven          | remove may follow (its own check decides: a hand-bound pane removes); else the person quits it in its pane |
 | stop         | `RESUME_UNSUPPORTED`: driver not registered, or no private main foreground proof                                               | false         | may run           | the person quits it in its pane                                                                            |
-| stop         | `PROCESS_ERROR`: observation failed, or the TERM went out and it did not exit within 3 s                                       | false or true | may run           | the person quits it in its pane                                                                            |
+| stop         | `PROCESS_ERROR`: a stop action or its exit observation failed                                                                  | false or true | may run           | the person quits it in its pane                                                                            |
 | stop, remove | host or storage faults (`TMUX_PERMISSION_DENIED`, `RECONCILIATION_FAILED`, `API_UNAVAILABLE`)                                  | false         | unknown           | inspect, then retry                                                                                        |
 | remove       | `removed`, with `identityId` and `name`                                                                                        | —             | —                 | done                                                                                                       |
 | remove       | `AGENT_RUNNING`                                                                                                                | —             | alive or unproven | stop first                                                                                                 |
@@ -1169,7 +1261,10 @@ ledger. Missing (or null) new fields mean unknown, never a measured zero:
   alias in rate-limit metadata cannot establish a model.
 - `consumption.deltaByModel` groups the increments accepted since the preceding
   sequence as `{modelId,inputTokens,outputTokens,cachedInputTokens,
-cacheWriteTokens?}`. It preserves model changes within a single read; it is
+cacheWriteTokens?,cacheWrite1hTokens?}`. `cacheWrite1hTokens` is the part of the
+  row's known `cacheWriteTokens` the provider reported as written for one hour
+  (Claude's `usage.cache_creation.ephemeral_1h_input_tokens`); absent means none was
+  reported, never an unknown split. It preserves model changes within a single read; it is
   **not cumulative** and must not be applied twice on a repeated sequence.
   Historical requests are not attributed on initial baseline. At most four
   distinct model IDs are retained per increment; unavailable evidence or the
@@ -1587,6 +1682,75 @@ free-form entry and never refuses a value that is missing from the list.
 Each driver supplies its own entry through the lifecycle slot `launch_choices`, whose default
 is an empty fallback. An older Core answers the unknown operation with `API_INPUT_INVALID`, and
 a reader then offers free-form entry only.
+
+## Provider launch configuration
+
+`providers.toml` is an optional, user-edited global file for provider launches.
+It is read from `$TMT_HOME/providers.toml`, then `$XDG_CONFIG_HOME/tmt/providers.toml`,
+then `~/.config/tmt/providers.toml` according to the selected global directory.
+Squads and members share the file. A missing file leaves detected defaults in effect.
+TMT only reads this file and applies it to the launched provider process. It writes
+neither the file nor the provider's settings, and changes no parent shell variables.
+The read accepts a regular UTF-8 file up to 64 KiB and refuses a symlink at the file path.
+
+Each table uses a canonical built-in provider ID and accepts optional `command` and
+`env`. `command` is an array beginning with a nonempty executable string, followed
+by literal arguments. `env` is a table of string values keyed by environment name.
+Names use ASCII letters, digits and underscores and cannot start with a digit.
+`TMT_*`, `TMUX` and `TMUX_PANE` are reserved. An empty string sets an empty value.
+The file is never evaluated by a shell.
+
+```toml
+[agy]
+command = ["agy", "--model", "example-model"]
+
+[agy.env]
+EXAMPLE_LIMIT = "500000"
+```
+
+Launch starts with detected defaults. The file can replace the command and overrides
+environment entries by key. Other variables retain their existing values. For a
+registered provider, an explicit executable path takes precedence over the configured
+executable. A nonempty argument tail on the command line replaces the configured
+argument tail as a unit. TMT's explicit model and effort options still go through
+the driver's existing settings handling. The selected provider's admission rules
+apply even when the configured command starts a wrapper. A configured command applies
+to a new `tmt run` only. Resume, restore and driver switch keep the executable and
+arguments selected by the existing launch policy and apply the selected provider's
+file env to the child. Arbitrary passthrough commands ignore file settings.
+File-sourced values are excluded from stored launch presets and TMT diagnostics.
+
+When file env would change the child environment, default channel mode uses the existing
+fenced plain launch fallback if a channel would otherwise be selected. An explicit
+`--channel` refuses with `CHANNEL_UNSUPPORTED` before the provider starts and names
+`providers.toml` as the cause. A resume with a remembered required channel follows
+the same refusal. Command-only overrides still go through normal channel qualification.
+
+`tmt providers show --json` is a local, read-only CLI surface. It opens no database,
+starts no provider, and returns global defaults before per-invocation arguments:
+
+```json
+{
+  "providers": [
+    {
+      "provider": "agy",
+      "command": { "value": ["agy", "--model", "example-model"], "source": "file" },
+      "env": { "EXAMPLE_LIMIT": { "value": "500000", "source": "file" } }
+    }
+  ]
+}
+```
+
+The response lists built-in providers in name order. The command and each environment
+entry report `detected` or `file` independently. `env` is empty when there are no
+provider-specific overrides or defaults to report. Inherited shell variables are
+excluded. Human output labels the same sources.
+
+An unknown provider or key, malformed TOML, an invalid value or a read failure exits 1
+with `PROVIDER_CONFIG_INVALID`. The error message includes the file path and a one-based
+line and column for parse or validation errors. Read errors without a source position
+include the path. The bad input is excluded from the error. Invalid input refuses a
+provider launch, including resume, before starting the member or provider.
 
 ## Dispatch readiness and input safety
 
@@ -2487,10 +2651,11 @@ The result is `fromMs`, `throughMs`, `more` and `turns`: ended turns whose
 `startedAtMs`, `endedAtMs`, `requestIds` (the handed-over requests the turn carried),
 `measured`, `tokens` (`inputTokens`, `outputTokens`, `cachedInputTokens`, or null when
 no sum was kept) and `byModel` (`modelId`, `inputTokens`, `outputTokens`,
-`cachedInputTokens` rows, plus an optional `cacheWriteTokens`; or null when the split is
-unknown). `cacheWriteTokens` is a subset of the row's input, present only when every bucket
-of the turn reported it for that model and the start bucket's share comes out without going
-negative; otherwise it is absent, never 0. `more` means the next
+`cachedInputTokens` rows, plus an optional `cacheWriteTokens` and `cacheWrite1hTokens`; or
+null when the split is unknown). `cacheWriteTokens` is a subset of the row's input, present
+only when every bucket of the turn reported it for that model and the start bucket's share
+comes out without going negative; otherwise it is absent, never 0. `cacheWrite1hTokens`
+comes out the same way within the turn's `cacheWriteTokens`, and is absent when it is 0. `more` means the next
 page starts at the last `endedAtMs`; a turn ending at that instant can appear twice.
 
 `tokens` is the sum of the identity's 5-second usage buckets over the turn, less what
@@ -2503,7 +2668,7 @@ history before schema 94 has none.
 
 ## Kept replies
 
-`keptReplies.list`, `keptReplies.show` and `keptReplies.remove` use the
+`keptReplies.list`, `keptReplies.show`, `keptReplies.remove` and `keptReplies.add` use the
 configured-person admission of `requests.list` with `view:"conversation"`.
 The envelope names neither an identity nor an anonymous originator.
 A kept reply for a retired agent stays under that agent's UUID and remains
@@ -2519,6 +2684,26 @@ request ID for a dispatched request and an opaque capture key for direct typing.
 Show reads the item by `key` and returns `key`, `memberId`, `source`, `atMs`,
 `text`, and `truncated`. Remove by `key` drops only the keep and returns
 `{key,removed:true}`. Both return `KEPT_REPLY_NOT_FOUND` when that key is
-unavailable to the person. None of these operations acknowledges a message.
+unavailable to the person.
+
+Add keeps an answer the person already received, by `key`, and returns the
+kept item as List shows it. A request ID keeps that request's answer when the
+person sent the request. A capture key for the answer to a linked passthrough
+keeps that request instead, and the item carries its request ID, so one
+exchange holds one keep. Any other capture key keeps the terminal final unless
+it answers a message someone else sent. What is pinned, the retention and the
+64 limit are those of a keep marked when sent. Adding an item already kept
+returns it unchanged. After Remove, an explicit Add keeps the answer again
+while it is still retained.
+
+| Code                   | When                                                            |
+| ---------------------- | --------------------------------------------------------------- |
+| `KEPT_REPLY_NOT_FOUND` | Show, Remove, Add: the key is unknown or its answer has expired |
+| `KEPT_REPLY_NOT_YOURS` | Add: the answer belongs to a message someone else sent          |
+| `KEPT_REPLY_NO_ANSWER` | Add: the request has no answer yet                              |
+| `KEEP_REPLY_LIMIT`     | Add: the person already keeps 64 kept or pending replies        |
+
+An older Core answers `keptReplies.add` with `API_INPUT_INVALID`. None of
+these operations acknowledges a message.
 The [request lifecycle](request-response-v1.md#kept-replies) defines what
 can be pinned and how long it stays.

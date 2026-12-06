@@ -15,20 +15,18 @@ named below; explicitly labelled design targets remain unshipped.
 ## Principles
 
 1. **Rounded and layered.** Controls and surfaces take the radius scale of the
-   tokens: `radius-s` for chips and keycaps, `radius` for controls and rows'
-   fills, `radius-l` for cards and overlays, `radius-pill` for pills and counts.
+   tokens: `radius-badge` for tiny chips and keycaps, `radius-field` for controls,
+   `radius-card` for cards, `radius-menu` for floating surfaces, and `radius-pill` for pills.
    Surfaces are opaque charcoal (or light) steps with thin rules. Only an overlay
    (menu, dialog, drawer, tooltip) takes the one overlay shadow; cards and rows
    stay shadow-free. A filled or framed box with no radius is a leftover unless it
    is a row of a ruled list, a bar, a divider or an action inside a clipping
    capsule; the Colab app's tests pin the radius of the boxes a sweep rounded.
-   **No one-sided border on a rounded box.** A rounded element (radius above 0)
-   never takes `border-top`, `-right`, `-bottom` or `-left` alone: the lone edge
-   curls at the corner into a hook. Use a border on all four sides, a fill or
-   tint, or a separate straight indicator (an underline bar, a rail marker) with
-   radius 0 that sits outside the rounded box instead of being its border. A row
-   that needs a divider rule stays square. The leaf's CSS test fails a rule that
-   sets a radius and a single-side border together.
+   **Keep accent stripes square.** A box with a one-sided accent border or an inset
+   shadow stripe has radius 0. A rounded box uses a full border or none. A separate
+   straight indicator can sit beside a rounded box. Top and bottom rules may
+   separate rows. Product CSS reads shared radius and colour roles. Data colours
+   and fixed authored-canvas paint retain their own meanings.
 2. **Edge to edge.** The page fills the window. There is exactly one window
    scrollbar; no region under the header scrolls on its own, except an overlay's
    body.
@@ -36,7 +34,7 @@ named below; explicitly labelled design targets remain unshipped.
    appears on demand is an overlay that never reflows the page.
 4. **Light actions.** Actions are light text buttons. A disabled action keeps its
    place and shows why. One primary (accent-filled) action per action group at most.
-5. **Mark plus word.** A state is a mark and a word (`◆ waiting`, `✗ failed`).
+5. **Mark plus word.** A state is a mark and a word (`◆ waiting`, `✕ failed`).
    Color is never the only signal.
 6. **Our controls only.** Use custom choices, toggles and icon help,
    without native selects, date pickers or confirm dialogs. A checkbox is the shared
@@ -55,12 +53,12 @@ pale ink on the blog's dark tile, retained in light and dark. The
 ## Tokens
 
 Tokens come in three tiers. **ref** is the primitive tier (the spec page calls it "primitive"): raw
-values such as `ink-950`, `red-500`, the `radius` knob and the `size-1`…`size-9` type steps, projected
+values such as `ink-950`, `red-500`, `radius-card` and `radius-step` and the `size-1`…`size-9` type steps, projected
 as `--tmt-ui-ref-*` and read only by roles. **Semantic roles** (`--tmt-ui-color-*`,
 `--tmt-ui-surface-*`, the metrics) are what components read. **Component tokens** (`--tmt-foundation-*`
-in the ui layer) alias the semantic roles. Palette B (red, black, white and grey, #5821) maps the
-semantic roles onto refs throughout the GUI. Its accent red marks only
-focus, the selected tab and the primary action, never a state: blocked is a darker red with its ✕.
+in the ui layer) alias the semantic roles. Warm neutrals distinguish the page and its raised
+surfaces. Ink marks selected tabs, primary actions and progress. Red signals errors and destructive
+actions. Filled controls show keyboard focus with a 2px outline separated by a 2px surface gap.
 
 Use the leaf's [roles and generation](browser-ui/README.md#entries-and-generation)
 and [host metric inputs](browser-ui/README.md#host-metric-inputs); those are the
@@ -136,14 +134,15 @@ title.
 
 ### Shell
 
-The one TMT web UI frame (#3937): one header row, then a global rail, an optional
-module menu and the host's content. Every Colab and Remote page except the refusal
-page renders in it.
+The one TMT web UI frame (#3937, #7026): one header row led by the `tmt · <module>` pill, then the
+host's content. The pill opens the menu (the rail below) over the page. Every Colab and Remote
+page except the refusal page renders in it.
 
 The [shared top-bar contract](browser-ui/README.md#shared-top-bar) owns title slots,
-Search, common controls and responsive header ordering. Root bindings remain host-owned.
+the menu's Search, the theme and pairing lines, and responsive header ordering. Root bindings
+remain host-owned.
 
-- **Rail:** one fixed list, identical on every page: Home,
+- **Rail:** the menu's one fixed list, identical on every page: Home,
   Colab, Design, Remote, Digest, any other module Remote's
   [composed shell](../contracts/remote-channel-v1.md#module-descriptions-and-composed-shell)
   describes (in its order), and TMT settings at the bottom. A module the composed shell does not describe keeps its place, dimmed in
@@ -160,22 +159,25 @@ Search, common controls and responsive header ordering. Root bindings remain hos
   hairline. Rows truncate to one line with full labels on hover. Host-owned commands and
   the native/React model are defined in the [shared rail contract](browser-ui/README.md#shared-rail).
   Home sums needs-you counts only when every module reports one.
-- **Wide rail:** expanded, the 232 px rail shows the selected module and its nested pages.
-  Collapsed, the shared rail presents its module icons in the left gutter and reserves an 80 px
-  lane where the gutter is too small. Below the wide breakpoint the top bar opens the drawer.
-  See the [shell rules](browser-ui/README.md#shared-rail) for motion and placement.
+- **Menu (#7026):** the bar's pill (the mark, `tmt · <module>`, a chevron, and a dot in the
+  working tone while this browser is paired) opens the whole menu over a page that never moves:
+  its head (mark, wordmark, close), Search, the rail with the current module's pages nested, then
+  the foot: TMT settings, Light / Auto / Dark and the pairing line. From 901 px it floats 288 px
+  wide at the top left under a light scrim; through 900 px it fills the window within an 8 px
+  inset and the pill shows the module alone. Nothing is drawn beside the page at rest. See the
+  [shell rules](browser-ui/README.md#shared-rail).
 - **Module menu:** the active module's host-supplied child list nests under its module
-  row on desktop and inside the phone drawer. The same tree and styles serve both.
+  row. The same tree and styles serve every width.
 - **Header:** one continuous sticky row. Route-owned titles and actions use the
   [shared top-bar slots](browser-ui/README.md#shared-top-bar); there is no separate
-  module-title band. The rail owns the brand. Legacy host bars remain host-owned
+  module-title band. The pill and the menu's head own the brand. Legacy host bars remain host-owned
   until their separate adoption.
 - **Bar cluster:** the shell owns the right end of the bar. A module fills the **search**
   slot (Colab: Search pages, an icon with a quiet `⌘K` key hint that a touch screen and a
   bar under 640 px do not draw; ⌘K opens it from anywhere in the module) and the **chip**
   slot (Colab, until its mount adopts the shared top bar: the Remote presence chip, `Remote · N`,
   not drawn under 640 px, where its count is in the page More menu). Colab's own shell fills
-  neither slot: the shared top bar's Search, Theme and Remote link replace them. Search comes first. An empty slot takes no room, and the
+  neither slot: the menu's Search, theme and pairing line replace them. Search comes first. An empty slot takes no room, and the
   header leaves the room the shell measures for the cluster. The four-state connection chip
   of the [Remote switcher](#remote-switcher) is a design target and not shipped; the bar has
   no avatar slot until who the avatar is has been decided.
@@ -183,8 +185,7 @@ Search, common controls and responsive header ordering. Root bindings remain hos
   each module keeps its own layout. Shell page styles stay scoped to their own
   pages (Remote: `.tmt-page`), since every module shares the one document. While a
   route loads, its place shows the busy mark.
-- **Phone (≤ 900 px):** the rail becomes a top-left menu button that opens it as a
-  drawer with the same nested module menu.
+- **Phone (≤ 900 px):** the same pill opens the same menu, filling the window.
 - Primitive: `mountShell` in `design/browser-ui/src/shell.ts` (static hosts) and
   `BrowserShell` (React). Basis: own.
 
@@ -198,7 +199,7 @@ handbook copy, **Local** / **Firebase** for kinds and **this machine** for the h
 
 - **Module menu:** inside the [Shell](#shell), Remote's module menu lists the
   remotes. Show the current origin's live state:
-  `● connected`, `◌ connecting`, `○ unreachable`, `✗ access ended` (revoked/expired).
+  `● connected`, `◌ connecting`, `○ unreachable`, `✕ access ended` (revoked/expired).
   Never show `not checked` in the chip. Compact width keeps the mark and a
   truncated name; tooltip and accessible name retain the full name and state
   (`Remote: studio, connected`). State words remain available; colour alone never
@@ -339,7 +340,7 @@ reads Search TMT… until one is.
   Enter opens that result. Escape closes suggestions, then the dialog and returns
   focus. Successful navigation focuses the destination title. Editors retain
   their own shortcuts; repeated and composing keys never activate a result.
-- The content-fitting surface is opaque, thin-edged and rounded (`radius-l`), with the
+- The content-fitting surface is opaque, thin-edged and rounded (`radius-menu`), with the
   overlay shadow, using existing focus/selection/scrim tokens. It is modal at every width, with
   safe-area margins, no body scroll lock and contained result scrolling. Close
   and the input remain reachable at compact or short viewport sizes.
@@ -548,13 +549,13 @@ Basis: own.
 
 ### Page Chat
 
-- Shared Drawer header: Chat, `○ Everyone with access` caption and Close. A turn is the
+- Shared Drawer header: Chat and Close, with no caption (#7194). A turn is the
   website's: the shared avatar, the name (identities come from verified metadata) and the muted
   time at the end of that row, then the text in a filled bubble under the name. Space separates
   messages; day rules use admitted timestamps.
 - Center the empty title and teach `@` only where admitted. Keep the composer pinned at the
   bottom: the shared [message composer](#popover-composer) (field, toolbar and helper line).
-  Failed delivery uses `✗ Not delivered · Retry` with the existing recovery action.
+  Failed delivery uses `✕ Not delivered · Retry` with the existing recovery action.
 
 ### Popover composer
 
@@ -706,17 +707,17 @@ They share the text's left edge. Trusted Send starts staged uploads and stays bu
 The message composer has a visible `Attach` action.
 Dragging files over Chat or an annotation/thread window shows that panel's
 inset 2 px dashed frame, naming `⤓ Drop to attach to Chat` or `to this thread`.
-A refused batch shows `✗` and its reason and adds nothing. Crossing child
+A refused batch shows `✕` and its reason and adds nothing. Crossing child
 controls keeps the overlay; leave, Escape or drop clears it without moving
 focus. Drop alone never uploads or sends.
 
 One image is a large preview in a 320 × 200 px frame showing the whole image. Two or
 more images use a two-column 4:3 grid: up to six show in full; larger groups
 show five thumbnails and a `+N` tile, where N is total minus five. The tile opens
-image six. Thumbnails take `radius-s`. A failed image says so once, inside its tile,
+image six. Thumbnails take `radius-field`. A failed image says so once, inside its tile,
 with Try again. Non-images use compact filename/type/size chips with Download.
 
-A modal viewer (`radius-l`) shows one image with Previous/Next (no wrapping), Download and
+A modal viewer (`radius-menu`) shows one image with Previous/Next (no wrapping), Download and
 Close; arrows navigate, Escape closes, and closing restores the opening tile's
 focus. Thumbnails, grids and cards share the message text's left edge without
 an extra inset, in both Chat and anchored threads. Basis: own.

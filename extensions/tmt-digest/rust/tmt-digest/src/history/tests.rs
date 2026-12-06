@@ -1029,6 +1029,110 @@ fn series_buckets_line_up_with_usage_and_keep_unknowns_null() {
 }
 
 #[test]
+fn max_buckets_cuts_core_rollups_grid_and_the_grouped_query_matches_one_query_per_bucket() {
+    let fixture = Fixture::new();
+    let start = 40 * DAY;
+    let mut store = fixture.store();
+    store.baseline(ID, start, 5, 11).unwrap();
+    store
+        .record(
+            ID,
+            &event(6, start + HOUR + 100, &[Some(1000), Some(1200)]),
+            start + 2 * HOUR,
+        )
+        .unwrap();
+    store
+        .record(
+            ID,
+            &event(7, start + 3 * HOUR + 5, &[Some(400), None]),
+            start + 4 * HOUR,
+        )
+        .unwrap();
+    store
+        .record(
+            ID,
+            &event(8, start + 30 * HOUR, &[Some(10), Some(20), Some(30)]),
+            start + 31 * HOUR,
+        )
+        .unwrap();
+    store
+        .write(|tx| {
+            add_gap(
+                tx,
+                ID,
+                start + 20 * HOUR,
+                start + 21 * HOUR,
+                "missing_deliveries",
+            )
+        })
+        .unwrap();
+    store.checkpoint(ID, start + 40 * HOUR, 8, 14).unwrap();
+    let now = start + 42 * HOUR + 7 * MINUTE;
+    let end = start + 42 * HOUR + 5 * MINUTE;
+    let series = |store: &mut Store, grid: (Window, Option<u64>)| {
+        store.status_grid(ID, grid, now, Some(14)).unwrap()["series"].clone()
+    };
+
+    // Without the flag, today's grid; it is Core's grid for 24, 7 and 30 buckets.
+    for (window, count) in [(Window::Day, 24), (Window::Week, 7), (Window::Month, 30)] {
+        let default = series(&mut store, (window, None));
+        assert_eq!(default.as_array().unwrap().len(), count);
+        assert_eq!(default, series(&mut store, (window, Some(count as u64))));
+    }
+
+    // 7d at 168 buckets is hourly, back to back, ending at the five-minute cut.
+    let hourly = series(&mut store, (Window::Week, Some(168)));
+    let hourly = hourly.as_array().unwrap();
+    assert_eq!(hourly.len(), 168);
+    assert_eq!(hourly[0]["fromMs"], end - 7 * DAY);
+    assert_eq!(hourly[167]["toMs"], end);
+    assert!(
+        hourly
+            .windows(2)
+            .all(|pair| pair[0]["toMs"] == pair[1]["fromMs"]
+                && pair[0]["toMs"].as_u64().unwrap() - pair[0]["fromMs"].as_u64().unwrap() == HOUR)
+    );
+    let at = |from: u64| hourly.iter().find(|b| b["fromMs"] == from).unwrap();
+    // One unknown context nulls only its own hour's tokens.
+    let unknown = at(end - 7 * DAY + ((start + 3 * HOUR - (end - 7 * DAY)) / HOUR) * HOUR);
+    assert_eq!(unknown["estimatedInputTokensAvoided"], Value::Null);
+    assert_eq!(unknown["avoidedSeparateDeliveries"], 1);
+
+    // 24h at 5 buckets: ceil(288 / 5) five-minute steps each, the last one shorter, as Core cuts it.
+    let uneven = series(&mut store, (Window::Day, Some(5)));
+    let uneven = uneven.as_array().unwrap();
+    assert_eq!(uneven.len(), 5);
+    assert_eq!(
+        uneven[0]["toMs"].as_u64().unwrap() - uneven[0]["fromMs"].as_u64().unwrap(),
+        58 * 5 * MINUTE
+    );
+    assert_eq!(uneven[4]["toMs"], end);
+    assert_eq!(
+        uneven[4]["toMs"].as_u64().unwrap() - uneven[4]["fromMs"].as_u64().unwrap(),
+        56 * 5 * MINUTE
+    );
+
+    // The grouped query agrees with one query per bucket on every grid, gaps included.
+    for grid in [
+        (Window::Day, None),
+        (Window::Week, None),
+        (Window::Month, None),
+        (Window::Day, Some(288)),
+        (Window::Day, Some(5)),
+        (Window::Week, Some(168)),
+        (Window::Week, Some(100)),
+        (Window::Month, Some(720)),
+    ] {
+        assert_eq!(
+            series(&mut store, grid),
+            store.series_per_bucket(ID, grid, now),
+            "{grid:?}"
+        );
+    }
+    assert_eq!(series(&mut store, (Window::Lifetime, Some(5))), Value::Null);
+}
+
+#[test]
 fn last_delivery_is_the_newest_turn_of_back_to_back_checklists() {
     let fixture = Fixture::new();
     let start = 10 * DAY;

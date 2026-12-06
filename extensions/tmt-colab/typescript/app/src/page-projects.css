@@ -72,6 +72,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The bar's tags read as tags (#6997, Ben's D3); the mark is not part of the name. */
+.page-bar-label:not([data-overflow]) > span::before {
+  content: '#' / '';
+  margin-inline-end: 1px;
+  opacity: 0.55;
+}
 .page-project-group-chip[data-overflow],
 .page-bar-label[data-overflow] {
   flex: none;

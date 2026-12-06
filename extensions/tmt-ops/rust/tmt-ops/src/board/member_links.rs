@@ -8,8 +8,24 @@ use std::ops::Range;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Resolved {
     pub range: Range<usize>,
+    /// The mentioned member, or a live terminal's owner; empty for an ended terminal.
     pub identity: String,
     pub name: String,
+    /// The terminal id of a `tmt/terminal/<id>` reference.
+    pub terminal: Option<String>,
+}
+
+/// A terminal reference the board has not listed yet: not a link, and not called ended.
+pub(super) const TERMINAL_UNLISTED: &str = "terminal not listed yet";
+
+/// `term_` and 32 lowercase hex digits, the id Core gives an extra terminal.
+fn terminal_id(text: &str) -> Option<&str> {
+    let id = text.get(..37)?;
+    (id.starts_with("term_")
+        && id[5..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    .then_some(id)
 }
 
 /// Full-width punctuation ends a link: CJK prose puts it right after an address, with no space.
@@ -99,6 +115,38 @@ pub(super) fn resolve(text: &str, inventory: &Inventory) -> Vec<Resolved> {
                 range: start..end,
                 identity: id.to_owned(),
                 name: super::notes::sanitize(&agent.name),
+                terminal: None,
+            });
+            continue;
+        }
+        // `tmt/terminal/<id>` names a member terminal (#7189): `member > name` while the board
+        // lists it, `terminal ended` once it saw it end, and muted until a list says which.
+        // The same boundaries as a `tmt/` mention apply.
+        if let Some(rest) = text[start..].strip_prefix(super::mentions::TERMINAL_REFERENCE)
+            && let Some(id) = terminal_id(rest)
+            && !text[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| word_char(ch) || matches!(ch, '@' | '/' | '.' | '~'))
+            && !rest[id.len()..].chars().next().is_some_and(word_char)
+        {
+            end = start + super::mentions::TERMINAL_REFERENCE.len() + id.len();
+            let link = inventory.terminals.get(id);
+            let name = match link {
+                Some(link) => link.label.clone(),
+                None if inventory.ended_terminals.contains(id) => "terminal ended".into(),
+                None => {
+                    if let Ok(mut unknown) = inventory.unknown_terminals.lock() {
+                        unknown.insert(id.to_owned());
+                    }
+                    TERMINAL_UNLISTED.into()
+                }
+            };
+            found.push(Resolved {
+                range: start..end,
+                identity: link.map_or_else(String::new, |link| link.identity.clone()),
+                name,
+                terminal: Some(id.to_owned()),
             });
             continue;
         }
@@ -160,6 +208,7 @@ pub(super) fn resolve(text: &str, inventory: &Inventory) -> Vec<Resolved> {
             } else {
                 text[start..end].to_owned()
             },
+            terminal: None,
         });
     }
     found
@@ -182,11 +231,22 @@ impl FenceKey {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Target {
     Member(String),
+    /// A live member terminal; Enter or a click selects its row in Agents.
+    Terminal(String),
     Checklist(String),
     Work(String),
     Url(String),
     File(String),
     Command(commands::Command),
+    TalkRun {
+        run: u64,
+        action: super::standalone::TalkRunAction,
+    },
+    /// An Allow, Decline or whole-line control on a terminal send's card (#7184).
+    TerminalSend {
+        request: String,
+        action: super::terminal_send::Action,
+    },
     FenceCopy {
         key: FenceKey,
         text: std::sync::Arc<str>,
@@ -194,12 +254,19 @@ pub(super) enum Target {
     FenceRun {
         key: FenceKey,
         command: String,
+        talk: bool,
     },
 }
 
 impl Target {
-    fn fence_button(&self) -> bool {
-        matches!(self, Self::FenceCopy { .. } | Self::FenceRun { .. })
+    fn inline_button(&self) -> bool {
+        matches!(
+            self,
+            Self::FenceCopy { .. }
+                | Self::FenceRun { .. }
+                | Self::TalkRun { .. }
+                | Self::TerminalSend { .. }
+        )
     }
 }
 
@@ -278,6 +345,7 @@ struct Cached {
 pub(super) struct State {
     hits: Vec<Hit>,
     focused: Option<Hit>,
+    pending_run_focus: Option<Target>,
     pressed: Option<(Hit, ratatui::layout::Position, bool)>,
     screen: Rect,
     hovered: Option<Hit>,
@@ -357,6 +425,7 @@ impl State {
     pub fn invalidate(&mut self) {
         self.hits.clear();
         self.focused = None;
+        self.pending_run_focus = None;
         self.pressed = None;
         self.hovered = None;
     }
@@ -368,6 +437,7 @@ impl State {
     }
 
     pub(super) fn finish_frame(&mut self) {
+        self.pending_run_focus = None;
         if self
             .focused
             .as_ref()
@@ -517,9 +587,13 @@ pub(super) fn paint_hits(
                 occurrence: link.occurrence,
                 transcript: presentation
                     .transcript
-                    .filter(|_| matches!(link.target, Target::Url(_)))
+                    .filter(|_| matches!(link.target, Target::Url(_) | Target::TalkRun { .. }))
                     .cloned(),
             };
+            if hit.reader && state.pending_run_focus.as_ref() == Some(&hit.target) {
+                state.focused = Some(hit.clone());
+                state.pending_run_focus = None;
+            }
             let focused = state
                 .focused
                 .as_ref()
@@ -534,8 +608,8 @@ pub(super) fn paint_hits(
                 // Bind to the first painted fragment, the same one keyboard cycling uses.
                 state.focused = Some(hit.clone());
             }
-            if hit.target.fence_button() {
-                paint_fence_button(frame, app, &state, &hit, focused);
+            if hit.target.inline_button() {
+                paint_inline_button(frame, app, &state, &hit, focused);
                 state.hits.push(hit);
                 continue;
             }
@@ -576,7 +650,7 @@ pub(super) fn paint_hits(
     }
 }
 
-fn paint_fence_button(frame: &mut Frame, app: &App, state: &State, hit: &Hit, focused: bool) {
+fn paint_inline_button(frame: &mut Frame, app: &App, state: &State, hit: &Hit, focused: bool) {
     let look = app.look();
     let buffer = frame.buffer_mut();
     let copied = matches!(hit.target, Target::FenceCopy { key, .. }
@@ -677,6 +751,7 @@ impl App {
     ) -> Option<ratatui::text::Line<'static>> {
         use crate::{action::Verb, config::OpsKeyScope};
         if !self.workspace_strip_enabled()
+            || self.talk_run_reader()
             || self.workspace.selected.as_ref() != Some(target)
             || !matches!(target, OpsTarget::Member { .. })
         {
@@ -686,8 +761,8 @@ impl App {
         if row["presence"] != "active" {
             return None;
         }
-        if self.invoker_tmux && !self.selected_built_in() {
-            super::overview::actions::host(row, self.invoker_tmux).ok()?;
+        if self.driver != crate::config::KeyDriver::Hosted && !self.selected_built_in() {
+            super::overview::actions::host(row, self.driver).ok()?;
         }
         let mut keys = self.workspace_context_bindings(
             Some(target),
@@ -701,7 +776,7 @@ impl App {
             &keys,
             self.workspace_binding_sources_for(OpsKeyScope::Member),
             Verb::Jump,
-            "z",
+            crate::config::HOST_ACTION_KEY,
         )?;
         let key = super::view::footer::key_label(&key);
         Some(ratatui::text::Line::from(vec![
@@ -726,19 +801,22 @@ impl App {
             OpsKeyScope::Member,
             row["pane"]["location"]["host"].as_str(),
         );
-        let action = keys.get("z").ok_or("No z action configured")?;
-        crate::config::admit_workspace_action(action, "member mention z")
+        let key = crate::config::HOST_ACTION_KEY;
+        let action = keys
+            .get(key)
+            .ok_or_else(|| format!("No {key} action configured"))?;
+        crate::config::admit_workspace_action(action, &format!("member mention {key}"))
             .map_err(|error| error.message)?;
         if !matches!(
             action.verb,
             crate::action::Verb::Jump | crate::action::Verb::Run
         ) {
-            return Err("z is not a host action".into());
+            return Err(format!("{key} is not a host action"));
         }
         if action.verb == crate::action::Verb::Run {
             action.argv(row)?;
         } else {
-            super::overview::actions::host(row, self.invoker_tmux).map_err(str::to_owned)?;
+            super::overview::actions::host(row, self.driver).map_err(str::to_owned)?;
         }
         Ok(action.clone())
     }
@@ -821,12 +899,31 @@ impl App {
 
     fn open_member_link(&mut self, hit: Hit) -> Effect {
         match &hit.target {
+            Target::TalkRun { run, action } => return self.talk_run_action(*run, *action),
+            Target::TerminalSend { request, action } => {
+                return self.terminal_send_action(&request.clone(), *action);
+            }
             Target::FenceCopy { key, text } => {
                 return Effect::Act(super::app::Request::Copy {
                     text: text.to_string(),
                     program: self.view.as_ref().and_then(|view| view.clipboard.clone()),
                     feedback: super::app::CopyFeedback::Fence(*key),
                 });
+            }
+            Target::FenceRun {
+                command,
+                talk: true,
+                ..
+            } => {
+                use unicode_width::UnicodeWidthStr;
+                let room = usize::from(hit.surface.width)
+                    .saturating_sub(super::exchange_view::BODY_INDENT + 2);
+                let shown = usize::from(hit.surface.bottom().saturating_sub(hit.area.bottom()));
+                let clipped = command.lines().count() > shown
+                    || command
+                        .lines()
+                        .any(|line| line.contains('\t') || line.width() > room);
+                return self.open_talk_fence(command, clipped);
             }
             Target::FenceRun { command, .. } => {
                 let Some(target) = self
@@ -901,6 +998,9 @@ impl App {
             });
             return Effect::None;
         }
+        if let Target::Terminal(terminal) = &hit.target {
+            return self.terminal_link_action(terminal);
+        }
         let Target::Member(identity) = &hit.target else {
             return self.open_url_link(&hit);
         };
@@ -927,7 +1027,7 @@ impl App {
             entries.push(MenuEntry {
                 chip: None,
                 separator: false,
-                key: "z".into(),
+                key: crate::config::HOST_ACTION_KEY.into(),
                 label: "Jump to host".into(),
                 choice: Choice::MemberLink {
                     target: target.clone(),
@@ -986,7 +1086,7 @@ impl App {
                     .cloned();
                 self.member_links.borrow_mut().pressed = None;
                 let hit = hit?;
-                if hit.target.fence_button() {
+                if hit.target.inline_button() {
                     self.member_links.borrow_mut().pressed = Some((hit, point, false));
                     Some(Effect::None)
                 } else if hit.reader && self.rendered_selection_at(point) {
@@ -1000,11 +1100,11 @@ impl App {
             }
             MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Moved => {
                 if let Some((hit, start, dragged)) = &mut self.member_links.borrow_mut().pressed
-                    && (hit.target.fence_button()
+                    && (hit.target.inline_button()
                         || event.kind == MouseEventKind::Drag(MouseButton::Left))
                 {
                     *dragged |= point != *start
-                        || (hit.target.fence_button()
+                        || (hit.target.inline_button()
                             && event.kind == MouseEventKind::Drag(MouseButton::Left));
                 }
                 None
@@ -1013,7 +1113,7 @@ impl App {
                 let (mut hit, start, dragged) = self.member_links.borrow_mut().pressed.take()?;
                 if dragged
                     || !hit.area.contains(point)
-                    || (hit.target.fence_button() && start != point)
+                    || (hit.target.inline_button() && start != point)
                 {
                     return None;
                 }
@@ -1086,6 +1186,54 @@ impl App {
                 .any(|hit| hit.reader == (self.focus == 1) && hit == focused)
         })
     }
+    /// The terminal send whose card control has reader focus (#7184).
+    pub(super) fn focused_terminal_send(&self) -> Option<String> {
+        let state = self.member_links.borrow();
+        let focused = state.focused.as_ref()?;
+        if !state.hits.contains(focused) {
+            return None;
+        }
+        match &focused.target {
+            Target::TerminalSend { request, .. } => Some(request.clone()),
+            _ => None,
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn focus_terminal_send_control(
+        &mut self,
+        request: &str,
+        action: super::terminal_send::Action,
+    ) {
+        self.focus = 1;
+        self.member_links.get_mut().pending_run_focus = Some(Target::TerminalSend {
+            request: request.into(),
+            action,
+        });
+    }
+    #[cfg(test)]
+    pub(super) fn link_focused(&self) -> bool {
+        self.member_links.borrow().focused.is_some()
+    }
+    pub(super) fn leave_link_focus(&mut self) {
+        self.member_links.get_mut().focused = None;
+    }
+    /// Whether the last frame painted this control in the reader.
+    pub(super) fn link_painted(&self, target: &Target) -> bool {
+        self.member_links
+            .borrow()
+            .hits
+            .iter()
+            .any(|hit| hit.reader && &hit.target == target)
+    }
+    pub(super) fn focus_talk_run_control(
+        &mut self,
+        run: u64,
+        action: super::standalone::TalkRunAction,
+    ) {
+        self.focus = 1;
+        self.member_links.get_mut().pending_run_focus = Some(Target::TalkRun { run, action });
+    }
+
     pub(super) fn member_link_key(&mut self, key: KeyEvent) -> Option<Effect> {
         if self.focus == 0
             && matches!(
@@ -1116,6 +1264,75 @@ impl App {
             }
             self.member_links.borrow_mut().focused = Some(first);
             return Some(Effect::None);
+        }
+        if self.focus == 1
+            && self.input.is_none()
+            && let Some(effect) = self.terminal_send_key(key)
+        {
+            return Some(effect);
+        }
+        if self.focus == 1 && self.input.is_none() {
+            use super::standalone::TalkRunAction;
+            use ratatui::crossterm::event::KeyModifiers;
+            let action = if matches!(key.code, KeyCode::Char('K'))
+                && matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT)
+            {
+                Some(TalkRunAction::Keep)
+            } else if key.modifiers.is_empty() {
+                match key.code {
+                    KeyCode::Esc => Some(TalkRunAction::Stop),
+                    KeyCode::Char('r') => Some(TalkRunAction::Again),
+                    KeyCode::Char('e') => Some(TalkRunAction::Edit),
+                    KeyCode::Char('s') => Some(TalkRunAction::Send),
+                    KeyCode::Char('c') => Some(TalkRunAction::Copy),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let run = {
+                let state = self.member_links.borrow();
+                state.focused.as_ref().and_then(|focused| {
+                    if !state.hits.contains(focused) {
+                        return None;
+                    }
+                    match focused.target {
+                        Target::TalkRun { run, .. } => Some(run),
+                        _ => None,
+                    }
+                })
+            };
+            if let Some(run) = run.filter(|_| key.modifiers.is_empty()) {
+                let step = match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => -1,
+                    KeyCode::Down | KeyCode::Char('j') => 1,
+                    _ => 0,
+                };
+                if step != 0 {
+                    let state = self.member_links.get_mut();
+                    let hits: Vec<_> = state.hits.iter().filter(|hit| {
+                        hit.reader && matches!(hit.target, Target::TalkRun { run: id, .. } if id == run)
+                    }).collect();
+                    if let Some(index) = hits
+                        .iter()
+                        .position(|hit| Some(*hit) == state.focused.as_ref())
+                    {
+                        let next = index.saturating_add_signed(step).min(hits.len() - 1);
+                        state.focused = Some((*hits[next]).clone());
+                        return Some(Effect::None);
+                    }
+                }
+            }
+            if let Some((run, action)) = run.zip(action)
+                && self
+                    .member_links
+                    .borrow()
+                    .hits
+                    .iter()
+                    .any(|hit| hit.reader && hit.target == Target::TalkRun { run, action })
+            {
+                return Some(self.talk_run_action(run, action));
+            }
         }
         if !key.modifiers.is_empty()
             || super::app::event_name(key).is_none_or(|event| !self.reader_link_default_key(&event))
@@ -1218,6 +1435,38 @@ impl App {
             };
             return self.perform_member_host(&action, target);
         }
+        self.show_in_agents(target)
+    }
+
+    /// Selects a live terminal's row in Agents, which shows that terminal on the right as
+    /// arrowing to the row does, keeping the draft (#7189). An ended one only says so.
+    pub(super) fn terminal_link_action(&mut self, terminal: &str) -> Effect {
+        let Some(identity) = self
+            .terminals
+            .find(terminal)
+            .filter(|(_, row)| !row.ended)
+            .map(|(identity, _)| identity.to_owned())
+        else {
+            return self.say("terminal ended");
+        };
+        let Some(member) = self.member_link_target(&identity) else {
+            return self.say("This member is unavailable; refresh the board.");
+        };
+        let Some(target) = super::member_terminals::target(&member, terminal) else {
+            return self.say("terminal ended");
+        };
+        // Agents selects roster rows only: reveal the member first, then select its terminal
+        // row as a terminal result does, which shows that terminal on the right.
+        let effect = self.show_in_agents(&member);
+        if self.workspace.selected.as_ref() == Some(&member) {
+            self.workspace.set_member_folded(&member, false);
+            self.workspace.selected = Some(target);
+            self.invalidate_frame_geometry();
+        }
+        effect
+    }
+
+    fn show_in_agents(&mut self, target: &OpsTarget) -> Effect {
         // An explicit navigation is session-only. It never changes shared hide
         // preferences or loses a retained conversation draft.
         self.remember_draft();
@@ -1295,6 +1544,10 @@ pub(super) fn paint_plain_hits(
         .plain(source, app.look(), &app.references);
     let mut links = Vec::new();
     for (occurrence, link) in resolved.iter().enumerate() {
+        // A one-line row shows the raw reference; only the transcript names the terminal.
+        if link.terminal.is_some() {
+            continue;
+        }
         let source_column = unicode_width::UnicodeWidthStr::width(&source[..link.range.start]);
         if source_column >= usize::from(area.width) {
             break;

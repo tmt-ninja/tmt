@@ -15,18 +15,22 @@ pub(in crate::board) enum Value<'a> {
     Observed(&'a str),
     Unreported(&'a str),
     /// An observed value in its own role, such as a member state in its state colour.
+    #[cfg(test)]
     InRole(&'a str, Role),
 }
 impl Value<'_> {
     fn text(&self) -> &str {
         match self {
-            Self::Observed(value) | Self::Unreported(value) | Self::InRole(value, _) => value,
+            Self::Observed(value) | Self::Unreported(value) => value,
+            #[cfg(test)]
+            Self::InRole(value, _) => value,
         }
     }
     fn role(&self) -> Role {
         match self {
             Self::Observed(_) => Role::Text,
             Self::Unreported(_) => Role::Dim,
+            #[cfg(test)]
             Self::InRole(_, role) => *role,
         }
     }

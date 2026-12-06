@@ -289,7 +289,7 @@ pub(super) fn stop(
             json!({"outcome":"conflict", "identityId":identity_id, "name":identity.name}),
         );
     }
-    let stopped = stop_identity(storage, paths, &identity, close).map_err(|refusal| {
+    let stopped = stop_identity(storage, paths, &identity, close, || {}).map_err(|refusal| {
         let fault = match refusal.cause.as_deref() {
             Some(crate::verified_stop::StopCause::Storage(_)) => Fault::unavailable(),
             _ => Fault::detailed(refusal.code, refusal.reason),

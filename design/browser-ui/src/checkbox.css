@@ -18,7 +18,7 @@
   color: var(--tmt-ui-color-selected-text);
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
-  border-radius: calc(var(--tmt-ui-radius-s) / 2);
+  border-radius: calc(var(--tmt-ui-radius-field) / 2);
   box-shadow: none;
   cursor: pointer;
 }

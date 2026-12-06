@@ -187,14 +187,16 @@ fn explicit_no_owner_stays_paused_and_reassignment_does_not_implicitly_resume() 
 }
 
 #[test]
-fn squad_jobs_preserve_imported_numbers_pause_and_atomic_counter_fences() {
+fn squad_jobs_continue_legacy_numbers_pause_and_atomic_counter_fences() {
     let (d, mut storage, owner) = fixture();
     let room = "44444444-4444-4444-8444-444444444444";
-    let source = "55555555-5555-4555-8555-555555555555";
-    let bytes = serde_json::to_vec(&json!({"version":2,"jobs":[],"counters":{(room):7}})).unwrap();
-    let (digest, _) = crate::storage::preview_job_import(&bytes).unwrap();
-    storage
-        .import_orchestration_jobs(source, &digest, &bytes, NOW as i64)
+    // A squad room whose earlier jobs already used legacy numbers through c7.
+    rusqlite::Connection::open(d.path.join("state.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO orchestration_job_legacy_counters(room_id,last_id) VALUES(?,7)",
+            [room],
+        )
         .unwrap();
     add(&mut storage, &owner);
     let mut definition = candidate(&owner, "exact squad message");

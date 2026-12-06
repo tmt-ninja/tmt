@@ -231,7 +231,7 @@
   margin-top: var(--tmt-ui-ref-space-3);
   padding: var(--tmt-ui-ref-space-1) var(--tmt-ui-ref-space-1) var(--tmt-ui-ref-space-1)
     var(--tmt-ui-ref-space-3);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-code);
   font: var(--tmt-ui-ref-size-3) var(--tmt-ui-font-mono);
 }

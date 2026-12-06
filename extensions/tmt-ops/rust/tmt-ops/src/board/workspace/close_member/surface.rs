@@ -3,12 +3,14 @@ use super::*;
 use crate::board::app::Overlay;
 use ratatui::{Frame, layout::Rect, text::Line};
 use tmt_cli_style::Role;
-use tmt_tui::components::{Button, Dialog, DialogKind, Placement, strip};
+use tmt_tui::components::{Button, Dialog, DialogKind, DialogState, Focus, Placement, strip};
+use unicode_width::UnicodeWidthStr;
 
 /// One button of the close dialog; its position in [`actions`] is its slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Act {
     Delete,
+    DeleteAndPublish,
     DeleteIdentity,
     Jump,
     Cancel,
@@ -19,6 +21,7 @@ impl Act {
     fn label(self) -> &'static str {
         match self {
             Self::Delete => "Delete",
+            Self::DeleteAndPublish => "Delete and publish",
             Self::DeleteIdentity => "Delete identity",
             Self::Jump => "Jump to pane",
             Self::Cancel => "Cancel",
@@ -27,35 +30,69 @@ impl Act {
     }
 }
 
-/// The primary action first, Cancel beside it.
-pub(super) fn actions(draft: &Draft) -> Vec<Act> {
+pub(super) fn actions(draft: &Draft, jump: bool, publish: bool) -> Vec<Act> {
     if draft.stage == Stage::Pending {
-        return vec![Act::Cancel];
+        return vec![Act::Close];
     }
-    match draft.close.as_ref().and_then(|c| c.result.as_ref()) {
-        Some(Outcome::Refused { .. }) => vec![Act::DeleteIdentity, Act::Jump, Act::Cancel],
+    match draft.close.as_ref().and_then(|close| close.result.as_ref()) {
+        Some(Outcome::Refused { .. }) if jump => vec![Act::DeleteIdentity, Act::Jump, Act::Cancel],
+        Some(Outcome::Refused { .. }) => vec![Act::DeleteIdentity, Act::Cancel],
         Some(_) => vec![Act::Close],
+        None if publish => vec![Act::DeleteAndPublish, Act::Delete, Act::Cancel],
         None => vec![Act::Delete, Act::Cancel],
     }
 }
 
-fn hints(draft: &Draft) -> &'static str {
-    if draft.stage == Stage::Pending {
-        return "Esc close";
+pub(super) fn drawn_focus(focus: DialogState, acts: &[Act], buttons: &[Button<'_>]) -> DialogState {
+    if focus
+        .button(buttons)
+        .is_some_and(|index| buttons[index].is_enabled())
+    {
+        return focus;
     }
-    match draft.close.as_ref().and_then(|c| c.result.as_ref()) {
-        Some(Outcome::Refused { .. }) => "← ⏎ delete · z jump · Esc cancel",
-        Some(_) => "Esc close",
-        None if draft.review.focus == tmt_tui::components::Focus::Buttons(0) => {
-            "⏎ delete · Esc cancel"
-        }
-        None => "← ⏎ delete · Esc cancel",
+    let cancel = acts
+        .iter()
+        .zip(buttons)
+        .position(|(act, button)| matches!(act, Act::Cancel | Act::Close) && button.is_enabled());
+    DialogState {
+        focus: Focus::Buttons(cancel.unwrap_or(0)),
     }
 }
-fn text(draft: &Draft) -> Vec<(String, Role)> {
-    let member = draft.member.as_ref().expect("frozen member");
+
+fn hint(act: Act, choices: usize) -> String {
+    let label = match act {
+        Act::Delete => "delete",
+        Act::DeleteAndPublish => "delete and publish",
+        Act::DeleteIdentity => "delete identity",
+        Act::Jump => "jump to pane",
+        Act::Cancel => "cancel",
+        Act::Close => "close",
+    };
+    if choices > 1 {
+        format!("⏎ {label} · ←→ choose")
+    } else {
+        format!("⏎ {label}")
+    }
+}
+fn title(draft: &Draft) -> String {
+    match draft.close.as_ref().and_then(|close| close.squad.as_ref()) {
+        Some(squad) => format!("Delete squad {}", squad.room.name),
+        None => format!(
+            "Delete {}",
+            draft.member.as_ref().expect("frozen member").name
+        ),
+    }
+}
+fn text(draft: &Draft, jump: bool) -> Vec<(String, Role)> {
     let mut rows = Vec::new();
     let mut push = |text: String, role| rows.push((text, role));
+    let squad = draft.close.as_ref().and_then(|close| close.squad.as_ref());
+    if let Some(squad) = squad.filter(|_| draft.stage != Stage::Pending) {
+        for line in squad.review() {
+            push(line, Role::Text);
+        }
+        return rows;
+    }
     if draft.stage == Stage::Pending {
         push(
             "◌ Checking and applying the reviewed operation…".into(),
@@ -66,10 +103,11 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
             Role::Muted,
         );
     } else if let Some(result) = draft.close.as_ref().and_then(|c| c.result.as_ref()) {
+        let member = draft.member.as_ref().expect("frozen member");
         match result {
             Outcome::Changed { pane_reason } => {
                 push(
-                    format!("✗ {} changed or was removed; reopen to retry.", member.name),
+                    format!("✕ {} changed or was removed; reopen to retry.", member.name),
                     Role::Blocked,
                 );
                 push(
@@ -87,7 +125,7 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
             } => {
                 push(
                     format!(
-                        "✗ Could not {} {}",
+                        "✕ Could not {} {}",
                         if *step == Step::Stop {
                             "stop"
                         } else {
@@ -107,8 +145,14 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
                     );
                     push("Delete may follow; Core checks it.".into(), Role::Text);
                 } else if error.code == "AGENT_RUNNING" {
+                    push("Core could not confirm it stopped.".into(), Role::Text);
                     push(
-                        "Still running or unproven · quit it in its pane, then Delete.".into(),
+                        if jump {
+                            "Quit it in its pane, then choose Delete identity."
+                        } else {
+                            "Wait for it to stop, then choose Delete identity."
+                        }
+                        .into(),
                         Role::Text,
                     );
                 } else if *step == Step::Delete {
@@ -136,9 +180,10 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
                     push(error.message.clone(), Role::Blocked);
                     push(
                         match error.signalled {
-                            Some(true) => {
-                                "A stop was requested · quit it in its pane, then Delete."
+                            Some(true) if jump => {
+                                "A stop was requested. Quit it in its pane, or wait for the stop to finish."
                             }
+                            Some(true) => "A stop was requested. Wait for it to finish before deleting.",
                             Some(false) => "Nothing was signalled.",
                             None => "Whether a stop was requested is unknown.",
                         }
@@ -156,6 +201,7 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
             Outcome::Removed { .. } => unreachable!("removed closes the dialog"),
         }
     } else {
+        let member = draft.member.as_ref().expect("frozen member");
         push(
             format!("{} stops and leaves the board.", member.name),
             Role::Text,
@@ -169,65 +215,108 @@ pub(in crate::board::workspace) fn render(frame: &mut Frame, app: &App, draft: &
     let look = app.look();
     let compact = body.height < 8 || body.width < 34;
     let body = if compact { frame.area() } else { body };
+    let pane = draft.member.as_ref().is_some_and(|member| {
+        app.references
+            .agents
+            .get(&member.id)
+            .is_some_and(|agent| agent.parameters["pane"].as_str().is_some())
+    });
+    let title = title(draft);
+    let mut content = if compact {
+        vec![("Enlarge to review · Esc close".into(), Role::Muted)]
+    } else {
+        text(draft, pane)
+    };
+    let mut publish = false;
+    if !compact
+        && draft.stage == Stage::Review
+        && let Some(squad) = close.squad.as_ref().filter(|squad| squad.lead)
+    {
+        let lines = match &squad.publication {
+            None => vec!["Checking the leads update. Delete alone keeps Core's leads.".into()],
+            Some(Err(_)) => {
+                vec!["The leads update is unavailable. Delete keeps Core's leads.".into()]
+            }
+            Some(Ok(preview)) => {
+                let lines = preview.deletion_lines();
+                let measurement = Dialog {
+                    title: title.clone(),
+                    kind: DialogKind::Confirm,
+                    placement: Placement::Center,
+                    hints: String::new(),
+                    buttons: vec![Button::secondary("Cancel")],
+                }
+                .areas(body, [90, 30], false);
+                let row_count = content
+                    .iter()
+                    .map(|(line, _)| line)
+                    .chain(&lines)
+                    .map(|line| {
+                        crate::board::notes::wrap(line, usize::from(measurement.content.width))
+                            .len()
+                    })
+                    .sum::<usize>();
+                publish = row_count <= usize::from(measurement.content.height);
+                if publish {
+                    lines
+                } else {
+                    vec!["The leads update does not fit here. Delete keeps Core's leads.".into()]
+                }
+            }
+        };
+        content.extend(lines.into_iter().map(|line| (line, Role::Muted)));
+    }
     let acts = if compact {
         vec![Act::Cancel]
     } else {
-        actions(draft)
+        actions(draft, pane, publish)
     };
-    let pane = app
-        .references
-        .agents
-        .get(&draft.member.as_ref().unwrap().id)
-        .is_some_and(|agent| agent.parameters["pane"].as_str().is_some());
     let make_dialog = |enabled: bool| Dialog {
-        title: format!("Delete {}", draft.member.as_ref().unwrap().name),
+        title: title.clone(),
         kind: DialogKind::Confirm,
         placement: Placement::Center,
-        hints: if compact {
-            String::new()
-        } else {
-            hints(draft).into()
-        },
+        hints: String::new(),
         buttons: acts
             .iter()
             .map(|act| match act {
                 Act::Cancel | Act::Close => Button::secondary(act.label()),
                 Act::Jump => Button::secondary(act.label()).enabled(enabled && pane),
-                Act::Delete | Act::DeleteIdentity => Button::primary(act.label())
-                    .destructive(true)
-                    .enabled(enabled),
+                Act::Delete | Act::DeleteIdentity | Act::DeleteAndPublish => {
+                    Button::primary(act.label())
+                        .destructive(true)
+                        .enabled(enabled)
+                }
             })
             .collect(),
     };
-    let probe = make_dialog(false).areas(body, [90, 30], false);
-    let wide = |content: &[(String, Role)]| {
-        let text = content
-            .iter()
-            .map(|(text, _)| unicode_width::UnicodeWidthStr::width(text.as_str()))
-            .max()
-            .unwrap_or(0);
-        let title =
-            unicode_width::UnicodeWidthStr::width(draft.member.as_ref().unwrap().name.as_str()) + 9;
-        let dialog = make_dialog(false);
-        let footer = if !compact && draft.stage == Stage::Review && close.result.is_none() {
-            Dialog {
-                hints: "← ⏎ delete · Esc cancel".into(),
-                ..dialog
-            }
-            .footer_width()
-        } else {
-            dialog.footer_width()
-        };
-        let footer = usize::from(footer);
-        (text.max(title).max(footer) + 4).min(90) as u16
-    };
-    let content = if compact {
-        vec![("Enlarge to review · Esc close".into(), Role::Muted)]
+    let mut dialog = make_dialog(false);
+    let probe = dialog.areas(body, [90, 30], false);
+    let widest_hint = if compact {
+        String::new()
     } else {
-        text(draft)
+        acts.iter()
+            .map(|act| hint(*act, acts.len()))
+            .max_by_key(|hint| hint.chars().count())
+            .unwrap_or_default()
     };
-    let width = wide(&content);
-    let lines: Vec<_> = content
+    dialog.hints = widest_hint.clone();
+    let hint_in_content = !compact && dialog.footer_width() > probe.footer.width;
+    if hint_in_content {
+        dialog.hints.clear();
+    }
+    let width = content
+        .iter()
+        .map(|(text, _)| text.width())
+        .chain([
+            title.width() + 2,
+            usize::from(dialog.footer_width()),
+            widest_hint.width(),
+        ])
+        .max()
+        .unwrap_or(0)
+        .saturating_add(4)
+        .min(90) as u16;
+    let mut lines: Vec<_> = content
         .into_iter()
         .flat_map(|(text, role)| {
             crate::board::notes::wrap(
@@ -238,25 +327,35 @@ pub(in crate::board::workspace) fn render(frame: &mut Frame, app: &App, draft: &
             .map(move |line| (line, role))
         })
         .collect();
-    let areas = make_dialog(false).areas(
+    let rows = lines.len() + usize::from(hint_in_content);
+    let areas = dialog.areas(
         body,
-        [
-            width,
-            lines.len().saturating_add(4).min(u16::MAX as usize) as u16,
-        ],
+        [width, rows.saturating_add(4).min(u16::MAX as usize) as u16],
         false,
     );
+    let readable =
+        !compact && areas.content.width >= 20 && rows <= usize::from(areas.content.height);
+    let mut dialog = make_dialog(readable);
+    let review = drawn_focus(draft.review, &acts, &dialog.buttons);
+    if !compact
+        && let Some(index) = review.button(&dialog.buttons)
+        && dialog.buttons[index].is_enabled()
+    {
+        let hint = hint(acts[index], if readable { acts.len() } else { 1 });
+        if hint_in_content {
+            lines.push((hint, Role::Muted));
+        } else {
+            dialog.hints = hint;
+        }
+    }
     let mut scroll = draft.scroll.borrow_mut();
     scroll.update(areas.content, lines.len(), None);
-    let readable =
-        !compact && areas.content.width >= 20 && lines.len() <= usize::from(areas.content.height);
-    let dialog = make_dialog(readable);
     let mut hits = crate::board::buttons::paint_dialog(
         app,
         frame.buffer_mut(),
         &dialog,
         areas,
-        &draft.review,
+        &review,
         Overlay::Workspace,
     );
     for (i, (line, role)) in lines

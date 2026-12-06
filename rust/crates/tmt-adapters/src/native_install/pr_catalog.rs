@@ -8,12 +8,12 @@ use tmt_core::{content_digest::is_sha256, limits::MAX_JS_SAFE_INTEGER, native_in
 pub(super) const CATALOG_LIMIT: usize = 1024 * 1024;
 pub(super) const CATALOG_ZIP_LIMIT: usize = 2 * 1024 * 1024;
 pub(super) const PAYLOAD_ZIP_LIMIT: usize = 69 * 1024 * 1024;
-const TARGETS: [&str; 4] = [
+const TARGETS: [&str; 3] = [
     "aarch64-apple-darwin",
     "aarch64-unknown-linux-musl",
-    "x86_64-apple-darwin",
     "x86_64-unknown-linux-musl",
 ];
+use tmt_core::native_install::RETIRED_TARGET;
 const DOMAINS: [&str; 4] = [
     "tmt-core-db",
     "tmt-remote-db",
@@ -216,7 +216,7 @@ impl Candidate {
     pub fn validate(&self, pr: PrNumber, head: &str, producer: &Producer) -> io::Result<()> {
         let product = Product::parse(&self.product)
             .ok_or_else(|| invalid("Unsupported PR candidate product."))?;
-        if !TARGETS.contains(&self.target.as_str())
+        if !(TARGETS.contains(&self.target.as_str()) || self.target == RETIRED_TARGET)
             || self.version.is_empty()
             || self.version.len() > 128
             || self.version.parse::<semver::Version>().is_err()
@@ -319,7 +319,12 @@ impl Catalog {
             if group.is_empty() {
                 continue;
             }
-            if group.len() != TARGETS.len()
+            let supported = group
+                .iter()
+                .filter(|candidate| candidate.target != RETIRED_TARGET)
+                .count();
+            if supported != TARGETS.len()
+                || group.len() > TARGETS.len() + 1
                 || group.iter().any(|candidate| {
                     candidate.version != group[0].version
                         || candidate.application_schema != group[0].application_schema

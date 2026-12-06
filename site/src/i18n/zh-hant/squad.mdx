@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/squad.mdx
-sourceRevision: 70f2cf154cd581848a21770679f00b6f37b15258
+sourceRevision: d0a1cb4bf01adfd18b966016fc6801fa021bc1d4
 title: Ops：lead、成員與工作區
 ---
 
@@ -9,7 +9,7 @@ import { Caption, Lede } from "../../components/marks";
 import { components as Mdx } from "../../components/mdx";
 
 <Lede>
-  Squad 讓 lead 與成員在同一處協調工作。Ops 顯示對話、工作與清單；由 lead 決定誰負責什麼。
+  Squad 讓 lead 與成員在同一處協調工作。Ops 顯示對話、清單與用量；由 lead 決定誰負責什麼。
 </Lede>
 
 <Mdx.h3 id="start-a-squad">建立 squad</Mdx.h3>
@@ -28,42 +28,50 @@ $ tmt ops ui
 
 Ops board 使用你設定的使用者身分。`tmt ops squad me` 顯示該身分；`tmt ops squad me ben` 設定的全域名稱與 `tmt config set user.name ben --global` 相同。這與哪個 agent 擔任 squad lead 無關。
 
+在 Agents 按 `m` 可提起要移動的成員。使用方向鍵選擇位置或 squad，跨 squad 移動前要先檢查預覽。在 squad 列按 `x` 檢查刪除預覽。選擇 **Delete** 會將 agent 移到 Common pool 並維持執行，然後關閉 squad 的房間。若預覽提供 Core lead 清單更新，可選 **Delete and publish**，在同一次確認中一併更新。
+
 <Mdx.h3 id="the-workspace">工作區</Mdx.h3>
 
-**Agents** 在 squad／成員樹狀清單與所選對話上方，顯示橫跨整個寬度的 Usage 區域。選擇 squad 可查看成員；選擇成員可查看 **Talk**、**Measure** 與 **Checklist**。Common pool 收錄未加入任何 Ops squad 的身分；其中的成員沒有 squad 對話清單。**Work** 顯示 Colab 的工作清單。**Digest** 另外顯示訊息批次處理與用量。**Orchestration** 顯示 Core 的計畫及生效政策；請見 [Orchestration](/working/orchestration)。
+**Agents** 將 Usage 區域放在左欄的 squad／成員樹狀清單上方，所選對話則從頂部開始佔滿右欄。採用垂直排列時，Usage 區域橫跨頂部。選擇 squad 可查看成員；選擇成員可查看 **Talk**、**Measure** 與 **Checklist**。Common pool 收錄未加入任何 Ops squad 的身分；其中的成員沒有 squad 對話清單。第二個分頁 **Activity** 收錄用量、Digest、Core 的路由規則與 squad 排程工作；政策模型請見 [Orchestration](/working/orchestration)。
 
 <Code>{`
 OPS / UI · Agents
-Usage: observed totals and provider limits
-Squads / members       │ Talk · Measure · Checklist
-▾ product              │ builder
-  reviewer             │ Request and reply history
+Usage / allowance      │ Talk · Measure · Checklist
+Squads / members       │ builder
+▾ product              │ Request and reply history
+  reviewer             │
   builder              │
 Common pool            │ Message to builder
 `}</Code>
 
 <Caption>Agents 視圖示意圖。寬終端機會並排顯示，較窄時會上下堆疊或只顯示聚焦窗格。</Caption>
 
-board 在背景更新資訊。缺少讀數表示未知，不代表閒置或零。切換視圖時，注意事項摘要仍會顯示。
+board 在背景更新資訊。缺少讀數表示未知，不代表閒置或零。頁首顯示目前上線的 agent 數；證據不完整時會標為下限或未知。
 
-| 預設按鍵              | 工作區中的動作                                                 |
-| --------------------- | -------------------------------------------------------------- |
-| `1` / `2` / `3` / `4` | Agents / Work / Digest / Orchestration；編輯器未攔截按鍵時生效 |
-| `T` / `M` / `C`       | Talk / Measure / 所選成員的 Checklist                          |
-| Enter                 | 聚焦所選對話的輸入框                                           |
-| Tab / Shift+Tab       | 移動窗格焦點；啟用中的編輯器或對話框會優先處理自己的按鍵       |
-| `r`                   | 重新命名所選成員或 squad                                       |
-| `l`                   | 為成員選擇私人 board 標籤                                      |
-| `,` / `?`             | 設定 / 目前生效的操作說明                                      |
-| Ctrl+R                | 重新整理                                                       |
+| 預設按鍵        | 工作區中的動作                                                                         |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `1` / `2`       | Agents / Activity；編輯器未攔截按鍵時生效                                              |
+| `T` / `M` / `C` | 在 Agents 中：Talk / Measure / 所選成員的 Checklist                                    |
+| Enter           | 在 Agents 中聚焦所選對話的輸入框；在 Activity 中對聚焦的區塊執行操作                   |
+| Tab / Shift+Tab | 移動窗格焦點，或在 Activity 的區塊之間移動；啟用中的編輯器或對話框會優先處理自己的按鍵 |
+| `r`             | 重新命名所選成員或 squad                                                               |
+| `l`             | 為成員選擇私人 board 標籤                                                              |
+| `,` / `?`       | 設定 / 目前生效的操作說明                                                              |
+| Ctrl+R          | 重新整理                                                                               |
 
 查看頁尾與 `?`，了解所選目標可用的按鍵。你設定的按鍵綁定優先。點擊窗格可聚焦；目前操作的控制項標有 `▸`。
 
-<Mdx.h3 id="colab-work-on-the-board">在 board 查看 Colab 工作</Mdx.h3>
+<Mdx.h3 id="activity-usage-rules-and-jobs">Activity：用量、規則與排程工作</Mdx.h3>
 
-在 **Work** 中，按 `p` 選擇專案、`d` 選擇 Done 的時間範圍、`c` 顯示最近完成的工作。有連結時，Enter 會開啟所選頁面。在選定專案中，`m` 可移動符合條件的編號工作，確認後才會執行。若其他地方已變更順序，board 會顯示目前順序，不會重試移動。Work 需要 Colab 0.1.0-alpha.478 或更新版本；排序需要 alpha.481 或更新版本。
+終端機寬度達 180 欄時，Activity 會在左欄的 **Agents by TOK** 上方顯示用量圖表和額度。右欄依序顯示 **Who can talk to whom**、**Rules**／**Jobs**／**Owner** 切換區，以及解釋目前選取項目行為的卡片。寬度為 120–179 欄時，圖表和額度橫跨兩欄頂部。低於 120 欄時，各區塊在下方垂直排列，只有目前聚焦的區塊會展開。Tab 和 Shift+Tab 會在可見的圖表、agent 清單、矩陣和切換區之間移動焦點。
 
-工作項目的負責人可解析為 squad 成員時，按 `t` 可在 Work 上方開啟 Talk。Esc 返回 Work；Tab 開啟完整對話。
+矩陣顯示哪些傳送方向可傳送、需要等待或被封鎖，數字代表這個小時的訊息數。在矩陣中按 `s` 可切換 squad 或查看 Leads。卡片會說明所選 agent、路由或規則的行為。
+
+按 `[` 和 `]` 切換 **Rules**、**Jobs** 和 **Owner**。確認規則變更前，先查看 Core 的預覽。**Jobs** 顯示排程工作，有權限時可暫停、執行或編輯 Ops 工作。
+
+Digest 行以 `● on` 或 `○ off` 顯示全域開關，近期沒有 tick 時會顯示警告。其中的 `all` 列是唯讀的：請用 `tmt digest global` 變更全域開關，或選擇某個 agent 設定它的 Digest 模式。
+
+在 Agents 點選保留訊息指示，可查看該成員的 Digest 批次。
 
 <Mdx.h3 id="talk-without-losing-your-place">對話不中斷工作位置</Mdx.h3>
 
@@ -71,7 +79,13 @@ board 在背景更新資訊。缺少讀數表示未知，不代表閒置或零�
 
 閱讀較早的輸出會暫停自動跟隨。**Jump to latest** 或 End 可回到最新訊息。回覆與窗格輸出會分開標示。若送達狀態不確定，請先檢查請求再決定是否重送。
 
-在 Talk 提交 `!command`，可在該成員已驗證的目錄中執行 shell 命令。`!!` 是別名。輸出即時顯示在 **Run command** 中，絕不會附加到下一則訊息。對話紀錄中命令的 **Run…** 操作會開啟同一視窗並填入命令；執行前請檢查目標。
+Talk 顯示 Core 回報的送達狀態，包括訊息是否在等待批次傳送，或送達尚未確認。
+
+在 Talk 提交 `!command`，可在該成員已驗證的目錄中執行 shell 命令。即時輸出會顯示在對話卡片中。確認後，多行指令碼會一起執行。使用 `!` 時，執行完成後會傳送一次結果給該成員。使用 `!!` 時，結果只有自己看得到，直到在卡片上選擇 **Send**。在 Talk 之外，`!` 仍會開啟獨立的 **Run command** 表單。從命令選單選擇 **Run…**，會在該表單中預先填入命令。
+
+在一對一 Talk 中，撰寫時按 Ctrl+K 可切換草稿的 **Keep reply** 設定。按 `K` 可選取已有的回覆。保留的回覆可在該成員的 Talk 檢視中查看。選取保留的回覆後按 `x` 即可取消釘選。
+
+在 Talk 輸入 `@` 就能提及額外的終端機。候選項目顯示為 `member > name`。選取後會插入 `tmt/terminal/<id>` 參照，接收者維持不變。在已傳送的訊息中，點選仍在執行的終端機參照，或選取後按 Enter，即可開啟 **Agents** 中對應的終端機列，同時保留草稿。
 
 成員有待回答的 provider 表單時，會顯示 **◆ form**。按 `f` 或選擇 **Answer form**，可回答 Core 支援的完整表單。只有人可以回答這些表單。遭截斷、過時或只能在終端機回答的表單保持唯讀；終端機專用表單請到成員的終端機回答。送出未獲確認時，請先在該終端機檢查；Ops 不會重送。
 
@@ -118,24 +132,26 @@ $ tmt ops squad checklist ls --room 44444444-4444-4444-8444-444444444444 --membe
 
 Agents 樹狀清單只有一個 **TOK** 欄位。**Range** 依序切換 5m、10m、1h、3h、6h、1d、7d；Settings 中的 **TOK range** 也可選擇同樣的時間範圍。近期觀測到增加時，數值會以粗體顯示。輸入加輸出只會把快取輸入計算一次。缺少讀數不代表零，token 總量也不等於費用。點擊 **TOK** 欄位標題或數值，可在 token 數與按未快取輸入牌價計算的估計費用之間切換；估計費用不是帳單。
 
-Digest 的 **Est. ctx avoided** 是透過批次處理省下多少上下文輸入的估計，不是實測的計費 token、輪次或金額節省。它的範圍與 Agents 的 token 時間範圍獨立。讀取任何總量時，都要一起看涵蓋範圍。
+Activity 的 **Est. ctx avoided** 估算批次處理省下的上下文輸入量。圖表顯示已用 token 和估算省下的 token。**Range** 可選 1d、7d 或 30d，與 Agents 的 token 時間範圍各自獨立。查看總量時也要看涵蓋範圍。在 **Agents by TOK** 按 `i` 可查看估算採用的牌價。
 
-Digest 的 **Saved** 詳細資訊也會顯示所選時間範圍內已結算的訊息數與批次數。涵蓋不完整或資料過時會在旁邊標明。
+瀏覽器的 Digest 頁面提供額度可持續時間預測、依模型與 seat 劃分的 **Usage share**，以及用量趨勢。預測依近期讀數推算到重設時間，並非保證。API 等值費用使用附生效日期的牌價，分別計算未快取輸入、快取讀取、快取寫入及輸出。缺少價格的資料維持無法取得，不完整的估算會標為下限。這些數字與訂閱額度及帳單不同。執行 `tmt digest usage report --since 7d --json` 可從指令列讀取報告。
 
-Digest 的瀏覽器頁面提供額度可持續時間預測、依模型與 seat 劃分的 **Usage share**，以及用量趨勢。預測依近期讀數推算到重設時間，並非保證。API 等值費用使用附生效日期的牌價，分別計算未快取輸入、快取讀取、快取寫入及輸出。缺少價格的資料維持無法取得，不完整的估算會標為下限。這些數字與訂閱額度及帳單不同。執行 `tmt digest usage report --since 7d --json` 可從指令列讀取報告。
+若要查詢最近 32 天內某個時間點起，按帳單供應商劃分的牌價換算金額，請執行 `tmt digest usage report --from <RFC3339> --json`。報告會標明資料涵蓋不完整的情況；無法為觀測資料計價時，總額會顯示為無法取得。
 
 <Mdx.h3 id="make-it-yours">依你的方式設定</Mdx.h3>
 
-按 `,` 開啟 Settings。**New member** 與 **Edit** 讓你在套用前檢閱預計執行的命令或變更。
+按 `,` 開啟 Settings。**New member** 以及成員與 squad 的編輯表單讓你在套用前檢閱預計執行的命令或變更。
 
 <Cmd>{`
 $ tmt ops ui --squad product --squad infra
 $ tmt ops ui --view popup --popup
-$ tmt ops ui --tab digest
+$ tmt ops ui --tab activity
 $ tmt ops squad config show --squad product
 `}</Cmd>
 
 重複指定 `--squad` 可限制這次 board 工作階段的範圍，不會改寫已儲存的隱藏 squad 設定。具名的 `--view` 各自保留目的地、選取、搜尋與窗格配置。**Reset view** 清除此視圖層，不會移除 squad 成員或其工作。原地重新載入會保留目前視圖與位置。
+
+上線人數旁的終端機標籤會顯示終端機和返回鍵。點選即可查看或修改 Terminal keys。尚未設定時，首次啟動會提供設定。
 
 <Mdx.h3 id="layout-rows-lines-and-panes">配置：列、顯示行與窗格</Mdx.h3>
 
@@ -147,6 +163,8 @@ $ tmt ops squad config show --squad product
 
 board 主題與命令列顏色分開設定。在 Settings 選擇 **Theme**，套用至所有 board 或所選 squad。即使使用 `NO_COLOR`，文字、符號與焦點提示仍會傳達含義；顏色本身不能證明工作中、受阻或等待狀態。Basic driver 無法回報與 full driver 相同的活動／模型細節，board 會標示這項限制。
 
+有效的字元語系設定為非 UTF-8 時，包括 `C` 和 `POSIX`，CLI 和 board 會使用 ASCII 狀態標記。系統依序讀取 `LC_ALL`、`LC_CTYPE` 和 `LANG`，採用第一個非空值。UTF-8 或未設定時則使用 Unicode 標記。
+
 <Mdx.h3 id="jumping-between-members">切換到成員</Mdx.h3>
 
 在 board 對話與跳到 agent 終端機是不同動作。請使用所選成員可用的跳轉動作，或在你的 tmux client 執行下列命令。跳轉會改變你看到的畫面，不會改變收件者的工作；返回則回到該次 squad 跳轉的起點。
@@ -157,6 +175,8 @@ $ tmt ops squad back
 `}</Cmd>
 
 開啟成員的 Session 資訊，查看目標及預計執行的 resume 或 move 命令。
+
+若要重新命名仍在執行的額外終端機，請在 **Agents** 選取成員下方對應的終端機列，然後按 `e`（**Rename**）。
 
 <Mdx.h3 id="skills-for-your-lead">給 lead 的 skill</Mdx.h3>
 

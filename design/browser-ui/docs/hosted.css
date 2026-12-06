@@ -27,24 +27,63 @@
 .docs-hero .docs-canvas {
   gap: 0.5rem;
 }
-:root[data-chrome='hosted'] .docs {
-  --docs-viewport: calc(100dvh - var(--design-header-height, var(--tmt-ui-header-height)));
+/* These docs may be inside a page frame, so the article owns its surface and card layout. */
+.docs-article {
+  max-inline-size: 960px;
 }
-/* On a desktop the docs' own top bar is empty (the host's header carries brand, switcher and
-   actions), so the outline sits at the top of the workspace. */
-@media (min-width: 761px) {
-  :root[data-chrome='hosted'] .docs {
-    --docs-top: 0px;
-  }
-  :root[data-chrome='hosted'] .docs-top {
-    display: none;
-  }
+.docs-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.docs-card,
+.docs-canvas {
+  border-radius: var(--tmt-ui-radius-card);
+}
+.docs-card {
+  background: var(--tmt-ui-surface-sheet);
+}
+.docs-card:is(:hover, :focus-visible) {
+  background: var(--tmt-ui-surface-hover);
+}
+.docs-segment {
+  min-inline-size: 0;
+  overflow-x: auto;
+}
+:root[data-chrome='hosted'] .docs {
+  --docs-viewport: var(--tmt-ui-scroll-under-height, var(--tmt-ui-shell-content-height, 100dvh));
+  --docs-top: var(--tmt-ui-shell-bar-height, 0px);
+}
+:root[data-chrome='hosted'] .docs-main {
+  padding-block-start: 0;
+}
+/* The article's title is the route's head row (#7305): it starts at the head top, and its column
+   starts past the nav, which keeps the bar's offset beside the pill. */
+:root[data-chrome='hosted'] .docs-article h1[data-shell-head-row] {
+  --tmt-ui-scroll-under-gutter: calc(240px + var(--tmt-ui-ref-space-5));
+}
+:root[data-chrome='hosted'] .docs-nav {
+  margin-block-start: calc(var(--tmt-ui-shell-bar-height, 0px) - var(--tmt-ui-shell-head-top, 0px));
 }
 @media (max-width: 760px) {
+  :root[data-chrome='hosted'] .docs-body {
+    position: relative;
+  }
+  :root[data-chrome='hosted'] .docs-main {
+    grid-area: 1 / 1;
+  }
+  :root[data-chrome='hosted'] .docs-article h1 {
+    padding-inline-end: calc(var(--tmt-ui-space-2xl) - var(--tmt-ui-space-l));
+  }
+  :root[data-chrome='hosted'] .docs-hosted-menu {
+    position: absolute;
+    inset-block-start: var(--tmt-ui-space-l);
+    inset-inline-end: var(--tmt-ui-space-l);
+    z-index: 10;
+  }
   :root[data-chrome='hosted'] .docs-nav {
+    grid-area: 1 / 1;
     position: sticky;
     inset: auto;
-    top: 56px;
+    top: 0;
     height: auto;
     max-height: 70dvh;
     overflow-y: auto;

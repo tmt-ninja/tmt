@@ -36,10 +36,10 @@ async function mount(
     ? openBand(page)
     : page.locator('.page-bar-subpages:visible').getByRole('region', { name: 'Work on this page' });
 }
-/** The owner's work band is in the status details the bar's chip opens (#6652): a popover, or a
- * sheet up to 900px. */
+/** The owner's work band is in the status details its chip opens (#6652): a popover, or a sheet up
+ * to 900px. The chip is on the title's meta line, for HTML pages as for pages of blocks (#7305). */
 async function openBand(page: Page) {
-  await page.locator('.tmt-ui-topbar:visible .page-bar-status').click();
+  await page.locator('.page-mobile-title:visible .page-meta-state').click();
   return openBandShown(page);
 }
 async function openBandShown(page: Page) {
@@ -226,10 +226,10 @@ test('the bar status opens the details with the sub-page count, and Escape retur
   // Escape closes the details as a whole, open list and all.
   await page.keyboard.press('Escape');
   await expect(page.locator('.page-status-details')).toHaveCount(0);
-  const status = page.locator('.tmt-ui-topbar:visible .page-bar-status');
+  const status = page.locator('.page-mobile-title:visible .page-meta-state');
   await expect(status).toBeFocused();
   await expect(status).toHaveAttribute('aria-expanded', 'false');
-  // The next pointer action reaches the bar again.
+  // The next pointer action reaches the chip again.
   await status.click();
   await expand(await openBandShown(page));
 });
@@ -250,9 +250,11 @@ test('an owner can change the manual page state from More', async ({ page }) => 
 
 test('the owner renames the page in its title row, and from More (#6709)', async ({ page }) => {
   await mount(page);
-  // The title row under the bar is where the page is renamed; the bar only follows it. The status
-  // details the mount opened stay open: the first click on the title closes them, and the field
-  // keeps the focus they would return to their chip.
+  // The title row under the bar is where the page is renamed; the bar only follows it. At rest the
+  // bar's status sits beside the crumb (#6997, D3), so the details the mount opened cover the title
+  // row: Escape closes them first.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.page-status-details:visible')).toHaveCount(0);
   const bar = page.locator('.page-mobile-title:visible');
   const titleButton = bar.getByRole('button', { name: 'Release plan', exact: true });
   await expect(titleButton).toHaveText('Release plan');
@@ -284,8 +286,8 @@ test('the owner renames the page in its title row, and from More (#6709)', async
     'Launch plan',
   );
   await expect(page).toHaveTitle(/^Launch plan · /);
-  await expect(page.locator('.colab-topbar-identity:visible')).toContainText('Launch plan');
-  await expect(page.locator('.colab-topbar-identity:visible .page-title-rename')).toHaveCount(0);
+  // At rest the bar holds only the pill: the page's own title row names it (#7305).
+  await expect(page.locator('.colab-topbar-identity:visible')).toHaveCount(0);
   expect((await calls(page)).filter((call) => call.action === 'page.title')).toEqual([
     { page: 'notes', action: 'page.title', body: { title: 'Launch plan' } },
   ]);
@@ -793,7 +795,7 @@ for (const width of [390, 1440])
         const style = getComputedStyle(node);
         return {
           radius: style.borderRadius,
-          tokenRadius: style.getPropertyValue('--tmt-ui-radius').trim(),
+          tokenRadius: style.getPropertyValue('--tmt-ui-radius-card').trim(),
           outline: style.outlineStyle,
           width: style.outlineWidth,
           tokenWidth: style.getPropertyValue('--tmt-ui-focus-width').trim(),

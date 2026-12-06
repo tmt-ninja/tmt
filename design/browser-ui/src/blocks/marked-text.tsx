@@ -6,8 +6,18 @@ import './blocks.css';
 export interface TextMarkRun {
   from: number;
   to: number;
-  mark: 'bold' | 'italic' | 'code' | 'link' | 'agent' | 'block';
-  /** A link's URL, an agent's name or a block's ID. */
+  mark:
+    | 'bold'
+    | 'italic'
+    | 'code'
+    | 'strike'
+    | 'underline'
+    | 'link'
+    | 'agent'
+    | 'block'
+    | 'color'
+    | 'highlight';
+  /** A link's URL, an agent's name, a block's ID, or a colour's or highlight's palette name. */
   value?: string;
 }
 
@@ -27,10 +37,23 @@ export function linkHref(value: string | undefined): string | undefined {
  * plain mention with no link. */
 const ID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const BLOCK_REF = new RegExp(`^(?:(${ID})/)?(${ID})$`);
+/** The palette names a colour or highlight mark may carry (#7218); anything else draws nothing. */
+const PALETTE = new Set([
+  'grey',
+  'brown',
+  'orange',
+  'yellow',
+  'green',
+  'blue',
+  'purple',
+  'pink',
+  'red',
+]);
 
 /**
- * A block's text with its inline marks: bold, italic and code as text styles, a link as a link,
- * and an @agent or @block mark as the mention chip. Offsets count scalar values, as the page's
+ * A block's text with its inline marks: bold, italic, code, strike and underline as text styles,
+ * a colour and a highlight from their palette tokens, a link as a link, and an @agent or @block
+ * mark as the mention chip. Offsets count scalar values, as the page's
  * rich text does; marks outside the text are clipped. A link opens only through `onLink`, the
  * page's trusted open path; a link whose scheme may not be opened is plain text.
  */
@@ -78,8 +101,17 @@ export function MarkedText({
     let node: ReactNode = lines(chars.slice(from, to).join(''), `${from}`);
     const has = (mark: TextMarkRun['mark']) => on.find((run) => run.mark === mark);
     if (has('code')) node = <code className="tmt-block-inline-code">{node}</code>;
+    if (has('underline')) node = <u className="tmt-block-underline">{node}</u>;
+    if (has('strike')) node = <s>{node}</s>;
     if (has('italic')) node = <em>{node}</em>;
     if (has('bold')) node = <strong>{node}</strong>;
+    const color = has('color')?.value;
+    if (color && PALETTE.has(color))
+      node = (
+        <span className="tmt-block-color" data-color={color}>
+          {node}
+        </span>
+      );
     const derived = derivedLinks.find((link) => link.from === from && link.to === to);
     const href = linkHref(derived?.href ?? has('link')?.value);
     const activate = derived ? onDerivedLink : onLink;
@@ -104,6 +136,13 @@ export function MarkedText({
         >
           {node}
         </a>
+      );
+    const highlight = has('highlight')?.value;
+    if (highlight && PALETTE.has(highlight))
+      node = (
+        <mark className="tmt-block-highlight" data-highlight={highlight}>
+          {node}
+        </mark>
       );
     const agent = has('agent');
     const block = has('block');

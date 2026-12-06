@@ -12,7 +12,6 @@ import {
 // the verified cargo-dist manifest are emitted into the generated installer.
 const hosts = {
   'aarch64-apple-darwin': { pattern: 'Darwin:arm64|Darwin:aarch64', label: 'macOS arm64' },
-  'x86_64-apple-darwin': { pattern: 'Darwin:x86_64', label: 'macOS x64' },
   'aarch64-unknown-linux-musl': { pattern: 'Linux:aarch64|Linux:arm64', label: 'Linux arm64' },
   'x86_64-unknown-linux-musl': { pattern: 'Linux:x86_64', label: 'Linux x64' },
 };
@@ -24,7 +23,10 @@ export async function generateNativeBootstrap(manifestFile, archiveDirectory, pl
   const entries = Object.entries(manifest.artifacts ?? {}).filter(
     ([, artifact]) => artifact.kind === 'executable-zip'
   );
-  assert(entries.length > 0 && entries.length <= 4, 'Require one to four native artifacts');
+  assert(
+    entries.length > 0 && entries.length <= Object.keys(hosts).length,
+    'Require one to three native artifacts'
+  );
   // Release preparation must cover cargo-dist's complete configured plan. Local
   // single-target verification deliberately omits this optional release gate.
   if (planFile !== undefined) {

@@ -85,6 +85,8 @@ pub struct ModelTotals {
     tokens: Tokens,
     /// Core's cache-write count, a subset of input; None when Core reported none.
     cache_write: Option<u64>,
+    /// The part of `cache_write` Core reported as written for one hour; 0 when none.
+    cache_write_1h: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -321,6 +323,8 @@ fn models(bucket: &Value, totals: Tokens) -> Result<Option<Vec<ModelTotals>>, Er
                     .ok_or_else(|| invalid("consumption attribution"))?,
             ),
         };
+        let cache_write_1h = crate::pricing::long_writes(row, cache_write)
+            .ok_or_else(|| invalid("consumption attribution"))?;
         sum = sum
             .add(tokens)
             .ok_or_else(|| invalid("consumption attribution"))?;
@@ -328,6 +332,7 @@ fn models(bucket: &Value, totals: Tokens) -> Result<Option<Vec<ModelTotals>>, Er
             model_id: model_id.to_owned(),
             tokens,
             cache_write,
+            cache_write_1h,
         });
     }
     // Rows may cover only part of the bucket, never more than it.

@@ -65,7 +65,7 @@ fn known_current_commands_start_the_space_before_pairing_and_stay_within_five() 
             "tmt ops ui",
             "tmt colab serve",
             "tmt remote pair",
-            "tmt remote deploy firestore --help"
+            "tmt digest --help"
         ]
     );
     assert!(

@@ -70,6 +70,33 @@ export function compareInventories(cargo, nextest) {
   return cases;
 }
 
+/** Require active Remote coverage in the independently compared workspace inventories. */
+export function admitRemoteInventory(cargo, nextest, manifestPath) {
+  const remote = cargo.filter((suite) => suite.manifestPath === manifestPath);
+  const packageIds = new Set(remote.map((suite) => suite.packageId));
+  assert.equal(packageIds.size, 1, 'expected exactly one Remote Cargo package');
+  const [packageId] = packageIds;
+  assert.ok(typeof packageId === 'string' && packageId.length > 0, 'missing Remote package ID');
+  const listed = Object.values(nextest['rust-suites']).filter(
+    (suite) => suite['package-name'] === 'tmt-remote' || suite['package-id'] === packageId
+  );
+  const byPath = new Map(listed.map((suite) => [suite['binary-path'], suite]));
+  assert.equal(byPath.size, listed.length, 'duplicate Remote nextest executable');
+  assert.equal(listed.length, remote.length, 'Remote target count differs');
+  for (const original of remote) {
+    const suite = byPath.get(original.executable);
+    assert.ok(suite, `Remote target missing from nextest: ${original.targetName}`);
+    assert.equal(suite['package-name'], 'tmt-remote', 'Remote package name differs');
+    assert.equal(suite['package-id'], packageId, 'Remote package ID differs');
+    assert.equal(suite['binary-name'], original.targetName, 'Remote target name differs');
+    assert.deepEqual([suite.kind], original.targetKind, 'Remote target kind differs');
+  }
+  assert.ok(
+    remote.some((suite) => suite.tests.some((name) => !suite.ignored.includes(name))),
+    'no active Remote cases'
+  );
+}
+
 /** A green summary alone cannot hide a filtered, missing or repeated case. */
 export function verifyExecution(cases, log, partition = 'unspecified') {
   const records = clean(log)
@@ -138,10 +165,12 @@ function admittedCases(cases) {
   return cases;
 }
 
+const supportedPartitionCount = (count) => Number.isInteger(count) && count >= 2 && count <= 4;
+
 /** Preserve pinned nextest suite/test order after independently admitting every identity. */
 export function partitionCases(cases, index, total) {
   admittedCases(cases);
-  assert.ok(Number.isInteger(total) && total >= 2 && total <= 3, 'partition count');
+  assert.ok(supportedPartitionCount(total), 'partition count');
   assert.ok(Number.isInteger(index) && index >= 1 && index <= total, 'partition index');
   return cases
     .filter((test) => !test.ignored)
@@ -333,7 +362,7 @@ export function admitProducerReceipt(receipt, expectedRun, producerResult) {
   const c = attemptNumber(expectedRun.attempt);
   assert.ok(a <= c && c - a <= 2, 'producer generation attempt bound; rerun all jobs');
   admitMachineIdentity(proof.producerIdentity, { ...expectedRun, attempt: String(a) });
-  assert.ok(proof.partitions === 2 || proof.partitions === 3, 'receipt partition count');
+  assert.ok(supportedPartitionCount(proof.partitions), 'receipt partition count');
   digest(proof.manifestSha256);
   digest(proof.archive?.sha256);
   assert.ok(
@@ -449,8 +478,23 @@ export function createRecoveryReader(repository, execute = runPackedCommand, clo
 }
 
 /** Select actual executions, not the synthetic job IDs GitHub assigns retained successes. */
-export function planPartitionRecovery(receipt, collectorIdentity, states, read, workflowHead) {
+export function planPartitionRecovery(
+  receipt,
+  collectorIdentity,
+  states,
+  read,
+  workflowHead,
+  expectedPartitions
+) {
   admitProducerReceipt(receipt, collectorIdentity, states.producer);
+  if (expectedPartitions !== undefined) {
+    assert.ok(supportedPartitionCount(expectedPartitions), 'invalid requested partition count');
+    assert.equal(
+      receipt.proof.partitions,
+      expectedPartitions,
+      'producer receipt differs from requested partition count'
+    );
+  }
   assert.equal(states.consumers, 'success', 'workspace worker failed or skipped');
   const producer = receipt.proof.producerIdentity;
   const a = attemptNumber(producer.attempt);
@@ -521,7 +565,7 @@ export function planPartitionRecovery(receipt, collectorIdentity, states, read, 
       assert.equal(job.head_sha, workflowHead, 'foreign job source');
       assert.ok(typeof job.name === 'string', 'missing job label');
       const label =
-        /^(?:(.*) \/ )?(Compile workspace test closure|Execute partition ([1-3]))$/.exec(job.name);
+        /^(?:(.*) \/ )?(Compile workspace test closure|Execute partition ([1-4]))$/.exec(job.name);
       if (!label) {
         assert.ok(
           !job.name.includes('Execute partition') &&
@@ -816,14 +860,19 @@ async function inventory(directory, total) {
   const runtimeFiles = exampleExecutables(artifacts, path.resolve('target'));
   verifyRuntimeExecutables(runtimeFiles, path.resolve('target'));
   writeJSON(path.join(directory, 'runtime-files.json'), runtimeFiles);
-  const executables = artifacts
-    .filter((item) => item.reason === 'compiler-artifact' && item.profile.test && item.executable)
-    .map((item) => item.executable);
+  const executables = artifacts.filter(
+    (item) => item.reason === 'compiler-artifact' && item.profile.test && item.executable
+  );
   assert.ok(executables.length > 0 && executables.length <= 1000, 'Cargo executable bound');
   const cargo = [];
-  for (const [index, executable] of executables.entries()) {
+  for (const [index, artifact] of executables.entries()) {
+    const { executable } = artifact;
     cargo.push({
       executable,
+      packageId: artifact.package_id,
+      manifestPath: artifact.manifest_path,
+      targetName: artifact.target.name,
+      targetKind: artifact.target.kind,
       tests: libtestCases(
         await run(`libtest-${index}`, executable, ['--list', '--format', 'terse'])
       ),
@@ -850,6 +899,11 @@ async function inventory(directory, total) {
   );
   writeJSON(path.join(directory, 'nextest-inventory.json'), nextest);
   const cases = compareInventories(cargo, nextest);
+  admitRemoteInventory(
+    cargo,
+    nextest,
+    path.resolve('../extensions/tmt-remote/rust/tmt-remote/Cargo.toml')
+  );
   admittedCases(cases);
   writeJSON(path.join(directory, 'cases.json'), cases);
   for (let index = 1; index <= total; index++) {
@@ -1044,7 +1098,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       collector,
       states,
       read,
-      process.env.WORKFLOW_HEAD_SHA
+      process.env.WORKFLOW_HEAD_SHA,
+      Number(process.env.EXPECTED_PARTITIONS)
     );
     writeJSON(path.join(directory, 'selection.json'), selection);
     assert.ok(process.env.GITHUB_OUTPUT, 'collector output port missing');

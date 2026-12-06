@@ -247,7 +247,8 @@ function workHomePages(withOrder = false): PageSummary[] {
       'working',
       { owner: agent('gui-3'), next: 'PR #6470 in review' },
       3,
-      { work: work('in-progress', 3, 5) },
+      // Its icon (#6997) before the title.
+      { work: work('in-progress', 3, 5), icon: '🎨' },
     ),
     item(
       'Page field data format',
@@ -618,6 +619,9 @@ export async function mountPageList(
                                 waiting: true,
                                 needsYou: 1,
                                 author: 'Studio agent',
+                                // Its icon and to-dos (#6997).
+                                icon: '🚀',
+                                todoCount: { done: 3, total: 5 },
                               },
                             },
                           ),
@@ -998,7 +1002,7 @@ export async function mountPageList(
   if (!hosted) {
     root = createRoot(host);
     root.render(content);
-    return;
+    return router;
   }
 
   const mount = `${location.origin}/r/abcdefghijklmnop/x/colab/`;
@@ -1006,6 +1010,7 @@ export async function mountPageList(
     'tmt-shell-answer-v1',
     JSON.stringify({
       version: 1,
+      machineName: 'studio-mac',
       modules: [
         {
           extension: 'colab',
@@ -1038,4 +1043,5 @@ export async function mountPageList(
     openSearch: () => {},
     remote: { kind: 'unconfirmed', href: '/remote/' },
   });
+  return router;
 }

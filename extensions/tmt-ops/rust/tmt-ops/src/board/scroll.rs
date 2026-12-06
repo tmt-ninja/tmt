@@ -5,7 +5,10 @@
 
 use crate::{config::Pane, look::Look};
 use ratatui::{Frame, layout::Rect, text::Line};
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+};
 use tmt_cli_style::Role;
 use tmt_tui::components::strip;
 
@@ -20,6 +23,7 @@ struct Drawn {
     /// when it overflows.
     viewport: usize,
     content: usize,
+    limit: usize,
 }
 
 /// How far a scroll moves.
@@ -36,6 +40,7 @@ pub enum Step {
 pub struct Scrolls {
     offsets: RefCell<BTreeMap<Pane, usize>>,
     drawn: RefCell<BTreeMap<Pane, Drawn>>,
+    aligned_top: Cell<Option<(Pane, usize)>>,
 }
 
 enum Indicator {
@@ -48,13 +53,20 @@ impl Scrolls {
     /// Forgets where panes were drawn; a render records them again.
     pub fn begin_frame(&self) {
         self.drawn.borrow_mut().clear();
+        self.aligned_top.set(None);
+    }
+
+    /// Place an entry at the top on its next paint, even near the end of the content.
+    pub fn align_top(&self, pane: Pane, row: usize) {
+        self.aligned_top.set(Some((pane, row)));
+        self.restore([(pane, row)]);
     }
 
     /// The first line `pane` shows, kept within its content.
     pub fn offset(&self, pane: Pane) -> usize {
         let offset = self.offsets.borrow().get(&pane).copied().unwrap_or(0);
         match self.drawn.borrow().get(&pane) {
-            Some(drawn) => offset.min(drawn.content.saturating_sub(drawn.viewport)),
+            Some(drawn) => offset.min(drawn.limit),
             None => offset,
         }
     }
@@ -148,8 +160,8 @@ impl Scrolls {
         self.offsets.borrow_mut().insert(pane, offset);
     }
 
-    #[cfg(test)]
-    pub(crate) fn area(&self, pane: Pane) -> Option<Rect> {
+    /// The current frame's pane bounds, when that pane was painted.
+    pub(super) fn area(&self, pane: Pane) -> Option<Rect> {
         self.drawn.borrow().get(&pane).map(|drawn| drawn.area)
     }
 
@@ -301,10 +313,20 @@ impl Scrolls {
             Indicator::Table(look) => (look, true, None),
             Indicator::Exchange(look, key) => (look, false, Some(key)),
         };
+        let aligned = self
+            .aligned_top
+            .get()
+            .and_then(|(target, row)| (target == pane && row < content).then_some(row));
+        if aligned.is_some() {
+            self.aligned_top.set(None);
+        }
         let viewport = if table {
             Self::table_viewport(area)
         } else {
-            Self::viewport(area, content)
+            let extent = aligned
+                .filter(|row| *row > 0)
+                .map_or(content, |row| content.max(row + usize::from(area.height)));
+            Self::viewport(area, extent)
         };
         self.drawn.borrow_mut().insert(
             pane,
@@ -312,6 +334,7 @@ impl Scrolls {
                 area,
                 viewport,
                 content,
+                limit: content.saturating_sub(viewport).max(aligned.unwrap_or(0)),
             },
         );
         let offset = self.offset(pane);

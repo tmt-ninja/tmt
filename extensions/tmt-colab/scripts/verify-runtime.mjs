@@ -1,5 +1,5 @@
-// Checks the built page runtime against its reviewed pin (#1693), the way the Remote Firebase build
-// is pinned: exact bytes and versions, so a changed dependency or build output is a reviewed diff.
+// Checks the built page runtime against its reviewed pin (#1693).
+// Exact bytes and versions make a changed dependency or build output a reviewed diff.
 // Usage: node verify-runtime.mjs <app dist directory> [--update]
 //   --update  rewrites app/runtime-pin.json from the build, for a deliberate dependency change.
 import { createHash } from 'node:crypto';

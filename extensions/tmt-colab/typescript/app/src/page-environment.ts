@@ -18,6 +18,9 @@ export interface PageEnvironment {
   overlayOpen(except: string): boolean;
   /** The thread fragment of this location, or undefined where the location carries none. */
   threadFragment(): { read(): string | null; write(thread: string): void } | undefined;
+  /** The box that makes room for the page's tools (its side rail): absent for a routed page, whose
+   * shell does; a hosted page's own box, so the host's shell never moves (#7064). */
+  toolsScope?(): HTMLElement | null;
 }
 
 /** The parts of the browser the route implementation reads. */
@@ -82,6 +85,14 @@ export const usePageEnvironment = () => useContext(PageEnvironmentContext);
 export function embeddedPageEnvironment(
   host: PageEnvironment,
   within: () => Element | null,
+  {
+    shellTools = false,
+  }: {
+    /** The hosted page is the shell's own page, as the Design tab's is: the shell makes room for
+     * its rail. Otherwise (a page in a drawer) the page's own box does, and the surface behind it
+     * never moves. */
+    shellTools?: boolean;
+  } = {},
 ): PageEnvironment {
   const outside = (node: Element) => {
     const page = within();
@@ -91,6 +102,7 @@ export function embeddedPageEnvironment(
     ...host,
     setTitle: () => () => undefined,
     threadFragment: () => undefined,
+    ...(shellTools ? {} : { toolsScope: () => within()?.parentElement ?? null }),
     modalOpen: () =>
       [...document.querySelectorAll('dialog:modal')].some((dialog) => outside(dialog)),
     overlayOpen: (except) =>

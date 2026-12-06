@@ -91,18 +91,19 @@ static SHARED: LazyLock<SharedAttributes> = LazyLock::new(|| {
     .expect("design system shared attributes")
 });
 
-/// Suggest a unique nearest component within two single-character edits.
-fn nearest<'a>(tag: &str, prefix: &str, components: &'a [Value]) -> Option<&'a str> {
+/// Suggest a unique nearest name (a component's tag or a token) within two single-character edits.
+fn nearest<'a>(
+    tag: &str,
+    prefix: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
     let name = tag.strip_prefix(prefix)?;
     if !name.is_ascii() || name.len() > 64 {
         return None;
     }
     let mut best = 3;
     let mut suggestion = None;
-    for candidate in components
-        .iter()
-        .filter_map(|component| component["tag"].as_str())
-    {
+    for candidate in candidates {
         let Some(other) = candidate.strip_prefix(prefix) else {
             continue;
         };
@@ -184,6 +185,7 @@ pub(super) fn check(tree: &Tree, elements: &[(Id, usize)], report: &mut Report) 
         }
     }
     components(tree, elements, &RELEASE, system, &mut warn);
+    stages_and_tokens(tree, elements, &RELEASE, system, &mut warn);
 }
 
 pub fn space_findings(source: &str, system: &str, bundle: &Value) -> Vec<Finding> {
@@ -201,25 +203,242 @@ pub fn space_findings(source: &str, system: &str, bundle: &Value) -> Vec<Finding
         })
         .collect::<Vec<_>>();
     let mut findings = Vec::new();
-    components(
-        &tree,
-        &elements,
-        bundle,
-        system,
-        &mut |id, ordinal, code, fix| {
-            findings.push(Finding {
-                element: tree.name(id).to_owned(),
-                ordinal,
-                id: tree.attr(id, "data-id").map(str::to_owned),
-                questions_skipped: None,
-                line: tree.line(id),
-                severity: Severity::Warning,
-                code,
-                fix: Some(fix),
-            })
-        },
-    );
+    let mut warn = |id, ordinal, code, fix| {
+        findings.push(Finding {
+            element: tree.name(id).to_owned(),
+            ordinal,
+            id: tree.attr(id, "data-id").map(str::to_owned),
+            questions_skipped: None,
+            line: tree.line(id),
+            severity: Severity::Warning,
+            code,
+            fix: Some(fix),
+        })
+    };
+    components(&tree, &elements, bundle, system, &mut warn);
+    stages_and_tokens(&tree, &elements, bundle, system, &mut warn);
     findings
+}
+
+/// The properties that give a stage a block size of its own.
+const STAGE_SIZES: [&str; 5] = [
+    "height",
+    "block-size",
+    "min-height",
+    "min-block-size",
+    "aspect-ratio",
+];
+
+/// Values that leave a stage with no size of its own (#7287).
+const NO_SIZE: [&str; 7] = [
+    "",
+    "auto",
+    "initial",
+    "inherit",
+    "unset",
+    "revert",
+    "revert-layer",
+];
+
+/// Whether some declarations (a `style` attribute or a rule's body) give an element a block size:
+/// a size property with a real value. `sizesItself` in compiler.mjs is the same rule.
+fn sizes_itself(style: &str) -> bool {
+    style.split(';').any(|declaration| {
+        declaration.split_once(':').is_some_and(|(name, value)| {
+            STAGE_SIZES.contains(&name.trim().to_ascii_lowercase().as_str()) && {
+                let value = value.trim().to_ascii_lowercase();
+                let value = value
+                    .strip_suffix("important")
+                    .and_then(|rest| rest.trim_end().strip_suffix('!'))
+                    .unwrap_or(&value);
+                !NO_SIZE.contains(&value.trim())
+            }
+        })
+    })
+}
+
+/// The `.class` and `#id` selectors the page's own `<style>` rules size (#7287): a rule's selector
+/// list entry must be exactly one class or one ID. `sizedSelectors` in compiler.mjs; like its
+/// pattern, a rule is the text after one brace and up to the next opening brace, then a body
+/// holding no brace.
+fn sized_selectors(tree: &Tree, elements: &[(Id, usize)]) -> std::collections::HashSet<String> {
+    let mut sized = std::collections::HashSet::new();
+    for &(id, _) in elements {
+        if tree.name(id) != "style" {
+            continue;
+        }
+        let css = without_comments(&tree.text(id));
+        let mut start = 0;
+        let mut at = 0;
+        while let Some(offset) = css[at..].find(['{', '}']) {
+            let brace = at + offset;
+            if css.as_bytes()[brace] == b'}' {
+                start = brace + 1;
+                at = brace + 1;
+                continue;
+            }
+            let after = brace + 1;
+            match css[after..].find(['{', '}']).map(|offset| after + offset) {
+                Some(end) if css.as_bytes()[end] == b'}' => {
+                    if sizes_itself(&css[after..end]) {
+                        sized.extend(
+                            css[start..brace]
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|selector| simple_selector(selector))
+                                .map(str::to_owned),
+                        );
+                    }
+                    start = end + 1;
+                    at = end + 1;
+                }
+                _ => {
+                    start = after;
+                    at = after;
+                }
+            }
+        }
+    }
+    sized
+}
+
+/// CSS with its `/* ... */` comments taken out; an unclosed one stays, as the JS pattern leaves it.
+fn without_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(open) = rest.find("/*") {
+        let Some(close) = rest[open + 2..].find("*/") else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        rest = &rest[open + 2 + close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Exactly one class or one ID: `.name` or `#name`, a name that starts with a letter, `_` or `-`.
+fn simple_selector(selector: &str) -> bool {
+    let mut chars = selector.chars();
+    matches!(chars.next(), Some('.' | '#'))
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '-')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+const TOKEN: &str = "--tmt-ui-";
+
+/// The `--tmt-ui-*` properties in some CSS, each as written, in order.
+fn token_names(css: &str) -> impl Iterator<Item = &str> {
+    css.match_indices(TOKEN).map(|(start, _)| {
+        let end = css[start + TOKEN.len()..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .map_or(css.len(), |at| start + TOKEN.len() + at);
+        &css[start..end]
+    })
+}
+
+/// The `--tmt-ui-*` properties some CSS reads with `var()`, each once, in order.
+fn token_reads(css: &str) -> Vec<&str> {
+    let mut reads = Vec::new();
+    for (at, _) in css.match_indices("var(") {
+        let rest = css[at + 4..].trim_start();
+        if let Some(name) = rest
+            .starts_with(TOKEN)
+            .then(|| token_names(rest).next())
+            .flatten()
+            && !reads.contains(&name)
+        {
+            reads.push(name);
+        }
+    }
+    reads
+}
+
+/// Every `--tmt-ui-*` property a release's CSS defines or reads: the tokens a page may read
+/// (`releaseTokens` in compiler.mjs), sorted.
+pub fn release_tokens(bundle: &Value) -> std::collections::BTreeSet<&str> {
+    std::iter::once(bundle["tokensCss"].as_str().unwrap_or_default())
+        .chain(
+            bundle["components"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|component| component["css"].as_str()),
+        )
+        .flat_map(token_names)
+        .collect()
+}
+
+/// What draws nothing or paints the wrong theme (#7244), as the frame's check finds it
+/// (`checkElements` in compiler.mjs): a `data-tmt-ds-scope` stage is a size container, so one whose
+/// own style sets no height collapses to nothing; and a `--tmt-ui-*` property the release never
+/// names falls back to whatever the author wrote after it.
+fn stages_and_tokens(
+    tree: &Tree,
+    elements: &[(Id, usize)],
+    bundle: &Value,
+    system: &str,
+    warn: &mut impl FnMut(Id, usize, &'static str, String),
+) {
+    let tokens = release_tokens(bundle);
+    let sized = sized_selectors(tree, elements);
+    for &(id, ordinal) in elements {
+        let tag = tree.name(id);
+        if tree.attr(id, "data-tmt-ds-scope").is_some()
+            && !sizes_itself(tree.attr(id, "style").unwrap_or_default())
+            && !tree
+                .attr(id, "class")
+                .unwrap_or_default()
+                .split_ascii_whitespace()
+                .any(|name| sized.contains(&format!(".{name}")))
+            && !tree
+                .attr(id, "id")
+                .is_some_and(|value| !value.is_empty() && sized.contains(&format!("#{value}")))
+        {
+            warn(
+                id,
+                ordinal,
+                "ds-scope-unsized",
+                fix("ds-scope-unsized", "list", &[("tag", tag)]),
+            );
+        }
+        // A system whose CSS names no `--tmt-ui-*` property has no such tokens to check against.
+        if tokens.is_empty() {
+            continue;
+        }
+        let css = format!(
+            "{}\n{}",
+            tree.attr(id, "style").unwrap_or_default(),
+            if tag == "style" {
+                tree.text(id)
+            } else {
+                String::new()
+            }
+        );
+        for token in token_reads(&css) {
+            if tokens.contains(token) {
+                continue;
+            }
+            let fields = [("tag", tag), ("token", token), ("system", system)];
+            warn(
+                id,
+                ordinal,
+                "unknown-ds-token",
+                nearest(token, TOKEN, tokens.iter().copied()).map_or_else(
+                    || fix("unknown-ds-token", "list", &fields),
+                    |near| {
+                        fix(
+                            "unknown-ds-token",
+                            "near",
+                            &[("tag", tag), ("token", token), ("near", near)],
+                        )
+                    },
+                ),
+            );
+        }
+    }
 }
 
 fn components(
@@ -250,7 +469,16 @@ fn components(
                 id,
                 ordinal,
                 code,
-                nearest(tag, &prefix, bundle["components"].as_array().unwrap()).map_or_else(
+                nearest(
+                    tag,
+                    &prefix,
+                    bundle["components"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|component| component["tag"].as_str()),
+                )
+                .map_or_else(
                     || fix(code, "list", &[("tag", tag), ("system", system)]),
                     |near| fix(code, "near", &[("near", near)]),
                 ),
@@ -341,6 +569,9 @@ mod tests {
                     ("invalid-ds-prop", "unknown") => &["prop", "tag", "system"],
                     ("invalid-ds-prop", "allowed") => &["tag", "prop", "value", "allowed"],
                     ("invalid-ds-prop", "boolean") => &["tag", "prop", "value"],
+                    ("ds-scope-unsized", "list") => &["tag"],
+                    ("unknown-ds-token", "list") => &["tag", "token", "system"],
+                    ("unknown-ds-token", "near") => &["tag", "token", "near"],
                     _ => panic!("Check the caller fields for {code}/{variant}"),
                 };
                 let fields: Vec<_> = names.iter().map(|&name| (name, "sample")).collect();
@@ -359,17 +590,12 @@ mod tests {
         ))
         .unwrap();
         for case in cases {
-            let tags: Vec<_> = case["tags"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|tag| serde_json::json!({"tag":tag}))
-                .collect();
+            let tags = case["tags"].as_array().unwrap().iter();
             assert_eq!(
                 nearest(
                     case["tag"].as_str().unwrap(),
                     case["prefix"].as_str().unwrap(),
-                    &tags
+                    tags.map(|tag| tag.as_str().unwrap())
                 ),
                 case["near"].as_str(),
                 "{case}"
@@ -437,14 +663,19 @@ mod tests {
                 .iter()
                 .map(|(name, value)| format!(" {name}=\"{}\"", value.as_str().unwrap()))
                 .collect::<String>();
-            let source =
-                format!("<meta name=\"tmt-ds\" content=\"tmt-gui\">\n<{tag}{attrs}></{tag}>");
+            let text = case["text"].as_str().unwrap_or_default();
+            // The page's own `<style>`, when the case has one, goes on the line before (#7287).
+            let style = case["style"].as_str();
+            let source = format!(
+                "<meta name=\"tmt-ds\" content=\"tmt-gui\">\n{}<{tag}{attrs}>{text}</{tag}>",
+                style.map_or(String::new(), |css| format!("<style>{css}</style>\n"))
+            );
             let report = crate::page_check::check(&source).unwrap();
             let codes = report
                 .findings
                 .iter()
                 .map(|finding| {
-                    assert_eq!(finding.line, 2);
+                    assert_eq!(finding.line, if style.is_some() { 3 } else { 2 });
                     finding.code
                 })
                 .collect::<Vec<_>>();

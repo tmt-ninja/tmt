@@ -1,3 +1,5 @@
+import { BLOCKS } from './blocks.js';
+import { id as blockId, object } from './closed.js';
 import { attachment, exactKeys, generatedId, requireValue } from '@tmt/colab-client';
 import {
   BASELINE_UPDATE_BYTES,
@@ -78,8 +80,10 @@ export class Fold {
     reject(error: Error): void;
     writers: Set<string>;
     commit: boolean;
+    blockBase?: number;
   } | null = null;
   #writers = new Set<string>();
+  #blocks: { id: number; blocks: NonNullable<FoldResult['blocks']> } | undefined;
   #next = 0;
   #closed = false;
   #closedReason: DecoderCloseReason = 'Decoder unavailable: closed';
@@ -110,6 +114,7 @@ export class Fold {
             'source',
             'title',
             'own',
+            ...(Object.hasOwn(value.projection, 'icon') ? ['icon'] : []),
             ...(Object.hasOwn(value.projection, 'publisherAgent') ? ['publisherAgent'] : []),
             ...(Object.hasOwn(value.projection, 'originalAuthor') ? ['originalAuthor'] : []),
             ...(Object.hasOwn(value.projection, 'layout') ? ['layout'] : []),
@@ -124,6 +129,7 @@ export class Fold {
             ...(Object.hasOwn(value.projection, 'attachments') ? ['attachments'] : []),
             ...(Object.hasOwn(value.projection, 'work') ? ['work'] : []),
             ...(Object.hasOwn(value.projection, 'pageState') ? ['pageState'] : []),
+            ...(Object.hasOwn(value.projection, 'resources') ? ['resources'] : []),
             ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(value.projection, key)),
           ]);
           validateProjection(value.projection);
@@ -152,6 +158,7 @@ export class Fold {
           'title',
           'update',
           'own',
+          ...(Object.hasOwn(event.data as object, 'icon') ? ['icon'] : []),
           ...(Object.hasOwn(event.data as object, 'originalAuthor') ? ['originalAuthor'] : []),
           ...(Object.hasOwn(event.data as object, 'layout') ? ['layout'] : []),
           ...(Object.hasOwn(event.data as object, 'layoutReason') ? ['layoutReason'] : []),
@@ -160,8 +167,10 @@ export class Fold {
           ...(Object.hasOwn(event.data as object, 'pageType') ? ['pageType'] : []),
           ...(Object.hasOwn(event.data as object, 'shell') ? ['shell'] : []),
           ...(Object.hasOwn(event.data as object, 'blocks') ? ['blocks'] : []),
+          ...(Object.hasOwn(event.data as object, 'blockPatch') ? ['blockPatch'] : []),
           ...(Object.hasOwn(event.data as object, 'work') ? ['work'] : []),
           ...(Object.hasOwn(event.data as object, 'pageState') ? ['pageState'] : []),
+          ...(Object.hasOwn(event.data as object, 'resources') ? ['resources'] : []),
           ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(event.data as object, key)),
           ...(Object.hasOwn(event.data as object, 'creator') ? ['creator'] : []),
           ...(Object.hasOwn(event.data as object, 'questions') ? ['questions'] : []),
@@ -176,6 +185,28 @@ export class Fold {
         const value = event.data as unknown as FoldResult & { id: number; error?: string };
         if (!this.#pending || value.id !== this.#pending.id || value.error)
           throw new Error('Rejected decoder output');
+        if (Object.hasOwn(event.data as object, 'blockPatch')) {
+          const { blockPatch } = event.data;
+          exactKeys(blockPatch, ['base', 'changes']);
+          const previous = this.#blocks;
+          requireValue(
+            previous !== undefined &&
+              blockPatch.base === previous.id &&
+              blockPatch.base === this.#pending.blockBase &&
+              !Object.hasOwn(value, 'blocks'),
+          );
+          const entries = Object.entries(object(blockPatch.changes));
+          requireValue(entries.length <= 2 * BLOCKS);
+          const blocks = { ...previous.blocks };
+          for (const [key, block] of entries) {
+            blockId(key);
+            if (block === null) {
+              requireValue(Object.hasOwn(blocks, key));
+              delete blocks[key];
+            } else blocks[key] = block as (typeof blocks)[string];
+          }
+          value.blocks = blocks;
+        }
         validateProjection(value);
         validateOwn(value.own);
         requireValue(
@@ -186,6 +217,7 @@ export class Fold {
           !withinStateBytes({
             source: value.source,
             title: value.title,
+            icon: value.icon,
             publisherAgent: value.publisherAgent,
             originalAuthor: value.originalAuthor,
             layout: value.layout,
@@ -203,6 +235,7 @@ export class Fold {
             blocks: value.blocks,
             work: value.work,
             pageState: value.pageState,
+            resources: value.resources,
             owner: value.owner,
             priority: value.priority,
             next: value.next,
@@ -214,12 +247,16 @@ export class Fold {
         if (!(value.update instanceof Uint8Array) || value.update.length > UPDATE_BYTES)
           throw new Error('Invalid decoder output');
         const pending = this.#pending;
-        if (pending.commit) this.#writers = pending.writers;
+        if (pending.commit) {
+          this.#writers = pending.writers;
+          this.#blocks = value.blocks ? { id: pending.id, blocks: value.blocks } : undefined;
+        }
         this.#pending = null;
         clearTimeout(this.#timer);
         pending.resolve({
           source: value.source,
           title: value.title,
+          ...(value.icon === undefined ? {} : { icon: value.icon }),
           ...(value.originalAuthor === undefined ? {} : { originalAuthor: value.originalAuthor }),
           ...(value.layout === undefined ? {} : { layout: value.layout }),
           ...(value.layoutReason === undefined ? {} : { layoutReason: value.layoutReason }),
@@ -233,6 +270,7 @@ export class Fold {
           ...(Object.hasOwn(value, 'blocks') ? { blocks: value.blocks } : {}),
           ...(Object.hasOwn(value, 'work') ? { work: value.work } : {}),
           ...(Object.hasOwn(value, 'pageState') ? { pageState: value.pageState } : {}),
+          ...(Object.hasOwn(value, 'resources') ? { resources: value.resources } : {}),
           ...(Object.hasOwn(value, 'owner') ? { owner: value.owner } : {}),
           ...(Object.hasOwn(value, 'priority') ? { priority: value.priority } : {}),
           ...(Object.hasOwn(value, 'next') ? { next: value.next } : {}),
@@ -255,8 +293,11 @@ export class Fold {
       }
     };
   }
-  run(command: FoldCommand): Promise<FoldResult> {
-    return this.#run(command) as Promise<FoldResult>;
+  run(command: FoldCommand, incremental = false): Promise<FoldResult> {
+    const base = incremental ? this.#blocks?.id : undefined;
+    return this.#run(
+      command.type === 'apply' && base !== undefined ? { ...command, blockBase: base } : command,
+    ) as Promise<FoldResult>;
   }
   /** Private preparation seam; never commits or publishes these deltas. */
   prepareContent(
@@ -270,6 +311,7 @@ export class Fold {
       'source',
       'title',
       'own',
+      ...(Object.hasOwn(base, 'icon') ? ['icon'] : []),
       ...(Object.hasOwn(base, 'publisherAgent') ? ['publisherAgent'] : []),
       ...(Object.hasOwn(base, 'originalAuthor') ? ['originalAuthor'] : []),
       ...(Object.hasOwn(base, 'layout') ? ['layout'] : []),
@@ -284,6 +326,7 @@ export class Fold {
       ...(Object.hasOwn(base, 'attachments') ? ['attachments'] : []),
       ...(Object.hasOwn(base, 'work') ? ['work'] : []),
       ...(Object.hasOwn(base, 'pageState') ? ['pageState'] : []),
+      ...(Object.hasOwn(base, 'resources') ? ['resources'] : []),
       ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(base, key)),
     ]);
     validateProjection(base);
@@ -349,6 +392,9 @@ export class Fold {
             }
           : {}),
         writers,
+        ...(command.type === 'apply' && command.blockBase !== undefined
+          ? { blockBase: command.blockBase }
+          : {}),
         commit:
           command.type !== 'check' &&
           command.type !== 'prepare-own' &&
@@ -367,6 +413,9 @@ export class Fold {
       }
     });
   }
+  get idle() {
+    return !this.#closed && !this.#pending;
+  }
   close() {
     this.#close('Decoder unavailable: closed');
   }
@@ -376,6 +425,7 @@ export class Fold {
     this.#closed = true;
     clearTimeout(this.#timer);
     this.#worker.terminate();
+    this.#blocks = undefined;
     this.#pending?.reject(new Error('Decoder failed or exceeded its time budget'));
     this.#pending = null;
   }

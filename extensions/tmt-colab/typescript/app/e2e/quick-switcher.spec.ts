@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { menuSearch, shellPill } from '../test/shell-menu.js';
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/src/main.tsx', (route) =>
@@ -18,8 +19,6 @@ async function mount(
   await expect(page.locator('.tmt-ui-topbar')).toBeVisible();
 }
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Search pages', exact: true });
-// The shared bar's one Search control opens this dialog.
-const control = (page: Page) => page.getByRole('button', { name: 'Search TMT', exact: true });
 const options = (page: Page) => dialog(page).getByRole('option');
 const proof = (page: Page) =>
   page.evaluate(async () => {
@@ -36,15 +35,12 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await mount(page);
     await expect(page.locator('.page-list-table [data-page-id]')).toHaveCount(3);
-    // Search is the first control at the bar's left; Theme and Remote close the right group.
-    const searchBox = await control(page).boundingBox();
-    const themeBox = await page
-      .locator('.tmt-ui-topbar-common')
-      .getByRole('button')
-      .first()
-      .boundingBox();
-    expect(searchBox!.x + searchBox!.width).toBeLessThanOrEqual(themeBox!.x);
-    await expect(page.getByRole('button', { name: 'Search TMT', exact: true })).toHaveCount(1);
+    // The one Search control is the menu's field, under its head (#7026).
+    await expect(
+      page.getByRole('button', { name: 'Search TMT', exact: true, includeHidden: true }),
+    ).toHaveCount(1);
+    await expect(await menuSearch(page)).toBeVisible();
+    await page.keyboard.press('Escape');
     await page.evaluate(() => {
       const seen: string[] = [];
       (window as unknown as { switcherStatuses: string[] }).switcherStatuses = seen;
@@ -53,7 +49,7 @@ for (const width of [1440, 390]) {
           seen.push(node.textContent ?? '');
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
-    await control(page).click();
+    await (await menuSearch(page)).click();
     await expect(dialog(page)).toBeVisible();
     await expect(dialog(page).getByRole('combobox', { name: 'Search pages' })).toBeFocused();
     await expect(options(page)).toHaveCount(3);
@@ -83,7 +79,7 @@ test('empty, loading and failed list reads have explicit states and close remain
   page,
 }) => {
   await mount(page, 'empty');
-  await control(page).click();
+  await (await menuSearch(page)).click();
   await expect(dialog(page).locator('.quick-switcher-message')).toHaveText('No pages yet.');
   await page.keyboard.press('Escape');
   await mount(page, 'cold-loading');
@@ -96,12 +92,12 @@ test('empty, loading and failed list reads have explicit states and close remain
   await expect(options(page)).toHaveCount(2);
   await page.keyboard.press('Escape');
   await mount(page, 'cold-failed');
-  await control(page).click();
+  await (await menuSearch(page)).click();
   await expect(dialog(page).locator('.quick-switcher-message')).toHaveText(
     "Couldn't load pages. Close and try again.",
   );
   await dialog(page).getByRole('button', { name: 'Close Search pages', exact: true }).click();
-  await expect(control(page)).toBeFocused();
+  await expect(shellPill(page)).toBeFocused();
 });
 
 test('failed destination loading focuses the error screen heading', async ({ page }) => {
@@ -111,7 +107,7 @@ test('failed destination loading focuses the error screen heading', async ({ pag
     const api = await import(/* @vite-ignore */ fixture);
     api.failPage(api.id(2));
   });
-  await control(page).click();
+  await (await menuSearch(page)).click();
   await options(page).filter({ hasText: 'Beta review' }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByText('Fixture page load refused', { exact: true })).toBeVisible();
@@ -123,10 +119,10 @@ test('failed destination loading focuses the error screen heading', async ({ pag
 
 test('rejected navigation restores the mounted Search pages control', async ({ page }) => {
   await mount(page, 'navigation-rejected');
-  await control(page).click();
+  await (await menuSearch(page)).click();
   await options(page).filter({ hasText: 'Beta review' }).click();
   await expect(dialog(page)).toHaveCount(0);
-  await expect(control(page)).toBeFocused();
+  await expect(shellPill(page)).toBeFocused();
   expect((await proof(page)).navigationRejections).toBe(1);
   expect((await proof(page)).pageReads).toEqual([]);
 });
@@ -274,7 +270,7 @@ for (const width of [1586, 390]) {
       await page.evaluate((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      await control(page).click();
+      await (await menuSearch(page)).click();
       const search = dialog(page);
       await expect(search.locator('.quick-switcher-search-mark')).toBeVisible();
       await expect(search.locator('.quick-switcher-file')).toHaveCount(3);
@@ -316,7 +312,7 @@ for (const width of [1586, 390]) {
       });
       expect(geometry.radius).toBeGreaterThan(0);
       await search.getByRole('button', { name: 'Close Search pages', exact: true }).click();
-      await expect(control(page)).toBeFocused();
+      await expect(shellPill(page)).toBeFocused();
     });
   }
 }
@@ -330,8 +326,8 @@ for (const [platform, hint] of [
       Object.defineProperty(navigator, 'platform', { get: () => platform });
     }, platform);
     await mount(page);
-    await expect(control(page).locator('kbd')).toHaveText(hint);
-    await control(page).click();
+    await expect((await menuSearch(page)).locator('kbd')).toHaveText(hint);
+    await (await menuSearch(page)).click();
     await expect(dialog(page).locator('.quick-switcher-shortcut')).toHaveText(hint);
   });
 }

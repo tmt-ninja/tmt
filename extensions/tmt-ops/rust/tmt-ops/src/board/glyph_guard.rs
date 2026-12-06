@@ -20,7 +20,7 @@ const STRUCTURAL_GLYPHS: &[(&str, &str)] = &[
     ),
     ("↩", "Recent exchanges reply direction"),
     ("↔↕", "pane divider resize axes"),
-    ("▪", "saved agent or squad pin in the fixed name-cell slot"),
+    ("▣⧉◫", "hosted, tmux and Herdr terminal keys"),
     ("·", "separates adjacent labels without implying a state"),
     ("…", "shared text fitter's truncation indicator"),
     ("–", "unavailable evidence; distinct from measured zero"),
@@ -53,7 +53,7 @@ pub(crate) fn glyph_error(text: &str) -> Option<String> {
     let states = tmt_cli_style::mark::Mark::ALL
         .into_iter()
         .flat_map(|mark| mark.symbol().chars())
-        .chain(['◐', '✎'])
+        .chain(['✎'])
         .collect::<std::collections::BTreeSet<_>>();
     for line in text.lines() {
         let mut chars = line.chars().peekable();
@@ -103,9 +103,9 @@ fn glyph_guard_rejects_unregistered_ambiguous_and_emoji_decorations_and_unspaced
         "▪\u{fe0f} worker",
         "↩\u{fe0f} reply",
         "◐0",
-        "◆✗",
+        "◆✕",
         "↻lead",
-        "tab✗ 1",
+        "tab✕ 1",
     ] {
         assert!(glyph_error(bad).is_some(), "negative control {bad:?}");
     }
@@ -117,7 +117,7 @@ fn glyph_guard_rejects_unregistered_ambiguous_and_emoji_decorations_and_unspaced
         "▪ worker",
         "↑ move ↓ · next… –",
         "Est. ctx avoided 1d: —",
-        "◆ 0 ✗ 1 ◐ 2 ● 3 ◌ 4",
+        "◆ 0 ✕ 1 ◐ 2 ● 3 ◌ 4",
         "2 other",
         "≡ Checklist · 3 links · 2 todo · 1 done",
         "▁▂▃▄▅▆▇█▒░ ■ Claude · ↩ reply",
@@ -152,7 +152,11 @@ fn real_pane_titles_register_heavy_no_color_and_ascii_focus_cues() {
                 depth,
             },
         );
-        app.cron_glyphs = crate::board::overview::cron_counts::GlyphSet::from_ascii(ascii);
+        app.glyphs = if ascii {
+            tmt_cli_style::Glyphs::Ascii
+        } else {
+            tmt_cli_style::Glyphs::Unicode
+        };
         assert_eq!(app.look().depth, depth);
         let mut terminal = Terminal::new(TestBackend::new(60, 6)).unwrap();
         terminal
@@ -172,10 +176,17 @@ fn real_pane_titles_register_heavy_no_color_and_ascii_focus_cues() {
             title.starts_with(if ascii { "+= " } else { "┏━ " }),
             "{title}"
         );
+        // Focus is the heavy title line (#7256); ▸ marks only fold state. ASCII has no heavier
+        // line, so it keeps `>`.
         assert!(
-            title.contains(if ascii { "> Agents" } else { "▸ Agents" }),
+            title.starts_with(if ascii {
+                "+= > Agents"
+            } else {
+                "┏━ Agents"
+            }),
             "{title}"
         );
+        assert!(!title.contains('▸'), "{title}");
         assert_eq!(glyph_error(&title), None, "{title}");
     }
 }

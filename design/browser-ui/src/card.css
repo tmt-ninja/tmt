@@ -7,7 +7,7 @@
   min-width: 0;
   padding: var(--tmt-ui-space-xl);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-text);
 }

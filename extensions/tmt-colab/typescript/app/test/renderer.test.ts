@@ -157,11 +157,7 @@ test('renderer admission bounds UTF-8 bytes rather than character count', () => 
   expect(frame.writes).toHaveLength(1);
 });
 
-test('hosted short routes load the one root renderer while native mounts keep their renderer', () => {
-  for (const route of ['/', '/read/AbCd1234', '/p/AbCd1234', '/colab'])
-    expect(rendererUrl(`https://demo-example.web.app${route}`)).toBe(
-      'https://demo-example.web.app/renderer.html',
-    );
+test('native mounts and the local preview use their own renderer', () => {
   expect(rendererUrl('https://door.example.test/r/abcd/x/colab/read')).toBe(
     'https://door.example.test/r/abcd/x/colab/renderer.html',
   );

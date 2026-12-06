@@ -197,7 +197,7 @@ export function validatePRRCEligibility(
   };
 }
 
-/** Admit only four final matching-host reports and the exact unchanged bundle. */
+/** Admit only three final matching-host reports and the exact unchanged bundle. */
 export function stagePRRCPayloads({
   directory,
   reports,
@@ -213,9 +213,9 @@ export function stagePRRCPayloads({
   );
   assert(
     Array.isArray(reports) &&
-      reports.length === 4 &&
+      reports.length === RC_TARGETS.length &&
       reports.every((report, i) => report.target === RC_TARGETS[i]),
-    'Four sorted target reports required.'
+    'Three sorted target reports required.'
   );
   const manifestBytes = readBoundedFile(path.join(directory, 'dist-manifest.json'), 4 * MiB);
   const schema = parseCompiledSchema(
@@ -328,9 +328,9 @@ export async function buildPRRCCatalog(
 ) {
   const before = validatePRRCEligibility(await observe(), identity, publishedAtMs);
   assert(
-    candidates.length === 4 &&
+    candidates.length === RC_TARGETS.length &&
       candidates.every((candidate, i) => candidate.target === RC_TARGETS[i]),
-    'Four candidate targets required.'
+    'Three candidate targets required.'
   );
   assert(
     producer.workflow_id > 0 &&

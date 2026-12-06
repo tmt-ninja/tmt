@@ -47,6 +47,7 @@ pub use crate::tmux::{
     ClientView, FocusError, Invoker, OperationOptions, PaneCosmetics, PaneRefresh,
 };
 pub(crate) use delivery::DeliveryCause;
+pub(crate) use delivery::KEY_INPUT_GAP;
 pub use delivery::{DeliveryError, DeliveryStage};
 pub use driver::{AgentNameRefusal, AgentNaming};
 pub use driver::{Kept, PaneClose, PaneSwap};
@@ -1293,6 +1294,37 @@ impl<R: CommandRunner> Host<R> {
                 enter_delay,
             ),
         }
+    }
+
+    /// Whether this built-in member's supervisor types quit keys for `tmt stop` (#7252).
+    /// tmux and third-party hosts answer no here; tmux keeps its own pane proof.
+    pub fn stop_keys(&self, endpoint: &RequestEndpoint, deadline: Instant) -> bool {
+        endpoint.server.host == HostKind::pty()
+            && pty::stop_keys(&endpoint.server.socket_path, &endpoint.pane_id, deadline)
+    }
+
+    /// Types one quit key on the built-in host; the supervisor proves `process` holds the
+    /// foreground first.
+    pub fn stop_key(
+        &self,
+        endpoint: &RequestEndpoint,
+        process: &tmt_core::endpoint::ProcessIncarnation,
+        key: tmt_pty_protocol::StopKey,
+        deadline: Instant,
+    ) -> Result<tmt_pty_protocol::StopKeyResult, HostError> {
+        if endpoint.server.host != HostKind::pty() {
+            return Err(HostError::Evidence {
+                driver: endpoint.server.host.as_str().into(),
+                reason: "stop keys are a built-in host control",
+            });
+        }
+        pty::stop_key(
+            &endpoint.server.socket_path,
+            &endpoint.pane_id,
+            process,
+            key,
+            deadline,
+        )
     }
 
     /// Sends a form's answer keys (#6424). Only tmux takes them; another host is

@@ -359,7 +359,7 @@ fn prepare_history_recovery(
     } else if policy.public_mode || policy.link_mode {
         Some("Page has public or link access.".into())
     } else if store.history_cloud_bound(page)? {
-        Some("A cloud page row or stream publication is recorded for this page. Local recovery cannot discard those dependencies.".into())
+        Some("A cloud page row is recorded for this page. Local recovery cannot discard that dependency.".into())
     } else if snap.epoch != 1 {
         Some(format!(
             "Epoch {} depends on an earlier baseline.",
@@ -889,7 +889,7 @@ fn prepare_recovery_edit(
                 decoder,
             )
         }
-        RecoveryEdit::Blocks { ops, agent } => {
+        RecoveryEdit::Blocks { ops, agent, .. } => {
             let mut attribution =
                 serde_json::json!({"writerId":key.local_writer()?.0,"timeMs":now});
             if let Some(agent) = agent {
@@ -908,9 +908,10 @@ fn prepare_recovery_edit(
                     page,
                     &action,
                     (&r.candidate, &r.input),
+                    true,
                     decoder,
                 ),
-                None => snap.prepare_structured_batch(key, page, &action, decoder),
+                None => snap.prepare_structured_batch(key, page, &action, true, decoder),
             }
         }
     }

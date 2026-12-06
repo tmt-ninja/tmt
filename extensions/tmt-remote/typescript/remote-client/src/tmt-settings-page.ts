@@ -267,11 +267,8 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
   const paint = () => {
     if (!live()) return;
     const section = current();
-    shell.setTitle(
-      SECTIONS.find((item) => item.id === section)!.label,
-      ['TMT settings'],
-      'TMT settings',
-    );
+    const heading = SECTIONS.find((item) => item.id === section)!.label;
+    shell.setTitle('', [], 'TMT settings', [], heading);
     if (settings) {
       note.replaceChildren();
       // Only General keeps the page-level sample note; the other sections label their own records.
@@ -300,7 +297,25 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
         },
       ],
     });
+    const sections = document.createElement('nav');
+    sections.className = 'tmt-ui-tab-list tmt-settings-sections';
+    sections.setAttribute('aria-label', 'TMT settings');
+    for (const item of SECTIONS) {
+      const link = document.createElement('a');
+      link.className = 'tmt-ui-tab';
+      link.href = href(item.id);
+      link.textContent = item.label;
+      if (item.id === section) link.setAttribute('aria-current', 'page');
+      sections.append(link);
+    }
+    // The section strip is the page's head row, the shell's pill row (#7305). The row wraps it, so
+    // the strip keeps its own inset when the row clears the pill.
+    const head = document.createElement('div');
+    head.className = 'tmt-settings-head';
+    head.setAttribute('data-shell-head-row', '');
+    head.append(sections);
     main.replaceChildren(
+      head,
       ...(settings ? settingsSection(section, settings, links) : [pageLoading()]),
     );
   };

@@ -360,10 +360,7 @@ export type AttachmentObjectCall = (
  * this same frozen original. Commit returns data only, never publishes content. */
 export class AttachmentObjectChannel {
   #legacyHttp = false;
-  #mints = new Map<
-    string,
-    { issued: number; result: Promise<AttachmentObjectOutcome | undefined> }
-  >();
+  #mints = new Map<string, { issued: number; result: Promise<AttachmentObjectOutcome> }>();
 
   constructor(
     private readonly call: AttachmentObjectCall,
@@ -475,9 +472,9 @@ export class AttachmentObjectChannel {
       if (waiting.size + this.#mints.size === MINT_BATCH) break;
     }
     if (!waiting.size) return;
-    const settle: ((value: AttachmentObjectOutcome | undefined) => void)[] = [];
+    const settle: ((value: AttachmentObjectOutcome) => void)[] = [];
     for (const key of waiting.keys()) {
-      const result = new Promise<AttachmentObjectOutcome | undefined>((resolve) => {
+      const result = new Promise<AttachmentObjectOutcome>((resolve) => {
         settle.push(resolve);
       });
       this.#mints.set(key, { issued: now, result });
@@ -493,7 +490,7 @@ export class AttachmentObjectChannel {
         if (fallback) this.#legacyHttp = true;
         // An indexed result already settled its promise; only pending entries use this outcome.
         for (const resolve of settle)
-          resolve(fallback ? undefined : 'error' in outcome ? outcome : unavailable);
+          resolve(fallback || 'error' in outcome ? outcome : unavailable);
       })
       .catch(() => {
         for (const resolve of settle) resolve(unavailable);
@@ -512,23 +509,25 @@ export class AttachmentObjectChannel {
       count,
     }));
     const http = this.http;
-    if (!http || selector.kind !== 'document-current') return legacy;
+    if (!http) return legacy;
     return {
       readCommitted: async (namespace, key, deadline) => {
         requireValue(
           equal(namespace, await attachmentNamespace(descriptor.space, descriptor.page)) &&
             hex(key) === descriptor.objectId,
         );
-        if (!this.#legacyHttp) {
-          const selectorKey = JSON.stringify(selector);
-          const prepared = this.#mints.get(selectorKey);
-          this.#mints.delete(selectorKey);
-          const issued =
-            prepared && performance.now() - prepared.issued < MINT_REUSE_MS
-              ? await prepared.result
-              : undefined;
-          if (this.#legacyHttp) return legacy.readCommitted(namespace, key, deadline);
-          const mint = issued ?? (await this.call({ method: 'httpread', selector }, deadline));
+        requireValue(!http.signal.aborted && performance.now() < deadline);
+        const selectorKey = JSON.stringify(selector);
+        const prepared = this.#mints.get(selectorKey);
+        this.#mints.delete(selectorKey);
+        const mint =
+          prepared && performance.now() - prepared.issued < MINT_REUSE_MS
+            ? await prepared.result
+            : this.#legacyHttp
+              ? undefined
+              : await this.call({ method: 'httpread', selector }, deadline);
+        requireValue(!http.signal.aborted && performance.now() < deadline);
+        if (mint) {
           if ('error' in mint) throw new AttachmentReadError(readCodeReason(mint.error.code));
           if (mint.ok.result === 'minted-read')
             return readCiphertext(http, mint.ok, descriptor, deadline);

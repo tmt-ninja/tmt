@@ -14,7 +14,6 @@ use tmt_adapters::{config::ConfigPaths, host::CallerEnvironment, workspace};
 pub(crate) fn eligible(invocation: &Invocation) -> bool {
     match invocation {
         Invocation::Talk { .. }
-        | Invocation::TalkRemote { .. }
         | Invocation::Reply { .. }
         | Invocation::Answer { .. }
         | Invocation::Check { .. }

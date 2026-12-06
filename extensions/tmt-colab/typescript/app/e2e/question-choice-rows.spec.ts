@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
-import { pageAction } from '../test/page-actions.js';
+import { chooseTheme } from '../test/shell-menu.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -31,8 +31,7 @@ for (const width of [390]) {
         choices: ['Keep it', 'Change it'],
         other: true,
       });
-      if (theme === 'dark')
-        await (await pageAction(page.locator('#ask-page-fixture'), 'Theme: Dark')).click();
+      if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
       const rows = card.locator('.tmt-ui-choice');
       await expect(rows).toHaveCount(3);
       // The kind line and the instruction head the group.
@@ -112,12 +111,7 @@ for (const width of [1586, 390])
           choices: [{ label: 'Keep it', description }, { label: 'Change it' }],
           other: true,
         });
-        await (
-          await pageAction(
-            page.locator('#ask-page-fixture'),
-            `Theme: ${theme === 'dark' ? 'Dark' : 'Light'}`,
-          )
-        ).click();
+        await chooseTheme(page, theme === 'dark' ? 'Dark' : 'Light');
         const role = kind === 'single' ? 'radio' : 'checkbox';
         const first = card.getByRole(role, { name: 'Keep it', exact: true });
         await expect(first).toHaveAccessibleDescription(description);
@@ -179,7 +173,7 @@ for (const width of [1440, 390])
       return {
         gap: style.rowGap,
         spaceS: probe('var(--tmt-ui-space-s)'),
-        radius: probe('var(--tmt-ui-radius)'),
+        radius: probe('var(--tmt-ui-radius-card)'),
       };
     });
     expect(tokens.gap).toBe(tokens.spaceS);

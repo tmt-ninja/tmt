@@ -1,4 +1,5 @@
 import { writeExecutable } from '../support/executable-fixture.mjs';
+import { seedCompletedOpsKeySetup } from '../support/ops-state.js';
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -1306,6 +1307,7 @@ describe('Claude channel delivery', { concurrent: false }, () => {
           (await fixture.runCli(['ops', 'squad', 'init', 'product', '--me', 'Ben', '--json'])).code
         ).toBe(0);
         expect((await fixture.runCli(['ops', 'squad', 'add', name, '--json'])).code).toBe(0);
+        seedCompletedOpsKeySetup(fixture.globalDir, 'tmux');
         fs.appendFileSync(path.join(fixture.globalDir, 'ops.toml'), '\n[board]\nrefresh = "off"\n');
         const question = await talk(fixture, name, 'Status of the build?', [
           '--identity',
@@ -1635,19 +1637,53 @@ describe('Claude channel delivery', { concurrent: false }, () => {
             ).toEqual({ count: 2 });
             return;
           }
+          // A plain paste types one wake line; the provider submits it, and its own
+          // UserPromptSubmit hook hands the checklist over as context (#6985).
           await fixture.waitFor(
             () =>
               channel
                 ? contents(worker).some((text) => text.includes('TMT Digest checklist'))
-                : pasted(worker, requests.length),
+                : named(worker, 'wake-line-submitted').length > 0,
             5000,
             'Digest checklist consumed by the mock'
           );
-          const input = channel
-            ? contents(worker).join('\n')
-            : named(worker, 'paste')
-                .map((event) => String(event.line))
-                .join('\n');
+          let input: string;
+          if (channel) input = contents(worker).join('\n');
+          else {
+            const lines = named(worker, 'paste').map((event) => String(event.line));
+            // The Enter that submits the wake line reads as one empty paste line after it.
+            expect(lines.at(-1)).toBe('');
+            lines.pop();
+            const checklist = sql(fixture, (db) =>
+              db.prepare('SELECT id FROM focus_checklists').get()
+            ) as { id: string };
+            expect(lines).toEqual([
+              `▚ TMT Digest · ${requests.length} items waiting · ${checklist.id}`,
+            ]);
+            const hook = named(worker, 'installed-hook').find(
+              (event) =>
+                event.hookEvent === 'UserPromptSubmit' &&
+                String(event.stdout).includes('TMT Digest checklist')
+            );
+            expect(
+              hook,
+              JSON.stringify(
+                named(worker, 'installed-hook').map((event) => ({
+                  hook: event.hookEvent,
+                  stdoutBytes: String(event.stdout).length,
+                }))
+              )
+            ).toBeDefined();
+            input = String(JSON.parse(String(hook!.stdout)).hookSpecificOutput.additionalContext);
+            expect(input.length).toBeLessThanOrEqual(10_000);
+            expect(
+              sql(fixture, (db) =>
+                db
+                  .prepare('SELECT confirmed_at_ms IS NOT NULL AS confirmed FROM focus_checklists')
+                  .get()
+              )
+            ).toEqual({ confirmed: 1 });
+          }
           expect(input.match(/TMT Digest checklist/g)).toHaveLength(1);
           for (const request of requests)
             expect(input).toContain(`tmt reply ${request} --receipt `);

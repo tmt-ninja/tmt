@@ -343,7 +343,7 @@ impl App {
             .source
             .as_ref()
             .map_or("selected agent", |s| s.name.as_str());
-        let text = format!("◌ Switching · {name}. {reopen}");
+        let text = format!("⠋ Switching · {name}. {reopen}");
         self.say(&text)
     }
     pub(in crate::board) fn switch_tool_event(&mut self, event: &Event) -> Option<Effect> {

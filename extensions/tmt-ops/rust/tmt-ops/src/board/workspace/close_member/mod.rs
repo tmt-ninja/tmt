@@ -47,11 +47,13 @@ pub(crate) struct Completed {
     pub outcome: Outcome,
 }
 pub(crate) struct Close {
-    viewer: Option<String>,
+    pub(super) viewer: Option<String>,
     pub result: Option<Outcome>,
     pub hits: RefCell<DialogHits>,
     /// The actions painted with `hits`, slot for slot.
     painted: RefCell<Vec<surface::Act>>,
+    /// Set when this dialog deletes a squad rather than one member.
+    pub squad: Option<super::delete_squad::Frozen>,
 }
 impl Close {
     pub fn new(viewer: Option<String>) -> Self {
@@ -60,6 +62,7 @@ impl Close {
             result: None,
             hits: RefCell::new(DialogHits::default()),
             painted: RefCell::new(Vec::new()),
+            squad: None,
         }
     }
     pub fn invalidate(&self) {
@@ -240,12 +243,9 @@ impl App {
         draft.close.as_mut().unwrap().result = Some(completed.outcome);
         draft.review = super::manage::review_start(Kind::RemoveMember, false);
         // After a refusal Enter stays harmless: the cursor starts on Cancel.
-        if let Some(cancel) = surface::actions(draft)
-            .iter()
-            .position(|act| *act == surface::Act::Cancel)
-        {
-            draft.review.focus = tmt_tui::components::Focus::Buttons(cancel);
-        }
+        // When Jump is unavailable, paint and input put the out-of-range cursor on Cancel.
+        let cancel = surface::actions(draft, true, false).len().saturating_sub(1);
+        draft.review.focus = tmt_tui::components::Focus::Buttons(cancel);
         draft.invalidate();
         *draft.scroll.borrow_mut() = Default::default();
     }
@@ -257,6 +257,7 @@ impl App {
         use tmt_tui::components::{Button, DialogInput, DialogKind};
         let draft = self.workspace_form.as_ref()?;
         let close = draft.close.as_ref()?;
+        let close_squad = close.squad.is_some();
         let acts = close.painted.borrow().clone();
         let hits = close.hits.borrow().clone();
         let buttons: Vec<_> = acts
@@ -270,6 +271,7 @@ impl App {
         let jump = matches!(event, Event::Key(key) if key.code == KeyCode::Char('z') && key.modifiers.is_empty())
             && jump_slot.is_some_and(|slot| buttons[slot].is_enabled());
         let draft = self.workspace_form.as_mut()?;
+        draft.review = surface::drawn_focus(draft.review, &acts, &buttons);
         let input = if jump {
             DialogInput::Choose(jump_slot?)
         } else {
@@ -293,6 +295,10 @@ impl App {
                 Some(Effect::Act(Action::Jump(id)))
             }
             (_, Some(surface::Act::DeleteIdentity)) => Some(self.close_member_submit(true)),
+            (_, Some(surface::Act::DeleteAndPublish)) if close_squad => {
+                Some(self.delete_squad_submit(true))
+            }
+            (_, Some(surface::Act::Delete)) if close_squad => Some(self.delete_squad_submit(false)),
             (_, Some(surface::Act::Delete)) => Some(self.close_member_submit(false)),
             (DialogInput::Moved, _) => Some(Effect::None),
             _ => {

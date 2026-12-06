@@ -307,7 +307,6 @@ describe('post-upgrade Remote restart', () => {
           expect(expectJsonResult(await fixture.runCli(['remote', 'status', '--json']))).toEqual({
             running: false,
             lastPort: Number(new URL(String(beforeStatus.origin)).port),
-            signIn: { state: 'none', expiresAtMs: null },
           });
         } finally {
           await owner.dispose();

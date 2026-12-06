@@ -43,23 +43,66 @@ impl Range {
     }
 }
 
+/// The intervals the simulation read recomputes with (#7347): a closed set, so the route is
+/// never a generic command; each variant is its length in minutes. The flush count is always the
+/// configured one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Interval {
+    Two,
+    Five,
+    Ten,
+    Fifteen,
+}
+impl Interval {
+    pub(crate) const ALL: [Self; 4] = [Self::Two, Self::Five, Self::Ten, Self::Fifteen];
+    fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|interval| interval.text() == text)
+    }
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::Two => "2m",
+            Self::Five => "5m",
+            Self::Ten => "10m",
+            Self::Fifteen => "15m",
+        }
+    }
+    fn ms(self) -> u64 {
+        match self {
+            Self::Two => 120_000,
+            Self::Five => 300_000,
+            Self::Ten => 600_000,
+            Self::Fifteen => 900_000,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Target {
     Limits,
     Digest(Range),
     /// What the delivered digests saved: `digest decisions --report` (#6752).
     Savings(Range),
+    /// The same report with another interval recomputed: an estimate (#7347).
+    Simulation(Range, Interval),
 }
 impl Target {
-    /// `rest` is the path after `<prefix>/x/-/`: `limits`, `digest/<range>` or
-    /// `digest/savings/<range>`, with `<range>` `24h`, `7d` or `30d`. The range is a path segment
-    /// because the edge refuses every query string outside its two fixed forms; any other path is
-    /// not a read route.
+    /// `rest` is the path after `<prefix>/x/-/`: `limits`, `digest/<range>`,
+    /// `digest/savings/<range>` or `digest/savings/<range>/<interval>`, with `<range>` `24h`, `7d`
+    /// or `30d` and `<interval>` one of [`Interval`]. Both are path segments because the edge
+    /// refuses every query string outside its two fixed forms; any other path is not a read route.
     pub(crate) fn route(rest: &str) -> Option<Self> {
         match rest {
             "limits" => Some(Self::Limits),
             _ => match rest.strip_prefix("digest/savings/") {
-                Some(range) => Range::parse(range).map(Self::Savings),
+                Some(rest) => match rest.split_once('/') {
+                    Some((range, interval)) => Some(Self::Simulation(
+                        Range::parse(range)?,
+                        Interval::parse(interval)?,
+                    )),
+                    None => Range::parse(rest).map(Self::Savings),
+                },
                 None => rest
                     .strip_prefix("digest/")
                     .and_then(Range::parse)
@@ -70,7 +113,7 @@ impl Target {
     fn cap(self) -> usize {
         match self {
             Self::Limits => limits::READ_LIMITS_BYTES,
-            Self::Digest(_) | Self::Savings(_) => limits::READ_DIGEST_BYTES,
+            Self::Digest(_) | Self::Savings(_) | Self::Simulation(..) => limits::READ_DIGEST_BYTES,
         }
     }
 }
@@ -145,24 +188,6 @@ impl Reads {
     }
     fn lock(&self) -> MutexGuard<'_, HashMap<Target, Slot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-    /// The cross-machine summary reads only Ops' public roster, never cron or the broad browser projection.
-    pub fn squad_summary(
-        &self,
-        machine_name: &str,
-    ) -> Result<crate::squads::Summary, crate::error::RemoteError> {
-        let board = self.json(
-            &["ops", "squad", "ls", "--json"],
-            Instant::now() + limits::SQUAD_SUMMARY_READ_WAIT,
-        );
-        let observed_at = now_ms();
-        match board.and_then(|value| {
-            crate::squads::Summary::from_ops(machine_name, observed_at, &value)
-                .map_err(|_| Reason::ReadFailed)
-        }) {
-            Ok(summary) => Ok(summary),
-            Err(_) => crate::squads::Summary::unavailable(machine_name, observed_at),
-        }
     }
     /// The JSON body to send for `read`, waiting at most `READ_WAIT` in total.
     pub(crate) fn body(&self, read: Target) -> Arc<Vec<u8>> {
@@ -270,14 +295,38 @@ impl Reads {
                     ],
                     deadline,
                 )?;
-                if report["version"] != 1
-                    || report["since"] != range.text()
-                    || !report["members"].is_array()
-                    || !report["total"].is_object()
-                {
+                if !delivery_report(&report, range) {
                     return Err(Reason::ReadFailed);
                 }
                 let Value::Object(payload) = json!({"since": range.text(), "report": report})
+                else {
+                    unreachable!("object literal")
+                };
+                Ok(payload)
+            }
+            Target::Simulation(range, interval) => {
+                // Never --flush-count: the configured one, as the terminal's recompute uses.
+                let report = self.json(
+                    &[
+                        "digest",
+                        "decisions",
+                        "--report",
+                        "--since",
+                        range.text(),
+                        "--recompute",
+                        interval.text(),
+                        "--json",
+                    ],
+                    deadline,
+                )?;
+                if !delivery_report(&report, range)
+                    || report["recompute"]["intervalMs"] != interval.ms()
+                    || report["recompute"]["estimate"] != true
+                {
+                    return Err(Reason::ReadFailed);
+                }
+                let Value::Object(payload) =
+                    json!({"since": range.text(), "interval": interval.text(), "report": report})
                 else {
                     unreachable!("object literal")
                 };
@@ -349,4 +398,12 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
         .as_millis() as u64
+}
+
+/// A `digest decisions --report` document for the requested range.
+fn delivery_report(report: &Value, range: Range) -> bool {
+    report["version"] == 1
+        && report["since"] == range.text()
+        && report["members"].is_array()
+        && report["total"].is_object()
 }

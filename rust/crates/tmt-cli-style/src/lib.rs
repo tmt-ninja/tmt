@@ -13,6 +13,7 @@ pub mod breakpoint;
 #[cfg(feature = "table")]
 pub mod detail;
 pub mod foreign;
+pub mod glyphs;
 pub mod grid;
 pub mod help;
 pub mod interaction;
@@ -28,6 +29,7 @@ pub mod theme;
 pub mod value;
 
 pub use anstyle::{AnsiColor, Effects};
+pub use glyphs::Glyphs;
 pub use help::{
     CommandSpec, Example, HelpSection, OutputModes, Route, ShownExample, apply, command,
     command_with_sections, examples, frame, help_text, rendered_help, route, version_arg,

@@ -1,4 +1,5 @@
-import { createContext, useEffect, useState } from 'react';
+import { createContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { ACTIVITY_READ_INTERVAL_MS } from './ask-attempt.js';
 import { ReadRefusedError, SessionEndedError } from './ask-remote.js';
 import type { AgentDestination, AgentDirectoryObservation } from './live-ask.js';
 
@@ -12,43 +13,116 @@ export type AgentDirectory =
 
 const LOADING: AgentDirectory = { state: 'loading' };
 
-/** Discovery belongs to the binding. A new binding (Reconnect replaced the Ask facade) or a
- * retry starts a new read and shows `loading` in the same render, so no list from the old
- * binding can enable an Ask; a read that settles for a replaced binding or attempt is ignored. */
-export function useAgentDirectory(
-  binding: { destinations(): Promise<AgentDestination[]> } | undefined,
-): { directory: AgentDirectory; retry(): void } {
-  const [attempt, setAttempt] = useState(0);
-  const [settled, setSettled] = useState<{
-    binding: unknown;
-    attempt: number;
-    directory: AgentDirectory;
-  }>();
-  useEffect(() => {
-    if (!binding) return;
-    let active = true;
-    const settle = (directory: AgentDirectory) => {
-      if (active) setSettled({ binding, attempt, directory });
+/** The reads a composer's binding offers: `destinations()` is the Ask admission read; the others
+ * are optional and say when that read should be made again (#7087). */
+export interface DirectorySource {
+  destinations(): Promise<AgentDestination[]>;
+  destinationsFresh?(): boolean;
+  onDestinationsChanged?(listener: () => void): () => void;
+}
+
+/**
+ * One agent directory read per binding, shared by every composer that binding mounts (#7087). Each
+ * mount used to read again, so the reads followed the layout: windows, cards and kept views each
+ * cost Remote control appends, and the door refused them after about 110.
+ *
+ * The first composer starts the read and later ones take its answer. Retry reads once for all of
+ * them. A composer that mounts on a read the binding calls stale, or on a failed one, reads once
+ * more, at most once per `ACTIVITY_READ_INTERVAL_MS` and never while a read is under way; so does
+ * the binding's signal that the agents changed. A refresh that fails keeps the list it has. A read
+ * that settles after a newer one started is ignored.
+ */
+export class DirectoryStore {
+  #directory: AgentDirectory = LOADING;
+  #attempt = 0;
+  #started = false;
+  #reading = false;
+  #attemptedAt = -Infinity;
+  #listeners = new Set<() => void>();
+  #unsignal: (() => void) | undefined;
+  constructor(
+    private source: DirectorySource,
+    private now: () => number = () => performance.now(),
+  ) {}
+  readonly subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    if (this.#listeners.size === 1)
+      this.#unsignal = this.source.onDestinationsChanged?.(() => this.#read(false));
+    return () => {
+      this.#listeners.delete(listener);
+      if (this.#listeners.size) return;
+      this.#unsignal?.();
+      this.#unsignal = undefined;
     };
-    void binding.destinations().then(
-      (agents) => settle({ state: 'ready', agents }),
-      (error: unknown) =>
-        settle({
+  };
+  readonly snapshot = () => this.#directory;
+  /** A composer mounted: read unless a read is under way, still stands, or was tried within the
+   * interval. */
+  mounted() {
+    if (!this.#started) return this.#read(true);
+    if (this.#reading || this.now() - this.#attemptedAt < ACTIVITY_READ_INTERVAL_MS) return;
+    if (this.#directory.state === 'failed' || this.source.destinationsFresh?.() === false)
+      this.#read(false);
+  }
+  /** The reader asked again: every composer shows `loading` until the new answer. */
+  retry() {
+    this.#read(true);
+  }
+  #read(reset: boolean) {
+    this.#started = true;
+    this.#reading = true;
+    this.#attemptedAt = this.now();
+    const attempt = ++this.#attempt;
+    // A refresh keeps the list it has until the new one lands; it is the same binding's list.
+    if (reset || this.#directory.state !== 'ready') this.#set(LOADING);
+    void this.source.destinations().then(
+      (agents) => {
+        if (attempt !== this.#attempt) return;
+        this.#reading = false;
+        this.#set({ state: 'ready', agents });
+      },
+      (error: unknown) => {
+        if (attempt !== this.#attempt) return;
+        this.#reading = false;
+        // A failed refresh keeps the list: the binding's agents did not stop being askable.
+        if (this.#directory.state === 'ready') return;
+        this.#set({
           state: 'failed',
           ...(error instanceof ReadRefusedError || error instanceof SessionEndedError
             ? { code: error.code }
             : {}),
-        }),
+        });
+      },
     );
-    return () => {
-      active = false;
-    };
-  }, [binding, attempt]);
-  const current =
-    binding !== undefined && settled?.binding === binding && settled.attempt === attempt
-      ? settled.directory
-      : LOADING;
-  return { directory: current, retry: () => setAttempt((n) => n + 1) };
+  }
+  #set(directory: AgentDirectory) {
+    if (this.#directory === directory) return;
+    this.#directory = directory;
+    for (const listener of this.#listeners) listener();
+  }
+}
+
+const stores = new WeakMap<DirectorySource, DirectoryStore>();
+const directoryStore = (source: DirectorySource) => {
+  let store = stores.get(source);
+  if (!store) stores.set(source, (store = new DirectoryStore(source)));
+  return store;
+};
+const noSubscription = () => () => {};
+const loading = () => LOADING;
+
+/** Discovery belongs to the binding. A new binding (Reconnect replaced the Ask facade) has its own
+ * store, which shows `loading` in the same render, so no list from the old binding can enable an
+ * Ask. Composers of one binding share its read (#7087). */
+export function useAgentDirectory(binding: DirectorySource | undefined): {
+  directory: AgentDirectory;
+  retry(): void;
+} {
+  const store = binding ? directoryStore(binding) : undefined;
+  const snapshot = store?.snapshot ?? loading;
+  const directory = useSyncExternalStore(store?.subscribe ?? noSubscription, snapshot, snapshot);
+  useEffect(() => store?.mounted(), [store]);
+  return { directory, retry: () => store?.retry() };
 }
 
 /** Read-only presentation scope, distinct from the composer's destination admission. */

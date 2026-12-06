@@ -4,12 +4,12 @@
   max-height: calc(100dvh - 24px);
   padding: 0;
   border: 1px solid var(--c-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--c-paper);
   color: var(--c-text);
 }
 .attachment-viewer::backdrop {
-  background: rgb(0 0 0 / 60%);
+  background: var(--tmt-ui-surface-scrim);
 }
 .attachment-viewer-header {
   display: flex;

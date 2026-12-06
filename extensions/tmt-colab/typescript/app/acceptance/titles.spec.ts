@@ -15,17 +15,16 @@ async function captureHeader(page: Page, testInfo: TestInfo, screen: 'page' | 'h
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(bar).toHaveCSS('height', width === 390 ? '56px' : '62px');
-      const mark = page.locator('.tmt-ui-shell-brand .tmt-brand-mark');
-      if (width === 1440) await expect(mark).toBeVisible();
-      else await expect(mark).toBeHidden();
+      // The bar's pill carries the mark at every width (#7026).
+      await expect(page.locator('.tmt-ui-shell-open-mark .tmt-brand-mark')).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      await expect(page.getByRole('button', { name: 'Search TMT', exact: true })).toBeVisible();
-      await expect(bar.getByRole('button', { name: /^Theme:/ })).toBeVisible();
-      await expect(bar.getByRole('button', { name: /^Remote:/ })).toBeVisible();
+      await expect(bar.getByRole('button', { name: /^tmt · / })).toBeVisible();
       if (screen === 'page') {
         const connection = bar.locator('.page-connection');
         await expect(connection).toHaveText('Private · Live');
-        const actions = bar.getByRole('navigation', { name: 'Page actions' });
+        // More is the side rail's last control (Ben, 12-02).
+        await expect(bar.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
+        const actions = page.getByRole('navigation', { name: 'Page actions' });
         const more = actions.getByRole('button', { name: 'More', exact: true });
         await expect(more).toBeInViewport();
         await more.click();

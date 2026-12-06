@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openSideMenu, sideMenuOpener } from './side-menu.js';
 import {
   controlBoundaries,
   controlRadii,
@@ -17,14 +18,14 @@ async function gallery(page: Page, width: number) {
 }
 
 for (const width of [1440, 390]) {
-  test(`gallery demos: no one-sided border, no text on a surface edge, one radius (${width}px)`, async ({
+  test(`gallery demos: no one-sided border, no text on a surface edge, semantic radii (${width}px)`, async ({
     page,
   }) => {
     await gallery(page, width);
     expect(await oneSidedBorders(page, '.gallery-main')).toEqual([]);
     expect(await textAtSurfaceEdge(page, '.gallery-main')).toEqual([]);
     const radii = await controlRadii(page, '.gallery-main');
-    expect(radii.token).toBe('2px');
+    expect(radii.roles).toEqual({ field: '10px', card: '14px', badge: '2px' });
     expect(radii.off).toEqual([]);
   });
 }
@@ -127,7 +128,7 @@ for (const width of [1440, 390])
       await cell.scrollIntoViewIfNeeded();
       const box = (await cell.boundingBox())!;
       expect(box.width / box.height).toBeGreaterThanOrEqual(1.9);
-      await expect(cell).toHaveCSS('border-radius', '2px');
+      await expect(cell).toHaveCSS('border-radius', '10px');
       await cell.focus();
       await expect(cell).toBeFocused();
       await cell.dispatchEvent('pointerleave');
@@ -199,7 +200,8 @@ for (const width of [1586, 390])
       });
       await page.goto('/?frame=shell&theme=' + theme);
       await expect(page.locator('.tmt-ui-page-title')).toBeVisible();
-      await expect(page.locator('.tmt-ui-header')).toHaveCSS(
+      // The shell's bar heads the page now (#7026): the shared top bar keeps the header's height.
+      await expect(page.locator('.tmt-ui-shell .tmt-ui-topbar')).toHaveCSS(
         'height',
         width === 390 ? '56px' : '62px',
       );
@@ -213,10 +215,14 @@ for (const width of [1586, 390])
       );
       await expect(page.locator('.tmt-ui-card-title')).toHaveCSS('font-size', '19px');
       if (width === 1586) {
-        await expect(page.locator('.tmt-ui-rail')).toHaveCSS('width', '232px');
-        await expect(page.locator('.tmt-ui-rail')).toHaveCSS('padding', '0px 12px 17px');
-        await expect(page.locator('.tmt-ui-rail-item').first()).toHaveCSS('height', '45px');
-        await expect(page.locator('.tmt-ui-rail-sub-item').first()).toHaveCSS('height', '33px');
+        // The whole rail is the menu the bar's pill floats (#7026).
+        await openSideMenu(page);
+        await expect(page.locator('.tmt-ui-rail')).toHaveCSS('width', '288px');
+        // The menu's metrics from the #7026 review: a 10px inset (its sticky head takes the top),
+        // 34px rows and 32px nested rows.
+        await expect(page.locator('.tmt-ui-rail')).toHaveCSS('padding', '0px 10px 10px');
+        await expect(page.locator('.tmt-ui-rail-item').first()).toHaveCSS('height', '34px');
+        await expect(page.locator('.tmt-ui-rail-sub-item').first()).toHaveCSS('height', '32px');
         const indent = await page.evaluate(() => {
           const parent = document.querySelector('.tmt-ui-rail-sub-item')!;
           const label = document.querySelector('.tmt-ui-rail-sub-item .tmt-ui-module-menu-label')!;
@@ -269,10 +275,12 @@ for (const theme of ['light', 'dark'] as const)
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.goto(`/?frame=shell&counts&theme=${theme}&page=${selected}`);
         const root = page.locator('.tmt-ui-rail-sub');
+        // Shut, the drawer or the pill shows no module rows; open, the drawer or the floated menu
+        // (#6997) does.
+        await expect(root).toBeHidden();
+        await openSideMenu(page);
+        await expect(root).toBeVisible();
         if (width === 390) {
-          await expect(root).toBeHidden();
-          await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-          await expect(root).toBeVisible();
           const children = root.getByRole('link');
           await children.first().focus();
           await page.keyboard.press('Tab');
@@ -303,6 +311,10 @@ for (const theme of ['light', 'dark'] as const)
           'href',
           selected === 'project' ? /\/colab\/p\/release$/ : /\/colab\/pages$/,
         );
+        // Keyboard focus: the floated menu opened by a click (#6997), so a key press first makes the
+        // focus keyboard focus, as a reader moving by keyboard has.
+        await current.blur();
+        await page.keyboard.press('Shift');
         await current.focus();
         const colors = await current.evaluate((node) => {
           const style = getComputedStyle(node);
@@ -348,7 +360,7 @@ for (const theme of ['light', 'dark'] as const)
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`full rail ignores an older preference and retains selected pages ${width} ${theme}`, async ({
+    test(`the side menu ignores an older preference and retains selected pages ${width} ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 992 });
@@ -357,15 +369,20 @@ for (const width of [1440, 390])
       await expect(page.getByRole('button', { name: /sidebar/i })).toHaveCount(0);
       const rail = page.locator('.tmt-ui-rail');
       if (width === 1440) {
-        await expect(rail).toHaveCSS('width', '232px');
+        // The bar's pill floats the whole menu (#7026); nothing is drawn beside the page at rest.
+        await expect(rail).toBeHidden();
+        await openSideMenu(page);
+        await expect(rail).toHaveCSS('width', '288px');
         await expect(rail.locator('.tmt-ui-rail-sub [aria-current="page"]')).toBeVisible();
+        // The foot (TMT settings, the theme and pairing) ends the menu.
         const settings = rail.locator('a[data-id="settings"]');
+        await expect(settings).toBeVisible();
         const box = (await rail.boundingBox())!;
-        const bottom = (await settings.boundingBox())!;
+        const bottom = (await rail.locator('.tmt-ui-rail-pairing').boundingBox())!;
         expect(box.y + box.height - bottom.y - bottom.height).toBeLessThan(24);
       } else {
         await expect(rail).toBeHidden();
-        const open = page.getByRole('button', { name: 'Open navigation', exact: true });
+        const open = sideMenuOpener(page);
         await open.click();
         await expect(rail).toBeVisible();
         await page.keyboard.press('Escape');

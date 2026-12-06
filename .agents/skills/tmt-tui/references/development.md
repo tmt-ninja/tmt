@@ -86,6 +86,21 @@ One spelling per value kind; anything else fails admission with a located error:
   existing escaped grapheme clipping. A shorter or empty label clears old text
   inside the fixed row. Present it with replacement rows in one completed frame.
 
+## Keyboard walk
+
+Every TUI PR includes keyboard-walk evidence on the reviewed head. At each
+layout width, walk every focusable section with enough rows to exercise
+scrolling. Verify that Up and Down move a visible selection and stop at the
+first and last row. Tab and Shift-Tab reach only drawn sections. Check focus
+after resizing, switching sections, and closing overlays so it never lands
+where the user cannot see it.
+
+Read the rendered labels, hints, and notices during the walk and replace
+internal terminology with the user-facing term. For example, name the
+selected hour in the Activity chart. Record the viewport sizes, sections,
+keys, and observed results in the PR. Include any failures and repeat the
+affected walk on the revised head before approval.
+
 ## Board parity baseline
 
 The parity harness keeps the public list bytes for three explicit presets and the

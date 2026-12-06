@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 pub(in crate::board) struct Values {
     shared: crate::board::workspace::columns::WorkspaceColumnValues,
-    pub cron: Option<cron_counts::Count>,
+    cron: Option<cron_counts::Count>,
 }
 impl std::ops::Deref for Values {
     type Target = crate::board::workspace::columns::WorkspaceColumnValues;
@@ -17,9 +17,9 @@ impl std::ops::Deref for Values {
     }
 }
 impl Values {
-    pub fn text(&self, column: Column, row: &OpsTreeRow) -> String {
+    pub fn text(&self, column: Column, row: &OpsTreeRow, glyphs: tmt_cli_style::Glyphs) -> String {
         if column == Column::Cron {
-            cron_counts::label(self.cron, false)
+            cron_counts::label(self.cron, glyphs)
         } else {
             self.shared.text(column, row)
         }

@@ -60,7 +60,8 @@ pub fn max_count(count: u64) -> Result<u64, Error> {
         .then_some(count)
         .ok_or_else(|| invalid("The most messages held must be a whole number from 1 to 100"))
 }
-fn wait_text(ms: u64) -> String {
+/// A wait as the CLI writes it: whole seconds as `90s`, otherwise milliseconds.
+pub fn wait_text(ms: u64) -> String {
     if ms.is_multiple_of(1000) {
         format!("{}s", ms / 1000)
     } else {
@@ -318,17 +319,21 @@ impl DigestConfig {
             None => Ok(MemberSetting::Default),
         }
     }
-    /// The caps an `auto` member runs under: its own value, else the global one, else the default.
-    pub fn auto_caps(&self, id: &str) -> Result<AutoCaps, Error> {
-        let own = match self
+    /// The caps the member stores itself, without the global ones or the defaults.
+    pub fn own_caps(&self, id: &str) -> Result<Caps, Error> {
+        match self
             .document
             .get("members")
             .and_then(|members| members.get(id))
             .and_then(Item::as_table_like)
         {
-            Some(row) => read_caps(row)?,
-            None => Caps::default(),
-        };
+            Some(row) => read_caps(row),
+            None => Ok(Caps::default()),
+        }
+    }
+    /// The caps an `auto` member runs under: its own value, else the global one, else the default.
+    pub fn auto_caps(&self, id: &str) -> Result<AutoCaps, Error> {
+        let own = self.own_caps(id)?;
         Ok(AutoCaps {
             max_wait_ms: own
                 .max_wait_ms

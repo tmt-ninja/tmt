@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
+import { tokens } from './tokens.js';
 
 // #5821 / epic #5866: a page that pins a design system release gets its components as custom
 // elements in the frame. The bundle here is the repo template's, handed to mountRenderer through
@@ -189,23 +190,17 @@ test('component catalog examples retain interactive dialogs and disabled input',
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`a pinned GUI page uses palette B in ${theme}`, async ({ page }) => {
+  test(`a pinned GUI page uses the browser sheet role in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme });
     const frame = await mount(
       page,
       `<meta name="tmt-ds" content="${pin}"><tmt-ui-button>Save</tmt-ui-button>`,
     );
     await expect(frame.getByRole('button', { name: 'Save' })).toBeVisible();
-    const roles = await frame.locator('html').evaluate((node, theme) => {
-      const style = getComputedStyle(node);
-      return {
-        sheet: style.getPropertyValue('--tmt-ui-surface-sheet').trim(),
-        expected: style
-          .getPropertyValue(theme === 'dark' ? '--tmt-ui-ref-ink-900' : '--tmt-ui-ref-paper-50')
-          .trim(),
-      };
-    }, theme);
-    expect(roles.sheet).toBe(roles.expected);
+    const sheet = await frame
+      .locator('html')
+      .evaluate((node) => getComputedStyle(node).getPropertyValue('--tmt-ui-surface-sheet').trim());
+    expect(sheet).toBe(tokens.browser.surface.sheet[theme]);
   });
 }
 
@@ -641,8 +636,29 @@ test('Browser shell tag mounts its real rail in a stage', async ({ page }) => {
     <tmt-ui-ds-scope width="1000px"><tmt-ui-shell items="Colab,Design">Shell content</tmt-ui-shell></tmt-ui-ds-scope>`,
   );
   const scope = frame.locator('[data-tmt-ds-scope]');
-  await expect(scope.getByRole('link', { name: 'Colab' })).toBeVisible();
   await expect(scope.getByText('Shell content')).toBeVisible();
+  // The stage's pill opens its own menu (#7026).
+  await scope.locator('.tmt-ui-shell-open').click();
+  await expect(scope.getByRole('link', { name: 'Colab' })).toBeVisible();
+});
+
+test('Browser shell tag with open draws its menu with search, theme and pairing', async ({
+  page,
+}) => {
+  const frame = await mount(
+    page,
+    `<meta name="tmt-ds" content="${pin}">
+    <tmt-ui-ds-scope width="1000px"><tmt-ui-shell items="Colab,Design" open>Shell content</tmt-ui-shell></tmt-ui-ds-scope>`,
+  );
+  const scope = frame.locator('[data-tmt-ds-scope]');
+  // `open` shows the pill's menu as the page draws it (#7026), with the product's common controls.
+  await expect(scope.locator('.tmt-ui-shell-open')).toHaveAttribute('aria-expanded', 'true');
+  const menu = scope.locator('nav.tmt-ui-rail');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Search TMT', exact: true })).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Design' })).toBeVisible();
+  await expect(menu.getByRole('group', { name: 'Theme', exact: true })).toBeVisible();
+  await expect(menu.locator('.tmt-ui-rail-pairing')).toHaveText('Not paired');
 });
 
 test('older block tags render real parts and preserve authored text', async ({ page }) => {
@@ -1077,7 +1093,8 @@ test('the page check shows its findings on the page', async ({ page }) => {
   );
   frame = await mount(
     page,
-    `<meta name="tmt-ds" content="${pin}"><div data-tmt-ds-scope><tmt-ui-button>Fine</tmt-ui-button></div>`,
+    // A stage sized in its own style: an unsized one is a finding (#7244).
+    `<meta name="tmt-ds" content="${pin}"><div data-tmt-ds-scope style="height:120px"><tmt-ui-button>Fine</tmt-ui-button></div>`,
   );
   await expect(frame.getByRole('button', { name: 'Fine' })).toBeVisible();
   await expect(frame.getByRole('status', { name: 'Design system check' })).toHaveCount(0);

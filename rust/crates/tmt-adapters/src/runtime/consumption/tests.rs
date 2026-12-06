@@ -941,6 +941,45 @@ fn claude_records_each_requests_model_without_changing_legacy_totals() {
     assert_eq!(claude(&root.path, &path, Some(&next), NOW + 2), Some(next));
 }
 
+/// Claude splits its cache writes by retention (#7008): the one-hour part rides on the
+/// model row and survives the cursor, and an unsplit or impossible split counts none.
+#[test]
+fn claude_one_hour_cache_writes_are_kept_per_model_and_survive_the_cursor() {
+    let root = TestDirectory::new();
+    let path = root.path.join("ttl.jsonl");
+    fs::write(&path, "").unwrap();
+    let first = claude(&root.path, &path, None, NOW).unwrap();
+    let split = |id: &str, model: &str, write: u64, long: u64| {
+        let mut entry: Value =
+            serde_json::from_str(&claude_usage(id, json!(model), json!(write))).unwrap();
+        entry["message"]["usage"]["cache_creation"] = json!({"ephemeral_5m_input_tokens": write.saturating_sub(long), "ephemeral_1h_input_tokens": long});
+        format!("{entry}\n")
+    };
+    append(&path, &split("a", "model-a", 10, 8));
+    append(&path, &claude_usage("b", json!("model-a"), json!(4)));
+    append(&path, &split("c", "model-b", 6, 99));
+    let next = claude(&root.path, &path, Some(&first), NOW + 1).unwrap();
+    let rows = next.value.delta_by_model.as_ref().unwrap();
+    let of = |row: &ModelUsage| {
+        (
+            row.model_id.clone(),
+            row.cache_write_tokens,
+            row.cache_write_1h_tokens,
+        )
+    };
+    assert_eq!(of(&rows[0]), ("model-a".into(), Some(14), 8));
+    assert_eq!(of(&rows[1]), ("model-b".into(), Some(6), 0));
+    assert_eq!(State::read(&next.document()), Some(next.clone()));
+    assert_eq!(
+        next.document()["value"]["deltaByModel"][1]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert_eq!(claude(&root.path, &path, Some(&next), NOW + 2), Some(next));
+}
+
 #[test]
 fn missing_or_unknown_claude_attribution_keeps_totals_but_never_invents_zero() {
     for model in [Value::Null, json!("bad model"), json!({"changed":"shape"})] {
@@ -1089,6 +1128,7 @@ fn bounded_attribution_round_trips_compactly_without_evicting_legacy_counter() {
                 output_tokens: 0,
                 cached_input_tokens: 0,
                 cache_write_tokens: Some(0),
+                cache_write_1h_tokens: 0,
             })
             .collect(),
     );
@@ -1176,6 +1216,7 @@ fn rate_limits_survive_the_state_round_trip_and_are_the_first_optional_evidence_
                     output_tokens: 0,
                     cached_input_tokens: 0,
                     cache_write_tokens: Some(0),
+                    cache_write_1h_tokens: 0,
                 })
                 .collect(),
         );
@@ -1226,7 +1267,8 @@ fn codex_completed_partial_counter_keeps_its_turn_attribution() {
             input_tokens: 10,
             output_tokens: 5,
             cached_input_tokens: 5,
-            cache_write_tokens: Some(2)
+            cache_write_tokens: Some(2),
+            cache_write_1h_tokens: 0,
         }
     );
 }
@@ -1633,6 +1675,7 @@ fn credits_and_tier_are_the_first_optional_evidence_to_go_under_the_opaque_bound
                     output_tokens: 0,
                     cached_input_tokens: 0,
                     cache_write_tokens: Some(0),
+                    cache_write_1h_tokens: 0,
                 })
                 .collect(),
         );
@@ -1687,6 +1730,7 @@ fn the_observed_model_goes_before_consumption_extras_and_v4_round_trips() {
                     output_tokens: 0,
                     cached_input_tokens: 0,
                     cache_write_tokens: Some(0),
+                    cache_write_1h_tokens: 0,
                 })
                 .collect(),
         );

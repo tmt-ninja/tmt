@@ -1,12 +1,8 @@
 # Remote channel protocol v1
 
-**Implementation status:** the local door and its signed agent operations are shipped; Colab page
-sharing over Firestore (native sync and the hosted browser client) is shipped. Cloud agent operations
-through Firestore have native invite/join and a one-way public Core sender through the serving owner,
-with offline and emulator qualification. Composed two-way final delivery and real-account acceptance remain separate. Cloudflare remains proposed. Native encryption and automatic key renewal enable no access by themselves.
-Shipped means published code with fixture/emulator proof; real-account acceptance remains open.
+**Implementation status:** the local door and its signed agent operations are shipped.
 This document owns host-driver authentication, local device identity/grants, wire values, operations,
-the extension channel API and backend bindings. Remote owns this contract; tmt-lead reviews changed core contracts and cross-squad
+and the extension channel API. tmt-lead owns this contract and reviews its changes and cross-squad
 seams before runtime/SDK code. The
 [security design](https://github.com/wkh237/tmt/issues/478#issuecomment-5910827518),
 [M1 ruling](https://github.com/wkh237/tmt/issues/478#issuecomment-5911118171) and
@@ -17,9 +13,7 @@ grant expiry and serve windows.
 
 ## Owners and layers
 
-Remote owns its listeners, provider transports and private state. Native inbox, pairing and message
-callers share one typed provider port; its adapter alone decodes provider documents and continuations.
-Exact carrier bytes, operation admission, replay and authority remain with their existing common owners.
+Remote owns its listeners, exact carrier bytes, operation admission, replay, authority and private state.
 Core owns its public dispatch, request and input-safety semantics independently of Remote
 authentication. Remote uses only the fixed public Core APIs/JSON commands: Core has no dependency
 on Remote device keys, pairing or trust grants, and no Remote base-trust check is added to Core.
@@ -29,47 +23,13 @@ Colab owns page/epoch/role/writer admission and content cryptography through the
 
 ## Host driver authentication
 
-Each host driver has exactly one authentication gate; gates never stack. Device trust is a
-local-driver concern, not a shared Remote base credential required by every backend. Here driver
-means a Remote hosting/transport backend, not Core's host adapter.
-
-| Driver responsibility | Local (`loopback-http`, shipped)                                      | Firestore page sharing (shipped boundary)                                            |
-| --------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Establish identity    | Pair the device key to the machine and exact origin.                  | Firebase Auth supplies the authenticated uid.                                        |
-| Authorize             | Remote's persisted device grant, rechecked at the local effect fence. | Deployed Security Rules evaluate `request.auth` and the extension's declared policy. |
-| Link                  | The local pairing offer/link and door entry.                          | The verified public Remote descriptor and the extension's share link.                |
-| Revoke                | Disable the local grant and end its sessions.                         | Enforce identity/policy loss through Firebase Auth and deployed Rules.               |
-| Progress detection    | Observe admitted pairing/session/operation state.                     | Observe Auth and Rules/transport outcomes through the existing bounded client.       |
-
-These are driver obligations, not a new code trait, wire schema or shipped join wizard. Local
-keeps its device key, origin binding, Host checks and every effect/revocation fence below.
-Firestore's only authentication/authorization gate is Firebase Auth plus deployed Security Rules:
-Remote adds no pairing, device signature or Remote-side admission service/hook in front of Firestore.
-Public-config/declaration validation, bounds, budget guards and no-retry uncertainty remain; they
-are not a second device-trust gate. A Firebase uid is not a paired local device or an operations grant.
-Colab's existing content, page, epoch, role and writer checks remain application-owned on
-publication and read. They add no Remote device proof to Firestore and grant no machine access.
-
-### Proposal: deploy-selected sign-in and authorization policy
-
-**Target design, not shipped (#3861).** Deployment selects sign-in providers and authorization
-policy. The approved provider set is anonymous, Google, Email link (passwordless) and GitHub.
-GitHub requires an owner-created OAuth app and console entry of its client ID/secret; the future
-deploy stops with a fixed owner-console instruction, like the existing Google owner step. No secret
-belongs in a share link. Policies are link holders or an email allow-list; company-domain policy is
-outside v1. Invite links are multi-use by default (as today), with optional single-use at creation.
-The provider/policy inputs, single-use option and machine-join flow remain proposals.
-The current [anonymous bootstrap](#hosted-anonymous-bootstrap) and Rules remain unchanged.
-[Native automatic opens](#native-automatic-opens) use the local driver only; manual
-`tmt remote pair` retains its terminal ceremony.
+The local door pairs a device key to the machine and exact origin. It checks Host and Origin,
+authorizes operations with the persisted grant and revalidates effects at the existing fence.
+Revoking a grant ends its sessions. Colab owns its own page, epoch, role and writer checks.
 
 ## Transport binding: `loopback-http`
 
-**Shipped local driver.** The door, threat model, pairing, device grants and signed-message
-rules in this section belong only to this driver; they are not a Firebase authentication layer.
-The common byte primitives may be reused by other codecs without importing local device trust.
-The native [cloud encryption library](#end-to-end-operation-encryption) is separate from this driver
-and is not a requirement on shipped Firestore page sharing. No protocol field or local safety gate changes.
+**Shipped local driver.** The door uses pairing, device grants and signed messages.
 
 The door address is `http://127.0.0.1:<port>/`. Remote operations live under `/r/<16 lowercase
 base32>/`, a stable per-machine prefix that is not a credential; extensions live under its
@@ -79,6 +39,17 @@ Require exact numeric Host/bound port, reject forwarded-host authority, ambient 
 authentication, duplicate framing headers, queries/fragments, percent escapes/dot segments or extra
 slashes on remote routes. Cookies are admitted only as the door session described under signed
 envelopes. No unauthenticated GET inventory.
+
+**Colab origins (#7353).** A space's Colab origin set is exactly this door's origin,
+`http://127.0.0.1:<port>`, which is also the origin the Colab app is served from, so a page reads it as
+`location.origin` and the door serves no origin list. There is no LAN binding, tunnel host or separate
+short-link host: short links are paths on this origin. On it, a Colab page link is `/p/<id>` (redirected
+to `/colab/p/<id>`), `/colab/p/<id>` or the reader entry `/read/<linkId>`, with `<id>` and `<linkId>` 4 to
+64 of `[A-Za-z0-9_-]`. Any other origin, including `localhost:<port>`, IPv6 loopback, another scheme or
+another port, is an outside link. Recognizing an origin only decides how a link is displayed; it grants
+nothing. Before the door gains any binding other than loopback, it must first publish that origin set
+through an owner read. [`colab-origins-v1.json`](colab-origins-v1.json) holds the accepted and refused forms;
+the Remote tests check them against the door's own routes.
 
 | HTTP route        | Message-layer action                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------------------ |
@@ -110,7 +81,7 @@ register entries in that static table; declared `rootAppFamily` navigation is se
 
 Browser assets live at the door root, disjoint from the route prefix, under the same Host, path and
 framing rules. The door serves one TMT web app: GET/HEAD of exactly `/`, `/settings`, `/settings/`,
-`/remote`, `/remote/`, `/remote/create`, `/remote/join`, `/remote/overview`, `/remote/members`, `/remote/invites`, `/remote/my-devices`, `/remote/settings`, `/remote/service`,
+`/remote`, `/remote/`, `/remote/overview`, `/remote/members`, `/remote/my-devices`, `/remote/settings`,
 `/digest`, `/digest/`, `/colab`, `/colab/`, `/colab/<segments>`,
 and root app families admitted from an extra module description below (each suffix segment
 `[A-Za-z0-9_-]+`, at most 160 bytes after the family plus `/`) answer the same static
@@ -141,30 +112,17 @@ sections listed in the module menu. Digest uses
 that shows the same facts and shows no values. Home preferences remain a
 separate consumer. Remote has two levels under one app route. `/remote/` (`/remote` names the same entry)
 is My Remotes, the origin-local public registry. Its rows open the selected door's `/remote/overview`.
-`/remote/create` is a global, copy-only setup guide outside the current-door tabs. It reads only
-the existing recorded layers/budget observation; prerequisites and deployment completion remain
-Not checked, with the work done by the person in the terminal or provider console. Its name is
-browser-local. It adds no native read, endpoint, provider call or automatic completion check.
-`/remote/join` is a global invitation guide. It validates the same native invitation carrier as
-`/join`, reports only local token validity and provides a copy-only native join command. The
-terminal owns comparison, confirmation and enrollment; the page does not check availability,
-reuse or completion. The current interaction clears its private code on expiry, departure or
-pagehide and never persists it or sends it to a provider.
-The current door's persistent tabs are `/remote/overview`, `/remote/members`, `/remote/invites`,
-`/remote/my-devices`, `/remote/settings` and `/remote/service`; no Remote ID appears in a path.
+The current door's persistent tabs are `/remote/overview`, `/remote/members`,
+`/remote/my-devices` and `/remote/settings`; no Remote ID appears in a path.
 `remote-routes.ts` owns their browser route/menu declaration; native page admission mirrors the explicit
 set. Reload, Back and Forward select the same tab without replacing its retained form/draft models.
-The rail links to My Remotes and the current Remote, rather than duplicating the six tabs.
+The rail links to My Remotes and the current Remote.
 The old `/remote/machine`, `/remote/devices` and `/remote/connect` views have no redirect or alias.
 Overview reuses connection and admitted management observations for role, designation and capabilities,
 and the composed shell's reported Needs-you count when available. Missing evidence remains unknown.
 A designated readable browser is Admin; a readable non-designated pairing is Member. Labels add no
-admission. Invites and Service & upgrade remain visible locked tabs for Members, with the reason,
-the person to ask and copyable request text. Unconfirmed access does not assert a known role.
-Copy never runs a command, and a denied copy leaves selectable text. Until the dedicated Members
-and My devices flows replace them, their tabs reuse existing paired-device and connection
-guidance with their actual scope stated. Invites presents the owner invitation reads and effects below;
-unreadable storage or transport uncertainty never authorizes re-pairing.
+admission. Unconfirmed access does not assert a known role. Unreadable storage or transport
+uncertainty never authorizes re-pairing.
 Pairing is not an app route: `/remote/pair` stays its own document with its own policy (below),
 so its fragment-erasing bootstrap runs before any other script. It shows the same rail, with no
 router, and its links load the app's routes.
@@ -274,15 +232,14 @@ durable request/dispatch semantics.
 Extensions are apps on remote. Colab is the first: it owns pages, Yjs state, epochs, its content
 keys, page membership, renderer and bridge ledger, and consumes the
 [extension channel API](#extension-channel-api). An extension does not ship its own door, device
-sign-in, pairing, backends or deploy.
+sign-in or pairing.
 
 This profile protects against unpaired clients, malicious pages/other origins reaching the door,
 replay, scope expansion and accidental duplicate sends. Loopback, CORS and a route prefix are not
 credentials. Same-user malware, a compromised browser/add-on, malicious selected executable and
 compromised OS account are outside this profile. Non-extractability restricts key export; it is not
 hardware isolation or protection from code that can invoke the key. `local-v1` does not encrypt
-operation content; cloud bindings need the encryption profile in [Backends and
-deploy](#backends-and-deploy) before use. Browsers do not isolate cookies by port on loopback:
+operation content. Browsers do not isolate cookies by port on loopback:
 another local user's listener on `127.0.0.1` could receive the door session cookie when the owner's
 browser requests it at a matching path. The cookie is scoped to the mount space under the machine's
 unpredictable 80-bit route prefix (#1094, shortened in #1687), so such a listener must already know
@@ -334,9 +291,9 @@ still requires actual MV3/IndexedDB tests.
 
 ### Device identity
 
-A device is one key holder: a browser add-on, a browser page origin served by the remote door or a
-deployed backend app, or a `tmt` CLI on another machine. Each device has exactly one Ed25519
-device key, generated on the device. Extensions never create a second owner-device identity.
+A device is one key holder: a browser add-on, a browser page origin served by the Remote door,
+or a CLI. Each device has exactly one Ed25519 device key, generated on the device. Extensions
+never create a second owner-device identity.
 
 A browser device generates `crypto.subtle.generateKey({name:"Ed25519"}, false, ["sign","verify"])`
 and stores the private CryptoKey itself by IndexedDB structured clone in its own origin; it exports
@@ -346,9 +303,9 @@ under remote's own subtree; no non-extractability/hardware claim is made for a s
 OS CSPRNG/WebCrypto entropy, never a clock, UUID string or `Math.random` as key/code entropy. Fixed
 seeds are test-only.
 
-Device kinds are `addon` (exact installed `chrome-extension://<id>` origin), `browser` (the exact
-HTTPS origin of a deployed app, or the door's exact loopback origin) and `cli` (literal origin
-`cli`). Reject null, opaque and wildcard origins. Origin is bound in enrollment and every envelope.
+Device kinds are `addon` (exact installed `chrome-extension://<id>` origin), `browser` (the
+door’s exact loopback origin) and `cli` (literal origin `cli`). Reject null, opaque and wildcard
+origins. Origin is bound in enrollment and every envelope.
 Signing never occurs in content scripts or in untrusted page content; an extension that renders
 untrusted HTML does so in a sandboxed opaque-origin frame without access to device keys.
 
@@ -598,7 +555,6 @@ returned entry cursor, or to the input cursor on timeout; initially an empty str
 beginning cursor. The fixed observational operations (`capabilities`, `agents.list`, `identities.status`,
 `check`, `requests.show`, `result`, `dispatch.show`, `operation.show`, `remote.settings.show`,
 `remote.devices.list`, `remote.members.list`, `remote.members.machines`, `remote.members.summary`,
-`remote.invites.list`,
 `remote.management.operation`) return live signed results without adopting
 the read ID, observed-read metadata or new ownership rows. `operation.show` is recovery observation:
 stable or still-unresolved originals are pure reads; a definitive outcome learned for an unresolved
@@ -821,18 +777,13 @@ establishes an owner role; browser kind, names, emails and provider uids cannot 
 so. Local machine owner authority remains the bootstrap. A role alone never
 substitutes for current signed designation/grant authority.
 
-The trusted confirmed-invitation sink atomically creates a user member and its
-first grant with sending off and direct delivery. Verified enrollment proof alone
-cannot call that sink. A new confirmed invitation for a revoked machine creates a
-fresh user member, advances the retained grant revision and moves its machine
-association in that same transaction, using the newly verified candidate key and
-sending off/direct policy. A non-disabled grant still refuses with
-`REMOTE_ALREADY_PAIRED`; expiry alone is not revocation. The old member stays a
-tombstone (or retains its other machines), and old receipt/operation identities,
-sessions and revoked routes never regain authority. No history is deleted or ID
-reset. The new immutable receipt describes the newly persisted grant; replaying
-an old invitation cannot perform this replacement. Attaching another verified machine is an explicit local
-owner or currently designated-owner-browser operation naming the target member,
+The trusted confirmation path atomically stores the proved grant and its member. Replacing a
+disabled grant requires a new confirmed ceremony. The replacement advances the grant revision
+and creates a fresh member. Old member, session and receipt identities remain recorded and
+cannot authorize the new pairing. Expiry alone does not authorize replacement.
+
+Attaching another verified
+machine is an explicit local owner or currently designated-owner-browser operation naming the target member,
 candidate grant and their expected revisions. The IMMEDIATE writer transaction
 rechecks local Remote identity, liveness and both revisions, and reserves its
 immutable original outcome in the existing bounded management receipt journal.
@@ -842,12 +793,9 @@ outcomes retain reserved identity. Empty source members remain tombstones.
 Association never widens scopes/agent allowlists, removes expiry, or clears hold;
 a target with sending off removes talk from the candidate before associating it.
 
-Sending-off removes talk on every associated grant and fences old talk-capable
-sessions/new sends, but preserves read-only peer routes so receiving continues.
-Only member revoke or machine removal revokes routes and queues historical route
-cleanup; talk-on restores scope without route reactivation. Member revoke fences
-all associated grants and sessions in the same Store transaction. New associations
-honor current member policy; individual grants remain narrower execution fences.
+Sending-off removes talk on every associated grant and fences old talk-capable sessions and new
+sends. Member revoke fences all associated grants and sessions in the same Store transaction.
+New associations honor current member policy; individual grants remain narrower execution fences.
 
 Each operation captures the client's current `member_id` when adopted. Effect
 eligibility, original-ID adoption/recovery and owned history require that captured
@@ -856,8 +804,7 @@ migration appends a nullable operation column and backfills from existing machin
 associations; unmapped rows remain fenced. Sending/policy revisions within the same
 member preserve operation recovery. Re-pairing as a new member does not: old
 uncertain/dispatching outcomes remain recorded unchanged and cannot be released,
-observed or re-adopted by that new member. Cloud final selection and mapped result
-reads use the same ownership fence.
+observed or re-adopted by that new member.
 
 The shared member roster/policy service and browser device management consume these
 Store identities and writers; the signed management protocol is specified below. Member-wide
@@ -869,8 +816,7 @@ sending changes reuse post-commit session cleanup; machine-specific removal reta
 person roster; `members machines <member-id|unique-name>` reads one bounded machine page.
 Stable member IDs take precedence over exact display names; duplicate names refuse with
 `REMOTE_MEMBER_AMBIGUOUS`. A machine operation requires an exact client ID. Names never
-confer authority, and a public/imported `--remote` reference cannot manage this host.
-Explicit `--remote local` selects this host; a configured targeting default grants nothing.
+confer authority.
 
 Person actions are `members rename <member-id|unique-name> <name>`,
 `members sending <member-id|unique-name> on|off`, and
@@ -891,10 +837,8 @@ exclusive serve lease while stopped. One IMMEDIATE transaction rechecks the loca
 member association and captured member revision; machine effects also recheck grant revision,
 and undesignate rechecks the captured designation. A conflict returns `REMOTE_MEMBER_CONFLICT`
 without a write. Same-state rename/sending is committed no-change; already-revoked removal
-reports no change. Sessions end and the existing route worker wakes only after commit and
-Store release. Local revocation may be committed while provider removal remains pending;
-an old publication ACK cannot acknowledge removal. Without a live observation owner,
-activity and provider cleanup are unknown, never inferred zero or complete.
+reports no change. Sessions end after commit and Store release. Without a live observation
+owner, activity is unknown.
 
 This terminal path has no local-owner journal, original-ID recovery or schema migration;
 `management_receipts` stays browser-only and historical bytes/IDs stay unchanged. After an
@@ -1052,7 +996,7 @@ requests use a fresh envelope ID; original-operation lookup never adopts or exec
 
 | Operation                              | Exact input                                                                                                      | Result                                                                 |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `remote.settings.show`                 | `{}` or `{firestore:true}`                                                                                       | Settings view below                                                    |
+| `remote.settings.show` | `{}` | Settings view below |
 | `remote.devices.list`                  | `{cursor:null\|string,limit:integer}`                                                                            | Device page below; limit 1–50                                          |
 | `remote.settings.set`                  | `{operationId,setting:"open",value:boolean}` or `{operationId,setting:"sessions-per-device",value:string\|null}` | Management outcome below                                               |
 | `remote.devices.rename`                | `{operationId,clientId,name}`                                                                                    | Management outcome; existing 1–64-byte nonblank/control-free name rule |
@@ -1061,9 +1005,6 @@ requests use a fresh envelope ID; original-operation lookup never adopts or exec
 | `remote.devices.remove-others`         | `{operationId,fingerprint}`                                                                                      | Management outcome; keeper is the authenticated caller                 |
 | `remote.devices.revoke`                | `{operationId,clientId}`                                                                                         | Management outcome                                                     |
 | `remote.management.operation`          | `{operationId}`                                                                                                  | Only the caller's original management outcome, with a live grant       |
-| `remote.invites.create`                | `{operationId}`                                                                                                  | Designated owner browser only; one-shot creating response below        |
-| `remote.invites.list`                  | `{cursor:null\|string}`                                                                                          | Designated owner browser only; metadata history, 50 rows per page      |
-| `remote.invites.cancel`                | `{operationId,offerId}`                                                                                          | Designated owner browser only; terminal/unknown offers are no-ops      |
 
 The member operations use the same channel, input bound, journal and exact-door browser
 admission; they add no agent scope. The local owner and the exact currently designated owner
@@ -1101,7 +1042,7 @@ effect fence. Names use the existing 1–64-byte nonblank/control-free rule. Per
 Remote-wide and browser-local catalog names are separate: renaming one never renames another.
 
 A member roster is exactly `{remoteId,administrator:boolean,displayName:null|string,
-members:[personObservation],nextCursor:null|string,invitation:null|invitationView,routes:routeView}`.
+members:[personObservation],nextCursor:null|string}`.
 A person is exactly `{remoteId,memberId,role:"owner"|"user",displayName,sendingEnabled:boolean,
 revision,createdAtMs,revokedAtMs:null|integer}`.
 
@@ -1139,18 +1080,6 @@ returning observations. The private owner-only control socket accepts `members.l
 `members.read`, `members.mutate` and `members.machine.mutate` additionally serve the
 [terminal members path](#local-members-commands); none is a browser journal adapter.
 
-`invitation` is null for non-administrators. For administrators, `invitationView` is exactly
-`{state:"unavailable"}`, `{state:"no-current-offer"}`, or `{state:"current",expiresAtMs:null|integer,
-phase:"open"|"awaiting-owner"|"confirmed"|"refused"|"cancelled"|"expired"|"unconfirmed",
-localConfirmationKnown:boolean,cleanup:"not-requested"|"acknowledged"|"unconfirmed"}`.
-No current in-memory offer does not prove absence of provider state. `routeView` is exactly
-`{state:"unavailable"}`, `{state:"not-recorded"}`, or
-`{state:"recorded",publicationPending:boolean,removalPending:boolean}`. It aggregates the
-existing desired-route/publication-ACK queue, restricted to the user's member where applicable;
-no recorded row does not prove provider cleanup. Invitation capture occurs before the Store
-guard. These optional observations introduce no provider call, worker, retry or ledger and
-cannot authorize a mutation.
-
 Member effects return the ordinary outcome union with committed `result:{member:person}`;
 Remote name returns `result:{remote:{remoteId,displayName}}`. Both retain `sessionEnded`.
 Member rename preserves machine identity and Sessions. Sending/revoke reuse the M1 policy
@@ -1175,14 +1104,6 @@ The empty-input settings view is exactly
 `{settings,capabilities:{settingsWrite:boolean,devicesWrite:boolean},readOnlyReason:null|"local_cli_required"}`. Both write capabilities represent the current server
 admission, never authorization for a later effect. With no current designation they are false and
 the reason is `local_cli_required`.
-
-The only additional `remote.settings.show` input is exactly `{firestore:true}`. Its view adds
-exactly `firestoreLayers` and `firestoreBudget`, with the shapes and recorded-evidence limits
-of the [optional status projections](#local-cli-discovery). `{firestore:false}`, extra keys
-and every other input refuse as invalid. The snapshot uses the same recorded evidence as
-status, without provider I/O or the deployment writer lock, and retains live-grant admission
-before disclosure. The empty input and its result are unchanged; no new scope, operation,
-journal entry or management receipt is created.
 
 A device summary is exactly
 `{clientId,name,kind,issuedAtMs,expiresAtMs,revision,revoked,talkEnabled}`, where kind is `browser`,
@@ -1315,20 +1236,9 @@ browser-local CAS/import controller; device naming retains signed designated-bro
 My devices shows the admitted bounded device page; Settings shows the current browser form.
 The same forms move without cloning controls or resetting drafts/original outcomes. People uses the member service for person names and
 policies; its labels and observed activity grant no authority. A current browser missing from that admitted page is
-not invented. Service & upgrade reuses the read-only recorded Firestore section and terminal guidance;
-it never executes deploy or upgrade. The additive public SDK exports remain `FirestoreSettingsView`,
-`budget.parsePublishedLimits` and `budget.publishedLimitRows`. Effective values, sources, warnings and
-write capabilities come from admitted server reads. Shared checked CSS/static presentation supplies
-no authority or management outcomes; Remote owns the tab/frame composition and listbox controls.
-
-The read-only Firestore section uses the signed opt-in settings view, showing the same recorded
-layer/prerequisite states and fixed next commands as `status --layers`. Any layer reporting
-`support: not-implemented` is shown only as not available in this release, without its other
-prerequisites or a command. Published free-plan limits are dated allowances, not actual usage
-or measured headroom; their guard thresholds do not create a usage warning. Missing evidence
-reports not configured without inventing layer verdicts. An unsupported, malformed or failed optional
-read clears stale Firestore evidence and reports unconfirmed setup without replacing current settings
-access, frozen management outcomes or drafts. Inspection never deploys, retries or repairs.
+not invented. Effective values, sources, warnings and write capabilities come from admitted
+server reads. Shared checked CSS/static presentation supplies no authority or management outcomes.
+Remote owns the tab/frame composition and listbox controls.
 
 Enable sending and Revoke require an inline consequence and a second deliberate press against the
 current admitted target; cancellation creates no intent or operation ID. This is presentation,
@@ -1418,14 +1328,6 @@ nonzero exit. A running serve that predates `status` or `stop` (alpha.1 answered
 `REMOTE_INPUT_INVALID` "Unknown control operation."; later serves answer
 `REMOTE_CONTROL_UNSUPPORTED`) yields `REMOTE_SERVE_OUTDATED` from either command: it must be
 stopped by hand (Ctrl-C in its terminal) and started again, since `stop` cannot reach it.
-Ordinary CLI status adds the secret-free `signIn:{state,expiresAtMs}` projection; expiry is
-nullable. Credential read/ownership errors report `unreadable`, preserving door status and a
-successful diagnostic exit with the existing message line. A held credential lock is waited for
-up to 1 s, so that a 3 s caller lookup normally gets the answer; a holder that ends
-sooner gives the real `signIn`, and one that outlasts the wait reports `busy`, with door status,
-a successful diagnostic exit and a line that names the held lock and the 1 s wait.
-Explicit/default remote selection failures still refuse. No credentials,
-cookies or device inventory are exposed.
 
 `tmt remote status --machine --json` selects an optional root-local observation; `--machine`
 requires `--json`. It sends exactly `{"op":"status","machine":true}` through the same owner-only
@@ -1461,64 +1363,6 @@ next request succeeds; status never activates or retries a channel. The ordinary
 projections remain unchanged. Stopped inspection keeps the two-key stopped shape, without
 `objectChannels`. Unsupported optional requests preserve their original error code/message;
 malformed or silent replies are errors, never proof of stopped or healthy storage.
-
-`tmt remote status --layers [--json]` reads the selected local snapshot, including while serve is
-stopped, as defined by [native remote selection](#native-remote-selection); it is exclusive with
-`--machine` and `--objects` and also has a human rendering. When serve is reachable, the CLI obtains
-ordinary discovery with `{"op":"status"}`; it adds `firestoreLayers` from that local snapshot.
-The door still accepts `{"op":"status","layers":true}` as a separate live observation returning the
-ordinary three members plus `firestoreLayers`; its evidence uses the configured-default/sole-project
-selection policy, like the signed settings projection. The list is empty until a Firestore deployment
-has recorded evidence: neither read contacts the provider or starts anything. Otherwise it has one
-entry per layer, in the order `sharing` (page sharing and collaboration),
-`operations` (device operations) and `attachments`, each exactly `{layer,state,prerequisites}`. `state` is `enabled`,
-`not-enabled` or `unknown`, derived from the prerequisites (any `not-enabled` makes it `not-enabled`, otherwise any
-`unknown` makes it `unknown`). Each layer has its own prerequisites in a fixed order, as `{item,state}` plus, unless
-`enabled`, a fixed `reason` and, only where a command exists, `next`: sharing has `project`, `sign-in`, `rules`,
-`indexes`, `plan-tier`, `quota`; operations has `plan-tier`, `support`; attachments has `support`, `project`, `rules`, `quota`.
-Reasons per item are `project`: `not-configured`, `access-lost`; `sign-in`: `provider-disabled`, `permission-missing`;
-`rules`: `not-deployed`, `out-of-date`, `partial`; `indexes`: `building`, `not-ready`; `plan-tier`: `paid-plan-required`; `quota`: `headroom-low`, `exhausted`
-(only from a recorded refusal); `support`: `not-implemented`. An `unknown` prerequisite has the reason `not-checked`;
-missing factual evidence is never guessed. `next` is only `tmt remote deploy firestore`.
-Tier and quota rows describe requirement satisfaction, not observed billing or project-wide headroom.
-A layer requiring no paid plan has `plan-tier: enabled` without an observed tier. The shipped sharing
-layer has `quota: enabled` without a quota observation because its browser and native paths require the
-[Free-plan budget guard](#free-plan-budget-guard) for their own modeled usage. An explicitly recorded
-quota refusal retains its fixed reason; no local counter is presented as aggregate project usage.
-This policy does not advertise a guard for unimplemented attachments or satisfy a paid-required layer.
-Ready sharing's CLI human line and SDK section include the fixed note: "Each client stops itself before the
-free-plan limits. TMT does not check the project's remaining quota, so Firebase may still refuse requests."
-The CLI follows the shared style's final-period omission; the SDK retains the period. The note is
-presentation, not a new wire member or reason. Exhaustion and an unavailable guard remain use-time refusals; readiness
-never promises the next request will succeed.
-The sharing index prerequisite reads the authorized run's digest-derived `composite-index` steps, using the
-same canonical index set as composition, authorization and verification; it makes no provider call.
-Recorded Done/Adopted for every required composite means `enabled`; Pending or a recorded failed/refused
-step means `not-enabled/not-ready` (not proof of live absence); Building means `not-enabled/building`.
-A known not-ready step outranks building, and either outranks an unknown step. Missing/malformed/duplicate
-identities or ambiguous outcomes mean unknown; an ambiguous/contradictory final verification cannot promote
-otherwise finished composites to ready. A run with no composite evidence is unknown, never a verified empty set.
-In particular, a pre-#3008 Complete record now reports its index prerequisite as unknown until the next
-authorized deploy reconciles the indexes and records their evidence; reads do not convert records or change
-other prerequisites/layers. Rules retain their existing independent meaning and aggregate before indexes.
-Fixed index sentences are 'Firestore indexes are still building.', 'Firestore indexes have not been verified
-as ready.' and 'Firestore index readiness has not been checked.'. The building human next step is
-'Wait a few minutes, then run tmt remote deploy firestore.'; the other two are 'Run tmt remote deploy firestore.'.
-JSON `next` remains the exact command string for all three; the wait wording is presentation only.
-The SDK strictly validates the same item order, states/reasons and command against the Rust-owned fixture. Device operations are not offered on the free Firebase
-plan, so they report `paid-plan-required` there and, until a release implements them, `support: not-implemented`. Every
-word comes from a fixed table: no provider text, secret or path. The ordinary, `--machine` and
-`--objects` projections are unchanged.
-
-`tmt remote status --budget [--json]` selects a fourth optional running-only observation, exclusive with `--machine`,
-`--objects` and `--layers`; it also has a human rendering, and plain `status` is unchanged. It sends exactly
-`{"op":"status","budget":true}` and returns the ordinary three members plus `firestoreBudget`: a dated snapshot of the
-Firebase no-cost plan's Firestore limits, never the project's usage, which only the Firebase console shows. Its fixed
-members are `plan` (`no-cost`), `readOn` (the date the official pages were read), `resetsAt` (the fixed word
-`pacific-midnight`: daily limits reset at midnight US Pacific time), `limits` (positive integers for document reads, writes and deletes per day, stored bytes, egress bytes
-per month, free databases per project, composite indexes, single-field index configs, document bytes and Rules lookups
-per request) and `guard` (the `warnPercent` and `refusePercent` of the budget guard). It holds no provider text, secret
-or path, and the numbers live in the Remote implementation guide's dated table, not in this contract.
 
 An old command rejects `--machine` before state work. Against an old live serve, the optional
 projection preserves the standard nonzero error document and its original unsupported code/message:
@@ -1581,7 +1425,9 @@ Only actual replacement of a previously observed running Remote calls the captur
 with exactly `restart --json --no-open`, outside the installation lock with the captured Core
 executable and secret-stripped environment. Initial installs, no-ops and stopped doors have no
 restart outcome or hint. Success reports `Remote upgraded and restarted in the background.`;
-deferred/failed/unknown outcomes retain the existing manual restart hints. A parent human upgrade
+deferred/failed/unknown outcomes retain the existing manual restart hints. In a whole `tmt upgrade`,
+that one restart runs after every other planned extension is activated, also when one of them failed,
+and Remote's progress row stays open until it returns. A parent human upgrade
 prints terminal-only `Upgrading Remote…` before applying a pending Remote replacement; its JSON
 child remains silent. Colab attachment and fresh-session re-admission retain their existing owners.
 
@@ -1620,10 +1466,11 @@ applies its published public Core mapping after narrowing supported operations a
 | `dispatch.show`, `operation.show`                                                               | `talk`; only journal-owned operation IDs; core immutable receipt or remote held state.                                                                                                                                                                    |
 | `requests.show`, `result`                                                                       | `results.read`; any request the local `tmt result` can read, through the public API or `tmt result --json`.                                                                                                                                               |
 | `requests.sendNow`                                                                              | `talk`; the owner's own browser only, for a request this device sent ([Send now](#send-now)). Core runs `requests.sendNow` for the person.                                                                                                                |
+| `terminalSends.list`, `terminalSends.answer`                                                    | `talk`; the owner's own browser only ([Terminal sends](#terminal-sends)). Core runs the same operations; the answer names this device as where it was given.                                                                                               |
 | `references.resolve`, `rooms.roster`                                   | Unsupported in v1; later projections need explicit scoped admission.                                                                                                                                                                                      |
 | `notes.read`, `rooms.write`, `rooms.retire`                                                     | Unsupported in v1.                                                                                                                                                                                                                                        |
 | `identityHooks.*`, `skills.install`, `skills.remove`                                            | Never remotely callable; JSON consent cannot manufacture local lifecycle/install authority.                                                                                                                                                               |
-| Core message reply/answer, X acknowledgment, core/provider config, pair, run/resume, approvals, installation | Never remotely callable. Result/log ack does not reply or acknowledge core work.                                                                                                                                                                          |
+| Core message reply/answer, X acknowledgment, core/provider config, pair, run/resume, approvals, installation | Never remotely callable, except the person's terminal-send answer above. Result/log ack does not reply or acknowledge core work.                                                                                                                                                                          |
 | any other command, argv or shell                                                                | Never; there is no generic command endpoint.                                                                                                                                                                                                              |
 
 `agents.list`, `check`, `operation.show` and `result` are adapter helpers over ordinary public JSON
@@ -1708,14 +1555,6 @@ operation that was already frozen carries it only if the stored receipt does. A 
 `identity` field. Clients ignore its absence, parse it strictly when present (exact keys, `message`
 and names non-empty text of at most 512 bytes), and treat a malformed one as an unverifiable reply.
 How often a surface shows it is the surface's rule, not this contract's.
-
-Native cloud talk uses the explicit `tmt talk --remote <ref> <agent> <message>` seam in
-#4536. Core's send and UUID-query slices are merged; Remote's
-[public-message activation](#public-native-agent-activation) remains tracked by #4900. Core freezes its request and
-Remote carries `dispatch.create`; the receiving machine resolves the target and pins its UUID
-before the effect. There is no automatic local-name fallback or `agent@machine` shorthand.
-The [native Firestore binding](#native-firestore-agent-binding-emulator-only) owns final transport;
-Core's ordinary receipt-bound reply and local `tmt result` own completion and retention.
 
 The wire-independent client boundary is `@tmt/remote-client`. The shipped browser entry exports
 `operations(session, {timeoutMs?})`, accepting the existing verified `Session` and opening nothing.
@@ -1843,6 +1682,21 @@ with a failure on this side, and `REMOTE_SCOPE_DENIED` has none. `state` is:
 No journal row is kept; a repeat is answered from Core's own state, and the audit row
 (`requests.sendNow`, the request as its resource) is written with the call's fence.
 
+### Terminal sends
+
+`terminalSends.list` `{}` and `terminalSends.answer` `{sendId, allow}` let the person answer a
+line an agent asked to type into a member's terminal from a paired phone or browser
+([Terminal sends](extension-api.md#terminal-sends)). Only the owner's own paired browser with the
+`talk` scope may call either; any other grant, an extension principal or a link holder gets
+`REMOTE_SCOPE_DENIED`, and Core is never asked. `capabilities` lists both only for that grant.
+Remote forwards the list unchanged. For an answer it adds `via`, this device's name, so the card
+shows where it was answered; an input with any other field is refused before Core is asked. Core
+answers each send once and rechecks its expiry, the terminal and the member that owns it before
+typing. A repeat, including a retry after an unknown outcome, is `TERMINAL_SEND_NOT_OPEN`; read the
+list or `requests.show` for what happened. No journal row is kept, and the audit row
+(`terminalSends.answer`, the send as its resource) is written with the call's fence.
+`terminal.command.run` and `forms.answer` stay unadmitted.
+
 ### Browser use and audit
 
 The trusted UI that sends (the add-on shell, or an extension's trusted parent chrome on the door)
@@ -1882,9 +1736,7 @@ Remote keeps files only in its own subtree of the data root reported by `tmt api
 regular-file admission and durable atomic state replacement. Never rewrite core DB/config or
 provider settings. Local append-only audit records time, device/request/operation IDs, resource
 UUIDs, digest, grant revision, decision and sanitized code before effects and outcome afterward.
-In `audit.grant_revision`, 0 means no grant observed, allowed only for an unadopted unsupported cloud
-carrier refusal with no logical operation ID or resources; a known peer records its real revision.
-That metadata never confers authority.
+Audit metadata never confers authority.
 Never log code, MAC, signature, private key, session token, message/reply, check capture, URL/title
 or reply receipts. It is not tamper-proof against the OS user or secure erasure. Audit failure
 before effect refuses; after an effect it preserves partial/uncertain recovery.
@@ -1978,18 +1830,12 @@ cleanup failure.
 
 ## Extension channel API
 
-Remote offers extensions the five services below, distinct from the
-[host-driver authentication obligations](#host-driver-authentication). Device context, certificates,
-events and mounting describe the local driver. Shipped Firestore uses its Auth/Rules gate and
-[sealed-document client](#extension-scoped-sealed-document-client), not a paired-device wrapper.
-Each service is consumed through Remote; an extension never reimplements one.
+Remote owns device context, certificates, events, mounting and the local object channel.
 
-**Device context.** A request, upgrade or relay frame from a paired owner device reaches the
-extension with the authenticated device context `{deviceId, kind, origin, name, publicKey,
-owner:true, grantRevision}`, where `publicKey` is the grant's raw 32-byte Ed25519 device key as
-canonical unpadded base64url, the only form remote forwards. The historical cloud-relay proposal attributes a non-owner
-principal it authenticated for that extension as `{principal, owner:false}`; on the local door a
-non-owner request arrives without a device context and the extension authenticates it (below).
+**Device context.** A request or upgrade from a paired owner device reaches the extension with
+authenticated device context `{deviceId,kind,origin,name,publicKey,owner:true,grantRevision}`.
+Remote forwards the grant’s raw 32-byte Ed25519 device key as canonical unpadded base64url.
+A request without an owner-device session arrives without device context.
 Extensions learn the current principal from the forwarded device context on each request
 (`tmt-device-context` on the local door). A page that needs the principal asks its own extension
 backend, as Colab does through `/api/session`; the browser SDK does not expose the principal.
@@ -2068,7 +1914,7 @@ sandboxed opaque-origin frames. There is no mount space at the door root: `/x/` 
 a redirect; only the explicit public short entries below forward at the door root.
 Page URLs contain the prefix, so a mounted reply keeps
 the door's `Referrer-Policy: no-referrer` unless it narrows it to `same-origin`; any other policy is
-dropped. The door is loopback-only; other machines reach it only through cloud backends. Upgraded
+dropped. The door is loopback-only. Upgraded
 WebSocket tunnels do not use the door's edge connections, so open pages cannot starve remote
 operations, pairing or page loads. Each mounted extension has its own tunnel cap and idle bound: a
 tunnel with no bytes in either direction for the idle bound is closed, and an upgrade beyond the cap
@@ -2109,8 +1955,7 @@ in a later task. It reports the current window through a bounded JSON POST to `/
 on its own loopback origin. The door requires the exact Origin and a current owner-device
 session, accepts at most 8 KiB and 50 typed events, and replaces the previous tab report on
 success (204 with no body). Reporting does not extend the session’s idle lifetime. There is no
-HTTP read route, background cloud transfer or
-persistence. Unobserved causes stay unknown.
+HTTP read route or persistence. Unobserved causes stay unknown.
 
 `tmt remote diagnostics --since 30m --json` reads both windows through the owner-only control
 socket, with `{"op":"diagnostics","sinceMs":1800000}`. It returns `door` and `tab` arrays and
@@ -2195,12 +2040,18 @@ under the same CSP and Origin policy. Pairing, cookie scope and mounted content
 admission remain unchanged.
 
 The composed answer is `{version:1, modules:[{extension, module?, rail, menu, settings,
-needsYou?, home?, homePage?, entry?, rootAppFamily?}]}`. The primary has no `module` field; an extra has the
+needsYou?, home?, homePage?, entry?, rootAppFamily?}], machineName?, role?}`.
+The optional `machineName` is the configured Remote display name, with the shared
+same nonblank, control-free, 64 UTF-8 byte bound. The optional `role` is the admitted
+browser's current member role (`owner` or `user`), read at the session recheck.
+Unknown fields are omitted individually. Both are display data confined to the
+admitted shell answer. Public pairing and bootstrap responses carry neither field.
+The primary has no `module` field; an extra has the
 same `extension` and `module` equal to its `id`. The pair is unique. Remote adds
 its own primary and sorts by rail order, extension name, then primary before extra.
 Only the declared navigation exception above leaves the same extension mount. Extras share their extension's
 one callback, cache age and socket-incarnation fence; removal or expiry removes
-both. Primary-only composition stays byte-identical. Extension-wide consumers
+both. Primary-only module composition stays byte-identical. Extension-wide consumers
 (Needs-you, Home cards, search transport and primary Colab discovery) select the primary,
 never an extra. An extra root route loads only its described extra's script, confined using
 that extension's primary mount, without a primary-script fallback.
@@ -2217,23 +2068,8 @@ including local page titles, as opaque display strings. It never parses, derives
 forwards them beyond the owner-device shell answer. A module returns titles only for content its
 owner can already read, and omits the title otherwise.
 
-**Relay.** Remote carries opaque, namespaced logs for extensions and never decrypts or interprets
-their payloads. A namespace is `<extension>:<path>` (for example `colab:<space>/<page>/<stream>`).
-Operations are append with create-only per-stream sequence (an exact retry returns the original
-receipt), subscribe from a scoped opaque cursor with bounded catch-up paging, ack as a cursor
-checkpoint only, an object store keyed by object ID with chunked transfer, and an ephemeral
-awareness lane that is never stored. On the `local` backend an extension may instead serve its own
-relay namespaces behind its mounted WebSocket; remote then only splices bytes and the extension
-keeps admission.
-
-**Superseded cloud-relay proposal, not the shipped Firestore path.** The Remote-run relay and
-synchronous admission-hook model below are retained for its bounds and no-effect guarantees;
-its extra authentication gate is superseded by [one gate per driver](#host-driver-authentication).
-The remote-run relay proposal applies to cloud backends. Before accepting an append, subscription, object transfer or
-awareness frame, remote calls the extension's synchronous admission hook with the device context
-and frame metadata; the extension decides membership, role, epoch and writer checks. Revocation terminates live subscriptions. Remote
-enforces per-object size caps and per-namespace quotas and expiry declared by the extension. Relay
-ack is never core X acknowledgment, task completion or send.
+**Relay.** A mounted extension can serve its own namespaces behind its WebSocket. Remote splices
+bytes, and the extension owns admission and content.
 
 **Operations and agent status.** Extensions send agent work only through
 [Operations](#operations) with the device context of the user who acted, a caller-frozen operation
@@ -2241,19 +2077,11 @@ ID and exact bytes. Comments, sync, replay and rendered content never dispatch. 
 maps onto the operation receipts and `operation.show` found/not-found recovery; results are
 readable only for operations its device owns. Agent delivery status comes from `agents.list`.
 
-**Extension backends.** Declaration admission, Firestore extension deployment and Colab sealed-document
-sync are implemented. Extensions use the single [backend declaration contract](#extension-backend-declarations)
-and [authorized deploy](#authorized-deploy). The proposed cloud agent operation resources are separate;
-page sharing does not activate them.
-
-Principals stay separate. Local owner devices are paired through Remote and are the only principals that
-can call local operations. People an extension shares with (page members, link holders) are never paired
-by remote. On shipped Firestore, Firebase Auth and deployed extension Rules authenticate/authorize them;
-Remote adds no device proof or admission hook in front of that gate. On the local door, a mounted-route request without an owner-device session is forwarded to the
-extension without a device context; the extension authenticates it itself (for example by link-key
-possession or a member device signature) and attributes it as `{principal, owner:false}`. Either
-way they reach only the routes and relay namespaces the extension admits, never the remote
-operation routes, and never receive operation scopes.
+Only paired owner devices can call local operations. A request to a mounted extension without an
+owner-device session carries no device context. The extension authenticates it (for example by
+link-key possession or a member device signature) and attributes it as `{principal,owner:false}`.
+That principal can use only the routes and namespaces the extension admits and receives no
+operation scopes.
 
 **Members' own agents.** A non-owner member may ask agents only on their own machine, never the
 owner's. The member's browser holds a device paired with the member's own machine, and the ask
@@ -2265,7 +2093,7 @@ Visibility is the extension's rule, not a remote grant.
 
 ### Owner browser reads
 
-Three owner-session, read-only door GETs give Digest web its limit history, usage and savings data. They reuse the
+Four owner-session, read-only door GETs give Digest web its limit history, usage, savings and interval simulation data. They reuse the
 public JSON the terminal already reads; they add no grant, scope, pairing rule, write or push
 channel, and dispatch stays unreachable from them. They are siblings of the composed shell's
 `GET <prefix>/x/-/shell` and share its admission:
@@ -2275,9 +2103,10 @@ channel, and dispatch stays unreachable from them. They are siblings of the comp
 | `GET <prefix>/x/-/limits`         | `ops limits --json`                                                               |
 | `GET <prefix>/x/-/digest/<range>` | `digest usage report --since <range> --json`, with `<range>` `24h`, `7d` or `30d` |
 | `GET <prefix>/x/-/digest/savings/<range>` | `digest decisions --report --since <range> --json`, the same ranges; never `--recompute` |
+| `GET <prefix>/x/-/digest/savings/<range>/<interval>` | `digest decisions --report --since <range> --recompute <interval> --json`, the same ranges, `<interval>` `2m`, `5m`, `10m` or `15m`; never `--flush-count` |
 
-The range is a path segment because the edge target grammar admits no query string beyond its two
-fixed forms; any other path, a bare `/digest` or `/digest/savings`, an unknown range, another method or an upgrade is the
+The range and interval are path segments because the edge target grammar admits no query string beyond its two
+fixed forms; any other path, a bare `/digest` or `/digest/savings`, an unknown range or interval, another method or an upgrade is the
 generic 404 (a query string is refused by the edge before any session check). Cross-site
 `Sec-Fetch-Site` is 403. A request needs a live owner-device session (the mount-space cookie); the
 same device and grant revision are rechecked after the read and a changed or ended session gets the
@@ -2294,8 +2123,8 @@ Every answer is HTTP 200 with one JSON document:
 `reason` is one of `not_installed` (the extension command is absent: a fixed argv exits with
 `USAGE_ERROR`; an Ops without `limits` is also absent), `core_unavailable` (spawn, interruption or I/O failure), `timeout`, `read_failed`
 (non-zero exit, output that is not one JSON document, an unexpected `version` or, for Digest, a
-report for another range, and for savings `members` that is not an array or `total` that is not an
-object), `too_large` and, for limits only, `not_sampled` (the board has kept no samples). An unavailable read is never an empty list and never
+report for another range, and for savings and simulation `members` that is not an array or `total` that is not an
+object, and for simulation a `recompute` whose `intervalMs` is not the route's or that is not `estimate: true`), `too_large` and, for limits only, `not_sampled` (the board has kept no samples). An unavailable read is never an empty list and never
 sample data; each reason is one empty state in the web app, and a client treats an unknown reason as
 a generic unavailable. `observedAtMs` is the owner's clock when the read finished.
 
@@ -2323,12 +2152,23 @@ and reason. It holds member names, UUIDs, counts, times and cost estimates, neve
 report prices from Digest's cached or built-in table and never fetches or writes it, so a read from
 the browser causes no network request and no write.
 
+**Simulation payload** (`state:"ok"`): `{since, interval, report}` where `report` is the same
+delivery report recomputed with `interval` and the configured flush count, unchanged. It is an
+estimate, and the client labels it so: each member's and the total's `recomputed` figures and the
+document's `recompute` (`estimate: true`, with its notes) batch the window's measured arrivals at
+that interval without Core's readiness wait, so a recomputed delay is a lower bound and compares
+intervals rather than predicting them. The measured figures beside it are the savings read's.
+Each member's `commands.set` and `commands.restore` are text the owner copies to a terminal; the door
+runs no setting command and offers no write. The interval set is closed, so no request chooses an
+argument.
+
 **Bounds.** The door never schedules a read. One request at a time runs a given route; concurrent
 requests wait for it (at most 12 seconds in total, then `timeout`), and a finished answer, ok or
 unavailable, answers every request for the next 5 seconds, so any number of tabs cost at most one read
 per route per 5 seconds. Nothing runs between requests and nothing is persisted. Each subprocess
 captures at most 2 MiB of stdout; an answer is at most 512 KiB (limits) or 1 MiB (Digest) and a larger
-one is `too_large`; savings shares the Digest cap. The browser refreshes Digest usage and savings
+one is `too_large`; savings and each simulation share the Digest cap, and each range and interval
+pair is its own route. The browser refreshes Digest usage and savings
 every 60 seconds while the route is visible, backing off after failures. The SDK owns that timer
 and stops it with the route; the door has none.
 
@@ -2341,11 +2181,10 @@ the code.
 ### Local HTTP object reads (#6970)
 
 A Local mounted extension may negotiate object-carrier version 5 for ciphertext GETs. It has the
-version-2 object methods and adds `objects.mint-read`; it does not carry native provider sync
-or version-4 management methods. A complete, generation-correlated `unsupported-version`
-refusal permits a fresh ordinary local negotiation within the original setup deadline. An I/O
-or malformed negotiation failure is unavailable, not legacy capability absence. Native
-activation continues to offer 4 then 3. Frame and chunk bounds are unchanged.
+version-2 object methods and adds `objects.mint-read`. A complete, generation-correlated
+`unsupported-version` refusal permits a fresh ordinary local negotiation within the original
+setup deadline. An I/O or malformed negotiation failure is unavailable, not legacy capability
+absence. Frame and chunk bounds are unchanged.
 
 `objects.mint-read` is observational, mounted-origin-only and uses the same exact immutable
 object identity as reads. Input is `{object:{namespace,opaqueKey,policyInput,payloadSha256,payloadBytes}}`.
@@ -2355,6 +2194,11 @@ values. Neither is persisted and neither grants a different origin access. The a
 binds the minted handle to the admitted reference, verified revision, epoch and live principal.
 The Remote lease pins the committed object receipt to the handle and limits its lifetime to
 at most 30 seconds. Failure uses the ordinary observational result codes.
+
+Colab uses a single mint for an exact document-current or message attachment selector on a
+mounted Local page. Negotiated batches remain limited to current document images. Only the
+explicit `http-unavailable` result from the Colab carrier selects the object-channel range
+path. A mint refusal, a failed GET or failed verification ends the read.
 
 The browser uses a same-origin GET under the exact mounted extension's `objects/read/<id>`
 route and sends `tmt-object-proof: <proof>`. Remote validates the two-part handle, expiry,
@@ -2531,14 +2375,8 @@ Version 1 supports exactly the seven calls above, with unchanged bytes. Version 
 | `objects.remove-namespace` | `namespace`                                           |
 | `objects.usage`            | `scope`: `extension`, or `namespace` plus `namespace` |
 
-Version 4 (native activation only, below) also supports:
-
-| Method           | Input members                                                                             |
-| ---------------- | ----------------------------------------------------------------------------------------- |
-| `objects.remove` | `namespace`, `opaqueKey`, `payloadSha256`, `payloadBytes`                                 |
-| `objects.list`   | `namespace`, optional `after` (an `opaqueKey`), `limit` (1 to 256)                        |
-
-These four calls require a local-extension origin; any mounted origin is denied before callback, effect or disclosure.
+Both calls require a local-extension origin. A mounted origin is denied before callback, effect
+or disclosure.
 Callers check the negotiated link's support before any of them; an unsupported call is never written on an older version. A link without the call
 link reports: "Restart Remote serve to enable this (tmt remote stop && tmt remote serve); if it still
 fails, upgrade Remote." Support comes only from the negotiated link, never an installed receipt or CLI.
@@ -2546,20 +2384,9 @@ Removal is idempotent for unknown or already removed namespaces. It commits the 
 in-flight work and retains deleted original identities; a loss after invocation is `unknown`, without replay or rollback.
 Usage is the existing ledger projection for the selected namespace or this extension, never the installation; its charge is rounded payload plus retained records and fences, plus the fixed tree base once if any namespace exists
 for extension scope, not “bytes stored”; cleanup-pending bytes stay charged until removal is confirmed.
-`objects.remove` removes the payload of the one committed original at that key whose raw digest and length are exactly
-these; a key alone never names another body. It marks the original removing, unlinks its names, then releases its
-payload and entry charge before `removed` is disclosed; the original stays as a retained tombstone (its record charge
-remains) and its identity is never executable again. It is idempotent: an absent, already removed or terminal key, and a
-namespace that is fenced or removed (whose own removal owns its rows), answer `removed`. A staging, committing or
-unknown original, or a different digest or length, is `conflict` and changes nothing. A loss after invocation is
-`unknown`; an interrupted removal is finished by its original ID before readiness, never replayed by the caller.
-`objects.list` observes at most `limit` committed originals of an open namespace in ascending key order, strictly after
-`after`; staging, unknown and terminal originals are never listed, and a fenced or unknown namespace lists nothing. It
-grants no read: a listed key is the extension's own to interpret, and reads still need their own admitted request.
-
 **Result** `{"version":1,"kind":"result","generation":<uuid>,"requestId":<counter>,"method":<method>[,"transferId":<uuid>],"ok":{...}|"error":{...}}`
 has exactly one of `ok` and `error`. `transferId` repeats the original transfer on every result and error of `begin`,
-`part`, `commit`, `status` and `discard`, and is absent for `config`, `read`, `remove-namespace`, `usage`, `remove` and `list`. `ok` carries a `result` tag:
+`part`, `commit`, `status` and `discard`, and is absent for `config`, `read`, `remove-namespace` and `usage`. `ok` carries a `result` tag:
 
 | `result`    | Further members                                                                                               | Answers                      |
 | ----------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -2569,9 +2396,8 @@ has exactly one of `ok` and `error`. `transferId` repeats the original transfer 
 | `committed` | `opaqueKey`, `payloadSha256`, `payloadBytes`                                                                  | `begin`, `commit`, `status`  |
 | `state`     | `state`: `expired`, `discarded`, `unavailable`, `unknown`, `notObserved` (`discard` answers only `discarded`) | `begin`, `status`, `discard` |
 | `read`      | `offset`, `totalBytes`, `bytes` (0 to 32,768 decoded bytes, within `totalBytes`)                              | `read`                       |
-| `removed`   | none                                                                                                          | `remove-namespace`, `remove` |
+| `removed`   | none                                                                                                          | `remove-namespace` |
 | `usage`     | `chargedBytes` (0 to 2^53-1), `entries`, `activeUploads`, `retainedIdentities` (each a `u32`)                 | `usage`                      |
-| `listed`    | `entries` (at most 256 of `{opaqueKey, payloadSha256, payloadBytes, adoptedAtMs}`, keys strictly ascending), optional `next` | `list`         |
 
 A pending `status` answer carries the actual stored expiry; a pending `begin` answer has none and never invents one.
 `config` shows the server-selected backend (`{"id","source":"default","editable":false}`), its three boolean
@@ -2584,13 +2410,12 @@ consumer's own envelope or authority.
 and a `limit` member exactly for `capacity`: `namespace-bytes`, `extension-bytes`, `installation-bytes`,
 `namespace-entries`, `extension-entries`, `installation-entries`, `active-intents`, `retained-extension`,
 `retained-installation` or `requests`. `not-found` answers only `read`; `unknown` only `begin`, `part`, `commit`, `discard`,
-`remove-namespace` and `remove`, where an effect may have happened. `next` is present exactly when more committed originals
-follow, and then equals the last listed key. No error carries message text, and none proves that a possibly published
-effect did not happen.
+`remove-namespace`, where an effect may have happened. No error carries message text or proves
+that a possibly published effect did not happen.
 
 **Admit** `{"version":1,"kind":"admit","generation":<uuid>,"callbackId":<counter>,"requestId":<counter>,"boundary":<boundary>,"context":<context>,"operation":<operation>}`
 asks the extension to decide at one boundary of one request; `requestId` is the request's own counter. `boundary` is
-`acquire` (before work starts), `effect` (before a durable change; only `begin`, `part`, `commit`, `discard`, `remove-namespace` and `remove` have one)
+`acquire` (before work starts), `effect` (before a durable change; only `begin`, `part`, `commit`, `discard`, `remove-namespace` have one)
 or `disclose` (before a result leaves). `context` states how the request actually arrived, as the service established it
 and never as a browser selected it: `{"kind":"owner-session","originId":<uuid>,"deviceId":<uuid>,"grantRevision":<n>}`
 (`grantRevision` 1 to 2^53-1), `{"kind":"mounted","originId":<uuid>}` or `{"kind":"local-extension"}`. `operation` is
@@ -2599,9 +2424,8 @@ and never as a browser selected it: `{"kind":"owner-session","originId":<uuid>,"
 For `config`, `begin`, `status` and `read` the admit `input` is the request input. For `part` it is
 `{"transferId","index","length","retained"}` with `length` 1 to 32,768, and for `commit` and `discard`
 `{"transferId","retained"}`; `retained` is what the transfer froze, `{"namespace","opaqueKey","policyInput","payloadSha256","payloadBytes"}`.
-For `remove-namespace`, `usage`, `remove` and `list`, admit input repeats the request input. Their disclose classes are
-`removed` (with no further fields; also for `remove`), `usage` (the same four projection fields as the result) and
-`listed` (`count`, 0 to 256, for `list`).
+For `remove-namespace` and `usage`, admit input repeats the request input. Their disclose classes
+are `removed` (with no further fields) and `usage` (the same four projection fields as the result).
 No callback carries the bytes of a part or of a read: a `bytes` member is an unknown member.
 
 A `disclosure` names the exact class of result about to be disclosed, with the values but never the bytes. Its `class`
@@ -2626,1821 +2450,10 @@ role, target or scope member, and `unavailable` is neither permission nor a stat
 **Origin state** `{"version":1,"kind":"origin-state","generation":<uuid>,"originId":<uuid>,"state":<state>}` announces that
 an origin is `established` or `closed`.
 
-## Backends and deploy
-
-Message framing, authentication and admission are scoped to their host driver. The `local` door and extension
-stores are implemented, as are Firestore extension declarations, deployment and sealed-document
-sync for Colab page sharing. The native Firestore **agent operation** binding below is emulator-only;
-native invite/join is implemented, while final public Core delivery alignment remains pending. The admission-service proposal and
-historical cloud conformance remain superseded. Native encryption and its automatic key lifecycle
-are independent of production enrollment. Their specification
-never enables agent access; the [historical conformance material](#proposal-cloud-conformance) is retained
-under the [superseded-authentication note](#superseded-cloud-authentication-proposal), not a shipped Firestore gate.
-Cloudflare remains proposed. Extension/page authority never substitutes for a local paired operation grant.
-
-| Backend      | Mapping                                                                                                                                                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `local`      | [Loopback HTTP](#transport-binding-loopback-http), mounted extension routes and WebSocket relay; state under the data root.                                                                                                          |
-| `firestore`  | **Shipped:** extension-scoped sealed-document sync for Colab page sharing. **Native agent binding:** invite/join, encrypted inboxes, owner responses and the one-way public Core sender; composed final acceptance remains separate. |
-| `cloudflare` | **Proposal:** Worker admission before per-machine Durable Object storage; per-namespace relay objects; bounded WebSocket delivery and device-scoped checkpoints.                                                                     |
-
-### Native Firestore agent binding
-
-`cloud_inbox` carries `cloud-hpke-v1` envelopes through the common `MessageService`, operation owner,
-Store and journal. Firebase Auth/Rules admits access to `/m/<machineId>`, separate from every `/x/`
-extension root. Confirmed native peer keys authenticate encrypted application content, not a second
-Firestore login or local browser pairing ceremony. Scope, agent allowlist, hold, current revocation and
-Core effect uncertainty retain their existing owners; cloud ingress never receives owner-browser powers.
-A verified cloud request does not require the local door's ephemeral window, session or receive-time
-freshness. That local gate is unchanged. Cloud timestamps must instead be within 60 seconds of the
-carrier document's output-only provider `createTime`; offline owner wake-up is not the freshness clock.
-An unprocessed carrier expires after `journal::RECOVERY` (30 days), with `REMOTE_CLOUD_MESSAGE_EXPIRED`.
-
-Inbox and response paths are `/m/<machineId>/inbox/<operationId>` and
-`/m/<machineId>/responses/<operationId>`. A document contains exactly `peer`, ciphertext `carrier` bytes and server
-`createdAt`. This Rules-pinned server request time is only the query/order key; the codec sanity-checks
-it within the existing 60-second band of output-only `createTime`, which alone establishes freshness.
-The operation ID is a lowercase UUIDv4. There is no chunking, manifest, plaintext fallback
-or provider-side operation authority. One carrier fits `firestore_limits::DOCUMENT_PAYLOAD_BYTES`;
-`limits::CLOUD_ENVELOPE_BYTES` is the largest conservative envelope cap below that bound. The prepared
-message cap also reserves worst-case JSON escaping/base64. Oversize refuses as
-`REMOTE_CLOUD_MESSAGE_TOO_LARGE` before a write. Rules admit only the registered Firebase uid in its
-machine inbox via its owner-written peer routing row, the receiving owner in responses, exact fields/size
-and create-only storage. Exact-ID reads require the document's peer to match the caller's routed peer
-(or the machine owner). A routed peer may also GET a missing ID (404), so observation can wait for a
-response; a non-routed uid cannot. Response listing is denied. Neither writer
-may update a carrier. Senders never delete. The receiving owner removes retained inbox/response pairs
-after journal retention; the one transport table is pruned only after that cleanup. Native enrollment creates machine/peer registrations through ordinary Auth and owner-only Rules;
-the carrier-only fixture may seed them independently. No real-project acceptance is claimed.
-The owner-written routing row is `/m/<machineId>/peers/<Firebase-uid>` with `{peer,revoked,expiresAt}`;
-create and exact GET each use one routing lookup. The local Store maps native peers to uids, revocation fences all of that peer's uid rows in the same
-operation, and at most one route per native peer is live (a new one supersedes the old). Lost or renewed
-Firebase credentials re-route from the signed native identity automatically, without a new pairing step.
-
-The driver uses ordinary Auth, HTTP, cancellation and the persistent project budget shared with native
-sealed-document sync. One shallow query of the selected machine's inbox, ordered and filtered by
-`createdAt` and document ID, covers all native peers. Each reconciliation starts with a one-document
-probe; only a full page permits follow-up pages, sized from retained transport rows and capped at
-four documents. These rows are a sizing hint, never permission to skip an unseen timestamp or ID.
-An empty idle inbox uses one query per minute, reserving one document plus the existing Rules lookups.
-Rules allow only the receiving owner to list inbox pages with a limit from one through four;
-enrollment retains its one-document limit and responses remain unlistable. Each page's retained
-REST response is bounded by its requested document count times `limits::CLOUD_PROVIDER_BYTES`.
-No collection-group scan or recursive wildcard is used. The machine query retains one completed
-provider timestamp with a 120-second overlap and a durable exact-timestamp/ID continuation after
-each durable outcome. A transient failure or capacity stop resumes that prefix; only a fully drained
-bounded reconciliation advances the completed timestamp. Enrollment has a separate checkpoint. The existing journal handles repeated IDs and effects. Store/serve
-lease ownership is unchanged: one additive `cloud_transport` table freezes exact request bytes/digest,
-response ciphertext and publication attempt before HTTP. An ambiguous create is observed at that same
-ID, never automatically re-posted or resealed. An already-attempted response publication keeps its
-grant fence and goes directly to exact-ID observation, without reserving another commit that cannot
-be sent. Its missing or failed observation remains unconfirmed. Request maxima are never refunded.
-A frozen outbox row without a durable send claim makes
-its first create directly, without a preparation GET; the usual Auth/budget/claim fence still runs.
-Changed bytes under an ID refuse. A duplicate returns
-only frozen response ciphertext. Context secrets stay in memory for the bounded in-flight call; after
-sender restart, observe the original request ID, then use a fresh signed `operation.show` request and
-new HPKE context to read the original journal outcome. The old encrypted response remains unread until
-owner retention. Recovery never repeats the dispatch effect or reuses the lost context's key/nonce.
-
-Transient network, Auth refresh, budget or Store failures before the response-publication claim
-leave the checkpoint unchanged and retry on the next bounded poll with native backoff. Once that
-attempt is durably claimed, an ambiguous or missing observation keeps its frozen reply unconfirmed
-but lets the cursor and checkpoint advance, so a later fresh signed ID lookup can reach the journal.
-The existing attempt flag survives restart; neither the mutation nor its response is retried or resealed.
-The journal preserves an internal typed distinction between an absent/foreign/expired owned read
-and a real Store failure. Only the cloud classifier consumes that distinction: the former is a
-per-document permanent refusal, the latter remains retryable. Both keep the existing
-`REMOTE_STATE_UNAVAILABLE` wire answer; no existence distinction or marker is exposed.
-`REMOTE_CLOUD_PROVIDER_UNAVAILABLE` includes sanitized `error.provider` evidence: fixed `operation`
-(`inbox-read`, `response-read`, `inbox-query`, `inbox-create` or `response-create`), numeric HTTP `status`,
-and optional `errorStatus` from the canonical Google RPC status enum. Unknown status text is omitted;
-provider body/message, token, carrier and resource identifiers never cross this diagnostic boundary.
-`REMOTE_CLOUD_DOCUMENT_INVALID` carries a closed `error.reason`: `query-shape`, `name-shape`,
-`fields-shape`, `peer-shape`, `create-time`, `indexed-time`, `time-delta`, `encoding` or `size`.
-The reason contains no provider values or identifiers. Existing
-`REMOTE_INTENT_CONFLICT` and `REMOTE_CURSOR_EXPIRED` are also per-document permanent refusals.
-Permanent malformed, undecryptable, foreign, retired-key,
-revoked or expired carriers receive one immutable refusal code in the same transport row and existing
-audit transaction. They grant no operation authority and are de-duplicated across restart; a durable
-refusal lets the checkpoint advance without stopping other peers. Where decryption provided a safe
-response context, the owner freezes and publishes a signed refusal. An undecryptable carrier has no
-response. A previously frozen accepted response is never replaced or resealed under a revoked
-context. A no-response in-flight observation ends as `REMOTE_CLOUD_UNCONFIRMED`: it may still be
-processed, so observe the same request ID and never resend. Only immutable request age reaching
-RECOVERY is `REMOTE_CLOUD_MESSAGE_EXPIRED`.
-
-`serve` composes the lease-owning native pairing service with the existing message service. One
-per-project `Projects` owner shares Auth, HTTP, budget and cancellation with native extension sync;
-explicit invite/join may sign in, while background recovery and sending never create an identity.
-A replaced persisted Firebase uid gets a new Auth owner and reuses the same runtime/budget. Existing
-extension consumers retain their old stopped identity, so another uid inherits no page membership.
-With no enrolled cloud peer, serve starts no provider polling and spends no cloud budget. Its one
-joined worker reconciles enrollment, route cleanup and the existing inbox driver; stop cancels I/O,
-joins handlers/worker and flushes the common project budget before releasing the serve lease.
-An idle machine uses one inbox and one enrollment query per minute. Each is conservatively charged
-1 read plus 2 Rules lookups: 8,640 modeled reads/day/machine, 17.28% of Spark's 50,000 reads/day,
-plus bounded hourly cleanup and descriptor renewal. These are modeled charges, not emulator wire
-counts or observed headroom. All enrollment, routing and operation traffic uses the same daily guard.
-Reopening the same Store resumes its native identity, trust, permissions and checkpoints.
-
-The public send boundary is `tmt remote message --json`, one bounded version-1 JSON document
-on stdin/stdout. `cloud_command` implements [Remote message v1](remote-message-v1.md), which owns the request and
-answer schema, including the local-only `reply` handle. `target.name` is required (1–128 UTF-8
-bytes, no controls); `target.id` may be omitted, but null or a noncanonical UUID is refused. The
-sender seals and echoes the target exactly as sent, including an omitted ID.
-The receiver resolves a bare name through Core's public `identity show`
-lookup to one live local identity; no match (`REMOTE_AGENT_NOT_FOUND`) or ambiguity
-(`REMOTE_AGENT_AMBIGUOUS`) is a durable per-document refusal. Before adoption, it freezes that UUID
-and current name in the existing dispatch intent, applies the same recipient grant, and retains the
-UUID-pinned expected-name check before effect. Recovery uses the frozen UUID, never a new name lookup.
-An explicit target UUID keeps its existing pinned path and treats the name as the expected name.
-The sender needs no directory or extra provider read. States are `sent`, `held`, `refused`,
-`unconfirmed`, `unavailable`. Core owns preparation,
-receipts and retention; `createdAtMs` is the immutable original creation time in integer milliseconds,
-identical on every repeat. A request at least `journal::RECOVERY` old refuses with
-`REMOTE_CLOUD_MESSAGE_EXPIRED` before any write; a future time beyond the 60-second skew bound refuses.
-The signed dispatch carries that same creation time; the receiver checks it again before adoption,
-so owner downtime cannot extend a queued request's lifetime.
-A repeat must retain the exact prepared bytes, including creation time, sender and expected name.
-A changed creation time conflicts with its frozen outbox row. The existing maintenance pass prunes
-sender outbox rows only past RECOVERY plus clock skew; it adds no tombstone ledger or context secret.
-Nonzero exit carries a JSON error code. Explicit/default/local selection never silently changes
-backend. Core's side is `talk --remote`. Before effect, Remote calls Core's public
-`identity show --json --expect-name=<expected-name> -- <uuid>` through the bounded subprocess owner.
-Core atomically checks the pinned UUID's current name and lifetime; active, offline and unknown
-presence all permit that identity check. `IDENTITY_CHANGED` (exit 5) maps to the durable
-`REMOTE_AGENT_STALE` refusal and `NAME_NOT_FOUND` (exit 3) to `REMOTE_AGENT_NOT_FOUND`. Invalid success evidence
-refuses with `REMOTE_CORE_UNAVAILABLE`. Never fall back to name-addressed `check`. Expected name is
-retained with frozen native intent; it is not a caller-chosen role.
-
-#### Public squad directory and original delivery reads
-
-`tmt remote squads --json` reads only the serving owner's verified squad cache;
-it performs no provider request, opens no account and starts no owner. Its exact
-result is `{version:1,machines:[{remote,status,summary?}]}` for other currently
-paired native machines. `status` is `available`, `unavailable` or `incompatible`;
-only an available row has the normalized summary from `squads.summary`. Missing,
-invalid and future-version records degrade independently, without blanking other
-machines. The source `observedAt` is retained across restart; an old observation
-or `presence` enum in it never establishes present reachability. Current grant,
-key, membership and `agents.read` filtering remain the cache owner's boundaries.
-The list is bounded to 32 machines and each summary to 64 KiB. Only its private
-control reply has a separately named aggregate bound with per-row JSON overhead;
-ordinary control frames and all encrypted carriers retain their existing bounds.
-
-`tmt remote delivery <operation-id> --remote <alias> --json` makes one read-only
-observation through the same list/send/delivery interface. Both a canonical original
-operation UUID and an explicit paired Remote alias are required. Its exact result is
-`{version:1,operationId,state,reason?}`: `state` is `queued`, `delivered`, `answered`,
-`failed`, `held`, `unconfirmed` or `unknown`, and an optional reason is a fixed code.
-No provider error text, message or final body is disclosed. `unknown` does not mean
-failed, and uncertainty never recreates an absent carrier or repeats dispatch.
-Observation of an existing attempt uses the existing project guard; refusal remains
-an error, not proof that the original operation failed. Revocation refuses fresh
-observations. The existing prepared-message send command keeps its exact bytes,
-original UUID, authority and journal; this interface creates no new ledger,
-transport, resend worker or automatic retry.
-
-#### Public native agent activation
-
-The public command discovers the existing owner-only control socket and hands the exact prepared
-bytes to the serving owner's existing finite sender. It never opens the Store, starts serve, signs in,
-enrolls, opens a browser or selects another peer. Core resolves a targeting default before preparation;
-Remote admits the same explicit/request selector and refuses `local`, a missing peer or a conflict.
-The private `cloud.message` frame has a named cap derived from the prepared-command bound; other
-control operations keep their smaller cap. Its answer wait covers the existing finite sender call;
-neither the control exchange nor a retry renews the provider budget. A stopped/absent or unsupported
-owner has a typed pre-handoff refusal. Once writing may have submitted the request, EOF, a deadline
-or malformed/mismatched answer returns `unconfirmed`, never a false pre-effect JSON error. A well-formed
-typed owner answer passes through unchanged: a definite refusal stays refused and uncertainty stays
-unconfirmed. The Sender owns this classification: a definitive provider refusal of a fresh dispatch
-keeps its typed error; once an original carrier is known present or attempted, failure of its fresh
-recovery-control observation or publication is `REMOTE_CLOUD_UNCONFIRMED`, not proof that the original
-was not sent. The Service adds no blanket claim-based override, second ledger or resend.
-The one-way public proof uses built Core and Remote plus the serving owner/inbox; the composed
-public final in the originating `tmt result` remains #4540 after reciprocal delivery is integrated.
-Real-provider acceptance remains the owner's separately authorized #4539 run.
-
-#### Pushed agent finals
-
-The receiving serve observes local Core finals only for accepted cloud dispatches in its
-existing journal. The journal's peer and operation-to-request mapping select the Core request;
-wire input cannot select another request. Each read and the final publication claim recheck
-current grant, results scope, revocation and the original recipient allowlist under the Store
-authority fence. Pending, held and unavailable work never becomes a dispatch retry.
-Permanent per-operation final refusals remain named diagnostics while later finals and other
-projects continue. Transient provider/Core failures and budget/deadline stops keep their existing
-stop behavior; an oversized final cannot hold another accepted request behind it.
-
-A retained final travels as one fresh signed request with operation `final` and payload
-`{version:1,operationId,requestId,response}`. `operationId` is the original bare Core operation
-UUID; `requestId` is the receiving machine's mapped `req_<uuid>`; `response` is the exact body.
-The carrier ID is derived from SHA-256 of LP(`tmt-cloud-final-v1`) followed by LP of the
-canonical original operation UUID: take the first 16 bytes, set the UUIDv4 version and RFC
-variant bits, and format lowercase. The destination is the originating machine's own
-`/m/<machine>/inbox/<final-id>`. Existing carrier size bounds apply; oversized finals refuse
-with `REMOTE_CLOUD_MESSAGE_TOO_LARGE`, without truncation, chunks or plaintext fallback.
-
-The source prepares this final carrier in its existing outbox before its single claimed create.
-Until that claim, a budget/Auth delay may refresh the unused HPKE context and timestamp for the
-same immutable final intent. The claim compares the exact prepared ciphertext; a displaced
-preparation cannot write. Claimed bytes never change, including after restart.
-An uncertain publication is observed by the same ID, never re-posted or resealed. No dispatch
-response document or HPKE response context is replaced. Context secrets remain in memory.
-Finals are one-way: the receiver retains its frozen local outcome for deduplication but does
-not publish an unused response document. A final therefore adds one provider carrier write.
-The ordinary inbox driver, message admission and current grant fence also receive a final;
-the local-browser path refuses this operation.
-
-Native-only `squads.summary` is one-way metadata under `agents.read`, filtered by the
-same canonical UUID allowlist as `agents.list`; it is never a Core final, agent message
-or talk grant. Its payload is `{version:1,sequence,summary}`: the positive durable
-per-source sequence prevents an older arrival replacing newer verified cache.
-`summary` is Remote's bounded [public Ops projection](../extensions/tmt-remote/rust/tmt-remote/src/squads/README.md),
-never a Core store read. Unknown fields are ignored, and peers must tolerate the
-operation being absent. Publication requires an explicit `squads.summary` advertisement
-from the existing signed native `capabilities` operation under the current read grant;
-capability observations are cached and failures back off. Provider storage proves
-publication, not receiver delivery.
-Local browsers refuse this operation. Existing native admission, current grant/member
-and revocation fences, immutable attempt recovery, project guard and cleanup apply.
-Like finals, the receiver retains its local frozen outcome without publishing a
-provider response document; no new transport, quota allowance or talk permission is added.
-After verified summary cache and sequence-watermark commit, existing guarded cleanup
-promptly deletes only the validated summary inbox carrier; failed cleanup retains its
-row. Source compaction removes only completed summary outboxes and protects active
-attempts. Sequence watermarks survive compaction; generic messages and finals keep
-their existing retention. An absent original summary carrier remains unconfirmed;
-a later fresh observation may supersede it with a newer sequence, never by recreating
-the original ID. A separate joined publisher shares the serving Service and stop owner,
-leaving inbox reconciliation available for capability exchanges.
-
-Core supplies `reply:{requestId,receipt}` with its prepared local message. Remote retains it
-only in the private sender outbox binding, alongside the destination native machine, remote
-reference and local originating identity. Neither the receipt nor that local reply object
-is included in a dispatch/final envelope, provider document, response or audit row. Old outbox
-rows without a receipt remain readable; they cannot manufacture a reply capability.
-
-Before accepting a final, the receiver verifies the pinned native signatures, deterministic
-ID and original operation binding. That original outbox row must have been claimed, must name
-this peer and a currently permitted local originator, and must remain within recovery age.
-The exact body is submitted locally with `tmt reply <requestId> --receipt <receipt> --stdin`.
-Core owns immutable acceptance, identical retries, conflicts and retention; Remote never
-writes Core storage. Replayed inbox carriers return their frozen answer without a second
-effect. A crash after Core acceptance may repeat only that exact receipt/body submission.
-`tmt result`, X and the answers view consume the ordinary local Core final, including offline
-reads after arrival. The original receiving Core remains authoritative for its agent's final.
-
-### Backend-neutral invitation lifecycle
-
-The shared `invitations` owner handles cross-person offers independently of a terminal,
-browser or provider. Its version-2 proof context is distinct from local-browser pairing
-and the existing version-1 Firestore profile. New Firestore invite/join ceremonies use
-this shared coordinator with the explicit v2 binding below; backend selection never
-rewrites a legacy code into another profile. Local native-owned browser automatic pairing is not a
-cross-person invitation or an owner confirmation for one.
-
-One offer is single-use, with a maximum ten-minute lifetime. Raw offer secrets and derived
-response keys remain memory-only and have no Debug, status, audit or error representation.
-Replacing or dropping an offer, cancellation, disconnect, refusal, expiry and completion
-clear its retained secret. An unconfirmed offer does not resume after process restart;
-confirmed membership, policy and the original receipt use the existing private Store.
-
-The shared invitation library owns `create`, `deliver`, `submit`, `observe`, `confirm`, `revoke` and
-`expire`. Its observations distinguish open, candidate awaiting owner, confirmed,
-refused/cancelled, expired and provider-outcome-unconfirmed. An uncertain provider outcome
-also identifies whether local confirmation already committed; it never claims that a
-committed member was rolled back. One finite observation is not a new mutation or an
-unbounded provider poll.
-Candidate submission holds one exact native proof and its response key in memory. Its
-first attempt publishes; an unknown answer permits only original-ID observation. It
-verifies the owner principal, frozen snapshot and receipt proof before returning exact
-receipt bytes, and creates no member or outbound connection. Receipt decoding and
-connection adoption remain separate from this proof exchange.
-
-The bounded current-offer observation includes its opaque ID, original expiry, lifecycle
-state, local-confirmation knowledge and provider cleanup observation (`not requested`,
-`acknowledged` or `unconfirmed`). Reading it performs no provider call or retry. A failed
-physical withdrawal preserves logical cancellation/expiry and reports unconfirmed cleanup;
-a stale cleanup acknowledgment cannot update a replacement offer. Durable provider cleanup
-queues remain with the backend adapter, not this memory observation.
-
-A backend supplies bounded offer/candidate/receipt exchange and route-publication
-capability. It carries opaque backend references and authenticated provider-principal
-evidence, but neither owner consent nor a grant. Authentication of the provider principal
-and native possession are separate checks. Display names, aliases and provider uids never
-establish member identity, owner authority or an association between machines.
-
-For version 2, the enrollment transcript is u32-big-endian byte-length framing over, in
-this exact order: UTF-8 `tmt-invitation-v2`, `enrollment`, backend identifier, opaque backend
-reference bytes, authenticated owner-principal bytes, canonical owner UUID, 32-byte owner
-public key, canonical offer UUID, 16-byte server nonce, decimal issued-at milliseconds,
-decimal expiry milliseconds, canonical candidate machine UUID, 32-byte candidate public
-key, authenticated candidate-principal bytes, UTF-8 display name and 16-byte candidate
-nonce. The backend identifier uses the canonical lowercase extension-name grammar. The
-complete framed transcript fits the existing enrollment-byte bound. UUIDs and keys use
-the existing strict canonical validation; times are exact integers below 2^53. The
-candidate differs from the owner, and its display name uses the existing device-name
-bounds. Provider references/principals are nonempty opaque bytes, not URLs or names to
-resolve later.
-
-The invitation code contains 128 bits of entropy. HMAC-SHA256 under that secret covers
-the exact transcript. Native Ed25519 possession signs the existing framed
-`tmt-device-pair-possession-v1` input containing that transcript and MAC; Ed25519ph is not
-substituted. The response key and receipt proof retain the existing distinct
-`tmt-device-pair-response-key-v1` and `tmt-device-pair-response-v1` framing. Four comparison
-words retain the existing candidate-key fingerprint algorithm. A verified MAC and native
-signature admit a candidate for comparison; they do not create a member or a grant.
-
-Pin the first verified candidate and its exact transcript. A second candidate or a
-changed snapshot cannot replace the pinned one. Confirmation is an admitted local-owner
-action over that snapshot and comparison result; terminal and paired-owner-browser
-confirmation share the same transition owner. A normal user, mismatched comparison,
-JSON/agent command, cancellation, disconnect, expiry or revoked owner cannot supply that
-consent. Competing confirmations result in at most one committed receipt and first
-member-machine association. New invitation confirmation refuses talk/hold/agents policy
-options and first persists M1's grant with sending off and direct delivery. Keep the
-separate default-no sending question for both candidate and reverse confirmation. An
-explicit owner yes applies sending-on through the member-policy writer immediately after
-the sink in the same transaction; no answer or EOF leaves sending off. The receipt always
-serializes the resulting persisted grant. This choice is not an enrollment policy field.
-
-The designated paired owner browser may present that same candidate through
-`remote.invites.pending` (read, `{}`) and `remote.invites.confirm` (effect). These use
-ordinary signed owner-browser Session admission, never agent scope or a browser-admin
-credential. Read and effect recheck the exact key/origin, live grant/Session, current
-member and local designation; a previous read grants no effect lease. The read returns
-`{state:"none"}` or `state:"current"` with `offerId`, `expiresAtMs`, `phase`,
-`localConfirmationKnown`, `cleanup` and `candidate`. The candidate is null except while
-awaiting the owner; then it contains only `clientId`, `name`, four `words` and the
-canonical 32-byte base64url `snapshot` digest. No code, response key, principal or
-provider locator is disclosed. Unavailable current observation refuses with
-`REMOTE_INVITATION_UNAVAILABLE`.
-
-The effect input is exactly `operationId`, `offerId`, `snapshot`, `matched` and optional
-`sending` (default false); a rejected comparison cannot enable sending. The envelope ID
-must equal `operationId`. Adopt that original in the existing management journal with
-M2's actor-member binding before entering the coordinator. Within the existing
-StoreConfirmation writer, bind the original intent to the frozen candidate and settle
-its public invitation outcome in the same transaction as the invitation confirmation
-record, member and grant. The management result contains only an `invitation` with
-`offerId`, `clientId` and `state` (`confirmed` or `refused`); confirmed outcomes also carry
-`memberId` and persisted `sendingEnabled`. Explicit decline is a committed decision
-without a new member. Proven no-effect failures (including unavailable/stale offers,
-a terminal winner or a writer refusal with successful rollback) settle `refused`
-with their code in one IMMEDIATE transaction. `REMOTE_INVITATION_DECIDED` means another
-owner decision already won. Only commit/rollback uncertainty remains `unknown`;
-publication failure after a recorded decision preserves that original outcome.
-`remote.management.operation` reads the original after Session
-reopen, without another confirmation. A new operation cannot claim a terminal winner.
-
-The same signed owner-browser path exposes `remote.invites.create` and
-`remote.invites.cancel` effects and the fixed `remote.invites.list` read. They add no
-authority, transport or ceremony. Create accepts exactly `{operationId}` and uses the
-current configured owned Remote/project selection; there is no wire selector. Its
-UUIDv4 envelope ID equals the operation ID; a distinct UUIDv4 identifies the offer,
-leaving the existing confirmation original namespace intact. The shared coordinator reserves
-metadata and settles the adopted original in one Store transaction before publishing.
-The committed result is `{invitation:{offerId,state:"created",expiresAtMs}}` with
-`sessionEnded:false`; `created` describes the local reservation, never provider delivery
-or completed enrollment. History carries the current phase.
-Create refusals are bounded to `REMOTE_INVITATION_BUSY`, `REMOTE_INVITATION_CAPACITY`,
-`REMOTE_INVITATION_STOPPED`, `REMOTE_INVITATION_UNAVAILABLE`,
-`REMOTE_MANAGEMENT_READ_ONLY` and `REMOTE_INTENT_CONFLICT`; an already-committed
-creation returns that committed original rather than being refused.
-
-Only the first creating response may additionally contain
-`secret:{code:string,link:null|string}`. The code is the unchanged native v2 carrier;
-a link is returned only from the existing verified publication. That response is
-`Cache-Control: no-store`. No secret or private link is included in a held/approved
-replay, durable receipt, recovery, history/list, log, audit or Firestore row. An identical
-adopted request or `remote.management.operation` reads only the immutable metadata
-original: it never recreates or redelivers the secret after a lost response. A fresh
-invitation requires an explicit new action. CLI and browser use the same code presenter,
-coordinator, confirmation sink, reservation and existing reconciliation worker.
-
-Cancel accepts exactly `{operationId,offerId}` and adopts that immutable intent before
-acting. Its committed `result.invitation` contains `offerId`, `state` (`cancelled` or
-`not-active`) and the corresponding bounded `code` (`REMOTE_INVITATION_CANCELLED` or
-`REMOTE_INVITATION_NOT_ACTIVE`). Unknown, terminal or uncertain locally committed offers
-are idempotent no-ops. Cancellation never rolls back membership or a confirmation.
-Current designation/key/origin/live Session/member/grant admission is rechecked before
-mutation and disclosure. Private control and non-browser grants do not expose these
-operations.
-
-List accepts exactly `{cursor:null|string}` and returns
-`{remoteId,invitations,nextCursor}` for the current Remote only. Pages contain at most
-50 metadata rows: `offerId`, `issuedAtMs`, `expiresAtMs`, `state`,
-`localConfirmationKnown`, and `cleanup`. State uses the current-offer phase names plus
-`interrupted`; cleanup retains its existing observation meanings. No code, words, key,
-principal or provider locator is stored. Terminal metadata is retained for seven days,
-with a hard 200-row bound; prune oldest terminal rows first and never evict an active
-offer. Opening the serving Store after a restart marks unfinished offers `interrupted`;
-no code or unconfirmed offer resumes. History is an observation and grants nothing.
-
-The first coordinator decision wins. When the browser wins, the terminal's word or
-sending prompt stops waiting for keyboard input, reports the actual original outcome
-and exits without another confirmation. Local confirmation and receipt delivery remain
-distinct; the existing worker retains publication/recovery within the original expiry.
-The browser Invites page reads on entry or explicit refresh, never creates a second
-offer or poller, and presents separate unchecked comparison and sending choices. A lost
-answer retains the original operation ID for lookup; navigation or reopening never
-resends that decision. Terminal-only and local automatic-browser pairing remain separate.
-
-Durable confirmation opens one existing Store IMMEDIATE transaction, rechecks authority
-and the frozen invitation/candidate, inserts the member and first grant through the M1
-transaction sink, and saves the immutable original receipt and policy in that same
-transaction. No second database opener, nested transaction or backend-owned grant writer
-is introduced. Provider publication happens after the transaction and outside its lock.
-A typed definite refusal requires proven no-commit or successful rollback and terminates
-the offer. A commit or rollback uncertainty remains original-journal observation-only;
-it cannot be reported as a definite refusal or retried as another confirmation.
-Publication observations and acknowledgments apply only to the unchanged captured
-snapshot; sending-off retains receiving routes, while revoke/removal uses the existing
-route cleanup owner.
-
-A lost provider-write answer preserves the original publication identity and becomes
-observation-only; it never authorizes a new effect or another candidate. An exact matched
-candidate can recover only its original receipt through the retained proof and original
-expiry, not a regenerated grant or current mutable policy. Receipt proof authenticates
-its exact stored bytes. Failed or unknown provider cleanup does not turn logical expiry
-or revocation into authority.
-
-For Firestore version 2, confirmation captures the route/member/token snapshot in that
-transaction. Route publication only wakes the existing desired-route worker for an
-immediate flush and reports unconfirmed. Observation uses its existing Store publication
-acknowledgment, matching the captured member, generation, token hash and revocation; a
-late acknowledgment cannot cover a renewal. There is no new Rules read, publication
-ledger, poller or coordinator route retry. The existing idempotent desired-route flush
-remains the sole route writer. Receipt publication waits for that acknowledgment only
-within the offer's original remaining window. A route acknowledgment after expiry cannot
-publish a receipt: status remains locally confirmed with an undelivered receipt. Owner
-guidance is to remove this member and send a new invite; expiry alone does not roll back
-the locally committed member or grant.
-
-Old short-lived Firestore codes retain their original decoder, owner/native binding,
-remaining expiry and original-receipt recovery. They cannot be interpreted by another
-backend, extended to a new lifetime or treated as version-2 proofs. Version/profile
-selection is explicit; unknown versions/backends refuse rather than falling back.
-
-### Native invite and join
-
-`tmt remote invite [--remote <name>]` selects an owned deployment and prints a private one-use,
-ten-minute code, always available as the fallback. When the selected owned deployment has a verified
-published instructions capability, the same event also prints `https://<verified-host>/join#<code>`.
-The fragment is the exact same private v2 carrier, including native pin and original expiry;
-it is not the public configuration `/pair#descriptor`. Dedicated sites use their verified origin.
-Existing deployments offer the link only after an owner redeploy publishes these assets and route;
-the CLI never prompts for, probes or performs that redeployment. Missing, incomplete, superseded or
-older publication evidence leaves the code usable without a link.
-
-Remote owns the standalone `/join` document and its static resources independently of Colab.
-Its first synchronous script erases the fragment from history before loading any resource; a failed
-erasure leaves copy disabled and loads no resources. No secret enters query/path, HTTP, logs,
-history state, cookies or persisted browser storage. The bounded private carrier remains in the
-current page interaction only, cleared on expiry, replacement or departure. Explicit Copy supplies
-`tmt remote join <code>`; opening, prefetching or initializing this instructions page performs no
-Auth, provider call, enrollment, confirmation or grant. It uses no third-party resources, a
-no-connect CSP, `no-store` and `no-referrer`. The page explains the ten-minute lifetime, four words
-and owner confirmation. Malformed, unsupported or locally expired carriers disable copy; local
-parsing cannot establish cloud availability, reuse or successful withdrawal. Only native join
-verifies that status, and uncertain cleanup is never described as cloud cancellation.
-
-`tmt remote join <code>` validates its public project configuration and pinned native
-owner UUID/key. Both terminals show the same four key-fingerprint words. The owner answers
-`Do the words match? [y/N]`, then `Let <person> send messages to your agents? [y/N]` in the same
-ceremony. Both default to no. No grant or route exists before explicit word confirmation. Sending
-defaults off and requires the second answer or later `tmt remote members sending <member-id> on`.
-After verifying the authenticated receipt, the joiner answers one
-`Let <owner> send messages to your agents? [y/N]` question in that same ceremony, also default no.
-Its receiving grant, reverse recovery hash and connection commit together. The joiner registers
-its mailbox using the confirmed inviter and publishes the reciprocal route before reporting
-connected. Both terminals print the saved Remote reference; no second code or ceremony is used.
-A legacy project peer without a saved reciprocal connection may need a machine-row discovery read.
-An absent row is observed at most once per 24 hours, including across restart, using a private
-project/peer negative checkpoint. It never supplies authority or advances an inbox/enrollment
-cursor; after expiry, a present row still has to pass the native pin/descriptor checks.
-Talk/revoke resolve an exact client UUID or a unique active person name; duplicate names require the
-UUID. JSON, CI, agent and noninteractive invocation never consent. Ctrl+C cancels the active invite
-and erases its secret. Neither command opens a browser or creates a local-browser session.
-
-A new code explicitly selects version 2 and carries the public Firebase configuration,
-Firestore project reference, authenticated owner uid, owner UUID/key, offer UUID, nonce,
-issued-at/expiry and 128-bit secret. The configuration project equals the bound reference.
-Before using it, the joiner verifies the registered native pin and descriptor revision,
-and matches the machine row uid to that owner principal. The enrollment transcript is the
-shared version-2 framing above, including the candidate native UUID/key, authenticated uid,
-name and nonce. Old version-1 codes retain their distinct decoder/transcript and remaining
-lifetime. Firestore never stores either profile's secret. HMAC, Ed25519 possession,
-fingerprint and response-proof primitives retain their existing algorithms.
-Before the candidate's first provider call, the existing private Connection atomically
-claims the exact signed v2 request and context. A restart with the original code restores
-that claim as observation-only, including when no provider row is visible. It does not
-replace a confirmed connection's pin, uid or policy. After receipt authentication, one
-Store transaction consumes only that matching claim and adopts reverse membership,
-optional local sending consent, route/token and connection. A repeated original cannot
-reapply policy or restore revoked authority. No raw code, gate or response key is persisted.
-
-The mailbox is one create-only collection `/m/<machine>/enroll`: `<offerId>` holds a candidate,
-`<offerId>-response` the owner's receipt. Responses contain only `{uid,kind,body,createdAt}`.
-Candidates carry those fields plus `token` (32 bytes) for a join, or `token` and its canonical
-native `peer` for a reroute. Rules bind the candidate uid to `request.auth.uid`, exact kinds/UUIDs,
-bounded bytes and server request time.
-Before exposing a code, the owner creates `/m/<machine>/invites/<offerId>` with
-`{tokenHash,expiresAt}`. For v2, the join token is HMAC-SHA256 under the code over LP of
-`"tmt-invitation-gate-v2"`, backend, reference, owner principal, owner UUID/key, offer UUID,
-nonce, decimal issued-at and expiry, using the exact context bytes. Legacy v1 retains LP of
-`"tmt-cloud-invite-token-v1"`, project, owner UUID and offer UUID. Only SHA-256 of that token is
-stored in the invitation; it is neither the raw code nor its enrollment MAC/response key.
-A join requires its matching unexpired gate. The owner attempts gate deletion when the ceremony ends
-(confirm, refusal, cancellation or expiry). Cleanup is best-effort and never replaces the ceremony's
-result; expiry refuses logically even when cleanup cannot reach the provider. These owner-only gates
-have no client update capability. Only their machine owner may list them, with limit one for
-bounded expiry cleanup; an ordinary signed-in stranger cannot read or list gates.
-Only the owner lists (limit one), writes responses or deletes; a caller can GET its own exact row or
-a missing row. Kind and offer correlation are bound by the verified transcript. A competing, expired,
-cancelled or reused code refuses. An identical confirmed candidate may observe only its original
-receipt before the original deadline; this cannot create another grant. No offer secret or derived
-response key is persisted. Immutable enrollment rows are retained at most until bounded hourly
-cleanup observes them older than 24 hours. The same hourly maintenance pass also queries this
-machine's gates by `expiresAt <= now`, in expiry order with limit one, and deletes at most the
-existing operation cap. Strict gate admission precedes deletion; live or foreign-machine gates
-are never selected. A failed or ambiguous deletion stops the pass; a later pass observes the
-remaining documents rather than blindly retrying. Gate collection is best-effort: a denied or failed
-query/delete never stops enrolled reconciliation or local receipt pruning, and its hourly attempt
-is recorded even on failure. Query/deletion uses the shared native Auth/runtime/budget and call deadline; logical invite expiry remains ten minutes even offline.
-No enrolled peer still means no provider polling. Before a new explicit `tmt remote invite`, the
-same bounded gate-only cleanup runs best-effort without blocking the new ceremony on failure.
-If a first invite was interrupted before any peer enrolled, its stale gate is collected by that
-next owner action; a project never invited from again keeps only a logically expired, harmless gate.
-
-Machine metadata `/m/<machine>` is created under its locally generated UUIDv4. Its exact fields
-are `{uid,authenticationKey,descriptor}` plus optional immutable `invitingOwner` (canonical UUID,
-not itself). A create requires `request.auth.uid == uid` and either the admin-owned
-`/owners/<uid>` allow-list whose stored `machine` equals this machine UUID, or an unrevoked,
-unexpired `/m/<invitingOwner>/peers/<uid>` route whose `peer` is this new machine UUID. Anonymous sign-in alone authorizes no agent-talk write.
-Only the stored uid may update the descriptor; it cannot change uid, key or inviter provenance,
-including old absence. Any authenticated caller may GET an exact machine row; there is no machine
-list/delete. Both participants check the fetched key against the native/invite pin; a conflict
-returns `REMOTE_CLOUD_MACHINE_CONFLICT` and is never overwritten.
-
-The inviter alone may move a child's uid after verifying its native-signed reroute. Rules check
-that `/m/<invitingOwner>.uid == request.auth.uid`, that only `uid` changes, and that `getAfter` of
-the inviter's new-uid route is live, unexpired and bound to the child UUID. Route publication and
-the child's uid-only masked update commit together; a route already live also satisfies Rules.
-The key, descriptor and provenance stay unchanged. An uninvited owner's uid has no client update
-exception: recovery belongs to the explicitly [authorized deploy](#authorized-deploy).
-Peer-route CRUD stays with the stored owner; each row has exact `{peer,revoked,expiresAt}` fields.
-
-Confirmation atomically persists the grant, exact receipt/proof, native trust, reroute-token hash
-and pending uid route in the existing Store. The receipt carries `rerouteToken`, authenticated by
-its existing response proof: HMAC-SHA256 under the response key over LP of
-`"tmt-cloud-reroute-token-v1"`, project, owner UUID and native peer UUID. The joiner keeps only
-this distinct capability in its private connection, not the code or response key. The owner writes
-`/m/<machine>/reroutes/<peer>` with `{tokenHash}` alongside routes; revoke deletes it in that same
-publication. A reroute create requires the matching capability hash as well as the new uid.
-The reciprocal capability is HMAC-SHA256 under that same verified response key over LP of
-`"tmt-cloud-reroute-token-v1"`, `"reverse"`, project, joiner UUID and inviter UUID. LP is the existing
-u32 big-endian byte-length framing with UTF-8 parts; the forward profile stays unchanged. The
-explicit direction part separates the frames even when UUID roles swap. The inviter saves its
-reverse connection/token in its confirmation transaction; the joiner saves the reverse hash with
-its reciprocal grant/route. Existing transcript/receipt proof checks precede both commits, and
-the response key is cleared afterward on success or error. Neither code nor response key is kept.
-Old private connections still parse unchanged; pre-token test pairings need one re-pair. They
-predate deployable native agent-talk Rules, so this compatibility exception has no production peers. Cloud publication runs outside SQLite and acknowledges only an unchanged
-snapshot. Local revoke disables authority at the existing effect fence and marks every historical
-uid route for cleanup in the same transaction. Offline cloud cleanup stays visibly pending; it never
-restores local authority. Confirmed state, native keys and policy survive reopen/upgrades. An
-unsupported saved connection version refuses with `REMOTE_CLOUD_UPGRADE_REQUIRED` and
-`This connection needs a newer Remote. Run tmt upgrade; your pairing is kept.`
-
-A changed sender uid creates `<rerouteId>` in the same mailbox with `kind=reroute`. Its confirmed
-native key signs `{machineId,owner pin,peer,new uid,generation,timestampMs}`; the sender reserves
-its increasing counter durably before signing. Rules bind the writer to the new uid and require
-the peer's reroute token; native signatures and generation checks remain with the existing receiver. The owner checks
-signature, pin, current non-revoked/non-expired grant, generation strictly greater than stored, and
-timestamp within 60 seconds of provider createTime. It atomically replaces the live uid route and
-writes `<rerouteId>-response`, signed over the exact request and ID. Old-generation replay cannot
-roll back; substitution under another uid fails. No challenge document, extra confirmation or new
-code is needed. Exactly one uid per native peer is live; all former uids lose carrier access.
-
-### Superseded cloud authentication proposal
-
-The shared cloud admission, Firestore admission service, Cloudflare device proof and cloud-conformance
-sections below retain historical proposal material. Native operation encryption is specified separately. Their
-paired-device projection, custom-token challenge and stacked envelope checks are superseded
-by [one gate per host driver](#host-driver-authentication), not shipped Firestore authentication.
-Do not implement them as an extra gate. Retained bounds, integrity, uncertainty and no-effect
-requirements are not permission to enable cloud agent operations. Shipped layer-1 composition,
-deployment and sealed-document transport below are unaffected.
-
-### Proposal: shared cloud admission
-
-**Authentication superseded:** see the [historical proposal status](#superseded-cloud-authentication-proposal).
-
-A deployment has a stable Remote-generated UUID and separate operation and extension namespace
-roots. Only paired owner devices reach the operation root. Non-owner extension principals reach
-only their admitted extension namespaces, as defined by the
-[extension channel API](#extension-channel-api); neither an extension credential nor page membership
-grants operation access.
-
-The owner machine connects outward using a deployment credential restricted to its machine and
-connector role. The edge authenticates that connector separately from device traffic; no device or
-extension route can publish admission records or machine responses. Neither cloud service holds the machine
-encryption private key or a device private key, calls core, or owns Remote's authoritative journal.
-
-Remote publishes an edge admission projection containing the machine/window IDs, device ID,
-public key, kind, origin, profile, grant revision, disabled state and expiry. Only the machine
-connector writes it. Projection updates never decrease revisions; a disabled tombstone cannot become live
-again. A projection also has a provider-time lease of at most 60 seconds, renewed automatically
-while the machine is connected. Missing, expired or conflicting projections refuse admission.
-Stop, revocation or narrowing ends the applicable edge connection/subscription when observed.
-Propagation can lag; edge acceptance never substitutes for a live local grant.
-
-Before adoption, the machine authenticates the cloud carrier, decrypts it and verifies the enclosed
-[signed envelope](#signed-envelopes), including exact header agreement. It applies the existing
-grant, timestamp, session, sequence, scope, operation and replay admission under its authority lock,
-then the existing [durable adoption](#durable-log-append-subscribe-and-ack) and
-[effect fence](#dispatch-hold-and-uncertainty). A stale projection, valid provider credential,
-storage notification or encrypted upload cannot waive any check. Disconnected machines cannot
-accept new operations; expired session/time evidence must be recovered, never turned into an
-offline send queue.
-
-The edge applies the existing [abuse budgets](#browser-use-and-audit) as admission ceilings,
-carrier byte bounds and bounded temporary storage before forwarding; the machine keeps the
-persistent authoritative counters. Physical chunks do not allocate new logical-call budgets. An
-upload or document receipt is transport evidence only. Operation acceptance requires the machine's
-authenticated response. Backends cannot mint log cursors or acknowledge the machine stream: checkpoints carry the encrypted signed `ack` control,
-and listeners/WebSockets carry responses to encrypted signed `subscribe` controls. Catch-up,
-retention, isolation and no-resend behavior keep their existing definition owners. Switching
-backends preserves logical IDs and exact intent, never creates a new operation. Idempotency
-compares the decrypted logical operation and exact payload bytes, not randomized ciphertext.
-
-### Proposal: Firestore Auth and Rules
-
-**Authentication superseded:** see the [historical proposal status](#superseded-cloud-authentication-proposal).
-
-Remote deploys an HTTPS admission service, Firebase Auth and default-deny Firestore Rules. A paired
-device obtains a Remote-scoped custom token through a possession challenge, then uses Firebase Auth
-to access the deployment; this is automatic transport authentication, without another user sign-in
-or pairing. The service pins the device key from the live projection and issues a single-use
-128-bit random challenge, valid for at most 60 seconds. The device signs LP(`tmt-cloud-auth-v1`) ||
-LP(deploymentId) || LP(machineId) || LP(windowId) || LP(clientId) || LP(origin) || LP(raw challenge).
-The service checks the signature and matching live projection before consuming the challenge.
-Browser HTTP Origin must equal the pinned origin; CLI traffic has no HTTP Origin and signs `cli`.
-Failed challenges disclose no machine/device inventory and obey the unauthenticated abuse bound.
-
-The Auth UID is the device's `clientId`; trusted token claims bind deployment, machine and grant
-revision. The issuer alone supplies those claims. Rules recheck the corresponding live admission
-document on every request, matching the authenticated UID and claims; a refreshed token, cached
-claim or ordinary Firebase user cannot restore expired/revoked access. Clients cannot write Auth
-claims, admission projections, upload permits or response records. Rules do not verify Ed25519 or
-HTTP Origin; the service checks device proof, and the machine independently checks every envelope.
-
-Before each upload, the admission service verifies the signed carrier header, encapsulation,
-ciphertext length/digest and live projection, and reserves quota. It creates a permit scoped to that
-exact carrier digest and device with a 60-second upload deadline. A repeated permit request for the
-same carrier returns that permit without allocating storage again. The permit authorizes only a
-bounded create-only manifest and its fixed number of chunks, not operation adoption. Quota includes
-incomplete uploads; refusing or expiring one creates no hidden queue.
-
-Rules admit only that device's permitted machine inbox path, exact permit fields, chunk indexes and
-sizes, and server-time creation/expiry fields. Chunks contain at most 256 KiB of decoded ciphertext;
-the manifest has at most 8 KiB of metadata and is created last. The permit fixes the total decoded
-length and chunk count, using the effective carrier bound below. The machine assembles only a
-complete manifest, checks every chunk and the signed ciphertext digest, and refuses truncation,
-extra chunks or conflicting bytes before decryption. This chunking is transport framing, never a
-second logical operation. Provider document limits must also pass deployment validation.
-
-Only the scoped connector writes machine responses; clients read only their own response path.
-Responses use the same bounded manifest/chunk framing. Queries are constrained to that device's
-path, never a deployment inventory; expired/incomplete uploads are reclaimed within the temporary
-storage quota, with logical expiry enforced before access even when provider TTL deletion lags.
-Snapshot listeners deliver ciphertext, not authoritative operation state. Device checkpoint writes
-are bounded create-only encrypted controls for machine verification, not edits to a trusted cursor. Extension collections
-and blob paths have their own declared admission and no overlap with these roots.
-
-[Server SDK access bypasses Rules](https://firebase.google.com/docs/firestore/security/rules-conditions),
-so the admission service and connector also require separately scoped IAM credentials. No Admin
-credential reaches a client. The deploy plan accounts for required service access rather than
-claiming Rules protect privileged code. A refresh failure stops transport; reconnect recovers
-owned state through a fresh signed session, without resending work.
-
-### Shipped: layer-1 composition
-
-The composition below is shipped and is not part of the superseded admission-service proposal.
-In the `sharing` profile, Remote builds `firestore.rules` from text it owns (`rules_version`,
-the native `/m/{machine}` agent-talk namespace, one `match /x/<extension>` wrapper per extension
-of the plan, a default deny) and each extension's admission fragment, which it tokenizes and
-rebuilds, never splices. The native policy comes from the same generated-cap artifact used by
-carrier and enrollment qualification; extension fragments cannot replace it or escape their wrapper.
-The exact composed bytes are covered by the deployment's Rules digest and existing authorization.
-The full human plan names the native namespace and its bounds; JSON retains the existing Rules digest.
-A fragment holds only nested `match` and `allow <methods>: if <condition>`
-statements over an allow-list of request and document fields, operators and methods. Field/index
-postfix access includes `request.auth.token.firebase.sign_in_provider`; `+` supports string-ID
-composition without type checking. Nested match wildcards can compare document fields and enclosing
-wildcards. `request.resource.id`, `request.query` and unbound or reserved wildcards are refused;
-`matches` requires a literal pattern. Composition does not prove runtime membership or
-declared-collection coverage: extensions verify those semantics in their emulator. `function`, `let`,
-`path()`, bare `get`/`exists`/`getAfter`/`existsAfter` and absolute path literals are refused: Rules can
-reach outside the wrapper through interpolated or concatenated path strings, and a user function can
-shadow a built-in. Reads of the extension's own
-documents use the macros `ext.get`, `ext.exists`, `ext.getAfter` and `ext.existsAfter`, which expand to a fixed
-`x/<extension>` prefix. A condition must refer to `request.auth` or document data: `if true`, constants and time-only
-conditions are refused. A recursive wildcard is allowed only inside the wrapper. Indexes come from the plan as
-per-collection field overrides and declaration-derived collection composites: sorted equality scope fields,
-then the declared sequence field ascending, cover stream reads with or without a cursor. Equality-only page
-interests and discovery (optional sequence equality, document-name order) use Firestore index merging.
-The canonical composite union is digest-bound and deduplicated across extensions by collection ID and ordered
-fields; no extension-specific field names are built in. TTL is written only when the target provisions it.
-Either more than 200 single-field configurations or more than 200 composites without billing is refused as
-`too-many-index-configs`, with no artifact (limits checked 2026-10-14). Native inbox and enrollment
-queries use the automatic collection-scope `createdAt` ascending index and its same-direction
-`__name__` suffix; they require no composite. The superseded admission-service policy above
-is not deployed.
-
-### Proposal: Cloudflare Worker and Durable Objects
-
-**Authentication superseded:** see the [historical proposal status](#superseded-cloud-authentication-proposal).
-
-Only the Worker is publicly reachable. It checks exact route/framing, byte and rate bounds,
-browser Origin (absent for `cli`), live admission projection and the device signature over the
-carrier before forwarding. Unknown, unsigned, expired or revoked operation traffic receives the
-generic pre-auth refusal; syntactically valid ciphertext alone grants nothing. Verification must
-conform to the existing strict Ed25519 profile; native Worker crypto availability is not proof of
-its strict-refusal semantics.
-
-A per-machine Durable Object isolates bounded transport inbox/outbox state and per-device
-connections. Connector authentication is restricted to that machine and is separate from paired
-device proof; only the connector publishes admission projections and responses. The object never
-decides operation authority, decrypts operation payloads or executes core. HTTP/WebSocket success
-means delivery only. Connection admission grants no session or scope, and each application frame
-passes the same checks. Missing projection leases, quota exhaustion and storage failures refuse
-rather than queue invisibly. Invalidating a device projection closes its subscriptions.
-
-Relay objects and blob bindings are separate per declared extension namespace. The
-[extension admission hook](#extension-channel-api) applies to append, subscription, objects and
-awareness before relay effects; an unavailable hook refuses. A shared-page user cannot reach the
-operation object through relay credentials, a namespace alias or a Worker fragment.
-
-### End-to-end operation encryption
-
-**Implemented library and key lifecycle:** native machine-to-machine descriptor sign/verify,
-request seal/open and request-bound responses. Native invite/join and the one-way public sender
-compose the Firestore driver; composed public final acceptance and browser interoperability remain separate work.
-Browser enrollment remains deferred to its existing proposal.
-Edge admission remains deferred; never add another Firestore authentication gate.
-
-The fixed carrier profile is `cloud-hpke-v1`, using
-[RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html) base mode: DHKEM(P-256, HKDF-SHA256)
-(`0x0010`), HKDF-SHA256 (`0x0001`), AES-128-GCM (`0x0001`). There is no negotiation, plaintext
-fallback or Ed25519-to-ECDH secret conversion. The existing Ed25519 machine key remains the pinned
-authentication identity; Remote generates a distinct P-256 machine encryption key and keeps its
-private material under its existing owner-only state policy. Extension content keys remain
-extension-owned.
-
-The public descriptor is exactly `{version,profile,machineId,keyId,revision,publicKey,notBeforeMs,
-expiresAtMs,signature}`. Version is 1, profile is `cloud-hpke-v1`, keyId is a Remote-generated
-UUID, revision is positive and validity times are JSON integers with notBeforeMs < expiresAtMs.
-PublicKey is the RFC 9180 uncompressed 65-byte P-256 point, strictly validated and encoded using
-the existing base64url rules. The machine signs LP(`tmt-cloud-key-v1`) followed by LP of each
-preceding descriptor value in field order, using decimal integers and the raw public-key bytes.
-The sending machine verifies that signature with the receiving machine UUID and stable Ed25519
-authentication key pinned by the proposed cross-person pairing ceremony, machine/profile/time
-agreement and a nondecreasing persisted revision before
-using the encryption key. Equal revisions must have identical descriptor bytes. A backend cannot
-replace the trust root or authorize a key downgrade.
-
-The machine atomically persists a new key/revision before advertising it and refuses retired key
-IDs for new carriers. Keys are valid for 30 days and renew automatically 7 days before expiry,
-on serve start and the existing door maintenance callback, without a new worker or timer. Previous
-keys remain available until signed expiry plus `journal::RECOVERY`, only to open a carrier whose
-trusted provider `createTime` fell inside that descriptor's validity. A carrier created after expiry
-refuses. Advertising and sending still require a currently valid descriptor. Three retained keys
-cover the 30-day lifetime, 7-day renewal lead and 30-day recovery bound; old two-key v1 rings read unchanged.
-An owner offline past expiry renews before cloud traffic on its next serve start. A sender given an
-expired descriptor receives retryable `REMOTE_CLOUD_DESCRIPTOR_EXPIRED`; neither side needs a user
-step. Failed renewal preserves the prior admitted state and fails cloud crypto closed at expiry,
-without changing the authentication key or local grants. The private version-1 keyring and exact
-nine-field descriptor remain readable across upgrades; the compatibility fixture is frozen pre-change
-v1 bytes, not evidence of a prior release. A future unsupported version refuses with
-`REMOTE_CLOUD_UPGRADE_REQUIRED`, without resetting trust or suggesting re-pairing. Lost or
-compromised authentication keys require pairing again; an authenticated encryption-key rotation does not create another device identity or grant.
-Withholding a newer descriptor can cause refusal, never a bypass. This static recipient-key
-profile makes no forward-secrecy claim after recipient-key compromise.
-
-The native sender signs with its stable Ed25519 authentication key registered as the receiver's
-peer/client ID, never a browser key or Firebase uid; `origin` is `cli`. The recipient machine is
-bound by the signed envelope. The signed intent carries the target agent UUID; the common
-admission/Core seam owns its authorization. This codec grants nothing and adds no replay ledger.
-
-A request/control carrier is exactly `{version,profile,keyId,header,enc,ciphertext,signature}`.
-Version/profile are 1/`cloud-hpke-v1`. Header contains exactly the enclosed envelope's fields
-from version through operation, excluding payload and signature. Let `H` be that envelope's
-[canonical signature input](#signed-envelopes) through operation, without its final payload digest;
-all existing field/encoding rules apply. `enc` is the 65-byte RFC encapsulated P-256 public key,
-and `ciphertext` includes the 16-byte AEAD tag; both use strict base64url. Plaintext is the exact
-complete signed envelope JSON, retaining the decoded payload bytes without reserialization.
-
-Define `B = LP("tmt-cloud-carrier-v1") || LP("1") || LP("cloud-hpke-v1") || LP(keyId) || LP(H)`.
-HPKE info is B; request AAD is `B || LP(raw enc)`. Use a fresh encapsulation/context for each
-new carrier and exactly one HPKE Seal at sequence zero. The sending machine additionally signs
-`B || LP(raw enc) || LP(decimal ciphertext byte length) || LP(SHA-256(raw ciphertext))` with its
-existing Ed25519 key. This outer proof authenticates the native peer before decryption; the receiving machine
-checks it and requires every decrypted header field to match. Both the carrier and
-the inner signature must pass. The codec accepts signed controls, reads, sends, results and check
-captures; no driver enables cloud operations here. No unpaired enrollment form is an operation.
-
-A response carrier has the same fields plus `requestDigest`, the base64url SHA-256 of the
-request's outer signature input; it echoes that request's keyId and enc. Its header describes the
-machine-signed response inside. Let `R` be its B value, and
-`E = LP("tmt-cloud-response-v1") || LP(raw requestDigest)`. From the request's HPKE context derive
-`responseKey = Export(E || LP("key"), 16)` and
-`responseNonce = Export(E || LP("nonce"), 12)`. AES-128-GCM seals the exact complete signed
-response with AAD `R || LP(raw enc) || LP(raw requestDigest)`. The machine's outer signature
-covers that AAD followed by LP(decimal ciphertext byte length) and LP(SHA-256(raw ciphertext)).
-The client verifies the pinned machine signature, request binding, AEAD and enclosed signed
-response before interpreting any state.
-
-The library exposes consuming response contexts: each produces exactly one response ciphertext,
-frozen before publication by the native transport owner. Before reopening an adopted carrier, its journal owner
-must return the frozen response rather than construct another sealer for changed plaintext; consuming
-contexts do not provide a persistent replay ledger. Identical transport retransmission returns only those frozen bytes; a changed response, recovered receipt or
-later notification uses a fresh request/control context. A lost context requires fresh signed
-session/ID-based recovery, never reuse of a key/nonce with new plaintext. Asynchronous state arrives
-inside responses to fresh subscribe controls; log entries keep their machine signatures.
-Clients retain context secrets only for the bounded in-flight request and discard them on
-completion or abandoned observation. The transport freezes encrypted responses durably before
-publishing them and never regenerates different bytes under that context after a crash. Transport
-recovery expires within the existing journal retention/capacity; expired ciphertext is unavailable,
-not permission to resend. Core final retention and journal ownership are unchanged.
-
-For an advertised maximum signed-envelope JSON length N, ciphertext is at most N + 16 decoded
-bytes. A carrier reserves 8 KiB for its bounded header/metadata and has a 65-byte decoded
-encapsulation; the conservative wire cap is
-`4 * ceil((N + 16) / 3) + 4 * ceil(65 / 3) + 8192`. The binding advertises N for
-each request/response class before allocating or uploading; insufficient provider capacity refuses.
-Batch responses retain the existing bounded subscription policy. The native Firestore binding has
-one document per carrier and no chunks. IDs, operation names, origin, sizes, timing, key revisions and traffic remain
-visible; content secrecy is not metadata secrecy or protection from a compromised app host.
-
-### Extension backend declarations
-
-**Implemented:** strict declaration parsing and Firestore extension plan composition. Accepting a
-backend name does not implement its binding; Cloudflare transport and provisioning remain proposed.
-
-An enabled owner-installed extension supplies a strict version-1 declaration per backend:
-`{version,extension,backend,resources,admission}` with optional `hosting` for Firestore. Extension
-uses the existing mounted-name grammar; backend is `local`, `firestore` or `cloudflare`. A declaration has at most 64 resources
-and 64 KiB of UTF-8 JSON. Remote reads only installed, owner-approved artifacts, never downloads or
-executes a declaration-carried command.
-
-Each resource is `{name,kind,path,limits,ttlField,indexes}`. Name uses the extension-name grammar
-and is unique in the declaration; kind is `log`, `checkpoint`, `blob` or `awareness`. Path is 1 to 8
-`/`-separated segments of lowercase ASCII letters, digits, `-` or `_` (at most 64 bytes each), resolved under
-`x/<extension>/`: no absolute path, empty/dot segment, escape or wildcard, and no first segment equal to an
-operation route name (`append`, `subscribe`, `ack`, `pair`) or the mount segment `x`. Two resources of a plan never
-have equal or nested paths. Limits specify positive JSON integers `maxObjectBytes`, `maxNamespaceBytes` and
-`maxEntries` (each below 2^53, `maxObjectBytes` not above `maxNamespaceBytes`), bounded by the
-[backend ceilings](#backend-ceilings) below. Optional `limits.chunkBytes` is a positive integer below 2^53 and not above
-`maxObjectBytes`; absence preserves existing declarations without an inferred chunk size.
-Optional resource `sync` is `{fields,spaceField,uidField,query}`: 1..64 unique field names
-using the index-field grammar, a declared string-valued space binding, and a declared
-string-valued publisher uid binding or null. Query is null or
-`{scopeFields,streamField,seqField,order}`: 1..8 unique exact-match scope fields,
-including spaceField and streamField; seqField is distinct and excluded from scope,
-all names are declared in fields, and order is `asc`. Stream is string-valued and seq
-is integer-valued. Optional `sync.writeModes` is a nonempty unique list of `create`, `put`,
-`delete`; absence allows only create. Log/blob resources cannot declare put. Optional
-`query.discovery` is `{name,scopeFields,seqEquals}`: name uses the field grammar and is not
-`stream`; scopeFields are exactly the regular scope without streamField, and seqEquals is null
-or a canonical nonnegative decimal string below 2^53. No other filters or runtime mapping are accepted.
-Missing sync means document transport is unavailable for that resource, not an inferred mapping.
-TtlField is null or a field name (a letter, then letters or digits, at most 64 bytes); indexes
-contain at most 64 distinct `{field,direction}` entries, where direction is `asc` or `desc` and field uses the same
-name grammar. Field semantics and admission belong to Rules; sync declares transported names and query bindings, never grants. Awareness is ephemeral, with no stored objects, TTL field or indexes. Page membership,
-epoch/writer checks and expiry policy remain extension-owned; declarations cannot redefine grants,
-signed operations or the machine journal.
-
-#### Backend ceilings
-
-Each backend owns the numbers its declarations are checked against; a declaration above its
-backend's ceiling is refused as `limit-above-backend`. The plan's canonical bytes and digest carry
-only the declared limits, never these ceilings. The Local row is the machine journal's
-(`OBJECT_PAYLOAD_BYTES`, `OBJECT_NAMESPACE_BYTES`, `OBJECT_NAMESPACE_ENTRIES`), which an object
-stored in a cloud backend must also fit when a second machine imports it.
-
-| Declared limit              | Local (journal) | Firestore                                                                         | Cloudflare (advisory)        |
-| --------------------------- | --------------- | --------------------------------------------------------------------------------- | ---------------------------- |
-| `maxObjectBytes`, unchunked | 12 MiB          | 778,680 B: one document, bounded by the extension's Rules, not verified by Remote | 12 MiB                       |
-| `chunkBytes`                | -               | 778,680 B per document, bounded by the extension's Rules, not verified by Remote  | none beyond `maxObjectBytes` |
-| `maxObjectBytes`, chunked   | 12 MiB          | 12 MiB (the Local value, referenced; advisory)                                    | 12 MiB                       |
-| `maxNamespaceBytes`         | 64 MiB          | 1 GiB (advisory sanity ceiling)                                                   | 64 MiB                       |
-| `maxEntries`                | 1,024           | 1,048,576 (advisory sanity ceiling)                                               | 1,024                        |
-
-Firestore's 778,680 B is a 1 MiB document less 10,336 B reserved (a 6,144 B document name, 64 field
-names of at most 64 B plus 1 B each, and 32 B of overhead), with base64 storing three bytes in
-four. "Advisory" means Remote checks the declared number at planning but does not meter use: Firestore
-has no per-collection byte or document limit, and only Rules bound a single document. Cloudflare's
-numbers stay advisory until its backend ticket states its own. The deploy command's human plan
-marks each advisory number `(advisory)`; the JSON plan and its digest are unchanged and carry no mark.
-
-Admission is `{artifact,digest,entryPoint}`: an installed relative artifact path, its lowercase
-SHA-256 hex digest (checked against the artifact's bytes, at most 64 KiB) and its namespace entry point; `local` names the extension's existing admission
-hook. Remote composes each artifact only with namespace-scoped resource/context capabilities;
-operation credentials, projections and response publication are unavailable to fragments. Reject
-cross-root reads/writes, reserved operation routes, catch-all grants, arbitrary IAM roles,
-overlapping resources or a composition that cannot enforce this boundary. The same
-[principal and relay rules](#extension-channel-api) apply; a fragment cannot confer owner-device
-context. Unsupported resource kinds, admission requirements, quotas or provider limits fail the
-whole plan before provisioning; a target without a physical expiry (TTL) policy instead records a non-null `ttlField` as
-`not-provisioned`, with expiry left to Rules, and does not fail the plan. On Firestore a resource path names a collection: an odd number of segments, at most 7, since `x/<extension>` is a document. Routes/assets may be mounted only through the declared namespace,
-never an extension-selected public operation URL. Extensions requiring changes submit a new
-declaration, not a second backend/sign-in/deploy owner.
-
-A Hosting declaration is `{version:1,files}` with a nonempty, strictly route-path-sorted
-inventory of `{path,sha256,length,contentType}`, optional `csp`, then optional `immutable:true`.
-CSP is 1 to 2048 printable ASCII bytes without CR/LF. Route paths are absolute, case-sensitive
-ASCII with no empty, dot or hidden segment, escape, query or fragment; `/__` and descendants
-are reserved. There is no product file-count, per-file or total-byte cap; provider refusals
-remain authoritative. Digests are lowercase SHA-256 of exact raw bytes. Types are `text/html`,
-`text/plain`, `text/css`, `text/javascript`, `application/javascript`, `application/json`, `application/wasm`,
-`image/svg+xml`, `image/png`, `image/jpeg`, `image/webp`, `image/x-icon`, `font/woff` or `font/woff2`.
-The declaration digest covers this portable inventory, never installation coordinates.
-
-Before provider setup, Remote calls `<extension> hosting-bundle --json` once with no digest or
-output-directory argument, neutral cwd, the declaration environment and waited cleanup. The
-strict reply is `{version:1,manifestDigest,files}`; the digest hashes compact portable manifest
-JSON in field order `version,files`, then `path,sha256,length,contentType,csp,immutable` (absent
-optional fields omitted). Reply files carry the same metadata in inventory order, but `path`
-is the canonical absolute filesystem path of the plain file. No Base64, file bytes or root
-claim crosses stdout. Manifest stdout is bounded to 256 KiB; each capture/preparation call has
-a 30-second bound. Missing files or mismatched metadata are unavailable, never an empty site.
-
-Remote derives the allowed root only from the resolved extension executable: its release's
-sibling `dist-hosted` tree, or the dev checkout's `extensions/tmt-<extension>/typescript/app/dist-hosted`
-for a Cargo debug/release executable. Every file must be canonical and inside that root, with
-no traversal, duplicates, symlink components or non-regular files; native capture opens each
-component using `openat/O_NOFOLLOW`, streams at most declared length plus one and checks length
-and SHA-256. The upload helper rereads an `O_NOFOLLOW` regular-file handle and verifies its
-length and SHA-256 before uploading: an ancestor swap yielding identical bytes is harmless,
-while differing bytes are refused; confinement is native capture's responsibility.
-
-The apply-hosting request carries only a private file reference `{path,length,sha256}`, never
-Base64 bytes. One shared streaming Node gzip implementation computes capture/upload transport
-identity (level 6, timestamp zero, OS 255); raw integrity is checked again on the upload pass,
-and an integrity failure cannot complete the upload/release. Manifest/helper JSON and provider
-listing parsing retain named bounds independent of product inventory admission. Extension files
-stay in place. Only Remote-generated public declarations/instructions use invocation-owned
-staging, retained through deployment and removed on completion/refusal.
-
-Remote adds the exact admitted declaration at `/tmt/declarations/<extension>.json`, outside the
-extension manifest to avoid self-digestion; its raw digest equals `declarationDigest`. This
-public JSON grants no operations authority. The `/tmt/declarations` prefix is reserved. Remote
-also adds `/join.html`, `/sdk/invite-v1.js` and `/sdk/invite.css`; these paths and `/join` are
-reserved. Composition requires disjoint paths and an HTML `/index.html`; raw/gzip identities,
-ServingConfig and plan digests cover every file. Default headers are `nosniff`, `no-cache` and
-`Referrer-Policy: no-referrer`, with the declared CSP verbatim. Only explicitly immutable files
-under `/assets/` whose final filename hash segment after `-` is exactly the first 16 lowercase
-hex digits of the verified SHA-256 receive `Cache-Control: public, max-age=31536000, immutable`;
-a mismatched mark or non-`/assets/` path receives `no-cache`, as do other assets/shells.
-HTML, CSS, JavaScript, JSON and plain text append `; charset=utf-8`, not SVG/binary.
-
-Instructions and exact `/join` retain `no-store`; `/join` rewrites to `/join.html` with its own
-CSP/headers. Only `/colab`, `/colab/`, `/p/<id>`, `/read/<id>` and `/pair` rewrite to the shell;
-IDs keep the public short-route grammar. These routes and `/` copy shell headers because
-Firebase matches the original request path, as documented by the
-[REST schema](https://firebase.google.com/docs/reference/hosting/rest/v1beta1/sites.versions)
-and [header guide](https://firebase.google.com/docs/hosting/full-config#headers).
-Reserved Firebase paths are never rewritten. Public bytes/configuration confer no device authority.
-
-The Hosting plan names the selected same-project site and its `web.app` entry, any site/web-app
-creation, exact content/config digests and a captured foreign-release fingerprint. Remote selects
-its recorded ACTIVE same-project app ID; disappearance or a nonempty conflicting Site association
-refuses. Otherwise a nonempty `Site.appId` selects its ACTIVE same-project app only when its public
-`getConfig` agrees, including among several apps. Without that association, exactly one ACTIVE
-app named `tmt Remote (<deployment UUID>)` is used, or creation is planned; duplicate names refuse.
-An unassociated site (fresh or existing) gets an explicit `hosting-site:configure` step after app/site
-creation: an appId-only PATCH, never a repoint of a nonempty association. Display name is a lookup
-aid, not ownership proof; an arbitrary sole foreign app is never selected. The Site association
-supports same-origin Firebase SDK configuration; reserved `/__/` paths remain unrewritten.
-Ownership requires Remote's deployment/plan labels and full observed gzip-file/config identity;
-labels alone cannot adopt a release. Rust `hosting` alone hashes compact UTF-8 JSON with
-`files` then `config`: path-sorted rows with fields `path`, `hash`, `status` in that order,
-plus config with recursively sorted object keys (array order retained). The first 32 lowercase
-hex characters of its SHA-256 are the content label. The adapter captures the digest with prepared
-content and supplies it to the private helper for labels/read-back; the helper never recomputes it.
-This adds no frozen plan or record field. Old helper sorted-JSON labels remain foreign and are
-not migrated or adopted.
-The whole plan digest covers foreign Rules and Hosting replacement fingerprints; changed foreign
-state invalidates consent.
-
-Declared Hosting refuses before login when the lazy provider factory does not support the
-complete lifecycle. Executable steps create only the named app/site, associate the site when listed,
-finish database/sign-in/index prerequisites, register this machine as owner, stage a Version (create, populate, required-hash uploads,
-finalize), switch Rules, release Hosting, then verify both. Pending app/stage work blocks subsequent steps. Rules and
-Hosting publication are not atomic: a single writer is required, switches re-read captured state,
-and ambiguity stays partial/unknown without rollback or a usable binding. Provider-generated
-resource handles and the original authorized envelope are retained in the versioned deployment
-checkpoint; v1/v2 readers remain and reads never convert them. Recovery observes the original
-before any further effect; uncertain absence cannot justify a duplicate web-app or Version create.
-Other Hosting steps reapply only after observation proves their idempotent work absent. App
-creation observes its Operation within the apply budget; if still pending, the owner reruns the same
-command. Hosting preparation/observation, a mutation reply and one read-only reconciliation each
-have a separate 30-second budget; the apply child is bounded to their combined 90 seconds,
-including process I/O and exit. After an ambiguous mutation the adapter reconciles once in the
-same run, accepts only exact original evidence, and never sends a second mutation. Partial or
-mismatching file inventory remains unknown, never permission to re-populate. File inventories
-union explicit `status=EXPECTED` and `status=ACTIVE` bounded listings, including live inventory;
-an identical path/hash transitioning between them counts once as ACTIVE. After validating every
-row, the helper excludes exactly `/__/firebase/init.js` and `/__/firebase/init.json` from the user-file
-union, including live fingerprints, counts and samples. The raw union permits only the 256-user-file
-cap plus those two entries; the user union still has the 256-file cap. No other path or hash is exempt.
-Conflicting hashes, duplicate paths within one status and an incomplete union refuse. A retained
-foreign replacement fingerprint is never rewritten: a changed observed fingerprint refuses before
-release unless exact read-back already proves the intended release. Populate compares the union's
-paths/hashes; upload/finalize/release also require the appropriate ACTIVE evidence. Omitted
-`uploadRequiredHashes` means none required; a supplied list must contain only planned hashes.
-
-Each unknown Hosting step adds optional `cause:{code,phase,httpStatusClass?,files?,fileSamples?}` to its existing
-step record and JSON; the human Cause line is unchanged. `phase` is `credentials`, `list`, `mutation`, `body` or
-`child-exit`; the closed cause codes are `deadline`, `transport`, `invalid-response`, `body-invalid`,
-`body-too-large`, `inventory-incomplete`, `files-mismatch`, `http-rejected`, `child-failed`,
-`output-invalid`, `call-incomplete` and `unconfirmed-create`. HTTP classes, when known, are
-`1xx` through `5xx`. Optional `files:{planned,expected,active,listed,missing,extra}` reports only
-integer counts (0–256): planned files, union members by EXPECTED/ACTIVE status, union total,
-and missing/extra path+hash pairs. Unknown/incomplete enumeration does not claim exact counts.
-Optional `fileSamples` contains at most four deterministic rows, mismatches first then path order:
-`{path,status,hashPrefix,relation}`. Each path is a validated public Hosting-relative path of at
-most 128 bytes or `<redacted>`; selected account/project/app/site/version names, resource names,
-URLs, queries and unsafe paths are redacted. Status is `EXPECTED` or `ACTIVE`, the hash prefix
-is eight lowercase hex digits, and relation is `path-missing`, `hash-different` or `exact`.
-Samples total at most 1 KiB, never contain file content, provider bodies or full hashes, and
-are also shown beneath the human Cause line. Both detail fields are bounded and validated on
-read. Diagnostics default absent, are omitted when absent and clear on a definitive outcome; old records read unchanged
-and resume without a version bump. Diagnostics are outside the authorized plan grammar.
-An unconfirmed create reports that it will not be repeated: rerun the same command to observe
-its result and inspect the recorded cause/provider state if still unknown; retain the saved
-record. A Remote-only helper update preserves its plan digest when captured declarations,
-Hosting content and plan grammar are unchanged; use `tmt extension upgrade remote --yes --json`,
-not a whole-product upgrade that may replace Colab content. An unfinalized Version retained
-for at least 12 hours requires a newly displayed and explicitly authorized plan.
-
-Only final joint read-back produces a typed verified publication, saved atomically with Complete:
-exact Rules, live Hosting Version/files/config, Site.appId equal to the selected same-project app,
-its public config and the `web.app` entry.
-Its public config contains exactly `apiKey`, `authDomain`, `projectId` and `appId`. It contains no
-credentials and is the output consumed by the separate remote-link descriptor producer. Verification
-here is control-plane evidence, not live-project/browser acceptance. Rules and declarations change additively first: client N−1
-works with Rules N. Tightening waits until the client no longer needing the old shape has been
-the deployed bundle for one release. Colab owns the whole hosted bundle, including an
-unmodified, digest-checked copy of Remote's built SDK; Remote adds no hosted pages.
-
-The verified Hosting release name is retained exactly as received: only
-`sites/<site>/releases/<id>` or `sites/<site>/channels/live/releases/<id>` for the selected site,
-with a nonempty single-segment ID within the existing resource bound, is admitted. Other sites,
-channels, empty IDs and extra segments refuse. POST/read-back identity comparisons use the
-validated site and release ID, not the path spelling; this does not add a provider read or change
-the authorized plan, digest, handles, fields or record version. Existing site-qualified records
-read unchanged. A record with the live-channel-qualified name is forward-only: older Remote
-versions refuse it, so do not downgrade that record.
-
-**Remote link.** The public carrier is derived only from a Complete record's typed verified
-Hosting publication. No link metadata is persisted and deployment documents stay at version 3.
-An authorized Complete prints the derived link; `tmt remote link [--json]` derives the same bytes
-from one bounded lock-free owner-home snapshot, without provider calls, deploying, opening a
-browser, converting or repairing state. No record, partial/unknown or unverified publication is
-`REMOTE_LINK_UNAVAILABLE`; unsafe records retain the existing state refusal. JSON is
-`{version:1,remoteLink:<URL>}` with optional verified sibling `storage:{version:1,bucket,location}`
-only for a Complete paid Storage deployment. The field is absent for disabled or Partial runs.
-The link can be shared again and grants no access.
-
-The receiver is exactly `https://<site>.web.app/pair#<descriptor>`, derived from the jointly
-verified publication. The project-default site uses the public config's project ID. The complete URL is bounded to 8 KiB. The fragment is unpadded base64url
-of canonical UTF-8 JSON, with recursively sorted object keys and exactly `version:1`,
-`kind:"firestore"`, `publicWebConfig`, and `checksum`, plus optional `hostingSite` for a
-non-default site. Storage never changes these descriptor or link bytes, including on paid
-deployments, so existing strict pairing verifiers remain compatible. The optional field is
-covered by the checksum, is a lowercase Hosting
-site ID of at most 30 characters, and must differ from `projectId`; it is omitted for
-default-site links so their existing bytes remain identical. Public config has exactly `apiKey`,
-`authDomain`, `projectId`, `appId`; strings are printable ASCII, with consistent same-project
-`firebaseapp.com` auth domain and HTTPS `web.app` receiver. Unknown/duplicate fields, malformed
-text, unsafe or inconsistent URLs and changed checksums refuse. Checksum is lowercase SHA-256
-of the canonical descriptor JSON with the checksum field omitted; it detects corruption only,
-not authority. A receiver treats the link as untrusted configuration and uses it only when its
-projectId, appId and authDomain equal the same-origin Hosting config at /__/firebase/init.json;
-on mismatch it refuses, so a link cannot point sign-in at another project. No credential,
-membership, uid, device grant, deployment identity or label is carried. Pairing/admission remains separate; real tenant/browser acceptance still requires the
-hosted receiver and separately authorized provider proof.
-
-The composed plan is deterministic JSON (extensions and resources sorted by name) addressed by its SHA-256 digest,
-which also covers each declaration's own digest, the target backend and whether physical TTL is provisioned. Its
-`profile` is `sharing`: extension resources and admission fragments without an operation root. A later layer-2 profile
-is an additive variant and never changes the bytes or digest of a sharing plan. An enabled extension with no
-declaration for the target is listed as unavailable there and does not fail the rest of the plan.
-
-The developer-only `compose_firestore` Cargo example validates the exact declaration reply and
-composes Rules, indexes and a plan through the same pure owners as deployment. Its `plan.json`
-includes the plan digest and both exact input digests. Colab owns
-`extensions/tmt-colab/contracts/vectors/deploy-declaration-v1.json` and its composed golden trio;
-Remote's mirror reads those files and requires every golden when the vector exists. Until Colab
-supplies that vector, the mirror reports pending and only Remote-authored fixtures qualify the
-entry; those fixtures are not Colab declaration or routed acceptance evidence.
-
-### Hosted anonymous bootstrap
-
-The served SDK's explicit `firebaseRemote.connect` verifies the canonical Remote link and
-checks that `projectId`, `appId` and `authDomain` equal same-origin `/__/firebase/init.json`
-before lazily loading the hosted Firebase asset.
-`firebaseRemote.originLink()` derives the canonical public pair link from the origin's bounded
-init.json response using only `apiKey`, `appId`, `authDomain` and `projectId`, validates the
-exact HTTPS `web.app` origin and binds a non-default host through `hostingSite`, refusing
-invalid values with `REMOTE_INPUT_INVALID`; callers
-pass it through the unchanged `connect` checks, gaining no admission or operations authority.
-`firebaseRemote.verifyLink(link)` exposes the same strict descriptor verification without
-network access or Firebase loading, returning `{origin,publicWebConfig,hostingSite?}`.
-This projection is public configuration only; receivers must still call `connect` before Auth.
-The caller supplies the frozen extension declaration bytes and their SHA-256; digest or
-resource-grammar disagreement refuses before provider access. The table is data, with no
-extension-specific resource names in Remote. Configuration and authentication grant neither
-space admission nor operations authority. Colab owns its admission protocol.
-
-One Firebase App/Auth is shared by owners of the same verified public configuration. V1
-supports anonymous sign-in only, initialized without a popup/redirect resolver; no GAPI or
-Auth iframe is required. An anonymous uid persists per browser origin/profile; clearing site
-data requires Firebase sign-in and extension admission again, not local pairing. Bootstrap and Auth observation are bounded to ten
-seconds. Closing releases that owner and suppresses late identity publication; the last owner
-closes the app. Explicit sign-out affects the shared identity. Provider-disabled and rate
-refusals use Remote's typed vocabulary, not a machine-signed local-session receipt or proof
-of device revocation. Missing lazy code is `REMOTE_STATE_UNAVAILABLE`, with no CDN fallback.
-
-Hosting copies `/sdk/remote-v1.js`, `/sdk/remote-firebase-v1.js` and
-`/sdk/THIRD-PARTY-NOTICES-remote.txt` byte-for-byte; the generated asset/notices have reviewed
-build pins. Scripts stay same-origin. A hosted page that calls `connect` must allow
-`https://identitytoolkit.googleapis.com` and `https://securetoken.googleapis.com` in its
-`connect-src`; `https://firestore.googleapis.com` is required for sealed-document transport.
-Colab owns the hosted shell policy and its composed manifest headers.
-The local door's pairing and session path never implicitly loads Firebase.
-Cloud agent operations and a machine connector are not shipped. This bootstrap's Firestore
-access is the browser sealed-document transport described below.
-
-### Anonymous connect guide
-
-Colab's hosted `/pair` entry presents the public Remote link as an anonymous connect guide,
-before its page-link fragment parser. The original public link and the installed declaration's
-exact bytes/digest pass through the existing `firebaseRemote.connect` checks; the guide adds no
-link parser, pairing, device proof or Rules/admission gate. Colab owns that entry and its view;
-Remote owns the public link, CLI help and bounded Auth implementation.
-
-Browser progress comes only from bounded `connect` and an explicit `signInAnonymous` result.
-A confirmed browser sign-in proves neither page access nor machine readiness. Closing the guide
-closes its Auth reference and suppresses late progress. Failure uses fixed copy, never provider
-bodies, and causes no automatic sign-in retry; the same action permits an explicit retry after failure.
-Only a validated public link enables command copying.
-
-The machine section provides instructions to add the public reference and sign in with an explicit
-remote selector, with no progress labels, local probes or default changes. Copying does not execute
-them. Opening the owner's page link is a browser-only instruction: Colab's existing token self-join
-admits that browser uid with the link's role. It does not admit the machine's native sync uid.
-An active native sign-in reuses its uid; after it ends, signing in creates a new identity.
-Page access through an imported remote is not shipped: there is neither native share-link self-join
-nor an owner-to-Firebase-uid enrollment command. Imported machine page access remains stage 5 of #3861;
-#3868 only integrates local browser opening.
-The existing CLI grammar, JSON shape and public link bytes remain unchanged; fixed sign-in
-diagnostics state this limitation only for imported references. The selector carries its owned/imported
-provenance into presentation without changing authority or JSON. The serving owner uses its own
-project and publishes its bound uid; this does not rebind an existing space to a new uid. Help that
-cannot know the selection scopes the limitation to remotes added with `tmt remote add`.
-
-### Native sealed-document carrier
-
-**Status:** the neutral `tmt-extension-objects::sync` DTOs and Remote's injected adapter
-extend the existing object channel. Serve registers the native factory for a verified selected
-Firestore project, an existing active sign-in and enabled release declarations. Missing or
-unsafe inputs leave native activation typed `REMOTE_STATE_UNAVAILABLE`, with no provider I/O
-or project fallback; the ordinary door stays usable. v3 remains explicitly opt-in.
-Serve resolves the selected native project once at startup; changing `settings.json`'s
-`defaultRemote` requires restarting serve and does not retarget the running factory.
-Colab's accepting adapter (PR-B) must ship before Remote
-enables version 3 by default. This carrier does not implement the cloud ObjectBackend
-adapter or change LocalFs startup: accounting still opens fail-closed.
-
-**Activation and compatibility.** A capable installed Colab invokes the hidden host protocol
-`tmt remote __activate --extension <name> --deadline-ms <absolute Unix milliseconds> --json`
-through its existing supervisor subprocess owner and its own timeout. It is absent from help,
-completions and the handbook. Success is exactly `{"generation":"<lowercase UUIDv4>","project":"<project id>"}`;
-the validated project is the registered native factory's startup selection, not a deploy-record
-projection or another status read.
-failures exit nonzero with `{"error":{"code":"<code>","message":"<message>","state":"deadline"}}`
-(the state member appears only for deadline). Codes reuse `REMOTE_NOT_RUNNING` for absent/refused
-socket, `REMOTE_STATE_UNSAFE` for an unsafe/foreign-owned path, `REMOTE_STATE_UNAVAILABLE` with
-state `deadline`, and `REMOTE_SERVE_OUTDATED` for unsupported, the exact legacy unknown-op
-refusal or a valid old three-member activation success: restart the door, never guess a project. Other typed refusals pass through, including `REMOTE_SCOPE_DENIED` for an undeclared
-extension. An already-spent deadline causes no I/O. Root discovery and the single control
-exchange share the caller's bound; no scan, state creation, restart or fallback occurs.
-
-Only Remote discovers/adopts its private control address. Colab neither derives that path
-nor reads Remote records or imports Remote types. The CLI sends exactly
-`{"op":"sync.activate","extension":"colab","version":3}` internally, with success
-`{"activated":true,"version":3,"generation":"<lowercase UUIDv4>","project":"<project id>"}`. An unsupported version
-is `REMOTE_CONTROL_UNSUPPORTED`; malformed/extra input is `REMOTE_INPUT_INVALID`.
-The extension must be in the existing enabled Local declaration list and have a registered
-factory. Activation uses the existing bounded single-flight setup owner; a failed candidate
-leaves the prior channel available. Status, channel end and reads do not activate sync.
-A Remote restart loses registrations, bindings and interests: the project owner registers
-again and Colab explicitly re-activates, rebinds and queries its own saved positions.
-
-Installing a newer binary does not change an already-running older door. That door refuses
-the unknown control operation with typed `REMOTE_CONTROL_UNSUPPORTED` (earliest legacy doors
-use `REMOTE_INPUT_INVALID`, message `Unknown control operation.`); ordinary Local objects
-remain available. The door needs a restart to gain this activation surface. Refusal is not
-permission to retry in a loop or invent a second socket.
-
-The explicitly requested native connection offers its highest version, 4, using the same
-seven request headers and endpoint as the legacy handshake. A successful reply has the
-existing 101 headers plus `tmt-object-channel: <1, 2, 3 or 4>` naming the accepted
-version, which is never higher than the offer. Native activation requires 3 or later; a
-selected older version returns typed unsupported and leaves the previous channel intact.
-Version 4 is version 3 plus `objects.remove` and `objects.list`, with the same bounds.
-A supported strict refusal is exactly:
-
-```http
-HTTP/1.1 426 Upgrade Required
-tmt-object-channel-error: unsupported-version
-tmt-object-generation: <the offered generation>
-Content-Length: 0
-```
-
-An extension built before version 4 answers a v4 offer with this typed refusal; Remote then
-offers 3 once, on a fresh connection within the same setup budget. There is no other second
-connection, repeated offer or fallback: not after an EOF, timeout or malformed reply, and not
-after any refusal of a v3 offer. The acceptor answers the offered version to a v3 or v4 offer,
-and typed unsupported to a syntactically valid higher version. A current v1/v2-only Colab silently
-closes a v3 offer; it cannot supply the new selected-version reply. Such a peer continues
-to connect through ordinary Local activation, which offers 2 and retains exactly the
-existing single fresh v1 attempt after failure before a complete reply head. V1/v2 heads,
-framing, methods and outcomes stay byte-identical. This distinction is the rollout gate,
-not a multi-round version negotiation.
-
-**Bounds.** V3 adds `sync-request`, `sync-result` and `sync-notice`; existing object frames
-remain valid with their original bounds. The four-byte length prefix is excluded below.
-The negotiated limit is checked before body allocation; sync frames retain strict UTF-8,
-duplicate-member, unknown-member, depth-eight and unsigned JSON-safe-number validation.
-
-| Bound                                                                           | Value                              |
-| ------------------------------------------------------------------------------- | ---------------------------------- |
-| One sync frame body                                                             | 397,312 bytes                      |
-| Canonical REST fields in one document                                           | 393,216 bytes                      |
-| Non-fields metadata in one frame, including received whitespace/escape spelling | 4,096 bytes                        |
-| One query/discovery result                                                      | One frame, at most 256 documents   |
-| Stateless discovery continuation                                                | At most 1,024 graphic ASCII bytes  |
-| Bound spaces in one channel generation                                          | 8                                  |
-| Page interests                                                                  | 3 per channel, 12 per installation |
-| Shared object/sync requests                                                     | 8 per channel, 32 per installation |
-| Existing callbacks                                                              | 8 per channel, 32 per installation |
-| Existing receive queue                                                          | 8 frames and 524,288 body bytes    |
-
-There are no parts, staging handles, batches or retained pages for later draining. A
-provider page must already fit one carrier result, charging actual reads/re-reads for
-rows omitted from a bounded query. `query_page_bytes(context,page)` measures the actual
-encoded result with the longest RPC ID reserved. It refuses an oversized page without
-trimming rows or advancing its cursor. Native object chunks remain 32,768 decoded bytes;
-the larger sync frame does not enable a new attachment transport. Colab's canonical
-REST fields carry its sealed update (at most 264,192 bytes) and 262,144-byte checkpoint chunks
-as bytesValue, whose padded-base64 form fits the sync document. Authority/checkpoint mapping, retained unpublished originals and rebootstrap
-on missing history remain Colab decisions; discovery does not prove retained first payloads.
-
-**DTOs.** The leaf owns these wire types; consumers do not import Remote implementation
-types. Sync frame `version` is 1, independently of negotiated carrier version 3.
-Generation/binding IDs are lowercase UUIDv4, RPC/notice counters positive canonical
-u64 decimal strings, and cursor `seq` unsigned JSON-safe integers. The types `BoundContext`, `StreamPosition` and `InterestNotice` carry the bound identity,
-consumer position and wake/terminal status respectively. A `Target` is
-`{resource,id}`; a `Document` is `{target,fields,digest}`, with the SHA-256 of the canonical
-Firestore REST `Document.fields` map. No additional ciphertext wrapper or Auth token is
-carried. Bound public context is `{id,project,extension,declarationDigest,space,uid}`;
-identifiers and digests confer no admission.
-
-Requests are `{kind:"sync-request",version:1,generation,requestId,call}`. `call` has exactly
-`{method,input}` with the following inputs:
-
-| Method           | Input                                         |
-| ---------------- | --------------------------------------------- |
-| `sync.bind`      | `{project,extension,declarationDigest,space}` |
-| `sync.read`      | `{binding,target}`                            |
-| `sync.query`     | `{binding,query}`                             |
-| `sync.subscribe` | `{binding,interest}`                          |
-| `sync.cancel`    | `{binding,subscriptionId}`                    |
-| `sync.publish`   | `{binding,mutation}`                          |
-
-`query` is either `{shape:"stream",resource,scope,stream,cursor}` or
-`{shape:"discovery",resource,name,scope,continuation}`. Optional cursor/continuation is
-encoded as null when absent. The discovery `name` must select the declared optional
-shape; discovery has no stream field or logical cursor. `interest` is exactly
-`{resource,scope}`, the regular query scope minus its stream field; no discovery shape
-is required. It has no seed, sentinel, cursor, continuation or delivery progress.
-`mutation` is `{mode:"create",document}`, `{mode:"put",document}` or `{mode:"delete",target}`.
-
-Results are `{kind:"sync-result",version:1,generation,requestId,method,outcome}`. `outcome`
-is tagged by `result`: `binding` with `context`, `read` with nullable `document`, `stream`
-with `documents,cursor`, `discovery` with `documents,continuation`, `subscribed` or
-`cancelled` with `id`, `published` with `status`, or `error` with `error`. Publish status
-is `confirmed`, `already-present` or `unknown`. Create uses the declared conditional
-create semantics; put/delete use declared whole-field/unconditional semantics. The
-carrier neither prepares a read nor retries, changes the target or reseals original bytes.
-A possible effect remains unknown across cancellation, deadline or identity loss.
-
-Error is exactly `{code,state,resetAtMs,retryAfterMs}`, with absent optional values encoded
-as null. Codes are `REMOTE_INPUT_INVALID`, `REMOTE_SCOPE_DENIED`, `REMOTE_STATE_UNAVAILABLE`,
-`REMOTE_BUDGET_EXHAUSTED` and `REMOTE_RATE_LIMITED`. Only state-unavailable may carry a
-state: `cancelled`, `deadline`, `catch-up-required`, `conflict`, `unsupported`, `unenrolled`,
-`expired`, `sign-in-needed` or `revoking`. Budget exhaustion carries both millisecond
-fields; other codes carry neither. The Remote budget guard stays in force and typed
-refusals reach Colab unchanged; this adds no Colab uid/space counter outcome.
-
-**Registration, wake and cleanup.** The subscribe RPC request ID is also its subscription
-ID, fenced by the shared object/sync request high-water mark. A successful registration
-is written before notices are enabled. Notices are
-`{kind:"sync-notice",version:1,generation,subscriptionId,sequence,notice}`, where `notice`
-is `{notice:"changed"}` or `{notice:"terminal",error}`. Notice sequence increases within
-one interest. Only a pending Changed flag and a reserved terminal refusal are retained;
-there is no document queue. Changed is level-triggered, may be spurious and is never lost.
-The provider owns suppression under the [Subscribe rule](#subscribe). Colab performs
-ordinary queries from its own positions and alone advances them; empty finite results
-preserve the input cursor. Gaps/compaction/oversized pages return catch-up-required.
-
-The injected subscription owns polling/listeners. The carrier only awaits `next` with a
-fresh bounded deadline. Idle/backoff deadline is not positive absence: it continues that
-same interest without carrier sleeps or provider queries. If a probe deadline closes the
-provider interest, its next Unavailable is terminal. Cancellation removes the interest,
-stops and joins its awaiter before acknowledgment; generation loss/stop closes all ports,
-wakes workers and joins awaiters, dispatcher and bus reader. A taken notice overtaken by
-cancel cannot satisfy a successor. A terminal interest keeps its ledger slot until cancel or
-generation close; consumers cancel it before registering a successor. No registration
-survives restart or reconnect.
-
-**Injected construction.** `Registration` accepts trusted public configuration, exact
-Firestore declaration bytes/digest, Auth and this constructor-only factory:
-
-```rust
-Arc<dyn for<'a> Fn(BindInput<'a>)
-    -> Result<Arc<dyn SealedSyncPort>, SyncError> + Send + Sync>
-```
-
-`BindInput` contains `public_config: serde_json::Value`, `declaration: &'a [u8]`,
-`declaration_digest: &'a str`, `space: &'a str`, and `auth: Arc<dyn AuthPort>`.
-Wrong-project configuration/Auth is refused before construction/provider I/O; the returned
-context must match every frozen input. Repeated binding of one space reuses its context.
-The factory captures the selected project's shared runtime/model; it does not create a
-runtime, Auth owner, budget pool or timer per consumer. Serve obtains exact enabled release
-declarations through InstalledDeclarations and verifies their declaration/admission digests
-without deploying. One selected-project Auth owner loads an existing sign-in; it never signs
-up implicitly. The shared wakeable minute checkpoint runs while workers idle/back off.
-Checkpoint failure fences every project binding and Auth refresh. Normal stop fences new
-work, cancels Auth and wakes the tick, closes/joins carrier/provider workers, joins the tick,
-then calls finish before releasing the budget writer and Serving lease. Early setup failure
-uses the same owned cleanup. Budget refusal performs no provider I/O or allowance reset.
-
-### Extension-scoped sealed-document client
-
-Browser transport is shipped. Native credentials and REST effects belong to `firebase_auth`
-and `native_sync`; serve composes their shared project owner behind the opt-in v3 carrier.
-The selected provider adapter owns REST-value/document decoding. Common context, declaration,
-digest, resource and scope admission remain provider-independent; unsupported production backends
-refuse at factory admission before token acquisition or HTTP. Carrier and sealed-document factories
-reuse the same serving-project Auth/runtime/budget and stop owner. No wire, settings or persisted
-field names change; the existing continuation serialization is retained byte-identically.
-
-The SDK and native types define one bound client port. Provider implementations are separate
-from this pure type boundary. The browser factory `HostedAuth.sealedSync(space, guard)` binds
-it to the existing verified anonymous Auth owner; the
-[native carrier](#native-sealed-document-carrier) defines the injected factory seam.
-Its context contains verified public Firebase configuration, extension, exact declaration digest,
-declared resources, space and authenticated uid. Binding validates the entire declaration before
-accepting any resource; digest or context disagreement refuses before provider access. The public
-configuration is verified by the bootstrap above (native callers use their explicitly selected
-project); pure binding cannot attest an origin or grant admission. Colab owns membership, page/epoch
-and writer admission in its [sync/admission contract](../extensions/tmt-colab/contracts/colab-v1.md#sync-and-backend-admission).
-There is no agent-operation, owner-device or Admin authority and no fallback to another remote.
-
-`SyncAuthPort` (native `AuthPort`) supplies an already authenticated `{projectId,uid}` identity
-and a cancellation/deadline-bound token request. A token result carries that same identity,
-its transient secret and `expiresAtMs`; the transport must recheck identity and expiry before
-I/O and must not log, persist or place the token in an original ID, receipt or argv. An auth
-failure is `REMOTE_STATE_UNAVAILABLE` with state `expired`, `sign-in-needed`, `unavailable` or
-`cancelled`. Offline does not prove expiry; a refused refresh cannot silently mint a new uid.
-The port defines neither credential storage nor refresh policy. Browser implementation shares
-one bootstrap App/Auth, refuses binding before anonymous sign-in, and rechecks token aud/project,
-sub/uid, anonymous provider and expiry before I/O. Sign-out/close invalidate its bound clients;
-no implicit sign-in replaces an admitted uid. Clearing site data requires fresh Firebase sign-in
-and extension admission, not local pairing.
-
-Browser document data uses fixed-project default-database REST get/runQuery/single-write commit,
-with redirects refused and no mutation retry or offline queue. An acknowledged create collision
-reads only the same target to distinguish identical bytes from conflict; this is not a preparation
-read. Before every REST attempt and listener start, the caller-supplied `guard.admit(cost)` reserves
-cost or refuses with `REMOTE_BUDGET_EXHAUSTED {resetAtMs,retryAfterMs}` or a sanitized
-`REMOTE_SCOPE_DENIED`. Each commit cost carries frozen, SDK-validated
-`mutation:{mode,resource,target}` metadata; `target` is the declared document ID. It contains no
-extension role or record kind. The caller owns the shipped
-[budget model](#free-plan-budget-guard) and durable reservations; this client adds no quota ledger.
-Cost metadata bounds REST reads, uses the budget model's writer lookups for commits and three Rules lookups per delivered document, and marks the
-listener's full matching initial tail, all deliveries including the writer's own, and additional
-consumer REST catch-up. Memory-only listener reconnects cost a fresh query
-([Firebase pricing](https://firebase.google.com/docs/firestore/pricing#listening_to_query_results));
-the caller reserves that cost too. Listener tail size is not reported as zero or as measured project usage;
-conservative active-hour estimates include both push delivery and REST catch-up, not plain twice
-the append model, which excludes the writer's own listener.
-
-An optional caller-owned `guard.received(documents)` receives the complete initial server
-snapshot count, then every document-change batch before its coalesced hint; the transport
-stores no counter. A guard refusal closes the listener and preserves the typed budget reset
-for pending and later `next` calls. The consumer joins its outstanding guard work at teardown.
-
-Browser wake uses one Web SDK onSnapshot per page interest, with only its declared equality scope,
-memoryLocalCache and no persistent cache. Metadata-only changes after the initial server snapshot
-are ignored. Snapshots carry coalesced hints, never document delivery or cursor progress; listeners
-cover empty pages, new writers and later writes in existing streams. Cancellation, unsubscribe,
-sign-out and close fence late callbacks. An idle `next` deadline rejects with
-`REMOTE_STATE_UNAVAILABLE {state: 'deadline'}` and keeps the interest alive; call `next` again.
-An aborted call rejects with `state: 'cancelled'`. Provider permission/authentication refusals
-reject with `REMOTE_SCOPE_DENIED`, resource exhaustion with `REMOTE_RATE_LIMITED`, and other
-listener failures or ordinary ended/closed interests with bare `REMOTE_STATE_UNAVAILABLE`;
-pending and every later `next` retain a terminal refusal. Any
-rejection other than `state: 'deadline'` is terminal for the consumer, never a device-revocation proof. Firestore is confined to the lazy Firebase asset; the loopback door does not import it.
-
-The port offers bounded read, query, subscribe, publish and close. A document target names one
-resource and an opaque ID, resolved only within that declared collection under `x/<extension>`.
-Space/uid IDs use ASCII letters, digits, `_`, `+` or `-`, 1..128 bytes; document IDs use the same
-alphabet, 1..256 bytes. Document.bytes is canonical UTF-8 JSON of the Firestore REST `Document.fields` map,
-not one opaque ciphertext field or a second envelope. Each field has exactly one of
-`stringValue`, `integerValue`, `booleanValue`, `nullValue`, `timestampValue` or `bytesValue`;
-other Value kinds are refused before I/O. Integers are canonical decimal strings within
-2^53-1, nullValue is null, and bytesValue is canonical padded standard base64. Timestamps
-are valid RFC 3339 UTC with Z and the shortest exact 0/3/6-digit fraction: other precision
-is refused, never rounded. Firestore stores only microseconds; the SDK adapter must preserve
-these bytes unchanged through REST; Web SDK listener filters preserve the same exact values. Keys are
-sorted, whitespace omitted and every field is declared by sync.fields. Remote checks the
-space binding on field-bearing reads/create/put, publisher uid on create/put, exact scope filters and SHA-256;
-it never decrypts the sealed envelope field. Payload fields are otherwise extension-owned.
-Ports capture frozen document bytes before asynchronous token acquisition. One publish targets one
-declared document: create uses exists=false, put replaces the whole field object unconditionally,
-and delete is unconditional. Declared writeModes do not grant admission; ordinary Auth and Rules,
-including extension-owned version fields, remain decisive. There is no Admin authority, updateTime
-precondition, preparation read or accounting companion. Create of identical frozen bytes returns
-already-present; conflicting bytes refuse with `REMOTE_STATE_UNAVAILABLE`, state `conflict`.
-Undeclared modes refuse with that code and state `unsupported`. An acknowledged effect is confirmed;
-a possibly applied effect is unknown, including cancellation. Recovery reads the SAME target: create
-and put compare frozen desired fields, delete checks absence, without claiming which writer applied
-it. No hidden retry, replacement ID or resealing is permitted. Admission refusal uses
-`REMOTE_SCOPE_DENIED`; provider exhaustion follows the [budget guard](#free-plan-budget-guard),
-including unknown writes. A complete commit HTTP 403 with `error.code:403` and
-`error.status:PERMISSION_DENIED` proves an admission refusal. A malformed or ambiguous error,
-transport loss or possibly applied resource-exhausted commit stays unknown; none is resent.
-
-Catch-up cursors are declared per-stream sequence positions (`{stream,seq}`), with stream
-identifying the extension's writer stream (not the Auth uid), and seq the last observed contiguous nonnegative integer
-below 2^53. Colab Rules enforce contiguous seq within a stream owned by its initial uid. Neither a global clock nor lexical document
-ID orders catch-up. A finite query gap/compaction refuses with `REMOTE_STATE_UNAVAILABLE` and
-state `catch-up-required` (native SyncError::CatchUpRequired); no partial finite page is exposed.
-Ordinary queries require the exact stream filter. The optional declaration-named discovery shape
-has no stream filter or logical cursor, only its exact equality scope and declared seq equality.
-A bounded run returns actual documents, paged by an opaque stateless continuation (at most 1 KiB,
-printable ASCII without spaces), containing the last document name and bound to scope, shape,
-generation and deadline. A mismatched token or continuation after close/deadline refuses typed
-before I/O. No continuation means the run is complete; otherwise it is incomplete. There is no
-run ledger. Repeated runs discover arrivals missed by a prior run; pruning requires rebootstrap.
-Native poll interval/read costs are defined by the native transport, not this type boundary.
-
-Native Auth and sealed-document acceptance is an explicitly selected Auth+Firestore
-emulator scenario over the checkout's Colab declaration, Rules and indexes, recording
-those hashes. It exercises ordinary anonymous signup/refresh, same-target create/read,
-stream-cursor catch-up, page COUNT wakes and typed write/read/query/wake refusals after
-admission changes, retaining the uid. Production endpoints are unchanged; only a private
-lib-test HTTP adapter routes fixed demo endpoints to loopback. Plain crate runs ignore
-this scenario. This proof does not establish live-project acceptance or composite-index
-enforcement (the emulator does not enforce those indexes).
-
-#### Subscribe
-
-Subscribe takes a page-level `SyncInterest {resource,scope}`: exact query-mapping scope minus
-the stream field, without requiring discovery. It has no seed stream, cursor, continuation or
-provider-held delivery progress; one page interest counts once toward the listener caps.
-It produces only coalesced Changed wake hints or CatchUpRequired. Changed is level-triggered:
-it may be spurious but never lost. Native polling suppresses a wake only when a successful
-COUNT over the exact interest scope equals the last in-memory count and the ten-minute
-heartbeat is not due. The first probe and every count difference emit Changed; the heartbeat
-bounds equal-count delete/create swaps. Browser listeners are unchanged and cover later writes,
-not only first-sequence documents;
-terminal status is a typed refusal, not a document queue. Consumers fetch with ordinary read/query
-and alone advance their logical cursors. A gap, compaction or overflow is never a silent drop.
-Each call has caller cancellation and an absolute deadline; closing suppresses late publication.
-There is no offline mutation queue. Envelope/checkpoint chunk bounds are 264,192/262,144 bytes, carried as bytesValue.
-Provider pages hold at most 256 documents and fit one 397,312-byte carrier result, including
-metadata; never retain a larger page for later draining. Listener caps remain 3 per open page and
-12 per tab, one in-flight write per stream and 4 per tab. These are transport bounds, not a new
-per-user or per-space project quota; implementation slices pin deadlines/backoff without adding
-operations authority.
-
-#### Proposed cloud object profile
-
-A thin ObjectBackend adapter uses this same client; no second Firebase stack or direct attachment
-provider exists. Chunked resources explicitly declare decoded `chunkBytes`: attachments use
-262,144, checkpoints 32,768, with at most 513 chunks. Attachment serialized bytes stay capped at
-12 MiB; checkpoint serialized bytes can reach 16,779,264 (513 chunks). Each admitted resource
-provides its own lower object bound; the shared validator ceiling is 16,779,264.
-The object-channel's existing 32 KiB framing is unchanged; the later adapter assembles transport
-parts into declared cloud chunks. Immutable chunk IDs are `<original>+<index>` (zero-based decimal)
-and the last-written create-only manifest is `<original>+manifest`. The logical manifest data is exactly
-`{original,count,bytes,digest,chunkBytes}`; canonical UTF-8 JSON sorts these keys. Its transport
-document also includes declared admission metadata and uses the restricted REST fields encoding
-above; the logical manifest is not an extra on-wire envelope. Count equals
-ceil(bytes/chunkBytes); nonfinal chunks are full, the final chunk is bounded, and an empty object
-has no chunks. Readers require that manifest and every chunk, exact count/length and full-object
-SHA-256 matching the admitted descriptor: a complete verified object or absence/unavailability,
-never truncated data. Original identity, chunks and manifest remain unchanged across loss of
-acknowledgement or restart. No upload reseals or invents a second original on recovery.
-
-This profile promises original-ID/digest idempotency and complete-or-absent publication, not
-LocalFs's durable cross-machine reservations, namespace fences or exact accounting. New chunks
-are denied when the page is archived/deleted or loses admission; Colab owns those Rules and
-metadata resources. Owner namespace deletion is best-effort; `Removed` requires verified absence,
-otherwise cleanup is pending/unknown, not freed storage. Spark tables and attachment cost examples
-are dated hints, not aggregate enforcement; the shipped page-append budget guard remains in force.
-There is no physical TTL setting or cleanup runner on Spark; rows remain until owner deletion.
-Remote-authored frozen vectors qualify pure grammar/validation only, not Colab admission or
-provider acceptance. Cloud adapter conformance distinguishes these every-backend guarantees from
-local-only guarantees rather than silently skipping the latter.
-
-### Hosted own-record publication guard (#3122)
-
-Colab's hosted caller admits exactly `members` create and prepared `own`-namespace `log`
-create. This is caller policy over the SDK's validated neutral mutation metadata, never a
-Remote role/record validator. Every other mode/resource shape refuses with
-`REMOTE_SCOPE_DENIED` before Auth or provider I/O. Colab owns fresh signed author admission,
-own-record preparation and sealing; the browser never seals content or checkpoints.
-
-The durable cross-tab origin ledger shares 10% of `READS_PER_DAY`: 5,000 modeled reads,
-warning at 3,500 and refusal before a reservation reaches 4,500, with the SDK's Pacific reset.
-Writes are tracked, not separately refused. Members-create reserves four lookup reads and one
-write. Each own-log create reserves `BudgetModel.create(4,4).readsPerAppend()` reads and one
-write: 13 + 1 under the four-person/all-writers assumption, pinned to the native vector.
-A prepared batch is at most four documents (52 reads + 4 tracked writes); the Colab edit
-request transport prepares one document. REST catch-up/readback and listener deliveries add
-their ordinary costs. A refused reservation spends nothing; uncertainty is never refunded.
-These are advisory reservations, not measured project usage or a provider billing claim.
-
-The sender freezes exact IDs/bytes before any create and serializes each own stream across
-tabs through creation and readback. It sends each original once. A commit acknowledgment or
-unknown gets one bounded exact-ID readback; `already-present` already includes the SDK's
-comparison and gets no second read. Only matching canonical bytes and digest are sent.
-Missing/unreadable observation stays unconfirmed; an occupied immutable ID with different
-bytes is a definitive loss. A partial batch never reports full success. Neither uncertainty,
-Rules/budget/rate refusal nor definitive loss triggers resealing, a new ID or another create.
-The distinct `writer-in-use` result covers definitive stream/ID occupancy; a hosted uid may
-continue a stream whose predecessor another uid wrote only when both uids were enrolled by the same
-editor link (Colab Rules compare the two members link fields); every other uid is refused. Colab owns
-the device derivation and that Rules clause. Publication confirmation is not owner application:
-the owner applies edit requests while Colab is running. Page change/close cancels and joins
-sender, reader and guard work before releasing keys or opening a successor.
-
-### Authorized deploy
-
-**Shipped:** the Firestore deployment described under **Current implementation** below includes
-extension-sharing Rules and the native agent-talk carrier/enrollment policy. Publishing that
-policy does not enroll a peer or grant agent access. The superseded admission-service and
-Cloudflare provisioning in the following profile remain **proposed**.
-
-`tmt remote deploy <backend>` composes Remote's resources and all enabled extension declarations
-into one deployment in the owner's account. Before effects it shows the exact account/project,
-deployment ID, region, enabled extensions and declaration digests, resources, roles/bindings,
-Rules/Worker changes, quotas/expiry/index policy and destructive changes. The owner explicitly
-authorizes that plan for that target account at deploy time. Existing pairing, start, account login
-or extension installation is not authorization to create or change real account resources.
-
-#### Optional paid Storage
-
-Storage is disabled unless the Firestore deployment explicitly selects `--storage blaze`.
-The conditional manifest adds `--bucket` and `--bucket-location`; `--defaults` alone makes
-zero Storage calls and retains the existing Spark input, plan and output bytes. Default-bucket
-intent is `--bucket default` with an explicit permanent location, independent of Firestore's
-region. A named bucket must already exist and be Firebase-linked to the same project; its
-observed location is frozen, and an explicitly supplied location must match. Additional new
-buckets and automatic linking of arbitrary named buckets are outside this version.
-
-Read-only Cloud Billing `projects.getBillingInfo` must prove both enabled billing and a
-nonempty billing association. A denied, failed or malformed read is unknown, distinct from
-proven disabled billing. TMT never changes billing, upgrades a plan, grants roles or sets a
-budget. Blaze applies to the entire project. Storage, operations, downloads/network and
-retention/soft-delete may incur charges; no-cost eligibility is conditional, not a zero-cost
-guarantee, and budget alerts are not spending caps. The paid preview includes this disclosure
-and the provider pricing link.
-
-The single deployment digest covers Storage intent, resolved bucket and permanent location,
-disclosure version, the private billing fingerprint, captured bucket metadata, exact Remote-owned
-v1 deny-all policy bytes and the observed replaced-policy digest. The existing account and
-foreign-policy replacement fences apply. Replacing the policy **blocks all current object access**
-on the exact bucket. V1 is deny-all configuration only; object-access Rules belong to a future,
-separately designed adapter. There is no object grant or new extension object adapter here.
-
-Paid consent is separate from ordinary exact-plan authorization: an interactive human answers
-the paid question first, then the ordinary deployment question; no or EOF at either causes no
-mutations. Human non-interactive authorization requires `--accept-paid-storage` plus the existing
-`--authorize <single-plan-digest-prefix>`. No second digest or authorization flag is introduced.
-Identified agents always receive a preview and `REMOTE_DEPLOY_PAID_STORAGE_CONSENT_REQUIRED`,
-including when supplying these flags. `TMT_AGENT` identification is a courtesy boundary, not
-authentication. The standard error envelope carries that preview at
-`error.preview`; it is not permission for the agent to execute the printed human command.
-Only the same unfinished authorized plan can reuse its consent; completed consent is not evergreen.
-Changed inputs, account, billing or captured evidence require refusal or a newly reviewed plan.
-
-Default-bucket provisioning uses the provider's defaultBucket create operation, which can also
-relink an existing default bucket; existence alone is not ownership evidence. Bucket identity,
-project link, location and relevant class/retention metadata are checked before effects and
-on resume. Every bucket, Ruleset and bucket-specific Rules release mutation has its intent
-journaled before the call through the existing run/record owner. Unknown outcomes remain
-Partial and resolve only by observing the exact original resources; absence never authorizes
-a second POST, another bucket or discarding the ambiguous run under a new plan. There is no
-parallel journal, billing mutation, automatic rollback or deletion.
-
-Storage reuses the authored `firebaserules.*` publisher with operation attribution. Its release
-is keyed to the exact bucket. Final joint read-back must confirm the bucket/link/location,
-metadata and exact deny-all policy bytes together with the ordinary deployment verification.
-Only a Complete verified run may publish optional `storage:{version:1,bucket,location}` beside
-`remoteLink` in `tmt remote link --json` and the authorized deploy JSON output. Colab reads
-this sibling declaration from that existing output, not from the pairing URL. Disabled,
-Partial, unknown or mismatched runs publish no Storage capability. A consumer that reads an
-unsupported `storage.version` or an unknown field in `storage` treats Storage as unavailable;
-`remoteLink` and the rest of the output stay usable.
-
-The admitted syntax matches `deploy_storage::bucket_ok` and `location_ok`: `bucket` is
-3–222 ASCII bytes from `[a-z0-9._-]`, begins and ends with `[a-z0-9]`, and contains neither
-`..` nor the substring `google`. It must not consist entirely of dot-separated decimal
-components that each parse as an unsigned byte (0–255), including a single component.
-`location` matches `[a-z0-9-]{1,64}` (1–64 ASCII bytes). The capability is public
-configuration, not object access, billing evidence or membership authority;
-private billing account names and fingerprints never enter it. Browsers paired only by link
-do not receive Storage in v1. A later link-format change requires its own version-skew design.
-Colab consumption is separate.
-
-#### Deployment input manifest
-
-This backend-neutral contract is implemented by Remote's shared input selection and
-refusal model and consumed by Firestore. The following requirements govern every
-`tmt remote deploy <backend>`.
-
-Each backend owns one ordered input manifest. Each entry names the input and its long
-flag, its kind (`select-existing` or `create-or-adopt`), the value `--defaults` chooses
-(or `none: must be given`), what would be created if absent, a cost note, and the
-permissions needed. Manifest metadata is authored by Remote, never taken from provider
-exception text. The same manifest supplies input admission, help and refusal display;
-backend-specific validators and resource planning stay with the backend.
-
-Before login or any provider call, an omitted required input without `--defaults`
-refuses with `REMOTE_DEPLOY_INPUT_REQUIRED`, **exit 1**, through the standard error
-publisher. There is no interactive missing-input prompt in v1: humans, agents, CI and
-`--json` receive the same refusal. Human output lists each missing flag, the value
-`--defaults` would use and its conditional creation; then one `Needs these permissions`
-block and one `Would create` block for the whole manifest, deduplicated in first-occurrence
-order. A concrete rerun hint preserves already supplied input flags with shell-safe values.
-It includes a shell-quoted `--flag='<input>'` placeholder for each missing must-provide
-input; the user replaces those placeholders before rerunning. Recorded inputs need no
-placeholder. `--defaults` fills the remaining eligible omissions.
-The final line is:
-`Rerun with the flags above, or add --defaults to use the listed values.`
-
-JSON uses the standard `{"error":{...}}` envelope. `error.code` is the code above;
-`error.message` names only the missing flags. `error.missing` is an array in manifest
-order of `{input,flag,default,creates}`: `flag` includes `--`, `default` is the manifest's
-display string, and `creates` is its conditional creation description or null when
-nothing is created. `error.permissions` and `error.creates` are ordered string arrays
-for the two blocks. No raw provider response, discovered resource identifier or URL
-enters the refusal; the human rerun command may repeat only values the user supplied.
-Unrelated errors retain their existing shape. New flags use `tmt-cli-style` command
-registration; printed rerun commands must parse back to the same flags and values.
-
-`--defaults` fills only omitted inputs. It never replaces an explicit flag and cannot
-fill an entry marked `none: must be given`; those entries still refuse. A default
-requiring provider state remains a typed planning intent, not an invented resource ID.
-The backend planner resolves it, then freezes the actual value into the plan and its
-digest before asking for authorization. This shared input layer performs no provider
-calls or mutations. `--defaults` grants no consent: exact-plan y/N or `--authorize`
-is unchanged; there is no `--yes` implication or new automatic execution path.
-
-Reruns/resumes reuse the recorded inputs, including values chosen by an older default.
-An explicit value that disagrees with the record refuses through the backend's existing
-recorded-input conflict code before provider setup. A new default must never silently
-move an old deployment. Existing record owners supply the saved values and retain their
-schema/admission and conflict mapping; this contract introduces no parallel record.
-The plan states every actual selected value. Agents, CI and `--json` remain plan-only
-without the existing explicit digest authorization.
-
-Firestore registers `--project`, `--region`, `--database`, `--web-app`, `--site` and
-`--sign-in` from its manifest. Project and region have no automatic default. With
-`--defaults`, database is `(default)`, Web App is `new`, Hosting site is `new` and sign-in
-is `anonymous`. Other database IDs refuse with `REMOTE_DEPLOY_INPUT_INVALID` and
-“only (default) is supported on the free plan”; this is the supported v1 boundary.
-Unedited `<...>` placeholders refuse with that input code before provider construction.
-For hosted deployments, `google.com` with `--site new` or any non-project-default site
-refuses with `REMOTE_DEPLOY_INPUT_INVALID` before provider construction. Dedicated-site
-Google OAuth domain authorization is not provisioned in v1; anonymous sign-in is
-unaffected. Google sign-in remains available with an explicitly selected existing
-project-default site.
-A new site ID is stable for the local deployment identity and distinct from the project
-ID; its actual selected value is frozen in the Hosting plan. A new app uses the existing
-creation/read-back step and server-assigned app ID. Explicit app/site IDs must exist in
-the selected project. The existing deployment record stores optional input intent and
-retains actual resources in its captured run; legacy records derive them from that run.
-Unbound previews may be revised before authorization; an authorized record's explicit
-input conflicts use `REMOTE_DEPLOY_PROJECT_CONFLICT`. No new store or consent path exists.
-
-The Firestore manifest also supplies permission-to-step attribution for applicable captured
-extension resources and Hosting, including Rules/index/owner-registration effects without
-input flags. This metadata describes potential work before inventory; it is not evidence
-that the signed-in account has those permissions. Permission probing is a separate operation.
-
-After login, before live inventory or authorization, Firestore deployment sends one read-only
-`POST https://cloudresourcemanager.googleapis.com/v3/projects/{project}:testIamPermissions`
-with the applicable manifest permissions, deduplicated in first-occurrence order. The helper
-verifies its live login, bounds exact names, input/output and the original process deadline,
-and never treats this POST as a mutation or retries it. It enables no API, role or billing.
-The granted subset must be readable and contain only requested names. Missing permissions
-refuse with `REMOTE_DEPLOY_PERMISSION_DENIED`, naming each missing permission and every
-associated step; malformed, unavailable or API-disabled checks refuse through their existing
-typed preflight codes. Empty granted sets grant nothing. No confirmation, authorization or
-provider mutation follows a failed check.
-
-The CLI's short preview shows `Permissions: checked` only after success; `--details` names
-the required permissions and steps. JSON adds `permissions: {checked: true, required:
-[{permission, step}]}` outside the captured plan. This observation changes neither the plan
-digest nor the deployment record and grants no consent. Plan-only, JSON, explicit digest
-authorization and saved-run continuation all recheck; later provider calls enforce access
-independently. The [owner runbook](../.agents/skills/tmt-remote/references/firestore-owner-runbook.md#permissions-you-need)
-owns role guidance and remediation.
-
-**Historical cloud-operation provisioning profile:** its [stacked authentication is superseded](#superseded-cloud-authentication-proposal).
-Firestore provisions the admission/token service and its scoped service role, Auth configuration,
-operation admission/permit/inbox/outbox/checkpoint collections, composed Rules, indexes/TTL and only
-declared extension/blob resources. Cloudflare provisions the Worker, per-machine and declared
-per-namespace Durable Object bindings, scoped connector credentials and only declared blob resources.
-Private device/machine encryption material is never provisioned to either provider. A backend
-with missing required services/permissions is refused before publishing an active binding.
-
-A hosted Firestore plan includes the explicit `owner:register` step after its public configuration
-and sign-in setup, before Rules publication and Verify. The short summary and details disclose
-`Register this machine as owner`; its step ID is in the authorized digest. It reuses ordinary
-anonymous Auth (included in the displayed plan), then uses the authorized deploy credential to
-admit `/owners/<uid>` and create the pinned native machine row. Clients can never write `/owners`.
-On uid loss, the same authorized step may update only the original owner's uid, preserve its native
-key/descriptor, and retire the previous uid's matching owner entry in one conditional commit.
-A conflicting key, inviter provenance or foreign allow-list binding refuses with
-`REMOTE_DEPLOY_OWNER_CONFLICT`; nothing is overwritten. The original snapshot preconditions guard
-against concurrent pin replacement. Exact reruns observe before writing, including a lost commit
-answer; there is no mutation retry. Verify remains read-only and checks this step too. Deploying
-these gates grants no native operation permission or public Core delivery activation by itself.
-
-Remote records deployment identity, plan/declaration digests and per-resource outcomes durably in
-its own state. Validate all declarations first; publish a usable binding only after the complete
-authorized plan succeeds. A partial failure reports completed/pending resources and leaves new
-routes disabled. Exact-plan retry resumes owned provisioning by stable resource identity, without
-duplicating resources or sending agent work. A changed plan/account needs new authorization.
-Never overwrite or delete unrelated account resources; deletion/data loss requires explicit
-authorization in that concrete plan. Preserve an existing deployment on failed upgrade or report
-its actual partial availability; never claim provider rollback restored data.
-
-A Remote home retains one independent deployment identity per Firebase project under
-`remote/deployments/<project>/deploy.json`, with one shared `deploy.lock`. Catalog edits and
-record persistence use shared Document updates with bounded admission and atomic old/new snapshots;
-Remote retains strict 0600 admission, schemas and the whole-run writer. Deployment persistence
-errors retain the exact selected command; catalog errors give an equivalent add/rm command.
-Neither repeats a provider effect automatically. SQLite
-contention waits at most five seconds without bypassing the IMMEDIATE authority fence.
-Plan-only reads
-persist project-local v1 drafts without binding a region. The first authorized save binds
-`{project, region}` before any effect; a different region for that project refuses with
-`REMOTE_DEPLOY_PROJECT_CONFLICT` before provider setup, login or inventory, without reset.
-A changed unfinished intent never refuses a plan-only preview. Human output and optional
-`supersededRun:{planDigest,safe,reason,next}` explain replacement without undoing anything.
-Explicit `--authorize` of the current digest may replace it only without an unknown web-app/site/config
-or Version creation and without a staged Version, except the explicit expired-Version abandonment
-path. Unsafe replacement returns `REMOTE_DEPLOY_PREVIOUS_CREATE_UNCONFIRMED` with the existing
-no-repeat/recovery guidance or `REMOTE_DEPLOY_PREVIOUS_VERSION_STAGED` with the earlier-build or
-expired-Version next step. The same digest resumes unchanged; an authorization of an older digest
-still refuses. Accepted replacement retains the prior run with `state:"superseded"` in optional
-`record.supersededRuns`, preserving all steps and checkpoints. Missing history stays omitted and
-old records read unchanged at the same version; no provider resources are deleted.
-A different project has its own identity and recovery history. Readers never migrate or
-infer a target. An old single `remote/deploy.json` refuses with `REMOTE_SELECTOR_LEGACY`,
-names that path and gives a command to move it aside; no legacy reader, conversion or move ships.
-Removing local history leaves Firebase resources untouched; any later destructive takeover
-still requires authorization of the plan's observed foreign fingerprint.
-
 ### Browser remote registry
 
-The browser SDK's `remoteRegistry` stores public references using the native catalog's
-`{version:1,entries:[{name,kind,url,project}]}` fields and name/URL grammar. It has at most
+The browser SDK's `remoteRegistry` stores public references with
+`{version:1,entries:[{name,kind,url,project}]}` fields, with `kind:"local"` and `project:null`. It has at most
 16 references and 8 KiB of UTF-8 JSON. This origin's `tmt-remote` IndexedDB `device` store
 keeps the public catalog under `remotes-v1`, separately from the existing opaque device key
 and pairing under `device`; no database version change or key migration occurs. Add, rename,
@@ -4464,226 +2477,4 @@ A duplicate canonical target is already added; a colliding name offers a new nam
 without overwriting the existing reference. Landing rows use only this origin's existing
 verified observation for current access. Unprobed foreign rows show `◌ Not checked` (mark and
 word), meaning unknown, never offline or access, and offer Open without probes or manufactured
-last-seen/default status. Firebase references
-reuse the validated public remote link and remain `not checked`; Open preserves that link
-unchanged, with no catalog handoff, Auth, configuration fetch or Firestore transport. Hosted
-catalog reception and the Colab switcher are later consumers, not shipped registry behavior.
-
-### Native remote selection
-
-`add <name> <remote-link>`, `ls` and `rm <name>` manage an owner-only
-public catalog in `remotes.json`, not grants, private keys or deployment ownership. Local
-references have an absolute HTTP(S) door-root URL; Firebase references use the validated
-[remote link](#backends-and-deploy). A name cannot shadow a different owned project id. Removing a
-reference preserves cloud resources and deploy history. The native catalog has no current/provider
-status observation; origin-local browser references use the separate
-[browser registry](#browser-remote-registry).
-
-`ls --json` returns `{version:1,remotes:[{name,kind,project,region,default}]}` (names are strings,
-`kind` is `local` or `firestore`, project/region are strings or null, and `default` is boolean);
-`add --json` returns `{added:true}`, and `rm --json` returns
-`{removed:true,cloudResourcesChanged:false,deployHistoryChanged:false}`.
-`settings --json` retains its existing members and adds the reference string `defaultRemote`
-(`local` when unset) and `defaultRemoteSource: "default"|"settings.json"`; these CLI members do not
-change the signed settings shape. Local `settings remote-name <name>` changes the same
-Remote-wide presentation name as signed `remote.name.set`, using its name validation and the
-existing settings writer. CLI settings JSON adds `remoteName` (string or null); human output
-shows the name or `not set`. Setting the same name does not write. A proven pre-touch failure
-is refused; after creation or truncation may have begun, an error is `REMOTE_SETTINGS_UNCONFIRMED`,
-without automatic retry or a local operation receipt.
-
-The single `--remote <ref>` selector accepts `local`, a catalog name or an owned project id.
-Targeting surfaces resolve explicit selection, then `settings.json`'s optional `defaultRemote`,
-then this home's local fallback. The fallback selects a sole owned project; several require
-an explicit choice, never last-used or alphabetical selection. A missing or unreadable default
-refuses rather than falling back. `settings default-remote <ref|local>` changes that default
-without changing browser active selection. `deploy firestore --project` remains the explicit
-create input and overrides a targeting default; if `--remote` is also given they must agree.
-Status layers and link also accept an owned `--project`; when both selectors are given they must
-agree. A public Firebase reference maps to an owned file
-only when its projectId, appId and authDomain agree with that file's verified publication;
-importing a link alone cannot claim ownership or trigger provider setup.
-
-Owner-host serve/stop/pair/members/approve/cancel/settings/catalog commands and ordinary status
-always act on this home and ignore the default. An explicit other Local reference refuses
-`REMOTE_SELECTOR_LOCAL_REQUIRED`; Firebase administration refuses
-`REMOTE_SELECTOR_KIND_UNSUPPORTED`. No foreign-host administration client ships.
-`REMOTE_SELECTOR_REQUIRED`, `_INVALID`, `_NOT_FOUND`, `_NOT_OWNED`, `_STALE_DEFAULT`,
-`_UNAVAILABLE`, `_CONFLICT` and `_LEGACY` distinguish selection failures and include the repair
-command.
-Codes are JSON-only in CLI output; human errors and hints use plain words.
-
-`status --layers` reads one selected owned snapshot without provider calls or the writer lock,
-including while serve is stopped. It retains the existing layer definitions and adds
-`firestoreDeployment: {project, region, deploymentId}` only for a bound selected snapshot;
-ordinary status JSON and signed settings shapes stay unchanged. The signed settings optional
-projection uses the same home-selection policy, returning unknown on ambiguous or damaged
-state instead of merging evidence across projects. `link [--json]` derives the selected
-Complete record's public link; it never creates or repairs a project.
-
-A Firebase project has one deployer; tenants use identical composed Rules and share the project's
-quota. Colab separately grants access to its tenancy spaces (`spaceId`), not deployment ownership.
-Another home sees the deployer's Rules as foreign. Its authorized destructive plan can replace
-those Rules, including a newer release: a tenant must not deploy just to obtain access. Remote
-cannot enforce exclusivity across homes, so the single-writer-project limitation still applies.
-Remote links carry public configuration only as defined in the deployment section; registry
-selection and access are separate from deployment ownership.
-
-**Firestore sharing layer (layer 1).** This layer deploys without the admission/token service. Its
-plan adds the owner's database `(default)` (edition `standard`, one location), the sign-in providers
-the layer needs, the declared indexes and the composed Rules to the extension plan, and the owner
-authorizes the digest of that whole envelope (account, project, deployment ID and every item above); a
-digest prefix of at least 12 hex characters names it. Steps run in a fixed order and the Rules
-release follows additive prerequisites; a declared Hosting release follows it. A final
-read-back step passes only when Rules match and every required index is `READY`; `CREATING` stays
-building, lost or invalid evidence stays unknown, and `NEEDS_REPAIR` refuses without deleting the index.
-Composite creation is reconciled by bounded exact-spec inventory; its operation acknowledgement alone is
-not readiness. Live plus missing planned composites are counted before effects and again before allocation,
-including unrelated indexes, separately from single-field configurations. Existing records are not converted;
-a new authorized plan reconciles its required indexes. Index readiness is a recorded prerequisite of sharing, as defined by the status-layer projection. Each step is observed
-first and applied only when absent, so an exact-plan retry skips what exists and never repeats an
-effect; a provider answer lost after a possible effect is recorded `unknown` and resolved by the next
-observation, never reported as failed. Equivalent user resources are adopted and kept;
-owner-access metadata follows the registration rule above. A destructive replacement of foreign live Rules names their exact fingerprint in the
-plan; authorizing that plan digest consents to replacement. A changed foreign fingerprint invalidates
-that authorization and is refused before switching the release.
-The deployed Rules begin with a Remote marker line naming the deployment and the digest of the
-composed body, so ownership of a live release is read from its bytes; a Remote release edited after
-it was published is foreign and needs a newly authorized plan naming its fingerprint. A console
-step only the owner can do (for example creating a sign-in provider that needs an OAuth client)
-ends the run as partial with a fixed instruction code, and the retry continues after the owner acts. The binding is written
-in the same save that completes the last step. From the moment the Rules call may have been made
-until the run completes no binding is usable; a failure before that call leaves the earlier binding
-valid; running a finished plan again is a fresh check that keeps the binding until a Rules call is made.
-Preflight HTTP failures expose `error.provider: {operation, status}` in JSON and name the
-operation and numeric HTTP status in fixed human text. `operation` is one of `identity`,
-`project`, `database`, `owner-registration`, `fields`, `indexes`, `rules-release`, `rules-set`, `web-apps`,
-`web-app-config`, `web-app-operation`, `sign-in-config`, `google-sign-in-config`,
-`hosting-site`, `hosting-channel`, `hosting-version`, `hosting-files`, `hosting-release`,
-`hosting-upload`; `status` is a numeric HTTP code. No URL, resource name, project ID or
-provider body crosses this error boundary. Non-HTTP failures omit `provider`. Classification
-and accepted absence are unchanged: database/release 404 is accepted, list/ruleset 404 refuses;
-403/429 retain their dedicated codes, 408/409/5xx remain unknown (SERVICE_DISABLED retains
-its API-disabled code). No automatic retry or new retryable-state inference is made.
-Records carry fixed reason codes, never provider text, and Remote fixes the owner-step instruction text:
-
-- Refusals before any effect: `REMOTE_DEPLOY_PROJECT_INVALID`, `_LOCATION_INVALID`,
-  `_DEPLOYMENT_INVALID`, `_SIGN_IN_MISSING`, `_AUTHORIZATION_STALE`, `_ACCOUNT_CHANGED`,
-  `_ACCOUNT_UNREADABLE`, `_PROJECT_CONFLICT`, `_HOSTING_UNAVAILABLE`.
-- Step faults: `REMOTE_DEPLOY_PERMISSION_DENIED`, `_API_DISABLED`, `_QUOTA_EXCEEDED`,
-  `_PROVIDER_REJECTED`, `_OWNER_CONFLICT`, `_DATABASE_MISMATCH`, `_RULES_FOREIGN`, `_VERIFY_FAILED`.
-- Owner steps: `REMOTE_DEPLOY_OWNER_INITIALIZE_AUTH`, `_ENABLE_GOOGLE_SIGN_IN`.
-
-The public `<extension> deploy-declaration --json` reply has exactly six fields:
-`version: 1`, `extension` (the requested name), `backend: "firestore"`, `declaration`
-(exact UTF-8 declaration text), `artifact` (exact UTF-8 admission text), and
-`declarationDigest` (lowercase SHA-256 of the declaration's UTF-8 bytes). Both texts
-are bounded to 64 KiB; the strict JSON envelope is bounded to 790,528 bytes to allow
-escaping. Unknown/duplicate fields, mismatched identity or digest, and invalid
-artifact/declaration content refuse composition. One static read has a 10 s absolute
-invocation bound. A nonzero reply with structured `error.code` `USAGE_ERROR`,
-`EXTENSION_NOT_INSTALLED`, or `COLAB_INPUT_INVALID` means no declaration (the last
-is old Colab's unknown-command response); other failures are unavailable. Stderr
-and raw child errors are never disclosed. Missing bytes never select a fixture.
-
-**Current implementation.** `tmt remote deploy firestore` composes captured installed
-extension inputs through the existing deployment owner and real provider port. It defaults
-to a plan with no provider effects for agents, CI, `--json` and non-interactive input;
-only an explicit digest authorization can run those invocations. An interactive terminal instead
-displays a short summary of the captured account, target and Rules/website changes; `--details`
-shows the full plan instead. Database presence comes from the existing budget inventory;
-unknown database/sign-in/index state shows its target, never an inferred change. A completed
-record is not live no-change evidence, so fallback lines still require the question:
-`Deploy these changes to your Firebase project? [y/N]`. Yes authorizes precisely those captured
-bytes: discovery, inventory and plan preparation are not repeated after the answer; live account
-and effect guards still run. No, EOF or cancellation while waiting makes no provider changes;
-decline/EOF exits zero. There is no `--yes` flag. A saved identical authorized digest continues
-without another question only while unfinished; a completed run asks again. A changed unfinished intent requires one
-new confirmation and retains its superseded outcomes. That explicit terminal decision may leave
-a known or possibly created unreleased Hosting Version untouched and unreleased, with the
-corresponding warning before confirmation; it never bypasses an unknown web-app/site/config
-creation. This exception requires a pending release; an attempted or completed release retains
-the ordinary supersession fences. It
-does not change non-interactive exact-digest authorization, the plan grammar, cause codes or
-same-digest create no-repeat/upload-origin fences. A private deployment record preserves the
-draft identity and saves run outcomes under a separate writer lock, publishing complete files
-by atomic rename. Readers never take that lock, so status need not wait for a deployment run.
-Running `status --layers` reads recorded project, sign-in, verified Rules and composite-index outcomes without
-provider I/O; damaged records report unknown evidence. An incomplete Rules attempt withdraws
-the old binding and reports partial Rules. The [status-layer requirement policy](#local-cli-discovery)
-satisfies sharing's tier by its no-paid-plan design and quota by the required own-modeled-share
-usage guard, without observing billing or project-wide headroom. A Complete record with verified
-project, sign-in, Rules and composite-index evidence therefore reports sharing enabled with the limits
-note; missing/damaged factual prerequisites retain their existing unknown/refusal meaning. Status adds
-no provider call, runtime quota check, scope or poller. A checked emulator artifact is byte-bound to the real deployment output;
-it proves Rules behavior, not provisioning or quota. Installed declarations arrive only through
-fixed public extension commands dispatched by the supplied TMT executable, as bounded strict
-JSON containing exact declaration/artifact UTF-8 bytes and the declaration digest. The
-artifact digest is verified from the declaration; no installed asset path or cwd module is
-read. Missing declarations are unavailable, never substituted. Colab's
-`tmt colab deploy-declaration --json` command shipped in #2516 with compiled-in immutable bytes;
-its [declaration section](../extensions/tmt-colab/contracts/colab-v1.md#firestore-deployment-declaration)
-owns that contract. Installed end-to-end acceptance and real-project proof (#2166) still require
-separate owner authorization; no cloud relay or machine connector is shipped (deploy
-provisions only the project, Rules, sign-in providers and Hosting). The adapter
-resolves firebase-tools from
-the installed `firebase` executable's realpath and Node from its supported launcher; both
-that embedded helper and declaration children start in a fixed neutral cwd. It uses a
-version-gated firebase-tools login, emits only fixed diagnostics and never automatically
-retries mutations. Rules switching
-requires a single-writer project because no atomic provider precondition exists: re-read before
-the final switch and exact read-back after it detect visible drift or report unknown without
-a binding; they cannot exclude an interleaving writer.
-
-[Start and pair](#provisioning-on-start-and-pair) automatically prepare the namespaces/bridge of
-already authorized local or deployed resources and publish the device admission projection. They
-do not authorize first deployment, new account resources or expanded provider permissions. Adding
-an enabled extension with undeployed requirements leaves that cloud extension unavailable until
-an authorized deploy; local availability and existing operation authority are unchanged.
-
-### Free-plan budget guard
-
-The shipped Rust/SDK model and guard, `status --budget` and the published-limit projection use
-the dated free-plan table. Document transport is still separate; its effect path must apply this
-guard before sending. Layer 1 must run on the provider's no-cost plan, and the provider's quotas are project-wide: no client
-reads them and Rules cannot. A client therefore guards its own modeled share, not the provider's counter. For one
-shared page with `members` listeners and `writers` of them appending, one append costs the project `writeLookups +
-(members - 1) * (1 + readLookups)` reads (the writer's Rules lookups, then for every other listener the delivered
-document and its lookups again). The writer lookups use the continuing non-owner member path;
-the owning free-plan guide derives it from Colab's Rules. The lookups are fixed guard constants; the page's daily append
-allowance is the daily reads pool divided by that, capped by the writes pool, and a writer's share is the allowance
-divided by `writers`. Below 70% of the share an append is allowed, from 70% the client is warned, from 90% the append
-is refused; both are named constants in one table. The allowance also gives the minimum average interval at which an
-extension must flush coalesced updates. A client counts its own appends per US Pacific calendar day, because
-provider quotas reset at the next Pacific midnight. A page whose modeled share is too small for the guard to allow even one
-append is one the free plan cannot host: it is refused when the model is built, never as a recoverable pause that would
-end at the next reset and begin again. The model covers one page and its appends only: the quota pool is project-wide, so
-several active pages, attachment chunks and deletes are outside the guard, and the provider's `resource-exhausted` answer
-below is the backstop for their sum. The quota numbers and their sources live in the Remote implementation guide with
-their dates, not in this contract.
-
-A refusal by the guard is made before any effect: it is the error `REMOTE_BUDGET_EXHAUSTED` with `resetAtMs` and
-`retryAfterMs`, nothing was sent, and the same sealed update or original ID can be sent unchanged after the reset.
-Remote queues nothing. A provider `resource-exhausted` answer to a request that may have changed state is an
-unknown outcome, never `REMOTE_BUDGET_EXHAUSTED`: the caller reads back the original ID and does not resend. The same
-answer to a request that cannot have changed anything is a refusal with the reset time. Either answer is recorded as
-`exhausted` evidence for the layer readiness view, and that evidence says nothing after the next reset.
-
-### Proposal: cloud conformance
-
-**Authentication superseded:** see the [historical proposal status](#superseded-cloud-authentication-proposal).
-
-Before cloud agent operation implementation acceptance, independent HPKE and application byte vectors plus
-browser/native interoperability must cover key descriptors, header/AAD/digest binding, strict
-point/base64/signature refusal, response-key derivation and nonce reuse prevention. Mutating one
-condition from a valid control must refuse before journal/core effects. No test may infer
-operation acceptance from provider status or a stored manifest.
-
-Firestore emulator and local workerd/Miniflare cases must prove unknown/cross-machine/cross-device
-and extension-only principals denied, clients unable to alter grants/receipts, live-lease and
-revocation fences, complete-only chunk assembly, bounded abandoned uploads, quota/storage failure,
-subscription/checkpoint isolation and lost-response recovery without new effects. Test a stale
-edge that admits a locally revoked device: the machine still performs no effect. Backend migration
-retains the same operation ID and exact intent. Declaration collisions/privilege expansion and
-unapproved or partly failed deploy plans publish no new usable binding. These are proposed gates,
-not evidence of implemented cloud agent operations; shipped extension page sync does not satisfy them.
+last-seen/default status.

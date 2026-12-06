@@ -25,7 +25,7 @@ mod provider_forms;
 mod requests;
 pub use requests::kept::has_keep_prefix;
 pub(crate) use requests::kept::{
-    Cursor as KeptReplyCursor, capture_sequence as kept_capture_sequence,
+    Cursor as KeptReplyCursor, KeptAdd, capture_sequence as kept_capture_sequence,
 };
 mod responses;
 mod room;
@@ -66,15 +66,15 @@ pub use footprint::{
 };
 pub use host_servers::{HostServerIncarnation, RecordedHostServers};
 pub use orchestration::jobs::{
-    JobImportReceipt, JobImportReference, JobListPage, JobListQuery, JobListRow, JobReadPage,
-    JobRunEvidence, JobRunInput, JobRunResult, JobStoreError, preview_job_import,
+    JobListPage, JobListQuery, JobListRow, JobReadPage, JobRunEvidence, JobRunInput, JobRunResult,
+    JobStoreError,
 };
 pub use orchestration::{
     ORCH_JOURNAL_RETENTION_MS, OrchJournalPage, OrchStoredState, OrchTalkPair,
     active_leads as orchestration_active_leads,
 };
 pub use provider_forms::StoredForm;
-pub use requests::PassthroughFacts;
+pub use requests::{NewTerminalSend, PassthroughFacts, TerminalSendError};
 use responses::CaptureFailure;
 pub use responses::{ResponseCapture, TurnCapture, TurnCaptureOutcome};
 pub use room::RoomStoreError;

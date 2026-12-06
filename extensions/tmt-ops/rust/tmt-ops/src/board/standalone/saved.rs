@@ -129,11 +129,11 @@ impl SavedRow {
             depth,
         );
         row.state = Some(if self.timed_out {
-            "✗ timed out".into()
+            "✕ timed out".into()
         } else if let Some(code) = self.exit_code {
-            format!("{} exit {code}", if code == 0 { "✓" } else { "✗" })
+            format!("{} exit {code}", if code == 0 { "✓" } else { "✕" })
         } else if let Some(signal) = self.signal {
-            format!("✗ signal {signal}")
+            format!("✕ signal {signal}")
         } else if self.truncated {
             "output truncated".into()
         } else {
@@ -556,21 +556,27 @@ impl App {
             .iter()
             .find(|row| row.terminal_id == *id)?
             .clone();
-        if self.standalone.pending
-            || matches!(
-                self.standalone.page,
-                Some(Page::Running { .. } | Page::Finished { .. })
-            )
+        if !matches!(
+            key.code,
+            KeyCode::Enter | KeyCode::Char('r' | 't' | 'm' | 'x')
+        ) {
+            return None;
+        }
+        if self.reveal_busy_run() {
+            return Some(Effect::None);
+        }
+        if key.code != KeyCode::Char('r')
+            && matches!(self.standalone.page, Some(Page::Finished { .. }))
         {
-            return matches!(
-                key.code,
-                KeyCode::Enter | KeyCode::Char('r' | 's' | 'm' | 'x')
-            )
-            .then(|| self.say("Open or close the current command result first."));
+            self.standalone.shown = true;
+            self.standalone.notice =
+                Some("Close this result before using the saved terminal.".into());
+            return Some(Effect::None);
         }
         let task = match key.code {
             KeyCode::Enter => SavedTask::Get(row.terminal_id),
             KeyCode::Char('r') => {
+                let (discard, notice) = self.replace_run_page();
                 let mut target = row.expected();
                 target["kind"] = "saved".into();
                 self.standalone.show(Page::Form(Box::new(Form {
@@ -583,12 +589,18 @@ impl App {
                     member: None,
                     observing: false,
                     talk: None,
+                    fence: false,
                     selected: 0,
                     history: None,
                 })));
-                return Some(Effect::None);
+                self.standalone.notice = notice.map(str::to_owned);
+                return Some(if discard {
+                    Effect::Standalone(Task::Discard)
+                } else {
+                    Effect::None
+                });
             }
-            KeyCode::Char('s') => SavedTask::Shell(row),
+            KeyCode::Char('t') => SavedTask::Shell(row),
             KeyCode::Char('x') => SavedTask::Remove(row, false),
             KeyCode::Char('m') => {
                 let Some(origin) = self

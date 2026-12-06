@@ -599,7 +599,7 @@ impl Entry {
 pub(in crate::board) fn chip(summary: Option<&Summary>) -> String {
     match summary {
         // Short enough for the tab row; the list itself says why.
-        Some(Summary::Unavailable(_)) => "✗ Checklist".into(),
+        Some(Summary::Unavailable(_)) => "✕ Checklist".into(),
         Some(Summary::Counts(counts)) if counts.todo > 0 => format!("Checklist {}", counts.todo),
         _ => "Checklist".into(),
     }

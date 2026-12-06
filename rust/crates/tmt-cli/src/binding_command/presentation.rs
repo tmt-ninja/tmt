@@ -363,7 +363,7 @@ fn action(row: &IdentityPresence, remembered: Option<&RememberedSession>) -> Opt
         Some(session) if session.stale_at_ms.is_some() => Some("stale".into()),
         Some(_) if state != State::Running => Some(format!(
             "{} {}",
-            Mark::Resumable.symbol(),
+            Mark::Resumable.glyph(tmt_cli_style::Glyphs::current()),
             resume_command(&row.identity.name)
         )),
         _ => (state == State::Shell).then(|| "shell".into()),
@@ -414,7 +414,7 @@ fn row_cells(row: &ListedRow, home: Option<&Path>) -> [Cell; 4] {
     let mark = state(presence).mark();
     let address = address(presence, row.remembered.as_ref());
     [
-        Cell::styled(mark.symbol(), mark.token()),
+        Cell::styled(mark.glyph(tmt_cli_style::Glyphs::current()), mark.token()),
         presence.identity.name.as_str().into(),
         address.map_or_else(
             || Cell::styled("-", Token::Dim),
@@ -622,7 +622,11 @@ fn identity_fields(
         ("lifetime", row.identity.lifetime.as_str().to_owned()),
         (
             "state",
-            format!("{} {}", state(row).mark().symbol(), row.presence.as_str()),
+            format!(
+                "{} {}",
+                state(row).mark().glyph(tmt_cli_style::Glyphs::current()),
+                row.presence.as_str()
+            ),
         ),
         (
             "address",

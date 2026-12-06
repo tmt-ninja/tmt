@@ -1,13 +1,30 @@
-import { expectAvailableDockWindow } from '../test/floating-panel.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
-import { chatAction, commentsAction, pageAction } from '../test/page-actions.js';
+import { chatAction, commentsAction, moreAction, pageAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { tokens, headerHeight } from './tokens.js';
+import { headerHeight } from './tokens.js';
 
 /** The rail is the only column left of the page on a wide screen. */
-const railWidth = Number.parseFloat(tokens.browser.metric['rail-width']!);
+
+type Box = { x: number; y: number; width: number; height: number };
+
+/** The side panel's placement (#7026): from 1280px it pushes the page, so the page's frame ends where
+ * the panel starts; on a phone it is a sheet over the page, which keeps its frame. */
+async function expectSidePanel(page: Page, frame: Locator, before: Box) {
+  const { width, height } = page.viewportSize()!;
+  const side = (await page.locator('.tmt-side-panel:not([hidden])').boundingBox())!;
+  const after = (await frame.boundingBox())!;
+  if (width <= 760) {
+    expect(side).toMatchObject({ x: 0, width });
+    expect(side.y + side.height).toBeCloseTo(height, 0);
+    expect(after.width).toBe(before.width);
+    expect(after.height).toBe(before.height);
+  } else {
+    expect(side).toMatchObject({ x: width - 56 - 384, y: 0, width: 384, height });
+    expect(after.x + after.width).toBeLessThanOrEqual(side.x + 0.5);
+  }
+}
 
 function source(long: boolean) {
   return `<!doctype html><style>
@@ -44,9 +61,9 @@ for (const width of [1440, 390])
       await expect(page.getByText('Page content', { exact: true })).toHaveCount(0);
       await expect(page.locator('.canvas')).toHaveCSS('border-top-width', '0px');
       await expect(page.locator('.canvas')).toHaveCSS('box-shadow', 'none');
-      // Inside the TMT web shell the page fills the main column beside the rail (the module's pages
-      // nest in it)
-      // and starts under the bar, plus the module menu's tab row on a phone and the page's status band.
+      // Inside the TMT web shell the page fills the whole main column (the menu floats over it,
+      // #7026) and starts under the bar, plus the module menu's tab row on a phone and the page's
+      // status band.
       const rect = await frame.boundingBox();
       const column = (await page.locator('.tmt-ui-shell-main').boundingBox())!;
       const lead = await page.evaluate(() =>
@@ -58,10 +75,17 @@ for (const width of [1440, 390])
       );
       expect(lead).toBe(0);
       expect(rect?.x).toBe(column.x);
-      expect(rect?.x).toBe(width < 480 ? 0 : railWidth);
+      expect(rect?.x).toBe(0);
       expect(rect?.width).toBe(column.width);
+      // The shell keeps the page clear of the page tools: the rail's column at the window's end, or
+      // the phone's bar along the bottom (#7026).
+      const reserve = await page.evaluate(() => {
+        const style = getComputedStyle(document.querySelector('.tmt-ui-shell')!);
+        return { end: parseFloat(style.paddingInlineEnd), bottom: parseFloat(style.paddingBottom) };
+      });
+      expect(reserve).toEqual(width <= 760 ? { end: 0, bottom: 72 } : { end: 56, bottom: 0 });
       expect(rect?.width).toBe(
-        (await page.evaluate(() => document.documentElement.clientWidth)) - column.x,
+        (await page.evaluate(() => document.documentElement.clientWidth)) - column.x - reserve.end,
       );
       const header = (await bar.boundingBox())!;
       const phoneTitle = page.locator('.page-mobile-title:visible');
@@ -79,7 +103,7 @@ for (const width of [1440, 390])
           const bottom = Math.max(900, Math.round(box.y + box.height));
           return (await page.evaluate(() => document.documentElement.scrollHeight)) - bottom;
         })
-        .toBe(0);
+        .toBe(reserve.bottom);
       await expect(frame).toHaveAttribute('scrolling', 'no');
       await expect(frame).toHaveAttribute('data-scroll-mode', 'window');
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -90,11 +114,9 @@ for (const width of [1440, 390])
       await expect(heading).toBeVisible();
       if (width < 480)
         await expect(phoneTitle.getByRole('heading', { name: 'Release notes' })).toBeVisible();
-      // The shell's rail carries the TMT mark; the bar keeps none (a phone's menu button opens the rail).
+      // The pill carries the TMT mark at every width; the bar keeps no other (#7026).
       await expect(bar.locator('.tmt-ui-mark')).toBeHidden();
-      if (width >= 480)
-        await expect(page.locator('.tmt-ui-shell-brand .tmt-brand-mark')).toBeVisible();
-      else await expect(page.locator('.tmt-ui-shell-open:visible')).toBeVisible();
+      await expect(page.locator('.tmt-ui-shell-open:visible')).toBeVisible();
       // The bar draws no brand (the rail names the module); its title slot holds the page's one
       // heading and no title row repeats it.
       await expect(bar.locator('.tmt-ui-wordmark, .tmt-ui-brand')).toHaveCount(0);
@@ -110,9 +132,10 @@ for (const width of [1440, 390])
       // The connection words stay in the document for assistive technology; nothing shows.
       await expect(bar.locator('.page-connection')).toHaveText('Private · Live');
       await expect(bar.locator('.page-attention')).toHaveCount(0);
-      // More alone at every width (Comments and Chat are the dock's); Agent status is a writer-only
-      // More entry.
-      await expect(bar.locator('.page-header-actions button')).toHaveCount(1);
+      // More is the rail's last control at every width, after Comments and Chat (Ben, 12-02); the
+      // bar keeps none. Agent status is a writer-only More entry.
+      await expect(bar.locator('.page-header-actions')).toHaveCount(0);
+      await expect(moreAction(page)).toBeVisible();
       await page.getByRole('button', { name: 'More', exact: true }).click();
       // Theme is the shared bar's: More keeps no copy of it.
       await expect(page.getByRole('menuitemradio')).toHaveCount(0);
@@ -152,28 +175,7 @@ for (const width of [1440, 390])
       const comments = commentsRegion(page);
       await expect(comments).toBeVisible();
       expect(await page.evaluate(() => window.scrollY)).toBe(scrollBeforePanel);
-      if (width === 1440) {
-        // The wide card floats above the dock and does not reflow the page.
-        await expect(comments).toHaveAttribute('data-mode', 'card');
-        expect((await frame.boundingBox())?.width).toBe(beforePanel!.width);
-        expect((await frame.boundingBox())?.height).toBe(beforePanel!.height);
-        const card = (await comments.boundingBox())!;
-        const dock = (await page.locator('.page-floating-actions:visible').boundingBox())!;
-        expect(card.width).toBe(360);
-        await expectAvailableDockWindow(page, comments);
-        expect(Math.abs(dock.y - card.y - card.height - 16)).toBeLessThanOrEqual(1);
-      } else {
-        // The phone card floats above the dock with 12px side gutters; the page does not reflow.
-        await expect(comments).toHaveAttribute('data-mode', 'sheet');
-        expect((await frame.boundingBox())?.width).toBe(beforePanel?.width);
-        expect((await frame.boundingBox())?.height).toBe(beforePanel?.height);
-        const box = (await comments.boundingBox())!;
-        const dock = (await page.locator('.page-floating-actions:visible').boundingBox())!;
-        expect(box.x).toBe(12);
-        expect(box.width).toBe(width - 24);
-        await expectAvailableDockWindow(page, comments);
-        expect(Math.abs(dock.y - box.y - box.height - 16)).toBeLessThanOrEqual(1);
-      }
+      await expectSidePanel(page, frame, beforePanel!);
       await page.screenshot({
         path: test.info().outputPath(`1586-${width}-${theme}-comments.png`),
       });
@@ -181,9 +183,12 @@ for (const width of [1440, 390])
       await expect(comments).not.toBeVisible();
       await expect(commentsAction(page)).toBeFocused();
       await (await pageAction(page, 'Chat')).click();
-      const asks = page.locator('.tmt-ui-panel[data-panel=chat]');
+      const asks = page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]');
       await expect(asks.getByTestId('chat-panel')).toBeVisible();
-      await page.getByRole('button', { name: 'Close Chat', exact: true }).focus();
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .focus();
       await page.keyboard.press('Escape');
       await expect(asks).not.toBeVisible();
       await (await pageAction(page, 'Source')).click();
@@ -236,7 +241,7 @@ for (const width of [1440, 390])
     });
     await expect(page.frameLocator('#ask-page-fixture iframe').locator('#selected')).toBeVisible();
     const actions = page.getByRole('navigation', { name: 'Page actions' });
-    // The header holds More alone at every width (Comments and Chat are the dock's); Agent status,
+    // The header holds More alone at every width (Comments and Chat are the rail's); Agent status,
     // Files, Source and Export live in More.
     const names = [/^More$/];
     for (const name of names) {
@@ -256,41 +261,46 @@ for (const width of [1440, 390])
       await expect(tooltip).toBeHidden();
       await expect(button).toBeFocused();
     }
-    // The dock opens Chat; Escape closes it and focus returns to the action that opened it.
+    // The rail opens Chat; Escape closes it and focus returns to the action that opened it.
     const dockChat = chatAction(page);
     await dockChat.press('Enter');
-    const drawer = page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
+    const drawer = page.locator(
+      '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+    );
     await expect(drawer).toBeVisible();
-    const close = drawer.getByRole('button', { name: 'Close Chat', exact: true });
+    const close = page
+      .locator('.tmt-side-panel:not([hidden])')
+      .getByRole('button', { name: 'Close (Esc)', exact: true });
     await close.focus();
     const closeTooltip = close.locator('..').locator('.tmt-ui-icon-action-tooltip');
     await expect(closeTooltip).toBeVisible();
-    // One Escape dismisses the tooltip and closes its containing drawer.
+    // One Escape dismisses the tooltip and closes the panel.
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
     await expect(dockChat).toBeFocused();
     await expect(page.locator('.tmt-ui-icon-action-tooltip:popover-open')).toHaveCount(0);
     const frame = page.locator('#ask-page-fixture iframe');
     const render = await frame.getAttribute('data-render-id');
-    // Theme is the shared bar's menu; the page's More keeps no copy of it.
-    const theme = page.locator('.tmt-ui-topbar-common').getByRole('button', { name: /^Theme:/ });
-    await theme.click();
-    await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+    // Theme is the shell menu's (#7026); the page's More keeps no copy of it.
+    const pill = page.locator('.tmt-ui-shell-open:visible');
+    await pill.click();
+    const themes = page.locator('nav.tmt-ui-rail:visible').getByRole('group', { name: 'Theme' });
+    await themes.getByRole('button', { name: 'Dark', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await theme.click();
-    await page.getByRole('menuitemradio', { name: 'System', exact: true }).click();
+    await themes.getByRole('button', { name: 'Auto', exact: true }).click();
     await expect(page.locator('html')).not.toHaveAttribute('data-theme');
+    await page.keyboard.press('Escape');
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
     await expect(frame).toHaveAttribute('data-render-id', render!);
-    await theme.click();
-    await expect(page.getByRole('menuitemradio', { name: 'System', exact: true })).toHaveAttribute(
-      'aria-checked',
+    await pill.click();
+    await expect(themes.getByRole('button', { name: 'Auto', exact: true })).toHaveAttribute(
+      'aria-pressed',
       'true',
     );
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(page.locator('nav.tmt-ui-rail:visible')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 
@@ -332,7 +342,6 @@ for (const width of [1440, 390])
       await (await pageAction(page, 'Comments')).click();
       const panel = commentsRegion(page);
       await expect(panel).toBeVisible();
-      const edge = (await panel.boundingBox())!;
       // After close, the original page marker is reachable again.
       const frameAt = async () => {
         const box = await marker.boundingBox();
@@ -344,32 +353,7 @@ for (const width of [1440, 390])
           })
         );
       };
-      if (width === 1440) {
-        // The card has its own edge, stays above the dock and leaves the page width intact.
-        await expect(panel).toHaveAttribute('data-mode', 'card');
-        const dock = (await page
-          .locator('#ask-page-fixture .page-floating-actions')
-          .boundingBox())!;
-        expect(edge.width).toBe(360);
-        await expectAvailableDockWindow(page, panel);
-        expect(Math.abs(dock.y - edge.y - edge.height - 16)).toBeLessThanOrEqual(1);
-        await expect(panel).toHaveCSS('border-left-width', '1px');
-        await expect(panel).toHaveCSS('border-right-width', '1px');
-        expect((await frame.boundingBox())?.width).toBe(before!.width);
-      } else {
-        // The phone card keeps its side gutters and floats above the dock, over the page.
-        await expect(panel).toHaveAttribute('data-mode', 'sheet');
-        const dock = (await page
-          .locator('#ask-page-fixture .page-floating-actions')
-          .boundingBox())!;
-        expect(edge.x).toBe(12);
-        expect(edge.x + edge.width).toBe(width - 12);
-        await expectAvailableDockWindow(page, panel);
-        expect(Math.abs(dock.y - edge.y - edge.height - 16)).toBeLessThanOrEqual(1);
-        await expect(panel).toHaveCSS('border-right-width', '1px');
-        expect((await frame.boundingBox())?.width).toBe(before?.width);
-        expect((await frame.boundingBox())?.height).toBe(before?.height);
-      }
+      await expectSidePanel(page, frame, before!);
       await expect(page.locator('.frame-host:visible')).toHaveCSS('clip-path', 'none');
       const capture = process.env.COLAB_DRAWER_CAPTURE_DIR;
       if (capture) {
@@ -511,13 +495,9 @@ test('one-row fitting retains full labels, stable content and compact action aut
     await page.setViewportSize({ width, height: 900 });
     // The bar names no author (#6611).
     await expect(header.locator('.tmt-ui-caption')).toHaveCount(0);
-    // The shell carries the mark at every width (the rail, or the phone's menu button), not the bar.
+    // The pill carries the mark at every width (#7026); the bar keeps no other.
     await expect(bar.locator('.tmt-ui-mark')).toBeHidden();
-    await expect(
-      page.locator(
-        width > 900 ? '.tmt-ui-shell-brand .tmt-brand-mark:visible' : '.tmt-ui-shell-open:visible',
-      ),
-    ).toBeVisible();
+    await expect(page.locator('.tmt-ui-shell-open:visible')).toBeVisible();
     await expect(header.locator('.colab-topbar-identity')).toHaveAttribute(
       'aria-label',
       new RegExp('Colab.*A very long release title'),
@@ -529,7 +509,9 @@ test('one-row fitting retains full labels, stable content and compact action aut
     const visibleHeading = heading;
     await expect(visibleHeading).toBeVisible();
     await expect(visibleHeading).toHaveText(title);
-    const actions = bar.getByRole('navigation', { name: 'Page actions' });
+    // More is the rail's last control (Ben, 12-02), not the bar's.
+    await expect(bar.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
+    const actions = page.getByRole('navigation', { name: 'Page actions' });
     await expect(actions.getByRole('button')).toHaveCount(1);
     const more = actions.getByRole('button', { name: 'More', exact: true });
     await more.press('ArrowDown');

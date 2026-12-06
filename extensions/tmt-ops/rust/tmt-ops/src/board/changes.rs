@@ -19,7 +19,6 @@ pub struct Stamp {
     usage: Option<Value>,
     /// ops.toml's modification time and length; None when it is missing.
     config: Option<(SystemTime, u64)>,
-    layout: Option<PathBuf>,
     /// The field provider cache directory's modification time: it moves
     /// when a provider run saves new values.
     fields: Option<SystemTime>,
@@ -40,11 +39,6 @@ impl Stamp {
     pub(super) fn has_cursor(&self) -> bool {
         self.cursor.as_ref().and_then(Value::as_u64).is_some()
     }
-    /// A cutover changes the watched file even when its bytes/stamp match.
-    pub(super) fn layout_moved(&self, now: &Stamp) -> bool {
-        self.layout != now.layout
-    }
-
     /// History is stored in core tables; unlike pane/notebook freshness it may
     /// reuse a successful durable cursor within the same closed time bucket. It
     /// changes with either cursor: usage rows are its evidence, the roster and
@@ -62,12 +56,6 @@ impl Stamp {
         self
     }
 
-    #[cfg(test)]
-    pub(super) fn with_layout(mut self, path: &str) -> Self {
-        self.layout = Some(PathBuf::from(path));
-        self
-    }
-
     /// A stamp with only a cursor, for tests of what reads it.
     #[cfg(test)]
     pub fn cursor(cursor: u64) -> Self {
@@ -75,7 +63,6 @@ impl Stamp {
             cursor: Some(json!(cursor)),
             usage: None,
             config: None,
-            layout: None,
             fields: None,
         }
     }
@@ -85,8 +72,7 @@ impl Stamp {
     /// both reads succeeded, so a failed read never triggers a reload. The usage
     /// cursor never counts: usage views refresh on their own clock.
     pub fn moved(&self, now: &Stamp) -> bool {
-        self.layout_moved(now)
-            || self.config != now.config
+        self.config != now.config
             || self.fields != now.fields
             || matches!((&self.cursor, &now.cursor), (Some(then), Some(now)) if then != now)
     }
@@ -112,21 +98,6 @@ impl Changes {
         }
     }
 
-    pub(super) fn retarget(&mut self, config: Option<PathBuf>) {
-        if self.config != config {
-            self.latest = None;
-        }
-        self.config = config;
-    }
-
-    /// Refresh-off views observe promotion without polling Core or the filesystem.
-    pub(super) fn layout_stamp(&self) -> Stamp {
-        Stamp {
-            layout: self.config.clone(),
-            ..Stamp::default()
-        }
-    }
-
     pub fn stamp(&mut self, core: &Core) -> Stamp {
         self.stamp_at(core, Instant::now(), Duration::ZERO)
     }
@@ -149,7 +120,6 @@ impl Changes {
             }
         };
         Stamp {
-            layout: self.config.clone(),
             cursor,
             usage,
             config: self.config.as_ref().and_then(|path| {
@@ -259,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_cursor_or_a_rewritten_squad_toml_is_a_change_and_a_repeat_is_not() {
+    fn a_new_cursor_or_a_rewritten_ops_toml_is_a_change_and_a_repeat_is_not() {
         let (mut changes, cursor, config, dir) = fake("moved");
         let core = Core::at(dir.join("tmt"));
         let first = changes.stamp(&core);
@@ -336,19 +306,5 @@ mod tests {
         );
         assert_eq!(calls(&dir), asked, "and costs no more core calls");
         let _ = std::fs::remove_dir_all(dir);
-    }
-    #[test]
-    fn retargeting_missing_config_is_a_layout_change_even_with_identical_metadata() {
-        let (mut changes, _, _, dir) = fake("retarget");
-        let core = Core::at(dir.join("tmt"));
-        changes.retarget(Some(dir.join("squad.toml")));
-        let before = changes.stamp(&core);
-        changes.retarget(Some(dir.join("ops.toml")));
-        let next = changes.stamp(&core);
-        assert_eq!(before.config, next.config);
-        assert!(before.layout_moved(&next));
-        assert!(before.moved(&next));
-        assert!(!next.layout_moved(&changes.stamp(&core)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

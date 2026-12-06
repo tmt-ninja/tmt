@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openSideMenu } from './side-menu.js';
 
 for (const renderer of ['native', 'react'])
   for (const theme of ['light', 'dark'])
@@ -7,7 +8,8 @@ for (const renderer of ['native', 'react'])
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`/?frame=rail&tree=true&renderer=${renderer}&theme=${theme}`);
         const rail = page.locator('nav.tmt-ui-rail');
-        if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+        // The drawer, or a wide screen's menu floated from the pill (#6997).
+        await openSideMenu(page);
         await expect(rail).toBeVisible();
         const menu = rail.locator('.tmt-ui-rail-sub');
         const link = (id: string) => menu.locator(`a[data-id="${id}"]`);
@@ -72,8 +74,8 @@ for (const renderer of ['native', 'react'])
         await expect(selected).toHaveCount(1);
         await expect(selected).toHaveAttribute('data-id', 'night-1');
         await expect(disclosure('night')).toBeFocused();
-        if (width === 390)
-          await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-drawer', 'open');
+        // Opening a branch keeps the menu open.
+        await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-nav-open', '');
         await capture('expanded');
 
         // Keyboard: Left closes, Right opens then enters, Up/Down walk rows, Left leaves a branch.
@@ -107,6 +109,7 @@ for (const renderer of ['native', 'react'])
 
 test('flat menus draw no tree markup', async ({ page }) => {
   await page.goto('/?frame=rail&interactive=true&renderer=native');
+  await openSideMenu(page);
   const menu = page.locator('nav.tmt-ui-rail .tmt-ui-rail-sub');
   await expect(menu.locator('a').first()).toBeVisible();
   await expect(

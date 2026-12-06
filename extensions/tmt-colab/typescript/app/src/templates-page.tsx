@@ -65,12 +65,15 @@ export function TemplatesPage() {
   };
   return (
     <section
-      className="home templates-page"
+      className="home templates-page colab-catalog-column"
       data-shell-content-column="padded"
       aria-label={t.title}
     >
-      <header className="templates-head">
-        <p className="templates-intro">{t.intro}</p>
+      <header className="colab-catalog-head" data-shell-head-row>
+        <div>
+          <h1 className="colab-catalog-title">{t.title}</h1>
+          <p className="colab-catalog-subtitle">{t.intro}</p>
+        </div>
         {management && (
           <BrowserAction
             type="button"

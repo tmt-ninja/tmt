@@ -187,6 +187,158 @@ pub fn process_name(pid: i32) -> Option<String> {
     (!bytes.is_empty()).then(|| String::from_utf8_lossy(bytes).into_owned())
 }
 
+/// Why a process's argument vector was not read. Each one fails closed: a caller never
+/// completes or replaces the read from another source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgsError {
+    /// No such process, or a zombie whose arguments are already gone.
+    Gone,
+    /// Another user's process: only a privileged reader (such as setuid `ps`) may read it.
+    Denied,
+    /// The kernel answered something this reader cannot vouch for: truncated, malformed,
+    /// over the size cap, or an unexpected error.
+    Unreadable,
+}
+
+/// The most argument bytes read for one process. Larger vectors are `Unreadable`.
+pub const ARGS_LIMIT: usize = 1 << 20;
+
+/// One process's argument vector, `argv[0]` first, lossily decoded (macOS
+/// `KERN_PROCARGS2`, Linux `/proc/<pid>/cmdline`). It is what `ps -o args=` joins with
+/// spaces, and on macOS `argv[0]` is what `ps -o comm=` prints. The process can rewrite
+/// it, so it is untrusted text; callers own incarnation checks around the read.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn process_argv(pid: i32) -> Result<Vec<String>, ArgsError> {
+    if pid <= 0 {
+        return Err(ArgsError::Gone);
+    }
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut buffer = vec![0u8; ARGS_LIMIT];
+    let mut written: libc::size_t = buffer.len();
+    // SAFETY: bounds relied on: `mib` is a live array of exactly 3 `c_int`s and the call is
+    // told 3; `buffer` is a live, writable allocation of `ARGS_LIMIT` bytes and `written`
+    // starts at exactly `buffer.len()`, so the kernel writes at most that many bytes and
+    // stores the count back in `written`. The new-value pointer is null with length 0, so
+    // nothing is set. The call is synchronous and keeps no pointer. `written` is checked
+    // against `buffer.len()` below before any byte is read, and the parser never indexes
+    // past `written`.
+    let status = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buffer.as_mut_ptr().cast(),
+            &mut written,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        // macOS answers EINVAL both for a zombie and for another user's process; a signal
+        // probe tells another user's live process (EPERM) from one that is gone.
+        return Err(match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ESRCH) => ArgsError::Gone,
+            Some(libc::EINVAL | libc::EPERM | libc::EACCES) => {
+                // SAFETY: bounds relied on: `pid > 0` was checked on entry, so this never
+                // names a process group (0 or negative) or every process (-1). Signal 0
+                // sends nothing: kill only checks that `pid` exists and that this process
+                // may signal it, takes no pointer and touches no memory. errno is read
+                // immediately after, before any other call.
+                let probe = unsafe { libc::kill(pid, 0) };
+                match (probe, std::io::Error::last_os_error().raw_os_error()) {
+                    (0, _) if bsd_info(pid).is_some_and(|info| info.pbi_status == libc::SZOMB) => {
+                        ArgsError::Gone
+                    }
+                    (0, _) => ArgsError::Unreadable,
+                    (_, Some(libc::EPERM)) => ArgsError::Denied,
+                    (_, Some(libc::ESRCH)) => ArgsError::Gone,
+                    _ => ArgsError::Unreadable,
+                }
+            }
+            _ => ArgsError::Unreadable,
+        });
+    }
+    if written > buffer.len() {
+        return Err(ArgsError::Unreadable);
+    }
+    parse_procargs2(&buffer[..written])
+}
+
+/// One process's argument vector; see the macOS variant.
+#[cfg(target_os = "linux")]
+pub fn process_argv(pid: i32) -> Result<Vec<String>, ArgsError> {
+    use std::io::Read;
+    if pid <= 0 {
+        return Err(ArgsError::Gone);
+    }
+    let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).map_err(|error| match error
+        .kind()
+    {
+        std::io::ErrorKind::NotFound => ArgsError::Gone,
+        std::io::ErrorKind::PermissionDenied => ArgsError::Denied,
+        _ => ArgsError::Unreadable,
+    })?;
+    let mut bytes = Vec::new();
+    file.take(ARGS_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ArgsError::Unreadable)?;
+    parse_cmdline(&bytes)
+}
+
+/// `/proc/<pid>/cmdline`: NUL-terminated arguments. Empty (a kernel thread or a zombie),
+/// over the cap, or with an empty `argv[0]` is unreadable.
+#[cfg(any(test, target_os = "linux"))]
+fn parse_cmdline(bytes: &[u8]) -> Result<Vec<String>, ArgsError> {
+    if bytes.is_empty() || bytes.len() > ARGS_LIMIT {
+        return Err(ArgsError::Unreadable);
+    }
+    let bytes = bytes.strip_suffix(b"\0").unwrap_or(bytes);
+    let argv: Vec<String> = bytes
+        .split(|byte| *byte == 0)
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect();
+    if argv.first().is_none_or(String::is_empty) {
+        return Err(ArgsError::Unreadable);
+    }
+    Ok(argv)
+}
+
+/// The macOS `KERN_PROCARGS2` layout: a native-endian `argc`, the exec path and its NUL,
+/// NUL padding, then `argc` NUL-terminated arguments (the environment after them is never
+/// read). Anything short of that, or an `argc` outside 1..=4096, is unreadable: a
+/// truncated buffer is never a shorter argument vector.
+pub fn parse_procargs2(bytes: &[u8]) -> Result<Vec<String>, ArgsError> {
+    let count = bytes
+        .first_chunk::<4>()
+        .map(|raw| i32::from_ne_bytes(*raw))
+        .filter(|count| (1..=4096).contains(count))
+        .ok_or(ArgsError::Unreadable)?;
+    let rest = &bytes[4..];
+    let path_end = rest
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or(ArgsError::Unreadable)?;
+    let mut rest = &rest[path_end..];
+    let start = rest
+        .iter()
+        .position(|byte| *byte != 0)
+        .ok_or(ArgsError::Unreadable)?;
+    rest = &rest[start..];
+    let mut argv = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let end = rest
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or(ArgsError::Unreadable)?;
+        argv.push(String::from_utf8_lossy(&rest[..end]).into_owned());
+        rest = &rest[end + 1..];
+    }
+    if argv[0].is_empty() {
+        return Err(ArgsError::Unreadable);
+    }
+    Ok(argv)
+}
+
 /// The absolute path of one process's own executable (macOS `proc_pidpath`, Linux
 /// `/proc/<pid>/exe`). A process that is gone or unreadable, a path that is not UTF-8 and
 /// a replaced executable (`… (deleted)`) are `None`. Callers own incarnation checks.
@@ -384,5 +536,142 @@ mod name_tests {
         for pid in [0, -1, i32::MAX] {
             assert!(process_name(pid).is_none(), "{pid}");
         }
+    }
+}
+
+#[cfg(test)]
+mod argv_layout_tests {
+    use super::{ArgsError, parse_cmdline, parse_procargs2};
+
+    fn procargs(count: i32, body: &[u8]) -> Vec<u8> {
+        let mut bytes = count.to_ne_bytes().to_vec();
+        bytes.extend_from_slice(body);
+        bytes
+    }
+
+    #[test]
+    fn procargs2_reads_exactly_argc_arguments_after_the_padded_exec_path() {
+        let bytes = procargs(2, b"/bin/sleep\0\0\0\0renamed\x0030\0HOME=/x\0");
+        assert_eq!(parse_procargs2(&bytes).unwrap(), ["renamed", "30"]);
+    }
+
+    #[test]
+    fn a_malformed_or_truncated_procargs2_buffer_is_unreadable() {
+        for bytes in [
+            vec![],
+            vec![1, 0],
+            procargs(0, b"/bin/sleep\0\0sleep\0"),
+            procargs(-1, b"/bin/sleep\0\0sleep\0"),
+            procargs(5000, b"/bin/sleep\0\0sleep\0"),
+            procargs(1, b"/bin/sleep"),
+            procargs(1, b"/bin/sleep\0\0\0\0"),
+            procargs(2, b"/bin/sleep\0\0sleep\0"),
+            procargs(1, b"/bin/sleep\0\0sleep"),
+            procargs(1, b"/bin/sleep\0\0\0"),
+        ] {
+            assert_eq!(
+                parse_procargs2(&bytes),
+                Err(ArgsError::Unreadable),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cmdline_splits_on_nul_and_refuses_empty_or_oversized_vectors() {
+        assert_eq!(
+            parse_cmdline(b"codex\0exec\0a b\0").unwrap(),
+            ["codex", "exec", "a b"]
+        );
+        assert_eq!(parse_cmdline(b"retitled proc").unwrap(), ["retitled proc"]);
+        for bytes in [&b""[..], b"\0", b"\0arg\0"] {
+            assert_eq!(
+                parse_cmdline(bytes),
+                Err(ArgsError::Unreadable),
+                "{bytes:?}"
+            );
+        }
+        assert_eq!(
+            parse_cmdline(&vec![b'a'; super::ARGS_LIMIT + 1]),
+            Err(ArgsError::Unreadable)
+        );
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod argv_tests {
+    use super::{ArgsError, process_argv};
+
+    fn ps(field: &str, pid: u32) -> String {
+        let output = std::process::Command::new("ps")
+            .args(["-ww", "-o", field, "-p", &pid.to_string()])
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Exact parity with what `ps` prints for the same live processes: `args=` is the vector
+    /// joined with spaces, and on macOS `comm=` is `argv[0]`, here deliberately not the
+    /// executable's path.
+    #[test]
+    fn argv_matches_ps_on_a_live_chain_including_a_renamed_argv0() {
+        let mut child = std::process::Command::new("python3")
+            .args([
+                "-c",
+                "import os, sys; os.execv('/bin/sleep', ['renamed-zero', '30'])",
+            ])
+            .spawn()
+            .unwrap();
+        let renamed = child.id();
+        let started = std::time::Instant::now();
+        while process_argv(renamed as i32)
+            .ok()
+            .and_then(|argv| argv.first().cloned())
+            != Some("renamed-zero".to_owned())
+        {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "exec"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for pid in [
+            renamed,
+            std::process::id(),
+            std::os::unix::process::parent_id(),
+        ] {
+            let argv = process_argv(pid as i32).unwrap();
+            assert_eq!(argv.join(" "), ps("args=", pid), "{pid}");
+            #[cfg(target_os = "macos")]
+            assert_eq!(argv[0], ps("comm=", pid), "{pid}");
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(process_argv(renamed as i32), Err(ArgsError::Gone), "reaped");
+        for pid in [0, -1] {
+            assert_eq!(process_argv(pid), Err(ArgsError::Gone), "{pid}");
+        }
+    }
+
+    /// Another user's process is denied on macOS, where only setuid `ps` may read it; it is
+    /// never read some other way.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn another_users_process_is_denied_not_read() {
+        if current_uid() == 0 {
+            return;
+        }
+        assert_eq!(process_argv(1), Err(ArgsError::Denied));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn current_uid() -> u32 {
+        let output = std::process::Command::new("id").arg("-u").output().unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
     }
 }

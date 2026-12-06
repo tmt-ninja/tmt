@@ -4,8 +4,7 @@
 pub enum OpsUiAction {
     ResizePane,
     Agents,
-    DigestDashboard,
-    Orchestration,
+    Activity,
     QuotaDetails,
     SavingsUnit,
     UsageControls,
@@ -23,11 +22,13 @@ pub enum OpsUiAction {
     MarkRead,
     Unread,
     KeepReply,
+    KeepMessage,
     MemberBack,
     TerminalNew,
     TerminalType,
     TerminalFullScreen,
     TerminalClose,
+    TerminalRename,
     Previous,
     Next,
     Fold,
@@ -62,6 +63,7 @@ pub enum OpsUiAction {
     OrderMember,
     RenameMember,
     RemoveMember,
+    DeleteSquad,
     ScrollUp,
     ScrollDown,
     ScrollPageUp,
@@ -77,6 +79,10 @@ pub enum OpsUiAction {
     OrchestrationEarlier,
     OrchestrationLater,
     AllowOnce,
+    OwnerView,
+    DeckPrevious,
+    DeckNext,
+    DismissSuggestion,
     FocusHour,
     EndFocus,
     ReleaseHeld,
@@ -194,6 +200,13 @@ const SPECS: &[OpsUiSpec] = &[
         6
     ),
     spec!(
+        TerminalRename,
+        "terminal-rename",
+        "rename terminal",
+        "change the selected terminal's name for as long as it stays open",
+        6
+    ),
+    spec!(
         TerminalClose,
         "terminal-close",
         "close",
@@ -279,17 +292,10 @@ const SPECS: &[OpsUiSpec] = &[
     ),
     spec!(Agents, "agents", "Agents", "show the squad workspace", 20),
     spec!(
-        DigestDashboard,
-        "digest-dashboard",
-        "Digest",
-        "show the Digest tab",
-        20
-    ),
-    spec!(
-        Orchestration,
-        "orchestration",
-        "Orchestration",
-        "show plan and member policies at the selected time",
+        Activity,
+        "activity",
+        "Activity",
+        "show usage, rules and jobs",
         20
     ),
     spec!(
@@ -459,6 +465,13 @@ const SPECS: &[OpsUiSpec] = &[
         8
     ),
     spec!(
+        DeleteSquad,
+        "delete-squad",
+        "delete",
+        "move this squad's agents to Common pool, then close its room after confirmation",
+        8
+    ),
+    spec!(
         CreateSquad,
         "create-squad",
         "create",
@@ -476,7 +489,7 @@ const SPECS: &[OpsUiSpec] = &[
         OrchestrationDay,
         "orchestration-day",
         "day",
-        "show one day of plans and policies on the Orchestration tab",
+        "show one day of rules and policies on the Orchestration tab",
         14
     ),
     spec!(
@@ -497,7 +510,7 @@ const SPECS: &[OpsUiSpec] = &[
         OrchestrationPlans,
         "orchestration-plans",
         "plans",
-        "switch the Orchestration tab between members and plans",
+        "switch the Orchestration tab between members and rules",
         10
     ),
     spec!(
@@ -526,6 +539,34 @@ const SPECS: &[OpsUiSpec] = &[
         "allow-once",
         "allow once",
         "preview allowing the selected blocked route once",
+        7
+    ),
+    spec!(
+        OwnerView,
+        "owner-view",
+        "owner",
+        "open the Digest owner page of Activity's bottom deck",
+        7
+    ),
+    spec!(
+        DeckPrevious,
+        "deck-previous",
+        "previous page",
+        "show the previous page of Activity's bottom deck: Rules, Jobs or Owner",
+        7
+    ),
+    spec!(
+        DeckNext,
+        "deck-next",
+        "next page",
+        "show the next page of Activity's bottom deck: Rules, Jobs or Owner",
+        7
+    ),
+    spec!(
+        DismissSuggestion,
+        "dismiss-suggestion",
+        "dismiss",
+        "drop the selected Digest owner suggestion without changing anything",
         7
     ),
     spec!(
@@ -581,7 +622,7 @@ const SPECS: &[OpsUiSpec] = &[
         OrchestrationEdit,
         "orchestration-edit",
         "edit",
-        "edit the selected job, or show the command that edits the selected plan",
+        "edit the selected job, or show the command that edits the selected rule",
         8
     ),
     spec!(
@@ -595,14 +636,14 @@ const SPECS: &[OpsUiSpec] = &[
         PlanToggle,
         "plan-toggle",
         "on/off",
-        "turn the selected plan on or off, after a confirm",
+        "turn the selected rule on or off, after a confirm",
         7
     ),
     spec!(
         PlanOnly,
         "plan-only",
         "its members",
-        "show only the members the selected plan applies to; again shows all",
+        "show only the members the selected rule applies to; again shows all",
         6
     ),
     spec!(
@@ -624,6 +665,13 @@ const SPECS: &[OpsUiSpec] = &[
         "keep-reply",
         "keep reply",
         "toggle keeping the reply to this message in Talk",
+        7
+    ),
+    spec!(
+        KeepMessage,
+        "keep-message",
+        "keep",
+        "keep one of this conversation's recent replies",
         7
     ),
 ];
@@ -680,6 +728,10 @@ impl OpsUiAction {
                 | Self::OrchestrationEarlier
                 | Self::OrchestrationLater
                 | Self::AllowOnce
+                | Self::OwnerView
+                | Self::DeckPrevious
+                | Self::DeckNext
+                | Self::DismissSuggestion
                 | Self::FocusHour
                 | Self::EndFocus
                 | Self::ReleaseHeld

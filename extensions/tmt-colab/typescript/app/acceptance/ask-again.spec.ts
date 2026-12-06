@@ -1,4 +1,5 @@
-import { pageAction, selectThread } from '../test/page-actions.js';
+import { backToComments, discussionThread } from '../test/comments-region.js';
+import { selectThread } from '../test/page-actions.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -34,29 +35,46 @@ for (const surface of ['chat', 'thread'])
       const created = createPage(
         world,
         'Ask one recipient again',
-        '<p id="quote">One original comment, two recipients.</p>',
+        '<p id="quote">One original comment, two recipients.</p><p id="sibling">A separate discussion.</p>',
         alpha.pane,
       );
       const browser = await pairBrowser(world, 'again-author', { talk: true });
       const page = await openPage(door, browser, created);
+      let siblingThread: string | null = null;
       if (surface === 'chat') await openChat(page);
       else {
+        await selectInRenderer(page, '#sibling');
+        await page.getByTestId('selection-ask').click();
+        const siblingDraft = page
+          .getByRole('dialog', { name: 'Annotate selection' })
+          .getByRole('combobox', { name: 'Message', exact: true });
+        await siblingDraft.fill('A separate discussion.');
+        await siblingDraft.press('Enter');
+        const sibling = discussionThread(page);
+        await expect(sibling.getByTestId('comment-entry')).toContainText('A separate discussion.');
+        siblingThread = await sibling.getAttribute('data-thread-id');
+        await backToComments(page).click();
         await selectInRenderer(page, '#quote');
         await page.getByTestId('selection-ask').click();
       }
-      const panel =
+      const composer =
         surface === 'chat'
           ? page.getByTestId('chat-panel')
           : page.getByRole('dialog', { name: 'Annotate selection' });
-      const input = panel.getByRole('combobox', { name: 'Message', exact: true });
+      const input = composer.getByRole('combobox', { name: 'Message', exact: true });
       await expect(input).toBeVisible();
-      await expect(panel.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
+      await expect(composer.locator('.annotation-hint[role="status"]')).not.toContainText(
+        'Checking',
+      );
       const body = `@${alpha.name} @${beta.name} Explain the original comment.\n  Keep these bytes.  `;
-      // Sent text draws each mention as the chip, whose icon takes the place of the typed @.
-      const shown = body.replace(`@${alpha.name} @${beta.name}`, `${alpha.name} ${beta.name}`);
+      // Discussion uses soft tags with a literal @. Chat uses the avatar chip instead.
+      const shown =
+        surface === 'thread'
+          ? body
+          : body.replace(`@${alpha.name} @${beta.name}`, `${alpha.name} ${beta.name}`);
       await input.fill(body);
-      await expect(panel.locator('.annotation-hint[role="status"]')).toContainText(
-        `Asks ${alpha.name}, ${beta.name} · Enter to send`,
+      await expect(composer.locator('.annotation-hint[role="status"]')).toContainText(
+        `Send to ${alpha.name}, ${beta.name} · Enter to send`,
       );
       // Lose one ordinary context GET before adoption; no signed Remote outcome,
       // object append, directory response or dispatch is fabricated.
@@ -68,6 +86,8 @@ for (const surface of ['chat', 'thread'])
         } else await route.continue();
       });
       await input.press('Enter');
+      const panel = surface === 'chat' ? composer : discussionThread(page);
+      if (surface === 'thread') await expect(composer).toHaveCount(0);
       await expect(panel.getByTestId('recipient-failure')).toContainText(
         `${alpha.name} · Not delivered`,
       );
@@ -83,16 +103,43 @@ for (const surface of ['chat', 'thread'])
       await expect(comment).toHaveCount(1);
       const messageId = await comment.getAttribute('data-message-id');
       const threadId = await (
-        surface === 'chat'
-          ? panel.locator('[data-thread-id]').first()
-          : panel.getByTestId('comment-thread')
+        surface === 'chat' ? panel.locator('[data-thread-id]').first() : panel
       ).getAttribute('data-thread-id');
       await expect(comment.locator('.comment-body')).toHaveText(shown, { useInnerText: true });
       const siblingOperation = await panel
         .getByTestId('ask-entry')
         .getAttribute('data-operation-id');
+      if (surface === 'thread') {
+        await expect(comment.locator('.comment-body .agent-chip[data-variant="chip"]')).toHaveText([
+          `@${alpha.name}`,
+          `@${beta.name}`,
+        ]);
+        await backToComments(page).click();
+        await expect(panel).toHaveCount(0);
+        await selectThread(page, threadId);
+        await expect(panel.getByTestId('recipient-failure')).toContainText(
+          `${alpha.name} · Not delivered`,
+        );
+      }
       await captures(page, panel, surface, 'failure');
+      const previousRow = surface === 'thread' ? await again.elementHandle() : undefined;
+      if (surface === 'thread') world.armNextBarrier('after');
       await again.click();
+      if (surface === 'thread') {
+        try {
+          await world.barrierEntered();
+          await backToComments(page).click();
+          await selectThread(page, siblingThread);
+          await expect(discussionThread(page)).toHaveAttribute('data-thread-id', siblingThread!);
+          expect(await previousRow!.evaluate((button) => button.isConnected)).toBe(false);
+          await expect(discussionThread(page).getByTestId('recipient-failure')).toHaveCount(0);
+          await backToComments(page).click();
+          await selectThread(page, threadId);
+          await expect(again).toBeDisabled();
+        } finally {
+          world.releaseBarrier();
+        }
+      }
       try {
         await until(
           () => alpha.received().length === 1,
@@ -123,6 +170,7 @@ for (const surface of ['chat', 'thread'])
         throw new Error(`${(error as Error).message} · Ask again state ${state}`, { cause: error });
       }
       await expect(again).toHaveCount(0);
+      await expect(panel.getByTestId('recipient-failure')).toHaveCount(0);
       await expect(panel.getByTestId('ask-entry')).toHaveCount(2);
       const operations = await panel
         .getByTestId('ask-entry')
@@ -189,14 +237,15 @@ for (const surface of ['chat', 'thread'])
         );
       await page.reload();
       if (surface === 'chat') await openChat(page);
-      else {
-        const toggle = await pageAction(page, 'Comments');
-        await toggle.click();
-        await selectThread(page, threadId);
+      const restored = surface === 'chat' ? page.getByTestId('chat-panel') : discussionThread(page);
+      if (surface === 'thread') {
+        // Reload keeps the saved thread's deep link, which reopens Comments on its own.
+        expect(new URL(page.url()).hash).toBe(`#t=${threadId}`);
+        await expect(restored).toHaveAttribute('data-thread-id', threadId!);
       }
-      const restored =
-        surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
-      await expect(restored.getByTestId('comment-entry')).toHaveCount(1);
+      const restoredComment = restored.getByTestId('comment-entry');
+      await expect(restoredComment).toHaveCount(1);
+      await expect(restoredComment).toHaveAttribute('data-message-id', messageId!);
       await expect(restored.getByTestId('ask-entry')).toHaveCount(2);
       await expect(
         restored.getByRole('button', {

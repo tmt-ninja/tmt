@@ -11,7 +11,7 @@
 .template-settings-gone {
   margin: 0;
   padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-waiting-soft);
 }
 .template-settings-error {
@@ -38,7 +38,7 @@
   width: 100%;
   border-collapse: collapse;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-paper);
   font-size: 13px;
 }

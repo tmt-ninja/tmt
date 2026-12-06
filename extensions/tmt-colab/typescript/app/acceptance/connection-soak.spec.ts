@@ -107,7 +107,7 @@ async function readSendReceive(s: OpenOwner, label: string) {
   await expect(
     s.page
       .getByTestId('chat-panel')
-      .getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeEnabled();
   const ask = await sendChat(s.page, composed);
   await expect.poll(() => s.agent.received().length, { timeout: 60_000 }).toBe(receivedBefore + 1);
@@ -118,7 +118,9 @@ async function readSendReceive(s: OpenOwner, label: string) {
   const reply = `ask-reply:${createHash('sha256').update(message).digest('hex').slice(0, 16)}`;
   const entry = askEntry(s.page, ask.operationId);
   await expect(entry.getByTestId('ask-reply')).toHaveText(reply, { timeout: 60_000 });
-  await expect(entry.getByTestId('ask-reply-attribution')).toContainText(s.agent.name);
+  await expect(entry.locator('[data-turn-role="agent"] .tmt-chat-bubble-meta')).toContainText(
+    s.agent.name,
+  );
   expect(s.agent.received()).toHaveLength(receivedBefore + 1);
   expect(new Set(s.agent.received().map((row) => row.requestId)).size).toBe(receivedBefore + 1);
   expect(dispatches()).toHaveLength(dispatchesBefore + 1);
@@ -246,6 +248,112 @@ for (const trigger of triggers) {
   });
 }
 
+test('connection soak: same-tab owner fetches only updates missed during a disconnect', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const rounds: {
+      page: string;
+      cursors: unknown[];
+      entries: number;
+      done: boolean;
+      subscribed: boolean;
+      error?: string;
+    }[] = [];
+    const s = await owner(world, async (context) => {
+      await context.addInitScript(() => {
+        const target = window as Window & { closeColabSockets?: () => void };
+        const sockets = new Set<WebSocket>();
+        window.WebSocket = new Proxy(WebSocket, {
+          construct: (original, args: ConstructorParameters<typeof WebSocket>) => {
+            const socket = new original(...args);
+            sockets.add(socket);
+            socket.addEventListener('close', () => sockets.delete(socket), { once: true });
+            return socket;
+          },
+        });
+        target.closeColabSockets = () => {
+          for (const socket of sockets)
+            if (socket.readyState === WebSocket.OPEN) socket.close(1000);
+        };
+      });
+      context.on('page', (page) => {
+        page.on('websocket', (socket) => {
+          let round: (typeof rounds)[number] | undefined;
+          socket.on('framesent', ({ payload }) => {
+            if (typeof payload !== 'string') return;
+            const value = JSON.parse(payload);
+            if (value.type === 'subscribe' && round) round.subscribed = true;
+            if (value.type !== 'hello' || !Array.isArray(value.cursors)) return;
+            round = {
+              page: value.page,
+              cursors: value.cursors,
+              entries: 0,
+              done: false,
+              subscribed: false,
+            };
+            rounds.push(round);
+          });
+          socket.on('framereceived', ({ payload }) => {
+            if (!round || typeof payload !== 'string') return;
+            const value = JSON.parse(payload);
+            if (value.type === 'error') round.error = value.code;
+            if (value.type !== 'catchup') return;
+            round.entries += value.streams.length;
+            round.done = !value.more;
+          });
+        });
+      });
+    });
+    const reads = () =>
+      rounds.filter((round) => round.page === s.created.pageId && round.done && round.subscribed);
+    await expect.poll(() => reads().length).toBe(1);
+    const initial = reads()[0]!;
+    expect(initial.cursors).toEqual([]);
+    expect(initial.entries).toBeGreaterThan(0);
+
+    for (const edit of [false, true]) {
+      await s.browser.context.setOffline(true);
+      await s.page.evaluate(() =>
+        (window as Window & { closeColabSockets?: () => void }).closeColabSockets?.(),
+      );
+      await expect(s.page.locator('.status')).toContainText('Reconnecting…', { timeout: 30_000 });
+      if (edit)
+        run(
+          world,
+          world.binaries.colab,
+          patchArgs(world, s.created.pageId, ['--file', '-', '--json']),
+          '<h1 id="source">While offline</h1>',
+        );
+      await s.browser.context.setOffline(false);
+      await expect(s.page.locator('.status.live .status-label')).toHaveText('Live', {
+        timeout: 30_000,
+      });
+      await expect(s.page.frameLocator('iframe').locator('#source')).toHaveText(
+        edit ? 'While offline' : 'Before',
+      );
+      await expect.poll(() => reads().length).toBe(edit ? 3 : 2);
+      const resumed = reads().at(-1)!;
+      expect(
+        resumed.cursors.length,
+        JSON.stringify(
+          rounds.map(({ cursors, entries, subscribed, error }) => ({
+            cursors: cursors.length,
+            entries,
+            subscribed,
+            error,
+          })),
+        ),
+      ).toBeGreaterThan(0);
+      expect(resumed.entries).toBe(edit ? 1 : 0);
+    }
+    expect(s.navigations).toEqual([]);
+    await s.page.reload();
+    await expect(s.page.frameLocator('iframe').locator('#source')).toHaveText('While offline');
+    await expect.poll(() => reads().length).toBe(4);
+    expect(reads().at(-1)!.cursors).toEqual([]);
+  });
+});
+
 // Remote's public detached-session grace is 60 seconds, with one-second maintenance.
 const detachedGraceMs = 60_000;
 
@@ -343,12 +451,11 @@ test('connection soak: explicit revoke ends access and cannot dispatch a retaine
     await input.fill('@soak-agent Do not dispatch after revoke.');
     const before = world.coreCalls().filter((call) => call.operation === 'dispatch.create').length;
     revokeMachine(world, s.browser.name);
-    await expect(s.page.locator('.tmt-ui-panel[data-panel=chat]')).toContainText(
-      text.failurePairingRemoved,
-      { timeout: 90_000 },
-    );
     await expect(
-      panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      s.page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]'),
+    ).toContainText(text.failurePairingRemoved, { timeout: 90_000 });
+    await expect(
+      panel.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await expect(input).toHaveAttribute('contenteditable', 'false');
     await input.press('Enter');

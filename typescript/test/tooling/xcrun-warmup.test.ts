@@ -345,7 +345,6 @@ describe('macOS toolchain warm-up before the native runtime proof', () => {
     '.github/workflows/native-release-prepare.yml',
     '.github/workflows/native-release-smoke.yml',
     '.github/workflows/public-install-smoke-pr.yml',
-    '.github/workflows/native-intel.yml',
   ])('warms xcrun before every macOS verifier in %s', (workflow) => {
     assertWorkflowWarmup(read(workflow), workflow);
   });

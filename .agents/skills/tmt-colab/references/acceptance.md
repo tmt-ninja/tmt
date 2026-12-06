@@ -11,14 +11,9 @@ three binaries (default `rust/target/debug`):
 
 ```bash
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
-corepack pnpm@10.33.0 --dir typescript --filter @tmt/remote-client... install --frozen-lockfile --ignore-scripts
-corepack pnpm@10.33.0 --dir typescript --filter @tmt/remote-client exec vp build --config vite.firebase.config.ts
-corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build:hosted
-TMT_COLAB_HOSTING_DIR="$PWD/extensions/tmt-colab/typescript/app/dist-hosted" \
 CARGO_BUILD_JOBS=2 TMT_COLAB_APP_DIR="$PWD/extensions/tmt-colab/typescript/app/dist" \
   cargo build --locked --manifest-path rust/Cargo.toml -p tmt-cli -p tmt-remote -p tmt-colab --bins
 cargo build --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example provider-script-fixture
-cargo build --locked --manifest-path rust/Cargo.toml -p tmt-remote --example compose_hosting
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:acceptance
 ```
 
@@ -31,14 +26,10 @@ directory (so a dedicated execution directory carries `examples/provider-script-
 a missing one fails with the build command. The fixture reaps its child; the world keeps the
 process-group and tmux-server cleanup and the no-leftovers assertion.
 
-The hosted-bundle case also needs Remote's `examples/compose_hosting`, built separately,
-and the plain `dist-hosted` tree described by the `TMT_COLAB_HOSTING_DIR` build; the ordinary app distribution
-alone cannot qualify that case. Freeze both examples with the three executables and the hosted tree.
-
 If also running [native Chromium fixtures](development.md#app-and-browser-client),
 compile those fixtures before the final binary build: their test configuration can
 replace the regular `tmt-colab` artifact in a shared target directory. Copy the final
-three binaries and both examples into a dedicated execution directory, select it with
+three binaries and the provider example into a dedicated execution directory, select it with
 `TMT_ACCEPTANCE_BIN_DIR`, and record the tested head, binary and embedded asset hashes
 before execution. Keep that directory unchanged throughout both acceptance runs.
 
@@ -52,13 +43,10 @@ without private error values, traces or profiles. An unexpected outcome also pri
 bounded summary even if the list reporter's detailed failure is absent from the job log;
 selection and concurrency are owned by the [CI reference](../../tmt-release/references/ci-selection.md#advisory-browser-selection).
 The acceptance job records its start timestamp before checkout. The ordinary suite is interrupted
-at +1,380 seconds on shard 1 or +1,740 seconds on shards 2 to 4, including setup/build time. The runner
+at +1,740 seconds on all four shards, including setup/build time. The runner
 owns a new process group: SIGINT allows up to 30 seconds for final JSON and cleanup, then SIGKILL
 bounds that group only. Deadline and job-signal interruption remain nonzero even if the child
-exits zero. Shard 1 reserves 360 seconds for the hosted-reader step, covering Firebase setup, native
-builds, the browser proof and cleanup. Its budget is 1,380 seconds for setup and the suite, 30 seconds
-of grace, 360 seconds for the proof and 30 seconds for public reporting/upload: 1,800 seconds, fitting
-the unchanged 30-minute job ceiling. Shards 2 to 4 use 1,740 + 30 + 30 seconds without the proof.
+exits zero. Setup and suite have 1,740 seconds, with 30 seconds each for teardown and reporting.
 A forced group kill does not reach harness-detached browser/tmux groups and is not proof of clean world teardown;
 the hosted runner's job lifetime bounds those groups. These are CI budgets, not spec timeouts.
 
@@ -88,32 +76,6 @@ Set `TMT_ACCEPTANCE_KEEP=1` to keep a world's root (counter rows, `*.stderr`) af
 Use that setting only for diagnostics: the harness's injected-failure case requires root deletion,
 so a retained-root run cannot satisfy the complete suite's cleanup gate. A Colab PR handoff
 names the acceptance specs it ran and the exact tested executable/asset hashes.
-
-## Hosted producer/reader emulator proof
-
-`hosted-reader.proof.ts` runs through the unchanged
-`node extensions/tmt-colab/scripts/hosted-reader-emulator.mjs` wrapper in CI:
-selected `colab-hosted` PR jobs and shard 1 of full label/weekly/manual acceptance,
-after ordinary acceptance, whatever its result, unless the run is cancelled. The shared action prepares
-Java 21, pinned Firebase tools and the emulator JAR; the wrapper owns private state,
-loopback demo Auth/Firestore, real native producer builds and Chromium cleanup. This wrapper
-refuses execution outside GitHub Actions before starting tools or making a world.
-Its serial, disposable job owns fixed loopback service ports (Auth 9099, Firestore
-8080 and websocket 9150, hub 4400); Firebase refuses occupied listeners rather than
-reusing them. No ephemeral port is probed and released before native builds.
-Failures print the configured endpoints and at most the last 200 lines / 64 KiB
-of each demo debug log, drain that console output, and preserve the full log artifacts
-before removing the world. Startup failures are not retried.
-Finite Firestore REST calls use one fresh loopback HTTP connection each, without retries,
-forwarding the original status, headers and body. Upstream failure aborts the browser request
-and fails the proof; only Listen long-polls use the pooled Playwright fetch path.
-This advisory proof is separate from the signed-fixture browser suites; Remote owns
-its producer scenario. Its last phases are Colab's: a door holder and a hosted holder of one
-editor link each send two edit requests, every request is applied, and a second hosted holder (a
-browser profile of its own, so a Firebase uid of its own) then alternates sends with the first on
-the link's one hosted stream. The owner applies every request, and its store holds the door stream
-with two receipts and the hosted stream with five, none frozen. Selection and lane topology stay in the
-[CI reference](../../tmt-release/references/ci-selection.md#advisory-browser-selection).
 
 ## World
 

@@ -30,19 +30,12 @@ pub fn execute(
     pin: PinAction,
     mode: OutputMode,
 ) -> io::Result<u8> {
+    if let Some(refusal) = platform_refusal("NATIVE_INSTALL_UNSUPPORTED") {
+        return refusal.publish(mode);
+    }
     let target =
-        match tmt_core::native_install::native_target(std::env::consts::OS, std::env::consts::ARCH)
-        {
-            Some(target) => target,
-            None => {
-                return Failure::new(
-                    "NATIVE_INSTALL_UNSUPPORTED",
-                    "No native artifact is supported for this platform.",
-                    1,
-                )
-                .publish(mode);
-            }
-        };
+        tmt_core::native_install::native_target(std::env::consts::OS, std::env::consts::ARCH)
+            .expect("a platform with no refusal has a native target");
     let interrupt = match tmt_adapters::interrupt::Interrupt::install() {
         Ok(interrupt) => interrupt,
         Err(error) => {
@@ -151,4 +144,44 @@ pub fn handoff(version: u32, probe: bool, mode: OutputMode) -> io::Result<u8> {
         });
     writeln!(stdout, "{report}")?;
     Ok(u8::from(failed))
+}
+
+/// The plain refusal on a platform with no native artifact, such as an Intel Mac (#7273).
+/// It is checked before anything is fetched, written or pinned.
+pub(crate) fn platform_refusal(code: &'static str) -> Option<Failure> {
+    platform_refusal_for(std::env::consts::OS, std::env::consts::ARCH, code)
+}
+
+fn platform_refusal_for(os: &str, architecture: &str, code: &'static str) -> Option<Failure> {
+    tmt_core::native_install::native_target(os, architecture)
+        .is_none()
+        .then(|| {
+            Failure::new(
+                code,
+                tmt_core::native_install::unsupported_platform_message(os, architecture),
+                1,
+            )
+        })
+}
+
+#[cfg(test)]
+mod platform_tests {
+    #[test]
+    fn an_intel_mac_is_refused_plainly_and_supported_platforms_are_not() {
+        let refusal = super::platform_refusal_for("macos", "x86_64", "NATIVE_INSTALL_UNSUPPORTED")
+            .expect("Intel Mac is refused");
+        assert_eq!(refusal.code, "NATIVE_INSTALL_UNSUPPORTED");
+        assert_eq!(
+            refusal.message,
+            "Intel Mac (x86_64) is not supported. Nothing was changed."
+        );
+        for (os, architecture) in [
+            ("macos", "aarch64"),
+            ("linux", "aarch64"),
+            ("linux", "x86_64"),
+        ] {
+            assert!(super::platform_refusal_for(os, architecture, "X").is_none());
+        }
+        assert!(super::platform_refusal_for("windows", "x86_64", "X").is_some());
+    }
 }

@@ -1,5 +1,4 @@
 import { useAtom } from "jotai";
-import { useState } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -12,7 +11,6 @@ import {
   MousePointer2,
   Moon,
   Sun,
-  UserRound,
 } from "lucide-react";
 import { useStrings } from "../lang/useStrings";
 import { themeAtom } from "../state/theme";
@@ -28,17 +26,6 @@ const featureVisuals = {
   collaborate: CollaborationVisual,
   organize: OrganizationVisual,
 };
-
-// Each backend's command; its words are `colabLanding.deploy.backends` in the strings. The
-// Firestore command only prints the deployment plan: `tmt remote deploy firestore --help`.
-const backendCommands = {
-  local: "tmt colab serve",
-  firestore:
-    "tmt remote deploy firestore --project <project-id> --region <region> --defaults --json",
-  cloudflare: null,
-  own: "tmt colab serve",
-} as const;
-type Backend = keyof typeof backendCommands;
 
 /** Copy with one highlighted phrase: the words before it, the phrase, and the words after it. */
 function Highlighted({
@@ -79,23 +66,22 @@ function DemoHeader({ title, end }: { title: string; end?: string }) {
   );
 }
 
-function Mention({ name, kind }: { name: string; kind: "agent" | "person" }) {
-  const Icon = kind === "agent" ? Bot : UserRound;
+function Mention({ name }: { name: string }) {
   return (
-    <span className={`cl-mention cl-mention-${kind}`} aria-label={`@${name}, ${kind}`}>
-      <Icon size={12} aria-hidden="true" />@{name}
+    <span className="cl-mention cl-mention-agent" aria-label={`@${name}, agent`}>
+      <Bot size={12} aria-hidden="true" />@{name}
     </span>
   );
 }
 
-function MentionPicker({ selected }: { selected: "agent" | "person" }) {
+function MentionPicker({ selected }: { selected: "reviewer" | "writer" }) {
   return (
     <span className="cl-compose-autocomplete" aria-hidden="true">
-      <span className={`cl-picker-option ${selected === "agent" ? "cl-picker-selected" : ""}`}>
+      <span className={`cl-picker-option ${selected === "reviewer" ? "cl-picker-selected" : ""}`}>
         <Bot size={12} /> <b>reviewer</b> <small>agent</small>
       </span>
-      <span className={`cl-picker-option ${selected === "person" ? "cl-picker-selected" : ""}`}>
-        <UserRound size={12} /> <b>Ben</b> <small>person</small>
+      <span className={`cl-picker-option ${selected === "writer" ? "cl-picker-selected" : ""}`}>
+        <Bot size={12} /> <b>writer</b> <small>agent</small>
       </span>
     </span>
   );
@@ -121,7 +107,7 @@ function TypedRun({
   children,
   label,
 }: {
-  phase: "agent" | "person" | "collab";
+  phase: "agent" | "second" | "collab";
   children: string;
   label?: string;
 }) {
@@ -162,20 +148,20 @@ function AnnotationVisual() {
                     @
                   </span>
                   <span className="cl-compose-mention">
-                    <Mention name="reviewer" kind="agent" />
+                    <Mention name="reviewer" />
                   </span>
                   <TypedRun phase="agent"> check 390px.</TypedRun>
-                  <MentionPicker selected="agent" />
+                  <MentionPicker selected="reviewer" />
                 </span>
-                <span className="cl-compose-line cl-compose-line-person">
+                <span className="cl-compose-line cl-compose-line-second">
                   <span className="cl-compose-query" aria-hidden="true">
                     @
                   </span>
                   <span className="cl-compose-mention">
-                    <Mention name="Ben" kind="person" />
+                    <Mention name="writer" />
                   </span>
-                  <TypedRun phase="person"> review copy?</TypedRun>
-                  <MentionPicker selected="person" />
+                  <TypedRun phase="second"> review copy?</TypedRun>
+                  <MentionPicker selected="writer" />
                 </span>
               </p>
               <div className="cl-annotation-compose-footer">
@@ -198,7 +184,7 @@ function AgentsVisual() {
   return (
     <div
       className="cl-visual cl-agents-visual"
-      aria-label="Illustrated sequence: select text, mention an agent and a teammate, then receive both replies"
+      aria-label="Illustrated sequence: select text, mention two agents, then receive both replies"
     >
       <DemoHeader title="Launch brief" end="Live discussion" />
       <div className="cl-agent-demo-grid">
@@ -214,7 +200,7 @@ function AgentsVisual() {
         <div className="cl-agent-thread">
           <div className="cl-agent-thread-heading">
             <p className="cl-overline">ANNOTATION / 01</p>
-            <span>2 people · 1 agent</span>
+            <span>1 person · 2 agents</span>
           </div>
           <div className="cl-scene-message cl-scene-user">
             <div className="cl-scene-author">
@@ -223,8 +209,7 @@ function AgentsVisual() {
               <small>annotated this line</small>
             </div>
             <p>
-              <Mention name="reviewer" kind="agent" /> check 390px.{" "}
-              <Mention name="Ben" kind="person" />
+              <Mention name="reviewer" /> check 390px. <Mention name="writer" />
               review the copy?
             </p>
           </div>
@@ -238,13 +223,13 @@ function AgentsVisual() {
             </div>
             <p>The layout fits at 390px. I left a note on the selection.</p>
           </div>
-          <div className="cl-scene-message cl-scene-person">
+          <div className="cl-scene-message cl-scene-second">
             <div className="cl-scene-author">
-              <span className="cl-scene-avatar cl-scene-avatar-person">
-                <UserRound size={13} />
+              <span className="cl-scene-avatar cl-scene-avatar-agent">
+                <Bot size={13} />
               </span>
-              <b>Ben</b>
-              <small>teammate</small>
+              <b>writer</b>
+              <small>agent</small>
             </div>
             <p>Copy looks good. Let’s keep the first step focused.</p>
           </div>
@@ -258,21 +243,21 @@ function CollaborationVisual() {
   return (
     <div
       className="cl-visual cl-collaboration-visual"
-      aria-label="Illustrated sequence: Ben reviews a task, then Maya edits the shared document"
+      aria-label="Illustrated sequence: you review a task, then the writer agent edits the document"
     >
       <DemoHeader title="Release plan" end="Live document" />
       <div className="cl-collaboration-body">
         <div className="cl-editor-sample">
           <div className="cl-presence-line">
             <span className="cl-live-dot" /> Live on this page
-            <span className="cl-avatar cl-collab-avatar-ben" aria-label="Ben is here">
-              B
+            <span className="cl-avatar cl-collab-avatar-you" aria-label="You are here">
+              Y
             </span>
             <span
-              className="cl-avatar cl-avatar-alt cl-collab-avatar-maya"
-              aria-label="Maya is here"
+              className="cl-avatar cl-avatar-alt cl-collab-avatar-agent"
+              aria-label="writer is here"
             >
-              M
+              <Bot size={12} aria-hidden="true" />
             </span>
           </div>
           <p className="cl-overline">STUDIO / Q4</p>
@@ -280,33 +265,35 @@ function CollaborationVisual() {
           <p>One document everyone can return to.</p>
           <div className="cl-sample-rule" />
           <p className="cl-collab-review-line">
-            <Check size={16} /> Review the scope <span className="cl-collab-review-by">Ben</span>
+            <Check size={16} /> Review the scope <span className="cl-collab-review-by">You</span>
           </p>
           <p>
             <Check size={16} /> Agree on the first cut
           </p>
-          <p className="cl-editing-line" aria-label="Maya is editing">
+          <p className="cl-editing-line" aria-label="writer is editing">
             <Circle size={16} />
-            <TypedRun phase="collab" label="Maya">
+            <TypedRun phase="collab" label="writer">
               Polish the mobile page
             </TypedRun>
           </p>
         </div>
         <div className="cl-activity-sample">
           <p className="cl-overline">IN THE DOCUMENT</p>
-          <div className="cl-activity-entry cl-activity-ben">
-            <span className="cl-activity-avatar">B</span>
+          <div className="cl-activity-entry cl-activity-you">
+            <span className="cl-activity-avatar">Y</span>
             <div>
-              <strong>Ben reviewed the scope</strong>
+              <strong>You reviewed the scope</strong>
               <span>Ready for the first cut.</span>
               <small>Just now</small>
             </div>
           </div>
-          <div className="cl-activity-entry cl-activity-maya">
-            <span className="cl-activity-avatar cl-activity-avatar-maya">M</span>
+          <div className="cl-activity-entry cl-activity-agent">
+            <span className="cl-activity-avatar cl-activity-avatar-agent">
+              <Bot size={12} aria-hidden="true" />
+            </span>
             <div>
-              <strong>Maya updated the plan</strong>
-              <span>The change appears here for everyone with access.</span>
+              <strong>writer updated the plan</strong>
+              <span>The change appears here as it happens.</span>
               <small>Live edit</small>
             </div>
           </div>
@@ -378,9 +365,6 @@ const install = [
 
 export function ColabLanding() {
   const { colabLanding: words } = useStrings();
-  const [backend, setBackend] = useState<Backend>("local");
-  const selectedBackend = words.deploy.backends[backend];
-  const selectedCommand = backendCommands[backend];
   const chrome = landingChrome("~/colab");
   const [theme, setTheme] = useAtom(themeAtom);
   return (
@@ -476,81 +460,6 @@ export function ColabLanding() {
               </li>
             ))}
           </ol>
-        </section>
-        <section className="cl-deploy" id="deploy" aria-labelledby="cl-deploy-title">
-          <div className="cl-deploy-intro">
-            <span className="cl-feature-number">{words.deploy.eyebrow}</span>
-            <h2 id="cl-deploy-title">{words.deploy.title}</h2>
-            <p>
-              <Highlighted copy={words.deploy.copy} className="cl-copy-highlight" />
-            </p>
-          </div>
-          <div className="cl-deploy-details">
-            <div className="cl-backend-tabs" role="tablist" aria-label={words.deploy.backendTabs}>
-              {(Object.keys(backendCommands) as Backend[]).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  id={"cl-backend-tab-" + key}
-                  aria-controls="cl-backend-panel"
-                  aria-selected={backend === key}
-                  onClick={() => setBackend(key)}
-                >
-                  {words.deploy.backends[key].label}
-                </button>
-              ))}
-            </div>
-            <div
-              className="cl-backend-panel"
-              role="tabpanel"
-              id="cl-backend-panel"
-              aria-labelledby={"cl-backend-tab-" + backend}
-            >
-              <div className="cl-deploy-command">
-                <span className="cl-overline">{selectedBackend.commandLabel}</span>
-                {selectedCommand ? (
-                  <code>{selectedCommand}</code>
-                ) : (
-                  <p className="cl-deploy-unavailable">{words.deploy.noCommand}</p>
-                )}
-                <p>{selectedBackend.note}</p>
-                {backend === "own" && (
-                  <p>
-                    {words.deploy.ownReferences.before}
-                    <a href="https://github.com/pj-tmt/tmt/tree/main/.agents/skills/tmt-remote/references">
-                      {words.deploy.ownReferences.backend}
-                    </a>
-                    {words.deploy.ownReferences.middle}
-                    <a href="https://github.com/pj-tmt/tmt/blob/main/extensions/tmt-colab/skills/tmt-colab/SKILL.md">
-                      {words.deploy.ownReferences.skill}
-                    </a>
-                    {words.deploy.ownReferences.after}
-                  </p>
-                )}
-              </div>
-              <table className="cl-capability-table">
-                <caption>
-                  {selectedBackend.label} · {selectedBackend.status}
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{words.deploy.capability}</th>
-                    <th scope="col">{words.deploy.colabStatus}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {words.deploy.capabilities.map((capability, index) => (
-                    <tr key={capability}>
-                      <th scope="row">{capability}</th>
-                      <td>{selectedBackend.capabilities[index]}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="cl-deploy-note">{words.deploy.note}</p>
-          </div>
         </section>
       </main>
       <SiteFooter config={chrome} />

@@ -1,15 +1,20 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { commentsRegion } from './comments-region.js';
+import { chatRegion, commentsClose, commentsRegion } from './comments-region.js';
 
-/** The dock's Comments action: its name carries the open-thread count and, while a thread has news,
+/** The rail's Comments action (#7026): its name carries the open-thread count and, while a thread has news,
  * the word that says so (`Comments (2) · New`). */
 export const COMMENTS_NAME = /^Comments(?: \(\d+\))?(?: · .*)?$/;
 export const CHAT_NAME = /^Chat(?: · Unread)?$/;
 export function commentsAction(host: Page | Locator) {
-  return host.locator('.page-floating-actions').getByRole('button', { name: COMMENTS_NAME });
+  return host.locator('.tmt-side-rail').getByRole('button', { name: COMMENTS_NAME });
 }
 export function chatAction(host: Page | Locator) {
-  return host.locator('.page-floating-actions').getByRole('button', { name: CHAT_NAME });
+  return host.locator('.tmt-side-rail').getByRole('button', { name: CHAT_NAME });
+}
+/** The page's More menu: the side rail's last control, the phone bar's too (Ben, 12-02). A fixture
+ * can keep a hidden earlier page beside the live one, so this is the shown rail's. */
+export function moreAction(host: Page | Locator) {
+  return host.locator('.tmt-side-rail:visible').getByRole('button', { name: 'More', exact: true });
 }
 
 /** Start the browser fixture with the current All filter selected. */
@@ -21,28 +26,18 @@ export async function showResolvedOn(page: Page) {
  * where a host's shell mounts Colab (the hosted mount keeps its own header). */
 const BAR_BUTTONS = '.tmt-ui-topbar:visible button:visible, .tmt-ui-header:visible button:visible';
 
-/** Resolve page actions: Comments and Chat are in the dock; page tools are in More. */
-export async function pageAction(host: Page | Locator, name: string): Promise<Locator> {
-  const directName =
-    name === 'Files' ? /^Files(?: \(\d+\)| \d+)?$/ : name === 'Agents' ? 'Agent status' : name;
+/** Every action starts from nothing open: a modal drawer is dismissed from its covered header, and
+ * the non-modal Comments and Chat panels (which leave the header live) through their own Close.
+ * True when something was open. */
+export async function dismissOpen(host: Page | Locator): Promise<boolean> {
   const page = 'page' in host ? host.page() : host;
-  const header = host
-    .locator('.page-header-actions:visible, .tmt-ui-header:visible:has(+ main .reader-status-row)')
-    .first();
-  // Every action starts from nothing open: a modal drawer is dismissed from its covered header, and
-  // the non-modal Comments panel (which leaves the header live) through its own Close.
   const drawer = page.locator('.tmt-ui-drawer[open]');
   const comments = commentsRegion(page);
-  const chat = page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
+  const chat = chatRegion(page);
   const dismissDrawer = async () => {
-    if (await comments.isVisible()) {
-      await comments.getByRole('button', { name: 'Close (Esc)' }).click();
-      await comments.waitFor({ state: 'hidden' });
-      return;
-    }
-    if (await chat.isVisible()) {
-      await chat.getByRole('button', { name: 'Close Chat' }).click();
-      await chat.waitFor({ state: 'hidden' });
+    if ((await comments.isVisible()) || (await chat.isVisible())) {
+      await commentsClose(page, 'empty').click();
+      await page.locator('.tmt-side-panel:not([hidden])').waitFor({ state: 'detached' });
       return;
     }
     // The first covered-header press dismisses only; the action needs a second press.
@@ -53,15 +48,20 @@ export async function pageAction(host: Page | Locator, name: string): Promise<Lo
   };
   const anythingOpen = async () =>
     (await drawer.isVisible()) || (await comments.isVisible()) || (await chat.isVisible());
-  if (await anythingOpen()) await dismissDrawer();
-  if (name.startsWith('Theme:')) {
-    // Theme is the shared top bar's menu, not a page action.
-    await page
-      .locator('.tmt-ui-topbar-common:visible')
-      .getByRole('button', { name: /^Theme:/ })
-      .click();
-    return page.getByRole('menuitemradio', { name: name.slice('Theme: '.length), exact: true });
-  }
+  if (!(await anythingOpen())) return false;
+  await dismissDrawer();
+  return true;
+}
+
+/** Resolve page actions: Comments and Chat are on the rail; page tools are in More. */
+export async function pageAction(host: Page | Locator, name: string): Promise<Locator> {
+  const directName =
+    name === 'Files' ? /^Files(?: \(\d+\)| \d+)?$/ : name === 'Agents' ? 'Agent status' : name;
+  const page = 'page' in host ? host.page() : host;
+  const header = host
+    .locator('.page-header-actions:visible, .tmt-ui-header:visible:has(+ main .reader-status-row)')
+    .first();
+  await dismissOpen(host);
   if (name === 'Chat' || name === 'Comments') {
     const action = name === 'Chat' ? chatAction(host) : commentsAction(host);
     await action.waitFor();
@@ -93,8 +93,7 @@ export async function pageAction(host: Page | Locator, name: string): Promise<Lo
     } catch (error) {
       // A deep link such as `#t=` opens its drawer once the page has loaded, which can be after the
       // check above; dismiss that drawer and press again.
-      if (!(await anythingOpen())) throw error;
-      await dismissDrawer();
+      if (!(await dismissOpen(host))) throw error;
       await trigger.click();
     }
   }
@@ -125,6 +124,9 @@ export const threadFilterItem = (page: Page, name: string) =>
 async function walkDiscussion(page: Page, matches: () => Promise<boolean>) {
   await chooseThreadFilter(page, 'All');
   const panel = commentsRegion(page);
+  // Comments opens to its cards (#7089): open the first, then walk with the caption's arrows.
+  const list = panel.getByTestId('comments-list');
+  if (await list.isVisible()) await list.locator('.tmt-thread-card').first().click();
   const position = panel.locator('.discussion-position');
   await expect(position).toBeVisible();
   const count = Number((await position.innerText()).split('/')[1].trim());
@@ -145,12 +147,13 @@ export async function selectThread(page: Page, id: string | null) {
   await walkDiscussion(
     page,
     async () =>
-      (await commentsRegion(page).locator('.comments-panel').getAttribute('data-thread-id')) === id,
+      (await commentsRegion(page).getByTestId('comments-panel').getAttribute('data-thread-id')) ===
+      id,
   );
 }
 export async function selectDiscussion(page: Page, content: string | RegExp) {
   await walkDiscussion(page, async () => {
-    const body = await commentsRegion(page).locator('.comments-panel').innerText();
+    const body = await commentsRegion(page).getByTestId('comments-panel').innerText();
     return typeof content === 'string' ? body.includes(content) : content.test(body);
   });
 }

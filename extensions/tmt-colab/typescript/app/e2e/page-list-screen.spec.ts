@@ -2,16 +2,67 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 
 /** Home is the one vertical viewport for the website hero, controls and lazy-drawn rows. */
-async function mount(page: Page, width: number, theme: 'light' | 'dark') {
+async function mount(
+  page: Page,
+  width: number,
+  theme: 'light' | 'dark',
+  holdSearchNavigation = false,
+) {
   await page.setViewportSize({ width, height: width < 480 ? 844 : 900 });
   await page.emulateMedia({ colorScheme: theme });
   await page.goto('/');
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
-  await page.evaluate(async (theme) => {
-    document.documentElement.dataset.theme = theme;
-    const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('work');
-  }, theme);
+  await page.evaluate(
+    async ({ theme, holdSearchNavigation }) => {
+      document.documentElement.dataset.theme = theme;
+      const path = '/test/page-list-browser.tsx';
+      const router = (await (await import(path)).mountPageList('work')) as Awaited<
+        ReturnType<typeof import('../test/page-list-browser.js').mountPageList>
+      >;
+      if (!holdSearchNavigation) return;
+      const fixture = document.querySelector('#list-fixture')!;
+      fixture.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('button[aria-label="Filter"]')
+          ) {
+            fixture.setAttribute('data-filter-press', 'down');
+          }
+        },
+        true,
+      );
+      fixture.addEventListener(
+        'pointerup',
+        () => {
+          if (fixture.getAttribute('data-filter-press') === 'down') {
+            fixture.setAttribute('data-filter-press', 'up');
+          }
+        },
+        true,
+      );
+      const release = new Promise<void>((resolve) =>
+        fixture.addEventListener('release-search', () => resolve(), { once: true }),
+      );
+      let heldSearchCommits = 0;
+      const unblock = router.history.block({
+        enableBeforeUnload: false,
+        blockerFn: async ({ nextLocation }) => {
+          if (new URLSearchParams(nextLocation.search).get('q') !== 'e') return false;
+          fixture.setAttribute('data-search-commit-count', String(++heldSearchCommits));
+          fixture.setAttribute(
+            'data-search-navigation-held',
+            fixture.getAttribute('data-filter-press') ?? 'before-press',
+          );
+          await release;
+          unblock();
+          return false;
+        },
+      });
+    },
+    { theme, holdSearchNavigation },
+  );
 }
 const app = (page: Page) => page.locator('#list-fixture');
 const rows = (page: Page) => app(page).locator('.page-list-table [data-page-id]');
@@ -22,7 +73,8 @@ for (const width of [1440, 390])
       page,
     }) => {
       await mount(page, width, theme);
-      await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveText('List');
+      // Work List is a top view of the Work module and shows no crumb in the bar (#7113).
+      await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
       const stages = app(page).getByRole('tablist', { name: 'Page views' });
       await expect(stages.getByRole('tab')).toHaveCount(6);
       for (const name of [
@@ -41,8 +93,7 @@ for (const width of [1440, 390])
       await expect(app(page).getByRole('tablist', { name: 'Page views' })).toBeVisible();
       await expect(app(page).getByRole('button', { name: 'New page' })).toBeVisible();
       await expect(rows(page)).toHaveCount(50);
-      const count = app(page).locator('[data-page-list-count]');
-      await expect(count).toHaveText('75 pages in this view');
+      await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
 
       const top = async () => {
         const box = (selector: string) =>
@@ -59,9 +110,62 @@ for (const width of [1440, 390])
         return { search, tabs, list };
       };
       const before = await top();
-      // The tabs row (tabs plus the list actions) keeps #5818's space-l above the search row.
+      // Stage tabs and Filter share one row on wide viewports; Filter wraps below on narrow ones (#7113).
       const tabsRow = (await app(page).locator('.tmt-page-list-tabs-row').first().boundingBox())!;
-      expect(before.search.y).toBeGreaterThanOrEqual(tabsRow.y + tabsRow.height);
+      if (width >= 900) {
+        expect(Math.abs(before.search.y - before.tabs.y)).toBeLessThanOrEqual(12);
+        expect(before.search.x).toBeGreaterThanOrEqual(tabsRow.x + tabsRow.width - 1);
+        // Empty search placeholder stays on one line with ellipsis at 1440 and 1024 (#7113).
+        for (const checkWidth of [width, 1024]) {
+          if (checkWidth !== width) await page.setViewportSize({ width: checkWidth, height: 900 });
+          const placeholder = await app(page)
+            .locator('.page-list-search .tmt-rich-input[data-empty] .tmt-rich-input-text')
+            .evaluate((node) => {
+              const style = getComputedStyle(node, '::before');
+              return {
+                whiteSpace: style.whiteSpace,
+                overflow: style.overflow,
+                textOverflow: style.textOverflow,
+                height: parseFloat(style.height),
+                lineHeight: parseFloat(style.lineHeight),
+              };
+            });
+          expect(placeholder.whiteSpace, `width ${checkWidth}`).toBe('nowrap');
+          expect(placeholder.overflow, `width ${checkWidth}`).toBe('hidden');
+          expect(placeholder.textOverflow, `width ${checkWidth}`).toBe('ellipsis');
+          expect(placeholder.height, `width ${checkWidth}`).toBeLessThanOrEqual(
+            placeholder.lineHeight * 1.25,
+          );
+          // At both 1440 and 1024, stage tabs + search + Filter + Sort stay on one non-overlapping
+          // row with no horizontal page overflow (tabs scroll inside their scroller if needed).
+          const row = await app(page)
+            .locator('.page-stage-tabs')
+            .evaluate((node) => {
+              const tabsBox = node
+                .querySelector('.tmt-page-list-tabs-row')!
+                .getBoundingClientRect();
+              const controlsBox = node
+                .querySelector('.page-list-controls')!
+                .getBoundingClientRect();
+              return {
+                sameRow: Math.abs(tabsBox.y - controlsBox.y) <= 12,
+                clear: controlsBox.left >= tabsBox.right - 1,
+                controlsInside: controlsBox.right <= document.documentElement.clientWidth + 0.5,
+                docOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+              };
+            });
+          expect(row, `width ${checkWidth}`).toEqual({
+            sameRow: true,
+            clear: true,
+            controlsInside: true,
+            docOverflow: true,
+          });
+        }
+        await page.setViewportSize({ width, height: 900 });
+      } else {
+        expect(before.search.y).toBeGreaterThanOrEqual(before.tabs.y + before.tabs.height - 1);
+      }
+      expect(before.list.y).toBeGreaterThanOrEqual(tabsRow.y + tabsRow.height);
       expect(before.list.y).toBeGreaterThanOrEqual(before.search.y + before.search.height);
       expect(before.search.height).toBeGreaterThan(0);
 
@@ -81,7 +185,6 @@ for (const width of [1440, 390])
       const list = app(page).locator('[data-page-list]');
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
       await expect(rows(page)).toHaveCount(75);
-      await expect(count).toHaveText('75 pages in this view');
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight / 2));
       expect((await top()).search.y).toBeLessThan(before.search.y);
       expect(
@@ -285,7 +388,8 @@ test('New page names the chosen agent as creator and offers it next time (#5076)
   expect((await page.evaluate(() => window.__newPages))[1]!.creator).toBeUndefined(); // From a view of one project the page starts in it, and Blank page, the first card, makes a page
   // of blocks: no template (#6707).
   await page.evaluate(() => (location.hash = `/?project=${encodeURIComponent('["blog"]')}`));
-  await expect(app(page).locator('.colab-work-list-scope')).toHaveText('blog');
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
+  await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   await opener.click();
   const projectField = dialog.getByRole('combobox', { name: 'Project' });
   await expect(projectField).toHaveText('blog');
@@ -368,7 +472,12 @@ for (const width of [1440, 390])
       await mount(page, width, theme);
       const home = app(page).locator('[data-page-list]');
       await expect(home).toHaveClass(/tmt-ui-page/);
-      await expect(home).toHaveCSS('padding-left', width === 1440 ? '24px' : '16px');
+      expect((await home.boundingBox())!.width).toBe(width);
+      const gutter = width === 1440 ? 240 : 16;
+      await expect(home).toHaveCSS('padding-left', `${gutter}px`);
+      const column = (await home.locator('.colab-catalog-head').boundingBox())!;
+      expect(column.x).toBe(gutter);
+      expect(column.width).toBe(width - 2 * gutter);
       await expect(rows(page).first().locator('progress')).toHaveCount(0);
       await expect(rows(page).first().locator('.page-comments')).toHaveCount(0);
       const sort = app(page).getByRole('button', { name: 'Sort: Recently updated' });
@@ -565,7 +674,12 @@ for (const width of [1440, 390])
         const search = node.querySelector('.page-list-search')!.getBoundingClientRect();
         const action = node.querySelector('.page-list-compact-create')!.getBoundingClientRect();
         return {
-          top: box.top - root.getBoundingClientRect().top,
+          top: box.top,
+          expectedTop:
+            root
+              .closest('.tmt-ui-shell')
+              ?.querySelector('.tmt-ui-shell-open')
+              ?.getBoundingClientRect().top ?? root.getBoundingClientRect().top,
           height: box.height,
           searchTop: search.top,
           searchBottom: search.bottom,
@@ -574,7 +688,7 @@ for (const width of [1440, 390])
           overflow: root.scrollWidth > root.clientWidth,
         };
       });
-      expect(Math.abs(geometry.top)).toBeLessThan(1);
+      expect(geometry.top).toBe(geometry.expectedTop);
       expect(geometry.height).toBe(53);
       expect(geometry.searchTop).toBeLessThan(geometry.actionBottom);
       expect(geometry.actionTop).toBeLessThan(geometry.searchBottom);
@@ -620,17 +734,28 @@ for (const width of [1440, 390])
 test('compact project condition preserves draft and focus across viewport changes', async ({
   page,
 }) => {
-  await mount(page, 1440, 'light');
+  await mount(page, 1440, 'light', true);
   const home = app(page).locator('[data-page-list]');
   const search = home.getByRole('combobox', { name: 'Search pages' });
   // The list follows the typed text (#6688), so the text still matches enough pages to scroll.
   await search.fill('e');
   await home.evaluate((node) => (node.scrollTop = 520));
   await expect(home).toHaveAttribute('data-compact', '');
-  await home.getByRole('button', { name: 'Filter', exact: true }).click();
-  await page.getByRole('menuitemcheckbox', { name: 'blog', exact: true }).click();
+  const filter = home.getByRole('button', { name: 'Filter', exact: true });
+  await expect(search).toBeFocused();
+  await filter.click();
+  // The history blocker records the real press phase and holds the commit while the menu opens.
+  await expect(app(page)).toHaveAttribute('data-search-navigation-held', 'up');
+  const blog = page.getByRole('menuitemcheckbox', { name: 'blog', exact: true });
+  await expect(blog).toBeVisible();
+  expect(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).has('q')).toBe(false);
+  await app(page).dispatchEvent('release-search');
+  await expect(page).toHaveURL(/\?q=e(?:&|$)/);
+  await expect(blog).toBeVisible();
+  await blog.click();
   await expect(home).not.toHaveAttribute('data-compact');
-  await expect(app(page).locator('.colab-work-list-scope')).toHaveText('blog');
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
+  await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   // The picked project is a token in the field beside the typed text; leaving the field for the
   // menu applied that text, as Enter does.
   const chip = home.getByRole('button', { name: 'Remove project filter blog', exact: true });
@@ -654,6 +779,49 @@ test('compact project condition preserves draft and focus across viewport change
   await page.keyboard.press('/');
   await expect(search).toBeFocused();
 });
+
+for (const { width, dismissal } of [
+  { width: 1440, dismissal: 'Escape' },
+  { width: 390, dismissal: 'outside press' },
+] as const) {
+  test(`closing the List Filter without a choice commits Search once at ${width} via ${dismissal}`, async ({
+    page,
+  }) => {
+    await mount(page, width, 'light', true);
+    const home = app(page).locator('[data-page-list]');
+    const search = home.getByRole('combobox', { name: 'Search pages' });
+    await search.fill('e');
+    await home.evaluate((node) => (node.scrollTop = 520));
+    await expect(home).toHaveAttribute('data-compact', '');
+    const before = page.url();
+    const entries = await page.evaluate(() => history.length);
+    const filter = home.getByRole('button', { name: 'Filter', exact: true });
+    await expect(search).toBeFocused();
+    await filter.click();
+    await expect(app(page)).toHaveAttribute('data-search-navigation-held', 'up');
+    const menu = page.getByRole('menu', { name: 'Filter', exact: true });
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'blog', exact: true })).toBeVisible();
+    if (dismissal === 'Escape') {
+      await page.keyboard.press('Escape');
+    } else {
+      const box = await menu.boundingBox();
+      const y = page.viewportSize()!.height - 8;
+      expect(box!.y + box!.height).toBeLessThan(y);
+      await page.mouse.click(8, y);
+    }
+    await expect(menu).toBeHidden();
+    await expect(page).toHaveURL(before);
+    await expect(app(page)).toHaveAttribute('data-search-commit-count', '1');
+
+    await app(page).dispatchEvent('release-search');
+    await expect(page).toHaveURL(`${before}?q=e`);
+    await expect(search).toHaveText('e');
+    await expect(menu).toBeHidden();
+    expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+    await page.goBack();
+    await expect(page).toHaveURL(before);
+  });
+}
 
 test('compact list keeps row keys, bulk selection, lazy drawing and pin changes with their owners', async ({
   page,

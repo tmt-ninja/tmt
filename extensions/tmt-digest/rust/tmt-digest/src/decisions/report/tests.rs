@@ -60,6 +60,16 @@ fn run_with_wake(
     recompute: Option<Recompute>,
     wake_turns: Option<&[WakeTurn]>,
 ) -> Value {
+    run_with_settings(settlements, decisions, recompute, wake_turns, None)
+}
+
+fn run_with_settings(
+    settlements: &[(String, ChecklistSettlement)],
+    decisions: &[Decision],
+    recompute: Option<Recompute>,
+    wake_turns: Option<&[WakeTurn]>,
+    settings: Option<&DigestConfig>,
+) -> Value {
     document(&Input {
         since: "24h",
         from_ms: 0,
@@ -79,6 +89,7 @@ fn run_with_wake(
         recompute,
         wake_turns,
         prices: &crate::pricing::Resolved::built_in(),
+        settings,
     })
 }
 
@@ -314,6 +325,7 @@ fn a_wake_up_is_priced_over_every_class_and_a_floor_is_carried_to_the_total() {
         input: 1_000,
         cached: 300,
         cache_write: Some(200),
+        cache_write_1h: 0,
         output: 100,
     };
     let member = &run_with_wake(
@@ -334,6 +346,7 @@ fn a_wake_up_is_priced_over_every_class_and_a_floor_is_carried_to_the_total() {
         input: 1_000,
         cached: 0,
         cache_write: None,
+        cache_write_1h: 0,
         output: 100,
     };
     let document = run_with_wake(
@@ -543,6 +556,7 @@ fn coverage_says_where_the_evidence_begins_and_whether_it_has_a_gap() {
             recompute: None,
             wake_turns: None,
             prices: &crate::pricing::Resolved::built_in(),
+            settings: None,
         })["members"][0]["coverage"]
             .clone()
     };
@@ -628,4 +642,183 @@ fn a_claude_wake_up_with_its_reported_cache_writes_is_exact_not_a_floor() {
         cost(None),
         json!({"medianUsdMicros": 4_860, "priced": 1, "reason": null, "lowerBound": true})
     );
+}
+
+fn settings(toml: &str) -> DigestConfig {
+    DigestConfig::parse(toml.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_member_woken_only_outside_digest_still_has_a_row_and_the_total_is_unchanged() {
+    // B held nothing, so it has no settlement, but Core measured two of its wake-ups.
+    let on_b = |measured: bool, tokens: Option<(u64, u64)>| WakeTurn {
+        identity_id: B.into(),
+        ..turn(measured, tokens, None)
+    };
+    let turns = [
+        on_b(true, Some((900, 100))),
+        on_b(false, Some((40, 10))),
+        turn(false, None, None),
+    ];
+    let settlements = rows(
+        A,
+        vec![checklist(
+            1,
+            50_000,
+            60_000,
+            &[20_000, 30_000],
+            "delivered",
+            true,
+        )],
+    );
+    let without = run_with_wake(&settlements, &[], None, Some(&turns[2..]));
+    let document = run_with_wake(&settlements, &[], None, Some(&turns));
+    let members = document["members"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    let b = &members[1];
+    assert_eq!(b["id"], B);
+    assert_eq!(b["messages"], 0);
+    assert_eq!(b["actual"]["deliveries"], 0);
+    assert_eq!(b["wakeUps"]["delivered"], 2);
+    assert_eq!(b["wakeUps"]["measured"], 1);
+    assert_eq!(b["wakeUps"]["partial"], 1);
+    assert_eq!(b["measuredSaved"], Value::Null);
+    // A's own figures and the message totals do not move; the total wake-ups count every turn.
+    assert_eq!(members[0], without["members"][0]);
+    assert_eq!(document["total"]["messages"], without["total"]["messages"]);
+    assert_eq!(document["total"]["actual"], without["total"]["actual"]);
+    assert_eq!(document["total"]["wakeUps"]["delivered"], 3);
+    // Without Core's turns nothing is invented: only members with settlements have rows.
+    assert_eq!(
+        run(&settlements, &[], None)["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn partial_wake_ups_are_counted_even_when_there_are_none() {
+    let settlements = rows(
+        A,
+        vec![checklist(1, 50_000, 60_000, &[20_000], "delivered", true)],
+    );
+    let turns = [turn(true, Some((900, 100)), None), turn(false, None, None)];
+    let member = &run_with_wake(&settlements, &[], None, Some(&turns))["members"][0];
+    // A turn with no tokens at all is neither measured nor partial.
+    assert_eq!(member["wakeUps"]["delivered"], 2);
+    assert_eq!(member["wakeUps"]["measured"], 1);
+    assert_eq!(member["wakeUps"]["partial"], 0);
+    assert_eq!(member["wakeUps"]["tokensPerWake"]["partial"], Value::Null);
+}
+
+#[test]
+fn each_member_carries_its_stored_setting_and_the_command_that_restores_it() {
+    let settlements = |id: &str| {
+        rows(
+            id,
+            vec![checklist(1, 50_000, 60_000, &[20_000], "delivered", true)],
+        )
+    };
+    let one = |toml: &str, id: &str, recompute: Option<Recompute>| {
+        let config = settings(toml);
+        let document = run_with_settings(&settlements(id), &[], recompute, None, Some(&config));
+        (
+            document["members"][0].clone(),
+            document["total"]["setting"].clone(),
+        )
+    };
+    let five = Some(Recompute {
+        interval_ms: 300_000,
+        flush_count: 10,
+    });
+
+    // Inherited: restore removes the member setting; set tries the recomputed interval.
+    let (member, global) = one("default = \"auto\"\n", A, five);
+    assert_eq!(
+        member["setting"],
+        json!({"mode": "auto", "inherited": true})
+    );
+    assert_eq!(
+        member["commands"],
+        json!({"restore": "tmt digest worker default", "set": "tmt digest worker 5m"})
+    );
+    assert_eq!(global, json!({"mode": "auto", "enabled": true}));
+
+    // Auto with its own caps: setting an interval drops them, so restore names them.
+    let (member, _) = one(
+        &format!("[members.\"{A}\"]\nmode = \"auto\"\nmaxWait = \"90s\"\nmaxCount = 3\n"),
+        A,
+        None,
+    );
+    assert_eq!(
+        member["setting"],
+        json!({"mode": "auto", "inherited": false, "maxWaitMs": 90_000, "maxCount": 3})
+    );
+    // Without a recompute there is nothing to set.
+    assert_eq!(
+        member["commands"],
+        json!({"restore": "tmt digest worker auto --max-wait 90s --max-count 3"})
+    );
+
+    // An interval or off override restores as itself; caps it cannot hold are not shown.
+    let (member, _) = one(&format!("[members.\"{A}\"]\nmode = \"20m\"\n"), A, five);
+    assert_eq!(
+        member["setting"],
+        json!({"mode": "20m", "inherited": false})
+    );
+    assert_eq!(member["commands"]["restore"], "tmt digest worker 20m");
+    let (member, global) = one(
+        &format!("enabled = false\n[members.\"{A}\"]\nmode = \"off\"\n"),
+        A,
+        None,
+    );
+    assert_eq!(member["commands"]["restore"], "tmt digest worker off");
+    assert_eq!(global["enabled"], false);
+
+    // A member without a usable name is named by its UUID.
+    let (member, _) = one("", B, five);
+    assert_eq!(
+        member["commands"]["restore"],
+        format!("tmt digest {B} default")
+    );
+    assert_eq!(member["commands"]["set"], format!("tmt digest {B} 5m"));
+
+    // Unreadable settings: no setting and no command, never a guessed one.
+    let document = run(&settlements(A), &[], five);
+    assert_eq!(document["members"][0]["setting"], Value::Null);
+    assert_eq!(document["members"][0]["commands"], Value::Null);
+    assert_eq!(document["total"]["setting"], Value::Null);
+}
+
+#[test]
+fn a_name_the_shell_would_change_is_replaced_by_the_uuid() {
+    for (name, safe) in [
+        ("go-1", true),
+        ("tmt.lead_2", true),
+        ("a b", false),
+        ("-x", false),
+        ("$(x)", false),
+        ("名", false),
+        ("", false),
+    ] {
+        assert_eq!(
+            setting::commands(
+                &json!({"mode": "5m", "inherited": false}),
+                A,
+                Some(name),
+                None
+            )["restore"],
+            if safe {
+                format!("tmt digest {name} 5m")
+            } else {
+                format!("tmt digest {A} 5m")
+            },
+            "{name}"
+        );
+    }
+    assert_eq!(setting::interval_text(120_000), "2m");
+    assert_eq!(setting::interval_text(3_600_000), "1h");
+    assert_eq!(setting::interval_text(90_000), "90s");
 }

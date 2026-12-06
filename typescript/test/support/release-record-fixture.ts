@@ -10,17 +10,22 @@ import {
 export const RECORD_TARGETS = [
   'aarch64-apple-darwin',
   'aarch64-unknown-linux-musl',
-  'x86_64-apple-darwin',
   'x86_64-unknown-linux-musl',
 ];
-export function writeRecordFixture(directory: string, product = 'cli', tag = 'v5.0.0-alpha.9') {
+export function writeRecordFixture(
+  directory: string,
+  product = 'cli',
+  tag = 'v5.0.0-alpha.9',
+  historical = false
+) {
   mkdirSync(directory, { recursive: true });
   const version = tag.slice(tag.indexOf('v') + 1);
-  const archives = RECORD_TARGETS.map(
+  const targets = historical ? [...RECORD_TARGETS, 'x86_64-apple-darwin'].sort() : RECORD_TARGETS;
+  const archives = targets.map(
     (target) => `${product === 'cli' ? 'tmt-cli' : `tmt-${product}`}-${target}.tar.gz`
   );
   const artifacts = Object.fromEntries(
-    RECORD_TARGETS.map((target, index) => {
+    targets.map((target, index) => {
       const name = archives[index];
       const bytes = Buffer.from(`inert archive ${target}`);
       writeFileSync(path.join(directory, name), bytes);
@@ -49,13 +54,16 @@ export function writeRecordFixture(directory: string, product = 'cli', tag = 'v5
       releases: [{ app_name: `tmt-${product}`, app_version: version, artifacts: archives }],
     })
   );
-  const record = createReleaseRecord({
-    product,
-    tag,
-    releaseId: 1,
-    sourceSha: 'a'.repeat(40),
-    directory,
-  });
+  const record = createReleaseRecord(
+    {
+      product,
+      tag,
+      releaseId: 1,
+      sourceSha: 'a'.repeat(40),
+      directory,
+    },
+    { historical }
+  );
   writeFileSync(path.join(directory, RELEASE_RECORD), releaseRecordBytes(record));
   return {
     record,

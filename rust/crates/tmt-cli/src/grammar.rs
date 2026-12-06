@@ -36,6 +36,7 @@ mod presence;
 mod requests;
 mod rooms;
 mod settings;
+mod terminal;
 mod tick;
 mod workspace;
 
@@ -108,6 +109,7 @@ pub fn grammar_for(drivers: &[&'static DriverDescriptor]) -> Command {
         ["Serve tools for a saved identity" => "tmt mcp --identity reviewer"]
     )).arg(option("identity").global(false).required(true)));
     root = root.subcommand(rooms::room());
+    root = root.subcommand(terminal::terminal());
     root = root.subcommand(orchestration::orch());
     root = root.subcommand(tick::tick());
     root = root.subcommand(workspace::workspace());
@@ -149,6 +151,7 @@ pub fn grammar_for(drivers: &[&'static DriverDescriptor]) -> Command {
     .subcommand(installation::driver())
     .subcommand(installation::host())
     .subcommand(settings::config())
+    .subcommand(settings::providers())
     .subcommand(identity::preamble())
     .subcommand(requests::exchanges())
     .subcommand(identity::identity())
@@ -401,7 +404,6 @@ fn option(id: &'static str) -> Arg {
         "capture-only" => flag("Capture the pane without delivering a retained Digest checklist"),
         "close" => flag("Also close the pane tmt opened for the agent; never one you created"),
         "expect-name" => value("Refuse unless the UUID still has this name"),
-        "remote" => value("Send to an agent on this Remote peer and return at once"),
         "skill" => Arg::new(id)
             .long(id)
             .help("Print an exact bundled skill (default: tmt)")

@@ -28,10 +28,15 @@ const frameLimit =
   'A page’s scripts can open another address inside the page’s own frame, which can pass along what the page can read. Colab cannot fully prevent that.';
 
 const waitingOnPr = 'Waiting on a PR';
+/** tokens.json's one mark for 'failed or blocked' (#7278, #7304). */
+export const FAILED_MARK = '✕';
 
 export const text = {
   pageOutline: 'Page outline',
   outline: 'Outline',
+  /** The outline panel's pin (#6997): a pinned panel stays open until it is unpinned. */
+  outlinePin: 'Pin outline',
+  outlineUnpin: 'Unpin outline',
   block: 'Block',
   metadata: {
     questions: 'Questions',
@@ -105,9 +110,17 @@ export const text = {
     lines: (limit: number) => `This diagram has over ${limit} lines, too many to draw.`,
     directive: 'The page draws every diagram in its own theme: remove the %%{…}%% directive.',
     unavailable: 'The diagram could not be drawn. Reload the page to try again.',
-    unreadable: (line?: number) =>
-      line === undefined ? 'The source cannot be read.' : `Line ${line} cannot be read.`,
+    unreadable: (line?: number, endsEarly = false) =>
+      line === undefined
+        ? 'The source cannot be read.'
+        : endsEarly
+          ? `Line ${line}: the diagram ends before this is closed.`
+          : `Line ${line} cannot be read.`,
     fix: 'The diagram is not drawn; fix the source and it draws.',
+    tell: (name?: string) => (name ? `Tell ${name}` : 'Tell an agent'),
+    chooseRecipient: 'Choose an agent to send this diagram report.',
+    report: (line: number | undefined, reason: string) =>
+      `This diagram could not be drawn${line === undefined ? '' : ` at line ${line}`}.${reason ? `\n\n${reason}` : ''}`,
   },
   blockText: {
     paragraph: 'Type / for blocks',
@@ -118,6 +131,9 @@ export const text = {
     label: 'Block actions',
     editQuestion: 'Edit question',
     comment: 'Comment',
+    copyLink: 'Copy link to block',
+    linkCopied: 'Block link copied.',
+    linkCopyFailed: 'Could not copy the block link.',
     commentOnBlock: 'Comment on block',
     commentHelp: 'Comment without selecting text',
     turnInto: 'Turn into',
@@ -127,6 +143,7 @@ export const text = {
       'heading-3': 'Heading 3',
       list: 'List',
       todo: 'To-do',
+      quote: 'Quote',
       callout: 'Callout',
       code: 'Code',
     },
@@ -191,6 +208,14 @@ export const text = {
     noPlace: 'Files cannot go inside that block. Select another block and add again.',
     unavailable: 'Files cannot be added to this page right now, so nothing was added.',
     pick: 'Choose an image or file',
+  },
+  blockLink: {
+    label: 'Link',
+    apply: 'Apply',
+    cancel: 'Cancel',
+    remove: 'Remove link',
+    open: 'Open',
+    refused: 'A link starts with https://, http:// or mailto:, with no spaces.',
   },
   blockMention: {
     label: '@ mention',
@@ -352,6 +377,8 @@ export const text = {
   headerByAuthor: (name: string) => `by ${name}`,
   /** The opened page's summary in the top bar (#6611). */
   pageBar: {
+    /** What the status chip says of the page's to-dos (#6997). */
+    todos: (done: number, total: number) => `${done} of ${total} to-dos done`,
     owner: 'Owner',
     priority: 'Priority',
     priorityHigh: '↑ High',
@@ -389,7 +416,7 @@ export const text = {
     'Names are publisher-provided labels, not proof of identity or permission.',
   messageLabel: 'Message',
   messageCreator: 'Creator',
-  /** The recipient pill: who this message will ask; it opens the agent list to change that. */
+  /** The recipient line's control: who this message will ask; it opens the agent list (m11). */
   recipientCommentOnly: 'Comment only',
   /** Up to two names, then how many more. */
   recipientAsks: (names: readonly string[]) =>
@@ -410,17 +437,90 @@ export const text = {
   messageMentionRemove: (description: string) => `Remove mention: ${description}`,
   newMessages: 'New messages',
   selectionMode: 'Selection mode',
-  tidyChecklists: '整理待辦',
-  tidyChecklistsHelp: '請這頁的 agent 照原則整理 checklist',
+  /** The phone bar's visible name under the icon. */
+  selectionModeShort: 'Select',
+  /** The page owner's agent when it has no name of its own. */
+  pageAgent: 'Page agent',
+  /** The page agent is working on a request: actions that would ask it again wait (#7157). */
+  ownerBusy: (owner: string | undefined) =>
+    `${owner ?? "The page's agent"} is working on a request. This is available again when it is idle.`,
+  /** The rail's Tidy button opens the To-dos tab; only the tab's Send asks the agent (#7157). */
+  tidyChecklists: 'Tidy to-dos',
+  tidyChecklistsHelp: "Show this page's to-dos",
   tidyChecklistsPrompt:
-    '請照 Colab 原則整理這頁的 checklist：每個章節（標題）底下放它自己的待辦，不要散在別處；要問我的事用問答元件放在那個章節裡。保留每項待辦的文字、勾選、負責人和期限。',
+    "Tidy this page's checklists by the Colab rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.",
+  resources: {
+    tab: '資源',
+    search: 'Search resources',
+    showRemoved: 'Show removed',
+    askAgent: 'Ask agent to update',
+    updatePrompt:
+      "Review this page's Resources using the Colab CLI. Update titles and statuses with resource update when you can verify them. Share any new links from your work on this page in your Chat reply so they appear in Resources.",
+    empty: 'No links or files from Chat and Comments yet.',
+    loading: 'Reading resources…',
+    noMatch: 'No resources match this search.',
+    readFailed: 'Could not read resources.',
+    saveFailed: 'Could not save this change.',
+    copyFailed: 'Could not copy the link.',
+    stale: 'This resource changed. Open the action again to read the latest version.',
+    capacity: 'Resource metadata is full or the title is too long.',
+    groups: {
+      pinned: 'Pinned',
+      github: 'PRs and issues',
+      colab: 'Colab pages and blocks',
+      attachment: 'Images and files',
+      other: 'Other',
+      removed: 'Removed',
+    },
+    provenance: (surface: string, author: string) => (author ? `${surface} · ${author}` : surface),
+    first: (source: string, time: string) => `First seen: ${source} · ${time}`,
+    actions: (title: string) => `Actions for ${title}`,
+    original: 'Open original message',
+    copy: 'Copy link',
+    rename: 'Rename resource',
+    clearTitle: 'Use suggested or original title',
+    titleBy: (agent: string) => `Title by ${agent}`,
+    statusBy: (agent: string) => `Status by ${agent}`,
+    titleAndStatusBy: (agent: string) => `Title and status by ${agent}`,
+    status: {
+      open: 'Open',
+      'in-progress': 'In progress',
+      'ci-running': 'CI running',
+      merged: 'Merged',
+      closed: 'Closed',
+    },
+    pin: 'Pin',
+    unpin: 'Unpin',
+    remove: 'Remove',
+    restore: 'Restore',
+    title: 'Title',
+    cancel: 'Cancel',
+    save: 'Save',
+  },
+  tidy: {
+    tab: 'To-dos',
+    empty: 'No to-dos on this page',
+    emptyHint: "Add a to-do block, and it shows here. Send asks the page's agent to tidy the page.",
+    untitled: 'Before the first heading',
+    done: 'Done:',
+    emptyTodo: 'Untitled to-do',
+    send: (owner: string | undefined) => (owner ? `Send to ${owner}` : "Send to the page's agent"),
+    /** The rail's side panel holds Chat, Comments and To-dos; the rail itself is Page tools. */
+    panel: 'Page panel',
+    sending: 'Sending in Chat…',
+    unsent: 'Chat holds an unsent message. Send or clear it first.',
+    unavailable: 'Sending is not available on this page right now.',
+  },
   selecting: 'Selecting',
   selectionModeHint: 'Click an element or select text to comment · Esc or C to stop',
+  /** The side rail's name: the page's own tools along the window's end (#7026). */
+  pageTools: 'Page tools',
   annotationTitle: 'Annotate',
   annotateSelection: 'Annotate the selection',
   annotateBlock: 'Annotate the block',
-  threadHeading: 'Thread',
   annotationClose: 'Close annotation',
+  /** A new thread window's send (m3, #7089). */
+  annotationComment: 'Comment',
   messagePlaceholder: 'Write a message…',
   messageUnavailable: 'Sending is unavailable right now.',
   messageAgentsUnavailable: 'Agents are unavailable.',
@@ -432,9 +532,11 @@ export const text = {
   messageComment: 'Posts as a comment.',
   messageCommentOnly: 'Posts as a comment. No agent will be asked.',
   messageAsks: 'Asks {agents}.',
-  /** The helper line under the field: who is asked, or that nobody is, and how to send. */
-  messageAsksSend: 'Asks {agents} · Enter to send',
-  messageCommentSend: 'Comment only, no agent is asked · Enter to send',
+  /** The helper line under the field: who is asked, as a control that changes it, or that nobody
+   * is, and how to send (m11, #7089). */
+  messageSendTo: 'Send to',
+  messageEnterSend: '· Enter to send',
+  messageNoAgentEnterSend: ', no agent is asked · Enter to send',
   messageUnknown: (name: string) => `No agent named @${name}.`,
   messageUnknownComment: 'This posts as a comment.',
   messageAmbiguous: 'Several agents are named {agent}. Choose one.',
@@ -609,7 +711,6 @@ export const text = {
   commentCancel: 'Cancel',
   commentFailed:
     'Could not save this change. Your draft is kept. Reconnect and review the latest discussion.',
-  commentAnchored: 'Attached',
   commentDetached: 'Detached',
   commentQuoteChanged: 'This text changed on the page; your note keeps the original quote.',
   commentBlockDeleted:
@@ -617,9 +718,7 @@ export const text = {
   commentReattach: 'Reattach to selection',
   commentReattachHint: 'Select text on the page to reattach this note.',
   commentConfirmReattach: 'Confirm reattach',
-  threadOpen: 'Open',
   threadResolved: 'Resolved',
-  threadDeleted: 'Deleted thread',
   threadResolve: 'Resolve',
   threadResolveAll: (count: number) => `Resolve all open (${count})`,
   threadResolveAllConfirm: (count: number) => `Resolve ${count} open comments?`,
@@ -630,22 +729,56 @@ export const text = {
   threadResolving: 'Resolving…',
   threadReopening: 'Reopening…',
   threadResolvedBy: (name: string) => `Resolved by ${name}`,
-  threadMessageCount: (count: number) => `${count} ${count === 1 ? 'message' : 'messages'}`,
   threadUnseen: 'New',
   threadNotNotified: 'Not notified:',
-  threadClose: 'Close thread',
-  threadResolveAction: 'Resolve thread',
-  threadCollapse: 'Collapse thread',
   allComments: 'All comments',
   discussionReply: 'Reply',
   discussionPrevious: 'Previous',
   discussionNext: 'Next',
   discussionClose: 'Close (Esc)',
   discussionPosition: (number: number, total: number) => `${number} / ${total}`,
+  /** Leaves a thread's view for the Comments list (#7089). */
+  discussionBack: 'Back to comments',
+  /** The Comments list as cards (m3, #7089). */
+  threadList: 'Comment threads',
+  threadCardNew: 'New',
+  threadCardBlock: 'A block',
+  threadCardCount: (count: number) => (count === 1 ? '1 message' : `${count} messages`),
+  threadCardReplied: (name: string, count: number) =>
+    `${name} replied · ${count === 1 ? '1 message' : `${count} messages`}`,
+  threadCardResolved: (count: number) =>
+    `Resolved · ${count === 1 ? '1 message' : `${count} messages`}`,
   threadShowInPage: 'Show in the page',
-  threadCollapseHelp: 'Collapse · Esc',
   /** The text equivalent of the dot an agent chip shows while its agent works. */
   agentWorking: 'working',
+  chatSending: 'sending',
+  chatHeld: 'held',
+  chatWaiting: 'waiting',
+  chatFinished: 'finished',
+  chatActivityUnknown: 'activity unknown',
+  chatAgentSending: 'Sending',
+  /** A line an agent asked to type into another member's terminal (#7184). */
+  terminalSend: {
+    waiting: 'Waiting for you',
+    title: (sender: string, target: string) => `${sender} wants to type one line into ${target}`,
+    terminal: 'a terminal',
+    note: 'Only this line is typed, then Enter.',
+    allow: 'Allow',
+    decline: 'Decline',
+    expires: (minutes: number) =>
+      minutes === 1 ? 'Expires in 1 minute' : `Expires in ${minutes} minutes`,
+    outcome: {
+      allowed: '⠋ Typing',
+      typed: '✓ Allowed',
+      denied: '✕ Declined',
+      expired: '○ Expired',
+      failed: '✕ Not typed',
+    },
+    nothingTyped: 'nothing was typed',
+    failed: 'The answer was not sent. Try again.',
+    unavailable: 'Answering is not available in this session.',
+  },
+  agentTypingStatus: (name: string) => `${name} is working on a reply`,
   recoveryRequired: 'Reconnect to resume live updates.',
   reconnecting: 'Reconnecting…',
   /** A page of blocks while it reconnects (#6795): typing goes on and is kept. */
@@ -719,7 +852,6 @@ export const text = {
   askOffline: 'Your machine or page connection is offline. Reconnect and review a new preview.',
   askExpired: 'This preview has expired. Create a new preview before sending.',
   askRecheck: 'Check again',
-  chatVisible: '○ Everyone with access',
   chatEmpty: 'No messages yet',
   chatEmptyHint: 'Press @ to ask an agent, or write a comment below.',
   chatToday: 'Today',
@@ -895,6 +1027,10 @@ export const text = {
     count: (done: number, total: number) => `${done}/${total}`,
     summary: (done: number, total: number) => `${done}/${total} sections done`,
     outlineSummary: (done: number, total: number) => `${done}/${total} done`,
+    /** The outline's waiting questions (#6997): the panel's line and a section's chip. */
+    questionsWaiting: (count: number) =>
+      count === 1 ? '1 question waits on you' : `${count} questions wait on you`,
+    questionChip: (count: number) => `? ${count}`,
     summaryLabel: (done: number, total: number) =>
       `${done} of ${total} ${total === 1 ? 'section' : 'sections'} done`,
     stuck: (word: string, title: string) => `${word}: stuck at the section “${title}”.`,
@@ -908,9 +1044,18 @@ export const text = {
       'not-started': 'Not started',
       unchecked: 'Not checked yet',
     },
-    markDone: 'Mark as done',
     notProgress: 'Not progress',
     automatic: 'Count automatically',
+  },
+  /** An H2 marked as a topic, the page's big ticket (#7243). */
+  topic: {
+    chip: 'Topic',
+    mark: 'Mark as topic',
+    unmark: 'Remove topic',
+    confirmTitle: (title: string) => (title ? `Mark “${title}” as a topic?` : 'Mark as a topic?'),
+    confirmBody:
+      'The outline and its menu mark it out, and a Topic chip goes before its title. The to-dos under it count as before. You can remove it at any time.',
+    confirm: 'Mark as topic',
   },
   workBand: {
     ignoreMatch: 'Ignore',
@@ -1128,7 +1273,7 @@ export const text = {
   saveNotApplied: 'The save did not reach the page, so nothing changed. Save again.',
   pageSize: {
     heading: 'Page size',
-    full: (percent: number) => `✗ Full · ${Math.min(percent, 100)}%`,
+    full: (percent: number) => `${FAILED_MARK} Full · ${Math.min(percent, 100)}%`,
     nearlyFull: (percent: number) => `◆ Nearly full · ${percent}%`,
     percentFull: (percent: number) => `${percent}% full`,
     changes: 'Changes',
@@ -1404,6 +1549,7 @@ export const text = {
     /** A stage tab with no page while some pages have not reported their sub-pages yet. */
     readingDetails: 'Reading page details…',
     subpagesDone: (done: number, total: number) => `${done} of ${total} sub-pages done`,
+    todosDone: (done: number, total: number) => `${done} of ${total} to-dos done`,
     manageProjects: 'Manage projects',
     projects: 'Projects',
     /** The project filter's ⋯ entry that opens Manage projects, where every project is. */
@@ -1709,7 +1855,7 @@ export const text = {
   },
   colabSettings: {
     title: 'Colab settings',
-    /** The settings route's segment after the module in the bar's title. */
+    /** The settings route's heading, in its head row (#7305). */
     section: 'Settings',
     subtitle: 'Reference defaults and a clear path to your terminal.',
     shells: 'Dashboards',
@@ -1739,7 +1885,6 @@ export const text = {
     showLess: 'Show less',
   },
   sourceAndExport: 'Source and export',
-  home: 'Space home',
   intro: 'A place for pages you share.',
   open: 'Open page',
   empty: 'No pages in this space yet. Create one on your machine with ',
@@ -1756,6 +1901,21 @@ export const text = {
   convertStructured: 'Convert to structured page…',
   revertStructured: 'Switch back to HTML…',
   /** Renaming a page in its title row (#6709). */
+  pageIcon: {
+    title: 'Page icon',
+    add: 'Add page icon',
+    label: (icon: string) => `Page icon ${icon}`,
+    change: 'Change page icon',
+    remove: 'Remove icon',
+    changed: 'The page changed on another device. Choose the icon once more.',
+    failed: 'The icon could not be saved.',
+  },
+  /** The line under the title (#6997): who made the page and when it last changed. */
+  pageMeta: {
+    updated: (when: string) => `Updated ${when}`,
+    /** Mid-sentence, unlike the standalone "Just now". */
+    justNow: 'just now',
+  },
   rename: {
     item: 'Rename…',
     field: 'Page title',

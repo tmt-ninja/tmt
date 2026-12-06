@@ -637,6 +637,17 @@ bounded thread line naming the root, as defined in
 [Thread replies](extension-api.md#thread-replies). History and exchange documents expose
 the root as `parentRequestId`.
 
+### Terminal sends
+
+A line an agent asks to type into another member's terminal with `tmt terminal send` is an
+ordinary request from that agent to the configured person, carrying the line as
+`terminalSend` in history and `requests.show` ([Terminal sends](extension-api.md#terminal-sends)).
+Only the person's Allow or Deny through `terminalSends.answer` answers it: `tmt reply`,
+`tmt answer` and every other response submission are refused with
+`TERMINAL_SEND_ANSWER_REQUIRED` (exit 1), and nothing is recorded. Core records the final for
+Allow, Deny, a typing refusal and the 10-minute expiry, so the agent reads the outcome as its
+result.
+
 ### Passthrough
 
 `tmt talk <identity> <message> --passthrough` types a person's own message into the
@@ -719,6 +730,38 @@ Only an admitted turn event (one that moved the verified session's state) binds 
 Provider session and turn ids stay local evidence. The capture is part of the request: it has
 the request's retention and goes with it.
 
+### Capture-only replies
+
+A driver may declare that it captures replies (`captures_replies`; today `agy`, #7126). This is a
+property of the recipient's verified driver, not a sender choice, and the extension API does not
+expose it. A request to such a recipient is an ordinary request in every other way: it publishes
+attention, appears in the recipient's inbox and Digest, and keeps its receipt, retention and
+states. Only what is typed and how its reply is recorded differ:
+
+- The typed text is the message followed by `<tmt-request from="<sender>">Answer in this turn:
+your final message is recorded as the reply. Do not run tmt reply.</tmt-request>`. It carries
+  no reply command or receipt.
+- Before the text is typed, Core starts the request's capture with that exact text. It binds
+  only a turn whose reported prompt is that text, compared with the same `!` conversion and
+  newline normalisation as a passthrough. The first matching turn binds. A turn the person
+  types into the same CLI never matches, so it never binds and its final is never a reply.
+- The capture then moves through the passthrough states (`pending`, `bound`, `answered`,
+  `no_answer`) under the same windows. When it settles `answered`, Core stores the turn's whole
+  final as the request's reply in the same transaction. That reply is an ordinary final with the
+  same retention, flow, attention and notices, so `talk` waiting, `tmt result`, answers views and
+  Digest read it like any reply. The capture keeps its own bounded copy.
+- One final per request: a reply submitted before the capture settles (for example with
+  `tmt reply`) is kept, and the captured final is not recorded. A request that can no longer be
+  answered records nothing.
+- `no_answer` leaves the request open. Its capture state says why, and nothing is typed again
+  on its own.
+- A final that cannot be kept as the reply (too large for a reply, or the request was closed
+  meanwhile) still settles the capture, and its writes are undone. The request stays open with
+  the delivery reason `reply_not_recorded`.
+- The reply comes from the driver's turn-end hook. If that hook is not installed, `talk`
+  refuses with `REPLY_CAPTURE_UNAVAILABLE` before anything is stored, and names the command the
+  person runs (`tmt setup <driver>`). TMT never installs it from this path.
+
 ### Kept replies
 
 The configured person can mark a single-recipient local request to keep its
@@ -743,7 +786,9 @@ sources. A mark that ends without an answer releases its slot. Kept finals are
 exempt from ordinary deletion until removal. Their original retention still
 governs ordinary history, including expiry, bounds and dropped coverage. No
 body is copied and no retention clock is renewed. Removing a keep neither
-acknowledges the exchange nor allows a replay to restore the keep.
+acknowledges the exchange nor allows a replay to restore the keep. The person
+can also keep an answer already received, under the same rules; that explicit
+keep may follow a removal while the answer is still retained.
 [Kept-reply operations](extension-api.md#kept-replies) read and remove exact
 pins, including those of retired agents.
 
@@ -931,6 +976,7 @@ expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`
 | `answered_by_folded_turn`   | `answered`    | answered together with the earlier message: it was typed into the running turn                      |
 | `no_turn_started`           | `unconfirmed` | no answer captured: no turn started with this text, the agent may have taken it into a running turn |
 | `turn_ended_without_answer` | `unconfirmed` | no answer captured: the agent's turn ended without a final message                                  |
+| `reply_not_recorded`        | `unconfirmed` | no reply recorded: the agent's turn ended, but its final could not be kept as the reply             |
 | `turn_ended_without_reply`  | `unconfirmed` | no reply yet: the agent's turn ended without one                                                    |
 
 A delivered message has reason `session_not_bound` when its current binding records
@@ -1179,7 +1225,27 @@ checklist, keyed by the same request ids so the receipt reply stays idempotent. 
 a first final (answered, withdrawn or expired) is not offered again, nor is a result or timeout notice
 its originator already acknowledged; an unacknowledged notice is. A
 typed checklist with no such item left is confirmed by the claim that skips it, so it is not looked at again.
-An idle opportunity never offers them again and nothing is typed twice. A checklist handed to a Stop hook starts a
+An idle opportunity never offers them again and nothing is typed twice.
+
+A recipient whose driver hands a checklist over through its prompt hook (Claude Code and Codex)
+and whose binding has no enrolled channel is woken at a verified idle opportunity by one typed
+_wake line_ instead of the checklist: `▚ TMT Digest · <n> item(s) waiting · <checklist id>` (#6985).
+The idle claim behind it is bounded by what that provider's hook keeps whole, in that
+provider's unit: 9,000 characters for Claude Code (which keeps `additionalContext` whole to
+10,000 characters, read from Claude Code 2.1.332), and 2,000 estimated tokens for Codex (under
+its default `additionalContextLimit` of 2,500 tokens). The estimate is conservative: each
+non-ASCII character counts as one token and ASCII as one per three characters, so CJK text
+cannot pass the limit. The wake line settles the claim `delivered` and never confirms it. When the provider
+submits the line as a prompt, its `UserPromptSubmit` hook hands the whole checklist over as
+context and confirms it, only if the line names that same recipient's own idle checklist,
+claimed or delivered (a provider may submit the line before its paste settles), unconfirmed
+and still holding its items; a typed copy in another seat, a repeat or a
+line that arrives after a turn boundary offered its items again hands nothing over. A hook that
+never runs, fails, or finds the checklist larger than its bound leaves it unconfirmed, and the
+next turn-boundary claim offers its items again as above, so nothing is lost. A channel recipient,
+a busy or capped flush (`whenBusy`) and an oversized first item keep the typed checklist.
+
+A checklist handed to a Stop hook starts a
 continuation the activity record cannot see: the provider carries on with no new prompt while its
 activity reads idle. Until that continuation's own Stop (`stop_hook_active`), a new prompt, or the end of the provider
 run it belongs to (SessionEnd, a crash, a clear, a new launch or the binding's removal), an idle

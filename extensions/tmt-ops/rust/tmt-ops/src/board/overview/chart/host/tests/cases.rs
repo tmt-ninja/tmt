@@ -15,6 +15,9 @@ pub(in crate::board) const NAMES: [&str; 9] = [
 
 pub(in crate::board) fn board_case(name: &str, look: crate::look::Look, width: u16) -> App {
     let mut app = board();
+    // Chart times read in the local zone; captures pin the one the Digest captures use,
+    // so a frame never depends on the machine that records or checks it.
+    app.local_zone = Some(jiff::tz::TimeZone::get("Asia/Tokyo").unwrap());
     if name == "usage-short-range" {
         fixtures::mixed_with_recent_minutes(&mut app, Some(fixtures::SHORT_MINUTES));
     } else {

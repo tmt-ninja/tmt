@@ -14,10 +14,7 @@ use tmt_remote::{
     core::CoreClient,
     devices::Devices,
     error::RemoteError,
-    members::{
-        observations::NoMemberObservations,
-        terminal::{self, MemberTerminalMutation, MemberTerminalRead, MemberTerminalTarget},
-    },
+    members::terminal::{self, MemberTerminalMutation, MemberTerminalRead, MemberTerminalTarget},
     state::Layout,
     store::Store,
 };
@@ -138,7 +135,7 @@ fn member_effect(parent: &ArgMatches, action: &str, words: &ArgMatches) -> Resul
             (request, answer)
         }
         None => offline(&root, |devices| {
-            let selected = terminal::read(devices, &NoMemberObservations, &read)?;
+            let selected = terminal::read(devices, &read)?;
             let request = mutation(action, words, &selected)?;
             let answer = terminal::mutate(devices, &request)?;
             Ok((request, answer))
@@ -244,9 +241,7 @@ pub(crate) fn run(arguments: &ArgMatches) -> Result<(), RemoteError> {
     let root = CoreClient::discover()?.storage_root(&AtomicBool::new(false))?;
     let answer = match control::members_read(&root.join("remote"), &request)? {
         Some(answer) => answer,
-        None => offline(&root, |devices| {
-            terminal::read(devices, &NoMemberObservations, &request)
-        })?,
+        None => offline(&root, |devices| terminal::read(devices, &request))?,
     };
     let json = arguments.get_flag("json") || words.get_flag("json");
     let mut output = tmt_cli_style::stream::stdout(json);

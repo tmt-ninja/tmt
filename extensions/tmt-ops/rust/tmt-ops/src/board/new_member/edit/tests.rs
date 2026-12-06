@@ -743,7 +743,7 @@ fn reviewed_edit_scenes_keep_commands_errors_and_discard_visible_in_every_look()
                 text.contains("later ▾"),
                 "selector follows its value: {text}"
             );
-            assert!(text.contains("✗ After must be 5m–24h"), "{text}");
+            assert!(text.contains("✕ After must be 5m–24h"), "{text}");
             let words = text
                 .replace('│', " ")
                 .split_whitespace()
@@ -794,23 +794,20 @@ fn a_short_edit_surface_explains_why_no_save_is_admitted_and_keeps_the_draft() {
 }
 
 #[test]
-fn rename_shortcut_opens_member_and_squad_edit_with_name_caret_at_end() {
+fn rename_shortcut_opens_member_edit_with_name_caret_at_end() {
     let _ui = crate::runner::forbid_commands();
-    for squad in [false, true] {
+    // A squad's rename is in its Manage menu (#7256), so only a member has the key.
+    {
         let mut app = super::super::tests::edit_member_form();
         app.new_member = None;
-        if squad {
-            app.workspace.selected = Some(OpsTarget::Squad(ROOM.into()));
-            app.workspace_reconcile();
-        }
         paint(&app, 160, 36);
         let effect = app.key(ratatui::crossterm::event::KeyEvent::new(
-            KeyCode::Char('r'),
+            KeyCode::Char('e'),
             KeyModifiers::NONE,
         ));
         assert!(
             matches!(effect, Effect::NewMember(_)),
-            "r opens Edit before worker I/O: {effect:?}"
+            "e opens Edit before worker I/O: {effect:?}"
         );
         let c = app.new_member.as_ref().unwrap();
         assert_eq!(
@@ -818,7 +815,7 @@ fn rename_shortcut_opens_member_and_squad_edit_with_name_caret_at_end() {
             tmt_tui::components::Focus::Field(0)
         );
         let name = &c.draft.fields[super::super::model::Slot::Name.index()];
-        assert_eq!(name.as_str(), if squad { "product" } else { "worker" });
+        assert_eq!(name.as_str(), "worker");
         assert_eq!(name.cursor(), name.as_str().len());
         app.new_member = None;
         app.search = "no-visible-match".into();
@@ -834,10 +831,10 @@ fn rename_shortcut_opens_member_and_squad_edit_with_name_caret_at_end() {
 #[test]
 fn rename_defaults_replace_r_session_while_session_stays_in_the_action_menu() {
     use crate::{action::OpsUiAction, config::OpsKeyScope};
-    for scope in [OpsKeyScope::Member, OpsKeyScope::Squad] {
-        let keys = crate::config::workspace_defaults(scope);
-        assert_eq!(keys.get("r").map(|a| a.text.as_str()), Some("rename"));
-    }
+    let keys = crate::config::workspace_defaults(OpsKeyScope::Member);
+    assert_eq!(keys.get("e").map(|a| a.text.as_str()), Some("rename"));
+    let keys = crate::config::workspace_defaults(OpsKeyScope::Squad);
+    assert_eq!(keys.get("e").map(|a| a.text.as_str()), Some("manage"));
     for scope in [
         OpsKeyScope::Member,
         OpsKeyScope::Squad,

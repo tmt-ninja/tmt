@@ -150,7 +150,7 @@ for (const block of ['two', 'nested'] as const)
       else {
         await page
           .getByRole('listbox', { name: 'Insert a block' })
-          .getByRole('option', { name: /^Paragraph/ })
+          .getByRole('option', { name: 'Text Plain text /text', exact: true })
           .click();
         await expect
           .poll(() =>
@@ -185,7 +185,7 @@ test('in the app, the handle stays on the last block entered until another is en
   });
   await expect(handleOf(stage, 'nested')).toBeVisible();
   await expect(stage.locator('[data-slot="block-handle"]')).toHaveCount(1);
-  // Into the space between two blocks, beside the page's text: still the last block's.
+  // Into the space between two blocks: still the last block's.
   const two = (await stage.locator('[data-block-id="two"]').boundingBox())!;
   await page.mouse.move(two.x + two.width / 2, two.y + 12, { steps: 6 });
   await expect(handleOf(stage, 'two')).toBeVisible();
@@ -194,7 +194,13 @@ test('in the app, the handle stays on the last block entered until another is en
     'background-color',
     'rgba(0, 0, 0, 0)',
   );
-  await page.mouse.move(two.x + two.width + 16, two.y + 12, { steps: 4 });
+  const gap = { x: two.x + two.width / 2, y: (two.y + two.height + card.y) / 2 };
+  const insideGap = await page.evaluate(({ x, y }) => {
+    const target = document.elementFromPoint(x, y);
+    return !!target?.closest('[data-slot="block-doc"]') && !target.closest('[data-block-id]');
+  }, gap);
+  expect(insideGap).toBe(true);
+  await page.mouse.move(gap.x, gap.y, { steps: 4 });
   await expect(handleOf(stage, 'two')).toBeVisible();
   // Entering another block moves it.
   const one = await middle(stage, 'one');

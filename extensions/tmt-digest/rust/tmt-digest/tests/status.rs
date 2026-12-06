@@ -33,6 +33,7 @@ printf '%s\n' "$*" >> calls
 case "$*" in
  'config show --json') cat config.json ;;
  'identity ls --json') cat inventory.json ;;
+ 'identity show --json') printf '%s\n' '{"identity":{"id":"20000000-0000-4000-8000-000000000001"}}' ;;
  'api')
    cat > request.next.json
    if grep -q '"operation":"storage.root"' request.next.json; then
@@ -398,8 +399,38 @@ fn selected_savings_windows_read_private_history_without_changing_it() {
         assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), modified);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
     }
-    let invalid = fixture.run_args(&["status", "--json", "--window", "90d"]);
-    assert_eq!(invalid.status.code(), Some(2));
+    // `--max-buckets` cuts the series on Core's rollup grid: 7d at 168 is hourly.
+    fixture.write("stats.4.json",json!({"stats":[{"identityId":ID,"heldCount":0,"observedAtMs":now,"oldestHeldAgeMs":null,"deliveredDigests":11}]}));
+    let output = fixture.run_args(&["status", "--json", "--window", "7d", "--max-buckets", "168"]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let series = document["members"][0]["savings"]["series"]
+        .as_array()
+        .unwrap();
+    assert_eq!(series.len(), 168);
+    assert_eq!(
+        series[0]["toMs"].as_i64().unwrap() - series[0]["fromMs"].as_i64().unwrap(),
+        3_600_000
+    );
+    assert_eq!(fs::read(&file).unwrap(), before);
+    for words in [
+        &["status", "--json", "--window", "90d"][..],
+        &["status", "--json", "--window", "7d", "--max-buckets", "0"],
+        &["status", "--json", "--window", "7d", "--max-buckets", "721"],
+        &[
+            "status",
+            "--json",
+            "--window",
+            "lifetime",
+            "--max-buckets",
+            "7",
+        ],
+        &["status", "--json", "--max-buckets", "x"],
+    ] {
+        let invalid = fixture.run_args(words);
+        assert_eq!(invalid.status.code(), Some(2), "{words:?}");
+        assert!(invalid.stdout.is_empty(), "{words:?}");
+    }
 }
 
 /// A private history that quotes 2700 avoided tokens at `gpt-6.1-sol`, with a full
@@ -693,4 +724,76 @@ fn a_shape_one_cache_left_by_an_older_build_is_no_cache_and_is_replaced() {
     assert_eq!(stored["version"], 2);
     assert_eq!(stored["file"], Value::Null);
     assert_eq!(stored["fetchedAtMs"], Value::Null);
+}
+
+/// The report's commands are runnable (#7347): `set` tries the recomputed interval and `restore`
+/// puts the member row back as it was, mode and own caps, through the same binary.
+#[test]
+fn the_report_restore_command_puts_the_member_setting_back() {
+    let fixture = Fixture::new();
+    // Every Core api call but the data root answers one measured-less wake-up of the member,
+    // so it has a row although Digest delivered nothing to it.
+    for n in 1..=12 {
+        fixture.write(
+            &format!("stats.{n}.json"),
+            json!({"turns":[{"identityId":ID,"endedAtMs":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 60_000,
+                "measured":false,"tokens":null,"byModel":null}],"more":false}),
+        );
+    }
+    let toml = fixture.0.join("digest.toml");
+    let row = || {
+        fs::read_to_string(&toml)
+            .unwrap()
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap()
+            .get("members")
+            .and_then(|members| members.get(ID))
+            .map(|row| {
+                // Values, not their TOML quoting.
+                ["mode", "maxWait", "maxCount"].map(|key| {
+                    row.get(key).and_then(|value| {
+                        value
+                            .as_str()
+                            .map(str::to_owned)
+                            .or_else(|| value.as_integer().map(|count| count.to_string()))
+                    })
+                })
+            })
+    };
+    let run = |command: &str| {
+        let words: Vec<&str> = command
+            .strip_prefix("tmt digest ")
+            .expect("a tmt digest command")
+            .split(' ')
+            .collect();
+        let output = fixture.run_args(&words);
+        assert!(
+            output.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    for stored in [
+        format!(
+            "default = '5m'\n[members.\"{ID}\"]\nmode = 'auto'\nmaxWait = '90s'\nmaxCount = 3\n"
+        ),
+        "default = '5m'\n".to_owned(),
+    ] {
+        fs::write(&toml, &stored).unwrap();
+        let before = row();
+        let output = fixture.run_args(&["decisions", "--report", "--json", "--recompute", "10m"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let member = &document["members"][0];
+        assert_eq!(member["id"], ID);
+        assert_eq!(member["commands"]["set"], "tmt digest worker 10m");
+        run(member["commands"]["set"].as_str().unwrap());
+        assert_eq!(row().unwrap()[0].as_deref(), Some("10m"));
+        run(member["commands"]["restore"].as_str().unwrap());
+        assert_eq!(row(), before, "{}", member["commands"]["restore"]);
+    }
 }

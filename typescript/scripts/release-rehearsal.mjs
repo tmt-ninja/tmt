@@ -108,7 +108,7 @@ export function runReleaseRehearsal(args, { cwd, stdout, stderr, summaryFile }) 
   report(
     `### Release rehearsal selection\n\n${
       products.length
-        ? `Rehearsing ${products.join(', ')} on the four native targets.`
+        ? `Rehearsing ${products.join(', ')} on the three native targets.`
         : 'No release input changed; no rehearsal selected.'
     }\n`
   );

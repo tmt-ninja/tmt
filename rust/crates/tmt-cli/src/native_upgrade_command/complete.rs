@@ -144,6 +144,19 @@ fn run_with_interrupt(
     let mut decoder = crate::native_progress::child::Decoder::default();
     let screen = crate::native_progress::Screen::new(tmt_cli_style::Interaction::detect(mode.json));
     let mut presentations = BTreeMap::new();
+    // Blocks keep the plan's order, as the child applies it: installed products, then missing.
+    let order: Vec<&str> = approved
+        .installed
+        .pending
+        .iter()
+        .map(|(product, _, _)| product.as_str())
+        .chain(
+            approved
+                .missing
+                .iter()
+                .filter_map(|row| row["product"].as_str()),
+        )
+        .collect();
     let mut observe =
         |product: native_install::Product,
          event: crate::native_progress::child::UpgradeProgress| {
@@ -156,9 +169,10 @@ fn run_with_interrupt(
             } else {
                 "Upgrading"
             };
-            let progress = presentations
-                .entry(product.as_str())
-                .or_insert_with(|| screen.product(verb, product));
+            let progress = presentations.entry(product.as_str()).or_insert_with(|| {
+                let rank = order.iter().position(|name| *name == product.as_str());
+                screen.ranked(verb, product, rank.unwrap_or(usize::MAX))
+            });
             event.present(progress);
         };
     let result = extensions::invoke_complete(

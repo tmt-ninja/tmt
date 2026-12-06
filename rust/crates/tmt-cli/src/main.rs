@@ -16,6 +16,7 @@ mod consent;
 mod context_command;
 mod discovery_command;
 mod focus_command;
+mod provider_config_command;
 mod resume_command;
 use tmt_adapters::delivery;
 mod diagnostics;
@@ -71,6 +72,7 @@ mod stop_command;
 mod storage_command;
 mod talk_command;
 mod target;
+mod terminal_command;
 mod tick_command;
 mod uninstall_command;
 mod workspace_command;
@@ -121,6 +123,9 @@ fn execute(parsed: invocation::Parsed) -> io::Result<u8> {
             "DRIVER_CALL_REFUSED",
             "tmt runs no command for a host driver; a driver gets what it needs in its request.",
         );
+    }
+    if matches!(parsed.invocation, Invocation::ProvidersShow) {
+        return dispatch(parsed);
     }
     // A driver's pane IDs and targets are known once its syntax is registered.
     // Recovery inspection never participates in optional learning/delivery effects.
@@ -308,6 +313,12 @@ fn dispatch(parsed: invocation::Parsed) -> io::Result<u8> {
                 .as_ref()
                 .expect("paired output")
                 .finish(binding_command::prepare_guarded(request));
+        }
+        Invocation::ProvidersShow => {
+            return output
+                .as_ref()
+                .expect("paired output")
+                .finish(provider_config_command::show());
         }
         Invocation::Config(request) => {
             return output
@@ -573,6 +584,12 @@ fn dispatch(parsed: invocation::Parsed) -> io::Result<u8> {
                 .expect("paired output")
                 .finish(room_command::run(request));
         }
+        Invocation::Terminal(operation) => {
+            return output
+                .as_ref()
+                .expect("paired output")
+                .finish(terminal_command::run(operation));
+        }
         Invocation::Tick(invocation::TickOperation::Status) => {
             return output
                 .as_ref()
@@ -617,9 +634,6 @@ fn dispatch(parsed: invocation::Parsed) -> io::Result<u8> {
         }
         request @ Invocation::Talk { .. } => {
             return talk_command::execute(request, parsed.mode);
-        }
-        request @ Invocation::TalkRemote { .. } => {
-            return talk_command::remote::execute(request, parsed.mode);
         }
         request @ (Invocation::Role { .. } | Invocation::Preamble(_)) => {
             return output

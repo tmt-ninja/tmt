@@ -94,7 +94,7 @@ impl Drop for Fixture {
     }
 }
 #[test]
-fn an_existing_compacted_page_starts_from_a_pending_pair_and_retained_tail() {
+fn a_reopened_store_prunes_locally_past_a_retired_publication_cursor() {
     let mut f = Fixture::new();
     for seq in 1..=3 {
         f.append(seq);
@@ -111,11 +111,10 @@ fn an_existing_compacted_page_starts_from_a_pending_pair_and_retained_tail() {
             confirmed_seq: 0
         }
     );
+    f.store = Store::open(&f.layout).unwrap();
+    assert!(!f.store.history_cloud_bound(PAGE).unwrap());
     let next = f.pair(5);
-    assert!(
-        f.payload(4).is_some() && f.payload(5).is_some(),
-        "unconfirmed checkpoint grants no pruning"
-    );
+    assert_eq!((f.payload(4), f.payload(5)), (None, None));
     assert_eq!(
         f.store
             .publication_progress(scope(), &binding())
@@ -132,7 +131,7 @@ fn an_existing_compacted_page_starts_from_a_pending_pair_and_retained_tail() {
         .confirm_checkpoint_publication(scope(), &binding(), 3, &original.0, &original.1)
         .unwrap();
     assert_eq!(p.confirmed_seq, 3);
-    assert!(f.payload(4).is_some());
+    assert_eq!(f.payload(4), None);
     let p = f
         .store
         .confirm_checkpoint_publication(scope(), &binding(), 5, &next.0, &next.1)
@@ -218,7 +217,7 @@ fn wrong_hash_binding_uid_sequence_and_epoch_never_advance_progress() {
     );
 }
 #[test]
-fn a_wrong_checkpoint_digest_keeps_the_pair_and_tail_pending() {
+fn a_wrong_checkpoint_digest_keeps_publication_pending_after_local_prune() {
     let mut f = Fixture::new();
     f.store.track_publication(scope(), &binding()).unwrap();
     for seq in 1..=3 {
@@ -239,7 +238,7 @@ fn a_wrong_checkpoint_digest_keeps_the_pair_and_tail_pending() {
         0
     );
     for seq in 1..=3 {
-        assert!(f.payload(seq).is_some());
+        assert_eq!(f.payload(seq), None);
     }
     f.store
         .confirm_checkpoint_publication(scope(), &binding(), 3, &digests.0, &digests.1)

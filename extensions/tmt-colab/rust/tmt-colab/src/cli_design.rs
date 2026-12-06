@@ -40,7 +40,7 @@ pub fn command() -> Command {
         .mut_arg("json", |arg| arg.global(true))
         .subcommand_required(true)
         .subcommand(command_spec!("ls","List design systems and their released versions","tmt colab design ls --json","Lists the built-in tmt GUI release, then the space's own systems from the local store. A system with no release yet is listed with latest none and cannot be pinned.").alias("list"))
-        .subcommand(command_spec!("show","Show what one release offers: its pin, principles and components","tmt colab design show tmt-ui@1.0.2 --json","SYSTEM is the system ID from ls (a root page ID, unique prefix or tmt-gui), the tag prefix or the name; a space's own system wins over the built-in one. @VERSION picks a release (default: the latest). Prints the pin line to copy (follows the draft), the line that locks this release instead, and each component's tag, props, slots and examples. A space's release is read through the running serve (run tmt colab serve first); the built-in one ships in this executable.").arg(Arg::new("system").required(true).index(1).value_name("SYSTEM[@VERSION]").help("The system, optionally with @version")))
+        .subcommand(command_spec!("show","Show what one release offers: its pin, principles, components and tokens","tmt colab design show tmt-ui@1.0.2 --json","SYSTEM is the system ID from ls (a root page ID, unique prefix or tmt-gui), the tag prefix or the name; a space's own system wins over the built-in one. @VERSION picks a release (default: the latest). Prints the pin line to copy (follows the draft), the line that locks this release instead, each component's tag, props, slots and examples, and the --tmt-ui-* tokens a page's own CSS may read. A space's release is read through the running serve (run tmt colab serve first); the built-in one ships in this executable.").arg(Arg::new("system").required(true).index(1).value_name("SYSTEM[@VERSION]").help("The system, optionally with @version")))
 }
 
 fn releases(config: &Value) -> Vec<&Value> {
@@ -391,10 +391,13 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
             ));
         }
         rows.push(("examples", "use --json".into()));
+        // The tokens a page's own CSS may read with var() (#7244): any other is refused.
+        let tokens = tmt_colab::page_check::release_tokens(&bundle);
+        rows.push(("tokens", format!("{} (use --json)", tokens.len())));
         json!({"spaceId":space_id,"system":system.id,"name":bundle["name"],"prefix":bundle["prefix"],
             "version":bundle["version"],"pin":pin,"meta":format!("<meta name=\"tmt-ds\" content=\"{pin}\">"),
             "lock":lock,"lockMeta":format!("<meta name=\"tmt-ds\" content=\"{lock}\">"),
-            "principles":bundle["principles"],"components":components})
+            "principles":bundle["principles"],"components":components,"tokens":tokens})
     };
     let mut output = tmt_cli_style::stream::stdout(args.get_flag("json"));
     if args.get_flag("json") {

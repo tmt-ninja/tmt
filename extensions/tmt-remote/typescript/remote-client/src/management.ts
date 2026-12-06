@@ -1,7 +1,5 @@
 import { managementMutation } from './management-mutation.js';
 import { valid, input, object, exact, integer } from './management-codec.js';
-import { parseFirestoreLayers, type FirestoreLayerView } from './firestore.js';
-import { parsePublishedLimits, type FirestoreBudgetView } from './budget.js';
 import type { Session } from './device.js';
 import { channelFor } from './session-channel.js';
 import { verifiedSessionRequest, type RemoteRefusalCode } from './operations.js';
@@ -37,10 +35,6 @@ export interface SettingsView {
   capabilities: { settingsWrite: boolean; devicesWrite: boolean };
   readOnlyReason: 'local_cli_required' | null;
 }
-export interface FirestoreSettingsView extends SettingsView {
-  firestoreLayers: FirestoreLayerView[];
-  firestoreBudget: FirestoreBudgetView;
-}
 export type ManagementOutcome =
   | {
       operationId: string;
@@ -62,7 +56,6 @@ export interface RemoteManagement {
   previewRemoveOthers(): Promise<RemovalPreview>;
   removeOthers(input: { operationId: string; fingerprint: string }): Promise<ManagementOutcome>;
   settings(): Promise<SettingsView>;
-  settings(options: { firestore: true }): Promise<FirestoreSettingsView>;
   devices(input: { cursor: string | null; limit: number }): Promise<DevicePage>;
   set(input: SettingChange): Promise<ManagementOutcome>;
   rename(input: {
@@ -240,19 +233,10 @@ export function management(
       input(typeof change.fingerprint === 'string' && /^[0-9a-f]{64}$/.test(change.fingerprint));
       return mutate('remote.devices.remove-others', { ...change });
     },
-    settings: ((options?: { firestore: true }) =>
-      call('remote.settings.show', crypto.randomUUID(), options ?? {}, (value) => {
+    settings: () =>
+      call('remote.settings.show', crypto.randomUUID(), {}, (value) => {
         const row = object(value);
-        exact(row, [
-          'settings',
-          'capabilities',
-          'readOnlyReason',
-          ...(options ? ['firestoreLayers', 'firestoreBudget'] : []),
-        ]);
-        if (options) {
-          parseFirestoreLayers(row.firestoreLayers);
-          parsePublishedLimits(row.firestoreBudget);
-        }
+        exact(row, ['settings', 'capabilities', 'readOnlyReason']);
         settings(row.settings);
         const capabilities = object(row.capabilities);
         exact(capabilities, ['settingsWrite', 'devicesWrite']);
@@ -266,7 +250,7 @@ export function management(
             capabilities.settingsWrite === (row.readOnlyReason === null),
         );
         return row as unknown as SettingsView;
-      })) as RemoteManagement['settings'],
+      }),
     devices: (page) => {
       input(
         Number.isInteger(page.limit) &&

@@ -99,15 +99,18 @@ fn removed_count_cells_cannot_retain_their_old_timer_authority() {
         vec![],
         tmt_ops::cron::ClockStatus::NoClock,
     )));
-    paint(&mut app, 160, 36);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 36)).unwrap();
+    terminal
+        .draw(|frame| crate::board::conversation::render(frame, &app, frame.area()))
+        .unwrap();
     let old = app
         .cron_scope_hits
         .borrow()
         .first()
         .cloned()
         .expect("positive control: an actual count hit");
-    // Digest does not paint the tree's count cell.
-    app.shell.tab = OpsTab::Digest;
+    // Activity does not paint the Talk header's timer control.
+    app.shell.tab = OpsTab::Activity;
 
     paint(&mut app, 100, 36);
     assert!(app.cron_scope_hits.borrow().is_empty());
@@ -121,10 +124,6 @@ fn removed_count_cells_cannot_retain_their_old_timer_authority() {
         std::time::Instant::now(),
     );
     assert!(app.cron_list.is_none());
-    assert_eq!(
-        app.workspace.selected,
-        Some(crate::board::workspace::OpsTarget::DigestAll)
-    );
 }
 #[test]
 fn one_primary_viewport_keeps_waiting_targets_and_hits_bounded_at_short_heights() {
@@ -185,8 +184,8 @@ fn eight_rows_keep_view_details_and_usage_keys_without_a_table_header() {
         assert!(!text.contains("Subscriptions") && !text.contains("Digest status"));
         assert!(app.hits.borrow().iter().any(|hit| hit.row().is_some()));
         assert_eq!(app.workspace.selected, selected);
-        key(&mut app, KeyCode::Char('r'));
-        assert!(app.new_member_shown(), "r opens Edit even at eight rows");
+        key(&mut app, KeyCode::Char('e'));
+        assert!(app.new_member_shown(), "e opens Edit even at eight rows");
         assert!(app.monitor_details.is_none());
         key(&mut app, KeyCode::Esc);
         app.perform(&crate::action::Action::parse("monitor-details").unwrap());
@@ -254,7 +253,7 @@ fn authored_selected_scope_timers_never_widens_a_hidden_missing_or_other_tab_sco
     });
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert!(app.cron_list.is_none());
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     app.workspace.selected = None;
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert!(app.cron_list.is_none());

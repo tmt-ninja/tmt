@@ -32,8 +32,10 @@ export {
   CardBlock,
   CodeBlock,
   CodeTextBlock,
+  DividerBlock,
   HeadingBlock,
   ListItemBlock,
+  QuoteBlock,
   TableBlock,
   TextBlock,
   TodoBlock,
@@ -71,7 +73,14 @@ export type {
 export { ChartBlock, chartBlockValue } from './chart-block.js';
 export type { ChartBlockKind, ChartBlockProps, ChartBlockSeries } from './chart-block.js';
 export { MockupBlock } from './mockup-block.js';
-export type { MockupBlockProps, MockupLabels, MockupUnavailable } from './mockup-block.js';
+export type {
+  MockupBlockProps,
+  MockupLabels,
+  MockupSize,
+  MockupStageInfo,
+  MockupTheme,
+  MockupUnavailable,
+} from './mockup-block.js';
 export { PageViewToolbar } from './page-view-toolbar.js';
 export type { PageViewColumn, PageViewFilter, PageViewToolbarProps } from './page-view-toolbar.js';
 export { authoredPageViewRows, type PageViewRowFilter } from './page-view-rows.js';

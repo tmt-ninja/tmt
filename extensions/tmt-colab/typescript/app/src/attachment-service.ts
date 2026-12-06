@@ -259,7 +259,7 @@ export class AttachmentService implements AttachmentBinding {
         a.registration.keys.sign,
         input.bytes,
       ),
-      raw = envelope.toJson();
+      raw = envelope.toBytes();
     if (raw.length > payloadLimit)
       throw new AttachmentUploadError({ kind: 'refused', reason: 'too-large' });
     const descriptor = attachment.attachmentDescriptor({

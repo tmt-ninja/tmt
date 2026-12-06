@@ -34,7 +34,7 @@ export function PageListProjectChip({ name }: { name: string }) {
 }
 export function PageListStageChip({ stage, label }: { stage: string; label: string }) {
   return (
-    <Badge variant="outline" className="tmt-page-list-stage" data-stage={stage}>
+    <Badge className="tmt-page-list-stage" data-stage={stage}>
       <span className="tmt-page-list-stage-dot" aria-hidden="true" />
       {label}
     </Badge>
@@ -102,7 +102,7 @@ export function PageListTabs({
   return (
     <Tabs value={value} onValueChange={onChange}>
       <TabsBar className="tmt-page-list-tabs-row" actions={actions}>
-        <TabsList variant="line" className="tmt-page-list-tabs" aria-label={label}>
+        <TabsList className="tmt-page-list-tabs" aria-label={label}>
           {views.map((view) => (
             <TabsTrigger
               key={view.id}

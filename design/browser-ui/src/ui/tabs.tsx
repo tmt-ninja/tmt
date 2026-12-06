@@ -27,7 +27,7 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  'tmt:[border-radius:var(--tmt-foundation-radius)] tmt:group/tabs-list tmt:inline-flex tmt:w-fit tmt:items-center tmt:justify-center tmt:p-1 tmt:text-muted-foreground tmt:group-data-[orientation=horizontal]/tabs:h-9 tmt:group-data-[orientation=vertical]/tabs:h-fit tmt:group-data-[orientation=vertical]/tabs:flex-col',
+  'tmt:[border-radius:var(--tmt-foundation-radius-card)] tmt:group/tabs-list tmt:inline-flex tmt:w-fit tmt:items-center tmt:justify-center tmt:p-1 tmt:text-muted-foreground tmt:group-data-[orientation=horizontal]/tabs:h-9 tmt:group-data-[orientation=vertical]/tabs:h-fit tmt:group-data-[orientation=vertical]/tabs:flex-col',
   {
     variants: {
       variant: {
@@ -114,9 +114,9 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "tmt:bg-transparent tmt:appearance-none tmt:[border-radius:var(--tmt-foundation-radius)] tmt:font-body tmt:m-0 tmt:box-border tmt:relative tmt:inline-flex tmt:h-[calc(100%-var(--tmt-foundation-rule-width))] tmt:flex-1 tmt:items-center tmt:justify-center tmt:gap-1.5 tmt:border-solid tmt:border-(length:--tmt-foundation-rule-width) tmt:border-transparent tmt:px-2 tmt:py-1 tmt:text-(length:--tmt-foundation-command-size) tmt:font-(weight:--tmt-foundation-eyebrow-weight) tmt:whitespace-nowrap tmt:text-foreground tmt:group-data-[orientation=vertical]/tabs:w-full tmt:group-data-[orientation=vertical]/tabs:justify-start tmt:hover:text-foreground tmt:focus-visible:border-ring tmt:focus-visible:outline-none tmt:disabled:pointer-events-none tmt:disabled:opacity-50 tmt:[&_svg]:pointer-events-none tmt:[&_svg]:shrink-0 tmt:[&_svg:not([class*='size-'])]:size-4",
+        "tmt:bg-transparent tmt:appearance-none tmt:[border-radius:var(--tmt-foundation-radius-field)] tmt:font-body tmt:m-0 tmt:box-border tmt:relative tmt:inline-flex tmt:h-[calc(100%-var(--tmt-foundation-rule-width))] tmt:flex-1 tmt:items-center tmt:justify-center tmt:gap-1.5 tmt:border-solid tmt:border-(length:--tmt-foundation-rule-width) tmt:border-transparent tmt:px-2 tmt:py-1 tmt:text-(length:--tmt-foundation-command-size) tmt:font-(weight:--tmt-foundation-eyebrow-weight) tmt:whitespace-nowrap tmt:text-foreground tmt:group-data-[orientation=vertical]/tabs:w-full tmt:group-data-[orientation=vertical]/tabs:justify-start tmt:hover:text-foreground tmt:focus-visible:border-ring tmt:focus-visible:outline-none tmt:disabled:pointer-events-none tmt:disabled:opacity-50 tmt:[&_svg]:pointer-events-none tmt:[&_svg]:shrink-0 tmt:[&_svg:not([class*='size-'])]:size-4",
         'tmt:group-data-[variant=line]/tabs-list:bg-transparent tmt:group-data-[variant=line]/tabs-list:data-[state=active]:bg-transparent',
-        'tmt:data-[state=active]:bg-background tmt:data-[state=active]:text-foreground',
+        'tmt:data-[state=active]:bg-primary tmt:data-[state=active]:text-primary-foreground tmt:group-data-[variant=line]/tabs-list:data-[state=active]:text-foreground',
         className,
       )}
       {...props}

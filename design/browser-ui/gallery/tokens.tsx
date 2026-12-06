@@ -156,7 +156,7 @@ function MotionDemo() {
     width: 72,
     height: 48,
     border: '1px solid var(--tmt-ui-surface-rule)',
-    borderRadius: 'var(--tmt-ui-radius-l)',
+    borderRadius: 'var(--tmt-ui-radius-menu)',
     background: 'var(--tmt-ui-surface-sheet)',
   };
   return (
@@ -278,11 +278,13 @@ export function TokensSection() {
       </div>
       <Pair
         title="Radius, focus and indicator"
-        note="Surfaces take the radius scale (chip, control, card, pill). Keyboard focus is the focus role: a recoloured edge on a bordered control, an inset outline on a borderless one; a destructive control uses its own red. The indicator is a separate straight bar, never a one-sided border on a rounded box."
+        note="Fields, cards, menus, badges and pills take their named radius. Filled primary actions show a separated focus outline. Other controls keep their focus edge or inset outline. The indicator is a separate straight bar, never a one-sided border on a rounded box."
       >
         {() => (
           <div className="gallery-row">
-            {(['radius-s', 'radius', 'radius-l', 'radius-pill'] as const).map((name) => (
+            {(
+              ['radius-field', 'radius-card', 'radius-menu', 'radius-badge', 'radius-pill'] as const
+            ).map((name) => (
               <span
                 key={name}
                 className="gallery-radius"

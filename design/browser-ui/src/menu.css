@@ -8,7 +8,7 @@
   color: var(--tmt-ui-color-text);
   background: transparent;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   padding: var(--tmt-ui-space-s);
   font: inherit;
   cursor: pointer;
@@ -44,7 +44,7 @@
   /* The native select's geometry: 36px high, 44px on a coarse pointer. */
   padding: 7px 36px 7px 8px;
   border: var(--tmt-ui-field-border-width) solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-field);
   font: 14px/20px var(--tmt-ui-font-body);
   text-align: left;
@@ -94,7 +94,7 @@
   font-weight: 400;
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-menu);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
 .tmt-ui-menu-surface::backdrop {
@@ -139,7 +139,7 @@
   /* 10px block padding keeps the existing row height; the inline side is a token. */
   padding: 10px var(--tmt-ui-space-m);
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -241,7 +241,7 @@
   min-width: min(260px, calc(100vw - 2 * var(--tmt-ui-space-s)));
   max-width: calc(100vw - 2 * var(--tmt-ui-space-s));
   padding: var(--tmt-ui-space-xs);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
 }
 .tmt-ui-menu-surface[data-popup-layout='grouped'] .tmt-ui-menu-item {
   min-height: var(--tmt-ui-control-size);

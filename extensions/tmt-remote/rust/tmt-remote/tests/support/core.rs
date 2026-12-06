@@ -2,7 +2,7 @@
 use serde_json::Value;
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
 };
 use tmt_remote::{core::CoreClient, operations::Operations, store::uuid_v4};
@@ -13,6 +13,10 @@ pub struct Core {
 }
 impl Core {
     pub fn new() -> Self {
+        Self::with_executable(None)
+    }
+    /// A published fixture executable can be linked into another private state root.
+    pub fn with_executable(executable: Option<&Path>) -> Self {
         let root = PathBuf::from(format!("/tmp/t1055-c-{}", uuid_v4().unwrap()));
         fs::create_dir(&root).unwrap();
         fs::write(root.join("final"), r#"{"status":"not_submitted"}"#).unwrap();
@@ -119,11 +123,20 @@ elif wire['operation']=='requests.sendNow':
         code,_,text=value.partition('|')
         print(json.dumps({'error':{'code':code,'message':text or 'refused by the fixture'}}));sys.exit(1)
     print(json.dumps({'status':value,'requestId':wire['input']['requestId'],'state':'delivered'}))
+elif wire['operation']=='terminalSends.list':
+    print(json.dumps({'sends':[]}))
+elif wire['operation']=='terminalSends.answer':
+    answer=wire['input']
+    print(json.dumps({'sendId':answer['sendId'],'state':'typed' if answer['allow'] else 'denied','answeredVia':answer['via']}))
 else: raise RuntimeError('unexpected operation')
 "#).unwrap();
-        executable_fixture::write_executable(
-            &root.join("tmt"),
-            &r#"root='@ROOT@'
+        if let Some(executable) = executable {
+            // Keep the already probed inode immutable. The invoked path selects the case root.
+            fs::hard_link(executable, root.join("tmt")).unwrap();
+        } else {
+            executable_fixture::write_executable(
+                &root.join("tmt"),
+                r#"root="${0%/*}"
 if [ "$#" -eq 1 ] && [ "$1" = api ] && [ -d "$root/api-fixtures" ]; then
     set -eu
     IFS= read -r wire || [ -n "$wire" ] || exit 2
@@ -159,10 +172,10 @@ if [ "$#" -eq 1 ] && [ "$1" = api ] && [ -d "$root/api-fixtures" ]; then
     exit 0
 fi
 exec /usr/bin/python3 "$root/core.py" "$@"
-"#
-            .replace("@ROOT@", root.to_str().unwrap()),
-        )
-        .unwrap();
+"#,
+            )
+            .unwrap();
+        }
         Self { root }
     }
     pub fn operations(&self) -> Arc<Operations> {

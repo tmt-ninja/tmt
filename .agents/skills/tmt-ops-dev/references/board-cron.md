@@ -5,7 +5,7 @@ modal list painting and scoped hints. It reaches jobs through `cron_service`, ma
 sends through `cron_clock::send_now`, and clock status through public Core `tick.status` on the same worker.
 [data-and-state.md](data-and-state.md#cron) owns storage, actor/revision admission,
 dispatch and the independent clock lifecycle. The shipped Squad skill owns
-[board job controls](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#cron-on-the-board).
+[board job controls](../../../../extensions/tmt-ops/skills/tmt-ops/references/cron.md#cron-on-the-board).
 
 ## Acquisition and placement
 
@@ -73,7 +73,7 @@ Closing the board cancels and joins only its owned Core child. A competing clock
 scheduling with that owner while the independent Ops idle-alert worker stays active.
 
 `tmt digest status` shows the last admitted tick (`tick.lastAtMs`), so a clock held by a UI that
-does not tick is visible. The Digest tab's summary strip turns it into a `waiting` part
+does not tick is visible. The Activity tab's summary strip turns it into a `waiting` part
 (`digest_dashboard::model::tick_notice`): `! No tick for N min` (`h`/`d` past an hour) once the
 status's `observedAtMs` is more than three minutes past `lastAtMs`, `! No tick yet` when it is null
 (none recorded, or an unsafe record). Nothing shows while the global switch is off or when the

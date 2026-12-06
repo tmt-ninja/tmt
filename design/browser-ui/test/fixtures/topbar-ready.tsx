@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { BrowserShell, BrowserTopBar, HostedShell, useTopBarReady } from '../../src/react.js';
-import { mountShell, type ShellCommonControls } from '../../src/shell.js';
+import { mountShell, type ShellCommonControls, type ShellView } from '../../src/shell.js';
 import { startShellHost, type ShellSlot, type ShellRoute } from '../../src/shell-host.js';
 import '../../generated/static.css';
 
@@ -206,5 +206,57 @@ export function reactReadiness() {
   } finally {
     flushSync(() => root.unmount());
     container.remove();
+  }
+}
+
+export function leadingMenuFocusDuringRefresh() {
+  const root = scaffold();
+  const makeView = (locked: boolean): ShellView => ({
+    rail: {
+      main: [
+        {
+          id: 'remote',
+          label: 'Remote',
+          icon: 'monitor-smartphone',
+          href: '/remote/',
+          current: true,
+        },
+      ],
+      bottom: [],
+    },
+    menu: {
+      title: 'Remote',
+      groups: [
+        {
+          label: 'This Remote',
+          leading: true,
+          items: [
+            { id: 'invites', label: 'Invites', href: '/remote/invites', current: false, locked },
+            { id: 'settings', label: 'Settings', href: '/remote/settings', current: true },
+          ],
+        },
+      ],
+    },
+  });
+  const shell = mountShell(root, makeView(true));
+  try {
+    shell.setCommonControls(common);
+    shell.setTopBar();
+    const opener = root.querySelector<HTMLButtonElement>('.tmt-ui-shell-open')!;
+    const current = () => root.querySelector('.tmt-ui-rail-leading a[data-id="settings"]');
+    opener.click();
+    const first = current();
+    const focusedAtOpen = document.activeElement === first;
+    // An admission refresh removes the Invites lock, changing the rail subtree's shape.
+    shell.update(makeView(false));
+    return {
+      focusedAtOpen,
+      replaced: current() !== first,
+      focusedAfterRefresh: document.activeElement === current(),
+      stillOpen: opener.getAttribute('aria-expanded') === 'true',
+    };
+  } finally {
+    shell.dispose();
+    root.remove();
   }
 }

@@ -699,6 +699,14 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for CodexLifecycle {
     fn encode_digest_turn(&self, digest: &str) -> Option<String> {
         digest::encode(digest)
     }
+    // Codex adds a `UserPromptSubmit` hook's `additionalContext` as developer context and
+    // spills it to disk past the handler's `additionalContextLimit`, 2,500 tokens by default
+    // (developers.openai.com/codex/hooks, "Large hook output"). tmt leaves that default, since
+    // the hook definition is part of its trust hash. The limit is in tokens, so the bound is a
+    // conservative estimate kept under 2,000: CJK text counts a token per character (#6985).
+    fn prompt_budget(&self) -> Option<crate::digest::PromptBudget> {
+        Some(crate::digest::PromptBudget::Tokens(2_000))
+    }
     fn encode_hook_notice(&self, message: &str, decision: Option<&str>) -> Option<String> {
         crate::runtime::hook_notices::system_message(message, decision)
     }
@@ -987,6 +995,7 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for CodexLifecycle {
 
     fn host_evidence(
         &self,
+        deadline: std::time::Instant,
     ) -> Result<
         crate::runtime::lifecycle::HostEvidence,
         crate::runtime::lifecycle::LifecycleUnavailable,
@@ -999,7 +1008,7 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for CodexLifecycle {
                 &crate::process::SupervisedProbeRunner,
                 CallerEnvironment::current(),
             )
-            .observe_host()
+            .observe_host_until(deadline)
             .map_err(|_| LifecycleUnavailable)?
             {
                 Some((HostAttribution::Independent, pid)) => HostEvidence::Independent {
@@ -1035,6 +1044,13 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for CodexLifecycle {
         crate::runtime::evidence::live_supersession(
             &runner, caller, pane, incoming, recorded, deadline, NAME,
         )
+    }
+
+    fn graceful_quit(&self) -> Option<crate::runtime::lifecycle::GracefulQuit> {
+        Some(crate::runtime::lifecycle::GracefulQuit {
+            command: "/quit",
+            escape: false,
+        })
     }
 
     fn movable_process(

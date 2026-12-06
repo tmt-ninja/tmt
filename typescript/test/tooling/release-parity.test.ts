@@ -18,7 +18,7 @@ describe('release gate parity inventory', () => {
   it('covers all three release entry points and every local reusable workflow with current evidence', () => {
     expect(checkReleaseParity(manifest(), { read })).toEqual({
       workflows: 8,
-      jobs: 29,
+      jobs: 30,
       publicationGates: 6,
     });
     expect(Object.keys(releaseInventory(read))).toContain('release-index-bootstrap.yml');

@@ -227,33 +227,22 @@ skill (`extensions/tmt-ops/skills/tmt-ops/SKILL.md`).
 ## Ops state database
 
 `state` (library module `tmt_ops::state`) owns `<dataRoot>/ops/ops.db`, a private SQLite file
-(directory 0700, file 0600) with the table `documents(kind, key, body)`: the legacy `cron` source/redirect
-(key empty) and one `checklist` document per canonical room UUID, plus the checklist mutation
+(directory 0700, file 0600) with the table `documents(kind, key, body)`: one `digest-owner` document (key empty; owned by `digest_owner`: the person's
+chosen owner and at most 10 open and 50 settled suggestion cards, replaced under a revision
+check) and one `checklist` document per canonical room UUID, plus the checklist mutation
 log (`checklist_events`, `checklist_event_floor`, below). Admission, the five-second
 write queue, crash-atomic commits and the refusal of a database written by a newer Ops belong
-to the shared `tmt-extension-state` leaf (Store); `state` adds the slots, the import and the
-archive, and hands callers a `Refusal` (`Busy`, `Newer`, `Failed`) to present under their own
-codes (`SQUAD_CRON_STORE_BUSY`/`_NEWER`/`_IO`, `CHECKLIST_STORAGE_ERROR`). Callers keep their
-codecs; the database stores bytes. Constructing or reading an absent store creates nothing.
+to the shared `tmt-extension-state` leaf (Store); `state` adds the slots and hands callers a
+`Refusal` (`Busy`, `Newer`, `Failed`) to present under their own codes
+(`CHECKLIST_STORAGE_ERROR`). Callers keep their codecs; the database stores bytes.
+Constructing or reading an absent store creates nothing. Rows an earlier alpha left (the
+`cron` redirect and `cron-cutover-source`) stay untouched; nothing reads them.
 
-- **Import.** The first access after an upgrade finds a slot's row absent and the previous
-  release's file present (`cron/jobs.json`, `checklist/<room-uuid>/items.json`). The file's
-  bytes go through the caller's decoder like any stored bytes and are inserted inside the
-  write transaction, so a corrupt or foreign file refuses and changes nothing.
-- **Archive.** After that commit the file is renamed to `<name>.migrated-<YYYY-MM-DD>`
-  (`-<n>` when taken) by hard-linking to the first free name and then dropping the old name:
-  nothing is ever overwritten or deleted. The step runs under the database write lock, because
-  two unserialized archivers can both unlink the name (macOS reports both as successful) and
-  leave two archives of one generation. A crash between commit and rename is safe: the next
-  access sees the row and the file, trusts the row and finishes the rename. An older Ops
-  that keeps writing the old file is archived the same way and never read again. The lock
-  files and staging names of the old stores are no longer created.
 - **Newer database.** `Store` refuses history this binary does not know; Ops names it with an
   upgrade hint (`tmt extension upgrade ops` or `tmt upgrade`) and changes nothing.
 - **Other owners.** `ops.toml` edits go through the leaf's `Document` (one lock around the
   compare-and-replace; the same `SQUAD_CONFIG_CHANGED` refusal when the file moved on). The
-  old cron clock is checked only for quiescence during job adoption. The shared Core
-  clock is observed through its public API; the leaf has no lease primitive.
+  shared Core clock is observed through its public API; the leaf has no lease primitive.
 
 ## Checklist storage and service
 
@@ -285,8 +274,7 @@ The board uses `checklist::Counts` for the open-todo rule.
   change that moves the item's revision sets `lastChanged*`; reorder and delete stamp no
   item, and a no-op stamps nothing. Version 1 (before provenance) still decodes, with every
   stamp null (unknown, never guessed). Reads create and rewrite nothing, so the first
-  successful write stores version 2; the previous release's `items.json` import arrives as
-  version 1 and migrates the same way. An Ops binary that only knows version 1 refuses a
+  successful write stores version 2. An Ops binary that only knows version 1 refuses a
   version 2 document (unsupported, no repair). It persists no copied membership, actor authority or operation ledger.
   Read/list/show create nothing and distinguish absent, empty and filtered-empty results
   from errors. Unsupported/corrupt data and unsafe files fail closed without repair. The
@@ -352,8 +340,7 @@ The board uses `checklist::Counts` for the open-todo rule.
   `CHECKLIST_STORAGE_ERROR` saying nothing was saved with the one retry, and a commit that
   timed out is `CHECKLIST_OUTCOME_UNKNOWN`. The implementation limits are 64 MiB per document
   and 100000 retained item identities; every individual admitted title/body/reference bound
-  fits within these limits. The previous release's `checklist/<room-uuid>/items.json` is
-  imported on first use (see the database section) and never deleted.
+  fits within these limits.
 - The service captures the public caller through `me::caller`, using the Core user
   (`me::current`) only when no caller is bound. Ambiguous callers refuse. A user Core
   cannot resolve is no actor. The user and current room leads
@@ -386,18 +373,6 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   Jiff zones, interval anchors, gap/fold rules and five-field cron semantics have one owner.
   Board schedule reviews remain local previews. A job row's first next slot comes from the
   Core read, including an explicit absence; additional dates are schedule previews.
-- **Cutover.** `cron_service::ready` holds the existing migration guard and requires the
-  old Ops clock to be quiescent, including absence of its advisory JSON. It converts v1
-  names using recorded room UUIDs before taking an exact v2 source. Conflicts keep their
-  source bytes in a private export before commit and one CLI and one board notice; the
-  board worker forwards the latter. Core preflights a bounded immutable file
-  before Ops freezes the source by digest CAS. The freeze marker and literal source BLOB
-  commit together in `ops.db`; old readers/writers refuse this newer document.
-  One public file import is followed by exact-source receipt readback, validating counters
-  and the complete room/c-ID-to-Core-ID mapping before an adopted redirect is committed.
-  Interrupted publication stays frozen. Later calls confirm the receipt or, on confirmed
-  absence, resume the same immutable source ID/digest/bytes import. An uncertain read never
-  proves absence; no source is thawed or replaced. Core never opens the Ops database.
 - **Service.** CLI, clock and board share `cron_service`. Existing `JobKey` selectors keep
   the room UUID and non-reused c-ID; public paged metadata plus full selected definitions
   supply the legacy projection. A message preview is never used as the editable message.
@@ -431,8 +406,6 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   backing off consecutive failures to at most one attempt per five minutes. Slot receipts
   fence repeated work; unconfirmed cleanup remains fatal. Public `tick.status` supplies
   the unchanged Running/NoClock/Unknown board projection.
-  During deferred path migration, list/show project the unfrozen legacy source without
-  conversion, owner-pause writes or Core import; frozen/adopted sources never fall back.
 - **Idle alerts.** The cancellable Ops worker runs `idle_alert::Watch` independently of
   Core clock competition and without lease-renew callbacks. Its config, readiness rule and
   deterministic episode IDs are unchanged. A timer-only Core clock runs no Ops idle alerts.

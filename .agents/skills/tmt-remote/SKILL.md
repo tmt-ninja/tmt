@@ -1,6 +1,6 @@
 ---
 name: tmt-remote
-description: Build, run and verify the Remote door (`tmt-remote`, `tmt remote ...`), and its embedded browser client. Load when changing extensions/tmt-remote or running its checks. Owner - the tmt-remote squad.
+description: Build, run and verify the Remote door (`tmt-remote`, `tmt remote ...`), and its embedded browser client. Load when changing extensions/tmt-remote or running its checks. Owner - tmt-core (tmt-lead).
 ---
 
 # Remote development
@@ -16,8 +16,6 @@ with Colab; [tmt-colab](../tmt-colab/SKILL.md) links here for it.
 
 ## Read what you are changing
 
-- [references/firestore-owner-runbook.md](references/firestore-owner-runbook.md): owner steps for the first Firestore deployment and recovery from a stopped run.
-- [references/firestore-collaborator-runbook.md](references/firestore-collaborator-runbook.md): install, pair once, control each direction and read agent replies.
 - [references/architecture.md](references/architecture.md): boundaries, module
   owners, the rules that are easy to get wrong (one opener, authority in the
   transaction, revoke fence, serve lease, pre-auth refusals, mount trust) and the shared
@@ -30,8 +28,6 @@ with Colab; [tmt-colab](../tmt-colab/SKILL.md) links here for it.
 - [references/object-backends.md](references/object-backends.md): the object backend
   trait, the `LocalFs` ledger and private payload trees, effect order, charge formula
   and how to add an adapter and run its conformance suite.
-- [references/firestore-free-plan.md](references/firestore-free-plan.md): the dated Spark limits, the
-  per-page budget derivation and where the client guard runs. Read before changing `firestore_budget`.
 - [references/sdk-operations.md](references/sdk-operations.md): the `remote-client`
   package gates, the embedded `remote-v1.js` asset (rebuild and commit it after any
   `remote-client/src` change; CI fails on a difference), crypto fixtures and the
@@ -47,6 +43,11 @@ with Colab; [tmt-colab](../tmt-colab/SKILL.md) links here for it.
   [tmt-layout](../tmt-layout/SKILL.md) checks, generated release configuration and
   CI-scope checks.
 - Keep run evidence in the issue or PR, not in this skill.
+- GUI PRs regenerate `assets/remote-v1.js`, `settings-v1.js` and `settings.css` from
+  `design/browser-ui` and `remote-client` source. The Remote reviewer checks that the hunks map
+  1:1 to that source, that no fetch, API path, storage, WebSocket or route identifier changed, that
+  Remote and browser-ui paths have no main drift since the PR base, and that the required checks
+  passed. When two such PRs collide, the second to land regenerates and needs a new OK.
 
 ## Verify
 
@@ -60,15 +61,6 @@ From the repository root; use `CARGO_BUILD_JOBS=2` on shared machines.
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts)
 ```
 
-- The Firestore Rules emulator suite (`tests/emulator/suite.mjs`, no npm dependency) runs only under
-  `firebase emulators:exec --only firestore` with firebase-tools 15.29.0 and Java 21, and has no skip path. It also
-  drives the shipped SDK bundle's append guard (`assets/remote-v1.js`, selected with the suite) against real appends.
-  CI runs it in Selected Rules suites (`unit-rules`, ci-scope `remote_firestore`, no Docker),
-  which the Unit tests collector depends on. Locally use the
-  tiny `tests/emulator/Dockerfile` only in the booked Docker slot (reservation file RELEASED).
-  Follow the [disk procedure](../tmt-dev/references/development.md#keep-local-development-from-filling-the-disk),
-  use one tag per worktree, and remove the image and container after each run:
-  `docker run --rm --init --network none -v "$PWD/extensions/tmt-remote/rust/tmt-remote/tests:/t:ro" -v "$PWD/extensions/tmt-remote/rust/tmt-remote/assets:/assets:ro" <tag> firebase emulators:exec --only firestore --project demo-tmt-remote --config /t/emulator/firebase.json --non-interactive 'node --test /t/emulator/suite.mjs'`.
 - Native operation tests use signed requests, private real storage and
   deterministic public-process fixtures; they are not real-core acceptance. The
   SIGKILL probe checks serve-lease inheritance and release.

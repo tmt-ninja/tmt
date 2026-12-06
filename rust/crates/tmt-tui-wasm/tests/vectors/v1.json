@@ -306,7 +306,7 @@
             [
               1,
               {
-                "glyph": "▸",
+                "glyph": "━",
                 "underlay": "dim",
                 "fg": "text",
                 "bg": null,
@@ -553,30 +553,6 @@
             [
               1,
               {
-                "glyph": "▸",
-                "underlay": null,
-                "fg": "text",
-                "bg": null,
-                "bold": true,
-                "chip_surface": null,
-                "continuation": false
-              }
-            ],
-            [
-              1,
-              {
-                "glyph": " ",
-                "underlay": null,
-                "fg": "text",
-                "bg": null,
-                "bold": true,
-                "chip_surface": null,
-                "continuation": false
-              }
-            ],
-            [
-              1,
-              {
                 "glyph": "A",
                 "underlay": null,
                 "fg": "text",
@@ -779,7 +755,7 @@
               }
             ],
             [
-              17,
+              19,
               {
                 "glyph": "━",
                 "underlay": null,
@@ -1831,7 +1807,7 @@
             [
               1,
               {
-                "glyph": "✗",
+                "glyph": "✕",
                 "underlay": null,
                 "fg": "blocked",
                 "bg": null,
@@ -6254,8 +6230,8 @@
   ],
   "artifacts": {
     "wasm": {
-      "raw": 485673,
-      "gzip": 144146
+      "raw": 485581,
+      "gzip": 144194
     },
     "glue": {
       "raw": 6145,

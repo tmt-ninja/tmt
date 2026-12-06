@@ -1,10 +1,5 @@
 import { createIcon } from './glyph.js';
-import { bindIconActionTooltip } from './icon-action-tooltip.js';
-import { mountBrowserMenu } from './menu-host.js';
-import { browserUiClasses as c, countText } from './static.js';
-import { admitsOverlayEscape, outsideOverlay, restoreOverlayFocus } from './overlay.js';
-import { applyTheme, setStoredTheme, THEMES, type ThemeChoice } from './theme.js';
-import { enterScopedModal, trapScopedTab } from './scoped-modal.js';
+import { createBusyMark } from './static.js';
 import type { ShellLayerHost } from './shell.js';
 
 export type ShellRemoteStatus =
@@ -19,11 +14,49 @@ export interface ShellCommonControls {
   remote: ShellRemoteStatus;
 }
 
+export type ShellTopBarSurface = 'standard' | 'flat';
+
+/** Route identity shown inside the shell's existing menu pill. */
+export interface ShellPillTitle {
+  title: string;
+  icon?: string;
+  ticket?: string;
+  summary?: ShellPillSummary;
+}
+
+/** The route owner's agent in the pill (#7157): busy on a request, or idle. Shown at rest and with
+ * the route identity; absent when its activity is unknown. */
+export interface ShellPillAgent {
+  name: string;
+  /** Remote's activity state of the agent's row. */
+  state: 'working' | 'idle' | 'unknown' | 'ended';
+}
+
+/** How the pill speaks each agent state, and its mark's colour and shape. Idle is a quiet dot (green
+ * stays the pill's own pairing dot), and an ended agent is offline: a dimmed ring, like the CLI's ○. */
+const pillAgentStates = {
+  working: { phrase: 'is working', tone: 'working', shape: 'dot' },
+  idle: { phrase: 'is idle', tone: 'muted', shape: 'dot' },
+  unknown: { phrase: 'is in an unknown state', tone: 'waiting', shape: 'dot' },
+  ended: { phrase: 'is offline', tone: 'muted', shape: 'ring' },
+} as const;
+
+export interface ShellPillSummary {
+  status?: { label: string; tone: 'blocked' | 'working' | 'waiting' | 'muted' };
+  progress?: { done: number; total: number };
+}
+
 /** Route-owned presentation slots, never the common-control owner. */
 export interface ShellTopBar {
   readonly title: HTMLElement;
   readonly actions: HTMLElement;
   readonly status: HTMLElement;
+  /** Optional for host bundles which predate the flat surface. */
+  setSurface?(surface?: ShellTopBarSurface): void;
+  /** Optional for host bundles which predate the pill identity. */
+  setPillTitle?(identity?: ShellPillTitle): void;
+  /** Optional for host bundles which predate the pill's agent state. */
+  setPillAgent?(agent?: ShellPillAgent): void;
 }
 
 /** Internal renderer shared by native and React shells. */
@@ -33,15 +66,17 @@ export function createShellTopBar(
   navigation: HTMLButtonElement,
   railSearch?: HTMLElement,
   layerHost?: ShellLayerHost,
-  /** The shell's Go to menu, first among the common controls; shown while the side menu is
-   * collapsed (#6833). */
-  goTo?: HTMLElement,
+  /** Receives Remote's status while the root's controls are installed, for the menu's pairing
+   * line (#7026); undefined once they are removed. */
+  onRemote?: (status: ShellRemoteStatus | undefined) => void,
+  /** Closes the menu as search opens, from its field or the shortcut (#7026). */
+  beforeSearch?: () => void,
 ) {
   const document = root.ownerDocument;
   const view = document.defaultView!;
   let options: ShellCommonControls | undefined;
   let disposed = false;
-  let active: { slot: ShellTopBar; update(): void; dispose(): void } | undefined;
+  let active: { slot: ShellTopBar; dispose(): void } | undefined;
   const validate = (next: ShellCommonControls) => {
     const remote = next.remote;
     if (
@@ -55,12 +90,16 @@ export function createShellTopBar(
     active = undefined;
   };
   const shortcutKeys = () => /Mac|iPhone|iPad|iPod/.test(view.navigator.platform);
-  // The rail's Search row is drawn whenever the root's controls are installed, whatever module
+  // The menu's Search field is drawn whenever the root's controls are installed, whatever module
   // shows and whether or not it has adopted the bar, so it never arrives after first paint (#6750);
   // the app installs them in the same task as its first route. A host without controls draws no
-  // row, never a dead one. A mounted bar routes it through its own opener, else the root's.
-  let openFromRail: (opener: HTMLButtonElement) => void = (opener) =>
-    void options?.openSearch(opener);
+  // field, never a dead one. A mounted bar routes it through its own opener, else the root's. The
+  // menu closes as the search dialog takes focus, so the pill is the opener focus returns to.
+  let openFromRail: (opener: HTMLButtonElement) => void = (opener) => {
+    if (!options) return;
+    beforeSearch?.();
+    void options.openSearch(opener);
+  };
   const sidebarSearch = railSearch && document.createElement('button');
   if (railSearch && sidebarSearch) {
     const command = shortcutKeys();
@@ -71,12 +110,12 @@ export function createShellTopBar(
     sidebarSearch.setAttribute('aria-keyshortcuts', command ? 'Meta+K' : 'Control+K');
     const sidebarLabel = document.createElement('span');
     sidebarLabel.className = 'tmt-ui-rail-label';
-    sidebarLabel.textContent = 'Search';
+    sidebarLabel.textContent = 'Search pages and commands';
     const sidebarHint = document.createElement('kbd');
     sidebarHint.textContent = command ? '⌘K' : 'Ctrl K';
     sidebarSearch.append(createIcon('search', document), sidebarLabel, sidebarHint);
     sidebarSearch.onclick = (event) => {
-      if (event.isTrusted) openFromRail(sidebarSearch);
+      if (event.isTrusted) openFromRail(navigation);
     };
   }
   function mount() {
@@ -85,196 +124,144 @@ export function createShellTopBar(
     header.setAttribute('aria-label', 'TMT');
     const left = document.createElement('div');
     left.className = 'tmt-ui-topbar-navigation';
-    left.append(navigation);
     const title = document.createElement('div');
     title.className = 'tmt-ui-topbar-title';
+    left.append(navigation, title);
+    const pill = document.createElement('span');
+    pill.className = 'tmt-ui-shell-pill-identity';
+    const icon = document.createElement('span');
+    icon.className = 'tmt-ui-shell-pill-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    const ticket = document.createElement('span');
+    ticket.className = 'tmt-ui-shell-pill-ticket';
+    const pillTitle = document.createElement('span');
+    pillTitle.className = 'tmt-ui-shell-pill-title';
+    const summary = document.createElement('span');
+    summary.className = 'tmt-ui-shell-pill-summary';
+    summary.setAttribute('aria-hidden', 'true');
+    const dot = document.createElement('span');
+    dot.className = 'tmt-ui-state-mark';
+    dot.dataset.shape = 'dot';
+    const status = document.createElement('span');
+    status.className = 'tmt-ui-shell-pill-status';
+    const count = document.createElement('span');
+    count.className = 'tmt-ui-shell-pill-count';
+    const meter = document.createElement('span');
+    meter.className = 'tmt-ui-shell-pill-meter';
+    const fill = document.createElement('span');
+    meter.append(fill);
+    summary.append(dot, status, count, meter);
+    pill.append(icon, ticket, pillTitle, summary);
+    const openerLabel = navigation.getAttribute('aria-label');
+    // The owner agent's state (#7157, Ben): a small spinner while it works, else a coloured dot (a
+    // ring once offline), with no visible word; it is spoken as `<name> is working` and shown in the
+    // mark's title.
+    const agentMark = document.createElement('span');
+    agentMark.className = 'tmt-ui-shell-pill-agent';
+    const agentDot = document.createElement('span');
+    agentDot.className = 'tmt-ui-state-mark';
+    agentDot.dataset.shape = 'dot';
+    agentDot.setAttribute('aria-hidden', 'true');
+    const agentSpinner = createBusyMark(document);
+    agentSpinner.setAttribute('aria-hidden', 'true');
+    const agentSpoken = document.createElement('span');
+    agentSpoken.className = 'tmt-ui-visually-hidden';
+    agentMark.append(agentDot, agentSpinner, agentSpoken);
+    let identityLabel: string | undefined;
+    let agentPhrase: string | undefined;
+    // A joined identity, or the opener's own label, names the pill and the agent's state follows;
+    // otherwise the pill's content names it, the spoken state included.
+    const relabel = () => {
+      const base = identityLabel ?? openerLabel;
+      if (base === null) navigation.removeAttribute('aria-label');
+      else navigation.setAttribute('aria-label', [base, agentPhrase].filter(Boolean).join(' · '));
+    };
+    const setPillAgent = (agent?: ShellPillAgent) => {
+      if (header.parentNode !== bar) return;
+      if (!agent) {
+        agentMark.remove();
+        agentPhrase = undefined;
+      } else {
+        const { phrase, tone, shape } = pillAgentStates[agent.state];
+        agentMark.dataset.state = agent.state;
+        agentDot.dataset.tone = tone;
+        agentDot.dataset.shape = shape;
+        agentPhrase = `${agent.name} ${phrase}`;
+        agentMark.title = agentPhrase;
+        agentSpoken.textContent = ` · ${agentPhrase}`;
+        if (agentMark.parentNode !== navigation) navigation.append(agentMark);
+      }
+      relabel();
+    };
+    const setPillTitle = (identity?: ShellPillTitle) => {
+      if (header.parentNode !== bar) return;
+      if (identity && title.contains(document.activeElement))
+        navigation.focus({ preventScroll: true });
+      header.toggleAttribute('data-pill-title', !!identity);
+      title.hidden = !!identity;
+      if (identity) {
+        icon.hidden = !identity.icon;
+        icon.textContent = identity.icon ?? '';
+        ticket.hidden = !identity.ticket;
+        ticket.textContent = identity.ticket ?? '';
+        pillTitle.textContent = identity.title;
+        pillTitle.title = identity.title;
+        const state = identity.summary?.status;
+        const progress = identity.summary?.progress;
+        const hasProgress =
+          !!progress &&
+          Number.isFinite(progress.done) &&
+          Number.isFinite(progress.total) &&
+          progress.total > 0;
+        summary.hidden = !state && !hasProgress;
+        dot.hidden = !state;
+        dot.dataset.tone = state?.tone ?? 'muted';
+        status.hidden = !state;
+        status.textContent = state?.label ?? '';
+        count.hidden = !hasProgress;
+        count.textContent = hasProgress ? `${progress.done}/${progress.total}` : '';
+        meter.hidden = !hasProgress;
+        fill.style.width = hasProgress
+          ? `${Math.max(0, Math.min(100, (progress.done / progress.total) * 100))}%`
+          : '0%';
+        if (pill.parentNode !== navigation)
+          navigation.insertBefore(pill, agentMark.parentNode === navigation ? agentMark : null);
+        identityLabel = [
+          'TMT menu',
+          identity.ticket,
+          identity.title,
+          state?.label,
+          count.textContent,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+      } else {
+        pill.remove();
+        identityLabel = undefined;
+      }
+      relabel();
+    };
     const right = document.createElement('div');
     right.className = 'tmt-ui-topbar-controls';
     const statusSlot = document.createElement('div');
     statusSlot.className = 'tmt-ui-topbar-status';
     const actions = document.createElement('div');
     actions.className = 'tmt-ui-topbar-actions';
-    const common = document.createElement('div');
-    common.className = 'tmt-ui-topbar-common';
-    common.setAttribute('role', 'group');
-    common.setAttribute('aria-label', 'TMT controls');
-    const theme = document.createElement('span');
-    const search = document.createElement('button');
-    search.type = 'button';
-    search.className = `${c.action} ${c.iconActionControl} tmt-ui-topbar-search`;
-    search.dataset.variant = 'text';
-    search.setAttribute('aria-label', 'Search TMT');
-    search.setAttribute('aria-haspopup', 'dialog');
-    const command = shortcutKeys();
-    search.setAttribute('aria-keyshortcuts', command ? 'Meta+K' : 'Control+K');
-    const searchMark = document.createElement('span');
-    searchMark.className = c.iconActionIcon;
-    searchMark.setAttribute('aria-hidden', 'true');
-    const hint = document.createElement('kbd');
-    hint.textContent = command ? '⌘K' : 'Ctrl K';
-    searchMark.append(createIcon('search', document), hint);
-    search.append(searchMark);
-    const remote = document.createElement('button');
-    remote.type = 'button';
-    remote.setAttribute('aria-haspopup', 'dialog');
-    remote.className = `${c.action} ${c.iconActionControl} tmt-ui-topbar-remote`;
-    remote.dataset.variant = 'text';
-    const remoteMark = document.createElement('span');
-    remoteMark.className = c.iconActionIcon;
-    remoteMark.setAttribute('aria-hidden', 'true');
-    remoteMark.append(createIcon('monitor-smartphone', document));
-    const badge = document.createElement('span');
-    badge.className = c.count;
-    badge.setAttribute('aria-hidden', 'true');
-    remote.append(remoteMark, badge);
-
-    const help = (control: HTMLElement, label: string) => {
-      const wrapper = document.createElement('span');
-      wrapper.className = c.iconAction;
-      const tooltip = document.createElement('span');
-      tooltip.className = c.iconActionTooltip;
-      tooltip.setAttribute('popover', 'manual');
-      tooltip.setAttribute('aria-hidden', 'true');
-      const text = document.createElement('span');
-      text.className = c.iconActionTooltipLabel;
-      text.textContent = label;
-      tooltip.append(text);
-      wrapper.append(control, tooltip);
-      const binding = bindIconActionTooltip(wrapper, control, tooltip);
-      return { wrapper, text, binding };
-    };
-    const searchHelp = help(search, 'Search TMT');
-    const remoteHelp = help(remote, 'Remote: session count unconfirmed');
-    left.append(searchHelp.wrapper, title);
-    common.append(...(goTo ? [goTo] : []), theme, remoteHelp.wrapper);
-    right.append(statusSlot, common, actions);
+    // Search, the theme and Remote's status live in the menu (#7026); the bar keeps the route's own.
+    right.append(statusSlot, actions);
     header.append(left, right);
-
     const scope = layerHost?.root;
-    const themeRoot = scope ?? document.documentElement;
-    const choice = (): ThemeChoice => {
-      const explicit = themeRoot.getAttribute('data-theme');
-      return explicit === 'light' || explicit === 'dark' ? explicit : 'system';
-    };
-    const themeOptions = () => ({
-      label: `Theme: ${choice()}`,
-      icon: createIcon('sun', document),
-      items: THEMES.map((key) => ({
-        key,
-        label: key === 'system' ? 'System' : key === 'light' ? 'Light' : 'Dark',
-        checked: choice() === key,
-      })),
-      onSelect: (key: ThemeChoice) =>
-        scope ? applyTheme(key, scope) : setStoredTheme(key, document.documentElement),
-    });
-    const themeMenu = mountBrowserMenu(theme, themeOptions());
-    const observeTheme = new MutationObserver(() => themeMenu.update(themeOptions()));
-    observeTheme.observe(themeRoot, {
-      attributes: true,
-      attributeFilter: ['data-theme'],
-    });
-    const dialog = document.createElement('dialog');
-    dialog.className = c.dialog;
-    dialog.setAttribute('aria-label', 'Remote');
-    const dialogHeader = document.createElement('header');
-    dialogHeader.className = c.dialogHeader;
-    const heading = document.createElement('h2');
-    heading.textContent = 'Remote';
-    dialogHeader.append(heading);
-    const body = document.createElement('div');
-    body.className = c.dialogBody;
-    const connection = document.createElement('p');
-    const settings = document.createElement('a');
-    settings.textContent = 'Remote settings';
-    body.append(connection, settings);
-    const footer = document.createElement('footer');
-    footer.className = c.dialogActions;
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = c.action;
-    close.dataset.variant = 'secondary';
-    close.textContent = 'Close';
-    footer.append(close);
-    dialog.append(dialogHeader, body, footer);
-    let origin: Element | null = null;
-    let releaseScope: (() => void) | undefined;
-    let scrim: HTMLElement | undefined;
-    const dismiss = () => {
-      if (!dialog.open) return;
-      dialog.close();
-      releaseScope?.();
-      releaseScope = undefined;
-      scrim?.remove();
-      scrim = undefined;
-      dialog.remove();
-      restoreOverlayFocus(origin, () => remote);
-    };
-    remote.onclick = (event) => {
-      if (!event.isTrusted || dialog.open) return;
-      themeMenu.close();
-      remoteHelp.binding.dismiss();
-      origin = document.activeElement;
-      if (scope) {
-        scrim = document.createElement('div');
-        scrim.className = 'tmt-ui-scope-scrim';
-        scrim.setAttribute('data-tmt-ds-scrim', '');
-        scrim.addEventListener('click', (event) => {
-          if (event.isTrusted) dismiss();
-        });
-        layerHost!.portal.append(scrim, dialog);
-        releaseScope = enterScopedModal(scope, dialog);
-        try {
-          dialog.show();
-        } catch (error) {
-          releaseScope();
-          releaseScope = undefined;
-          scrim.remove();
-          scrim = undefined;
-          dialog.remove();
-          throw error;
-        }
-      } else {
-        header.append(dialog);
-        dialog.showModal();
-      }
-      close.focus();
-    };
-    close.onclick = (event) => {
-      if (event.isTrusted) dismiss();
-    };
-    dialog.oncancel = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.isTrusted) dismiss();
-    };
-    dialog.onkeydown = (event) => {
-      if (scope) trapScopedTab(event, dialog);
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (admitsOverlayEscape(event)) dismiss();
-    };
-    dialog.onpointerdown = (event) => {
-      if (event.target === dialog && outsideOverlay(dialog, event.clientX, event.clientY))
-        event.preventDefault();
-    };
-    dialog.onclick = (event) => {
-      if (event.target !== dialog || !outsideOverlay(dialog, event.clientX, event.clientY)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.isTrusted) dismiss();
-    };
     // The root owns the dialog; the leaf mirrors its open state while the root's promise is pending.
+    // The menu closes as the dialog takes focus, so focus comes back to the pill that opened it.
     let searchRound = 0;
     const searchExpanded = (open: boolean | undefined) => {
-      for (const button of sidebarSearch ? [search, sidebarSearch] : [search])
-        if (open === undefined) button.removeAttribute('aria-expanded');
-        else button.setAttribute('aria-expanded', String(open));
+      if (!sidebarSearch) return;
+      if (open === undefined) sidebarSearch.removeAttribute('aria-expanded');
+      else sidebarSearch.setAttribute('aria-expanded', String(open));
     };
-    const openSearch = (opener: HTMLButtonElement) => {
-      themeMenu.close();
-      searchHelp.binding.dismiss();
-      const closed = options!.openSearch(opener);
+    const openSearch = () => {
+      beforeSearch?.();
+      const closed = options!.openSearch(navigation);
       // A root that opened nothing new (for example, its dialog is already open) changes nothing.
       if (!closed) return;
       const round = ++searchRound;
@@ -284,12 +271,10 @@ export function createShellTopBar(
       };
       closed.then(settle, settle);
     };
-    search.onclick = (event) => {
-      if (event.isTrusted) openSearch(search);
-    };
     const openFromRoot = openFromRail;
     openFromRail = openSearch;
     const shortcut = (event: KeyboardEvent) => {
+      const command = shortcutKeys();
       if (
         !event.isTrusted ||
         (scope && (!(event.target instanceof Node) || !scope.contains(event.target))) ||
@@ -313,49 +298,34 @@ export function createShellTopBar(
         );
       if (editing) return;
       event.preventDefault();
-      openSearch(
-        view.matchMedia('(max-width: 900px)').matches || !sidebarSearch ? search : sidebarSearch,
-      );
+      openSearch();
     };
     document.addEventListener('keydown', shortcut);
     root.dataset.topbar = '';
     bar.replaceChildren(header);
-    const update = () => {
-      const status = options!.remote;
-      const label =
-        status.kind === 'unconfirmed'
-          ? 'Remote: session count unconfirmed'
-          : status.liveSessions === 0
-            ? 'Remote: no live sessions'
-            : `Remote: ${status.liveSessions} live ${status.liveSessions === 1 ? 'session' : 'sessions'}`;
-      settings.href = status.href;
-      // Older roots name the Remote overview; the shared dialog needs its settings route.
-      if (settings.pathname === '/remote' || settings.pathname === '/remote/')
-        settings.pathname = '/remote/settings';
-      connection.textContent = label;
-      remote.setAttribute('aria-label', label);
-      remoteHelp.text.textContent = label;
-      badge.hidden = status.kind !== 'confirmed' || status.liveSessions === 0;
-      badge.textContent = status.kind === 'confirmed' ? countText(status.liveSessions) : '';
-    };
-    update();
     return {
-      slot: { title, actions, status: statusSlot },
-      update,
+      slot: {
+        title,
+        actions,
+        status: statusSlot,
+        setPillTitle,
+        setPillAgent,
+        setSurface(surface?: ShellTopBarSurface) {
+          if (header.parentNode !== bar) return;
+          if (surface === 'flat') {
+            bar.setAttribute('data-flat-topbar', surface);
+          } else {
+            bar.removeAttribute('data-flat-topbar');
+          }
+        },
+      },
       dispose() {
+        setPillTitle();
+        setPillAgent();
+        bar.removeAttribute('data-flat-topbar');
         searchRound += 1;
         searchExpanded(undefined);
         document.removeEventListener('keydown', shortcut);
-        observeTheme.disconnect();
-        themeMenu.dispose();
-        searchHelp.binding.dispose();
-        remoteHelp.binding.dispose();
-        if (dialog.open) dialog.close();
-        releaseScope?.();
-        releaseScope = undefined;
-        scrim?.remove();
-        scrim = undefined;
-        dialog.remove();
         openFromRail = openFromRoot;
         root.prepend(navigation);
         delete root.dataset.topbar;
@@ -369,7 +339,7 @@ export function createShellTopBar(
       if (next) validate(next);
       options = next;
       if (!next) clear();
-      else active?.update();
+      onRemote?.(next?.remote);
       // Kept in place while installed, so a focused row keeps its focus across updates.
       if (!next) railSearch?.replaceChildren();
       else if (sidebarSearch && sidebarSearch.parentNode !== railSearch)

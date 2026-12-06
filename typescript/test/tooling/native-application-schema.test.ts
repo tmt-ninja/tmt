@@ -82,7 +82,7 @@ function fixture(includeHookQueue = true) {
     roots.push(path.dirname(options.cwd));
     expect(file).toBe(executable);
     expect(args).toEqual(['__native-schema', '--source-sha', snapshot.cut, '--json']);
-    // Cold Rosetta starts need the same 60 s bound as the other native proofs (#6346).
+    // Cold process starts need the same 60 s bound as the other native proofs (#6346).
     expect(options.timeoutMs).toBe(60_000);
     expect(Object.keys(options.env).sort()).toEqual([
       'HOME',
@@ -183,7 +183,7 @@ describe('compiled CLI schema carrier', () => {
     }
   });
 
-  it('binds four records and independently checks the final field, archived bytes and exporter output', () => {
+  it('binds three records and independently checks the final field, archived bytes and exporter output', () => {
     const f = fixture();
     const before = structuredClone(f.manifest);
     const updated = f.attach();

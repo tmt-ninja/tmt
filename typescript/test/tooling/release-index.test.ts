@@ -21,10 +21,10 @@ const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-const fixture = (product = 'cli', tag = 'v5.0.0-alpha.9') => {
+const fixture = (product = 'cli', tag = 'v5.0.0-alpha.9', historical = false) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'release-record-'));
   roots.push(directory);
-  const { record } = writeRecordFixture(directory, product, tag);
+  const { record } = writeRecordFixture(directory, product, tag, historical);
   return {
     directory,
     record,
@@ -76,6 +76,19 @@ describe('release-index v1', () => {
     expect(releaseRecordBytes(createReleaseRecord(input))).toEqual(releaseRecordBytes(record));
   });
 
+  it('verifies historical Intel archives and rejects them in new records', () => {
+    const { record, input } = fixture('cli', 'v5.0.0-alpha.9', true);
+    const recordBytes = releaseRecordBytes(record);
+    expect(parseReleaseRecord(recordBytes)).toEqual(record);
+    expect(verifyReleaseRecord({ ...input, recordBytes })).toEqual(record);
+    expect(() => createReleaseRecord(input)).toThrow('Unsupported release-index target');
+    const missingSupported = structuredClone(record);
+    delete missingSupported.archives['aarch64-apple-darwin'];
+    expect(() => parseReleaseRecord(JSON.stringify(missingSupported))).toThrow(
+      'all three supported native targets'
+    );
+  });
+
   it('accepts additive fields without permitting required fields to disagree', () => {
     const { record, input } = fixture();
     const extended = { ...record, later: true, manifest: { ...record.manifest, later: true } };
@@ -103,7 +116,7 @@ describe('release-index v1', () => {
     ['tag', { tag: 'v5.0.0-alpha.8' }, 'tag/version mismatch'],
     ['leading zero', { version: '05.0.0-alpha.9' }, 'canonical stable or alpha version'],
     ['beta', { version: '5.0.0-beta.9' }, 'canonical stable or alpha version'],
-    ['target count', { archives: {} }, 'four native targets'],
+    ['target count', { archives: {} }, 'all three supported native targets'],
   ])('refuses %s', (_name, change, error) => {
     const { record } = fixture();
     expect(() => parseReleaseRecord(JSON.stringify({ ...record, ...change }))).toThrow(error);
@@ -131,7 +144,7 @@ describe('release-index v1', () => {
     delete archives[first];
     archives['aarch64-linux'] = record.archives[first];
     expect(() => parseReleaseRecord(JSON.stringify({ ...record, archives }))).toThrow(
-      'Unsupported release-index target'
+      'all three supported native targets'
     );
     expect(() =>
       parseReleaseRecord(

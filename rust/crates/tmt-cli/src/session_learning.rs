@@ -697,27 +697,33 @@ impl Learning {
                     != Some(binding)
                     || records.session_preferences(&binding.identity_id)? != stored.preferences
                 {
-                    return Ok(false);
+                    return Ok(Deferral::Refused);
                 }
                 let Some(observed) = records.launch_observation(&binding.id, &owner)? else {
-                    return Ok(false);
+                    return Ok(Deferral::Refused);
                 };
-                if observed.driver != self.driver
-                    || now >= observed.expires_at_ms
-                    || !records.launch_preferences_match(&observed)?
+                if observed.driver != self.driver || !records.launch_preferences_match(&observed)? {
+                    return Ok(Deferral::Refused);
+                }
+                // A start after an end in an admitted launch (Claude /clear, Codex resume) is
+                // past the early-start window; ordinary admission records it (#7245).
+                if observed.status == LaunchStatus::Admitted {
+                    return Ok(Deferral::Admitted);
+                }
+                if now >= observed.expires_at_ms
                     || !matches!(
                         observed.status,
                         LaunchStatus::Intent | LaunchStatus::Pending
                     )
                 {
-                    return Ok(false);
+                    return Ok(Deferral::Refused);
                 }
                 if let Some(previous) = &observed.pending {
                     if previous.process == pending.process
                         && previous.session == pending.session
                         && previous.transition == pending.transition
                     {
-                        return Ok(true);
+                        return Ok(Deferral::Deferred);
                     }
                     settle(
                         records,
@@ -728,7 +734,7 @@ impl Learning {
                             SessionLearningReason::Conflict,
                         )),
                     )?;
-                    return Ok(false);
+                    return Ok(Deferral::Refused);
                 }
                 let mut next = observed.clone();
                 next.status = LaunchStatus::Pending;
@@ -737,15 +743,29 @@ impl Learning {
                     SessionLearningStep::Storage,
                     SessionLearningReason::NotAdmitted,
                 ));
-                records.set_launch_observation(&observed, &next)
+                Ok(if records.set_launch_observation(&observed, &next)? {
+                    Deferral::Deferred
+                } else {
+                    Deferral::Refused
+                })
             })
             .map_err(|_| ());
         let closed = storage.close().map_err(|_| ());
         match result {
-            Ok(true) => closed.map(|()| true),
+            Ok(Deferral::Deferred) => closed.map(|()| true),
+            Ok(Deferral::Admitted) => closed.map(|()| false),
             _ => Err(()),
         }
     }
+}
+
+/// What `Learning::defer` did with an early start.
+enum Deferral {
+    /// Held as the launch's pending start.
+    Deferred,
+    /// The launch is already admitted: ordinary admission decides the start.
+    Admitted,
+    Refused,
 }
 
 #[cfg(test)]

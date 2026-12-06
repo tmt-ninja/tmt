@@ -1,9 +1,12 @@
 //! `tmt ops hotkeys`: tmux prefix keys that open the board. The bindings
-//! live in a squad-owned file; with consent, one owned `source-file` line is
-//! added to the user's tmux configuration. Nothing else there is touched.
+//! live in an Ops-owned file. The user controls whether to source it from
+//! their tmux configuration.
+
+mod panes;
+pub(crate) use panes::{Registration, swap_herdr};
 
 use crate::{
-    config::{Config, TmuxKeys},
+    config::{Config, DriverKey, DriverKeys, KeyAction, KeyDriver},
     consent::{Consent, ask},
     core::{Core, SquadError},
     effects, runner,
@@ -11,11 +14,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
-    fs,
-    io::Write,
-    os::unix::fs::PermissionsExt,
+    fs, io,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 /// Notes that mark squad's own bindings in `list-keys`.
@@ -25,13 +26,8 @@ const FORMER_MARK: &str = "# tmt squad hotkeys";
 const MARK: &str = "# tmt ops hotkeys";
 const FILE: &str = "ops.tmux.conf";
 const FORMER_FILE: &str = "squad.tmux.conf";
-
-/// What the board says once on tmux while no hotkeys are installed.
-/// Key-free, because `[tmux]` may choose other keys or a default may give way, and short
-/// enough for the footer at 80 columns.
-pub const OFFER: &str = "Keys: tmt ops hotkeys install --print";
-/// The same offer under Herdr, whose back key Core's installer owns.
-pub const HERDR_OFFER: &str = "Back key: tmt install herdr";
+const GENERATED: &str =
+    "# tmt ops hotkeys: generated; `tmt ops hotkeys install` replaces this file.";
 
 fn owned_note(note: &str) -> bool {
     [NOTE, FORMER_NOTE].iter().any(|prefix| {
@@ -83,31 +79,36 @@ fn quoted(path: &Path) -> Result<String, SquadError> {
 }
 
 /// The squad-owned tmux file: every line is generated.
-pub fn bindings(keys: &TmuxKeys, launcher: &Path) -> Result<String, SquadError> {
+pub(crate) fn bindings(keys: &DriverKeys, launcher: &Path) -> Result<String, SquadError> {
     let tmt = quoted(launcher)?;
-    let mut text = format!(
-        "{MARK}: generated; `tmt ops hotkeys install` replaces this file.\n\
-         bind-key -N \"{NOTE} popup\" {popup} display-popup -E -w 90% -h 85% \"exec {tmt} ops ui --popup\"\n\
-         bind-key -N \"{NOTE} pane\" {pane} split-window -h \"exec {tmt} ops ui\"\n",
-        popup = keys.popup,
-        pane = keys.pane,
-    );
-    if let Some(back) = &keys.back {
-        text.push_str(&format!(
-            "bind-key -N \"{NOTE} back\" {back} run-shell \"{tmt} ops squad back\"\n"
+    let mut output = format!("{GENERATED}\n# launcher {tmt}\n");
+    for (slot, binding) in keys.entries() {
+        let command = invocation_slot(slot);
+        let table = if binding.prefix { "" } else { "-T root " };
+        let action = match binding.action {
+            KeyAction::Popup => {
+                format!("display-popup -E -w 90% -h 85% \"exec {tmt} ops ui --popup\"")
+            }
+            KeyAction::Split => format!("split-window -h \"exec {tmt} ops ui\""),
+            KeyAction::Back => format!("run-shell \"{tmt} ops squad back\""),
+            KeyAction::Lead => {
+                format!("run-shell \"TMUX_PANE=#{{pane_id}} {tmt} ops squad jump --lead\"")
+            }
+            KeyAction::GoToBoard | KeyAction::Command(_) => {
+                format!(
+                    "run-shell -b \"TMUX_PANE=#{{pane_id}} {tmt} ops hotkeys invoke {command}\""
+                )
+            }
+        };
+        output.push_str(&format!(
+            "bind-key -N \"{NOTE} {slot}\" {table}{} {action}\n",
+            binding.key
         ));
     }
-    // A run-shell job has `TMUX` but no `TMUX_PANE`; the key's own pane says
-    // whose lead to show.
-    if let Some(lead) = &keys.lead {
-        text.push_str(&format!(
-            "bind-key -N \"{NOTE} lead\" {lead} run-shell \"TMUX_PANE=#{{pane_id}} {tmt} ops squad jump --lead\"\n"
-        ));
-    }
-    Ok(text)
+    Ok(output)
 }
 
-/// The one line squad owns in the user's tmux configuration.
+/// The line the user can add to their tmux configuration.
 pub fn owned_line(file: &Path) -> Result<String, SquadError> {
     Ok(format!("source-file -q {} {MARK}", quoted(file)?))
 }
@@ -129,29 +130,8 @@ fn contains_line(text: &str, line: &str) -> bool {
     text.lines().any(|existing| existing == line)
 }
 
-/// Appends the line once, keeping every existing byte.
-fn with_line(text: &str, line: &str) -> String {
-    if contains_line(text, line) {
-        return text.to_owned();
-    }
-    let mut out = text.to_owned();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str(line);
-    out.push('\n');
-    out
-}
-
-/// Removes exactly the owned line, keeping every other byte.
-fn without_line(text: &str, line: &str) -> String {
-    text.split_inclusive('\n')
-        .filter(|existing| existing.trim_end_matches(['\n', '\r']) != line)
-        .collect()
-}
-
 /// Prefix-table keys a configuration text binds (`bind`/`bind-key`).
-fn file_keys(text: &str) -> Vec<(String, String)> {
+fn file_keys(text: &str) -> Vec<(bool, String, String)> {
     let mut found = Vec::new();
     for line in text.lines() {
         let mut words = line.split_whitespace();
@@ -176,8 +156,12 @@ fn file_keys(text: &str) -> Vec<(String, String)> {
                 "-n" => table = "root".into(),
                 flag if flag.starts_with('-') && flag.len() > 1 => {}
                 key => {
-                    if table == "prefix" {
-                        found.push((key.trim_matches('"').to_owned(), line.trim().to_owned()));
+                    if matches!(table.as_str(), "prefix" | "root") {
+                        found.push((
+                            table == "prefix",
+                            key.trim_matches('"').to_owned(),
+                            line.trim().to_owned(),
+                        ));
                     }
                     break;
                 }
@@ -187,11 +171,23 @@ fn file_keys(text: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Parses `list-keys -N -P "" -T prefix` (key, note) and `list-keys -T
-/// prefix` (key, command) into `(key, note, command)`. `list-keys -F` is
-/// newer than tmux 3.2, so only these forms are used (3.3a and 3.7 checked;
-/// 3.7 indents the note listing by one space).
-fn parse_keys(notes: &str, commands: &str) -> Vec<(String, String, String)> {
+#[derive(Debug, PartialEq, Eq)]
+struct LiveKey {
+    prefix: bool,
+    key: String,
+    note: String,
+    command: String,
+}
+
+impl LiveKey {
+    fn matches(&self, binding: &DriverKey) -> bool {
+        self.prefix == binding.prefix && self.key == binding.key
+    }
+}
+
+/// Join the live command and note listings, including root-table bindings.
+fn parse_keys(prefix: bool, notes: &str, commands: &str) -> Vec<LiveKey> {
+    let table = if prefix { "-T prefix" } else { "-T root" };
     let notes: std::collections::BTreeMap<&str, &str> = notes
         .lines()
         .filter_map(|line| {
@@ -202,22 +198,26 @@ fn parse_keys(notes: &str, commands: &str) -> Vec<(String, String, String)> {
     commands
         .lines()
         .filter_map(|line| {
-            let (_, bound) = line.split_once("-T prefix")?;
+            let (_, bound) = line.split_once(table)?;
             let (key, command) = bound.trim_start().split_once(char::is_whitespace)?;
-            Some((
-                key.to_owned(),
-                notes.get(key).copied().unwrap_or_default().to_owned(),
-                command.trim().to_owned(),
-            ))
+            Some(LiveKey {
+                prefix,
+                key: key.to_owned(),
+                note: notes.get(key).copied().unwrap_or_default().to_owned(),
+                command: command.trim().to_owned(),
+            })
         })
         .collect()
 }
 
-/// Prefix bindings on the running server: `(key, note, command)`.
-fn server_keys(socket: &str) -> Result<Vec<(String, String, String)>, SquadError> {
-    let notes = tmux(socket, &["list-keys", "-N", "-P", "", "-T", "prefix"])?;
-    let commands = tmux(socket, &["list-keys", "-T", "prefix"])?;
-    Ok(parse_keys(&notes, &commands))
+fn server_keys(socket: &str) -> Result<Vec<LiveKey>, SquadError> {
+    let mut live = Vec::new();
+    for (prefix, table) in [(true, "prefix"), (false, "root")] {
+        let notes = tmux(socket, &["list-keys", "-N", "-P", "", "-T", table])?;
+        let commands = tmux(socket, &["list-keys", "-T", table])?;
+        live.extend(parse_keys(prefix, &notes, &commands));
+    }
+    Ok(live)
 }
 
 fn tmux(socket: &str, args: &[&str]) -> Result<String, SquadError> {
@@ -240,44 +240,41 @@ fn tmux(socket: &str, args: &[&str]) -> Result<String, SquadError> {
     Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
 }
 
-fn chosen(keys: &TmuxKeys) -> Vec<&str> {
-    let mut all = vec![keys.popup.as_str(), keys.pane.as_str()];
-    all.extend(keys.back.as_deref());
-    all.extend(keys.lead.as_deref());
-    all
-}
-
-/// Existing bindings of `key` that are not squad's.
-fn bound(
-    key: &str,
-    files: &[(PathBuf, String)],
-    server: &[(String, String, String)],
-) -> Vec<String> {
+/// Existing bindings of this chord that belong to the user.
+fn bound(binding: &DriverKey, files: &[(PathBuf, String)], server: &[LiveKey]) -> Vec<String> {
+    let table = if binding.prefix { "prefix" } else { "root" };
+    let key = &binding.key;
     let mut found = Vec::new();
     for (path, text) in files {
-        for (bound, line) in file_keys(text) {
-            if bound == key {
-                found.push(format!("prefix {key} in {}: {line}", path.display()));
+        for (prefix, bound, line) in file_keys(text) {
+            if prefix == binding.prefix && &bound == key {
+                found.push(format!("{table} {key} in {}: {line}", path.display()));
             }
         }
     }
-    for (bound, note, command) in server {
-        if bound == key && !owned_note(note) {
-            found.push(format!("prefix {key} on the running server: {command}"));
+    for live in server {
+        if live.matches(binding) && !owned_note(&live.note) {
+            found.push(format!(
+                "{table} {key} on the running server: {}",
+                live.command
+            ));
         }
     }
     found
 }
 
-/// Existing bindings for the chosen keys that are not squad's.
-fn collisions(
-    keys: &TmuxKeys,
-    files: &[(PathBuf, String)],
-    server: &[(String, String, String)],
-) -> Vec<String> {
-    chosen(keys)
-        .into_iter()
-        .flat_map(|key| bound(key, files, server))
+fn stale_key(keys: &DriverKeys, live: &LiveKey) -> bool {
+    owned_note(&live.note) && !keys.entries().any(|(_, binding)| live.matches(binding))
+}
+
+fn unbind(socket: &str, live: &LiveKey) -> Result<(), SquadError> {
+    let table = if live.prefix { "prefix" } else { "root" };
+    tmux(socket, &["unbind-key", "-T", table, &live.key]).map(|_| ())
+}
+
+fn collisions(keys: &DriverKeys, files: &[(PathBuf, String)], server: &[LiveKey]) -> Vec<String> {
+    keys.entries()
+        .flat_map(|(_, binding)| bound(binding, files, server))
         .collect()
 }
 
@@ -292,121 +289,62 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, SquadError> {
     }
 }
 
-/// Symbolic links followed before a target is refused as a loop.
-const LINK_HOPS: usize = 8;
-
-/// The real file behind `path`, following links (dotfile managers link
-/// `~/.tmux.conf` into a repository). A missing plain path is itself; a link
-/// whose target is missing, or a chain of more than [`LINK_HOPS`], is refused.
-fn real_path(path: &Path) -> Result<PathBuf, SquadError> {
-    let mut current = path.to_path_buf();
-    for _ in 0..=LINK_HOPS {
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                let target = fs::read_link(&current).map_err(|error| {
-                    failed(
-                        "SQUAD_ACTION_FAILED",
-                        format!("Could not read the link {}: {error}", current.display()),
-                    )
-                })?;
-                // A relative target is relative to the link's real directory.
-                current = match current.parent() {
-                    Some(parent) if target.is_relative() => fs::canonicalize(parent)
-                        .unwrap_or_else(|_| parent.to_path_buf())
-                        .join(target),
-                    _ => target,
-                };
-            }
-            Ok(_) => return Ok(current),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && current == path => {
-                return Ok(current);
-            }
-            Err(_) => {
-                return Err(failed(
-                    "SQUAD_ACTION_REFUSED",
-                    format!(
-                        "{} is a link to {}, which does not exist; nothing was written. Fix the link, or add the line from --print yourself.",
-                        path.display(),
-                        current.display()
-                    ),
-                ));
-            }
-        }
-    }
-    Err(failed(
-        "SQUAD_ACTION_REFUSED",
-        format!(
-            "{} follows more than {LINK_HOPS} links; nothing was written. Add the line from --print yourself.",
-            path.display()
-        ),
-    ))
-}
-
-/// Replaces the real file behind `path` with `text` only if it still holds
-/// `expected` (the bytes the plan showed). A link stays a link: the backup,
-/// the temporary file and the rename all happen beside the real file. An
-/// existing file is first copied byte for byte to a backup; the replacement
-/// is atomic and keeps the file's mode.
-fn publish(
-    path: &Path,
-    expected: Option<&[u8]>,
-    text: &str,
-) -> Result<Option<PathBuf>, SquadError> {
-    let path = &real_path(path)?;
-    let io = |error: std::io::Error| {
+/// Reads generated bindings without accepting a symlink or another file type.
+fn read_generated(path: &Path) -> Result<Option<Vec<u8>>, SquadError> {
+    let refuse = || {
         failed(
-            "SQUAD_ACTION_FAILED",
+            "SQUAD_ACTION_REFUSED",
             format!(
-                "Could not write {}: {error}. Nothing else was changed; add the line from --print yourself.",
+                "{} must be a regular file generated by Ops.",
                 path.display()
             ),
         )
     };
-    if read(path)?.as_deref() != expected {
-        return Err(failed(
-            "SQUAD_CONFIG_CHANGED",
-            format!(
-                "{} changed after the plan was shown; nothing was written. Run the command again.",
-                path.display()
-            ),
-        ));
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => read(path)?.map_or(Ok(None), |bytes| {
+            if bytes.is_empty() || bytes.starts_with(GENERATED.as_bytes()) {
+                Ok(Some(bytes))
+            } else {
+                Err(refuse())
+            }
+        }),
+        Ok(_) => Err(refuse()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed(
+            "SQUAD_ACTION_FAILED",
+            format!("Could not inspect {}: {error}", path.display()),
+        )),
     }
-    let directory = path
-        .parent()
-        .ok_or_else(|| io(std::io::Error::other("no directory")))?;
-    fs::create_dir_all(directory).map_err(io)?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let backup = match expected {
-        Some(original) => {
-            let millis = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis());
-            let backup = directory.join(format!("{name}.tmt-ops-backup-{millis}"));
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&backup)
-                .and_then(|mut file| file.write_all(original))
-                .map_err(io)?;
-            Some(backup)
-        }
-        None => None,
-    };
-    let mode = fs::metadata(path).map_or(0o644, |metadata| metadata.permissions().mode());
-    let temporary = directory.join(format!(".{name}.tmt-ops-{}", std::process::id()));
-    let written = fs::write(&temporary, text)
-        .and_then(|()| fs::set_permissions(&temporary, fs::Permissions::from_mode(mode)))
-        .and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written.map_err(io)?;
-    Ok(backup)
+}
+
+/// Atomically replaces the generated file, with an admission check at publication.
+fn publish(path: &Path, expected: Option<&[u8]>, text: &str) -> Result<(), SquadError> {
+    let mut refusal = None;
+    let result = crate::cache::replace_if(path, text.as_bytes(), || {
+        refusal = match read_generated(path) {
+            Ok(bytes) if bytes.as_deref() == expected => return Ok(()),
+            Ok(_) => Some(failed(
+                "SQUAD_CONFIG_CHANGED",
+                format!(
+                    "{} changed after the plan was shown. Run the command again.",
+                    path.display()
+                ),
+            )),
+            Err(error) => Some(error),
+        };
+        Err(io::Error::other("hotkey file changed"))
+    });
+    result.map_err(|error| {
+        refusal.unwrap_or_else(|| failed(
+            "SQUAD_ACTION_FAILED",
+            format!("Could not write {}: {error}. See hotkeys install --print for the setup instructions.", path.display()),
+        ))
+    })
 }
 
 /// Everything a command needs to plan: the files, the keys and the texts.
 struct Plan {
-    keys: TmuxKeys,
+    keys: DriverKeys,
     squad_file: PathBuf,
     former_file: PathBuf,
     former_line: String,
@@ -414,11 +352,9 @@ struct Plan {
     line: String,
     candidates: Vec<(PathBuf, Option<Vec<u8>>)>,
     target: PathBuf,
-    /// The real file behind `target`, or why it cannot be written.
-    resolved: Result<PathBuf, SquadError>,
     socket: Option<String>,
     /// Prefix bindings on the running server, read only.
-    server: Vec<(String, String, String)>,
+    server: Vec<LiveKey>,
     /// Where the user already binds the default `back` key, which squad then
     /// leaves out.
     skipped: Vec<String>,
@@ -435,7 +371,7 @@ impl Plan {
 }
 
 fn plan(core: &Core, config: &Config, explicit: Option<&Path>) -> Result<Plan, SquadError> {
-    let mut keys = config.tmux_keys()?;
+    let mut keys = config.driver_keys(KeyDriver::Tmux)?;
     let squad_file = config
         .path()
         .parent()
@@ -484,7 +420,6 @@ fn plan(core: &Core, config: &Config, explicit: Option<&Path>) -> Result<Plan, S
         former_file,
         former_line,
         candidates,
-        resolved: real_path(&target),
         target,
         socket,
         server,
@@ -499,12 +434,8 @@ fn plan(core: &Core, config: &Config, explicit: Option<&Path>) -> Result<Plan, S
 /// The default back key never takes a key the user already binds: it is left
 /// out, and the bindings that hold it are returned. A chosen key stays, and
 /// install refuses it as a collision instead.
-fn give_way(
-    keys: &mut TmuxKeys,
-    files: &[(PathBuf, String)],
-    server: &[(String, String, String)],
-) -> Vec<String> {
-    let Some(back) = keys.back.as_deref().filter(|_| !keys.back_chosen) else {
+fn give_way(keys: &mut DriverKeys, files: &[(PathBuf, String)], server: &[LiveKey]) -> Vec<String> {
+    let Some(back) = keys.back.as_ref().filter(|_| !keys.back_chosen) else {
         return Vec::new();
     };
     let found = bound(back, files, server);
@@ -521,11 +452,15 @@ fn text(bytes: &Option<Vec<u8>>) -> String {
         .unwrap_or_default()
 }
 
-fn keys_json(keys: &TmuxKeys) -> Value {
-    json!({"popup": keys.popup, "pane": keys.pane, "back": keys.back, "lead": keys.lead})
+fn keys_json(keys: &DriverKeys) -> Value {
+    let key = |binding: &Option<DriverKey>| binding.as_ref().map(|binding| binding.key.clone());
+    let mut document =
+        json!({"popup": key(&keys.popup), "pane": key(&keys.pane), "back": key(&keys.back)});
+    if let Some(lead) = &keys.lead {
+        document["lead"] = json!(lead.key);
+    }
+    document
 }
-
-/// `install [--print] [--yes] [--config <path>]`.
 pub fn install(
     core: &Core,
     config: &Config,
@@ -534,164 +469,119 @@ pub fn install(
     consent: Consent,
 ) -> Result<Value, SquadError> {
     let plan = plan(core, config, explicit)?;
-    let original = plan
+    let user_config_exists = plan
         .candidates
         .iter()
-        .find(|(path, _)| *path == plan.target)
-        .and_then(|(_, bytes)| bytes.clone());
-    let current = text(&original);
-    let collisions = collisions(&plan.keys, &plan.files(), &plan.server);
-    let installed = contains_line(&current, &plan.line)
-        && !contains_line(&current, &plan.former_line)
-        && read(&plan.squad_file)?.as_deref() == Some(plan.bindings.as_bytes());
-    let document = json!({
+        .any(|(path, bytes)| path == &plan.target && bytes.is_some());
+    let initial_collisions = collisions(&plan.keys, &plan.files(), &plan.server);
+    let mut document = json!({
         "target": plan.target,
-        "resolved": plan.resolved.as_ref().ok(),
-        "creates": original.is_none(),
+        "targetExists": user_config_exists,
         "line": plan.line,
         "squadFile": plan.squad_file,
         "bindings": plan.bindings,
         "keys": keys_json(&plan.keys),
         "loadsRunningServer": plan.socket.is_some(),
-        "collisions": collisions,
+        "collisions": initial_collisions,
         "skipped": plan.skipped,
     });
     if print {
         return Ok(document);
     }
-    if !collisions.is_empty() {
-        return Err(taken(&collisions));
+    if !initial_collisions.is_empty() {
+        return Err(taken(&initial_collisions));
     }
-    if let Err(error) = &plan.resolved {
-        return Err(error.clone());
-    }
-    if installed {
-        let mut document = document;
-        document["installed"] = json!(true);
-        document["changed"] = json!(false);
+    let previous = read_generated(&plan.squad_file)?;
+    let current = previous.as_deref() == Some(plan.bindings.as_bytes());
+    let on_server = plan.socket.as_ref().is_none_or(|_| {
+        plan.keys.entries().all(|(_, key)| {
+            plan.server
+                .iter()
+                .any(|live| live.matches(key) && owned_note(&live.note))
+        }) && !plan.server.iter().any(|live| stale_key(&plan.keys, live))
+    });
+    document["installed"] = json!(true);
+    document["changed"] = json!(!current || !on_server);
+    if current && on_server {
         return Ok(document);
     }
     let summary = format!(
-        "tmt ops hotkeys will:\n  write {} (squad's bindings: prefix {} popup, prefix {} pane{}{})\n  {} {} with the line:\n    {}{}",
+        "tmt ops hotkeys will write {}.\n  For future tmux sessions, add this line to {}:\n    {}{}",
         plan.squad_file.display(),
-        plan.keys.popup,
-        plan.keys.pane,
-        plan.keys
-            .back
-            .as_ref()
-            .map_or(String::new(), |key| format!(", prefix {key} back")),
-        plan.keys
-            .lead
-            .as_ref()
-            .map_or(String::new(), |key| format!(", prefix {key} lead")),
-        if original.is_some() {
-            "add to"
-        } else {
-            "create"
-        },
-        match &plan.resolved {
-            Ok(real) if *real != plan.target => {
-                format!(
-                    "{} (a link; the real file {} is edited)",
-                    plan.target.display(),
-                    real.display()
-                )
-            }
-            _ => plan.target.display().to_string(),
-        },
+        plan.target.display(),
         plan.line,
         if plan.socket.is_some() {
-            "\n  load the bindings into the running tmux server"
+            "\n  Ops will load its generated bindings into the running server."
         } else {
             ""
-        },
+        }
     ) + &skipped_text(&plan.skipped);
     ask(consent, &summary, "Install these tmux hotkeys?")?;
-    // The user's file first: if it cannot be written, nothing changed. Its
-    // line is quiet (`-q`), so squad's own file may follow.
-    let backup = publish(
-        &plan.target,
-        original.as_deref(),
-        &with_line(&without_line(&current, &plan.former_line), &plan.line),
-    )?;
-    let squad_before = read(&plan.squad_file)?;
-    publish(&plan.squad_file, squad_before.as_deref(), &plan.bindings)?;
+    let mut files = Vec::new();
+    for (path, _) in &plan.candidates {
+        if let Some(bytes) = read(path)? {
+            files.push((path.clone(), text(&Some(bytes))));
+        }
+    }
+    let live = plan.socket.as_deref().map(server_keys).transpose()?;
+    let collisions = collisions(&plan.keys, &files, live.as_deref().unwrap_or_default());
+    if !collisions.is_empty() {
+        return Err(taken(&collisions));
+    }
+    if !current {
+        publish(&plan.squad_file, previous.as_deref(), &plan.bindings)?;
+    }
     if let Some(socket) = &plan.socket {
         let squad_file = plan.squad_file.to_string_lossy().into_owned();
         tmux(socket, &["source-file", &squad_file])?;
+        for key in server_keys(socket)?
+            .iter()
+            .filter(|key| stale_key(&plan.keys, key))
+        {
+            unbind(socket, key)?;
+        }
     }
-    let mut document = document;
-    document["installed"] = json!(true);
-    document["changed"] = json!(true);
-    document["backup"] = json!(backup);
     Ok(document)
 }
 
-/// `remove [--yes]`: the owned line from every file that has it, and the
-/// running server's keys that are still squad's own.
+/// Neutralize the generated file and unbind live keys still owned by Ops.
 pub fn remove(core: &Core, config: &Config, consent: Consent) -> Result<Value, SquadError> {
     let plan = plan(core, config, None)?;
-    let owners: Vec<(PathBuf, Vec<u8>)> = plan
-        .candidates
-        .iter()
-        .filter_map(|(path, bytes)| {
-            let bytes = bytes.clone()?;
-            (contains_line(&text(&Some(bytes.clone())), &plan.line)
-                || contains_line(&text(&Some(bytes.clone())), &plan.former_line))
-            .then(|| (path.clone(), bytes))
-        })
-        .collect();
-    let ours: Vec<String> = plan
-        .server
-        .iter()
-        .filter(|(_, note, _)| owned_note(note))
-        .map(|(key, _, _)| key.clone())
-        .collect();
-    if owners.is_empty() && ours.is_empty() {
+    let previous = read_generated(&plan.squad_file)?;
+    let current = previous.as_deref().is_some_and(|bytes| !bytes.is_empty());
+    let ours = plan.server.iter().any(|live| owned_note(&live.note));
+    if !current && !ours {
         return Ok(json!({"removed": [], "unbound": [], "changed": false}));
     }
     let summary = format!(
-        "tmt ops hotkeys will remove the line\n    {}\n  from {}{}",
+        "tmt ops hotkeys will disable {} and unbind its keys on this server.\n  You can remove this line from your tmux configuration:\n    {}",
+        plan.squad_file.display(),
         plan.line,
-        owners
-            .iter()
-            .map(|(path, _)| path.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", "),
-        if ours.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "\n  and unbind prefix {} on the running server",
-                ours.join(", ")
-            )
-        }
     );
     ask(consent, &summary, "Remove these tmux hotkeys?")?;
-    let mut backups = Vec::new();
-    for (path, bytes) in &owners {
-        let kept = without_line(
-            &without_line(&text(&Some(bytes.clone())), &plan.line),
-            &plan.former_line,
-        );
-        backups.push(publish(path, Some(bytes), &kept)?);
+    if current {
+        publish(&plan.squad_file, previous.as_deref(), "")?;
     }
+    let mut unbound = Vec::new();
     if let Some(socket) = &plan.socket {
-        for key in &ours {
-            tmux(socket, &["unbind-key", "-T", "prefix", key])?;
+        for live in server_keys(socket)?
+            .into_iter()
+            .filter(|live| owned_note(&live.note))
+        {
+            unbind(socket, &live)?;
+            unbound.push(live.key);
         }
     }
-    Ok(json!({
-        "removed": owners.iter().map(|(path, _)| path).collect::<Vec<_>>(),
-        "backups": backups,
-        "unbound": ours,
-        "changed": true,
-    }))
+    let removed: Vec<_> = current.then_some(plan.squad_file).into_iter().collect();
+    Ok(json!({"removed": removed, "unbound": unbound, "changed": true}))
 }
 
 /// The executable a generated file records, if any.
 fn recorded(bindings: &str) -> Option<PathBuf> {
-    let start = bindings.find("exec '")? + "exec '".len();
+    let start = bindings
+        .find("# launcher '")
+        .map(|start| start + "# launcher '".len())
+        .or_else(|| bindings.find("exec '").map(|start| start + "exec '".len()))?;
     let end = bindings[start..].find('\'')? + start;
     Some(PathBuf::from(&bindings[start..end]))
 }
@@ -699,35 +589,396 @@ fn recorded(bindings: &str) -> Option<PathBuf> {
 /// `show`: read-only status.
 pub fn report(core: &Core, config: &Config) -> Result<Value, SquadError> {
     let plan = plan(core, config, None)?;
+    let generated = read_generated(&plan.squad_file)?;
+    let former = read(&plan.former_file)?;
     let installed_in: Vec<&PathBuf> = plan
         .candidates
         .iter()
         .filter(|(_, bytes)| {
-            contains_line(&text(bytes), &plan.line)
-                || contains_line(&text(bytes), &plan.former_line)
+            let config = text(bytes);
+            (generated.as_ref().is_some_and(|bytes| !bytes.is_empty())
+                && contains_line(&config, &plan.line))
+                || (former.as_ref().is_some_and(|bytes| !bytes.is_empty())
+                    && contains_line(&config, &plan.former_line))
         })
         .map(|(path, _)| path)
         .collect();
-    let written = read(&plan.squad_file)?
-        .or(read(&plan.former_file)?)
+    let written = generated
+        .or(former)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let executable = written.as_deref().and_then(recorded);
+    let server_keys = plan
+        .server
+        .iter()
+        .filter(|live| owned_note(&live.note))
+        .map(|live| &live.key)
+        .collect::<Vec<_>>();
     Ok(json!({
-        "installed": !installed_in.is_empty(),
+        "installed": !installed_in.is_empty() || !server_keys.is_empty(),
         "sourcedFrom": installed_in,
         "squadFile": plan.squad_file,
         "keys": keys_json(&plan.keys),
         "current": written.as_deref() == Some(plan.bindings.as_str()),
         "executable": executable,
         "executableExists": executable.as_ref().map(|path| path.exists()),
-        "serverKeys": plan
-            .server
-            .iter()
-            .filter(|(_, note, _)| owned_note(note))
-            .map(|(key, _, _)| key)
-            .collect::<Vec<_>>(),
+        "serverKeys": server_keys,
         "skipped": plan.skipped,
     }))
+}
+
+fn invocation_slot(slot: &str) -> &str {
+    if slot == "back" { "return" } else { slot }
+}
+
+pub(crate) fn invoke(core: &Core, config: &Config, slot: &str) -> Result<Value, SquadError> {
+    let driver = KeyDriver::current();
+    if driver == KeyDriver::Hosted {
+        return Err(failed(
+            "SQUAD_ACTION_REFUSED",
+            "Run this key from a tmux or Herdr pane.",
+        ));
+    }
+    let keys = config.driver_keys(driver)?;
+    let action = keys
+        .entries()
+        .find(|(name, _)| invocation_slot(name) == slot)
+        .map(|(_, binding)| &binding.action)
+        .ok_or_else(|| failed("SQUAD_ACTION_REFUSED", "This Ops key is disabled."))?;
+    match action {
+        KeyAction::GoToBoard => panes::go(core),
+        KeyAction::Popup => panes::open_board(core, true),
+        KeyAction::Split => panes::open_board(core, false),
+        KeyAction::Lead => {
+            let squad = crate::member_actions::caller_squad(core, None)?;
+            let outcome = crate::member_actions::jump_lead(core, &squad, config)?;
+            Ok(json!({"hotkeyAction":"lead", "jump":outcome.document}))
+        }
+        KeyAction::Back => {
+            let focus = crate::back::back(core)?;
+            Ok(json!({"hotkeyAction":"back", "pane":focus.map(|focus| focus.pane)}))
+        }
+        KeyAction::Command(argv) => {
+            effects::spawn(argv).map_err(|error| failed("SQUAD_ACTION_FAILED", error))?;
+            Ok(json!({"hotkeyAction":"command"}))
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct KeyObservation {
+    pub driver: KeyDriver,
+    pub pane: Option<String>,
+    pub return_key: Option<String>,
+    pub rows: Vec<KeyRow>,
+    pub settings: DriverKeys,
+    pub configured: bool,
+    pub show_guide: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct KeyRow {
+    pub slot: &'static str,
+    pub label: String,
+    pub description: String,
+    pub taken: bool,
+}
+
+fn name_action(action: &KeyAction) -> &'static str {
+    match action {
+        KeyAction::GoToBoard => "Go to the Ops board",
+        KeyAction::Back => "Back to where I was before z",
+        KeyAction::Popup => "Open the board as a popup",
+        KeyAction::Split => "Open the board beside this pane",
+        KeyAction::Lead => "Go to the squad lead",
+        KeyAction::Command(_) => "Run my command",
+    }
+}
+
+pub(crate) fn observe_driver(core: &Core, driver: KeyDriver) -> Result<KeyObservation, SquadError> {
+    let config = Config::load(core)?;
+    let keys = config.driver_keys(driver)?;
+    let tmux = if driver == KeyDriver::Tmux {
+        effects::tmux_socket().and_then(|socket| {
+            let live = server_keys(&socket).ok()?;
+            let prefix = tmux(&socket, &["show-options", "-gv", "prefix"]).ok()?;
+            Some((live, prefix.trim().to_owned()))
+        })
+    } else {
+        None
+    };
+    let herdr = (driver == KeyDriver::Herdr).then(herdr_keys).flatten();
+    let pane = match driver {
+        KeyDriver::Tmux => std::env::var("TMUX_PANE").ok(),
+        KeyDriver::Herdr => std::env::var("HERDR_PANE_ID").ok(),
+        KeyDriver::Hosted => None,
+    };
+    let mut status = KeyObservation {
+        driver,
+        pane,
+        return_key: None,
+        rows: Vec::new(),
+        settings: keys.clone(),
+        configured: config.has_driver_key_settings(driver),
+        show_guide: false,
+    };
+    for (slot, binding) in keys.entries() {
+        let prefix = tmux
+            .as_ref()
+            .map(|(_, prefix)| prefix.as_str())
+            .or_else(|| {
+                herdr.as_ref().and_then(|document| {
+                    document
+                        .document
+                        .get("keys")?
+                        .as_table_like()?
+                        .get("prefix")?
+                        .as_str()
+                })
+            })
+            .unwrap_or("C-b");
+        let label = if binding.prefix {
+            format!("{prefix} {}", binding.key)
+        } else {
+            binding.key.clone()
+        };
+        let (active, taken, command) = match driver {
+            KeyDriver::Tmux => tmux
+                .as_ref()
+                .and_then(|(keys, _)| keys.iter().find(|key| key.matches(binding)))
+                .map_or((false, false, None), |key| {
+                    let ours = owned_note(&key.note);
+                    (ours, !ours, Some(key.command.clone()))
+                }),
+            KeyDriver::Herdr => herdr.as_ref().map_or((false, false, None), |document| {
+                herdr_binding(document, binding)
+            }),
+            KeyDriver::Hosted => (true, false, None),
+        };
+        if active
+            && (matches!(binding.action, KeyAction::GoToBoard | KeyAction::Back)
+                || driver == KeyDriver::Hosted && binding.action == KeyAction::Popup)
+            && status.return_key.is_none()
+        {
+            status.return_key = Some(label.clone());
+        }
+        let description = match (active, taken, command) {
+            (_, true, Some(command)) => format!("Taken: {command}"),
+            (true, _, Some(command)) => format!("{} · {command}", name_action(&binding.action)),
+            (true, _, _) => name_action(&binding.action).into(),
+            _ => format!("{} · set up", name_action(&binding.action)),
+        };
+        status.rows.push(KeyRow {
+            slot,
+            label,
+            description,
+            taken,
+        });
+    }
+    status.show_guide =
+        !status.configured && (driver == KeyDriver::Hosted || status.return_key.is_none());
+    Ok(status)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SaveKey {
+    pub driver: KeyDriver,
+    pub slot: &'static str,
+    pub binding: Option<DriverKey>,
+    pub before: Box<DriverKeys>,
+    pub jump: Option<String>,
+}
+
+pub(crate) fn save_key(core: &Core, save: &SaveKey) -> Result<Option<String>, SquadError> {
+    let mut config = Config::load(core)?;
+    if config.driver_keys(save.driver)? != *save.before {
+        return Err(failed(
+            "SQUAD_CONFIG_CHANGED",
+            "Terminal keys changed. Reopen the editor to review them.",
+        ));
+    }
+    if let Some(binding) = &save.binding {
+        let taken_keys = match save.driver {
+            KeyDriver::Tmux => {
+                let plan = plan(core, &config, None)?;
+                bound(binding, &plan.files(), &plan.server)
+            }
+            KeyDriver::Herdr => herdr_keys()
+                .and_then(|document| {
+                    let (_, taken, command) = herdr_binding(&document, binding);
+                    taken.then_some(command.unwrap_or_else(|| herdr_chord(binding)))
+                })
+                .into_iter()
+                .collect(),
+            KeyDriver::Hosted => Vec::new(),
+        };
+        if !taken_keys.is_empty() {
+            return Err(taken(&taken_keys));
+        }
+    }
+    config.set_driver_key(
+        save.driver,
+        save.slot,
+        save.binding.as_ref(),
+        save.jump.as_deref(),
+    )?;
+    let instructions = match save.driver {
+        KeyDriver::Tmux => {
+            let plan = plan(core, &config, None)?;
+            let taken_keys = collisions(&plan.keys, &plan.files(), &plan.server);
+            if !taken_keys.is_empty() {
+                return Err(failed(
+                    "SQUAD_HOTKEY_TAKEN",
+                    format!(
+                        "Saved the choice in Ops. Pick a free key before generating bindings: {}.",
+                        taken_keys.join(", ")
+                    ),
+                ));
+            }
+            let previous = read_generated(&plan.squad_file)?;
+            if previous.as_deref() != Some(plan.bindings.as_bytes()) {
+                publish(&plan.squad_file, previous.as_deref(), &plan.bindings)?;
+            }
+            let target = if std::env::var_os("HOME")
+                .is_some_and(|home| PathBuf::from(home).join(".tmux.conf") == plan.target)
+            {
+                "~/.tmux.conf".into()
+            } else {
+                quoted(&plan.target)?
+            };
+            let check = plan.keys.back.as_ref().map_or_else(
+                || "tmux list-keys".into(),
+                |key| {
+                    format!(
+                        "tmux list-keys -T {} {}",
+                        if key.prefix { "prefix" } else { "root" },
+                        key.key
+                    )
+                },
+            );
+            Some(format!(
+                "Add this line to {target} if it is missing:\n{}\nReload: tmux source-file {target}\nCheck: {check}",
+                plan.line,
+            ))
+        }
+        KeyDriver::Herdr => {
+            let launcher = launcher(core.executable(), std::env::var_os("PATH"));
+            let tmt = quoted(&launcher)?;
+            let keys = config.driver_keys(KeyDriver::Herdr)?;
+            let mut block = String::from("# BEGIN tmt ops herdr keys\n");
+            for (slot, binding) in keys.entries() {
+                let chord = herdr_chord(binding);
+                let slot = invocation_slot(slot);
+                // A temporary Herdr command pane gives Core verifiable shell
+                // ancestry. Keep its shell alive until Ops has focused.
+                let command =
+                    toml_edit::Value::from(format!("{tmt} ops hotkeys invoke {slot}; exit $?"));
+                block.push_str(&format!(
+                    "[[keys.command]]\nkey = \"{chord}\"\ntype = \"pane\"\ncommand = {command}\n"
+                ));
+            }
+            block.push_str("# END tmt ops herdr keys");
+            Some(format!(
+                "Review this block for Herdr's configuration. If it replaces a previous Ops return key, remove the old binding first. Run herdr config check and reload Herdr.\n{block}"
+            ))
+        }
+        KeyDriver::Hosted => None,
+    };
+    Ok(instructions)
+}
+
+struct HerdrKeys {
+    document: toml_edit::DocumentMut,
+    managed: Vec<(String, String)>,
+}
+
+fn herdr_keys() -> Option<HerdrKeys> {
+    let path = std::env::var_os("HERDR_CONFIG_PATH")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+                })
+                .map(|directory| directory.join("herdr/config.toml"))
+        })?;
+    path.is_absolute().then_some(())?;
+    let text = fs::read_to_string(path).ok()?;
+    let document = text.parse().ok()?;
+    let mut managed = Vec::new();
+    for (begin, end) in [
+        ("# BEGIN tmt ops herdr keys", "# END tmt ops herdr keys"),
+        (
+            "# BEGIN tmt herdr keys (managed by tmt install herdr)",
+            "# END tmt herdr keys",
+        ),
+    ] {
+        let Some((_, block)) = text.split_once(begin) else {
+            continue;
+        };
+        let Some((block, _)) = block.split_once(end) else {
+            continue;
+        };
+        if let Ok(block) = block.parse::<toml_edit::DocumentMut>() {
+            managed.extend(
+                herdr_commands(&block).map(|(key, command)| (key.to_owned(), command.to_owned())),
+            );
+        }
+    }
+    Some(HerdrKeys { document, managed })
+}
+
+fn herdr_commands(document: &toml_edit::DocumentMut) -> impl Iterator<Item = (&str, &str)> {
+    document
+        .get("keys")
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|keys| keys.get("command"))
+        .and_then(toml_edit::Item::as_array_of_tables)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some((entry.get("key")?.as_str()?, entry.get("command")?.as_str()?)))
+}
+
+fn herdr_binding(config: &HerdrKeys, binding: &DriverKey) -> (bool, bool, Option<String>) {
+    let chord = herdr_chord(binding);
+    let Some(keys) = config
+        .document
+        .get("keys")
+        .and_then(toml_edit::Item::as_table_like)
+    else {
+        return (false, false, None);
+    };
+    if let Some((name, _)) = keys
+        .iter()
+        .find(|(_, value)| value.as_str() == Some(chord.as_str()))
+    {
+        return (false, true, Some(name.replace('_', " ")));
+    }
+    let mut matching = herdr_commands(&config.document).filter(|(key, _)| *key == chord);
+    let Some((_, command)) = matching.next() else {
+        return (false, false, None);
+    };
+    let active = matching.next().is_none()
+        && config
+            .managed
+            .iter()
+            .any(|(key, managed)| key == &chord && managed == command);
+    (active, !active, Some(command.to_owned()))
+}
+
+fn herdr_chord(binding: &DriverKey) -> String {
+    let chord = if let Some(key) = binding.key.strip_prefix("C-") {
+        format!("ctrl+{key}")
+    } else if let Some(key) = binding.key.strip_prefix("M-") {
+        format!("alt+{key}")
+    } else {
+        binding.key.clone()
+    };
+    if binding.prefix {
+        format!("prefix+{chord}")
+    } else {
+        chord
+    }
 }
 
 /// The plan's note on a default key left out because the user binds it.
@@ -739,40 +990,6 @@ fn skipped_text(skipped: &[String]) -> String {
         "\n  leave out the back key, which you already bind ({}); choose one with [tmux] back in ops.toml",
         skipped.join("; ")
     )
-}
-
-/// [`OFFER`] the first time the board opens on tmux without squad's hotkeys
-/// file. A marker in squad's cache keeps it to once; the user's tmux
-/// configuration is neither read nor written.
-pub fn offer_once(config: &Config, tmux: bool) -> Option<&'static str> {
-    let directory = config.path().parent()?;
-    if !tmux
-        || [FILE, FORMER_FILE]
-            .iter()
-            .any(|file| directory.join(file).exists())
-    {
-        return None;
-    }
-    let marker = crate::cache::directory("board")?.join("hotkeys-offered");
-    if fs::symlink_metadata(&marker).is_ok() {
-        return None;
-    }
-    crate::cache::replace(&marker, b"").ok()?;
-    Some(OFFER)
-}
-
-/// [`HERDR_OFFER`] the first time the board opens under Herdr. Only the
-/// marker is written; the Herdr configuration is neither read nor written.
-pub fn herdr_offer_once(herdr: bool) -> Option<&'static str> {
-    if !herdr {
-        return None;
-    }
-    let marker = crate::cache::directory("board")?.join("herdr-keys-offered");
-    if fs::symlink_metadata(&marker).is_ok() {
-        return None;
-    }
-    crate::cache::replace(&marker, b"").ok()?;
-    Some(HERDR_OFFER)
 }
 
 /// Keys another binding already uses, and where to choose others.
@@ -805,13 +1022,30 @@ mod tests {
         );
     }
 
-    fn keys() -> TmuxKeys {
-        TmuxKeys {
-            popup: "S".into(),
-            pane: "B".into(),
+    fn key(key: &str, action: KeyAction) -> DriverKey {
+        DriverKey {
+            key: key.into(),
+            prefix: true,
+            action,
+        }
+    }
+
+    fn keys() -> DriverKeys {
+        DriverKeys {
+            popup: Some(key("S", KeyAction::Popup)),
+            pane: Some(key("B", KeyAction::Split)),
             back: None,
             back_chosen: false,
             lead: None,
+        }
+    }
+
+    fn live(key: &str, note: &str, command: &str) -> LiveKey {
+        LiveKey {
+            prefix: true,
+            key: key.into(),
+            note: note.into(),
+            command: command.into(),
         }
     }
 
@@ -825,18 +1059,24 @@ mod tests {
 
     #[test]
     fn the_default_back_key_gives_way_to_a_user_binding_and_a_chosen_one_does_not() {
-        let default = || TmuxKeys {
-            back: Some("G".into()),
+        let default = || DriverKeys {
+            back: Some(key("G", KeyAction::GoToBoard)),
             ..keys()
         };
-        let mine = |note: &str| vec![("G".to_owned(), note.to_owned(), "copy-mode".to_owned())];
+        let mine = |note: &str| vec![live("G", note, "copy-mode")];
         let mut free = default();
         assert!(give_way(&mut free, &[], &[]).is_empty());
-        assert_eq!(free.back.as_deref(), Some("G"));
+        assert_eq!(
+            free.back.as_ref().map(|binding| binding.key.as_str()),
+            Some("G")
+        );
         // Squad's own earlier binding is not the user's.
         let mut ours = default();
         assert!(give_way(&mut ours, &[], &mine("tmt ops back")).is_empty());
-        assert_eq!(ours.back.as_deref(), Some("G"));
+        assert_eq!(
+            ours.back.as_ref().map(|binding| binding.key.as_str()),
+            Some("G")
+        );
         let mut on_server = default();
         assert_eq!(
             give_way(&mut on_server, &[], &mine("")),
@@ -853,42 +1093,20 @@ mod tests {
             ["prefix G in /h/.tmux.conf: bind G last-window"]
         );
         assert_eq!(in_file.back, None);
-        let mut chosen = TmuxKeys {
+        let mut chosen = DriverKeys {
             back_chosen: true,
             ..default()
         };
         assert!(give_way(&mut chosen, std::slice::from_ref(&file), &[]).is_empty());
-        assert_eq!(chosen.back.as_deref(), Some("G"));
+        assert_eq!(
+            chosen.back.as_ref().map(|binding| binding.key.as_str()),
+            Some("G")
+        );
         assert_eq!(
             collisions(&chosen, &[file], &[]),
             ["prefix G in /h/.tmux.conf: bind G last-window"],
             "install refuses a chosen key the user binds"
         );
-    }
-
-    #[test]
-    fn the_board_offers_the_keys_once_on_tmux_while_none_are_installed() {
-        let root = scratch("offer");
-        let path = root.join("ops.toml");
-        fs::write(&path, "").unwrap();
-        let config = Config::read(path).unwrap();
-        let marker = crate::cache::directory("board")
-            .unwrap()
-            .join("hotkeys-offered");
-        let _ = fs::remove_file(&marker);
-        assert_eq!(offer_once(&config, false), None, "only on tmux");
-        assert!(!marker.exists());
-        fs::write(root.join(FILE), "").unwrap();
-        assert_eq!(
-            offer_once(&config, true),
-            None,
-            "installed keys need no offer"
-        );
-        fs::remove_file(root.join(FILE)).unwrap();
-        assert_eq!(offer_once(&config, true), Some(OFFER));
-        assert_eq!(offer_once(&config, true), None, "once");
-        let _ = fs::remove_file(&marker);
-        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -917,15 +1135,15 @@ mod tests {
     fn generated_bindings_carry_notes_and_one_quoted_launcher() {
         let text = bindings(&keys(), Path::new("/Users/me/.local/bin/tmt")).unwrap();
         assert_eq!(
-            text.lines().skip(1).collect::<Vec<_>>(),
+            text.lines().skip(2).collect::<Vec<_>>(),
             [
                 "bind-key -N \"tmt ops popup\" S display-popup -E -w 90% -h 85% \"exec '/Users/me/.local/bin/tmt' ops ui --popup\"",
                 "bind-key -N \"tmt ops pane\" B split-window -h \"exec '/Users/me/.local/bin/tmt' ops ui\"",
             ]
         );
         let with_back = bindings(
-            &TmuxKeys {
-                back: Some("b".into()),
+            &DriverKeys {
+                back: Some(key("b", KeyAction::Back)),
                 ..keys()
             },
             Path::new("/x/tmt"),
@@ -938,8 +1156,8 @@ mod tests {
         );
         // The lead key passes its own pane, which a run-shell job lacks.
         let with_lead = bindings(
-            &TmuxKeys {
-                lead: Some("J".into()),
+            &DriverKeys {
+                lead: Some(key("J", KeyAction::Lead)),
                 ..keys()
             },
             Path::new("/x/tmt"),
@@ -970,19 +1188,6 @@ mod tests {
     }
 
     #[test]
-    fn the_owned_line_is_added_once_and_removed_alone() {
-        let line = "source-file -q '/c/squad.tmux.conf' # tmt ops hotkeys";
-        let original = "set -g mouse on\n# keep me\nbind r source ~/.tmux.conf";
-        let added = with_line(original, line);
-        assert_eq!(added, format!("{original}\n{line}\n"));
-        assert_eq!(with_line(&added, line), added, "idempotent");
-        assert_eq!(without_line(&added, line), format!("{original}\n"));
-        assert_eq!(with_line("", line), format!("{line}\n"));
-        let similar = format!("{line} extra\n# {line}\n");
-        assert_eq!(without_line(&similar, line), similar, "only the exact line");
-    }
-
-    #[test]
     fn tmux_loads_home_then_xdg_then_dot_config() {
         let home = Path::new("/h");
         assert_eq!(
@@ -1004,13 +1209,9 @@ mod tests {
             "bind S choose-session\nbind -n B send-keys x\nbind-key -T copy-mode S x\nbind-key -r -N \"my note\" B resize-pane -L\n".to_owned(),
         )];
         let server = vec![
-            (
-                "S".to_owned(),
-                "tmt ops popup".to_owned(),
-                "display-popup …".to_owned(),
-            ),
-            ("B".to_owned(), String::new(), "split-window".to_owned()),
-            ("p".to_owned(), String::new(), "previous-window".to_owned()),
+            live("S", "tmt ops popup", "display-popup …"),
+            live("B", "", "split-window"),
+            live("p", "", "previous-window"),
         ];
         let found = collisions(&keys(), &files, &server);
         assert_eq!(
@@ -1024,86 +1225,52 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_configuration_stays_a_link_and_dangling_or_looping_links_refuse() {
+    fn a_direct_key_only_checks_the_direct_key_table() {
+        let keys = DriverKeys {
+            back: Some(DriverKey {
+                key: "M-g".into(),
+                prefix: false,
+                action: KeyAction::GoToBoard,
+            }),
+            ..keys()
+        };
+        let text = bindings(&keys, Path::new("/x/tmt")).unwrap();
+        assert!(text.contains("bind-key -N \"tmt ops back\" -T root M-g run-shell"));
+        let files = [(
+            PathBuf::from("/h/.tmux.conf"),
+            "bind -n M-g last-window".into(),
+        )];
+        assert_eq!(
+            collisions(
+                &keys,
+                &files,
+                &[live("M-g", "someone else's key", "choose-tree")]
+            ),
+            ["root M-g in /h/.tmux.conf: bind -n M-g last-window"]
+        );
+    }
+
+    #[test]
+    fn publishing_generated_keys_does_not_follow_a_link_into_user_config() {
         use std::os::unix::fs::symlink;
         let root = scratch("links");
-        let dotfiles = root.join("dotfiles");
-        fs::create_dir_all(&dotfiles).unwrap();
-        let real = dotfiles.join("tmux.conf");
-        fs::write(&real, "set -g mouse on\n").unwrap();
-        let home = root.join("home");
-        fs::create_dir_all(&home).unwrap();
-        let link = home.join(".tmux.conf");
-        // A relative link through a second link, as dotfile managers make.
-        symlink("dotfiles/tmux.conf", root.join("hop")).unwrap();
-        symlink("../hop", &link).unwrap();
-        let canonical = |path: &Path| fs::canonicalize(path).unwrap();
-        assert_eq!(canonical(&real_path(&link).unwrap()), canonical(&real));
-        assert_eq!(real_path(&real).unwrap(), real);
-        assert_eq!(
-            real_path(&home.join("absent")).unwrap(),
-            home.join("absent")
-        );
+        let user = root.join("tmux.conf");
+        let generated = root.join(FILE);
+        fs::write(&user, "set -g mouse on\n").unwrap();
+        symlink(&user, &generated).unwrap();
 
-        let backup = publish(&link, Some(b"set -g mouse on\n"), "set -g mouse on\nline\n")
-            .unwrap()
-            .unwrap();
+        assert_eq!(
+            publish(&generated, None, "bindings\n").unwrap_err().code,
+            "SQUAD_ACTION_REFUSED"
+        );
+        assert_eq!(fs::read_to_string(&user).unwrap(), "set -g mouse on\n");
         assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink(),
-            "still a link"
-        );
-        assert_eq!(
-            fs::read_to_string(&real).unwrap(),
-            "set -g mouse on\nline\n"
-        );
-        assert_eq!(
-            canonical(backup.parent().unwrap()),
-            canonical(&dotfiles),
-            "backup beside the real file"
-        );
-        assert_eq!(
-            fs::read_dir(&home).unwrap().count(),
-            1,
-            "nothing written beside the link"
-        );
-
-        let dangling = home.join("dangling.conf");
-        symlink(root.join("missing.conf"), &dangling).unwrap();
-        let refused = publish(&dangling, None, "line\n").unwrap_err();
-        assert_eq!(refused.code, "SQUAD_ACTION_REFUSED");
-        assert!(refused.message.contains("--print"), "{}", refused.message);
-        assert!(
-            fs::symlink_metadata(&dangling)
+            fs::symlink_metadata(&generated)
                 .unwrap()
                 .file_type()
                 .is_symlink()
         );
-        assert!(!root.join("missing.conf").exists(), "nothing was created");
-
-        symlink(root.join("loop-b"), root.join("loop-a")).unwrap();
-        symlink(root.join("loop-a"), root.join("loop-b")).unwrap();
-        assert_eq!(
-            real_path(&root.join("loop-a")).unwrap_err().code,
-            "SQUAD_ACTION_REFUSED"
-        );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn an_unwritable_directory_refuses_with_guidance_and_changes_nothing() {
-        let root = scratch("readonly");
-        let path = root.join(".tmux.conf");
-        fs::write(&path, "keep\n").unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
-        let error = publish(&path, Some(b"keep\n"), "keep\nline\n").unwrap_err();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(error.code, "SQUAD_ACTION_FAILED");
-        assert!(error.message.contains("--print"), "{}", error.message);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "keep\n");
-        let _ = fs::remove_dir_all(root);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1117,64 +1284,33 @@ mod tests {
             " S       tmt ops popup\n p       Select the previous window\n",
         ] {
             assert_eq!(
-                parse_keys(notes, commands),
+                parse_keys(true, notes, commands),
                 [
-                    ("B".into(), String::new(), "resize-pane -L".into()),
-                    (
-                        "S".into(),
-                        "tmt ops popup".into(),
+                    live("B", "", "resize-pane -L"),
+                    live(
+                        "S",
+                        "tmt ops popup",
                         "display-popup -E -h \"85%\" -w \"90%\" \"exec '/x y/tmt' ops ui --popup\""
-                            .into()
                     ),
-                    (
-                        "p".into(),
-                        "Select the previous window".into(),
-                        "previous-window".into()
-                    ),
+                    live("p", "Select the previous window", "previous-window"),
                 ]
             );
         }
     }
 
     #[test]
-    fn publication_rechecks_backs_up_byte_for_byte_and_keeps_the_mode() {
+    fn publication_rechecks_the_generated_file_before_replacing_it() {
         let root = scratch("publish");
-        let path = root.join(".tmux.conf");
-        let original = b"set -g mouse on\r\n\xff raw\n".to_vec();
-        fs::write(&path, &original).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        let backup = publish(&path, Some(&original), "new\n").unwrap().unwrap();
-        assert_eq!(fs::read(&backup).unwrap(), original);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        let path = root.join(FILE);
+        let original = format!("{GENERATED}\n# original\n");
+        let replacement = format!("{GENERATED}\n# replacement\n");
+        publish(&path, None, &original).unwrap();
+        publish(&path, Some(original.as_bytes()), &replacement).unwrap();
 
-        let changed = publish(&path, Some(&original), "other\n").unwrap_err();
+        let changed = publish(&path, Some(original.as_bytes()), "").unwrap_err();
         assert_eq!(changed.code, "SQUAD_CONFIG_CHANGED");
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            "new\n",
-            "nothing written"
-        );
-
-        let created = root.join("fresh/.tmux.conf");
-        assert_eq!(
-            publish(&created, None, "line\n").unwrap(),
-            None,
-            "no backup of nothing"
-        );
-        assert_eq!(fs::read_to_string(&created).unwrap(), "line\n");
-        let leftovers = fs::read_dir(&root)
-            .unwrap()
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                name.contains(".tmt-ops-") && !name.contains("backup")
-            })
-            .count();
-        assert_eq!(leftovers, 0, "no temporary files remain");
-        let _ = fs::remove_dir_all(root);
+        assert_eq!(fs::read_to_string(&path).unwrap(), replacement);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 }

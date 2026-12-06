@@ -13,10 +13,17 @@ import type {
 } from './components/message-composer-edit.js';
 import type { CreatorTarget } from './creator-default.js';
 import { CommentExchange, MessageEchoTurn, useMessageEcho } from './thread-panel.js';
+import {
+  ChatAgentPlaceholder,
+  isChatPending,
+  useMessageStates,
+} from './components/agent-activity.js';
+import { recipientId } from './message-recipient.js';
 import { MessageEchoContext } from './message-echo.js';
 import { SendIdentityLine } from './send-identity-line.js';
 import { isChatThread, type ThreadView } from './thread-records.js';
 import { conversationAsks, type ThreadBinding } from './thread-store.js';
+import { TerminalSendCard, type TerminalSends } from './terminal-send-card.js';
 
 /** All chat history is page-visible; only this device's designated thread receives its next turn. */
 export function ChatPanel({
@@ -40,6 +47,7 @@ export function ChatPanel({
   unsaved = false,
   recovery,
   recovered,
+  terminalSends,
   close,
   escape = close,
 }: {
@@ -65,13 +73,73 @@ export function ChatPanel({
   unsaved?: boolean;
   recovery?: ReactNode;
   recovered?: ComposerRecovery;
+  /** The owner's waiting terminal lines (#7184); absent for every other session. */
+  terminalSends?: TerminalSends;
   close(): void;
   escape?(): void;
 }) {
   const chats = useMemo(() => threads.filter(isChatThread), [threads]);
   const own = chats.find((thread) => thread.ref.writer === discussion?.deviceId);
   const legacy = useMemo(() => asks.filter((ask) => !ask.thread), [asks]);
-  const [echoes, echoHost, held] = useMessageEcho(own?.comments ?? [], asks);
+  const [echoes, echoHost, held] = useMessageEcho(own?.comments ?? [], asks, false);
+  const messageStates = useMessageStates();
+  const visibleEchoes = useMemo(() => echoes.filter((echo) => !echo.awaitingRetention), [echoes]);
+  const chatRecords = useMemo(
+    () => [...chats.flatMap((thread) => conversationAsks(thread, asks, true)), ...legacy],
+    [chats, asks, legacy],
+  );
+  // A line an agent asked to type shows once, in the Chat with that agent on this page.
+  const senderSends = useMemo(() => {
+    const agents = new Set(chatRecords.map((record) => record.agent));
+    return (terminalSends?.sends ?? []).filter((send) => agents.has(send.senderId));
+  }, [chatRecords, terminalSends]);
+  type Placeholder = {
+    name: string;
+    at: number;
+    state: 'dispatching' | 'held' | 'accepted';
+    record?: PageAsk;
+  };
+  const placeholders = new Map<string, Placeholder>();
+  function showPlaceholder(id: string, placeholder: Placeholder) {
+    const current = placeholders.get(id);
+    if (!current || placeholder.at >= current.at) placeholders.set(id, placeholder);
+  }
+  for (const record of chatRecords) {
+    if (!isChatPending(record, messageStates?.[record.operationId])) continue;
+    const state =
+      record.state === 'held' || record.state === 'dispatching' ? record.state : 'accepted';
+    showPlaceholder(recipientId(record), {
+      name: record.agentName,
+      at: record.issuedAt,
+      state,
+      record,
+    });
+  }
+  for (const echo of echoes) {
+    if (echo.failure) continue;
+    const message = echo.message;
+    for (const recipient of echo.recipients) {
+      const key = recipientId(recipient);
+      const delivery = echo.deliveries.find((value) => recipientId(value.recipient) === key);
+      // An intent without a state can appear between adoption and dispatch. A live echo still
+      // owns Sending then. Once a state is admitted it owns presentation, including a reply
+      // that beats the send response.
+      if (
+        message &&
+        chatRecords.some(
+          (record) =>
+            record.writer === message.writer &&
+            (!record.intentOnly || !echo.sending) &&
+            (record.operationId === delivery?.operationId ||
+              (recipientId(record) === key && record.messageIds?.includes(message.id))),
+        )
+      )
+        continue;
+      const state = delivery?.state ?? (echo.sending ? 'dispatching' : undefined);
+      if (state !== 'dispatching' && state !== 'held' && state !== 'accepted') continue;
+      showPlaceholder(key, { name: recipient.agentName, at: echo.at, state });
+    }
+  }
   // A stable binding can advance disclosure: attachment readers must dispose and reread then.
   const attachmentScope = discussion?.attachments?.scope?.();
   const today = new Date().toDateString();
@@ -80,14 +148,14 @@ export function ChatPanel({
     void attachmentScope;
     // Called where the verified record will render, so it takes the same day heading.
     const echoTurn = () =>
-      echoes.map((echo) => (
+      visibleEchoes.map((echo) => (
         <Fragment key={echo.local}>
           {dayHeading(echo.at)}
           <MessageEchoTurn echo={echo} writer={discussion?.deviceId} />
         </Fragment>
       ));
     const messageIds = [
-      ...echoes.map((echo) => `echo:${echo.local}`),
+      ...visibleEchoes.map((echo) => `echo:${echo.local}`),
       ...chats.flatMap((thread) => [
         ...thread.comments
           .filter((comment) => !held(comment))
@@ -156,7 +224,7 @@ export function ChatPanel({
         {thread === own && echoTurn()}
       </section>
     ));
-    if (!own && echoes.length > 0)
+    if (!own && visibleEchoes.length > 0)
       history.push(
         <section key={`own:${discussion?.deviceId}`} data-testid="chat-thread">
           {echoTurn()}
@@ -168,7 +236,7 @@ export function ChatPanel({
     chats,
     own,
     legacy,
-    echoes,
+    visibleEchoes,
     held,
     discussion,
     binding,
@@ -237,15 +305,19 @@ export function ChatPanel({
           </MessageEchoContext>
         }
       >
-        {!chats.length && !legacy.length && !echoes.length && !recovery && (
-          <div className="chat-empty">
-            <span aria-hidden="true">○</span>
-            <h3>{text.chatEmpty}</h3>
-            {!archived && !blocked && !!discussion && !recoveryRequired && (
-              <p>{text.chatEmptyHint}</p>
-            )}
-          </div>
-        )}
+        {!chats.length &&
+          !legacy.length &&
+          !visibleEchoes.length &&
+          !placeholders.size &&
+          !recovery && (
+            <div className="chat-empty">
+              <span aria-hidden="true">○</span>
+              <h3>{text.chatEmpty}</h3>
+              {!archived && !blocked && !!discussion && !recoveryRequired && (
+                <p>{text.chatEmptyHint}</p>
+              )}
+            </div>
+          )}
         {history}
         {legacy.length > 0 && (
           <AskPanel
@@ -257,6 +329,21 @@ export function ChatPanel({
             inline
           />
         )}
+        {senderSends.map((send) => (
+          <TerminalSendCard
+            key={send.sendId}
+            send={send}
+            answer={terminalSends!.answer}
+            now={terminalSends!.now}
+          />
+        ))}
+        <div className="chat-agent-tail">
+          {[...placeholders.entries()]
+            .sort(([, left], [, right]) => left.at - right.at)
+            .map(([key, placeholder]) => (
+              <ChatAgentPlaceholder key={key} recipient={key} {...placeholder} />
+            ))}
+        </div>
       </ConversationWindow>
     </ConversationPresentation>
   );

@@ -1,8 +1,10 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openCard } from '../test/comments-region.js';
 import { pageAction } from '../test/page-actions.js';
 import { rgb, tokens } from './tokens.js';
 import { expectAnswered, openAnsweredQuestion } from './question-line.js';
+import { chooseTheme } from '../test/shell-menu.js';
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -531,6 +533,8 @@ test('removed markup leaves a normal annotation accessible in Comments', async (
   await run(page, 'change', '<p>The question was removed.</p>');
   await expect(page.locator('.question-group-card')).toHaveCount(0);
   await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
+  // Comments opens to its cards (#7089); the annotation's card opens it.
+  await openCard(page);
   await expect(page.getByTestId('comment-thread')).toContainText('Which heading should we use?');
   expect((await run(page, 'proof')).sends).toHaveLength(1);
 });
@@ -543,8 +547,7 @@ for (const width of [1440, 390])
       }) => {
         await page.setViewportSize({ width, height: 900 });
         const card = await mount(page, { other: true, darkPage });
-        if (theme === 'dark')
-          await (await pageAction(page.locator('#ask-page-fixture'), 'Theme: Dark')).click();
+        if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
         const frame = page.frameLocator('#ask-page-fixture iframe');
         await expect(frame.locator('html')).toHaveAttribute('data-theme', theme);
         // The cards take the scheme the page paints, whatever the app theme (#4081).
@@ -611,12 +614,14 @@ for (const width of [1440, 390])
         await sendButton.press('Tab');
         await page.keyboard.press('Shift+Tab');
         await expect(sendButton).toBeFocused();
-        // One focus frame (#3998): the filled button's own border takes the focus edge, no outline.
+        await expect(sendButton).toHaveCSS('outline-style', 'solid');
         await expect(sendButton).toHaveCSS(
-          'border-top-color',
-          rgb(tokens.browser.color['selected-text'][scheme]),
+          'outline-color',
+          rgb(tokens.browser.color.focus[scheme]),
         );
-        await expect(sendButton).toHaveCSS('outline-style', 'none');
+        await expect(sendButton).toHaveCSS('outline-width', '2px');
+        await expect(sendButton).toHaveCSS('outline-offset', '2px');
+        await expect(sendButton).toHaveCSS('box-shadow', 'none');
         await send(page);
         await expect(card.locator('.question-controls')).toHaveCSS(
           'background-color',

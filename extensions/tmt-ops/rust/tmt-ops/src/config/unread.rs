@@ -90,7 +90,6 @@ impl Config {
         actor: &str,
         completed: &BTreeMap<String, u64>,
     ) -> Result<(), SquadError> {
-        let _migration = crate::migration::config_write_guard(&self.path)?;
         let mut saved = None;
         let outcome = self.state_document()?.update(|_| {
             let mut current = Self::read(self.path.clone())?;

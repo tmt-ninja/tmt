@@ -245,6 +245,7 @@ fn claude_pid_must_name_the_main_provider_when_present() {
     ];
     for (case, form) in refused {
         let fixture = Fixture::new(&format!("claude-pid-refused-{}", case.replace(' ', "-")));
+        fixture.stamp_driver_ops();
         let record = fixture.approve();
         bind(&fixture, record);
         let mut claude = SteppedProvider::start(&fixture, "claude", "claude-steps");
@@ -263,6 +264,7 @@ fn claude_pid_must_name_the_main_provider_when_present() {
     }
     for case in ["absent", "equal"] {
         let fixture = Fixture::new(&format!("claude-pid-{case}"));
+        fixture.stamp_driver_ops();
         let record = fixture.approve();
         bind(&fixture, record);
         let mut claude = SteppedProvider::start(&fixture, "claude", "claude-steps");

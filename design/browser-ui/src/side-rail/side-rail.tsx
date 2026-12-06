@@ -1,0 +1,290 @@
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type KeyboardEventHandler,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+  type SyntheticEvent,
+} from 'react';
+import { X } from 'lucide-react';
+import { BrowserIconAction } from '../icon-action.js';
+import { admitsOverlayEscape, restoreOverlayFocus } from '../overlay.js';
+import { BrowserTabs, type BrowserTab, type BrowserTabSelectReason } from '../tabs.js';
+import './side-rail.css';
+
+export interface BrowserSideRailItem {
+  id: string;
+  /** The control's name and its tooltip's first line. */
+  label: string;
+  /** The phone bar's visible name under the icon when `label` says more, such as a count the badge
+   * already shows; `label` by default. */
+  shortLabel?: string;
+  /** A second tooltip line, such as what a command sends. */
+  help?: string;
+  icon: ReactNode;
+  /** A small number over the icon, such as open comment threads; zero draws none. */
+  count?: number;
+  /** A dot over the icon for something unseen; the host puts the words in `label`. */
+  attention?: boolean;
+  /** A toggle, such as Selection. */
+  pressed?: boolean;
+  /** A panel opener: the panel's id and whether it shows this item's tab. */
+  controls?: string;
+  expanded?: boolean;
+  disabled?: boolean;
+  busy?: boolean;
+  ariaKeyShortcuts?: string;
+  buttonRef?: Ref<HTMLButtonElement>;
+  onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
+  onActivate(event: MouseEvent<HTMLButtonElement>): void;
+}
+
+export interface BrowserSideRailProps {
+  /** The group's name, such as "Page tools". */
+  label: string;
+  items: readonly BrowserSideRailItem[];
+  /** A host note beside one item, such as Selection's hint while it is pressed. The host names the
+   * item while the note can apply and gives `content` only while it does: the item's status region
+   * is mounted empty first, so the note is announced when it arrives. */
+  callout?: { item: string; content?: ReactNode };
+  /** A host control after the items, such as the page's More menu: the column's foot on a wide
+   * window, the phone bar's last item. A trigger built on the icon action takes the rail's look. */
+  end?: ReactNode;
+  /** The box that makes room for the rail, for a page hosted inside another surface (a page in a
+   * drawer); absent, the shell around the rail. It may return null until that box is mounted. */
+  scope?(): HTMLElement | null;
+}
+
+// Tooltips open toward the page, beside the column (m1); over the phone's bar, above its buttons.
+const START = { side: 'start' } as const;
+const ABOVE = { side: 'above' } as const;
+
+const marks = new WeakMap<Element, Map<string, number>>();
+/** Holds `name` on `target` until the returned release; the attribute goes with the last holder, so
+ * two rails or panels in one scope never clear each other's mark. */
+function hold(target: Element, name: string): () => void {
+  let held = marks.get(target);
+  if (!held) marks.set(target, (held = new Map()));
+  held.set(name, (held.get(name) ?? 0) + 1);
+  target.setAttribute(name, '');
+  return () => {
+    const left = (held.get(name) ?? 1) - 1;
+    if (left > 0) return void held.set(name, left);
+    held.delete(name);
+    target.removeAttribute(name);
+  };
+}
+
+/** Marks the scope while `on`, so it keeps its content clear of the rail (and a shell its bar and
+ * page clear of a pushing panel). The scope is the host's box when it names one, else the shell
+ * around the rail; a rail with neither marks nothing, and never a shell it is only nested in. */
+function useScopeMark(
+  node: HTMLElement | null,
+  name: string,
+  on: boolean,
+  scope: (() => HTMLElement | null) | undefined,
+) {
+  useLayoutEffect(() => {
+    if (!node || !on) return;
+    const target = scope ? scope() : node.closest<HTMLElement>('.tmt-ui-shell');
+    return target ? hold(target, name) : undefined;
+  }, [node, name, on, scope]);
+}
+
+/** The page's own tools along the window's end edge (#7026): a 56px column on a wide window, a bar
+ * of labelled buttons along the bottom on a phone. Order, state and activation belong to the host. */
+export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSideRailProps) {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  useScopeMark(node, 'data-side-rail', true, scope);
+  // The column's tips open toward the page; the phone bar's open above its buttons.
+  // Its shape follows a media or a stage's container query, so it is read from the rail itself.
+  const [bar, setBar] = useState(false);
+  useLayoutEffect(() => {
+    if (!node) return;
+    const read = () => setBar(getComputedStyle(node).flexDirection === 'row');
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+  return (
+    <div ref={setNode} className="tmt-side-rail" role="group" aria-label={label}>
+      {items.map((item) => (
+        <div key={item.id} className="tmt-side-rail-item" data-id={item.id}>
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={item.label}
+            tooltipLabel={item.help ? `${item.label}\n${item.help}` : undefined}
+            tooltipPlacement={bar ? ABOVE : START}
+            ariaKeyShortcuts={item.ariaKeyShortcuts}
+            {...(item.controls
+              ? { expanded: item.expanded === true, controls: item.controls }
+              : { pressed: item.pressed })}
+            disabled={item.disabled}
+            busy={item.busy}
+            buttonRef={item.buttonRef}
+            onKeyDown={item.onKeyDown}
+            icon={
+              <>
+                {item.icon}
+                {/* The phone bar shows each name under its icon; the button's name already says it. */}
+                <span className="tmt-side-rail-label" aria-hidden="true">
+                  {item.shortLabel ?? item.label}
+                </span>
+                {item.count !== undefined && item.count > 0 && (
+                  <span className="tmt-side-rail-count" aria-hidden="true">
+                    {item.count > 99 ? '99+' : item.count}
+                  </span>
+                )}
+                {item.attention && (
+                  <span
+                    className="tmt-ui-attention-dot tmt-side-rail-dot"
+                    data-placement="overlay"
+                    aria-hidden="true"
+                  />
+                )}
+              </>
+            }
+            onActivate={item.onActivate}
+          />
+          {callout?.item === item.id && (
+            <div role="status">
+              {callout.content !== undefined && callout.content !== null && (
+                <div className="tmt-side-rail-callout">{callout.content}</div>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+      {end !== undefined && end !== null && (
+        <div className="tmt-side-rail-item tmt-side-rail-end">{end}</div>
+      )}
+    </div>
+  );
+}
+
+export type BrowserSidePanelDismissReason = 'escape' | 'close';
+
+export interface BrowserSidePanelRegion {
+  /** A line under the tabs, such as who reads this conversation. */
+  caption?: ReactNode;
+  body: ReactNode;
+  /** Pinned under the body, such as a composer. */
+  footer?: ReactNode;
+}
+
+export interface BrowserSidePanelProps {
+  /** The id the rail's openers name in `controls`. */
+  id: string;
+  open: boolean;
+  /** The tab list's name, such as "Discussion". */
+  label: string;
+  tabs: readonly BrowserTab[];
+  current: string;
+  onTab(
+    id: string,
+    reason: BrowserTabSelectReason,
+    event: KeyboardEvent<HTMLButtonElement> | MouseEvent<HTMLButtonElement>,
+  ): void;
+  closeLabel: string;
+  onDismiss(reason: BrowserSidePanelDismissReason, event: SyntheticEvent): void;
+  /** Where focus goes on close when the control that opened the panel is gone. */
+  focusFallback?(): HTMLElement | null;
+  /** The rail's scope (see `BrowserSideRailProps.scope`): a hosted page's panel lies over it. */
+  scope?(): HTMLElement | null;
+  /** Each tab's region. Every tab stays mounted, so a draft or a scroll position survives a switch. */
+  children(tab: BrowserTab): BrowserSidePanelRegion;
+}
+
+/** The rail's panel (#7026): Chat and comments as tabs in one 384px region. From 1280px it pushes
+ * the page and its bar; narrower it lies over the page; on a phone it is a sheet over the bottom
+ * bar. Non-modal: no trap, no inert page; Escape and Close end it and focus returns to its opener. */
+export function BrowserSidePanel({
+  id,
+  open,
+  label,
+  tabs,
+  current,
+  onTab,
+  closeLabel,
+  onDismiss,
+  focusFallback,
+  scope,
+  children,
+}: BrowserSidePanelProps) {
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  const latest = useRef({ focusFallback });
+  latest.current = { focusFallback };
+  useScopeMark(node, 'data-side-panel', open, scope);
+  useLayoutEffect(() => {
+    if (!open || !node) return;
+    const document = node.ownerDocument;
+    const origin = document.activeElement;
+    // Focus starts on the selected tab, the panel's first control, unless the host already moved it
+    // into the panel, as a new thread's field does.
+    if (!node.contains(document.activeElement))
+      node.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({
+        preventScroll: true,
+      });
+    return () => {
+      const active = document.activeElement;
+      // A non-modal region never reclaims focus the person already moved into the page.
+      if (!active || active === document.body || node.contains(active))
+        restoreOverlayFocus(origin, latest.current.focusFallback);
+    };
+  }, [open, node]);
+  return (
+    <aside
+      ref={setNode}
+      id={id}
+      className="tmt-side-panel"
+      hidden={!open}
+      aria-label={label}
+      onKeyDown={(event) => {
+        if (
+          !open ||
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          !admitsOverlayEscape(event)
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        onDismiss('escape', event);
+      }}
+    >
+      <span className="tmt-side-panel-grip" aria-hidden="true" />
+      <BrowserTabs
+        label={label}
+        tabs={tabs}
+        selected={current}
+        onSelect={onTab}
+        variant="flat"
+        status={
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={closeLabel}
+            icon={<X />}
+            onActivate={(event) => onDismiss('close', event)}
+          />
+        }
+      >
+        {(tab) => {
+          const region = children(tab);
+          return (
+            <div className="tmt-side-panel-region">
+              {region.caption && <div className="tmt-side-panel-caption">{region.caption}</div>}
+              <div className="tmt-side-panel-body">{region.body}</div>
+              {region.footer && <div className="tmt-side-panel-footer">{region.footer}</div>}
+            </div>
+          );
+        }}
+      </BrowserTabs>
+    </aside>
+  );
+}

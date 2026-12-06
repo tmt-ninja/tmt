@@ -29,18 +29,31 @@ fn close(app: &mut App) {
 
 #[test]
 fn shell_prefixes_preserve_the_command_for_every_alias() {
-    for (text, command) in [
-        ("! pwd", "pwd"),
-        ("!! pwd", "pwd"),
-        ("！ pwd", "pwd"),
-        ("！！ pwd", "pwd"),
-        ("!printf  hi ", "printf  hi "),
+    use RunVisibility::{Private, Public};
+    for (text, visibility, command) in [
+        ("! pwd", Public, "pwd"),
+        ("!! pwd", Private, "pwd"),
+        ("！ pwd", Public, "pwd"),
+        ("！！ pwd", Private, "pwd"),
+        ("!printf  hi ", Public, "printf  hi "),
+        (
+            "\n  \n  !! cd dir\n\tprintf ok\n",
+            Private,
+            "cd dir\n\tprintf ok\n",
+        ),
+        ("!", Public, ""),
     ] {
-        assert_eq!(shell_prefix(text), Some(command));
+        assert_eq!(
+            shell_prefix(text),
+            Some(ShellDraft {
+                visibility,
+                command
+            })
+        );
     }
     assert_eq!(shell_prefix("ordinary ! pwd"), None);
+    assert_eq!(shell_prefix("first line\n! pwd"), None);
     assert_eq!(shell_prefix(""), None);
-    assert_eq!(shell_prefix("!"), Some(""));
 }
 
 #[test]
@@ -1050,7 +1063,7 @@ fn colab_link_and_exact_source_context_survive_composer_reader_and_tab_transitio
     assert_eq!(quote.range, 0..url.len());
     assert_eq!(quote.text, url);
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    for tab in ['1', '2'] {
+    for tab in ['2', '1'] {
         app.key(KeyEvent::new(KeyCode::Char(tab), KeyModifiers::NONE));
         draw(&mut app, 100, 36);
         if tab == '2' {

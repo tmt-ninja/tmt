@@ -18,6 +18,8 @@ export interface RendererHandlers {
   ): void;
   onTaskCheckbox?: RendererOptions['onTaskCheckbox'];
   onAnnotate(): void;
+  /** A plain press in the frame's content (#7266). */
+  onContentClick?(): void;
   onToggleSelectionMode(): void;
   onKey(key: Parameters<NonNullable<RendererOptions['onKey']>>[0]): void;
   onOpenThread(id: string): void;
@@ -53,7 +55,7 @@ export function usePageRenderer({
   setState,
   toolbar,
   workBandSize = 0,
-  dockReserve = 0,
+  viewportBottom,
   anchor,
   layers,
   handlers,
@@ -72,8 +74,9 @@ export function usePageRenderer({
   setState(state: RenderState | 'loading'): void;
   toolbar: RefObject<HTMLElement | null>;
   workBandSize?: number;
-  /** Window space at the bottom the Chat FAB group covers; a page's modal stays above it (#6090). */
-  dockReserve?: number;
+  /** Window space at the bottom the page's tools cover, read when the page places a modal: a page's
+   * modal stays above it (#6090; a phone's bottom bar since #7026). */
+  viewportBottom?: () => number;
   /** The element a shell item opened the page at. */
   anchor: string | undefined;
   layers: RendererLayers;
@@ -104,11 +107,11 @@ export function usePageRenderer({
   const [rendererMounts, setRendererMounts] = useState(0);
   const bandSize = useRef(workBandSize);
   bandSize.current = workBandSize;
-  const reserve = useRef(dockReserve);
-  reserve.current = dockReserve;
+  const bottom = useRef(viewportBottom);
+  bottom.current = viewportBottom;
   useEffect(() => {
     renderer.current?.resize();
-  }, [workBandSize, dockReserve, renderer]);
+  }, [workBandSize, renderer]);
   const current = useRef(handlers);
   current.current = handlers;
   const designSystems = useRef(designSystem);
@@ -220,16 +223,21 @@ export function usePageRenderer({
           ? (host.current?.parentElement?.querySelector<HTMLElement>('.html-outline')
               ?.offsetHeight ?? 0)
           : 0,
-      viewportBottom: () => reserve.current,
+      revealChrome: () =>
+        [toolbar.current, host.current?.parentElement?.querySelector('.html-outline')].filter(
+          (element): element is HTMLElement => !!element,
+        ),
+      viewportBottom: () => bottom.current?.() ?? 0,
       taskCheckboxes: !!current.current.onTaskCheckbox,
-      onTaskCheckbox: (source, ordinal, anchor) =>
-        current.current.onTaskCheckbox?.(source, ordinal, anchor),
+      onTaskCheckbox: (source, ordinal, anchor, precedingOutline) =>
+        current.current.onTaskCheckbox?.(source, ordinal, anchor, precedingOutline),
       onSelection: (_value, quote, rect) => current.current.onSelection(quote, rect),
       onAnchors: (ids, checked = false) => {
         setResolved(ids);
         setAnchorsChecked(checked);
       },
       onAnnotate: () => current.current.onAnnotate(),
+      onContentClick: () => current.current.onContentClick?.(),
       onToggleSelectionMode: () => current.current.onToggleSelectionMode(),
       onKey: (key) => current.current.onKey(key),
       onOpenThread: (id) => current.current.onOpenThread(id),

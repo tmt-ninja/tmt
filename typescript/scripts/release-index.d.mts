@@ -1,3 +1,4 @@
+export const RELEASE_TARGETS: readonly string[];
 export const RELEASE_RECORD: string;
 export const RECORD_LIMIT: number;
 export const POINTER_LIMIT: number;
@@ -35,7 +36,7 @@ export interface RecordInput {
 export function validateReleaseRecord(record: unknown): ReleaseRecord;
 export function parseReleaseRecord(bytes: Buffer | string): ReleaseRecord;
 export function parseChannelPointer(bytes: Buffer | string): ChannelPointer;
-export function createReleaseRecord(input: RecordInput): ReleaseRecord;
+export function createReleaseRecord(input: RecordInput, options?: { historical?: boolean }): ReleaseRecord;
 export function releaseRecordBytes(record: ReleaseRecord): Buffer;
 export function verifyReleaseRecord(
   input: RecordInput & { recordBytes: Buffer | string }

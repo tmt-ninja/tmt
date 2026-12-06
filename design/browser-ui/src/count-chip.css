@@ -8,7 +8,7 @@
   min-height: 28px;
   padding: 0 var(--tmt-ui-space-s) 0 10px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-badge);
   background: var(--tmt-ui-surface-command);
   color: var(--tmt-ui-color-text);
   font: 500 var(--tmt-ui-header-action-size) / 1 var(--tmt-ui-font-body);
@@ -56,7 +56,7 @@
   display: inline-block;
   min-width: 20px;
   padding: 3px 5px;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-badge);
   background: var(--tmt-ui-surface-hover);
   color: inherit;
   font: 500 var(--tmt-ui-caption-size) / 1 var(--tmt-ui-font-mono);

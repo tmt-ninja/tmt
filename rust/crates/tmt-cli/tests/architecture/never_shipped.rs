@@ -326,27 +326,11 @@ fn generator(
     let release = declared_path(root, entry, "releaseScript")?;
     let variable = text(entry, "variable")?;
     text(entry, "reason")?;
-    let hosted = variable == "TMT_COLAB_HOSTING_DIR";
-    let (include_site, generator_file, input_directory, output_file) = if hosted {
-        (
-            "src/hosting.rs",
-            "build/hosting.rs",
-            "dist-hosted",
-            "/colab_hosting.rs",
-        )
-    } else {
-        (
-            "src/assets.rs",
-            "build/assets.rs",
-            "dist",
-            "/colab_assets.rs",
-        )
-    };
-    if site != crate_dir.join(include_site)
-        || generated != crate_dir.join(generator_file)
+    if site != crate_dir.join("src/assets.rs")
+        || generated != crate_dir.join("build/assets.rs")
         || build != crate_dir.join("build.rs")
-        || (!hosted && variable != "TMT_COLAB_APP_DIR")
-        || directory != package.join(input_directory)
+        || variable != "TMT_COLAB_APP_DIR"
+        || directory != package.join("dist")
         || release != root.join("scripts/build-native-artifact.sh")
         || !package.join("package.json").is_file()
     {
@@ -355,18 +339,11 @@ fn generator(
     for input in [&site, &generated, &build, &directory, &package, &release] {
         protect(declarations, input)?;
     }
-    if hosted {
-        protect(declarations, &crate_dir.join("src/browser_policy.rs"))?;
-        protect(
-            declarations,
-            &root.join("extensions/tmt-remote/rust/tmt-remote/assets/remote-v1.js"),
-        )?;
-    }
     let expression = text(entry, "expression")?
         .parse::<TokenStream>()
         .map_err(|e| e.to_string())?
         .to_string();
-    let expected = format!("concat!(env!(\"OUT_DIR\"), {output_file:?})")
+    let expected = "concat!(env!(\"OUT_DIR\"), \"/colab_assets.rs\")"
         .parse::<TokenStream>()
         .unwrap()
         .to_string();
@@ -375,23 +352,6 @@ fn generator(
     }
     let script = fs::read_to_string(&release).map_err(|e| e.to_string())?;
     let lines: Vec<_> = script.lines().map(str::trim).collect();
-    let reset = lines
-        .iter()
-        .position(|line| *line == "unset TMT_COLAB_HOSTING_DIR");
-    let product_block = lines
-        .iter()
-        .position(|line| line.starts_with("if [ \"$product\" ="));
-    if lines
-        .iter()
-        .filter(|line| **line == "unset TMT_COLAB_HOSTING_DIR")
-        .count()
-        != 1
-        || reset
-            .zip(product_block)
-            .is_none_or(|(reset, block)| reset >= block)
-    {
-        return Err("canonical hosted release reset drift".into());
-    }
     let pin = format!("{variable}=\"$repo/{}\"", relative(root, &directory)?);
     let assignments: Vec<_> = lines
         .iter()
@@ -402,11 +362,8 @@ fn generator(
         })
         .collect();
     let exported = format!("export {variable}");
-    let build_command = if hosted {
-        "corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build:hosted 1>&2"
-    } else {
-        "corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build 1>&2"
-    };
+    let build_command =
+        "corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build 1>&2";
     let position = |expected: &str| {
         let mut found = lines
             .iter()
@@ -425,17 +382,8 @@ fn generator(
     {
         return Err("canonical release directory pin drift".into());
     }
-    if hosted {
-        let firebase = "corepack pnpm@10.33.0 --filter @tmt/remote-client --fail-if-no-match exec vp build --config vite.firebase.config.ts 1>&2";
-        if position(firebase)
-            .zip(position(build_command))
-            .is_none_or(|(firebase, hosted)| firebase >= hosted)
-        {
-            return Err("canonical hosted release build order drift".into());
-        }
-    }
     // One deliberately exact, small forwarding owner. New variables/calls require reviewed proof.
-    let expected_build = "#[path = \"src/app_inventory.rs\"]\nmod app_inventory;\n#[path = \"build/assets.rs\"]\nmod assets;\n#[path = \"src/browser_policy.rs\"]\nmod browser_policy;\n#[path = \"build/hosting.rs\"]\nmod hosting;\n\nfn main() {\n    println!(\"cargo:rerun-if-env-changed=TMT_COLAB_APP_DIR\");\n    println!(\"cargo:rerun-if-env-changed=TMT_COLAB_HOSTING_DIR\");\n    let output =\n        std::path::PathBuf::from(std::env::var_os(\"OUT_DIR\").expect(\"Cargo supplies OUT_DIR\"));\n    let directory = std::env::var_os(\"TMT_COLAB_APP_DIR\").map(std::path::PathBuf::from);\n    let inputs = assets::generate(directory.as_deref(), &output)\n        .unwrap_or_else(|error| panic!(\"Colab app build is unavailable: {error}\"));\n    for input in inputs {\n        println!(\"cargo:rerun-if-changed={}\", input.display());\n    }\n    let hosted = std::env::var_os(\"TMT_COLAB_HOSTING_DIR\").map(std::path::PathBuf::from);\n    let sdk = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\"))\n        .join(\"../../../tmt-remote/rust/tmt-remote/assets/remote-v1.js\");\n    let client = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\"))\n        .join(\"../../../tmt-remote/typescript/remote-client\");\n    let declaration =\n        std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"../../firestore/declaration.json\");\n    let inputs = hosting::generate(hosted.as_deref(), &sdk, &client, &declaration, &output)\n        .unwrap_or_else(|error| panic!(\"Colab hosted build is unavailable: {error}\"));\n    for input in inputs {\n        println!(\"cargo:rerun-if-changed={}\", input.display());\n    }\n}\n";
+    let expected_build = "#[path = \"src/app_inventory.rs\"]\nmod app_inventory;\n#[path = \"build/assets.rs\"]\nmod assets;\n\nfn main() {\n    println!(\"cargo:rerun-if-env-changed=TMT_COLAB_APP_DIR\");\n    let output =\n        std::path::PathBuf::from(std::env::var_os(\"OUT_DIR\").expect(\"Cargo supplies OUT_DIR\"));\n    let directory = std::env::var_os(\"TMT_COLAB_APP_DIR\").map(std::path::PathBuf::from);\n    let inputs = assets::generate(directory.as_deref(), &output)\n        .unwrap_or_else(|error| panic!(\"Colab app build is unavailable: {error}\"));\n    for input in inputs {\n        println!(\"cargo:rerun-if-changed={}\", input.display());\n    }\n}\n";
     if fs::read_to_string(&build).map_err(|e| e.to_string())? != expected_build {
         return Err("canonical generator forwarding drift".into());
     }
@@ -917,12 +865,8 @@ fn check_map(root: &Path, metadata: &Value, map: &Value) -> GuardResult<()> {
         if roots.is_empty() && generated.is_empty() {
             continue;
         }
-        if generated.len() > 2
-            || (generated.len() == 2
-                && (text(&generated[0], "variable")? != "TMT_COLAB_APP_DIR"
-                    || text(&generated[1], "variable")? != "TMT_COLAB_HOSTING_DIR"))
-        {
-            return Err("only the canonical native and hosted generators are permitted".into());
+        if generated.len() > 1 {
+            return Err("only the canonical mounted app generator is permitted".into());
         }
         let package_name = text(component, "package")?;
         let matches: Vec<_> = packages

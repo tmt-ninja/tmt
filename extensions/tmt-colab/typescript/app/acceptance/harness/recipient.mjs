@@ -10,6 +10,7 @@
 // Usage: recipient.mjs <tmt-executable> <log-path> [gate-dir|-] [claude|codex] [stop-gate-dir|-]
 // The optional provider fixture executes the installed hook in an isolated world.
 // A gate directory parks the reply until `<gate>/<requestId>.release` exists.
+// A nonempty release file supplies the reply text for that isolated test.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -70,11 +71,12 @@ async function answer(source, requestId, identityId, receipt, message, extra = {
     ...extra,
   });
   if (!receipt) return log({ event: 'failure', stage: 'receipt', requestId });
+  let body = `ask-reply:${digest.slice(0, 16)}`;
   if (gateDirectory) {
-    while (!fs.existsSync(`${gateDirectory}/${requestId}.release`))
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    const release = path.join(gateDirectory, `${requestId}.release`);
+    while (!fs.existsSync(release)) await new Promise((resolve) => setTimeout(resolve, 20));
+    body = fs.readFileSync(release, 'utf8') || body;
   }
-  const body = `ask-reply:${digest.slice(0, 16)}`;
   const reply = await run(['reply', requestId, '--receipt', receipt, '--stdin', '--json'], body);
   log({
     event: reply.code === 0 ? 'replied' : 'failure',

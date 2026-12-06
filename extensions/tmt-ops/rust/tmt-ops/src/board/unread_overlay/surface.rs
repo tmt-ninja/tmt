@@ -96,13 +96,16 @@ impl Overlay {
                 );
                 if truncated {
                     lines.push(caption(
-                        "◌ answer truncated · full text in the agent's pane",
+                        &format!(
+                            "{} answer truncated · full text in the agent's pane",
+                            tmt_cli_style::mark::Mark::Warning.glyph(app.glyphs)
+                        ),
                         look,
                     ));
                 }
             }
             Text::Waiting => lines.push(caption("Loading answers…", look)),
-            Text::Failed => lines.push(caption("✗ Answers unavailable · r retry", look)),
+            Text::Failed => lines.push(caption("✕ Answers unavailable · r retry", look)),
             Text::Missing => lines.push(caption("○ answer not loaded · open it in chat", look)),
             Text::Unavailable => lines.push(caption("○ reply text unavailable", look)),
         }
@@ -146,7 +149,7 @@ impl Overlay {
             let preview = match self.text(actor, answer) {
                 Text::Found { text, .. } => first_line(text),
                 Text::Waiting => "Loading answers…".into(),
-                Text::Failed => "✗ Answers unavailable · r retry".into(),
+                Text::Failed => "✕ Answers unavailable · r retry".into(),
                 Text::Missing => "○ answer not loaded".into(),
                 Text::Unavailable => "○ reply text unavailable".into(),
             };
@@ -196,7 +199,7 @@ impl Overlay {
         }
         if lines.is_empty() {
             let label = if self.page_failed {
-                "✗ Older answers unavailable · r retry"
+                "✕ Older answers unavailable · r retry"
             } else if self.more {
                 "Loading older answers…"
             } else {
@@ -421,7 +424,7 @@ impl Overlay {
                 frame.buffer_mut(),
                 areas.status,
                 Line::styled(
-                    "✗ Older answers unavailable · r retry",
+                    "✕ Older answers unavailable · r retry",
                     look.role(Role::Blocked),
                 ),
             );

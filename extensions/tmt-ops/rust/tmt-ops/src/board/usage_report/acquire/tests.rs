@@ -364,7 +364,7 @@ fn skewed_batch_clocks_keep_the_all_row_total_and_activity_on_one_cut() {
             since: range,
             result: Ok(report),
         });
-        app.shell.tab = OpsTab::Digest;
+        app.shell.tab = OpsTab::Activity;
         app.workspace.selected = Some(OpsTarget::DigestAll);
         app.workspace_reconcile();
         assert_eq!(app.workspace_rows().len(), 36);

@@ -47,12 +47,8 @@ pub(in crate::board) fn tabs(app: &App, area: Rect) -> Line<'static> {
         .position(|tab| *tab == app.shell.tab)
         .unwrap_or(0);
     use crate::action::OpsUiAction;
-    let keys = [
-        (OpsUiAction::Agents, "1"),
-        (OpsUiAction::DigestDashboard, "2"),
-        (OpsUiAction::Orchestration, "3"),
-    ]
-    .map(|(action, preferred)| crate::board::keycap::key(app, action, preferred));
+    let keys = [(OpsUiAction::Agents, "1"), (OpsUiAction::Activity, "2")]
+        .map(|(action, preferred)| crate::board::keycap::key(app, action, preferred));
     let labels = tabs.map(OpsTab::label);
     let paint = |compact| {
         crate::board::tab_strip::line(&labels, &keys, selected, area, app.look(), compact)
@@ -64,7 +60,7 @@ pub(in crate::board) fn tabs(app: &App, area: Rect) -> Line<'static> {
     let shortest_chip =
         unicode_width::UnicodeWidthStr::width(format!(" Scope {scope} × ").as_str());
     let (line, hits) = if scope != 0
-        && matches!(app.shell.tab, OpsTab::Agents | OpsTab::Digest)
+        && matches!(app.shell.tab, OpsTab::Agents | OpsTab::Activity)
         && line.width() + shortest_chip > usize::from(area.width)
     {
         paint(true)
@@ -152,13 +148,11 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
     let now = crate::status::now_instant();
     let now_ms = crate::status::now_ms();
     app.agents_live.begin(app, now);
-    if matches!(app.shell.tab, OpsTab::Agents) {
-        crate::board::overview::chart::host::render_panel(
-            frame,
-            app,
-            app.overview_usage_band(area),
-            now_ms,
-        );
+    let agents = matches!(app.shell.tab, OpsTab::Agents)
+        .then(|| app.agents_body(area))
+        .flatten();
+    if let Some(layout) = agents {
+        crate::board::overview::chart::host::render_panel(frame, app, layout.usage, now_ms);
     }
     let Some(placement) = app.workspace_placement(area) else {
         app.agents_live.finish();
@@ -173,8 +167,8 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
         app.agents_list_min_columns(),
         frame.area(),
     );
-    if matches!(app.shell.tab, OpsTab::Agents) {
-        let usage = app.overview_usage_band(area);
+    if let Some(layout) = agents {
+        let (usage, column) = (layout.usage, layout.column);
         if usage.height > 1
             && app
                 .overview_panels()
@@ -182,23 +176,23 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
         {
             let min = crate::board::overview::chart::host::overview_demand(
                 app,
-                area.width.saturating_sub(1),
-                area.height,
+                column.width.saturating_sub(1),
+                column.height,
                 now_ms,
             );
             app.pane_resize.record(
                 crate::board::pane_resize::Boundary {
                     id: Boundary::AgentsUsage,
                     hit: Rect::new(
-                        area.x,
+                        column.x,
                         usage.bottom(),
                         placement.list.map_or(0, |list| list.width),
                         1,
                     ),
-                    total: area.height,
+                    total: column.height,
                     before: usage.height,
                     min,
-                    max: area
+                    max: column
                         .height
                         .saturating_sub(crate::board::overview::composition::minimum_height()),
                 },
@@ -206,19 +200,17 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
             );
         }
     }
-    if app.shell.tab == OpsTab::Agents
-        && let (Some(list), Some(detail)) = (placement.list, placement.conversation)
-        && list.y == detail.y
-    {
+    let split = placement.columns().filter(|_| agents.is_some());
+    if let Some((list, detail)) = split {
+        // The divider runs the whole body, beside the Usage band too.
         crate::board::divider::paint(
             frame.buffer_mut(),
-            Rect::new(list.right(), list.y, 1, list.height),
-            true,
+            Rect::new(list.right(), detail.y, 1, detail.height),
             app.look(),
         );
     }
     if let Some(list) = placement.list {
-        tree(frame, app, list, now, now_ms);
+        tree(frame, app, list, split.is_some(), now, now_ms);
     }
     app.agents_live.finish();
     app.conversation.borrow_mut().pane = placement.conversation;
@@ -261,6 +253,12 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
                 Rect::new(x, detail.y, width, 1),
                 Line::styled("─".repeat(usize::from(width)), app.look().role(Role::Dim)),
             );
+        }
+    }
+    // The panes' title rules join the divider before the focused one is marked.
+    if let Some((list, detail)) = split {
+        for y in [detail.y, list.y] {
+            crate::board::divider::join(frame.buffer_mut(), list.right(), y, app.look());
         }
     }
     if app.shell.tab == OpsTab::Agents {
@@ -369,7 +367,14 @@ fn squad_token_digits(
     })
 }
 
-fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_ms: u64) {
+fn tree(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    split: bool,
+    now: std::time::Instant,
+    now_ms: u64,
+) {
     use super::columns::{self, AgentsField as Field};
     let Some(snapshot) = app.workspace_snapshot() else {
         return;
@@ -388,6 +393,7 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
     let slots = app.agents_layout.borrow_mut().slots_with_labels(
         Rect {
             y: inside.y + rule_height,
+            width: inside.width.saturating_sub(u16::from(split)),
             ..inside
         },
         snapshot.labels_present,
@@ -445,11 +451,8 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
             ..inside
         },
     );
-    let marks = crate::board::header_sort::Marks::new(
-        app.workspace_order(),
-        app.header_hover,
-        app.cron_glyphs,
-    );
+    let marks =
+        crate::board::header_sort::Marks::new(app.workspace_order(), app.header_hover, app.glyphs);
     let header = columns::paint_agents_header(
         frame.buffer_mut(),
         Rect {
@@ -459,7 +462,6 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
         },
         &slots,
         look,
-        app.cron_glyphs,
         columns::AgentsHeading {
             tok: app.tok_heading(),
             activity: app.activity_window(),
@@ -636,25 +638,6 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
                 });
                 continue;
             }
-            let scope = match &row.target {
-                OpsTarget::Squad(room) => Some(
-                    crate::board::overview::cron_counts::CronCountScope::Room(room),
-                ),
-                OpsTarget::Member {
-                    room_id,
-                    identity_id,
-                } => Some(crate::board::overview::cron_counts::CronCountScope::Owner {
-                    id: identity_id,
-                    room: room_id.as_deref(),
-                }),
-                OpsTarget::Pool
-                | OpsTarget::DigestAll
-                | OpsTarget::Hidden
-                | OpsTarget::Terminal { .. }
-                | OpsTarget::LocalTerminals
-                | OpsTarget::SavedTerminal(_) => None,
-            };
-            let timers = scope.and_then(|scope| app.cron.counts.count(scope));
             // A plain program is not an agent: it has no tokens (#5769).
             let plain = match &row.target {
                 OpsTarget::Member { identity_id, .. } => app
@@ -747,16 +730,15 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
                 let mut projection = columns::activity_projection(app, row, &label, state_width);
                 if label.state == "working"
                     && let Some(first) = projection.primary.first_mut()
-                    && first.text == "●"
+                    && first.role.0 != Role::Waiting
                 {
-                    if !reduced {
-                        first.text = crate::board::view::feedback_glyph(now_ms, true).to_owned();
-                    }
-                    if !reduced || label.at.is_some() {
+                    // A working row keeps its ● (#7256): ⠋ only marks an action in progress. The
+                    // clock still ages the turn.
+                    if label.at.is_some() {
                         app.frame_clocks.borrow_mut().push(
                             crate::board::view::ClockSurface::WorkingTurn {
                                 at: label.at.unwrap_or(now_ms),
-                                motion: !reduced,
+                                motion: false,
                             },
                         );
                     }
@@ -827,35 +809,27 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
                         }
                     })
                     .collect();
-                let mut state = if members.is_empty()
+                let animate = squad.is_some()
+                    && !reduced
+                    && members.iter().any(|member| member.state == Some("working"));
+                let (mut state, shows_running_dot) = if members.is_empty()
                     && snapshot.roster.observation != OpsObservation::Complete
                 {
-                    Line::styled("—", look.role(Role::Muted))
+                    (Line::styled("—", look.role(Role::Muted)), false)
                 } else {
                     crate::board::team_strip::line(
                         &members,
                         squad.and_then(|squad| squad.lead.as_deref()),
                         state_width,
                         look,
-                        app.cron_glyphs,
+                        app.glyphs,
+                        animate && (now_ms / 600).is_multiple_of(2),
                     )
                 };
-                if squad.is_some()
-                    && !reduced
-                    && members.iter().any(|member| member.state == Some("working"))
-                    && state.spans.iter().any(|span| span.content == "●")
-                {
+                if animate && shows_running_dot {
                     app.frame_clocks
                         .borrow_mut()
                         .push(crate::board::view::ClockSurface::SquadBreath);
-                    if (now_ms / 600).is_multiple_of(2) {
-                        for span in &mut state.spans {
-                            if span.content == "●" {
-                                span.style =
-                                    span.style.add_modifier(ratatui::style::Modifier::BOLD);
-                            }
-                        }
-                    }
                 }
                 let used = state.width();
                 let suffix = columns::todo_span(app, row, used, state_width, false);
@@ -1052,7 +1026,6 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
                         }
                         _ => String::new(),
                     },
-                    timers: timers.map(|count| count.total),
                     selected,
                     unread: app.unread_target(&row.target).total > 0,
                     in_conversation,
@@ -1203,28 +1176,15 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
             app.selection_ink_regions
                 .borrow_mut()
                 .extend(painted.state.into_iter().chain(painted.task));
-            if let Some(area) = painted.timers {
-                let (room, owner) = match &row.target {
-                    OpsTarget::Squad(room) => (Some(room.clone()), None),
-                    OpsTarget::Member {
-                        room_id,
-                        identity_id,
-                    } => (room_id.clone(), Some(identity_id.clone())),
-                    OpsTarget::Pool
-                    | OpsTarget::DigestAll
-                    | OpsTarget::Hidden
-                    | OpsTarget::Terminal { .. }
-                    | OpsTarget::LocalTerminals
-                    | OpsTarget::SavedTerminal(_) => (None, None),
-                };
-                app.cron_scope_hits
-                    .borrow_mut()
-                    .push(crate::board::app::TimerHit {
-                        area,
-                        target: row.target.clone(),
-                        room,
-                        owner,
-                    });
+            if !plain && let Some((_, slot)) = slots.iter().find(|(field, _)| *field == Field::Held)
+            {
+                crate::board::digest::held::paint_cell(
+                    frame.buffer_mut(),
+                    app,
+                    Rect { y, ..*slot }.intersection(stripe),
+                    row,
+                    now_ms,
+                );
             }
             app.hits.borrow_mut().push(Hit {
                 x: stripe.x,
@@ -1271,10 +1231,7 @@ fn hidden_group(
     ];
     let counts = &snapshot.hidden_attention;
     if !app.workspace.visibility.reveal_hidden && counts.blocked > 0 {
-        let ascii = matches!(
-            app.cron_glyphs,
-            crate::board::overview::cron_counts::GlyphSet::Ascii
-        );
+        let ascii = matches!(app.glyphs, tmt_cli_style::Glyphs::Ascii);
         let at_least = if counts.complete && app.error.is_none() {
             ""
         } else {
@@ -1284,7 +1241,7 @@ fn hidden_group(
         spans.push((
             format!(
                 "{} {at_least}{} blocked",
-                if ascii { "x" } else { "✗" },
+                if ascii { "x" } else { "✕" },
                 counts.blocked
             ),
             look.role(Role::Blocked),
@@ -1756,7 +1713,7 @@ fn roster_preview(
                         RosterField::Member => safe(&member.name),
                         RosterField::State => format!(
                             "{} {}",
-                            columns::state_symbol(row.state.as_deref()),
+                            columns::state_symbol(row.state.as_deref(), app.glyphs),
                             safe(row.state.as_deref().unwrap_or("unreported"))
                         ),
                     };
@@ -1768,7 +1725,11 @@ fn roster_preview(
                         look.role(Role::Text)
                     };
                     let line = if *field == RosterField::State {
-                        crate::board::state_cell::unread(app.unread_target(&row.target), look)
+                        crate::board::state_cell::unread(
+                            app.unread_target(&row.target),
+                            look,
+                            app.glyphs,
+                        )
                     } else {
                         None
                     }

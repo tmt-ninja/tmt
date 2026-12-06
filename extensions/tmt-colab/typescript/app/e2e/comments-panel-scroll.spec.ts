@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openCard } from '../test/comments-region.js';
 import { capturePath } from './captures.js';
 import { pageAction } from '../test/page-actions.js';
 
@@ -10,7 +11,8 @@ async function run(page: Page, method: string, argument?: unknown) {
   );
 }
 
-/** Opens the long thread (40 messages) inside the Comments panel; returns its drawer scroller. */
+/** Opens the long thread (40 messages) inside the Comments panel; returns its one scroller, the
+ * Comments tab's region (#7026). */
 async function openLongThread(page: Page, width: number, theme: 'light' | 'dark', height = 700) {
   await page.setViewportSize({ width, height });
   await page.emulateMedia({ colorScheme: theme });
@@ -23,11 +25,13 @@ async function openLongThread(page: Page, width: number, theme: 'light' | 'dark'
   await run(page, 'scrollHistory');
   const app = page.locator('#ask-page-fixture');
   await (await pageAction(app, 'Comments')).click();
+  // Comments opens to its cards (#7089); the long thread's card opens its view.
+  await openCard(page);
   const panel = app.getByTestId('comments-panel');
 
   const entries = panel.getByTestId('comment-entry');
   await expect(entries).toHaveCount(40);
-  const scroller = panel.locator('xpath=ancestor::*[contains(@class,"tmt-ui-drawer-body")]');
+  const scroller = panel.locator('xpath=ancestor::*[contains(@class,"discussion-region")]');
   // Opening a thread shows its latest message, the way it did when the composer took focus.
   await expect.poll(() => visibleIn(entries.last())).toBe(true);
   return { panel, entries, scroller };
@@ -48,7 +52,7 @@ const scrollContainers = (message: Locator) =>
 /** The message is fully inside the scroller's visible box and clear of the pinned composer. */
 const visibleIn = (message: Locator) =>
   message.evaluate((node) => {
-    const body = node.closest('.tmt-ui-drawer-body')!.getBoundingClientRect();
+    const body = node.closest('.discussion-region')!.getBoundingClientRect();
     const bar = node
       .closest('.comments-panel')
       ?.querySelector('.conversation-composer')
@@ -63,11 +67,11 @@ for (const width of [1440, 390])
     test(`the Comments panel scrolls in one container: ${width}px ${theme}`, async ({ page }) => {
       const { panel, entries, scroller } = await openLongThread(page, width, theme);
 
-      // One scroller between a message and the page: the drawer body, never the message list.
-      expect(await scrollContainers(entries.first())).toEqual(['tmt-ui-drawer-body']);
-      // Nor is the composer its own scroller: only the drawer body sits above its fields.
+      // One scroller between a message and the page: the Comments region, never the message list.
+      expect(await scrollContainers(entries.first())).toEqual(['discussion-region']);
+      // Nor is the composer its own scroller: only the region sits above its fields.
       expect(await scrollContainers(panel.getByTestId('annotation-compose'))).toEqual([
-        'tmt-ui-drawer-body',
+        'discussion-region',
       ]);
       expect(
         await panel
@@ -154,7 +158,7 @@ for (const width of [1440, 390])
         node.scrollTop = 0;
       });
       expect(await scrollContainers(composer.getByTestId('annotation-compose'))).toEqual([
-        'tmt-ui-drawer-body',
+        'discussion-region',
       ]);
 
       // At rest the reply field is 44px high and the helper line sits under its box.
@@ -204,9 +208,9 @@ test('the on-screen keyboard shrinks the Comments message area and the reply fie
   expect(Math.abs(resting - bar!.height - (44 - (line + 14)))).toBeLessThanOrEqual(1);
   // The composer is fully on screen and messages keep room above it.
   expect(box!.height - bar!.height).toBeGreaterThan(line * 2);
-  // The last message stays reachable above the composer. The window is bounded above the dock, so at the end of
-  // the scroll (the composer resting above the Resolve footer) it can leave less room than the
-  // message is tall: the message then fills that room and ends on the composer.
+  // The last message stays reachable above the composer. The sheet is bounded, so at the end of the
+  // scroll it can leave less room than the message is tall: the message then fills that room and
+  // ends on the composer.
   await scroller.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
@@ -216,7 +220,7 @@ test('the on-screen keyboard shrinks the Comments message area and the reply fie
         .getByTestId('comment-entry')
         .last()
         .evaluate((node) => {
-          const body = node.closest('.tmt-ui-drawer-body')!.getBoundingClientRect();
+          const body = node.closest('.discussion-region')!.getBoundingClientRect();
           const bar = node
             .closest('.comments-panel')!
             .querySelector('.conversation-composer')!

@@ -125,8 +125,8 @@ function band(width: number): string {
   if (width <= 480) return 'phone, narrow';
   if (width <= 640) return 'phone';
   if (width <= 760) return 'compact';
-  if (width <= 900) return 'tablet, rail in a drawer';
-  return 'wide, rail beside the page';
+  if (width <= 900) return 'tablet, the menu fills the window';
+  return 'wide, the menu floats over the page';
 }
 
 const common: ShellCommonControls = {
@@ -371,14 +371,13 @@ export const layoutPatterns: LayoutDoc[] = [
   {
     slug: 'shell',
     title: 'Shell',
-    lead: 'Every module sits in one shell: the rail of modules and the module’s own menu on the left, the shared top bar above the page. The module owns everything inside the page.',
+    lead: 'Every module sits in one shell: the shared top bar above the page, led by the tmt pill that opens the menu of modules and the module’s own pages. The module owns everything inside the page.',
     render: () => (
       <>
         {rules([
-          'The rail is 232 px. One deepest current row is selected with a soft accent fill; its module shows bold with an accent icon.',
-          'The top bar is 62 px (56 px through 900 px). Its left group is navigation, phone search and the route’s one h1; status, the common controls and the page menu follow on the right.',
-          'Through 900 px the rail and menu become one drawer behind the top-left menu button, with the same tree.',
-          'From 901 px the rail collapses from « at its head or with Cmd/Ctrl+\\: » then leads the top bar, Go to joins the common controls, and a pointer at the window’s left edge floats the rail over the page. Each device remembers the choice.',
+          'The top bar is 62 px (56 px through 900 px). Its left group is the tmt · module pill (a dot while this browser is paired) and the route’s one h1; status and the page menu follow on the right.',
+          'The pill opens the whole menu over a page that never moves: search, Home, the modules with the current one’s pages nested under it, then TMT settings, Light / Auto / Dark and the pairing line. Escape, a pick or a press outside closes it.',
+          'From 901 px the menu floats 288 px wide at the top left under a light scrim; through 900 px it fills the window within an 8 px inset, and the pill shows the module alone.',
           'The shell adds no padding or width to the page; each module keeps its own layout.',
         ])}
         {template('Shell', 'all', 560, () => (

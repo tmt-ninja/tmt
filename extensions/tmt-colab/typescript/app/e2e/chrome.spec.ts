@@ -181,8 +181,9 @@ for (const width of [1440, 390, 320])
       }, theme);
       // Router screens render in Colab's own shell: the shared top bar (Search, the page's actions,
       // Theme, Remote) with the page's title row as content under it; reader, mounted and native
-      // screens keep the standalone fixed header. Each kind shares one chrome.
-      const references = new Map<boolean, unknown>();
+      // screens keep the standalone fixed header. Each kind shares one chrome. The shell's bar
+      // reserves no background on any route (#7158).
+      const references = new Map<boolean, { background?: unknown }>();
       let cardReference: unknown;
       let actionReference: unknown;
       for (const screen of [...screens, 'rust-private', 'rust-owner'] as const) {
@@ -230,24 +231,38 @@ for (const width of [1440, 390, 320])
             expect(screen.startsWith('reader-')).toBe(true);
             await expect(page.locator('.tmt-ui-header:visible .tmt-ui-actions')).toHaveCount(0);
           }
+          if (shelled) {
+            const bar = page.locator('.tmt-ui-shell-bar:visible');
+            await expect(bar).toHaveAttribute('data-flat-topbar', 'flat');
+            await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+            expect(frame.background, `${screen} bar background`).toBe('rgba(0, 0, 0, 0)');
+            expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+              'none',
+            );
+          }
           if (!references.has(shelled)) references.set(shelled, frame);
-          expect(frame, screen).toEqual({
-            ...(references.get(shelled) as object),
-            gap: tokens.header.gap,
-          });
+          expect(frame, screen).toEqual({ ...references.get(shelled), gap: tokens.header.gap });
           expect(current.height).toBe(headerHeight);
           if (shelled) {
-            // An open page puts its heading in the content and keeps a short bar label.
-            // Other screens keep their single heading in the bar.
-            const heading = page.locator(
-              screen === 'page'
-                ? '.tmt-ui-topbar:visible .colab-topbar-label'
-                : '.tmt-ui-topbar:visible .tmt-ui-topbar-title h1',
-            );
-            await expect(heading).toHaveCount(1);
-            await expect(heading).toHaveCSS('font-size', tokens.header['title-size']);
+            // Top views of a module (Work List: pages/archived/empty) omit the top-bar crumb
+            // (#7113) and keep a visually hidden h1 landmark; other screens show their bar title.
+            const topView = screen === 'pages' || screen === 'archived' || screen === 'empty';
+            if (topView) {
+              await expect(
+                page.locator('.tmt-ui-topbar:visible .tmt-ui-topbar-title-current'),
+              ).toHaveCount(0);
+              await expect(page.locator('.colab-catalog-title:visible')).toHaveCount(1);
+            } else {
+              const heading = page.locator(
+                screen === 'page'
+                  ? '.tmt-ui-topbar:visible .colab-topbar-label'
+                  : '.tmt-ui-topbar:visible .tmt-ui-topbar-title h1',
+              );
+              await expect(heading).toHaveCount(1);
+              await expect(heading).toHaveCSS('font-size', tokens.header['title-size']);
+              await expect(page.locator('#chrome-fixture h1:visible')).toHaveCount(1);
+            }
             await expect(page.locator('.colab-title-row')).toHaveCount(0);
-            await expect(page.locator('#chrome-fixture h1:visible')).toHaveCount(1);
             await expect(page.locator('.tmt-ui-topbar:visible .tmt-ui-wordmark')).toHaveCount(0);
           } else {
             expect(title?.size).toBe(tokens.header['title-size']);
@@ -295,7 +310,7 @@ for (const width of [1440, 390, 320])
             ).toHaveCSS('color', color);
             await expect(card).toHaveCSS('box-shadow', 'none');
             await expect(card).toHaveCSS('border-top-width', '1px');
-            await expect(card).toHaveCSS('border-radius', tokens.browser.metric.radius);
+            await expect(card).toHaveCSS('border-radius', tokens.browser.metric['radius-card']);
             const stateWord =
               screen === 'rust-owner'
                 ? 'Update needed'
@@ -327,11 +342,7 @@ for (const width of [1440, 390, 320])
           }
           for (const icon of await page.locator('svg.lucide:visible').all()) {
             const round = await icon.evaluate((node) =>
-              Boolean(
-                node.closest(
-                  '.selection-mode, .tmt-ui-panel[data-panel=comments] .tmt-ui-drawer-header',
-                ),
-              ),
+              Boolean(node.closest('.discussion-caption-actions')),
             );
             await expect(icon).toHaveCSS('stroke-linecap', round ? 'round' : 'square');
             await expect(icon).toHaveCSS('stroke-linejoin', round ? 'round' : 'miter');
@@ -455,11 +466,9 @@ for (const width of [1440, 390, 320])
         'aria-label',
         'Colab · local · Studio Mac · Release notes',
       );
-      // In the shell the TMT mark leads the row (a phone's menu button stands in for it), and a
-      // narrow phone gives the whole row to the page title.
-      await expect(
-        page.locator(width > 900 ? '.tmt-ui-shell-brand .tmt-brand-mark' : '.tmt-ui-shell-open'),
-      ).toBeVisible();
+      // In the shell the pill and its TMT mark lead the row at every width (#7026), and a narrow
+      // phone gives the rest of the row to the page title.
+      await expect(page.locator('.tmt-ui-shell-open .tmt-brand-mark')).toBeVisible();
       await expect(header.locator('.tmt-ui-brand, .tmt-ui-wordmark')).toHaveCount(0);
       await expect(header.locator('.colab-remote-attribution, .colab-remote-label')).toHaveCount(0);
       const heading = page
@@ -476,8 +485,11 @@ for (const width of [1440, 390, 320])
       expect((await bar.locator('.page-connection').boundingBox())!.width).toBeLessThanOrEqual(1);
       await expect(heading).toBeVisible();
       expect(await fittingCharacters(heading)).toBeGreaterThanOrEqual(width === 390 ? 12 : 1);
-      const actions = bar.getByRole('navigation', { name: 'Page actions' });
-      // Comments and Chat are the dock's; the header holds More alone.
+      // More is the side rail's last control, after Comments and Chat (Ben, 12-02); the bar has none.
+      await expect(bar.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
+      const actions = page
+        .locator('.tmt-side-rail')
+        .getByRole('navigation', { name: 'Page actions' });
       await expect(actions.getByRole('button')).toHaveCount(1);
       for (const button of await actions.getByRole('button').all()) {
         await expect(button).toBeInViewport();
@@ -505,8 +517,8 @@ for (const width of [1440, 390, 320])
         new RegExp(tokens.browser.shadow.overlay[theme].split(' ').slice(1, 3).join(' ')),
       );
       await expect(surface).toHaveCSS('border-width', '1px');
-      expect(tokens.browser.metric['radius-l']).toBe('4px');
-      await expect(surface).toHaveCSS('border-radius', tokens.browser.metric['radius-l']);
+      expect(tokens.browser.metric['radius-menu']).toBe('18px');
+      await expect(surface).toHaveCSS('border-radius', tokens.browser.metric['radius-menu']);
       await page.screenshot({ path: info.outputPath(`2314-${width}-${theme}-header-menu.png`) });
       await page.keyboard.press('Escape');
       await expect(menu).toHaveCount(0);
@@ -515,7 +527,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
-    test(`shared top bar paints above controls and update row in its band: ${width}px ${theme}`, async ({
+    test(`the shared pill stays above controls while the empty band passes input: ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 800 });
@@ -525,28 +537,73 @@ for (const width of [1440, 390, 320])
         const path = '/test/chrome-browser.tsx';
         await (await import(path)).mount('page');
       });
-      const bar = page.locator('#chrome-fixture .tmt-ui-topbar');
+      const shellBar = page.locator('#chrome-fixture .tmt-ui-shell-bar:visible');
+      const bar = shellBar.locator('.tmt-ui-topbar');
+      const pill = bar.locator('.tmt-ui-shell-open');
       await expect(bar).toBeVisible();
-      for (const className of ['selection-control', 'annotation-popover', 'update-notice']) {
-        const painted = await page.evaluate((className) => {
-          const bar = document.querySelector('#chrome-fixture .tmt-ui-topbar')!;
-          const box = bar.getBoundingClientRect();
-          // The overlay sits across the middle of the bar, clear of the shell's menu button on a phone.
-          const left = box.left + box.width / 2 - 16;
+      await expect(pill).toBeVisible();
+      const covered = await shellBar.evaluate((root) => {
+        const topbar = root.querySelector(':scope > .tmt-ui-topbar')!;
+        const nav = topbar.querySelector(':scope > .tmt-ui-topbar-navigation')!;
+        const title = nav.querySelector(':scope > .tmt-ui-topbar-title')!;
+        const boxes = (node: Element): Element[] =>
+          getComputedStyle(node).display === 'contents'
+            ? [...node.children].flatMap(boxes)
+            : [node];
+        const targets = [
+          ...[...root.children].filter((node) => node !== topbar),
+          ...[...topbar.children].filter((node) => node !== nav),
+          ...[...nav.children].filter((node) => node !== title),
+          ...title.children,
+        ].flatMap(boxes);
+        return targets
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            if (!box.width || !box.height || getComputedStyle(node).visibility !== 'visible')
+              return false;
+            const hit = document.elementFromPoint(
+              box.left + box.width / 2,
+              box.top + box.height / 2,
+            );
+            return !node.contains(hit);
+          })
+          .map((node) => node.getAttribute('class') ?? node.tagName);
+      });
+      expect(covered).toEqual([]);
+      await page.waitForFunction(() => document.documentElement.scrollHeight >= innerHeight + 240);
+      await page.evaluate(() => window.scrollTo(0, 240));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(240);
+      await expect(pill.locator('.tmt-ui-shell-pill-title')).toBeVisible();
+      await expect
+        .poll(() =>
+          pill.evaluate((button) => {
+            const x = button.getBoundingClientRect().right + 40;
+            const hit = document.elementFromPoint(x, 20);
+            return {
+              inside: x < innerWidth,
+              content: !!hit?.closest('#chrome-fixture .tmt-ui-shell-main'),
+            };
+          }),
+        )
+        .toEqual({ inside: true, content: true });
+      for (const className of ['selection-control', 'update-notice']) {
+        const painted = await pill.evaluate((pill, className) => {
+          const button = pill.getBoundingClientRect();
+          const x = button.left + button.width / 2;
+          const y = button.top + button.height / 2;
           const overlay = document.createElement('div');
           overlay.className = className;
           overlay.textContent = 'Overlapping control';
-          // Stress the actual host classes in the header band without changing their z-index.
+          // Stress the real host overlay styles without changing their z-index.
           Object.assign(overlay.style, {
-            left: `${left + 8}px`,
-            top: `${box.top + 8}px`,
+            left: `${x - 8}px`,
+            top: `${y - 8}px`,
             width: '80px',
             height: '32px',
           });
           document.body.append(overlay);
-          const hit = document.elementFromPoint(left + 16, box.top + 16);
           const result = {
-            barOnTop: !!hit?.closest('.tmt-ui-topbar'),
+            pillOnTop: pill.contains(document.elementFromPoint(x, y)),
             position: getComputedStyle(overlay).position,
             zIndex: Number(getComputedStyle(overlay).zIndex),
           };
@@ -555,7 +612,7 @@ for (const width of [1440, 390, 320])
         }, className);
         expect(painted.position).toBe('fixed');
         expect(painted.zIndex).toBeGreaterThan(0);
-        expect(painted.barOnTop, `${className} must not cover the shared top bar`).toBe(true);
+        expect(painted.pillOnTop, `${className} must not cover the shared pill`).toBe(true);
       }
     });
 

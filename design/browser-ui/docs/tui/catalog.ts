@@ -99,17 +99,17 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
     anatomy: sample('agents', [0, 2]),
     parts: [
       { name: 'Selected view', row: 2, text: 'Agents' },
-      { name: 'Inactive view', row: 2, text: 'Digest' },
+      { name: 'Inactive view', row: 2, text: 'Activity' },
     ],
     states: [
       {
         kind: 'focused',
-        label: 'Selected Agents and inactive Digest',
+        label: 'Selected Agents and inactive Activity',
         sample: sample('agents', [1, 2]),
       },
       { kind: 'narrow', label: 'Narrow view tabs', sample: narrow('agents', [0, 2]) },
     ],
-    keys: ['1', '2', '3', '4'],
+    keys: ['1', '2'],
     roles: ['text', 'muted', 'dim', 'selection', 'keycap'],
   },
   {
@@ -434,7 +434,7 @@ const recordedParts: RecordedComponent[] = [
     source: [widget('list'), board('workspace/render')],
     anatomy: sample('agents', [9, 14]),
     parts: [
-      { name: 'Focused pane cursor', row: 10, text: '▸' },
+      { name: 'Focused pane rule', row: 10, text: '━━ Squads' },
       { name: 'Selected member', row: 14, text: 'worker' },
     ],
     states: [
@@ -480,7 +480,7 @@ const recordedParts: RecordedComponent[] = [
     source: [widget('outline'), board('pane_chrome')],
     anatomy: sample('agents', [9, 11]),
     parts: [
-      { name: 'Focused rule', row: 10, text: '▸' },
+      { name: 'Focused rule', row: 10, text: '━━ Squads' },
       { name: 'Pane controls', row: 10, text: 'Squads' },
     ],
     states: [
@@ -625,7 +625,7 @@ const recordedParts: RecordedComponent[] = [
     source: [widget('terminal'), board('terminal_tab/paint')],
     anatomy: sample('frame-live', [0, 7]),
     parts: [
-      { name: 'Header with the way back', row: 1, text: 'ctrl-g' },
+      { name: 'Header with the way back', row: 1, text: '^G' },
       { name: 'Captured prompt', row: 2, text: '$ cargo test' },
       { name: 'Captured output', row: 6, text: 'test a ... ok' },
     ],

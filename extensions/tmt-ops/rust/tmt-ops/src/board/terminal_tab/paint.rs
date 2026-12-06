@@ -51,7 +51,8 @@ pub(in crate::board) fn frame(frame: &mut ratatui::Frame, app: &App) {
     match view.and_then(|view| view.screen.as_deref()) {
         Some(screen) => {
             let live = view.is_some_and(|view| view.condition == Condition::Live)
-                && app.frame_dialog().is_none();
+                && app.frame_dialog().is_none()
+                && app.terminal_rename.is_none();
             cells(buffer, screen_area, screen, !live, look);
             selection(buffer, screen_area, screen, app);
             let caret = live.then(|| caret(screen_area, screen)).flatten();
@@ -276,8 +277,33 @@ fn header(buffer: &mut Buffer, app: &App, row: Rect, name: &str) {
     let back = app.member_back_label();
     let right = format!("{back}  Board ");
     let right_width = right.width() as u16;
+    let rename = app
+        .terminal
+        .framed()
+        .and_then(|id| app.terminals.find(id))
+        .is_some_and(|(_, terminal)| !terminal.ended)
+        && row.width >= right_width + 13;
+    let rename_width = if rename { 10 } else { 0 };
+    let right_start = row.right().saturating_sub(right_width);
     let mut x = row.x;
-    let limit = row.right().saturating_sub(right_width + 1);
+    let limit = right_start.saturating_sub(rename_width + 1);
+    if rename {
+        let at = right_start - rename_width;
+        let hint = Rect::new(at, row.y, rename_width - 1, 1);
+        strip::paint_left(
+            buffer,
+            hint,
+            Line::from(vec![
+                Span::styled("e", button),
+                Span::styled(" Rename", plain),
+            ]),
+        );
+        app.terminal.add_hit(hint, FrameHit::Rename);
+        if let Some((title, _, _)) = pieces.get_mut(1) {
+            let room = limit.saturating_sub(row.x + 1);
+            *title = crate::board::view::fit(title, usize::from(room));
+        }
+    }
     for (text, style, hit) in pieces {
         let width = text.width() as u16;
         if x + width > limit {
@@ -508,7 +534,7 @@ fn menu_line(app: &App, entry: &MenuRow, selected: bool, width: usize) -> Line<'
                         crate::board::workspace::columns::activity_style(app, state)
                     };
                     spans.push(Span::styled(
-                        state_cell::glyph(Some(state)),
+                        state_cell::glyph(Some(state), app.glyphs),
                         style.patch(colour),
                     ));
                     spans.push(Span::styled(" ", style));

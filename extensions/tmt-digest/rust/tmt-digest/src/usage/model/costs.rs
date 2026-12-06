@@ -121,6 +121,7 @@ pub(super) fn section(seats: &[Seat], prices: &Table, at_ms: u64) -> Result<Cost
                     input: model.tokens.input,
                     cached: model.tokens.cached,
                     cache_write: model.cache_write,
+                    cache_write_1h: model.cache_write_1h,
                     output: model.tokens.output,
                 },
             ));

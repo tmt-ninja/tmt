@@ -85,7 +85,7 @@ a.tmt-ui-work-row:hover {
   margin-right: 8px;
   padding: 1px 5px;
   border: var(--tmt-ui-rule-width) solid;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   font-size: 11px;
   font-weight: 650;
 }
@@ -242,7 +242,7 @@ a.tmt-ui-work-row:hover {
   height: 26px;
   padding: 0 9px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: none;
   color: var(--tmt-ui-color-text);
   font: 12.5px var(--tmt-ui-font-body);
@@ -282,39 +282,30 @@ button.tmt-ui-field-chip:hover {
   border-radius: var(--tmt-ui-radius-pill);
   background: radial-gradient(circle, currentColor 0 2px, transparent 2.5px);
 }
-.tmt-ui-segments {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-.tmt-ui-segments > span {
+/* Progress as one continuous bar (#6997): a track and its fill in ink, or in the blocked tone; the
+   fill's width is the share. */
+.tmt-ui-progress-bar {
+  position: relative;
+  display: inline-block;
   flex: none;
-  width: 10px;
+  width: 64px;
   height: 6px;
   border-radius: var(--tmt-ui-radius-pill);
   background: color-mix(in srgb, var(--tmt-ui-color-secondary) 30%, transparent);
 }
-.tmt-ui-segments > [data-state='done'] {
+.tmt-ui-progress-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
   background: var(--tmt-ui-color-text);
 }
-.tmt-ui-segments > [data-state='working'] {
-  background: color-mix(in srgb, var(--tmt-ui-color-text) 55%, transparent);
-}
-.tmt-ui-segments > [data-state='waiting'] {
-  background: var(--tmt-ui-color-waiting);
-}
-.tmt-ui-segments > [data-state='blocked'] {
+.tmt-ui-progress-bar[data-tone='blocked'] > span {
   background: var(--tmt-ui-color-blocked);
 }
-/* The small size, for a row of a list beside its count (#6953). */
-.tmt-ui-segments[data-size='s'] {
-  gap: 2px;
-}
-.tmt-ui-segments[data-size='s'] > span {
-  width: 7px;
-  height: 5px;
+/* The small size, for a row of a list beside its count. */
+.tmt-ui-progress-bar[data-size='s'] {
+  width: 44px;
+  height: 4px;
 }
 
 .tmt-ui-work-grip {

@@ -398,44 +398,6 @@ impl Snapshot {
     ) -> Result<Self> {
         Self::capture_epoch(store, key, page, epoch, false)
     }
-    /// The authority for admitting originals of a page at its current epoch, with none of its
-    /// stored objects: the verified owner log, the page secret and the retained devices, plus
-    /// `extra` chains read from the cloud. Each chain is verified against the log when an
-    /// original names its device, never here.
-    pub(crate) fn admission(
-        store: &Store,
-        key: &Keyring,
-        page: &str,
-        extra: Vec<Device>,
-    ) -> Result<Self> {
-        values::generated_id(page)?;
-        store.owner_read(&key.space_id, &key.owner_public(), |tx| {
-            let (states, payloads) = verify_log(&tx.log()?, key, page)?;
-            let authority = states.last().ok_or(OwnerFault::Invalid)?.clone();
-            let epoch = tx.current_epoch(page)?;
-            if tx.head() != Some(&authority.head)
-                || authority.policy.deleted
-                || epoch != authority.policy.epoch
-            {
-                return Err(OwnerFault::Invalid.into());
-            }
-            let secret = tx.epoch_secret(page, epoch)?.ok_or(OwnerFault::Invalid)?;
-            let mut devices = tx.devices()?;
-            devices.extend(extra);
-            Ok(Self {
-                authority,
-                epoch,
-                cuts: Vec::new(),
-                secret,
-                devices,
-                states,
-                payloads,
-                baseline: None,
-                objects: Vec::new(),
-                anchors: BTreeMap::new(),
-            })
-        })
-    }
     fn capture_epoch(
         store: &Store,
         key: &Keyring,
@@ -1081,12 +1043,13 @@ impl Snapshot {
         key: &Keyring,
         page: &str,
         edit: &crate::decoder::StructuredEdit,
+        complete_diagrams: bool,
         decoder: &mut Decoder,
     ) -> Result<crate::decoder::PreparedContent> {
         let input =
             self.materialization_input(key, page, decoder, &BTreeMap::new(), None, Opening::Fresh)?;
         let base = input.materialize(page, decoder, None)?;
-        self.prepare_structured_from(key, page, edit, (&base, &input), decoder)
+        self.prepare_structured_from(key, page, edit, (&base, &input), complete_diagrams, decoder)
     }
     pub(crate) fn prepare_structured_from(
         &self,
@@ -1094,6 +1057,7 @@ impl Snapshot {
         page: &str,
         edit: &crate::decoder::StructuredEdit,
         (base, input): (&View, &MaterializationInput),
+        complete_diagrams: bool,
         decoder: &mut Decoder,
     ) -> Result<crate::decoder::PreparedContent> {
         use crate::decoder::StructuredKind;
@@ -1113,6 +1077,10 @@ impl Snapshot {
             // The mockups it adds or changes must pass the page check.
             crate::blocks::mockups::check(before, &applied.next)
                 .map_err(crate::page::Fault::from)?;
+            // CLI batches supply complete sources. A browser editor can save partial drafts.
+            if complete_diagrams {
+                crate::blocks::diagram::check_changes(before, &applied)?;
+            }
             // A question block registers in the same publication, within the registry's bound.
             crate::blocks::questions::register(
                 &base.meta,
@@ -1230,6 +1198,14 @@ impl Snapshot {
             StructuredKind::Title => {
                 crate::page_state::validate_title(&edit.action, &edit.body).map(drop)
             }
+            StructuredKind::Icon => {
+                crate::page_state::validate_icon(&edit.action, &edit.body).map(drop)
+            }
+            StructuredKind::Resources if !shell && edit.action == "page.resource" => {
+                crate::resources::apply(base.meta.get("resources"), &edit.body, &edit.attribution)
+                    .map_err(crate::page::Fault::from)?;
+                Ok(())
+            }
             StructuredKind::WorkFields if !shell && edit.action == "page.set" => {
                 crate::page_state::validate_work_edit(&edit.body)
             }
@@ -1244,16 +1220,23 @@ impl Snapshot {
             expected_base["blocks"] = blocks.clone();
         }
         let refs = input.updates.iter().map(Vec::as_slice).collect::<Vec<_>>();
-        let mut prepared = decoder.prepare_structured_batch(
-            UpdateBatch {
-                namespace: Namespace::Content,
-                baseline: &input.baseline,
-                updates: &refs,
-            },
-            &expected_base,
-            edit,
-            None,
-        )?;
+        let mut prepared = decoder
+            .prepare_structured_batch(
+                UpdateBatch {
+                    namespace: Namespace::Content,
+                    baseline: &input.baseline,
+                    updates: &refs,
+                },
+                &expected_base,
+                edit,
+                None,
+            )
+            .map_err(|fault| -> Box<dyn std::error::Error + Send + Sync> {
+                match fault {
+                    DecodeFault::Capacity => crate::page::Fault::Capacity.into(),
+                    fault => fault.into(),
+                }
+            })?;
         prepared.receipt = receipt;
         if let crate::decoder::ContentBatch::Updates(updates) = &prepared.batch {
             input.admit_deltas(
@@ -1320,6 +1303,8 @@ impl Snapshot {
             baseline = values::binary(&body.update, crate::decoder::BASELINE_UPDATE_BYTES)?;
             let view = BaselineInput {
                 page_state: None,
+                icon: None,
+                resources: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,

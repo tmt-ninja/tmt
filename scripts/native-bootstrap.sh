@@ -129,7 +129,7 @@ step() {
   case "$1" in
     ok) mark='✓'; color=32 ;;
     warning) mark='!'; color=33 ;;
-    failed) mark='✗'; color=31 ;;
+    failed) mark='✕'; color=31 ;;
   esac
   if [ -t 1 ] && [ "${NO_COLOR+x}" != x ] && [ -z "${CI:-}" ]; then
     printf '\033[%sm%s\033[0m %s\n' "$color" "$mark" "$2"
@@ -151,7 +151,10 @@ render_native_status() {
     if IFS= read -r native_next || [ -n "$native_next" ]; then native_extra=yes; fi
   } < "$1"
   native_status=$native_line
-  case "$native_status" in '✓ '*) native_status=${native_status#'✓ '} ;; esac
+  case "$native_status" in
+    '✓ '*) native_status=${native_status#'✓ '} ;;
+    '+ '*) native_status=${native_status#'+ '} ;;
+  esac
   if [ "$native_extra" = no ]; then
     case "$native_status" in
       'Installed tmt '?*' at '?*) step ok "$native_status"; return ;;

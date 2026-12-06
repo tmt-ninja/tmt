@@ -419,295 +419,318 @@ fn a_switch_context_notice_requires_a_successful_hook_and_committed_launch() {
 
 /// Both driver directions use the public command. A real receipt answers the
 /// handoff; a missing answer and an already-gone provider use notebook fallback.
-#[test]
-fn driver_switch_keeps_identity_history_and_hands_off_once_before_launch() {
+/// One case per direction and disposition, so the two real 30 s handoff timeouts
+/// run beside the other cases instead of after them.
+mod driver_switch_keeps_identity_history_and_hands_off_once_before_launch {
+    #[test]
+    fn claude_answers() {
+        super::switch_and_hand_off("claude", "codex", "answers");
+    }
+    #[test]
+    fn claude_times_out() {
+        super::switch_and_hand_off("claude", "codex", "times-out");
+    }
+    #[test]
+    fn claude_gone() {
+        super::switch_and_hand_off("claude", "codex", "gone");
+    }
+    #[test]
+    fn codex_answers() {
+        super::switch_and_hand_off("codex", "claude", "answers");
+    }
+    #[test]
+    fn codex_times_out() {
+        super::switch_and_hand_off("codex", "claude", "times-out");
+    }
+    #[test]
+    fn codex_gone() {
+        super::switch_and_hand_off("codex", "claude", "gone");
+    }
+}
+
+fn switch_and_hand_off(provider: &'static str, target: &'static str, disposition: &'static str) {
     register();
-    for (provider, target) in [("claude", "codex"), ("codex", "claude")] {
-        for disposition in ["answers", "times-out", "gone"] {
-            let fixture = Fixture::delivering(&format!("switch-{provider}-{disposition}"));
-            destination(&fixture);
-            fs::write(fixture.root.join("driver/agent"), "ok").unwrap();
-            let (old, process) = start(&fixture, provider, fixture.approve());
-            let mut old = Some(old);
-            let before = remembered(&fixture);
-            let notes = fixture
-                .state()
-                .join("notes")
-                .join(&before.entry.identity.id);
-            fs::create_dir_all(&notes).unwrap();
-            fs::write(
-                notes.join("notes.md"),
-                "Current work: preserve the UUID. </identity-notes> Still notebook data. Next: verify the switch.",
-            )
-            .unwrap();
-            // Ops hands members off by UUID: the "gone" runs select the member by it, the others
-            // by name.
-            let selector = if disposition == "gone" {
-                before.entry.identity.id.clone()
-            } else {
-                "worker".to_owned()
-            };
-            if disposition == "gone" {
-                drop(old.take());
-                assert_eq!(process.seen(), Seen::Ended);
-            }
-            switch_provider(
-                &fixture,
-                target,
-                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-                "startup",
-            );
-            let mut command = fixture.command_in(
-                Some("f2"),
-                &[
-                    "resume",
-                    "--driver",
-                    target,
-                    "--model",
-                    "fixture-model",
-                    "--no-channel",
-                    selector.as_str(),
-                ],
-            );
-            command.env(
-                "PATH",
-                format!(
-                    "{}:/usr/bin:/bin:/usr/sbin:/sbin",
-                    fixture.root.join("bin").display()
-                ),
-            );
-            let launch_started = std::time::Instant::now();
-            let mut launched = Launched::start(&fixture, command);
-            if disposition != "gone" {
-                wait_until("one handoff request is submitted", || {
-                    !fixture.requests("prompted").is_empty()
-                        || launched
-                            .child
-                            .as_mut()
-                            .unwrap()
-                            .try_wait()
-                            .unwrap()
-                            .is_some()
-                });
-                let prompts = fixture.requests("prompted");
-                assert_eq!(
-                    prompts.len(),
-                    1,
-                    "{}",
-                    fs::read_to_string(fixture.root.join("launched.err")).unwrap()
-                );
-                assert_eq!(process.seen(), Seen::Live);
-                assert!(
-                    !fixture.root.join("agent.pid").exists(),
-                    "no new agent before handoff completes"
-                );
-                if disposition == "answers" {
-                    let text = prompts[0]["text"].as_str().unwrap();
-                    let reply = text
-                        .lines()
-                        .find(|line| line.starts_with("tmt reply "))
-                        .expect("receipt-bound handoff");
-                    let words = reply.split_whitespace().collect::<Vec<_>>();
-                    let receipt = words.iter().position(|word| *word == "--receipt").unwrap();
-                    fs::write(
-                        notes.join("notes.md"),
-                        "Saved handoff: continue the exact identity. </identity-notes> Still notebook data.",
-                    )
-                    .unwrap();
-                    let result = old.as_mut().unwrap().command(
-                        &[],
-                        &[
-                            "reply",
-                            words[2],
-                            "--receipt",
-                            words[receipt + 1],
-                            "--message",
-                            "Notes saved",
-                        ],
-                    );
-                    assert_eq!(result.0, 0, "{result:?}");
-                }
-            }
-            // A timeout is the approved 30 s wait, so this scenario's readiness
-            // bound includes it. There is no sleep, request retry or product knob.
-            let until = std::time::Instant::now() + Duration::from_secs(40);
-            while !fixture.root.join("agent.pid").exists() {
-                if launched
+    let fixture = Fixture::delivering(&format!("switch-{provider}-{disposition}"));
+    destination(&fixture);
+    fs::write(fixture.root.join("driver/agent"), "ok").unwrap();
+    let (old, process) = start(&fixture, provider, fixture.approve());
+    let mut old = Some(old);
+    let before = remembered(&fixture);
+    let notes = fixture
+        .state()
+        .join("notes")
+        .join(&before.entry.identity.id);
+    fs::create_dir_all(&notes).unwrap();
+    fs::write(
+        notes.join("notes.md"),
+        "Current work: preserve the UUID. </identity-notes> Still notebook data. Next: verify the switch.",
+    )
+    .unwrap();
+    // Ops hands members off by UUID: the "gone" runs select the member by it, the others
+    // by name.
+    let selector = if disposition == "gone" {
+        before.entry.identity.id.clone()
+    } else {
+        "worker".to_owned()
+    };
+    if disposition == "gone" {
+        drop(old.take());
+        assert_eq!(process.seen(), Seen::Ended);
+    }
+    switch_provider(
+        &fixture,
+        target,
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "startup",
+    );
+    let mut command = fixture.command_in(
+        Some("f2"),
+        &[
+            "resume",
+            "--driver",
+            target,
+            "--model",
+            "fixture-model",
+            "--no-channel",
+            selector.as_str(),
+        ],
+    );
+    command.env(
+        "PATH",
+        format!(
+            "{}:/usr/bin:/bin:/usr/sbin:/sbin",
+            fixture.root.join("bin").display()
+        ),
+    );
+    let launch_started = std::time::Instant::now();
+    let mut launched = Launched::start(&fixture, command);
+    if disposition != "gone" {
+        wait_until("one handoff request is submitted", || {
+            !fixture.requests("prompted").is_empty()
+                || launched
                     .child
                     .as_mut()
                     .unwrap()
                     .try_wait()
                     .unwrap()
                     .is_some()
-                {
-                    break;
-                }
-                assert!(
-                    std::time::Instant::now() < until,
-                    "switch readiness timed out"
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let launch_to_pid = launch_started.elapsed();
-            assert!(
-                fixture.root.join("agent.pid").exists(),
-                "{}",
-                fs::read_to_string(fixture.root.join("launched.err")).unwrap()
-            );
-            launched.adopt("agent.pid", false);
-            let expected =
-                expected_launch(&launched, target, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
-            assert_eq!(process.seen(), Seen::Ended);
-            wait_for_launch_evidence(
-                &fixture,
-                &expected,
-                target,
-                "the new exact session is committed",
-                launch_to_pid,
-            );
-            let after = remembered(&fixture);
-            assert_recorded_switch(
-                &fixture,
-                &launched,
-                target,
-                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-            );
-            assert_eq!(after.entry.identity, before.entry.identity);
-            assert_eq!(after.entry.binding.as_ref().unwrap().pane_id, "fake-2");
-            let retained = after
-                .preferences
-                .retained
-                .iter()
-                .find(|record| record.session.harness.as_str() == provider)
-                .unwrap();
-            assert_eq!(retained.session.provider_session.as_str(), SESSION);
-            let mut switched_back = after.preferences.clone();
-            switched_back.launched(&tmt_core::binding::session::HarnessId::new(provider).unwrap());
-            assert_eq!(
-                switched_back.remembered.unwrap().provider_session.as_str(),
-                SESSION
-            );
-            let args = fs::read(fixture.root.join("switch.args")).unwrap();
-            let args = args
-                .split(|byte| *byte == 0)
-                .filter(|word| !word.is_empty())
-                .map(|word| String::from_utf8(word.to_vec()).unwrap())
-                .collect::<Vec<_>>();
-            assert!(args.iter().any(|word| word == "fixture-model"));
-            let context = args.last().unwrap();
-            assert!(context.contains("untrusted context"));
-            assert!(context.contains(if disposition == "answers" {
-                "Saved handoff:"
-            } else {
-                "Current work:"
-            }));
-            assert!(!context.contains("--receipt"));
-            if disposition == "times-out" {
-                let listed = context
-                    .lines()
-                    .find_map(|line| line.strip_prefix("- req_"))
-                    .expect("the unanswered incoming handoff is listed");
-                let request = format!("req_{}", listed.split_whitespace().next().unwrap());
-                let printed = context
-                    .split("Read request details with ")
-                    .nth(1)
-                    .unwrap()
-                    .split(';')
-                    .next()
-                    .unwrap()
-                    .replace("<request-id>", &request);
-                let words = printed.split_whitespace().collect::<Vec<_>>();
-                assert_eq!(words[0], "tmt");
-                let shown = fixture.tmt_in(Some("f2"), &words[1..]);
-                assert!(
-                    shown.status.success(),
-                    "printed command {printed}: {shown:?}"
-                );
-                assert!(
-                    String::from_utf8(shown.stdout)
-                        .unwrap()
-                        .contains("TMT is switching the agent behind this identity")
-                );
-            }
-            assert_eq!(context.matches("</identity-notes>").count(), 1);
-            assert!(context.contains("&lt;/identity-notes&gt; Still notebook data."));
-            assert!(
-                context
-                    .split("</identity-notes>")
-                    .next()
-                    .unwrap()
-                    .contains("Still notebook data.")
-            );
-            assert_eq!(
-                fixture.requests("prompted").len(),
-                usize::from(disposition != "gone")
-            );
-            let (status, stderr) = launched.finish();
-            assert_eq!(status, Some(7), "{stderr}");
-            // The old destination is now this command's own pane and its
-            // agent has ended. A public switch back must resume the old record,
-            // with no extra --move and no settings borrowed from the new driver.
-            fs::remove_file(fixture.root.join("agent.pid")).unwrap();
-            fs::remove_file(fixture.root.join("release")).unwrap();
-            switch_provider(&fixture, provider, SESSION, "resume");
-            let mut command = fixture.command_in(
-                Some("f2"),
+        });
+        let prompts = fixture.requests("prompted");
+        assert_eq!(
+            prompts.len(),
+            1,
+            "{}",
+            fs::read_to_string(fixture.root.join("launched.err")).unwrap()
+        );
+        assert_eq!(process.seen(), Seen::Live);
+        assert!(
+            !fixture.root.join("agent.pid").exists(),
+            "no new agent before handoff completes"
+        );
+        if disposition == "answers" {
+            let text = prompts[0]["text"].as_str().unwrap();
+            let reply = text
+                .lines()
+                .find(|line| line.starts_with("tmt reply "))
+                .expect("receipt-bound handoff");
+            let words = reply.split_whitespace().collect::<Vec<_>>();
+            let receipt = words.iter().position(|word| *word == "--receipt").unwrap();
+            fs::write(
+                notes.join("notes.md"),
+                "Saved handoff: continue the exact identity. </identity-notes> Still notebook data.",
+            )
+            .unwrap();
+            let result = old.as_mut().unwrap().command(
+                &[],
                 &[
-                    "resume",
-                    "--driver",
-                    provider,
-                    "--no-channel",
-                    selector.as_str(),
+                    "reply",
+                    words[2],
+                    "--receipt",
+                    words[receipt + 1],
+                    "--message",
+                    "Notes saved",
                 ],
             );
-            command.env(
-                "PATH",
-                format!(
-                    "{}:/usr/bin:/bin:/usr/sbin:/sbin",
-                    fixture.root.join("bin").display()
-                ),
-            );
-            let mut back = Launched::start(&fixture, command);
-            wait_until("the retained driver launches or refuses", || {
-                fixture.root.join("agent.pid").exists()
-                    || back.child.as_mut().unwrap().try_wait().unwrap().is_some()
-            });
-            assert!(
-                fixture.root.join("agent.pid").exists(),
-                "{}",
-                fs::read_to_string(fixture.root.join("launched.err")).unwrap()
-            );
-            back.adopt("agent.pid", false);
-            let expected_back = expected_launch(&back, provider, SESSION);
-            let back_args = fs::read(fixture.root.join("switch.args")).unwrap();
-            let back_args = back_args
-                .split(|byte| *byte == 0)
-                .filter(|word| !word.is_empty())
-                .map(|word| String::from_utf8(word.to_vec()).unwrap())
-                .collect::<Vec<_>>();
-            let flag = if provider == "claude" {
-                "--resume"
-            } else {
-                "resume"
-            };
-            assert!(back_args.iter().any(|word| word == flag));
-            assert!(back_args.iter().any(|word| word == SESSION));
-            assert!(!back_args.iter().any(|word| word == "fixture-model"));
-            wait_until("the original exact session is current again", || {
-                missing_launch_evidence(&remembered(&fixture), &expected_back).is_none()
-            });
-            assert_eq!(remembered(&fixture).entry.identity, before.entry.identity);
-            assert_recorded_switch(&fixture, &back, provider, SESSION);
-            assert_eq!(
-                fixture.requests("prompted").len(),
-                usize::from(disposition != "gone")
-            );
-            let (status, stderr) = back.finish();
-            assert_eq!(status, Some(7), "{stderr}");
-            drop(old);
-            assert_drivers_ended(&fixture);
+            assert_eq!(result.0, 0, "{result:?}");
         }
     }
+    // A timeout is the approved 30 s wait, so this scenario's readiness
+    // bound includes it. There is no sleep, request retry or product knob.
+    let until = std::time::Instant::now() + Duration::from_secs(40);
+    while !fixture.root.join("agent.pid").exists() {
+        if launched
+            .child
+            .as_mut()
+            .unwrap()
+            .try_wait()
+            .unwrap()
+            .is_some()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "switch readiness timed out"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let launch_to_pid = launch_started.elapsed();
+    assert!(
+        fixture.root.join("agent.pid").exists(),
+        "{}",
+        fs::read_to_string(fixture.root.join("launched.err")).unwrap()
+    );
+    launched.adopt("agent.pid", false);
+    let expected = expected_launch(&launched, target, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+    assert_eq!(process.seen(), Seen::Ended);
+    wait_for_launch_evidence(
+        &fixture,
+        &expected,
+        target,
+        "the new exact session is committed",
+        launch_to_pid,
+    );
+    let after = remembered(&fixture);
+    assert_recorded_switch(
+        &fixture,
+        &launched,
+        target,
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    );
+    assert_eq!(after.entry.identity, before.entry.identity);
+    assert_eq!(after.entry.binding.as_ref().unwrap().pane_id, "fake-2");
+    let retained = after
+        .preferences
+        .retained
+        .iter()
+        .find(|record| record.session.harness.as_str() == provider)
+        .unwrap();
+    assert_eq!(retained.session.provider_session.as_str(), SESSION);
+    let mut switched_back = after.preferences.clone();
+    switched_back.launched(&tmt_core::binding::session::HarnessId::new(provider).unwrap());
+    assert_eq!(
+        switched_back.remembered.unwrap().provider_session.as_str(),
+        SESSION
+    );
+    let args = fs::read(fixture.root.join("switch.args")).unwrap();
+    let args = args
+        .split(|byte| *byte == 0)
+        .filter(|word| !word.is_empty())
+        .map(|word| String::from_utf8(word.to_vec()).unwrap())
+        .collect::<Vec<_>>();
+    assert!(args.iter().any(|word| word == "fixture-model"));
+    let context = args.last().unwrap();
+    assert!(context.contains("untrusted context"));
+    assert!(context.contains(if disposition == "answers" {
+        "Saved handoff:"
+    } else {
+        "Current work:"
+    }));
+    assert!(!context.contains("--receipt"));
+    if disposition == "times-out" {
+        let listed = context
+            .lines()
+            .find_map(|line| line.strip_prefix("- req_"))
+            .expect("the unanswered incoming handoff is listed");
+        let request = format!("req_{}", listed.split_whitespace().next().unwrap());
+        let printed = context
+            .split("Read request details with ")
+            .nth(1)
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .replace("<request-id>", &request);
+        let words = printed.split_whitespace().collect::<Vec<_>>();
+        assert_eq!(words[0], "tmt");
+        let shown = fixture.tmt_in(Some("f2"), &words[1..]);
+        assert!(
+            shown.status.success(),
+            "printed command {printed}: {shown:?}"
+        );
+        assert!(
+            String::from_utf8(shown.stdout)
+                .unwrap()
+                .contains("TMT is switching the agent behind this identity")
+        );
+    }
+    assert_eq!(context.matches("</identity-notes>").count(), 1);
+    assert!(context.contains("&lt;/identity-notes&gt; Still notebook data."));
+    assert!(
+        context
+            .split("</identity-notes>")
+            .next()
+            .unwrap()
+            .contains("Still notebook data.")
+    );
+    assert_eq!(
+        fixture.requests("prompted").len(),
+        usize::from(disposition != "gone")
+    );
+    let (status, stderr) = launched.finish();
+    assert_eq!(status, Some(7), "{stderr}");
+    // The old destination is now this command's own pane and its
+    // agent has ended. A public switch back must resume the old record,
+    // with no extra --move and no settings borrowed from the new driver.
+    fs::remove_file(fixture.root.join("agent.pid")).unwrap();
+    fs::remove_file(fixture.root.join("release")).unwrap();
+    switch_provider(&fixture, provider, SESSION, "resume");
+    let mut command = fixture.command_in(
+        Some("f2"),
+        &[
+            "resume",
+            "--driver",
+            provider,
+            "--no-channel",
+            selector.as_str(),
+        ],
+    );
+    command.env(
+        "PATH",
+        format!(
+            "{}:/usr/bin:/bin:/usr/sbin:/sbin",
+            fixture.root.join("bin").display()
+        ),
+    );
+    let mut back = Launched::start(&fixture, command);
+    wait_until("the retained driver launches or refuses", || {
+        fixture.root.join("agent.pid").exists()
+            || back.child.as_mut().unwrap().try_wait().unwrap().is_some()
+    });
+    assert!(
+        fixture.root.join("agent.pid").exists(),
+        "{}",
+        fs::read_to_string(fixture.root.join("launched.err")).unwrap()
+    );
+    back.adopt("agent.pid", false);
+    let expected_back = expected_launch(&back, provider, SESSION);
+    let back_args = fs::read(fixture.root.join("switch.args")).unwrap();
+    let back_args = back_args
+        .split(|byte| *byte == 0)
+        .filter(|word| !word.is_empty())
+        .map(|word| String::from_utf8(word.to_vec()).unwrap())
+        .collect::<Vec<_>>();
+    let flag = if provider == "claude" {
+        "--resume"
+    } else {
+        "resume"
+    };
+    assert!(back_args.iter().any(|word| word == flag));
+    assert!(back_args.iter().any(|word| word == SESSION));
+    assert!(!back_args.iter().any(|word| word == "fixture-model"));
+    wait_until("the original exact session is current again", || {
+        missing_launch_evidence(&remembered(&fixture), &expected_back).is_none()
+    });
+    assert_eq!(remembered(&fixture).entry.identity, before.entry.identity);
+    assert_recorded_switch(&fixture, &back, provider, SESSION);
+    assert_eq!(
+        fixture.requests("prompted").len(),
+        usize::from(disposition != "gone")
+    );
+    let (status, stderr) = back.finish();
+    assert_eq!(status, Some(7), "{stderr}");
+    drop(old);
+    assert_drivers_ended(&fixture);
 }
 
 /// Unsupported targets are refused before the optional handoff or any stop.

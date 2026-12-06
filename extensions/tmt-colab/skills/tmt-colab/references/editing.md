@@ -88,7 +88,8 @@ compare before trying again; never resend blindly.
 `page create --html --file` for a new page. Even a large change must carry current anchors;
 prefer several small find/replace pairs or diff hunks in one patch.
 
-Rename with `tmt colab page title PAGE TITLE`. Patches replacing over half the source warn.
+Rename with `tmt colab page title PAGE TITLE`. Set the one-emoji icon beside the title with
+`tmt colab page icon PAGE EMOJI`; `--clear` removes it. Patches replacing over half the source warn.
 Read `update.bytes` and `usage` to check cost and remaining capacity.
 
 ## When the page is full

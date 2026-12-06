@@ -1,12 +1,21 @@
 import {
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
   Code2,
+  GitFork,
   Heading2,
+  Heading3,
   ImageUp,
+  List,
   ListChecks,
+  ListOrdered,
+  Minus,
+  PanelTop,
+  Quote,
   Table2,
+  TriangleAlert,
   Text,
 } from 'lucide-react';
 import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
@@ -102,7 +111,7 @@ function readItems(kind: MenuKind, entries: readonly string[]) {
       headings.set(heading[1]!, heading[2]!.trim());
       continue;
     }
-    const keyed = /^([a-z][a-z-]*):([^:]+)(?::(.*))?$/.exec(entry);
+    const keyed = /^([a-z][a-z0-9-]*):([^:]+)(?::(.*))?$/.exec(entry);
     const id = keyed?.[1];
     const text = keyed?.[2]?.trim();
     const description = keyed?.[3]?.trim() || undefined;
@@ -113,13 +122,22 @@ function readItems(kind: MenuKind, entries: readonly string[]) {
       rows.push({ text: shown, names: [entry, shown, ...(action ? [action.id] : [])], action });
       continue;
     }
+    // Built-in author components also accept the original labels.
+    const legacyId = same(entry, 'Heading')
+      ? 'heading'
+      : same(entry, 'Paragraph')
+        ? 'text'
+        : undefined;
     let found: { item: InsertItem; group: string } | undefined;
     for (const group of insertGroups)
       for (const item of group.items)
-        if (!found && (id && text ? item.id === id : same(item.label, entry)))
+        if (
+          !found &&
+          (id && text ? item.id === id : item.id === legacyId || same(item.label, entry))
+        )
           found = { item, group: group.id };
     const relabelled = Boolean(found && id && text);
-    const shown = relabelled ? text! : (found?.item.label ?? entry);
+    const shown = relabelled ? text! : legacyId ? entry : (found?.item.label ?? entry);
     rows.push({
       text: shown,
       description: relabelled ? description : found?.item.description,
@@ -251,7 +269,11 @@ export function BlockMenuItem({
           <small className="tmt-block-menu-description">{description}</small>
         )}
       </span>
-      {shortcut !== undefined && <kbd className="tmt-block-kbd">{shortcut}</kbd>}
+      {shortcut !== undefined && (
+        <kbd className="tmt-block-kbd" data-literal-hyphen={shortcut === '-' ? '' : undefined}>
+          {shortcut}
+        </kbd>
+      )}
       {submenu && (
         <span className="tmt-block-menu-chevron" aria-hidden="true">
           <ChevronRight />
@@ -318,17 +340,79 @@ export const insertGroups: readonly {
     items: [
       {
         id: 'text',
-        label: 'Paragraph',
+        label: 'Text',
         description: 'Plain text',
         shortcut: '/text',
         icon: <Text />,
       },
       {
         id: 'heading',
-        label: 'Heading',
-        description: '## or ###',
+        label: 'Heading 2',
+        description: 'Section heading',
         shortcut: '##',
         icon: <Heading2 />,
+      },
+      {
+        id: 'heading-3',
+        label: 'Heading 3',
+        description: 'Subsection heading',
+        shortcut: '###',
+        icon: <Heading3 />,
+      },
+      {
+        id: 'bulleted-list',
+        label: 'Bulleted list',
+        description: 'Unordered items',
+        shortcut: '-',
+        icon: <List />,
+      },
+      {
+        id: 'numbered-list',
+        label: 'Numbered list',
+        description: 'Items in order',
+        shortcut: '1.',
+        icon: <ListOrdered />,
+      },
+      {
+        id: 'todo',
+        label: 'To-do',
+        description: 'Items to check off',
+        shortcut: '[]',
+        icon: <ListChecks />,
+      },
+      {
+        id: 'quote',
+        label: 'Quote',
+        description: 'Quoted passage',
+        shortcut: '>',
+        icon: <Quote />,
+      },
+      {
+        id: 'divider',
+        label: 'Divider',
+        description: 'Separate sections',
+        shortcut: '---',
+        icon: <Minus />,
+      },
+      {
+        id: 'callout',
+        label: 'Callout',
+        description: 'Draw attention to a note',
+        shortcut: '!!',
+        icon: <TriangleAlert />,
+      },
+    ],
+  },
+  {
+    id: 'structure',
+    name: 'Structure',
+    items: [
+      {
+        id: 'toggle',
+        label: 'Toggle',
+        description: 'Collapsible section',
+        shortcut: '/toggle',
+        icon: <PanelTop />,
       },
       {
         id: 'table',
@@ -338,18 +422,12 @@ export const insertGroups: readonly {
         icon: <Table2 />,
       },
       {
-        id: 'todo',
-        label: 'To-do',
-        description: 'Items to check off',
-        shortcut: '[]',
-        icon: <ListChecks />,
+        id: 'code',
+        label: 'Code',
+        description: 'A file or a command',
+        shortcut: '```',
+        icon: <Code2 />,
       },
-    ],
-  },
-  {
-    id: 'structure',
-    name: 'Structure',
-    items: [
       {
         id: 'question',
         label: 'Question',
@@ -358,12 +436,25 @@ export const insertGroups: readonly {
         icon: <CircleHelp />,
       },
       {
-        id: 'code',
-        label: 'Code',
-        description: 'A file or a command',
-        shortcut: '```',
-        icon: <Code2 />,
+        id: 'diagram',
+        label: 'Diagram',
+        description: 'Draw from Mermaid source',
+        shortcut: '/diagram',
+        icon: <GitFork />,
       },
+      {
+        id: 'chart',
+        label: 'Chart',
+        description: 'Visualize data',
+        shortcut: '/chart',
+        icon: <BarChart3 />,
+      },
+    ],
+  },
+  {
+    id: 'media',
+    name: 'Media',
+    items: [
       {
         id: 'file',
         label: 'Image or file',

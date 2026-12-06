@@ -27,15 +27,14 @@ test('the 64-quote paint cap keeps failed first then oldest creation order witho
 
 test('only unrecorded first-comment sends project, and retry changes the failed paint', () => {
   const first = annotation('first');
-  const reply = { ...annotation('reply'), thread: { writer: 'writer', id: 'thread' } };
   const blank = { ...annotation('blank'), selector: null };
   const recorded = annotation('recorded');
   const idle = annotation('idle');
-  const all = [first, reply, blank, recorded, idle];
-  const sending = new Set(['first', 'reply', 'blank', 'recorded']);
-  expect(
-    projectUnsentHighlights(all, sending, new Set(['first', 'reply']), new Set(['recorded'])),
-  ).toEqual([{ selector: first.selector, state: 'failed' }]);
+  const all = [first, blank, recorded, idle];
+  const sending = new Set(['first', 'blank', 'recorded']);
+  expect(projectUnsentHighlights(all, sending, new Set(['first']), new Set(['recorded']))).toEqual([
+    { selector: first.selector, state: 'failed' },
+  ]);
   expect(projectUnsentHighlights(all, sending, new Set(), new Set(['recorded']))).toEqual([
     { selector: first.selector, state: 'sending' },
   ]);

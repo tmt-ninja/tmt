@@ -209,6 +209,12 @@ fn subtract(mut rows: Vec<ModelUsage>, base: Option<&[ModelUsage]>) -> Option<Ve
             .cache_write_tokens
             .zip(old.cache_write_tokens)
             .and_then(|(now, start)| now.checked_sub(start));
+        // The one-hour part comes out the same way and stays inside the known writes.
+        row.cache_write_1h_tokens = row
+            .cache_write_1h_tokens
+            .checked_sub(old.cache_write_1h_tokens)
+            .filter(|n| row.cache_write_tokens.is_some_and(|write| *n <= write))
+            .unwrap_or(0);
     }
     rows.retain(|row| row.input_tokens != 0 || row.output_tokens != 0);
     Some(rows)
@@ -301,6 +307,7 @@ mod tests {
             output_tokens: 10,
             cached_input_tokens: 0,
             cache_write_tokens: write,
+            cache_write_1h_tokens: 0,
         }
     }
 
@@ -321,6 +328,32 @@ mod tests {
         // The output names the count as Digest reads it.
         let json = serde_json::to_value(&rows[0]).unwrap();
         assert_eq!(json["cacheWriteTokens"], 200);
+    }
+
+    #[test]
+    fn a_turns_one_hour_writes_come_out_the_same_way_and_never_outgrow_its_writes() {
+        let long = |model: &str, input: u64, write: Option<u64>, hour: u64| ModelUsage {
+            cache_write_1h_tokens: hour,
+            ..row(model, input, write)
+        };
+        let rows = subtract(
+            vec![long("a", 1_000, Some(300), 250), long("b", 900, None, 0)],
+            Some(&[long("a", 400, Some(100), 80), long("b", 100, Some(9), 9)]),
+        )
+        .unwrap();
+        assert_eq!(rows[0].cache_write_1h_tokens, 170);
+        assert_eq!(
+            serde_json::to_value(&rows[0]).unwrap()["cacheWrite1hTokens"],
+            170
+        );
+        // Without a known write count the one-hour part is none, and none is not written.
+        assert_eq!(rows[1].cache_write_1h_tokens, 0);
+        assert!(
+            serde_json::to_value(&rows[1])
+                .unwrap()
+                .get("cacheWrite1hTokens")
+                .is_none()
+        );
     }
 
     #[test]

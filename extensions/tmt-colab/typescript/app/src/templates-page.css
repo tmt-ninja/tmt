@@ -2,17 +2,12 @@
   display: grid;
   gap: var(--tmt-ui-space-m);
   min-width: 0;
-  max-width: none;
-  padding: 33px 36px 32px;
+  padding-block: var(--tmt-ui-space-l) 32px;
 }
-.templates-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--tmt-ui-space-s);
+/* In the shell, the head row is the pill's row (#7305): no lead above it. */
+.tmt-ui-shell[data-hosted-topbar] .home.templates-page {
+  padding-block-start: 0;
 }
-.templates-intro,
 .templates-note,
 .templates-gone {
   margin: 0;
@@ -20,7 +15,7 @@
 }
 .templates-gone {
   padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-waiting-soft);
   color: var(--tmt-ui-color-text);
 }
@@ -52,8 +47,19 @@
   cursor: pointer;
 }
 .templates-filter[aria-checked='true'] {
-  border-color: var(--tmt-ui-color-accent);
-  color: var(--tmt-ui-color-accent);
+  border-color: var(--tmt-ui-color-accent-fill);
+  background: var(--tmt-ui-color-accent-fill);
+  color: var(--tmt-ui-color-on-accent);
+}
+.templates-filter[aria-checked='true'] .templates-filter-count {
+  color: inherit;
+}
+.templates-filter:focus-visible {
+  border-color: var(--tmt-ui-color-focus);
+  outline: 0;
+}
+.templates-filter[aria-checked='true']:focus-visible {
+  border-color: var(--tmt-ui-color-on-accent);
 }
 .templates-filter-count {
   color: var(--tmt-ui-color-secondary);
@@ -70,7 +76,7 @@
 }
 @media (max-width: 640px) {
   .home.templates-page {
-    padding: 18px 16px 24px;
+    padding-block: 18px 24px;
   }
   .templates-grid {
     grid-template-columns: minmax(0, 1fr);

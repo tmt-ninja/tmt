@@ -1,10 +1,8 @@
 //! Canonical job definitions. Transport is never performed while this writer is held.
-mod import;
 mod read;
 pub use read::{JobReadPage, JobRunEvidence};
 mod run;
 mod write;
-pub use import::{JobImportReceipt, JobImportReference, preview_job_import};
 pub use run::{JobRunInput, JobRunResult};
 pub(crate) use write::JobWriteFence;
 

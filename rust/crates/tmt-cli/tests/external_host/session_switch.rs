@@ -209,3 +209,40 @@ fn a_codex_thread_started_before_the_old_one_ended_continues_on_its_next_stop() 
         "{feedback:#}"
     );
 }
+
+#[test]
+fn a_clear_start_after_its_end_in_a_launch_records_the_new_session() {
+    let (fixture, mut provider) = cleared_member("switch-clear-start", true);
+    let before = session_state(&fixture);
+    let mut start = in_new_session("SessionStart");
+    start["source"] = "clear".into();
+    stop_capture::ok(provider.hook(start));
+    let after = session_state(&fixture);
+    assert_eq!(
+        (after[0].as_str(), after[4].as_str()),
+        ("running", "s-2"),
+        "{after:?}"
+    );
+    assert_eq!(after[2..4], before[2..4], "the same process: {after:?}");
+}
+
+#[test]
+fn a_codex_resume_after_its_end_in_a_launch_records_the_new_session() {
+    let (fixture, mut provider) = member("switch-codex-resume", "codex", true);
+    let mut end = event("codex", "SessionEnd");
+    end["reason"] = "other".into();
+    stop_capture::ok(provider.hook(end));
+    let before = session_state(&fixture);
+    assert_eq!(before[0], "unknown", "{before:?}");
+    let mut start = event("codex", "SessionStart");
+    start["session_id"] = "s-2".into();
+    start["source"] = "resume".into();
+    stop_capture::ok(provider.hook(start));
+    let after = session_state(&fixture);
+    assert_eq!(
+        (after[0].as_str(), after[4].as_str()),
+        ("running", "s-2"),
+        "{after:?}"
+    );
+    assert_eq!(after[2..4], before[2..4], "the same process: {after:?}");
+}

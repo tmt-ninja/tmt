@@ -57,7 +57,9 @@ for (const ending of [' ', ',', 'Enter']) {
       await input.press('Enter');
     } else {
       await input.pressSequentially(`${ending}Explain.`);
-      await page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await page
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
     }
     await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
     expect(await run(page, 'proof')).toMatchObject({ writes: 1, preparations: 1, commits: 1 });
@@ -69,7 +71,7 @@ test('one Send fans out once per UUID, including offline, with one recorded comm
   const input = await mount(page);
   await input.pressSequentially('@alpha @beta @alpha explain');
   await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
-    'Asks alpha, beta (offline) · Enter to send',
+    'Send to alpha, beta (offline) · Enter to send',
   );
   await input.press('Enter');
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(2);
@@ -101,7 +103,7 @@ test('ambiguous name opens its list without binding or publishing', async ({ pag
   await expect(input).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('option')).toHaveCount(2);
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeDisabled();
   expect((await run(page, 'proof')).writes).toBe(0);
   await page.getByRole('option').first().click();
@@ -146,7 +148,7 @@ test('loading and failed directory fence mention sends, retaining a draft throug
   const input = await mount(page, { directory: 'park' });
   await input.pressSequentially('@alpha note');
   await expect(
-    page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeDisabled();
   await input.press('Enter');
   expect((await run(page, 'proof')).writes).toBe(0);
@@ -157,7 +159,7 @@ test('loading and failed directory fence mention sends, retaining a draft throug
   await run(page, 'setDirectory', 'ok');
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
-    'Asks alpha · Enter to send',
+    'Send to alpha · Enter to send',
   );
   await expect(input).toHaveText('@alpha note', { useInnerText: true });
   await input.press('Enter');
@@ -186,7 +188,7 @@ test('synthetic submits and an IME composition Enter cannot publish', async ({ p
     node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
   );
   await page
-    .getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true })
+    .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
     .evaluate((node) => (node as HTMLButtonElement).click());
   expect((await run(page, 'proof')).writes).toBe(0);
   const client = await page.context().newCDPSession(page);
@@ -268,7 +270,7 @@ test('removing and undoing multiple tokens changes the visible recipients withou
   const input = await mount(page);
   await input.pressSequentially('@alpha @beta note');
   await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
-    'Asks alpha, beta (offline) · Enter to send',
+    'Send to alpha, beta (offline) · Enter to send',
   );
   await input.press('ControlOrMeta+A');
   await input.press('Backspace');
@@ -278,7 +280,7 @@ test('removing and undoing multiple tokens changes the visible recipients withou
   await input.press('ControlOrMeta+Z');
   await expect(input).toHaveText('@alpha @beta note', { useInnerText: true });
   await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
-    'Asks alpha, beta (offline) · Enter to send',
+    'Send to alpha, beta (offline) · Enter to send',
   );
   await input.press('Escape');
   expect((await run(page, 'proof')).writes).toBe(0);
@@ -320,12 +322,12 @@ test('directory retry keeps keyboard focus and ignores a late result from the re
   await run(page, 'setDirectory', 'ok');
   await run(page, 'reconnectAsk');
   await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
-    'Asks alpha · Enter to send',
+    'Send to alpha · Enter to send',
   );
   await expect(input).toBeFocused();
   await run(page, 'releaseDirectory', 'fail');
   await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
-    'Asks alpha · Enter to send',
+    'Send to alpha · Enter to send',
   );
   await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
   expect((await run(page, 'directoryProof')).reads).toBe(4);
@@ -579,17 +581,17 @@ for (const phase of ['reconnecting', 'ended'] as const) {
     const input = await mount(page, { mode: 'write-failure' });
     await input.fill('@beta note');
     await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
-      'Asks beta (offline) · Enter to send',
+      'Send to beta (offline) · Enter to send',
     );
     await run(page, 'setConnection', phase);
     const message =
       phase === 'reconnecting' ? 'Reconnecting…' : 'Access to this page has ended. Pair again.';
     await expect(page.locator('.annotation-hint[role="status"]')).toContainText(message);
     await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText(
-      'Asks beta (offline) · Enter to send',
+      'Send to beta (offline) · Enter to send',
     );
     await expect(
-      page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await input.press('Enter');
     expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
@@ -627,7 +629,7 @@ for (const surface of ['annotation', 'chat']) {
       await run(page, 'setWriteFailure', kind);
       await input.press('Enter');
       await expect(page.getByRole('alert')).toHaveText(
-        `✗ ${messageSendCopy(reference)} (ref ${reference})`,
+        `✕ ${messageSendCopy(reference)} (ref ${reference})`,
       );
       await expect(page.getByRole('alert')).toBeInViewport();
       await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
@@ -670,7 +672,7 @@ for (const surface of ['annotation', 'chat']) {
       };
     });
     await input.press('Enter');
-    await expect(page.getByRole('alert')).toHaveText(`✗ ${messageSendCopy('S9')} (ref S9)`);
+    await expect(page.getByRole('alert')).toHaveText(`✕ ${messageSendCopy('S9')} (ref S9)`);
     await expect(page.getByRole('alert')).not.toContainText('private capture detail');
     await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
     expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
@@ -709,7 +711,7 @@ test('send refusal reference S6 announces recipient admission refusal', async ({
   const input = await mount(page, { directory: 'park' });
   await input.fill('@alpha Kept draft.');
   await input.press('Enter');
-  await expect(page.getByRole('alert')).toHaveText(`✗ ${messageSendCopy('S6')} (ref S6)`);
+  await expect(page.getByRole('alert')).toHaveText(`✕ ${messageSendCopy('S6')} (ref S6)`);
   await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
   expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
 });
@@ -768,7 +770,7 @@ for (const surface of ['annotation', 'chat'])
       const before = await field();
       await input.press('Enter');
       const alert = page.getByRole('alert');
-      await expect(alert).toHaveText(`✗ ${messageSendCopy('S12')} (ref S12)`);
+      await expect(alert).toHaveText(`✕ ${messageSendCopy('S12')} (ref S12)`);
       await expect(alert).toBeInViewport();
       // The notice takes no room: the field stays exactly where it was.
       expect(await field()).toEqual(before);

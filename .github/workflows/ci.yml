@@ -43,15 +43,13 @@ jobs:
       renderer_proof: ${{ steps.mainfull.outputs.renderer_proof || steps.scope.outputs.renderer_proof || steps.queue.outputs.renderer_proof || 'false' }}
       remote_runtime_proof: ${{ steps.mainfull.outputs.remote_runtime_proof || steps.scope.outputs.remote_runtime_proof || steps.queue.outputs.remote_runtime_proof || 'false' }}
       colab_runtime_proof: ${{ steps.mainfull.outputs.colab_runtime_proof || steps.scope.outputs.colab_runtime_proof || steps.queue.outputs.colab_runtime_proof || 'false' }}
-      remote_firestore: ${{ steps.mainfull.outputs.remote_firestore || steps.scope.outputs.remote_firestore || steps.queue.outputs.remote_firestore || 'false' }}
-      colab_firestore: ${{ steps.mainfull.outputs.colab_firestore || steps.scope.outputs.colab_firestore || steps.queue.outputs.colab_firestore || 'false' }}
-      native_sync_emulator: ${{ steps.mainfull.outputs.native_sync_emulator || steps.scope.outputs.native_sync_emulator || steps.queue.outputs.native_sync_emulator || 'false' }}
       colab_chrome: ${{ steps.mainfull.outputs.colab_chrome || steps.scope.outputs.colab_chrome || steps.queue.outputs.colab_chrome || 'false' }}
       browser_ui: ${{ steps.mainfull.outputs.browser_ui || steps.scope.outputs.browser_ui || steps.queue.outputs.browser_ui || steps.seed.outputs.browser_ui || 'false' }}
       scoped_native_tests: ${{ steps.mainfull.outputs.scoped_native_tests || steps.scope.outputs.scoped_native_tests || steps.queue.outputs.scoped_native_tests }}
       scoped_unit_tests: ${{ steps.mainfull.outputs.scoped_unit_tests || steps.scope.outputs.scoped_unit_tests || steps.queue.outputs.scoped_unit_tests || 'false' }}
       e2e_shard_1: ${{ steps.mainfull.outputs.e2e_shard_1 || steps.scope.outputs.e2e_shard_1 || steps.queue.outputs.e2e_shard_1 }}
       e2e_shard_2: ${{ steps.mainfull.outputs.e2e_shard_2 || steps.scope.outputs.e2e_shard_2 || steps.queue.outputs.e2e_shard_2 }}
+      e2e_shard_3: ${{ steps.mainfull.outputs.e2e_shard_3 || steps.scope.outputs.e2e_shard_3 || steps.queue.outputs.e2e_shard_3 }}
     steps:
       - name: Classify verification and seed events
         id: event
@@ -66,7 +64,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Admit only the pending current main commit
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: main
@@ -155,8 +153,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" -C "$RUNNER_TEMP"
           export PATH="$RUNNER_TEMP/wasm-bindgen-0.2.128-x86_64-unknown-linux-musl:$PATH"
           test "$(wasm-bindgen --version)" = "wasm-bindgen 0.2.128"
-          cargo test --locked -p tmt-tui-wasm
-          cargo build --locked -p tmt-tui-wasm --example vector
+          # Share unoptimized native dependencies between the tests and the parity example.
+          native_profile='profile.dev.package."*".opt-level=0'
+          cargo test --locked --config "$native_profile" -p tmt-tui-wasm
+          cargo build --locked --config "$native_profile" -p tmt-tui-wasm --example vector
           CARGO_PATH="${CARGO_HOME:-$HOME/.cargo}"
           RUSTFLAGS="--remap-path-prefix=$CARGO_PATH=/cargo --remap-path-prefix=$PWD=/workspace" cargo rustc --locked --release -p tmt-tui-wasm --target wasm32-unknown-unknown --crate-type cdylib,rlib
           cargo tree --locked -p tmt-tui-wasm --target wasm32-unknown-unknown --edges normal --prefix none > "$RUNNER_TEMP/tmt-renderer-wasm-graph"
@@ -190,6 +190,8 @@ jobs:
         run: exit 1
       - name: Run code quality checks
         working-directory: typescript
+        env:
+          TMT_CHECK_GUIDE_BYTE_NEUTRALITY: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           pnpm check:tooling
           pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts test/tooling/colab-component-shards.test.ts test/tooling/workspace-nextest.test.ts test/tooling/pinned-archive.test.ts test/tooling/component-skills.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-source-at-ref.test.ts test/tooling/release-version-injection.test.ts test/tooling/release-workflow.test.ts test/tooling/release-parity.test.ts test/tooling/release-rehearsal.test.ts test/tooling/guide-budget.test.ts test/tooling/markdown-links.test.ts test/tooling/pr-agent-check.test.ts test/tooling/pr-commit-email-check.test.ts test/tooling/previous-repository-links.test.ts test/tooling/docker-workspace.test.ts
@@ -257,7 +259,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Install pinned Rust toolchain
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Restore Rust dependencies
@@ -526,16 +528,6 @@ jobs:
         working-directory: rust
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
-      # Remote's emulator-gated targets compile in no other required job (#5003). The script
-      # holds the command, because Remote's test_emulator_guard keeps that feature out of .github/.
-      - name: Set up Node.js for the Remote emulator lint
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26.12.1
-      - name: Lint Remote emulator proof targets
-        if: needs.changes.outputs.native_scope == 'full'
-        run: node typescript/scripts/remote-emulator-lint.mjs
       - name: Lint Ops
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
@@ -553,9 +545,8 @@ jobs:
     uses: ./.github/workflows/workspace-partitions.yml
     with:
       scope: ${{ needs.changes.outputs.native_scope }}
-      native-sync: ${{ needs.changes.outputs.native_sync_emulator == 'true' }}
       save-cache: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      partitions: 3
+      partitions: ${{ needs.changes.outputs.native_scope == 'full' && 4 || 3 }}
 
   # Native process contracts runs as one fixture build and two test shards, so the
   # serial process suite is about half as long on the merge-group path. The shards
@@ -760,7 +751,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require the process build and every selected shard
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -812,7 +803,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require every selected Rust worker
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -928,59 +919,9 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
-  unit-rules:
-    name: Selected Rules suites
-    needs: [changes, native-runtime-build]
-    if: needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') && (needs.changes.outputs.remote_firestore == 'true' || needs.changes.outputs.colab_firestore == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tooling
-      # Firestore Rules emulator suites: selected paths only (ci-scope remote_firestore/colab_firestore).
-      - name: Select the hosted Temurin 21 for the Rules emulator
-        if: needs.changes.outputs.remote_firestore == 'true'
-        run: |
-          test -n "$JAVA_HOME_21_X64"
-          printf 'JAVA_HOME=%s\n' "$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          printf '%s\n' "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
-          "$JAVA_HOME_21_X64/bin/java" -version
-      - name: Install the pinned Firestore Rules emulator tools
-        if: needs.changes.outputs.remote_firestore == 'true'
-        uses: ./.github/actions/setup-firebase-tools
-      - name: Run the Remote Firestore Rules emulator suite
-        if: needs.changes.outputs.remote_firestore == 'true'
-        timeout-minutes: 8
-        run: |
-          firebase emulators:exec --only firestore --project demo-tmt-remote \
-            --config extensions/tmt-remote/rust/tmt-remote/tests/emulator/firebase.json --non-interactive \
-            'node --test extensions/tmt-remote/rust/tmt-remote/tests/emulator/suite.mjs'
-      - name: Run the Colab Firestore Rules emulator suite
-        if: needs.changes.outputs.colab_firestore == 'true'
-        timeout-minutes: 8
-        run: |
-          image="tmt-colab-rules:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          docker build --tag "$image" extensions/tmt-colab/rust/tmt-colab/tests/emulator
-          cleanup() {
-            result=$?
-            trap - EXIT
-            if ! docker image rm "$image"; then
-              if [ "$result" -eq 0 ]; then result=1; fi
-            fi
-            exit "$result"
-          }
-          trap cleanup EXIT
-          docker run --rm --init --network none \
-            --volume "$GITHUB_WORKSPACE/extensions/tmt-colab:/c:ro" "$image" \
-            firebase emulators:exec --only firestore --project demo-tmt-colab \
-            --config /c/rust/tmt-colab/tests/emulator/firebase.json --non-interactive \
-            'node --test /c/rust/tmt-colab/tests/emulator/suite.mjs'
-
   unit-tests:
     name: Unit tests
-    needs: [changes, unit-tooling, unit-shell, unit-rules]
+    needs: [changes, unit-tooling, unit-shell]
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -994,9 +935,6 @@ jobs:
         env:
           TOOLING_RESULT: ${{ needs.unit-tooling.result }}
           SHELL_RESULT: ${{ needs.unit-shell.result }}
-          RULES_RESULT: ${{ needs.unit-rules.result }}
-          REMOTE_RULES: ${{ needs.changes.outputs.remote_firestore }}
-          COLAB_RULES: ${{ needs.changes.outputs.colab_firestore }}
         run: node scripts/unit-test-consumers.mjs results
       - name: Download retained tooling evidence
         uses: ./.github/actions/download-artifact-retry
@@ -1014,10 +952,9 @@ jobs:
         working-directory: typescript
         run: node scripts/unit-test-consumers.mjs verify "$RUNNER_TEMP/unit-tooling" "$RUNNER_TEMP/unit-shell" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The Docker E2E suite runs as two jobs so that the longest required job is
-  # about half as long. `docker-e2e` below is the required check named `Docker E2E`.
+  # The full Docker E2E suite runs as three weighted jobs behind the required `Docker E2E` check.
   docker-e2e-shard-1:
-    name: Docker E2E shard 1/2
+    name: Docker E2E shard 1/3
     needs: changes
     if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''
     runs-on: ubuntu-latest
@@ -1036,7 +973,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Name exact native E2E dependencies
         id: e2e-dependency-key
         run: node typescript/scripts/e2e-dependency-cache.mjs key >> "$GITHUB_OUTPUT"
@@ -1086,9 +1023,9 @@ jobs:
         run: node scripts/run-e2e.mjs
 
   docker-e2e-shard-2:
-    name: Docker E2E shard 2/2
+    name: Docker E2E shard 2/3
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_2 != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1096,9 +1033,20 @@ jobs:
       TMT_E2E_ADAPTER_TESTS: '0'
     steps: *docker-e2e-steps
 
+  docker-e2e-shard-3:
+    name: Docker E2E shard 3/3
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && needs.changes.outputs.e2e_shard_3 != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_3 }}
+      TMT_E2E_ADAPTER_TESTS: '0'
+    steps: *docker-e2e-steps
+
   docker-e2e:
     name: Docker E2E
-    needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2]
+    needs: [changes, docker-e2e-shard-1, docker-e2e-shard-2, docker-e2e-shard-3]
     if: ${{ always() && needs.changes.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1108,14 +1056,15 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require every selected Docker E2E shard
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}
+          SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}
         run: |
-          node typescript/scripts/ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT"
+          node typescript/scripts/ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"
 
   native-runtime-build:
     name: Build native runtime (${{ matrix.target }})
@@ -1211,8 +1160,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-apple-darwin
-            runner: macos-15
           - target: aarch64-apple-darwin
             runner: macos-15
     runs-on: ${{ matrix.runner }}
@@ -1255,8 +1202,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
-          architecture: ${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}
+          node-version: 26.14.0
       - name: Download the matching native executable
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -1310,10 +1256,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: macOS x64
-            runner: macos-15
-            target: x86_64-apple-darwin
-            container: false
           - label: macOS arm64
             runner: macos-15
             target: aarch64-apple-darwin
@@ -1335,6 +1277,7 @@ jobs:
         unit-tests,
         docker-e2e-shard-1,
         docker-e2e-shard-2,
+        docker-e2e-shard-3,
         native-runtime-build,
         packed-native-install,
         native-runtime-build-macos,
@@ -1347,7 +1290,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require every selected native gate
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -1355,13 +1298,14 @@ jobs:
           UNIT_RESULT: ${{ needs.unit-tests.result }}
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}
+          SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}
           BUILD_RESULT: ${{ needs.native-runtime-build.result }}
           MATRIX_RESULT: ${{ needs.packed-native-install.result }}
           MACOS_BUILD_RESULT: ${{ needs.native-runtime-build-macos.result }}
           MACOS_MATRIX_RESULT: ${{ needs.packed-native-install-macos.result }}
           MACOS_SELECTED: ${{ needs.changes.outputs.macos }}
         run: |
-          node typescript/scripts/ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"
+          node typescript/scripts/ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"
       - name: Require selected dependency notices verification
         env:
           NOTICES_SELECTED: ${{ needs.changes.outputs.native_notices }}
@@ -1396,10 +1340,10 @@ jobs:
       - native-rust
       - unit-tooling
       - unit-shell
-      - unit-rules
       - unit-tests
       - docker-e2e-shard-1
       - docker-e2e-shard-2
+      - docker-e2e-shard-3
       - docker-e2e
       - native-runtime-build
       - native-runtime-build-macos
@@ -1415,7 +1359,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Require the complete trusted-main inventory
         env:
           MAIN_FULL_NEEDS: ${{ toJSON(needs) }}
@@ -1437,7 +1381,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.1
+          node-version: 26.14.0
       - name: Notify Infra of failed complete main verification
         env:
           GH_TOKEN: ${{ github.token }}

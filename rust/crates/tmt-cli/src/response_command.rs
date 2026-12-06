@@ -128,6 +128,10 @@ pub(crate) fn response_failure(
             1,
             "Final response can no longer be accepted or is no longer retained.",
         ),
+        ResponseRejection::AllowOrDenyRequired => (
+            1,
+            "This request asks to type a line into a terminal; answer it with Allow or Deny on the board or in Colab Chat.",
+        ),
     };
     Failure::new(reason.code(), message, status).caused_by(error)
 }

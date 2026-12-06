@@ -99,26 +99,33 @@ fn canceled_and_subagent_agy_stops_grant_no_final_or_digest_input() {
     }
 }
 
-#[test]
-fn digest_does_not_enable_provider_capture_when_answer_hooks_are_not_installed() {
-    blocking_digest(
-        "agy",
-        false,
-        &[(false, false), (true, false), (true, true)],
-        CaptureScenario::Normal,
-    );
-    blocking_digest(
-        "claude",
-        false,
-        &[(false, false), (true, false), (true, true)],
-        CaptureScenario::Normal,
-    );
-    blocking_digest(
-        "codex",
-        false,
-        &[(false, false), (true, false), (true, true)],
-        CaptureScenario::Normal,
-    );
+/// One case per driver, so the three drivers' worlds run side by side.
+mod digest_does_not_enable_provider_capture_when_answer_hooks_are_not_installed {
+    use super::*;
+
+    fn case(driver: &'static str) {
+        blocking_digest(
+            driver,
+            false,
+            &[(false, false), (true, false), (true, true)],
+            CaptureScenario::Normal,
+        );
+    }
+
+    #[test]
+    fn agy() {
+        case("agy");
+    }
+
+    #[test]
+    fn claude() {
+        case("claude");
+    }
+
+    #[test]
+    fn codex() {
+        case("codex");
+    }
 }
 
 #[test]
@@ -565,7 +572,7 @@ fn blocking_digest(
             compacted["source"] = "compact".into();
             ok(provider.hook(compacted));
         }
-        let held = fixture.json(&[
+        let talk = [
             "talk",
             "worker",
             "Core decision item",
@@ -573,7 +580,21 @@ fn blocking_digest(
             "core-1",
             "--detach",
             "--json",
-        ]);
+        ];
+        if driver == "agy" && !capture {
+            // agy's reply comes from its turn-end hook (#7126): without it nothing is stored
+            // and the person is told the command that installs it.
+            let refused = fixture.tmt(&talk);
+            assert!(!refused.status.success(), "{refused:?}");
+            let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+            assert_eq!(refused["error"]["code"], "REPLY_CAPTURE_UNAVAILABLE");
+            assert_eq!(
+                refused["error"]["suggestion"],
+                "Install it with `tmt setup agy`, then send again."
+            );
+            continue;
+        }
+        let held = fixture.json(&talk);
         assert_eq!(held["digest"], true, "{held:#}");
         let mut first = event("Stop");
         if driver != "agy" {
@@ -751,8 +772,47 @@ fn blocking_digest(
             assert_eq!(after["responses"], serde_json::json!([]));
             continue;
         }
+        if driver == "agy" {
+            // agy captures replies (#7126): its Digest is typed at the next idle prompt, one
+            // request per turn, never handed over as a Stop continuation. The final is still
+            // captured, and the held item stays held.
+            assert!(
+                feedback.is_empty() || feedback.trim() == "{}",
+                "no Stop continuation for a driver that captures replies: {feedback}"
+            );
+            if !observer_first {
+                observer(&mut provider, first.clone(), capture, scenario);
+            }
+            let timeline = passthrough::api(
+                &fixture,
+                "ok",
+                "responses.timeline",
+                serde_json::json!({"identityId":agent}),
+            );
+            let entries = timeline["entries"].as_array().unwrap();
+            assert!(
+                !entries
+                    .iter()
+                    .any(|entry| entry["kind"] == "input" && entry["text"] == "Core decision item"),
+                "the held item is not handed over at Stop: {timeline:#}"
+            );
+            if capture {
+                assert_eq!(
+                    entries
+                        .iter()
+                        .map(|e| e["kind"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    vec!["input", "final"],
+                    "{timeline:#}"
+                );
+                assert_eq!(timeline["responses"][0]["text"], "A: answer to Ben");
+            } else {
+                assert_eq!(timeline["responses"], serde_json::json!([]), "{timeline:#}");
+            }
+            continue;
+        }
         assert!(
-            !(feedback.is_empty() || (driver == "agy" && feedback.trim() == "{}")),
+            !feedback.is_empty(),
             "a verified Digest launch must still hand off the held item; stored launch outcomes: {:?}",
             stored_launch_outcomes(&fixture)
         );

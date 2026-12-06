@@ -9,11 +9,16 @@ use serde_json::{Map, Value, json};
 use std::{
     io::{Read, Write},
     path::Path,
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tmt_cli_style::Example;
 use tmt_colab::{
     Result,
+    blocks::{
+        schema::{BLOCK_TYPES, TYPES},
+        text::{MARKS, is_flag},
+    },
     decoder::Decoder,
     keyring::{Keyring, Layout},
     limits,
@@ -21,24 +26,6 @@ use tmt_colab::{
     store::Store,
 };
 
-const TYPES: [&str; 15] = [
-    "paragraph",
-    "heading",
-    "list",
-    "todo",
-    "table",
-    "card",
-    "question",
-    "callout",
-    "code",
-    "image",
-    "mockup",
-    "work-bundle",
-    "page-view",
-    "chart",
-    "diagram",
-];
-const MARKS: [&str; 6] = ["bold", "italic", "code", "link", "agent", "block"];
 const TABLE_ACTIONS: [&str; 7] = [
     "add-row",
     "remove-row",
@@ -78,6 +65,13 @@ fn flag(name: &'static str, help: &'static str) -> Arg {
         .action(ArgAction::SetTrue)
         .help(help)
 }
+/// Text writes read Markdown by default (#7218, #7104); this keeps it as typed.
+fn no_markdown() -> Arg {
+    flag(
+        "no-markdown",
+        "Keep Markdown as typed, including paragraph quote and divider markers and inline formatting",
+    )
+}
 fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
     Arg::new(name).long(name).value_name(value).help(help)
 }
@@ -99,14 +93,33 @@ fn page() -> Arg {
     crate::cli_grammar::page()
 }
 
+fn block_details() -> &'static str {
+    static DETAILS: OnceLock<&'static str> = OnceLock::new();
+    DETAILS.get_or_init(|| {
+        let types = TYPES.join(", ");
+        Box::leak(
+            format!(
+                "A structured page (tmt colab page create --structured) is made of blocks, not HTML. Every command is a granular edit that merges with what others change at the same time, so none needs a revision; a batch refused because the page moved before its commit is prepared again, up to 3 more times. A whole-text replacement carries the text block get returned (--base-file) and keeps what others typed meanwhile; when your change overlaps theirs, theirs stays and the receipt lists your hunk under droppedHunks: run block get again and reapply it. Types: {types}. Run tmt colab block types for props and insert examples, and read tmt colab skill blocks first."
+            )
+            .into_boxed_str(),
+        )
+    })
+}
+
 pub fn command() -> Command {
     spec(
         "block",
         "Read and change the blocks of a structured page",
-        "A structured page (tmt colab page create --structured) is made of blocks, not HTML. Every command is a granular edit that merges with what others change at the same time, so none needs a revision; a batch refused because the page moved before its commit is prepared again, up to 3 more times. A whole-text replacement carries the text block get returned (--base-file) and keeps what others typed meanwhile; when your change overlaps theirs, theirs stays and the receipt lists your hunk under droppedHunks: run block get again and reapply it. Types: paragraph, heading, list, todo, table, card, question, callout, code, image, mockup, work-bundle, page-view. Read tmt colab skill blocks first.",
-        example!("tmt colab block ls 10000000-0000-4000-8000-000000000001 --json"),
+        block_details(),
+        example!("tmt colab block types"),
     )
     .subcommand_required(true)
+    .subcommand(spec(
+        "types",
+        "List every admitted block type, its props, and a minimal insert example",
+        "Read only, generated directly from the Rust block admission schema. Pass --json for machine-readable prop types, ranges, defaults and examples.",
+        example!("tmt colab block types --json"),
+    ))
     .subcommand(
         spec(
             "ls",
@@ -129,6 +142,16 @@ pub fn command() -> Command {
         .arg(id_arg())
         .arg(option("cell", "COLUMN", "Read this cell of a table row instead"))
         .arg(option("write-text", "FILE", "Also write the block's text to this file")),
+    )
+    .subcommand(
+        spec(
+            "link",
+            "Print a stable reference to a live block for a reply",
+            "Prints a host-independent Colab block citation for a Chat or annotation reply on the same page.",
+            example!("tmt colab block link 10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000002"),
+        )
+        .arg(page())
+        .arg(id_arg()),
     )
     .subcommand(
         placement(spec(
@@ -155,7 +178,8 @@ pub fn command() -> Command {
         .arg(option("id", "UUID", "The new block's ID (generated when omitted)"))
         .arg(option("props", "JSON", "Props as a JSON object, checked against the type"))
         .arg(option("text", "TEXT", "The text of a block that has text"))
-        .arg(option("text-file", "FILE|-", "Read the text from a file or stdin").conflicts_with("text")),
+        .arg(option("text-file", "FILE|-", "Read the text from a file or stdin").conflicts_with("text"))
+        .arg(no_markdown()),
     )
     .subcommand(
         spec(
@@ -173,7 +197,7 @@ pub fn command() -> Command {
         spec(
             "retype",
             "Turn a text block into another text type",
-            "In place: the block keeps its ID, its text and everything that points at it (discussion threads, block mentions, to-do numbers). Only between paragraph, heading, list, todo, callout and code. Props both types have stay (a list's and a to-do's indent); --level sets a heading's. Into code, the marks go.",
+            "In place: the block keeps its ID, its text and everything that points at it (discussion threads, block mentions, to-do numbers). Only between paragraph, heading, list, todo, quote, callout and code. Props both types have stay (a list's and a to-do's indent); --level sets a heading's. Into code, the marks go.",
             example!("tmt colab block retype 10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000002 --type heading --level 3"),
         )
         .arg(page())
@@ -204,8 +228,9 @@ pub fn command() -> Command {
         .arg(option("mark", "MARK", "Set an inline mark on a range").value_parser(MARKS).requires_all(["from", "to"]))
         .arg(option("from", "N", "Range start, in characters").value_parser(clap::value_parser!(u64)))
         .arg(option("to", "N", "Range end, in characters").value_parser(clap::value_parser!(u64)))
-        .arg(option("value", "VALUE", "The mark's value: a link's URL, an agent's name, or a block's ID (PAGE/ID for a block on another page)"))
+        .arg(option("value", "VALUE", "The mark's value: a link's URL, an agent's name, a block's ID (PAGE/ID for a block on another page), or a color or highlight name (grey, brown, orange, yellow, green, blue, purple, pink, red)"))
         .arg(flag("clear", "Remove the mark instead"))
+        .arg(no_markdown())
         .group(
             clap::ArgGroup::new("change")
                 .args(["find", "file", "mark"])
@@ -276,7 +301,8 @@ pub fn command() -> Command {
         .arg(flag("hide-narrow", "Hide the column on a narrow screen"))
         .arg(Arg::new("cell").long("cell").value_name("COLUMN=TEXT").action(ArgAction::Append))
         .arg(option("text", "TEXT", "A cell's new text (set-cell)"))
-        .arg(option("base-file", "FILE", "The cell's text as read, to merge a set-cell from")),
+        .arg(option("base-file", "FILE", "The cell's text as read, to merge a set-cell from"))
+        .arg(no_markdown()),
     )
     .subcommand(
         spec(
@@ -286,7 +312,8 @@ pub fn command() -> Command {
             example!("tmt colab block batch 10000000-0000-4000-8000-000000000001 --file ops.json --json"),
         )
         .arg(page())
-        .arg(option("file", "FILE|-", "The ops").required(true)),
+        .arg(option("file", "FILE|-", "The ops").required(true))
+        .arg(no_markdown()),
     )
 }
 
@@ -349,6 +376,29 @@ fn require_heading(args: &ArgMatches) -> Result<()> {
     }
 }
 
+/// Every op that writes text links the bare URLs it writes (#7202) and reads the Markdown it
+/// writes (#7218, #7104), unless it says `"autolink"` or `"markdown"` itself: a block's text, a replace or
+/// set, and a table's new or set cells. `--no-markdown` turns the Markdown default off.
+fn inline_writes(mut ops: Value, markdown: bool) -> Value {
+    for op in ops.as_array_mut().into_iter().flatten() {
+        let writes = match (op["op"].as_str(), op["action"].as_str()) {
+            (Some("insert"), _) => op.get("text").is_some(),
+            (Some("text"), _) => op.get("replace").is_some() || op.get("set").is_some(),
+            (Some("table"), Some("add-row")) => op.get("cells").is_some(),
+            (Some("table"), Some("set-cell")) => true,
+            _ => false,
+        };
+        let Some(op) = op.as_object_mut().filter(|_| writes) else {
+            continue;
+        };
+        op.entry("autolink").or_insert(Value::Bool(true));
+        if markdown {
+            op.entry("markdown").or_insert(Value::Bool(true));
+        }
+    }
+    ops
+}
+
 fn ops_for(verb: &str, args: &ArgMatches) -> Result<Value> {
     let id = text_of(args, "id").unwrap_or_default();
     Ok(match verb {
@@ -387,10 +437,10 @@ fn ops_for(verb: &str, args: &ArgMatches) -> Result<Value> {
                         unset.push(key);
                         continue;
                     }
-                    if !matches!(parsed.as_str(), Some("off" | "done")) {
+                    if parsed.as_str() != Some("off") {
                         return Err(fail(
                             "COLAB_INPUT_INVALID",
-                            "Heading progress accepts done or off. Use --unset progress or --set progress= to clear it.",
+                            "Heading progress accepts only off: a section's progress is counted from its to-dos. Use --unset progress or --set progress= to clear it.",
                         ));
                     }
                 }
@@ -416,8 +466,7 @@ fn ops_for(verb: &str, args: &ArgMatches) -> Result<Value> {
                 op["base"] = json!(read_input(text_of(args, "base-file").unwrap_or_default())?);
             } else {
                 let mark = text_of(args, "mark").unwrap_or_default();
-                let flag_mark = matches!(mark, "bold" | "italic" | "code");
-                let value = match (flag_mark, args.get_flag("clear")) {
+                let value = match (is_flag(mark), args.get_flag("clear")) {
                     (true, clear) => json!(!clear),
                     (false, true) => Value::Null,
                     (false, false) => json!(text_of(args, "value").ok_or_else(|| {
@@ -633,6 +682,34 @@ fn list(root: &Path, args: &ArgMatches) -> Result<()> {
     Ok(())
 }
 
+/// Block citations and browser jumps use the same admission for a decoded block.
+pub(crate) fn linkable_block(blocks: &Value, id: &str) -> bool {
+    blocks.get(id).is_some_and(|entry| {
+        entry.get("deleted").is_none() && entry["type"] != tmt_colab::blocks::schema::ROW
+    })
+}
+
+fn link(root: &Path, args: &ArgMatches) -> Result<()> {
+    let opened = read(root, text_of(args, "page").unwrap_or_default())?;
+    let id = text_of(args, "id").unwrap_or_default();
+    if !linkable_block(&opened.read.blocks, id) {
+        return Err(Fault::BlockNotFound.into());
+    }
+    let reference = format!("colab://block/{}/{id}", opened.page_id);
+    let json_output = args.get_flag("json");
+    let mut output = tmt_cli_style::stream::stdout(json_output);
+    if json_output {
+        writeln!(
+            output,
+            "{}",
+            json!({"pageId": opened.page_id, "blockId": id, "reference": reference})
+        )?;
+    } else {
+        writeln!(output, "{reference}")?;
+    }
+    Ok(())
+}
+
 fn get(root: &Path, args: &ArgMatches) -> Result<()> {
     let opened = read(root, text_of(args, "page").unwrap_or_default())?;
     let id = text_of(args, "id").unwrap_or_default();
@@ -787,11 +864,50 @@ fn write_blocks_once(
     Ok((published, receipt))
 }
 
+fn block_types_json() -> Value {
+    json!({
+        "types": BLOCK_TYPES.iter().map(|spec| spec.to_json()).collect::<Vec<_>>()
+    })
+}
+
+pub fn run_types(args: &ArgMatches) -> Result<()> {
+    let json_output = args.get_flag("json");
+    let mut output = tmt_cli_style::stream::stdout(json_output);
+    if json_output {
+        writeln!(output, "{}", block_types_json())?;
+        return Ok(());
+    }
+    for (index, spec) in BLOCK_TYPES.iter().enumerate() {
+        if index > 0 {
+            writeln!(output)?;
+        }
+        let text_mode = match (spec.has_text, spec.rich) {
+            (true, true) => "rich text",
+            (true, false) => "plain text",
+            (false, _) => "no text",
+        };
+        writeln!(output, "{} ({text_mode}) — {}", spec.name, spec.purpose)?;
+        if !spec.props.is_empty() {
+            let props = spec
+                .props
+                .iter()
+                .map(|prop| prop.summary())
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(output, "  props: {props}")?;
+        }
+        writeln!(output, "  example: {}", spec.example_command())?;
+    }
+    Ok(())
+}
+
 pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
     let (verb, args) = args.subcommand().expect("required block command");
     match verb {
+        "types" => return run_types(args),
         "ls" => return list(root, args),
         "get" => return get(root, args),
+        "link" => return link(root, args),
         _ => {}
     }
     // A detach is a batch of no ops that removes one descriptor (#6190).
@@ -834,6 +950,9 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
     } else {
         ops_for(verb, args)?
     };
+    // Only the verbs that write text offer --no-markdown.
+    let markdown = !matches!(args.try_get_one::<bool>("no-markdown"), Ok(Some(true)));
+    let ops = inline_writes(ops, markdown);
     let (receipt, blocks) = write_blocks(
         root,
         text_of(args, "page").unwrap_or_default(),
@@ -847,6 +966,7 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         .filter(|op| matches!(op["op"].as_str(), Some("insert" | "table.add-row")))
         .filter_map(|op| op["id"].as_str())
         .collect();
+    let hints = crate::cli_page_check::block_batch_hints(&ops);
     let json_output = args.get_flag("json");
     let mut output = tmt_cli_style::stream::stdout(json_output);
     if json_output {
@@ -859,6 +979,9 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         }
         if blocks.get("attachments").is_some() {
             value["attachments"] = blocks["attachments"].clone();
+        }
+        if !hints.is_empty() {
+            value["hints"] = crate::cli_page_check::hints_json(&hints);
         }
         writeln!(output, "{value}")?;
         return Ok(());
@@ -921,6 +1044,7 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         },
         &rows,
     )?;
+    crate::cli_page_check::print_hints(&hints)?;
     Ok(())
 }
 
@@ -1000,5 +1124,24 @@ mod tests {
             crate::error_code(done.unwrap_err().as_ref()),
             "COLAB_OUTCOME_UNKNOWN"
         );
+    }
+
+    #[test]
+    fn block_help_and_types_command_cover_every_admitted_type() {
+        let mut cmd = super::command();
+        let help = cmd.render_long_help().to_string();
+        let expected_types = format!("Types: {}.", super::TYPES.join(", "));
+        assert!(
+            help.contains(&expected_types),
+            "block --help missing generated Types line:\n{help}"
+        );
+        let payload = super::block_types_json();
+        let listed: Vec<&str> = payload["types"]
+            .as_array()
+            .expect("types array")
+            .iter()
+            .map(|entry| entry["type"].as_str().expect("type name"))
+            .collect();
+        assert_eq!(listed, super::TYPES);
     }
 }

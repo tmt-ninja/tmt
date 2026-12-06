@@ -256,6 +256,55 @@ fn exact_payload_and_duplicate_member_admission() {
     assert!(SignedMessage::decode(&serde_json::to_vec(&unknown).unwrap(), 1024).is_none());
 }
 #[test]
+fn signatures_cover_the_canonical_framing_whatever_the_wire_encoding() {
+    let owner = OwnerDoor::new();
+    let session = owner.open();
+    let wire = owner.wire(&session, "1", "capabilities", b"{}");
+    let canonical_text = serde_json::to_string(&wire).unwrap();
+    // Reordered members, whitespace and escaped string bytes decode to the same fields.
+    let members = wire.as_object().unwrap();
+    let mut keys: Vec<_> = members.keys().collect();
+    keys.reverse();
+    let reordered = format!(
+        "{{ {} }}",
+        keys.iter()
+            .map(|key| format!("\"{key}\" :\n{}", members[*key]))
+            .collect::<Vec<_>>()
+            .join(" ,\t")
+    )
+    .replace("\"capabilities\"", "\"\\u0063apabilities\"");
+    assert_ne!(reordered, canonical_text);
+    let message = SignedMessage::decode(reordered.as_bytes(), 1024).unwrap();
+    // The signed bytes are the canonical framing of the decoded fields, as before.
+    assert_eq!(
+        message.signing_bytes(),
+        canonical::envelope(&test_envelope(&wire, b"{}"))
+            .unwrap()
+            .as_slice()
+    );
+    let reordered_wire: Value = serde_json::from_str(&reordered).unwrap();
+    assert!(
+        owner
+            .sessions
+            .admit(
+                BindingAction::Append,
+                owner.request_origin(),
+                reordered.as_bytes(),
+                1024,
+            )
+            .is_ok(),
+        "{reordered_wire}"
+    );
+    // A signature over the wire text itself, rather than the framing, is refused.
+    let mut raw = owner.wire(&session, "2", "capabilities", b"{}");
+    let text = serde_json::to_vec(&raw).unwrap();
+    raw["signature"] = json!(canonical::base64url(&owner.key.sign(&text).to_bytes()));
+    assert!(matches!(
+        owner.admit(&raw),
+        Err(MessageRefusal::Unauthenticated)
+    ));
+}
+#[test]
 fn closed_transport_consumes_once_and_machine_responses_increase() {
     let owner = OwnerDoor::new();
     let session = owner.open();

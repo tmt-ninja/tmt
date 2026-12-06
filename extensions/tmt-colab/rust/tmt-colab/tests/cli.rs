@@ -3321,13 +3321,9 @@ fn a_page_of_one_and_a_half_mib_is_replaced_whole_three_times_offline_and_servin
             "--json",
         ]);
         let id = created["pageId"].as_str().unwrap();
-        assert_eq!(pilot.call(&["page", "read", id, "--json"])["source"], first);
-        let mut revisions = vec![
-            pilot.call(&["page", "read", id, "--json"])["revision"]
-                .as_str()
-                .unwrap()
-                .to_owned(),
-        ];
+        let read = pilot.call(&["page", "read", id, "--json"]);
+        assert_eq!(read["source"], first);
+        let mut revisions = vec![read["revision"].as_str().unwrap().to_owned()];
         for seed in 2..=4 {
             let source = varied_source(seed, SIZE);
             fs::write(&file, &source).unwrap();
@@ -4714,6 +4710,129 @@ fn bundled_skill_batch_creates_a_tracker_with_todos_a_region_and_a_question() {
     assert_eq!(progress["total"], 2);
     assert_eq!(progress["inProgress"], 1);
     assert_eq!(progress["todo"], 1);
+}
+#[test]
+fn composition_recipes_build_their_pages_as_written() {
+    // The three pages `skill composition` teaches (#7219) are real batches: each one, as printed,
+    // makes its page, so the guide never drifts from the schema or the Markdown it relies on.
+    let pilot = Pilot::new(None);
+    let output = pilot
+        .command()
+        .args(["skill", "composition"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let guide = String::from_utf8(output.stdout).unwrap();
+    let recipes: Vec<&str> = guide
+        .split("```json\n")
+        .skip(1)
+        .map(|part| part.split_once("```").unwrap().0)
+        .collect();
+    assert_eq!(recipes.len(), 3);
+    let build = |title: &str, ops: &str| {
+        let file = pilot.root.join("recipe.json");
+        fs::write(&file, ops).unwrap();
+        let page = pilot.call(&["page", "create", "--title", title, "--json"])["pageId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        pilot.call(&[
+            "block",
+            "batch",
+            &page,
+            "--file",
+            file.to_str().unwrap(),
+            "--json",
+        ]);
+        let blocks = pilot.call(&["block", "ls", &page, "--json"])["blocks"]
+            .as_array()
+            .unwrap()
+            .clone();
+        (page, blocks)
+    };
+    let types = |blocks: &[Value]| {
+        blocks
+            .iter()
+            .map(|block| block["type"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let (status, blocks) = build("Search status", recipes[0]);
+    assert_eq!(
+        types(&blocks),
+        [
+            "paragraph",
+            "callout",
+            "heading",
+            "todo",
+            "todo",
+            "heading",
+            "todo",
+            "chart",
+            "heading",
+            "paragraph"
+        ]
+    );
+    // The Markdown the recipe writes is stored as marks, not as delimiters.
+    assert_eq!(
+        blocks[0]["text"],
+        json!({"s": "Search ships on Friday; the empty state is the last open item.", "marks": [
+            {"from": 16, "to": 22, "mark": "bold"}
+        ]})
+    );
+    assert_eq!(
+        blocks[9]["text"]["marks"],
+        json!([{"from": 0, "to": 15, "mark": "highlight", "value": "yellow"}])
+    );
+    let progress = &pilot.call(&["show", &status, "--json"])["page"]["sectionProgress"];
+    assert_eq!(progress["total"], 2);
+
+    let (decision, blocks) = build("Search layout", recipes[1]);
+    assert_eq!(
+        types(&blocks),
+        [
+            "paragraph",
+            "heading",
+            "table",
+            "row",
+            "row",
+            "row",
+            "heading",
+            "card",
+            "paragraph",
+            "question"
+        ]
+    );
+    let questions = pilot.call(&["question", "ls", &decision, "--json"]);
+    assert_eq!(
+        questions["questions"][0]["title"],
+        "Which layout should ship?"
+    );
+
+    let (_, blocks) = build("Settings review", recipes[2]);
+    assert_eq!(
+        types(&blocks),
+        [
+            "callout",
+            "heading",
+            "quote",
+            "heading",
+            "mockup",
+            "card",
+            "paragraph",
+            "heading",
+            "todo",
+            "todo"
+        ]
+    );
+    assert_eq!(blocks[0]["props"]["tone"], "review");
+    assert_eq!(
+        blocks[2]["text"]["s"],
+        "Keep every setting on one sheet at phone width."
+    );
+    assert_eq!(blocks[5]["props"]["collapsible"], true);
+    assert_eq!(blocks[5]["props"]["collapsed"], true);
+    assert_eq!(blocks[6]["parent"], blocks[5]["id"]);
 }
 #[test]
 fn html_creation_requires_a_reason_before_template_or_source_reads() {
@@ -6138,7 +6257,6 @@ fn full_management_confirmation_input_and_retention_reads_preserve_state() {
         assert!(help.contains("tmt colab"));
         if command == ["share", "member", "add"] {
             assert!(help.contains("Advanced or scripted use"));
-            assert!(help.contains("Member invitation flows come with the Firestore stage"));
         }
         assert!(!pilot.root.join("selected").exists());
     }
@@ -9796,6 +9914,10 @@ fn skill_is_exact_embedded_bytes_after_relocation_without_core_or_state() {
             "templates",
             include_bytes!("../../../skills/tmt-colab/references/templates.md").as_slice(),
         ),
+        (
+            "composition",
+            include_bytes!("../../../skills/tmt-colab/references/composition.md").as_slice(),
+        ),
     ] {
         let reference = invoke(&["skill", name]);
         assert!(reference.status.success(), "{reference:?}");
@@ -10245,6 +10367,8 @@ fn the_skill_and_its_editing_reference_name_only_flags_the_cli_ships() {
         "page reclaim",
         "export",
         "page create",
+        // The editing reference names the icon beside the title (#6997).
+        "page icon",
     ]
     .map(|name| (name, help(&name.split(' ').collect::<Vec<_>>())));
     let sources = [
@@ -10701,6 +10825,328 @@ fn page_check_explains_block_batch_input() {
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["findings"], json!([]));
         assert_eq!(report["hints"][0]["code"], "block-ops-input");
+    }
+}
+
+#[test]
+fn block_writes_link_the_bare_urls_they_write() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Links", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let marks = |block: &str| {
+        pilot.call(&["block", "get", page, block, "--json"])["block"]["text"]["marks"].clone()
+    };
+    let link = |from: u64, to: u64, url: &str| json!({"from": from, "to": to, "mark": "link", "value": url});
+    let inserted = pilot.call(&[
+        "block",
+        "insert",
+        page,
+        "--type",
+        "paragraph",
+        "--text",
+        "Read https://example.com/guide.",
+        "--json",
+    ]);
+    let block = inserted["blockIds"][0].as_str().unwrap();
+    assert_eq!(
+        marks(block),
+        json!([link(5, 30, "https://example.com/guide")])
+    );
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--find",
+        "Read",
+        "--replace",
+        "Read http://a.example or",
+        "--json",
+    ]);
+    assert_eq!(
+        marks(block),
+        json!([
+            link(5, 21, "http://a.example"),
+            link(25, 50, "https://example.com/guide")
+        ])
+    );
+    let file = pilot.root.join("ops.json");
+    let ids = [
+        "10000000-0000-4000-8000-000000000071",
+        "10000000-0000-4000-8000-000000000072",
+    ];
+    fs::write(
+        &file,
+        json!([
+            {"op": "insert", "id": ids[0], "type": "todo", "text": "Check https://b.example"},
+            {"op": "insert", "id": ids[1], "type": "paragraph", "text": "https://c.example", "autolink": false},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    pilot.call(&[
+        "block",
+        "batch",
+        page,
+        "--file",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(marks(ids[0]), json!([link(6, 23, "https://b.example")]));
+    assert_eq!(marks(ids[1]), json!([]));
+}
+
+#[test]
+fn block_writes_store_the_inline_markdown_they_write_as_marks() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Markdown", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let text =
+        |block: &str| pilot.call(&["block", "get", page, block, "--json"])["block"]["text"].clone();
+    let mark = |from: u64, to: u64, name: &str| json!({"from": from, "to": to, "mark": name});
+    let valued = |from: u64, to: u64, name: &str, value: &str| json!({"from": from, "to": to, "mark": name, "value": value});
+    let inserted = pilot.call(&[
+        "block",
+        "insert",
+        page,
+        "--type",
+        "paragraph",
+        "--text",
+        "Ship **Friday**; [check first]{.highlight-yellow} and [offline]{.color-red} agents wait.",
+        "--json",
+    ]);
+    let block = inserted["blockIds"][0].as_str().unwrap();
+    assert_eq!(
+        text(block),
+        json!({"s": "Ship Friday; check first and offline agents wait.", "marks": [
+            mark(5, 11, "bold"),
+            valued(13, 24, "highlight", "yellow"),
+            valued(29, 36, "color", "red"),
+        ]})
+    );
+    // A replace converts only what it writes, and --no-markdown keeps it as typed.
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--find",
+        "wait",
+        "--replace",
+        "~~wait~~",
+        "--json",
+    ]);
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--find",
+        "Ship",
+        "--replace",
+        "*Ship*",
+        "--no-markdown",
+        "--json",
+    ]);
+    assert_eq!(
+        text(block)["s"],
+        json!("*Ship* Friday; check first and offline agents wait.")
+    );
+    assert_eq!(
+        text(block)["marks"].as_array().unwrap().last().unwrap(),
+        &mark(46, 50, "strike")
+    );
+    // The range form sets the marks Markdown has no syntax for.
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--mark",
+        "underline",
+        "--from",
+        "0",
+        "--to",
+        "6",
+        "--json",
+    ]);
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        block,
+        "--mark",
+        "highlight",
+        "--value",
+        "green",
+        "--from",
+        "0",
+        "--to",
+        "6",
+        "--json",
+    ]);
+    assert_eq!(
+        text(block)["marks"].as_array().unwrap()[..2],
+        [mark(0, 6, "underline"), valued(0, 6, "highlight", "green")]
+    );
+    failure(
+        &pilot,
+        &[
+            "block", "text", page, block, "--mark", "color", "--value", "#ff0000", "--from", "0",
+            "--to", "6", "--json",
+        ],
+        "COLAB_INPUT_INVALID",
+    );
+    // A batch op says "markdown": false to keep its text as typed.
+    let file = pilot.root.join("ops.json");
+    let ids = [
+        "10000000-0000-4000-8000-000000000081",
+        "10000000-0000-4000-8000-000000000082",
+    ];
+    fs::write(
+        &file,
+        json!([
+            {"op": "insert", "id": ids[0], "type": "todo", "text": "Run `tmt colab serve`"},
+            {"op": "insert", "id": ids[1], "type": "paragraph", "text": "a **b**", "markdown": false},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    pilot.call(&[
+        "block",
+        "batch",
+        page,
+        "--file",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        text(ids[0]),
+        json!({"s": "Run tmt colab serve", "marks": [mark(4, 19, "code")]})
+    );
+    assert_eq!(text(ids[1]), json!({"s": "a **b**", "marks": []}));
+}
+
+#[test]
+fn block_writes_admit_quote_and_divider_markdown_and_explicit_document_types() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Document blocks", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let insert = |kind: &str, args: &[&str]| {
+        let mut cmd = vec!["block", "insert", page, "--type", kind];
+        cmd.extend_from_slice(args);
+        cmd.push("--json");
+        pilot.call(&cmd)["blockIds"][0].as_str().unwrap().to_owned()
+    };
+    let get = |block: &str| pilot.call(&["block", "get", page, block, "--json"])["block"].clone();
+    let quote = insert("paragraph", &["--text", "> **Quoted** text"]);
+    let divider = insert("paragraph", &["--text=---"]);
+    assert_eq!(get(&quote)["type"], "quote");
+    assert_eq!(
+        get(&quote)["text"],
+        json!({"s":"Quoted text","marks":[{"from":0,"to":6,"mark":"bold"}]})
+    );
+    assert_eq!(get(&divider)["type"], "divider");
+    assert!(get(&divider).get("text").is_none());
+    let edit = insert("paragraph", &["--text", "Replace this"]);
+    pilot.call(&[
+        "block",
+        "text",
+        page,
+        &edit,
+        "--find",
+        "Replace this",
+        "--replace=---",
+        "--json",
+    ]);
+    assert_eq!(get(&edit)["type"], "divider");
+    assert!(get(&edit).get("text").is_none());
+    let opt_out = insert("paragraph", &["--text", "> Literal", "--no-markdown"]);
+    assert_eq!(get(&opt_out)["type"], "paragraph");
+    assert_eq!(get(&opt_out)["text"]["s"], "> Literal");
+    let escaped = insert("paragraph", &["--text", r"\---"]);
+    assert_eq!(get(&escaped)["type"], "paragraph");
+    assert_eq!(get(&escaped)["text"]["s"], "---");
+
+    let direct_quote = insert("quote", &["--text", "Direct quote"]);
+    let direct_divider = insert("divider", &[]);
+    let toggle = insert(
+        "card",
+        &[
+            "--props",
+            r#"{"title":"Details","collapsible":true,"collapsed":true}"#,
+        ],
+    );
+    let child = insert(
+        "paragraph",
+        &["--parent", &toggle, "--text", "Nested detail"],
+    );
+    assert_eq!(get(&direct_quote)["type"], "quote");
+    assert_eq!(get(&direct_divider)["type"], "divider");
+    assert_eq!(
+        get(&toggle)["props"],
+        json!({"title":"Details","collapsible":true,"collapsed":true})
+    );
+    assert_eq!(get(&child)["parent"], toggle);
+}
+#[test]
+fn paragraph_list_marker_hints_match_block_writes_and_page_check() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Lists", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let inserted = pilot.call(&[
+        "block",
+        "insert",
+        page,
+        "--type",
+        "paragraph",
+        "--text=- first",
+        "--json",
+    ]);
+    let warning = &inserted["hints"][0];
+    assert_eq!(warning["code"], "list-marker-paragraph");
+    assert!(warning["message"].as_str().unwrap().contains("list block"));
+    let block = inserted["blockIds"][0].as_str().unwrap();
+    assert_eq!(
+        pilot.call(&["block", "get", page, block, "--json"])["block"]["base"],
+        "- first"
+    );
+
+    let file = pilot.root.join("ops.json");
+    let path = file.to_str().unwrap();
+    for (index, (kind, text, warned)) in [
+        ("paragraph", "* one", true),
+        ("paragraph", "• one", true),
+        ("paragraph", "1. one", true),
+        ("paragraph", "a) one", true),
+        ("paragraph", "3.14 is a number", false),
+        ("paragraph", "A sentence. - an aside", false),
+        ("list", "- literal", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ops = json!([{
+            "op": "insert",
+            "type": kind,
+            "id": format!("71030000-0000-4000-8000-{:012}", index + 1),
+            "text": text,
+        }]);
+        fs::write(&file, ops.to_string()).unwrap();
+        let report = pilot.call(&["page", "check", path, "--json"]);
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["findings"], json!([]));
+        assert_eq!(
+            report["hints"].as_array().unwrap().len(),
+            if warned { 2 } else { 1 }
+        );
+        let result = pilot.call(&["block", "batch", page, "--file", path, "--json"]);
+        if warned {
+            assert_eq!(&report["hints"][1], warning);
+            assert_eq!(&result["hints"][0], warning);
+        } else {
+            assert!(result.get("hints").is_none(), "{result}");
+        }
     }
 }
 
@@ -13753,43 +14199,56 @@ fn capacity_recovery_accepts_one_local_edit_and_replays_its_receipt() {
         },
         store::Store,
     };
-    for serving in [false, true] {
-        let mut pilot = Pilot::new(None);
+    let offline = Pilot::new(None);
+    let file = offline.root.join("auto-reclaim.html");
+    fs::write(&file, "<p>First source</p>").unwrap();
+    let created = offline.call(&[
+        "page",
+        "create",
+        "--html",
+        "--reason",
+        "Exercise HTML history recovery",
+        "--title",
+        "Automatic reclaim",
+        "--layout",
+        "column",
+        "--file",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let seed_layout = Layout::existing(&offline.root.join("selected"))
+        .unwrap()
+        .unwrap();
+    // Build a realistic compressed history near the cap with the ordinary offline CLI.
+    let mut random = 0x4567_89ab_cdef_0123_u64;
+    let mut source = String::new();
+    // The first 14 replacements are under 5,000,000 compressed bytes. The next one crosses it.
+    for _ in 0..14 {
+        source = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
+        fs::write(&file, &source).unwrap();
+        let result = offline.patch_call(page, &["--file", file.to_str().unwrap(), "--json"]);
+        assert!(
+            result["historyReclaimedAtMs"].is_null(),
+            "recovery ran early: {result}"
+        );
+    }
+    let next = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
+    // The offline CLI processes have exited. Copy the closed database and its
+    // owner key before either mode can mutate them.
+    let live = Pilot::new(None);
+    let live_layout = Layout::open(&live.root.join("selected")).unwrap();
+    for file in ["owner.key", "space.db"] {
+        fs::copy(
+            seed_layout.directory.join(file),
+            live_layout.directory.join(file),
+        )
+        .unwrap();
+    }
+
+    for (serving, mut pilot, layout) in [(false, offline, seed_layout), (true, live, live_layout)] {
         let file = pilot.root.join("auto-reclaim.html");
-        fs::write(&file, "<p>First source</p>").unwrap();
-        let created = pilot.call(&[
-            "page",
-            "create",
-            "--html",
-            "--reason",
-            "Exercise HTML history recovery",
-            "--title",
-            "Automatic reclaim",
-            "--layout",
-            "column",
-            "--file",
-            file.to_str().unwrap(),
-            "--json",
-        ]);
-        let page = created["pageId"].as_str().unwrap();
-        let layout = Layout::existing(&pilot.root.join("selected"))
-            .unwrap()
-            .unwrap();
         let key = Keyring::read(&layout).unwrap();
-        // Build a realistic compressed history near the cap with the ordinary offline CLI.
-        let mut random = 0x4567_89ab_cdef_0123_u64;
-        let mut source = String::new();
-        // The first 14 replacements are under 5,000,000 compressed bytes. The next one crosses it.
-        for _ in 0..14 {
-            source = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
-            fs::write(&file, &source).unwrap();
-            let result = pilot.patch_call(page, &["--file", file.to_str().unwrap(), "--json"]);
-            assert!(
-                result["historyReclaimedAtMs"].is_null(),
-                "recovery ran early: {result}"
-            );
-        }
-        let next = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
         if serving {
             // Startup can finish a lossless combine and write the refreshed title on a
             // separate connection. Let that write finish before sampling the recovery fence.
@@ -13797,6 +14256,7 @@ fn capacity_recovery_accepts_one_local_edit_and_replays_its_receipt() {
             wait_for_title_rows(&layout.directory.join("space.db"), 1);
         }
         let before = pilot.call(&["page", "read", page, "--json"]);
+        assert_eq!(before["source"], source);
         let old_revision = before["revision"].as_str().unwrap();
         let intent = || RecoveryIntent {
             space: key.space_id.clone(),
@@ -14958,7 +15418,8 @@ fn work_snapshot_and_show_agree_on_section_progress() {
             "block", "insert", page, "--type", kind, "--text", text, "--props", props, "--json",
         ]);
     };
-    insert("heading", "Completed", r#"{"level":2,"progress":"done"}"#);
+    insert("heading", "Completed", r#"{"level":2}"#);
+    insert("todo", "Shipped", r#"{"checked":true}"#);
     insert("heading", "Working", r#"{"level":2}"#);
     insert("todo", "First", r#"{"checked":true}"#);
     insert("todo", "Second", r#"{"checked":false}"#);
@@ -14980,6 +15441,8 @@ fn work_snapshot_and_show_agree_on_section_progress() {
             .clone()
     };
     assert_eq!(summary(page)["sectionProgress"], expected);
+    // The page's to-dos (#6997), every one, the excluded section's too.
+    assert_eq!(summary(page)["todoCount"], json!({"done":2,"total":5}));
     let shown = show(page);
     assert_eq!(shown["page"]["sectionProgress"], expected);
     assert_eq!(shown["page"]["progress"]["total"], 0);
@@ -15224,7 +15687,7 @@ fn migration_numbers_pages_even_when_a_log_row_cannot_be_read() {
 }
 
 #[test]
-fn invalid_heading_progress_names_the_values_and_clear_form() {
+fn invalid_heading_progress_names_the_value_and_clear_form() {
     let pilot = Pilot::new(None);
     let page = pilot.call(&["page", "create", "--title", "Plan", "--no-open", "--json"]);
     let page = page["pageId"].as_str().unwrap();
@@ -15232,38 +15695,117 @@ fn invalid_heading_progress_names_the_values_and_clear_form() {
         "block", "insert", page, "--type", "heading", "--text", "Scope", "--json",
     ]);
     let id = block["blockIds"][0].as_str().unwrap();
-    let error = pilot
+    // `done`, the retired hand mark (#6997), is refused like any other value: progress is counted.
+    for value in ["progress=maybe", "progress=done"] {
+        let error = pilot
+            .command()
+            .args(["block", "props", page, id, "--set", value, "--json"])
+            .output()
+            .unwrap();
+        assert!(!error.status.success(), "{value}");
+        let reply: Value = serde_json::from_slice(&error.stdout).unwrap();
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("accepts only off"),
+            "{value}"
+        );
+    }
+    let ops = pilot.root.join("done-op.json");
+    std::fs::write(
+        &ops,
+        format!(r#"[{{"op":"props","id":"{id}","set":{{"progress":"done"}}}}]"#),
+    )
+    .unwrap();
+    let raw = pilot
         .command()
-        .args([
-            "block",
-            "props",
-            page,
-            id,
-            "--set",
-            "progress=maybe",
-            "--json",
-        ])
+        .args(["block", "batch", page, "--file"])
+        .arg(&ops)
+        .arg("--json")
         .output()
         .unwrap();
-    assert!(!error.status.success());
-    let reply: Value = serde_json::from_slice(&error.stdout).unwrap();
-    assert!(
-        reply["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("done or off")
-    );
+    assert!(!raw.status.success(), "a raw props op cannot write done");
     pilot.call(&[
         "block",
         "props",
         page,
         id,
         "--set",
-        "progress=done",
+        "progress=off",
         "--json",
     ]);
     pilot.call(&["block", "props", page, id, "--set", "progress=", "--json"]);
 }
+#[test]
+fn a_topic_is_an_h2_set_by_block_props_and_exports_as_one_section() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&[
+        "page",
+        "create",
+        "--title",
+        "Plan",
+        "--structured",
+        "--no-open",
+        "--json",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let insert = |kind: &str, props: &str, text: &str| {
+        pilot.call(&[
+            "block", "insert", page, "--type", kind, "--props", props, "--text", text, "--json",
+        ])["blockIds"][0]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let topic = insert("heading", r#"{"level":2}"#, "Search");
+    insert("paragraph", "{}", "Under it");
+    let detail = insert("heading", r#"{"level":3}"#, "Detail");
+    insert("heading", r#"{"level":2}"#, "Other");
+    pilot.call(&[
+        "block",
+        "props",
+        page,
+        &topic,
+        "--set",
+        "topic=true",
+        "--json",
+    ]);
+    let refused = |id: &str, set: &str| {
+        let output = pilot
+            .command()
+            .args(["block", "props", page, id, "--set", set, "--json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{set} on {id}");
+    };
+    // Only an H2 is a topic: neither marking an H3 nor turning the topic into one is admitted.
+    refused(&detail, "topic=true");
+    refused(&topic, "level=3");
+    let types = pilot.call(&["block", "types", "--json"]);
+    assert!(types.to_string().contains("\"topic\""));
+    let destination = pilot.root.join("export");
+    fs::create_dir(&destination).unwrap();
+    let exported = pilot.call(&[
+        "export",
+        page,
+        "--dir",
+        destination.to_str().unwrap(),
+        "--json",
+    ]);
+    let html = fs::read_to_string(
+        PathBuf::from(exported["directory"].as_str().unwrap()).join("page.html"),
+    )
+    .unwrap();
+    assert!(
+        html.contains(
+            "<section data-topic>\n<h2 data-topic>Search</h2>\n<p>Under it</p>\n<h3>Detail</h3>\n</section>\n<h2>Other</h2>\n"
+        ),
+        "{html}"
+    );
+    pilot.call(&["block", "props", page, &topic, "--unset", "topic", "--json"]);
+}
+
 #[test]
 fn block_retype_keeps_the_id_text_and_shared_props_and_refuses_other_types() {
     let pilot = Pilot::new(None);
@@ -15753,8 +16295,30 @@ fn page_state_and_title_commands_read_filter_and_never_auto_complete() {
             refused(&["page", "title", &page, bad, "--json"]);
         }
         assert_eq!(show()["page"]["title"], "Launch plan");
+        // A page icon (#6997): one emoji the owner sets and clears, which the list's summary reads.
+        let summary = || {
+            call(&pilot, &["ls", "--json", "--work"])["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["pageId"] == page)
+                .unwrap()["summary"]
+                .clone()
+        };
+        let iconed = call(&pilot, &["page", "icon", &page, "🚀", "--json"]);
+        assert_eq!(iconed["changed"], true);
+        assert_eq!(summary()["icon"], "🚀");
+        for bad in ["a", "🚀🚀", "🚀 ", "🇹"] {
+            refused(&["page", "icon", &page, bad, "--json"]);
+        }
+        refused(&["page", "icon", &page, "--json"]);
+        assert_eq!(summary()["icon"], "🚀");
+        let cleared = call(&pilot, &["page", "icon", &page, "--clear", "--json"]);
+        assert_eq!(cleared["changed"], true);
+        assert!(summary().get("icon").is_none());
         call(&pilot, &["archive", &child, "--json"]);
         refused(&["page", "title", &child, "Later", "--json"]);
+        refused(&["page", "icon", &child, "🚀", "--json"]);
     }
 }
 
@@ -16039,7 +16603,7 @@ fn a_page_of_blocks_exports_blocks_json_and_rendered_html_offline_and_serving() 
         let directory = PathBuf::from(exported["directory"].as_str().unwrap());
         assert_eq!(
             fs::read_to_string(directory.join("page.html")).unwrap(),
-            "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n<h2>Roadmap</h2>\n<p>Ship &lt;it&gt; &amp; go</p>\n"
+            "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}section[data-topic]{padding:12px 16px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:12px;background:var(--tmt-ui-surface-topic,#f6f4ef)}h2[data-topic]::before{content:\"Topic\";display:inline-block;margin-inline-end:8px;padding:0 6px;border:1px solid var(--tmt-ui-surface-rule,#e6e2da);border-radius:6px;font-size:13px;font-weight:500;line-height:1.4;vertical-align:middle}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n<h2>Roadmap</h2>\n<p>Ship &lt;it&gt; &amp; go</p>\n"
         );
         let blocks: Value =
             serde_json::from_slice(&fs::read(directory.join("blocks.json")).unwrap()).unwrap();
@@ -16267,10 +16831,32 @@ fn a_mockup_block_must_pass_the_page_check_offline_and_serving() {
             "--type",
             "mockup",
             "--props",
-            r#"{"markup":"<tmt-card title=\"A\"><p>Hi</p></tmt-card>"}"#,
+            r#"{"markup":"<tmt-ui-card heading=\"A\"><p>Hi</p></tmt-ui-card>"}"#,
             "--json",
         ]);
         assert!(ok.status.success(), "{ok:?}");
+        // The design-system checks run on the markup under the block's pin (#7244): a stage with
+        // no height and a token the system does not have are refused like any other finding.
+        for markup in [
+            r#"<div data-tmt-ds-scope style=\"width:390px\"><tmt-ui-button>Save</tmt-ui-button></div>"#,
+            r#"<div style=\"background:var(--tmt-ui-surface-raised,#fff)\">Hi</div>"#,
+        ] {
+            let props = format!(r#"{{"markup":"{markup}"}}"#);
+            let refused = run(&[
+                "block", "insert", page, "--type", "mockup", "--props", &props, "--json",
+            ]);
+            let value: Value = serde_json::from_slice(&refused.stdout).unwrap();
+            assert_eq!(value["error"]["code"], "COLAB_BLOCK_MARKUP", "{value}");
+        }
+        // The tokens a page may read are the ones `design show` lists, as the refusal's fix says.
+        let shown = run(&["design", "show", "tmt-gui", "--json"]);
+        let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
+        let tokens = shown["tokens"].as_array().unwrap();
+        assert!(tokens.contains(&json!("--tmt-ui-surface-paper")), "{shown}");
+        assert!(
+            !tokens.contains(&json!("--tmt-ui-surface-raised")),
+            "{shown}"
+        );
         let bad = run(&[
             "block",
             "insert",
@@ -16377,6 +16963,204 @@ fn a_question_block_registers_with_its_publication_offline_and_serving() {
         run(&["block", "delete", page, id, "--json"]);
         let after = run(&["question", "ls", page, "--json"]);
         assert_eq!(after["questions"].as_array().unwrap().len(), 1, "{after}");
+    }
+}
+
+#[test]
+fn question_capacity_counts_live_blocks_instead_of_lifetime_registrations() {
+    let mut pilot = Pilot::new(None);
+    let created = pilot.call(&[
+        "page",
+        "create",
+        "--structured",
+        "--no-open",
+        "--title",
+        "Question capacity",
+        "--json",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let path = pilot.root.join("question-batch.json");
+    let args = [
+        "block",
+        "batch",
+        page,
+        "--file",
+        path.to_str().unwrap(),
+        "--json",
+    ];
+    let batch = |pilot: &Pilot, ops: Vec<Value>| {
+        fs::write(&path, serde_json::to_vec(&ops).unwrap()).unwrap();
+        pilot.call(&args)
+    };
+    let id = |n: u32| format!("30000000-0000-4000-8000-{n:012}");
+    let question = |n, parent: &str| json!({"op":"insert","id":id(n),"type":"question","parent":parent,"text":"Ready?"});
+    let section = id(100);
+    let mut first = vec![json!({"op":"insert","id":section,"type":"card",
+                                "props":{"variant":"section"}})];
+    first.extend((1..=24).map(|n| question(n, &section)));
+    batch(&pilot, first);
+    batch(&pilot, (25..=50).map(|n| question(n, "root")).collect());
+
+    let mut deletes = vec![json!({"op":"delete","id":section})];
+    deletes.extend((25..=44).map(|n| json!({"op":"delete","id":id(n)})));
+    batch(&pilot, deletes);
+    let live_ids = |pilot: &Pilot| {
+        let listed = pilot.call(&["block", "ls", page, "--json"]);
+        let mut ids: Vec<_> = listed["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|block| block["type"] == "question")
+            .map(|block| block["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(live_ids(&pilot), (45..=50).map(id).collect::<Vec<_>>());
+
+    batch(&pilot, (51..=75).map(|n| question(n, "root")).collect());
+    batch(&pilot, (76..=94).map(|n| question(n, "root")).collect());
+    let full = (45..=94).map(id).collect::<Vec<_>>();
+    assert_eq!(live_ids(&pilot), full);
+
+    pilot.start();
+    fs::write(&path, serde_json::to_vec(&[question(95, "root")]).unwrap()).unwrap();
+    let refused = pilot.command().args(args).output().unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&refused.stdout).unwrap(),
+        json!({"error": {
+            "code": "COLAB_CAPACITY",
+            "message": "This page allows at most 50 live question blocks. It currently has 50, and this write would leave 51. Nothing was written."
+        }})
+    );
+    assert_eq!(live_ids(&pilot), full);
+
+    batch(
+        &pilot,
+        vec![json!({"op":"delete","id":id(45)}), question(95, "root")],
+    );
+    assert_eq!(live_ids(&pilot), (46..=95).map(id).collect::<Vec<_>>());
+    pilot.stop();
+}
+
+#[test]
+fn diagram_text_admission_reports_findings_and_keeps_the_whole_batch_atomic() {
+    for serving in [false, true] {
+        let mut pilot = Pilot::new(None);
+        if serving {
+            pilot.start();
+        }
+        let run = |args: &[&str], success| {
+            let out = pilot
+                .command()
+                .env("TMT_AGENT", "1")
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        let created = run(
+            &["page", "create", "--title", "Plan", "--no-open", "--json"],
+            true,
+        );
+        let page = created["pageId"].as_str().unwrap();
+        let good = "flowchart LR\n  A --> B";
+        let inserted = run(
+            &[
+                "block", "insert", page, "--type", "diagram", "--text", good, "--json",
+            ],
+            true,
+        );
+        let id = inserted["blockIds"][0].as_str().unwrap();
+
+        let assert_refusal = |args: &[&str], operation, line, reason| {
+            let refused = run(args, false);
+            assert_eq!(refused["error"]["code"], "COLAB_INPUT_INVALID", "{refused}");
+            let rows = refused["findings"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{args:?}: {refused}"));
+            assert_eq!(rows.len(), 1, "{refused}");
+            assert_eq!(rows[0]["operation"], operation, "{refused}");
+            assert_eq!(rows[0]["line"], line, "{refused}");
+            assert_eq!(rows[0]["code"], reason, "{refused}");
+        };
+
+        assert_refusal(
+            &["block", "insert", page, "--type", "diagram", "--json"],
+            1,
+            1,
+            "diagram-empty",
+        );
+        assert_refusal(
+            &[
+                "block",
+                "text",
+                page,
+                id,
+                "--find",
+                "flowchart LR",
+                "--replace",
+                "%% comment\npie",
+                "--json",
+            ],
+            1,
+            2,
+            "diagram-kind",
+        );
+
+        let (base, replacement, ops) = (
+            pilot.root.join("diagram-base.txt"),
+            pilot.root.join("diagram-next.txt"),
+            pilot.root.join("diagram-ops.json"),
+        );
+        fs::write(&base, good).unwrap();
+        fs::write(&replacement, "").unwrap();
+        assert_refusal(
+            &[
+                "block",
+                "text",
+                page,
+                id,
+                "--base-file",
+                base.to_str().unwrap(),
+                "--file",
+                replacement.to_str().unwrap(),
+                "--json",
+            ],
+            1,
+            1,
+            "diagram-empty",
+        );
+
+        fs::write(
+            &ops,
+            json!([
+                {"op": "insert", "id": "10000000-0000-4000-8000-000000000001", "type": "paragraph", "text": "Must not be written"},
+                {"op": "text", "id": id, "base": good, "set": "%% comment\n%%{init}\nflowchart LR"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_refusal(
+            &[
+                "block",
+                "batch",
+                page,
+                "--file",
+                ops.to_str().unwrap(),
+                "--json",
+            ],
+            2,
+            2,
+            "diagram-directive",
+        );
+
+        let all = run(&["block", "ls", page, "--json"], true);
+        assert_eq!(all["blocks"].as_array().unwrap().len(), 1, "{all}");
+        let saved = run(&["block", "get", page, id, "--json"], true);
+        assert_eq!(saved["block"]["base"], good);
     }
 }
 
@@ -16497,6 +17281,25 @@ fn block_cli_builds_and_edits_a_structured_page_offline_and_serving() {
             .as_str()
             .unwrap()
             .to_owned();
+        let reference = format!("colab://block/{page}/{heading_id}");
+        let linked = output(&pilot, &["block", "link", &page[..8], &heading_id]);
+        assert!(linked.status.success(), "{linked:?}");
+        assert_eq!(
+            String::from_utf8(linked.stdout).unwrap(),
+            format!("{reference}\n")
+        );
+        assert_eq!(
+            call(&pilot, &["block", "link", page, &heading_id, "--json"]),
+            json!({"pageId": page, "blockId": heading_id, "reference": reference})
+        );
+        assert_eq!(
+            code(&pilot, &["block", "link", page, &row, "--json"]),
+            "COLAB_BLOCK_NOT_FOUND"
+        );
+        assert_eq!(
+            code(&pilot, &["block", "link", page, "missing", "--json"]),
+            "COLAB_BLOCK_NOT_FOUND"
+        );
         let tree = blocks(false);
         let order: Vec<(&str, u64)> = tree
             .iter()
@@ -16716,7 +17519,15 @@ fn block_cli_builds_and_edits_a_structured_page_offline_and_serving() {
         call(&pilot, &["block", "delete", page, &heading_id, "--json"]);
         assert!(!blocks(false).iter().any(|b| b["id"] == heading_id.as_str()));
         assert!(blocks(true).iter().any(|b| b["id"] == heading_id.as_str()));
+        assert_eq!(
+            code(&pilot, &["block", "link", page, &heading_id, "--json"]),
+            "COLAB_BLOCK_NOT_FOUND"
+        );
         call(&pilot, &["block", "restore", page, &heading_id, "--json"]);
+        assert_eq!(
+            call(&pilot, &["block", "link", page, &heading_id, "--json"])["reference"],
+            reference
+        );
         let ops = pilot.root.join("ops.json");
         let extra = "10000000-0000-4000-8000-0000000000aa";
         fs::write(
@@ -16803,6 +17614,10 @@ fn block_cli_builds_and_edits_a_structured_page_offline_and_serving() {
             .to_owned();
         assert_eq!(
             code(&pilot, &["block", "ls", &html, "--json"]),
+            "COLAB_NOT_STRUCTURED"
+        );
+        assert_eq!(
+            code(&pilot, &["block", "link", &html, &heading_id, "--json"]),
             "COLAB_NOT_STRUCTURED"
         );
     }
@@ -17291,4 +18106,74 @@ fn space_design_checker_reads_the_current_component_page_only_while_serving() {
     );
     pilot.stop();
     assert_eq!(skipped(&pilot.call(&check)), 1);
+}
+
+#[test]
+fn resource_cli_requires_a_door_and_rejects_an_unindexed_key() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&[
+        "page",
+        "create",
+        "--html",
+        "--reason",
+        "Exercise resource CLI admission",
+        "--title",
+        "Resource CLI fixture",
+        "--layout",
+        "column",
+        "--json",
+        "--no-open",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let key = format!("url:{}", "0".repeat(64));
+    let list = ["resource", "ls", page, "--json"];
+    let update = [
+        "resource", "update", page, &key, "--status", "merged", "--json",
+    ];
+    let stopped = r#"{"running":false,"lastPort":null}"#;
+    let mounted =
+        r#"{"running":true,"origin":"http://127.0.0.1:53253","path":"/r/abcdefghijklmnop"}"#;
+    for args in [&list[..], &update[..]] {
+        let output = pilot
+            .command_with_door(stopped)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.contains("COLAB_UNAVAILABLE") && text.contains("Start tmt colab serve"),
+            "{text}"
+        );
+    }
+    let before = pilot
+        .command_with_door(mounted)
+        .args(list)
+        .output()
+        .unwrap();
+    assert!(before.status.success(), "{before:?}");
+    let before_body: Value = serde_json::from_slice(&before.stdout).unwrap();
+    assert_eq!(before_body["resources"], json!([]));
+    let denied = pilot
+        .command_with_door(mounted)
+        .args(update)
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    let text = String::from_utf8(denied.stdout).unwrap();
+    assert!(
+        text.contains("COLAB_INPUT_INVALID")
+            && text.contains("Resource key is not in the current index"),
+        "{text}"
+    );
+    let after = pilot
+        .command_with_door(mounted)
+        .args(list)
+        .output()
+        .unwrap();
+    assert!(after.status.success(), "{after:?}");
+    assert_eq!(
+        before_body,
+        serde_json::from_slice::<Value>(&after.stdout).unwrap()
+    );
 }

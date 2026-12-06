@@ -205,6 +205,12 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   session is the outcome of an attempt: a worker that recorded it is admitted however
   it ends (a fault closing the database, or the 500 ms passing before its exit is
   reaped), so it leaves no refusal hint behind.
+- `TMT_NPM_LAUNCH_DEBUG=1` reports a Codex npm foreground-proof refusal on
+  stderr with the refusing step, classified process name, executable and argv
+  evidence, and remaining time. It does not print raw argv, paths or provider
+  content. The default and successful foreground proof emit no such line.
+  Use `TMT_HOOK_DEBUG=1` separately to distinguish hook budget exhaustion from
+  other lifecycle context failures.
 - A storage-only pane-locator precheck suppresses discovery without an active
   binding. For an external caller without a pane-ID locator (Herdr's variables
   hold a target): when its variables name exactly one approved external host and
@@ -381,6 +387,15 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   skips it. The missing, unreadable and stale refusals name `tmt resume --new -- <name>`; `--new`
   skips the probe and the stale check. A stale refusal carries `error.reason: session_stale`. Read `error.reason` with
   `error.code`: a runtime refusal keeps its own reason vocabulary.
+- Explicit `tmt stop` and `identity.stop` share binding and private-main proof with
+  move. With tmux or the built-in host and a provider quit command, recheck the
+  exact foreground process before each quit key (on the built-in host the
+  supervisor's `StopKey` control makes the foreground check and types the key).
+  Hosts without verified quit input start at TERM.
+  Wait for exit outside the writer. After a 10-second quit or TERM allowance,
+  recheck the binding and process before the next action. Send TERM and KILL at
+  most once each to the recorded incarnation. Only conclusive exit succeeds.
+  See the [stop contract](../../../../contracts/extension-api.md#verified-stop-and-identity-remove).
 - Explicit `resume <name> --move` preflights the exact session and caller destination before
   stopping anything. The lifecycle driver proves the captured process is its private main
   agent under the old pane; a pane process, nested agent or shared Codex server refuses.
@@ -453,8 +468,11 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
 - Codex's lifecycle recognizes the selected `@openai/codex` npm entry point and
   proves its unique immediate native child, including exact native, Node launcher and
   original launch-owner incarnations and parent edges. It shares the foreground's
-  existing three-second observation deadline; uncertainty never substitutes ancestry
-  or weakens session admission. The native incarnation owns session/channel evidence,
+  existing three-second observation deadline. An `env` or exact selected shim process
+  name can be pending within that deadline when the launcher incarnation, interpreter
+  argv and interpreter executable agree. A transition observed across separate reads
+  requires a fresh Node process name and the original native-child proof before admission.
+  The native incarnation owns session/channel evidence,
   while the original child handle owns signals, terminal control, wait and exit status.
   Launcher exit alone never ends a separately selected native foreground: exit/resume
   settlement first observes that exact native incarnation outside the writer, then
