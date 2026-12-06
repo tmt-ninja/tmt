@@ -22,7 +22,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 type checkReport struct {
@@ -540,7 +539,7 @@ func capturePTYCheck(ctx context.Context, target, socket, paneID string, lines u
 			message += "Host driver pty: the supervisor refused capture."
 		} else {
 			// HostError::Pty Display: "Built-in host: " and Rust's io error.
-			message += "Built-in host: " + sys.IOErrorText(err)
+			message += pty.HostErrorText(err)
 		}
 		return &output.Failure{Code: "ERROR", Message: message, Status: 1}
 	}
