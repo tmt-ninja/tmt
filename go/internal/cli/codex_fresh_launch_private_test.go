@@ -42,15 +42,21 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// A real file, not a symlink, at the same place in both arms: the hooks
-		// name the launcher, and a symlink would leave that path to how each
-		// runtime resolves its own executable.
-		tmt := filepath.Join(bin, "tmt")
+		// Both arms launch through the same symlink. The hooks name the launcher
+		// as each runtime resolves its own executable (native current_exe, Go
+		// os.Executable), so the resolved target is named <target> and the pair
+		// compares which of the two paths each writes.
+		executable := tc.executable
 		if tc.flavor == "go" {
-			buildPrivateFixture(t, ctx, tmt, "../../cmd/tmt-go")
-		} else if data, err := os.ReadFile(tc.executable); err != nil {
+			executable = filepath.Join(world, flavor.Binary)
+			buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
+		}
+		target, err := filepath.EvalSymlinks(executable)
+		if err != nil {
 			t.Fatal(err)
-		} else if err := os.WriteFile(tmt, data, 0o700); err != nil {
+		}
+		tmt := filepath.Join(bin, "tmt")
+		if err := os.Symlink(executable, tmt); err != nil {
 			t.Fatal(err)
 		}
 		record := filepath.Join(private, "argv")
@@ -79,19 +85,23 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 				t.Fatalf("%s launch never reached the provider: %s", tc.flavor, log)
 			}
 		}
-		results[tc.flavor] = strings.ReplaceAll(string(argv), private, "<private>")
+		results[tc.flavor] = strings.ReplaceAll(strings.ReplaceAll(string(argv), target, "<target>"), private, "<private>")
 	}
 
 	// Native's order, checked on the Go arm even when no native oracle is present.
-	observer := func(args string) string {
-		return `{"hooks"=[{"type"="command","command"="'<private>/bin/tmt' ` + args + `","timeout"=3}]}`
+	want := func(launcher string) string {
+		observer := func(args string) string {
+			return `{"hooks"=[{"type"="command","command"="'` + launcher + `' ` + args + `","timeout"=3}]}`
+		}
+		hooks := `hooks={"SessionStart"=[` + observer("__hook codex") + `],"SessionEnd"=[` + observer("__hook codex") +
+			`],"UserPromptSubmit"=[` + observer("__hook codex") + `],"Stop"=[` + observer("__hook codex --activity-only") + `,` +
+			observer("__digest-hook codex --discover-launch") + `],"Interrupt"=[` + observer("__hook codex") + `]}`
+		return strings.Join([]string{"--no-daemon", "--add-dir", "<private>/state", "/h/recipient.mjs", "/b/tmt", "/r/log", "-", "codex", "-", "-c", hooks}, "\n") + "\n"
 	}
-	hooks := `hooks={"SessionStart"=[` + observer("__hook codex") + `],"SessionEnd"=[` + observer("__hook codex") +
-		`],"UserPromptSubmit"=[` + observer("__hook codex") + `],"Stop"=[` + observer("__hook codex --activity-only") + `,` +
-		observer("__digest-hook codex --discover-launch") + `],"Interrupt"=[` + observer("__hook codex") + `]}`
-	want := strings.Join([]string{"--no-daemon", "--add-dir", "<private>/state", "/h/recipient.mjs", "/b/tmt", "/r/log", "-", "codex", "-", "-c", hooks}, "\n") + "\n"
-	if results["go"] != want {
-		t.Fatalf("Go fresh managed Codex argv:\n%s\nwant native order:\n%s", results["go"], want)
+	// Without a native oracle, the Go arm still has native's order; which
+	// launcher path it names is settled by the native comparison below.
+	if got := results["go"]; got != want("<private>/bin/tmt") && got != want("<target>") {
+		t.Fatalf("Go fresh managed Codex argv:\n%s\nwant native order:\n%s", got, want("<target>"))
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {
 		t.Fatalf("fresh managed Codex argv differs:\ngo:\n%s\nnative:\n%s", results["go"], native)
