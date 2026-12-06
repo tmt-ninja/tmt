@@ -258,6 +258,13 @@ func TestSnapshotServerIDReadsBackCompletedInitialization(t *testing.T) {
 				if err := os.Chmod(socket, 0); err != nil {
 					t.Fatal(err)
 				}
+				refuseDial := func(context.Context, string, string) (net.Conn, error) {
+					t.Fatal("socket write denial must be confirmed before dialing")
+					return nil, nil
+				}
+				if !confirmSocketPermissionDeniedWithDial(t.Context(), socket, refuseDial) {
+					t.Fatal("private socket write denial was not confirmed")
+				}
 			}
 			read := []string{"-u", "-S", socket, "show-options", "-s", "-q", "-v", ServerIDOption}
 			set := []string{"-u", "-S", socket, "set-option", "-s", "-o", ServerIDOption}

@@ -69,7 +69,7 @@ func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneS
 				return "", err
 			}
 			if path, ok := socketConnectDiagnosticPath(exit.diagnostic); ok && path == socket &&
-				socketPermissionDenied(exit.diagnostic) {
+				confirmSocketPermissionDenied(ctx, path) {
 				return "", err
 			}
 		} else if strings.TrimSpace(out) == "TMT_GO_GUARD_CHANGED" {
