@@ -279,6 +279,9 @@ func TestResumePreflightRequiresRecordedRuntimeToBeGone(t *testing.T) {
 		},
 	}
 	snapshot := core.ResumeSnapshot{Identity: core.Identity{Name: "Worker"}, PriorBinding: &prior}
+	herdr := prior
+	herdr.Server.Host, herdr.PaneID = "herdr", "herdr-1"
+	herdrSnapshot := core.ResumeSnapshot{Identity: core.Identity{Name: "Worker"}, PriorBinding: &herdr}
 	for _, test := range []struct {
 		name    string
 		seen    runtime.Observation
@@ -301,6 +304,13 @@ func TestResumePreflightRequiresRecordedRuntimeToBeGone(t *testing.T) {
 			}, snapshot)
 			if (got != nil) != test.blocked || got != nil && got.Code != "RUNTIME_CONFLICT" {
 				t.Fatalf("preflight refusal = %+v", got)
+			}
+			// An approved external host's agent is observed the same way.
+			onHerdr := preflightResume(t.Context(), func(context.Context, int) (runtime.Observation, error) {
+				return test.seen, nil
+			}, herdrSnapshot)
+			if (onHerdr != nil) != test.blocked {
+				t.Fatalf("herdr preflight refusal = %+v", onHerdr)
 			}
 		})
 	}

@@ -29,8 +29,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Schema 102 starts the capture with the exact typed prompt and uses the
     legacy message fallback for old rows. Settlement records the first
     full final under a savepoint, keeps a bounded captured copy, and
-    projects the native reply-not-recorded state on refusal. Routing
-    callers still need to invoke the capture start methods.
+    projects the native reply-not-recorded state on refusal. The Agy Stop
+    worker captures without handing off pending work. Named check and API
+    verified idle Digest start a capture after the fresh launch proof for
+    the exact paste, limited to one replyable request and five notes.
+    `TestManagedAgyIdleDigestCaptureMatchesNative` pairs the typed text,
+    captured final, and next held request. Individual request delivery routes
+    still need to invoke the capture start method.
   - Schema 103 stores terminal sends with their request, applies the native
     rate and pending limits, and records the first final on Deny, expiry or
     typing result. Ordinary replies cannot settle terminal sends. go-2 owns
@@ -1974,6 +1979,18 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Explicit bind and launch emit the native border-status hint only with
   badges enabled and the pane's effective border status off. The private
   foreground fixture pins one exact hint while callback refresh remains quiet.
+  Ordinary bind and rename load badge settings after host preflight and before
+  opening the writable store, matching native `binding_command.rs:357–385`.
+  Unbind uses the ended badge effect without loading those settings.
+  - [ ] Divergence for the final gap review (Ben decides): the unchanged
+    `pane-badge.e2e.test.ts:137` and `:497` cases inject denial by matching
+    separate tmux option-write argv. Native `tmux/binding/border.rs:106–125`
+    writes the border option directly, and `tmux/binding.rs:520–535` writes
+    the badge directly and treats cosmetic failures as best-effort. Go
+    `adapters/tmux/badge.go:40–75,101–109,125–129` keeps the server-side
+    `if-shell` guard for the exact binding and option evidence. Its action
+    string does not expose those argv tokens to the fixture. Both rows stay
+    unselected pending the final gap decision.
 - [x] `CLI-07` Attach by name or UUID and support native `-d` on one authenticated built-in connection. Native `pty_host/attach.rs` refusal and end-state assertions → `TestAttachRefusesPipesAndJSONBeforeOpeningStorage` and `TestAttachEndMessagesAndStatuses`; resize notice bytes and restored input modes → `TestAttachResizeNoticeUsesNativeLineEndings`, `TestAttachReportsChangedLocalClamps` and `TestAttachScreenRestoresNativeModesAfterPartialEnter`. Private main Rust and nativecompat Go runs verify live ANSI bytes, detach and reattach, sole-viewer eviction, signal 143 without stopping the member, exit 7, initial and in-stream clamps, terminal size and mode restoration.
 - [x] `CLI-08` Discover the caller pane from bounded native tmux ancestry when coordinates are missing. Keep complete and malformed claims separate from discovery, and prove the returned server and pane incarnations before using it. `TestCallerAncestryCompletesOnlyMissingEvidence` covers product routing and reused-pane refusal. Four unchanged `caller-context.e2e.test.ts` cases passed on pinned native Rust and nativecompat Go in private sockets: both missing-coordinate name variants, the `this` alias, and human `whoami`.
   - `talk` returns a name miss before caller discovery or any endpoint read. `TestTalkUnknownTargetReturnsBeforeCallerDiscovery` pins ordering, and unchanged `talk.test.ts` lookup-miss parity verifies the empty tmux tripwire and exchange tables.
@@ -2338,12 +2355,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   and changed keys, interrupt, installed-observer refusal and publication
   failure after continuation, including the definite-unpublished failure
   entry and receipt described in CLI-29e.
-  BeforeDigest capture runs before launch continuation and never captures a
-  Stop retroactively. The worker and parent require the exact proved owner,
-  child and reread session, including the handed-off runtime in the parent.
-  `TestManagedAgyAwaitingDigestMatchesNative` compares scoped and discovered
-  continuation, claim settlement, Running capture and capture before a
-  later scope refusal. A drifted claimed runtime settles unsent.
+  For capture-only replies (#7128), the Agy Stop worker ends after
+  BeforeDigest capture, ahead of launch continuation or checklist claim.
+  `TestManagedAgyAwaitingDigestMatchesNative` verifies scoped and discovered
+  Stop leave awaiting sessions and pending items in place and that a Running
+  Stop still records its final.
   Independent SessionStart also admits a recorded sessionless plain runtime
   that execs Agy in place. Native `refused_start` and
   `AgyObservation::propose` admit the pane process only for this exact
@@ -2500,9 +2516,22 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   hook_remembered_bind.go, then continues as Bound; any refusal keeps the
   unbound hint. `TestRememberedProviderSessionStartRebindsMatchesNative`
   pins the binding, marker and absent hint for all three.
-- [ ] `CLI-29b2` follow-up: the same starting-hook rebind for Claude, Codex
-  and Pi callers in a built-in member or an approved external pane. Go
-  keeps the unbound hint there.
+- [x] `CLI-29b2` follow-up: the same starting-hook rebind in a built-in
+  member or an approved external pane. unboundStartContext observes such a
+  caller through the Agy caller owner (observeAgyCaller, unmarked allowed)
+  and bindRememberedStart publishes through its member or host evidence.
+  `TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative` pairs the
+  external case (run, unbind, a hand-started Claude in the herdr pane).
+  With nothing remembered such a start prints the unbound hint, like
+  native: provider_hook_command.rs observed_hook_pane (:1133) resolves the
+  caller through Host::for_verified_caller for any host, bind_remembered
+  refusals fall to Caller::Unbound{marked: false} (:1058-1063), and a
+  starting event on it encodes context_command::unbound_text (:1640-1648);
+  Go was silent off tmux. A caller Go cannot observe stays silent (native
+  Unobserved when there is no caller pane; a host failure is native Err).
+  `TestRememberedClaudeStartInBuiltInTerminalMatchesNative` pairs the
+  built-in case: a hand-started Claude in a built-in terminal gets the hint
+  for an unremembered session and binds saved Worker for its remembered one.
 - [x] `CLI-29b2` follow-up: ordinary `resume` and `--retry` on tmux and
   PTY (`run_bound` → `bind_existing_identity`). Reconcile after the
   existing preflights and before reservation. The writer verifies the
@@ -2614,8 +2643,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   BeforeDigest reuses the fallback under its independent launch proof,
   with no usage follow-up, matching native `capture_before_digest`.
   `TestManagedAgyBeforeDigestTranscriptMatchesNative` checks final and
-  tool-only captures before handoff, capture before a later scope refusal,
-  and no capture after retained-session drift. Ordinary Stop reads setup
+  tool-only captures without a handoff, including an unrelated supplied
+  scope and retained-session drift. Ordinary Stop reads setup
   usage consent after read-only preparation and passes the bounded
   transcript coordinate to GO1-43's receipt- and batch-fenced worker.
   Native's incompatible-queue path runs the same follow-up after the
@@ -3671,7 +3700,20 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   row where native registration and listing can each probe. Go keeps
   detected listings, workspace recovery, explicit driver management and
   paths that bypass ordinary dispatch on their existing approval policy.
-  The remaining non-tmux caller and target routing gaps stay open.
+  Approved host grammars are registered once per process like native
+  main.rs:173 register_approved (tmt-core host.rs register_external_hosts):
+  core.RegisterExternalHosts runs at CLI dispatch for every invocation but
+  discover, guarded add (each registers its own admitted drivers) and
+  providers show, and at `api` entry, since native's api also reaches
+  main.rs:173. The package-level name and identity helpers (ValidateName,
+  IsPaneTarget, ResolveIdentity, FindIdentityByName, AddressesPane) consult
+  it, so every command and api operation reads approved targets as native.
+  Only ProcessMain (cmd/tmt-go) registers; in-process callers of Main and
+  app.run never do.
+  `TestRegisteredHostsReserveTargetsOncePerProcess`,
+  `TestRegistersExternalHostsLikeNativeMain` and the pair
+  `TestApprovedHostTargetIsNoNameMatchesNative` ('run h1 claude', 'stop h1',
+  'identity create h1' with an approved h{n} herdr driver) pin it.
 - [x] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
   Installed extension help uses the native opaque tail plus `--help`, keeps
   core precedence, and skips workspace dispatch markers. The unchanged
@@ -4500,14 +4542,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   with the exact proved binding, owner, runtime and session, without
   transcript follow-up. The BeforeDigest capture helper requires the
   setup-owned Stop observer and uses the existing prepared-event queue.
-  Only an unavailable queue permits direct capture. The hidden worker and
-  parent now deliver for independently verified tmux callers. The worker
-  captures before the identity-scoped drain and claims only the fitted
-  turn-boundary prefix. The parent reproves the launch, runtime, session
-  and active attempt before its single output attempt. It emits the native
-  `{}` only when no provider write was attempted.
-  `TestPrivateAgyStopPublishesExactDigestOnce` pins exact continue bytes,
-  a mismatched session with no claim, and no delivery on repeat.
+  Only an unavailable queue permits direct capture. With capture-only
+  replies (#7128), Agy stops after capture. `TestPrivateAgyStopLeavesDigestPending`
+  pins exact `{}` on mismatched, valid and repeated Stops, with the pending
+  item retained and no checklist claim.
   Ordinary managed and independent tmux Stop dispatch is covered under
   CLI-29. PTY evidence and consented follow-up are tracked below.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
@@ -4951,11 +4989,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     PTY and unscoped capture paths retain their existing behavior.
 - [x] `CLI-49h`. Antigravity legacy `__focus-hook` restart notice.
   `runAgyDigest` uses the native `AgyLifecycle::encode_hook_notice` shape
-  after exact launch proof on the empty path and after the active-attempt
-  recheck on a claimed handoff. A winning marker suppresses the empty
-  fallback even if the notice write fails. The private
-  `TestManagedAgyLegacyDigestNoticeMatchesNative` pairs the exact empty and
-  merged continue bytes, marker name/mode and checklist settlement. Current
+  after exact launch proof. A winning marker suppresses the empty fallback
+  even if the notice write fails. The private
+  `TestManagedAgyLegacyDigestNoticeMatchesNative` pairs the exact notice bytes,
+  marker name/mode and claimant state with or without pending work. Current
   spelling, wrong session and a changed launch owner leave no marker.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
@@ -5325,13 +5362,20 @@ both runtimes after receiving sync was added.
       session-routing:254, :301, :364, :412; transport-safety:62, :122, :225,
       :263; preamble-lifecycle:108, :258; grouped-session:302, :339;
       nested-host-hooks:101, :119; direct-session:146.
-    - Allowlist candidates that need a check first (30): pane-badge (15:
-      Go has the tmux badge, the settings and the border hint, but the
-      user-override and owner-option protocol is not paired), run-harness:144,
+    - Pane-badge parity selects 13 unchanged rows. The denial cases remain
+      recorded under CLI-06. The ownerless Claude startup and named tmux
+      recovery row (`:184`) requires the initial session key, a proved new
+      runtime, and the quiet post-commit badge refresh. Other hosts, providers,
+      direct/passthrough talk and ended-without-replacement settlement remain
+      outside the Go talk recovery slice.
+    - Hand-resume selects the 32 unchanged tmux and external rows parked in
+      `6e4f159701`. The ownerless tmux Claude and Codex fresh starts share
+      initial-key admission before their existing startup observations.
+      The hosted matrix also checks the distinct resumed and external paths.
+    - Other allowlist candidates that need a check first: run-harness:144,
       :300, :416, :620, :658, :841, :1201 (job control, wrapper resume and
       preset; :658's collision message is paired by
-      `TestRunCommandSelectionMatchesNative`, not its launch), hand-resume
-      (5 describe.each blocks over tmux and pty hosts and Claude and Codex),
+      `TestRunCommandSelectionMatchesNative`, not its launch),
       runtime-caller:41, :122 and driver-switch:16.
     Trial (go-2/ts-allow-binding, typescript-parity run 47424134459): 37 of
     the 53 passed on Go, native clean. Of the 16 Go failures:

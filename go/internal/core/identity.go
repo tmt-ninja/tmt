@@ -47,10 +47,20 @@ func IsCanonicalIdentityID(value string) bool {
 	return true
 }
 
-// ResolveIdentity prefers an active ID over a name with the same spelling.
-// An unknown UUID may still be a name.
+// ResolveIdentity is native storage identities.rs resolve_identity, the
+// explicit CLI/API selection (stop, run, resume, --identity, api): an active
+// UUID, else the identity whose key is the selector's normalized name. It
+// validates nothing, so target-shaped text that names no identity is simply
+// not found. HostTargets.ResolveIdentity is the validating lookup (native
+// identity::find_by_name) for name and target selection.
 func ResolveIdentity(records IdentityReader, selector string) (*Identity, error) {
-	return (HostTargets{}).ResolveIdentity(records, selector)
+	if IsCanonicalIdentityID(selector) {
+		identity, err := records.FindByID(IdentityID(selector))
+		if err != nil || identity != nil {
+			return identity, err
+		}
+	}
+	return records.FindByCanonicalName(NormalizeName(selector))
 }
 
 // ResolveIdentity prefers the active UUID, then uses this invocation's naming rules.
@@ -65,7 +75,7 @@ func (targets HostTargets) ResolveIdentity(records IdentityReader, selector stri
 }
 
 func FindIdentityByName(records IdentityReader, name string) (*Identity, error) {
-	return (HostTargets{}).FindIdentityByName(records, name)
+	return RegisteredHostTargets().FindIdentityByName(records, name)
 }
 
 func (targets HostTargets) FindIdentityByName(records IdentityReader, name string) (*Identity, error) {
@@ -87,7 +97,7 @@ func (targets HostTargets) FindIdentityByName(records IdentityReader, name strin
 // AddressesPane lets an existing identity keep a name subsequently reserved
 // by a host. tmux targets have always been reserved.
 func AddressesPane(records IdentityReader, selector string) (bool, error) {
-	return (HostTargets{}).AddressesPane(records, selector)
+	return RegisteredHostTargets().AddressesPane(records, selector)
 }
 
 // AddressesPane preserves existing names even after a host reserves their syntax.

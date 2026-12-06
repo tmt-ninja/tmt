@@ -1,0 +1,130 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+// TestRememberedClaudeStartInBuiltInTerminalMatchesNative pins native
+// provider_hook_command.rs bind_remembered for a caller in a built-in
+// terminal (CLI-29b2): a Claude started by hand in the terminal's shell
+// sends SessionStart. A session nobody remembers gets the unbound hint
+// (Caller::Unbound{marked: false}); the session saved Worker remembers
+// binds Worker to the terminal's pane on the pty host. Rows: each start's
+// hint and Worker's listing, on both runtimes.
+func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
+	const remembered = "22222222-2222-4222-8222-222222222222"
+	const other = "33333333-3333-4333-8333-333333333333"
+	bin := t.TempDir()
+	fixture := filepath.Join(bin, "claude")
+	if out, err := clitest.FixtureBuild(t.Context(), "-o", fixture, "../../../test/fixtures/fakehookcaller").CombinedOutput(); err != nil {
+		t.Fatalf("build hook caller fixture: %v\n%s", err, out)
+	}
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		t.Cleanup(w.closeAll)
+		var got []string
+		created := w.run(w.outside, nil, "identity", "create", "Worker", "--json")
+		var worker struct{ Identity struct{ ID string } }
+		if created.ExitCode != 0 || json.Unmarshal(created.Stdout, &worker) != nil || worker.Identity.ID == "" {
+			t.Fatalf("%s identity create Worker = %d %s", w.rt.name, created.ExitCode, created.Stdout)
+		}
+		db, err := sql.Open("sqlite", filepath.Join(w.root, w.rt.database))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stmt := range []string{
+			`UPDATE identities SET lifetime='saved' WHERE id=?1`,
+			`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+				VALUES (?1,'claude','claude','default','` + remembered + `')`,
+		} {
+			if _, err := db.ExecContext(w.ctx, stmt, worker.Identity.ID); err != nil {
+				t.Fatalf("%s seed Worker: %v", w.rt.name, err)
+			}
+		}
+		_ = db.Close()
+
+		_, opened := w.api("terminal.open", `{"identityId":"`+w.memberID+`"}`)
+		terminal := liveTerminalID.FindString(opened)
+		if terminal == "" {
+			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		waitFor := func(what string, done func() bool) {
+			t.Helper()
+			for !done() {
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: %s never happened", w.rt.name, what)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+		waitFor("idle terminal", func() bool {
+			_, listed := w.api("terminal.list", `{"identityId":"`+w.memberID+`"}`)
+			return regexp.MustCompile(`"terminalId":"` + terminal + `"[^}]*"busy":false`).MatchString(listed)
+		})
+		dir := filepath.Join(w.sandbox, "caller")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		line := fmt.Sprintf("TMT_HOOK_CALLER_DIR=%q TMT_EXECUTABLE=%q %q", dir, w.rt.executable, fixture)
+		run, _ := json.Marshal(map[string]string{"identityId": w.memberID, "terminalId": terminal, "command": line})
+		if status, answer := w.api("terminal.run", string(run)); status != 0 {
+			t.Fatalf("%s terminal.run claude = %d %s", w.rt.name, status, answer)
+		}
+		exists := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+		waitFor("hand-started claude", func() bool { return exists("ready") })
+		defer func() { _ = os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600) }()
+		for i, session := range []string{other, remembered} {
+			event := fmt.Sprintf("event-%d", i+1)
+			payload := `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + session + `"}`
+			if err := os.WriteFile(filepath.Join(dir, event+".tmp"), []byte(payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(dir, event+".tmp"), filepath.Join(dir, event)); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(event, func() bool { return exists(event + ".done") })
+			stdout, _ := os.ReadFile(filepath.Join(dir, event+".out"))
+			stderr, _ := os.ReadFile(filepath.Join(dir, event+".err"))
+			listed := w.run(w.outside, nil, "ls", "Worker", "--json")
+			var listing struct {
+				Identities []struct {
+					Name, Presence string
+					Pane           *struct{ Location struct{ Host string } }
+				}
+			}
+			_ = json.Unmarshal(listed.Stdout, &listing)
+			worker := "none"
+			for _, row := range listing.Identities {
+				if row.Name == "Worker" {
+					worker = row.Presence
+					if row.Pane != nil {
+						worker += "@" + row.Pane.Location.Host
+					}
+				}
+			}
+			got = append(got, fmt.Sprintf("%s hint=%t stderr=%t worker=%s", map[int]string{0: "other", 1: "remembered"}[i],
+				strings.Contains(string(stdout), "this pane has no identity"), len(stderr) != 0, worker))
+			t.Logf("%s %s: stdout=%q stderr=%q ls=%s", w.rt.name, event, stdout, stderr, listed.Stdout)
+		}
+		answers[w.rt.name] = got
+	})
+	t.Logf("go: %q", answers["go"])
+	if rows := answers["go"]; len(rows) != 2 || !strings.HasPrefix(rows[0], "other hint=true stderr=false worker=") ||
+		!strings.HasPrefix(rows[1], "remembered hint=false stderr=false worker=active") {
+		t.Errorf("Go remembered start in a built-in terminal = %q; want the hint, then an active Worker", rows)
+	}
+	if native, ok := answers["native"]; ok && strings.Join(native, "\n") != strings.Join(answers["go"], "\n") {
+		t.Fatalf("remembered start in a built-in terminal\n    go: %q\nnative: %q", answers["go"], native)
+	}
+}

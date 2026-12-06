@@ -311,7 +311,7 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 	}
 	input.Launch, input.AllowSummary = &target.Launch, true
 	input.PromptWake = digest.PromptWakeDriver(root, target.Launch)
-	_, err = digest.DeliverChecklist(ctx, store, input, target.Send)
+	_, err = digest.DeliverIdleChecklist(ctx, store, input, target)
 	return err
 }
 

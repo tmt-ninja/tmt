@@ -49,9 +49,15 @@ type bindingCLI struct {
 	process  func(context.Context, int) (runtime.Observation, error)
 	ancestry func(context.Context, int, int, int) (bool, error)
 	here     *tmux.PaneSnapshot
+	// hereExternal is ls --here's caller session on an approved external
+	// host: its pane target before ':', empty when the target has none.
+	hereExternal *string
 	// caller is the caller pane a command resolved before opening storage.
 	caller *callerClaim
-	now    func() uint64
+	// externalCaller is instead the caller's verified pane on an approved
+	// external host, resolved at the same point.
+	externalCaller *host.ExternalFocusCaller
+	now            func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -76,19 +82,55 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	}
 	if inv.path[0] == "ls" && inv.has("here") {
 		var failure *output.Failure
-		cli.here, failure = cli.listHere(ctx)
-		if failure != nil {
-			return failure
+		// Native labeled_caller_pane on the caller's host: an approved
+		// external host's verified pane before tmux.
+		if approvals := host.ReadExternalApprovals(root); approvals.NamesExternalCaller(cli.lookup) {
+			selected, failure := app.selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
+			}
+			if selected.Caller != nil {
+				session, failure := listHereExternal(ctx, root, selected.Caller)
+				if failure != nil {
+					return failure
+				}
+				cli.hereExternal = &session
+			}
+		}
+		if cli.hereExternal == nil {
+			cli.here, failure = cli.listHere(ctx)
+			if failure != nil {
+				return failure
+			}
 		}
 	}
 	if inv.path[0] == "name" || inv.path[0] == "whoami" {
 		// Native binding preflight resolves the caller pane before storage,
-		// so an outside or stale caller leaves no database behind.
-		claim, failure := cli.callerClaim(ctx)
-		if failure != nil {
-			return failure
+		// so an outside or stale caller leaves no database behind. Its host
+		// is the caller's (binding_command.rs run_with, caller_host with
+		// CallerNeed::Pane): a verified pane of an approved external host the
+		// caller's locators name, after tmux precedence, else tmux.
+		approvals := host.ReadExternalApprovals(root)
+		if approvals.NamesExternalCaller(cli.lookup) {
+			selected, failure := app.selectExternalFocus(ctx, approvals)
+			if failure != nil {
+				return failure
+			}
+			cli.externalCaller = selected.Caller
 		}
-		cli.caller = &claim
+		if cli.externalCaller == nil {
+			claim, failure := cli.callerClaim(ctx)
+			if failure != nil {
+				return failure
+			}
+			cli.caller = &claim
+		}
+	}
+	// Bind and rename own the storage open so configuration can fail after
+	// host preflight and before migration or any binding mutation.
+	switch inv.path[0] {
+	case "add", "name", "mv":
+		return cli.run(ctx, inv)
 	}
 	if cli.store == nil {
 		opened, err := storage.Open(ctx, root)
@@ -126,7 +168,14 @@ func (b bindingCLI) run(ctx context.Context, inv invocation) output.Report {
 	case "add", "name":
 		return b.bindCommand(ctx, inv)
 	case "mv":
-		return b.rename(ctx, inv.operands[0], inv.operands[1])
+		enabled, failure := bindingBadgeSetting(b.root)
+		if failure != nil {
+			return failure
+		}
+		return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
+			b.store = store
+			return b.rename(ctx, inv.operands[0], inv.operands[1], enabled)
+		})
 	case "rm":
 		return b.remove(ctx, inv.operands[0], inv.has("force"))
 	case "whoami":
@@ -193,6 +242,7 @@ type paneBadgeUpdate struct {
 	identity core.Identity
 	ended    bool
 	hint     bool
+	enabled  *bool // nil lets a runtime refresh load the current setting
 	// explicit allows post-bind, rename and foreground-start cosmetics
 	// to refresh an external host's marker name.
 	explicit bool
@@ -215,11 +265,22 @@ func (app application) updatePaneBadge(ctx context.Context, root home.Root, upda
 	if update.ended {
 		return false, client.ClearBindingBadge(ctx, *update.binding, update.identity)
 	}
-	settings, err := loadSettings(root)
-	if err != nil {
+	if update.enabled != nil {
+		return client.RefreshBindingBadge(ctx, *update.binding, update.identity, *update.enabled, update.hint)
+	}
+	enabled, failure := bindingBadgeSetting(root)
+	if failure != nil {
 		return false, nil
 	}
-	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, settings["ui.paneBadge"].value == "on", update.hint)
+	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, enabled, update.hint)
+}
+
+func bindingBadgeSetting(root home.Root) (bool, *output.Failure) {
+	settings, err := loadSettings(root)
+	if err != nil {
+		return false, bindingFailure("CONFIG_ERROR", err.Error(), 1)
+	}
+	return settings["ui.paneBadge"].value == "on", nil
 }
 
 func writePaneBorderHint(stderr io.Writer, binding *core.Binding) {

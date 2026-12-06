@@ -197,6 +197,15 @@ func RequestWithReply(message, sender, requestID, receipt string, thread *Reques
 		message, requestSenderEscape.Replace(sender), ReplyCommand(requestID, receipt))
 }
 
+// CapturedRequest is the exact frame for a driver whose turn final is the reply.
+func CapturedRequest(message, sender string, thread *RequestThreadRoot) string {
+	if thread != nil {
+		message = threadReplyLine(*thread) + "\n" + message
+	}
+	return fmt.Sprintf("%s\n\n<tmt-request from=\"%s\">Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.</tmt-request>",
+		message, requestSenderEscape.Replace(sender))
+}
+
 // RequestThreadRoot carries the retained root for the display-only thread line.
 type RequestThreadRoot struct {
 	RequestID string

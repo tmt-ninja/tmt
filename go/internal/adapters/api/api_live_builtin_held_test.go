@@ -93,7 +93,12 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 			_, answer := w.api("terminal.read", `{"terminalId":"`+terminal+`"}`)
 			return answer
 		}
-		waitFor("first prompt", func() bool { return strings.Contains(read(), `"text":"$ `) })
+		// The terminal is ready once its member lists it idle, as in the
+		// typed and pending pair.
+		waitFor("idle terminal", func() bool {
+			_, listed := w.api("terminal.list", `{"identityId":"`+w.memberID+`"}`)
+			return regexp.MustCompile(`"terminalId":"` + terminal + `"[^}]*"busy":false`).MatchString(listed)
+		})
 		// The shell of the built-in terminal names Worker on its own pane.
 		named := filepath.Join(w.sandbox, "worker-named")
 		line := fmt.Sprintf("%q name Worker --json > %q 2>&1; printf '%%s' \"$?\" > %q.status", w.rt.executable, named, named)

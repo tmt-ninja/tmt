@@ -11,6 +11,46 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+type digestRuntimeObserverFunc func(context.Context, int) (runtime.Observation, error)
+
+func (f digestRuntimeObserverFunc) Observe(ctx context.Context, pid int) (runtime.Observation, error) {
+	return f(ctx, pid)
+}
+
+func TestAgyDigestUsesAdmittedRuntimeAndOptionalOwner(t *testing.T) {
+	const ownerStart = "ps-v1:Sun Nov 29 10:30:00 2026"
+	const runtimeStart = "ps-v1:Sun Nov 29 10:30:01 2026"
+	for _, tc := range []struct {
+		name      string
+		hasOwner  bool
+		reusedPID int
+		want      bool
+	}{
+		{"managed", true, 0, true},
+		{"independent", false, 0, true},
+		{"runtime reused", true, 20, false},
+		{"owner reused", true, 10, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := core.BindingSessionState{RuntimeState: "running", Runtime: &core.ProcessIncarnation{PID: 20, StartIdentity: runtimeStart}}
+			if tc.hasOwner {
+				session.LaunchOwner = &core.ProcessIncarnation{PID: 10, StartIdentity: ownerStart}
+			}
+			observer := digestRuntimeObserverFunc(func(_ context.Context, pid int) (runtime.Observation, error) {
+				start := map[int]string{10: ownerStart, 20: runtimeStart}[pid]
+				if pid == tc.reusedPID {
+					start = "ps-v1:Sun Nov 29 10:30:02 2026"
+				}
+				return runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: pid, Start: start}}, nil
+			})
+			live, err := agyDigestRuntimeLive(t.Context(), observer, session)
+			if err != nil || live != tc.want {
+				t.Fatalf("admitted process liveness = %v, %v, want %v", live, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLaunchGuardRechecksExactLaunchAndContinuation(t *testing.T) {
 	for _, state := range []string{"verified", "continuation", "replaced", "different_driver", "lost_during_probe"} {
 		t.Run(state, func(t *testing.T) {
@@ -53,7 +93,7 @@ func TestLaunchGuardRechecksExactLaunchAndContinuation(t *testing.T) {
 						name = "claude"
 					}
 					return runtime.BoundProvider{Name: name, Incarnation: runtime.Incarnation{PID: int(b.Session.Runtime.PID), Start: b.Session.Runtime.StartIdentity}}, nil
-				}),
+				}, nil),
 				send: func(_ context.Context, target core.DigestLaunchFence, text string, _ idleRecheck) (ports.DeliveryOutcome, bool, error) {
 					sent++
 					if target.Expected.ID != launch.Expected.ID || text != "summary" {

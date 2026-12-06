@@ -27,18 +27,20 @@ import (
 var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
 
 type liveTalkHost struct {
-	launchChild func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
-	driver      func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
-	capture     func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
-	checkPaste  func(context.Context, home.Root, delivery.PasteTarget) error
-	deliver     func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
-	codexSend   func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
-	claudeSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeReplacement func(context.Context, uint64, core.ProcessIncarnation) (core.ProcessIncarnation, error)
+	launchChild       func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
+	driver            func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
+	capture           func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	checkPaste        func(context.Context, home.Root, delivery.PasteTarget) error
+	deliver           func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	codexSend         func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeSend        func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
 
 func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 	drivers := []ports.Driver{claude.Driver{}, codex.Driver{}, gemini.Driver{}}
 	return liveTalkHost{
+		claudeReplacement: (runtime.Observer{Process: process.Runner{}}).ObserveClaudeReplacement,
 		launchChild: func(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (bool, error) {
 			client, err := acquire()
 			if err != nil {

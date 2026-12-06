@@ -63,16 +63,28 @@ func (app application) runIndependentCodexPrompt(ctx context.Context, root home.
 }
 
 func (app application) runIndependentCodexLifecycle(ctx context.Context, root home.Root, event codex.LifecycleHook) (output.Report, bool) {
-	return app.withIndependentCodex(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
-		probe core.EndpointProbe, incarnation core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
+	return app.withIndependentCodex(ctx, root, nil, app.independentCodexLifecycle(ctx, root, event))
+}
+
+func (app application) independentCodexLifecycle(ctx context.Context, root home.Root, event codex.LifecycleHook) independentHookUse {
+	return func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		starting := event.Transition == codex.HookStarted
+		// Native drivers/codex.rs:235–242 admits a proved starting key
+		// even when the ownerless binding has no prior runtime.
+		if starting && canAdmitInitialHookKey(current) {
+			current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverCodex, event.Session, read)
+			if current == nil {
+				return hookReport{}
+			}
+		}
 		binding := *current.PriorBinding
 		state := binding.Session
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != incarnation ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 			return hookReport{}
 		}
-		starting := event.Transition == codex.HookStarted
 		transition := core.LaunchTransition(event.Transition)
 		next, ok := state.ProposeCodex(incarnation, event.Session, transition, starting)
 		if !ok || starting && state.RuntimeState != "running" {
@@ -102,7 +114,7 @@ func (app application) runIndependentCodexLifecycle(ctx context.Context, root ho
 			return codexHookReport{}
 		}
 		return hookReport{context: encodeHookContext(text)}
-	})
+	}
 }
 
 func (app application) observeIndependentCodexStop(ctx context.Context, root home.Root, stop codex.ActivityHook) bool {
