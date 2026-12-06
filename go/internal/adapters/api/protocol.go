@@ -622,10 +622,10 @@ func (s *requestSession) open(ctx context.Context) *Fault {
 	}
 	store, err := storage.Open(ctx, s.root)
 	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
+		if storage.IsNotWritable(err) {
 			return &Fault{
 				Code:    "STORAGE_NOT_WRITABLE",
-				Message: fmt.Sprintf("Could not write to the data directory %s. No API operation was performed.", s.root.Dir),
+				Message: fmt.Sprintf("TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. No API operation was performed.", s.root.Dir),
 			}
 		}
 		return unavailable()
