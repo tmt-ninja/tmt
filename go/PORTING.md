@@ -2989,10 +2989,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Every native orch command is dispatched in Go. Native pairs:
   TestOrchConfigWriteMatchesNative (focus, leads, plan writes, route allow,
   talks resume), TestOrchJobsAndReadsMatchNative (the job lifecycle, the
-  overview, plan, preview, why, routes and talks reads),
-  TestOrchJobImportMatchesNative (a fixture in native's legacy format with
-  its framed digest) and TestOrchJobSendMatchesNative (an unbound owner,
-  queued only); they share runOrchParitySteps. A live 'orch job send' into
+  overview, plan, preview, why, routes and talks reads) and
+  TestOrchJobSendMatchesNative (an unbound owner, queued only); they share
+  runOrchParitySteps. `orch job import|import-receipt` left with native's
+  legacy jobs-file import (#7097, Step 0): CLI, adapter, storage, port and
+  core types are gone; both are unrecognized subcommands. A live 'orch job send' into
   a member whose pane runs cat is TestOrchJobSendLiveMatchesNativeBytes
   (api package, hosted CI only). Its first run found Go's job wake
   needing a live provider driver; a job run now uses the API dispatch

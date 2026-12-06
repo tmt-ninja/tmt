@@ -285,9 +285,6 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if orchJobSendCommand(invocation) {
 			return app.runOrchJobSend(ctx, root, invocation, stdout, stderr)
 		}
-		if orchJobImportCommand(invocation) {
-			return app.runOrchJobImport(ctx, root, invocation, stdout, stderr)
-		}
 		if orchJobWriteCommand(invocation) {
 			return app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
 		}
