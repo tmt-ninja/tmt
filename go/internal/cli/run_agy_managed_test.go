@@ -547,10 +547,6 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 				}
 			}
 			if !native {
-				write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
-				refuse("adopt-first")
-				refuse("tool-pre")
-				write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
 				write("UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,observed_provider_session_id=NULL WHERE id=?", binding.ID)
 				refuse("adopt-first")
 				write("UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?",
@@ -610,6 +606,17 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 				all.WriteString(out + "\n" + facts() + "\n")
 			}
 			all.WriteString(agyToolEvidence(t, ctx, db, native, false, run, write))
+			// CLI-29g: an unscoped callback from the exact runtime and session
+			// while the binding retains a launch owner. Native's
+			// observe_bound_main_event_with never compares launch_owner; both
+			// arms record their outcome and the caller compares them.
+			write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
+			for _, event := range []string{"adopt-later", "tool-pre"} {
+				before := state()
+				out := run(event)
+				fmt.Fprintf(&all, "retained owner %s %s: %s changed=%t\n", route, event, out, state() != before)
+			}
+			write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
 		})
 	}
 	return all.String()
@@ -942,11 +949,6 @@ func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, bin
 		refuse()
 		writeFile("snapshot", marked)
 	}
-	if !native {
-		write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
-		refuse()
-		write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
-	}
 
 	var evidence strings.Builder
 	for i, scenario := range []struct{ stage, want string }{
@@ -964,6 +966,15 @@ func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, bin
 		}
 		evidence.WriteString(got + "\n")
 	}
+	// CLI-29g: an unscoped Stop from the exact runtime and session while the
+	// binding retains a launch owner. Both arms record their outcome.
+	begin()
+	write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
+	before, cursor := read(), row("SELECT value FROM change_cursor")
+	stop("adopt-stop")
+	fmt.Fprintf(&evidence, "retained owner adopt-stop changed=%t cursor=%t %s\n",
+		read() != before, row("SELECT value FROM change_cursor") != cursor, read())
+	write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?", binding.ID)
 	return evidence.String()
 }
 
