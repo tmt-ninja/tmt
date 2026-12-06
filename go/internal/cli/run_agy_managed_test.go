@@ -3971,21 +3971,15 @@ func managedAgyLegacyDigestEvidence(t *testing.T, ctx context.Context, db *sql.D
 			t.Fatal(err)
 		}
 		defer store.Close()
-		// A non-replyable item makes the complete wire payload comparable.
+		// A pending announcement must also stay held during the legacy notice.
 		seedPrivateDigestItemKind(t, ctx, store, db, core.IdentityID(member), core.RequestKindAnnouncement)
 		if err := store.Close(); err != nil {
 			t.Fatal(err)
 		}
 	}
 	output := callback("digest-legacy")
-	if merged {
-		var decision struct{ Decision, Reason, SystemMessage string }
-		if err := json.Unmarshal([]byte(output), &decision); err != nil || decision.Decision != "continue" ||
-			!strings.Contains(decision.Reason, "Private pending Digest item") || decision.SystemMessage != legacyDigestMessage {
-			t.Fatalf("merged Digest = %q: %v", output, err)
-		}
-	} else if output != legacyDigestNotice {
-		t.Fatalf("empty Digest notice = %q", output)
+	if output != legacyDigestNotice {
+		t.Fatalf("legacy Digest notice = %q", output)
 	}
 	if repeat := callback("digest-legacy-repeat"); repeat != "{}" {
 		t.Fatalf("repeated notice = %q", repeat)
@@ -4000,14 +3994,16 @@ func managedAgyLegacyDigestEvidence(t *testing.T, ctx context.Context, db *sql.D
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != 0 {
 		t.Fatalf("invalid marker %v: %v", info, err)
 	}
-	var claims string
-	if err := db.QueryRowContext(ctx, "SELECT json_group_array(state) FROM focus_checklists").Scan(&claims); err != nil {
+	var claims, pending int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM focus_checklists), (SELECT count(*) FROM focus_items)`).
+		Scan(&claims, &pending); err != nil {
 		t.Fatal(err)
 	}
-	if !merged && claims != "[]" || merged && claims != `["delivered"]` {
-		t.Fatalf("Digest settlement = %s", claims)
+	if claims != 0 || (merged && pending != 1) || (!merged && pending != 0) {
+		t.Fatalf("legacy Stop changed Digest state: claims=%d pending=%d", claims, pending)
 	}
-	return output + "\n" + marker + "\n" + claims
+	return output + "\n" + marker + fmt.Sprintf("\n%d\n%d", claims, pending)
 }
 
 func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
@@ -4113,45 +4109,32 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 		}
 		return before + "\n" + finals
 	}
-	raw := callback(stage)
-	var handoff struct {
-		Decision string
-		Reason   string
-	}
-	if err := json.Unmarshal([]byte(raw), &handoff); err != nil || handoff.Decision != "continue" ||
-		!strings.Contains(handoff.Reason, "Private pending Digest item") {
-		t.Fatalf("continued Digest output = %q: %v", raw, err)
-	}
-	if transcriptOnly {
-		finals := row(`SELECT json_group_array(text) FROM recent_responses`)
-		receipts := row("SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'")
-		if finals != wantRunningFinal || receipts != "1" {
-			t.Fatalf("handoff preceded capture: finals=%s, receipts=%s", finals, receipts)
-		}
+	before := sessionState()
+	openBefore := row("SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL")
+	if got := callback(stage); got != "{}" {
+		t.Fatalf("Agy Stop emitted a continuation: %q", got)
 	}
 	waitPrivateHookCaptures(t, ctx, root)
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
 		return len(logs) == 0, err
 	})
-	transition, finals, open, captures := "ended", "[]", "1", "0"
-	switch scenario {
-	case "digest awaiting scoped":
-		open = "0"
-	case "digest running", "digest running transcript", "digest running transcript tool-only":
-		transition, finals, captures = "resumed", wantRunningFinal, "1"
+	finals, receipts := wantRunningFinal, "1"
+	if awaiting {
+		finals, receipts = "[]", "0"
 	}
-	wantSession := fmt.Sprintf(`["running",%q,%q,%q]`, transition, session, session)
+	after := sessionState()
 	finalState := row(`SELECT json_group_array(text) FROM recent_responses`)
-	claim := row(`SELECT json_group_array(state) FROM focus_checklists`)
-	openBatches := row("SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL")
+	claims := row("SELECT count(*) FROM focus_checklists")
+	pending := row("SELECT count(*) FROM focus_items")
+	openAfter := row("SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL")
 	captureReceipts := row("SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'")
-	if sessionState() != wantSession || finalState != finals || claim != `["delivered"]` ||
-		openBatches != open || captureReceipts != captures {
-		t.Fatalf("BeforeDigest state %s, finals %s, claims %s, open %s, receipts %s",
-			sessionState(), finalState, claim, openBatches, captureReceipts)
+	if after != before || finalState != finals || claims != "0" || pending != "1" ||
+		openAfter != openBefore || captureReceipts != receipts {
+		t.Fatalf("BeforeDigest state %s (before %s), finals %s, claims %s, pending %s, open %s (before %s), receipts %s",
+			after, before, finalState, claims, pending, openAfter, openBefore, captureReceipts)
 	}
-	return sessionState() + "\n" + finalState + "\n" + claim + "\n" + captureReceipts
+	return after + "\n" + finalState + "\n" + claims + "\n" + captureReceipts
 }
 
 func installManagedAgyStopObserver(t *testing.T, private, executable string) string {
