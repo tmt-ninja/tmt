@@ -60,6 +60,7 @@ pub(in crate::board) fn frame(frame: &mut ratatui::Frame, app: &App) {
             if live && caret.is_none() {
                 cursor(buffer, screen_area, screen);
             }
+            scrolled_mark(buffer, screen_area, screen.scrolled, look);
         }
         None => {
             let text = match view.map(|view| &view.condition) {
@@ -105,6 +106,39 @@ pub(in crate::board) fn frame(frame: &mut ratatui::Frame, app: &App) {
     } else if let Some(menu) = app.terminal.menu() {
         paint_menu(frame, app, screen_area, menu, &name);
     }
+}
+
+/// Scrolled back, the top-right corner of the screen says how far and how to return; typing
+/// returns too. A narrow screen keeps the count only.
+fn scrolled_mark(buffer: &mut Buffer, area: Rect, lines: usize, look: Look) {
+    if lines == 0 || area.is_empty() {
+        return;
+    }
+    let unit = if lines == 1 { "line" } else { "lines" };
+    let full = [
+        Span::styled(
+            format!(" ↑ scrolled back {lines} {unit} "),
+            look.role(Role::Accent),
+        ),
+        Span::styled("Shift+End", look.role(Role::Keycap)),
+        Span::styled(" ", look.role(Role::Accent)),
+    ];
+    let short = [Span::styled(
+        format!(" ↑ {lines} "),
+        look.role(Role::Accent),
+    )];
+    let fits = |spans: &[Span]| spans.iter().map(|span| span.content.width()).sum::<usize>();
+    let spans: &[Span] = if fits(&full) <= usize::from(area.width) {
+        &full
+    } else {
+        &short
+    };
+    let width = fits(spans).min(usize::from(area.width)) as u16;
+    let mark = Rect::new(area.right() - width, area.y, width, 1);
+    for x in mark.x..mark.right() {
+        buffer[(x, mark.y)].reset();
+    }
+    strip::paint_left(buffer, mark, Line::from(spans.to_vec()));
 }
 
 fn tiny_header(buffer: &mut Buffer, app: &App, row: Rect, notice: Option<&str>) {

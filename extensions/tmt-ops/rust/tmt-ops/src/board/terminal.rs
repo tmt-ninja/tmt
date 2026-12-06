@@ -637,12 +637,12 @@ mod tests {
                 "comparison cell leaked: {bytes:?}"
             );
 
-            let mut stale = Display::new(width, height);
+            let mut stale = Display::new(width, height, 0);
             for row in 1..=height {
                 stale.feed(format!("\x1b[{row};1H{}", "x".repeat(width.into())).as_bytes());
             }
             stale.feed(&bytes);
-            let mut clean = Display::new(width, height);
+            let mut clean = Display::new(width, height, 0);
             clean.feed(format!("Ops{}界", " ".repeat(usize::from(width - 5))).as_bytes());
             for row in 2..=height {
                 clean.feed(format!("\x1b[{row};1H").as_bytes());
@@ -694,7 +694,7 @@ mod tests {
         let mut backend = Backend::new(sink.clone());
         backend.frame_size = Some(size);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut display = Display::new(size.width, size.height);
+        let mut display = Display::new(size.width, size.height, 0);
         let (events, input) = channel();
         events
             .send(BoardEvent::Input(Event::Key(KeyEvent::new(

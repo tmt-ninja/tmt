@@ -12,7 +12,7 @@ fn bytes(code: KeyCode, modifiers: KeyModifiers, modes: Modes) -> Option<Vec<u8>
 
 #[test]
 fn a_snapshot_then_output_reads_as_the_screen_with_its_attributes() {
-    let mut screen = Screen::from_snapshot(20, 4, b"\x1b[1;31mred\x1b[0m plain\r\nsecond");
+    let mut screen = Screen::from_snapshot(20, 4, 0, b"\x1b[1;31mred\x1b[0m plain\r\nsecond");
     screen.feed(b"\x1b[3;1Hthird");
     let frame = screen.frame();
     assert_eq!((frame.cols, frame.rows), (20, 4));
@@ -28,7 +28,7 @@ fn a_snapshot_then_output_reads_as_the_screen_with_its_attributes() {
 
 #[test]
 fn colours_come_through_as_palette_and_true_colour() {
-    let screen = Screen::from_snapshot(8, 1, b"\x1b[38;5;200ma\x1b[48;2;1;2;3mb");
+    let screen = Screen::from_snapshot(8, 1, 0, b"\x1b[38;5;200ma\x1b[48;2;1;2;3mb");
     let frame = screen.frame();
     assert_eq!(frame.cell(0, 0).unwrap().attr.fg, Some(Shade::Indexed(200)));
     assert_eq!(frame.cell(1, 0).unwrap().attr.bg, Some(Shade::Rgb(1, 2, 3)));
@@ -36,7 +36,7 @@ fn colours_come_through_as_palette_and_true_colour() {
 
 #[test]
 fn the_cursor_is_hidden_when_the_program_hides_it() {
-    let mut screen = Screen::from_snapshot(8, 2, b"x");
+    let mut screen = Screen::from_snapshot(8, 2, 0, b"x");
     assert!(screen.frame().cursor.is_some());
     screen.feed(b"\x1b[?25l");
     assert_eq!(screen.frame().cursor, None);
@@ -44,7 +44,7 @@ fn the_cursor_is_hidden_when_the_program_hides_it() {
 
 #[test]
 fn the_caret_stays_where_a_hidden_cursor_is_parked() {
-    let mut screen = Screen::from_snapshot(8, 2, b"x");
+    let mut screen = Screen::from_snapshot(8, 2, 0, b"x");
     assert_eq!(screen.frame().caret, Some((1, 0)));
     screen.feed(b"\x1b[?25l\x1b[2;4H");
     let frame = screen.frame();
@@ -56,7 +56,7 @@ fn the_caret_stays_where_a_hidden_cursor_is_parked() {
 
 #[test]
 fn a_wide_character_takes_two_columns() {
-    let screen = Screen::from_snapshot(8, 1, "界a".as_bytes());
+    let screen = Screen::from_snapshot(8, 1, 0, "界a".as_bytes());
     let frame = screen.frame();
     assert_eq!(frame.cell(0, 0).unwrap().occupant, Occupant::Wide);
     assert_eq!(frame.cell(1, 0).unwrap().occupant, Occupant::Continuation);
@@ -66,7 +66,7 @@ fn a_wide_character_takes_two_columns() {
 
 #[test]
 fn a_resize_lays_later_output_out_at_the_new_size() {
-    let mut screen = Screen::from_snapshot(10, 2, b"abc");
+    let mut screen = Screen::from_snapshot(10, 2, 0, b"abc");
     screen.resize(4, 3);
     assert_eq!(screen.size(), (4, 3));
     screen.feed(b"\r\nlongest");
@@ -80,7 +80,7 @@ fn a_resize_lays_later_output_out_at_the_new_size() {
 
 #[test]
 fn shrinking_and_growing_keeps_the_bottom_prompt_and_caret() {
-    let mut screen = Screen::from_snapshot(12, 5, b"one\r\ntwo\r\nthree\r\nfour\r\nask> ");
+    let mut screen = Screen::from_snapshot(12, 5, 0, b"one\r\ntwo\r\nthree\r\nfour\r\nask> ");
     screen.resize(12, 3);
     let frame = screen.frame();
     assert_eq!((frame.cols, frame.rows), (12, 3));
@@ -106,7 +106,7 @@ fn shrinking_and_growing_keeps_the_bottom_prompt_and_caret() {
 
 #[test]
 fn a_screen_never_has_a_zero_dimension() {
-    let mut screen = Screen::new(0, 0);
+    let mut screen = Screen::new(0, 0, 0);
     assert_eq!(screen.size(), (1, 1));
     assert_eq!(screen.frame().cells.len(), 1);
     screen.resize(10, 2);
@@ -119,6 +119,7 @@ fn the_input_modes_the_program_set_are_published() {
     let screen = Screen::from_snapshot(
         8,
         2,
+        0,
         b"\x1b[?1049h\x1b[?1h\x1b=\x1b[?2004h\x1b[?1002h\x1b[?1006h",
     );
     assert_eq!(
@@ -132,12 +133,12 @@ fn the_input_modes_the_program_set_are_published() {
             mouse_encoding: MouseEncoding::Sgr,
         }
     );
-    assert_eq!(Screen::new(8, 2).modes(), Modes::default());
+    assert_eq!(Screen::new(8, 2, 0).modes(), Modes::default());
 }
 
 #[test]
 fn a_program_on_the_alternate_screen_shows_only_that_screen() {
-    let mut screen = Screen::from_snapshot(10, 2, b"normal");
+    let mut screen = Screen::from_snapshot(10, 2, 0, b"normal");
     screen.feed(b"\x1b[?1049h\x1b[Halt");
     assert_eq!(screen.frame().row_text(0), "alt");
     screen.feed(b"\x1b[?1049l");
@@ -422,11 +423,67 @@ fn without_a_mouse_mode_the_wheel_is_arrows_on_the_alternate_screen_and_nothing_
 #[test]
 fn a_resize_that_clips_a_wide_cell_survives_a_write_over_its_remaining_half() {
     // #6984: vt100 0.16.2 panicked on the last write.
-    let mut screen = Screen::new(8, 2);
+    let mut screen = Screen::new(8, 2, 0);
     screen.feed("\x1b[1;7H界".as_bytes());
     screen.resize(7, 2);
     screen.feed(b"\x1b[1;7Hx");
     let frame = screen.frame();
     assert_eq!((frame.cols, frame.rows), (7, 2));
     assert_eq!(frame.row_text(0), "      x");
+}
+
+fn numbered(screen: &mut Screen, lines: std::ops::Range<u32>) {
+    for line in lines {
+        screen.feed(format!("line {line}\r\n").as_bytes());
+    }
+}
+
+#[test]
+fn the_reader_scrolls_back_through_kept_lines_and_new_output_keeps_the_place() {
+    let mut screen = Screen::new(10, 3, 5);
+    numbered(&mut screen, 1..9);
+    // 8 lines and the empty cursor row: the screen shows 7, 8 and the cursor row.
+    assert_eq!(screen.frame().row_text(0), "line 7");
+    assert!(screen.frame().cursor.is_some());
+
+    assert!(screen.scroll(Scroll::Back(2)));
+    let frame = screen.frame();
+    assert_eq!(
+        (frame.scrolled, frame.row_text(0)),
+        (2, "line 5".to_owned())
+    );
+    assert_eq!(frame.cursor, None, "history rows have no cursor");
+    assert_eq!(frame.caret, None);
+
+    // New output keeps the same lines in view; the count of lines back grows.
+    numbered(&mut screen, 9..10);
+    let frame = screen.frame();
+    assert_eq!(
+        (frame.scrolled, frame.row_text(0)),
+        (3, "line 5".to_owned())
+    );
+
+    // Only the kept history is reachable: 5 lines, then the oldest kept stays put.
+    screen.scroll(Scroll::Top);
+    assert_eq!(
+        (screen.scrolled(), screen.frame().row_text(0)),
+        (5, "line 3".to_owned())
+    );
+    assert!(!screen.scroll(Scroll::Back(1)));
+    assert!(screen.scroll(Scroll::Forward(4)));
+    assert_eq!(screen.scrolled(), 1);
+    assert!(screen.scroll(Scroll::Bottom));
+    assert_eq!(
+        (screen.scrolled(), screen.frame().row_text(0)),
+        (0, "line 8".to_owned())
+    );
+    assert!(!screen.scroll(Scroll::Forward(1)));
+}
+
+#[test]
+fn a_screen_without_history_does_not_scroll() {
+    let mut screen = Screen::new(10, 2, 0);
+    numbered(&mut screen, 1..6);
+    assert!(!screen.scroll(Scroll::Back(3)));
+    assert_eq!(screen.frame().scrolled, 0);
 }

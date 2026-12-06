@@ -32,7 +32,7 @@ pub(in crate::board) const SCENES: &[&str] = &[
 /// A build with colours, a bold word, a wide character and the cursor on the sixth and last row
 /// that fits the pane at 100x36. `你好` is wide-glyph test data, not UI text.
 fn program() -> Arc<tmt_tui::components::terminal::Frame> {
-    let mut screen = Screen::new(48, 8);
+    let mut screen = Screen::new(48, 8, 0);
     screen.feed(
         "\u{1b}[1m$ cargo test\u{1b}[0m\r\n\
          \u{1b}[32m   Compiling\u{1b}[0m tmt-ops v0.1.0\r\n\

@@ -135,14 +135,24 @@ struct Framed {
 
 impl Framed {
     fn new(snapshot: &[u8]) -> Self {
+        Self::keeping(snapshot, 0)
+    }
+
+    /// A framed member whose screen keeps `history` lines for scrolling back.
+    fn keeping(snapshot: &[u8], history: usize) -> Self {
         let fake = super::stream::tests::Fake::new();
         let (sender, events) = std::sync::mpsc::channel();
         let mut tab = super::tab::Tab::default();
         tab.set_connect(Box::new(move |epoch, address| {
             let sender = sender.clone();
-            super::stream::Stream::open_with(address, super::stream::tests::quick(), move |event| {
-                let _ = sender.send((epoch, event));
-            })
+            super::stream::Stream::open_with(
+                address,
+                super::stream::tests::quick(),
+                history,
+                move |event| {
+                    let _ = sender.send((epoch, event));
+                },
+            )
         }));
         let mut app = reader();
         app.terminal = tab;
@@ -504,7 +514,7 @@ fn row(buffer: &Buffer, y: u16) -> String {
 #[test]
 fn a_screen_is_cut_to_a_smaller_pane_and_leaves_a_bigger_one_blank() {
     let app = reader();
-    let mut screen = Screen::new(10, 3);
+    let mut screen = Screen::new(10, 3, 0);
     screen.feed(b"0123456789\r\nabcdefghij\r\nXYZ");
     let frame = screen.frame();
     // Smaller than the screen in both directions.
@@ -541,7 +551,7 @@ fn a_screen_is_cut_to_a_smaller_pane_and_leaves_a_bigger_one_blank() {
 #[test]
 fn a_wide_character_is_drawn_whole_or_not_at_all() {
     let app = reader();
-    let mut screen = Screen::new(6, 1);
+    let mut screen = Screen::new(6, 1, 0);
     screen.feed("ab你好".as_bytes());
     let frame = screen.frame();
     let mut whole = buffer(6, 1);
@@ -566,7 +576,7 @@ fn a_wide_character_is_drawn_whole_or_not_at_all() {
 fn the_program_sets_the_colours_and_a_lost_stream_dims_them() {
     // Pinned, never `app.look()`: that reads NO_COLOR and COLORTERM of the process.
     let look = Look::default();
-    let mut screen = Screen::new(12, 1);
+    let mut screen = Screen::new(12, 1, 0);
     screen.feed(b"\x1b[31mred\x1b[0m \x1b[1mbold\x1b[0m");
     let frame = screen.frame();
     let mut live = buffer(12, 1);
@@ -587,7 +597,7 @@ fn no_colour_leaves_the_program_colours_unpainted() {
         depth: tmt_cli_style::Depth::None,
         ..Look::default()
     };
-    let mut screen = Screen::new(12, 1);
+    let mut screen = Screen::new(12, 1, 0);
     screen.feed(b"\x1b[31mred\x1b[0m \x1b[1mbold\x1b[0m");
     let mut drawn = buffer(12, 1);
     paint::cells(
@@ -697,5 +707,100 @@ fn the_checklist_menu_shows_open_items_a_collapsed_done_count_and_add_item() {
     assert!(
         !screen.contains("Rebase on main"),
         "done items stay collapsed: {screen}"
+    );
+}
+
+fn wheel(app: &mut App, up: bool) {
+    app.mouse(
+        MouseEvent {
+            kind: if up {
+                MouseEventKind::ScrollUp
+            } else {
+                MouseEventKind::ScrollDown
+            },
+            column: 5,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        },
+        std::time::Instant::now(),
+    );
+}
+
+impl Framed {
+    /// Applies stream events until the shown screen is `lines` back.
+    fn scrolled_to(&mut self, lines: usize) {
+        while self
+            .app
+            .terminal_view()
+            .and_then(|view| view.screen.as_ref())
+            .map(|screen| screen.scrolled)
+            != Some(lines)
+        {
+            self.screen();
+        }
+    }
+}
+
+#[test]
+fn the_wheel_and_shift_keys_scroll_back_and_typing_returns_to_the_live_screen() {
+    let mut framed = Framed::keeping(b"", 100);
+    let lines: String = (1..=60).map(|line| format!("line {line}\r\n")).collect();
+    framed
+        .peer
+        .send(tmt_pty_protocol::ServerMessage::Output(lines.into_bytes()));
+    framed.screen();
+    while !text(&framed.app).contains("line 60") {
+        framed.screen();
+    }
+    assert!(!text(&framed.app).contains("scrolled back"));
+
+    // A shell takes no wheel: one notch moves three lines back and the mark says so.
+    wheel(&mut framed.app, true);
+    framed.scrolled_to(3);
+    assert!(
+        text(&framed.app).contains("↑ scrolled back 3 lines Shift+End"),
+        "{}",
+        text(&framed.app)
+    );
+    wheel(&mut framed.app, false);
+    framed.scrolled_to(0);
+
+    // Shift+Page Up is a page of the screen less one row; Shift+Home the oldest kept line.
+    framed.app.key(key(KeyCode::PageUp, KeyModifiers::SHIFT));
+    framed.scrolled_to(usize::from(HEIGHT - 1) - 1);
+    framed.app.key(key(KeyCode::Home, KeyModifiers::SHIFT));
+    framed.screen();
+    let top = framed.app.terminal_view().unwrap().screen.clone().unwrap();
+    assert_eq!(
+        top.row_text(0),
+        "line 1",
+        "Shift+Home shows the oldest kept line"
+    );
+    framed.app.key(key(KeyCode::End, KeyModifiers::SHIFT));
+    framed.scrolled_to(0);
+
+    // Typing goes to the program and brings the view back to the live screen first.
+    framed.app.key(key(KeyCode::PageUp, KeyModifiers::SHIFT));
+    framed.scrolled_to(usize::from(HEIGHT - 1) - 1);
+    assert_eq!(
+        framed.typed(key(KeyCode::Char('a'), KeyModifiers::NONE)),
+        b"a"
+    );
+    framed.scrolled_to(0);
+    assert!(!text(&framed.app).contains("scrolled back"));
+}
+
+#[test]
+fn a_full_screen_program_keeps_its_shift_keys_and_its_wheel() {
+    let mut framed = Framed::keeping(b"\x1b[?1049h", 100);
+    assert_eq!(
+        framed.typed(key(KeyCode::PageUp, KeyModifiers::SHIFT)),
+        b"\x1b[5;2~"
+    );
+    wheel(&mut framed.app, true);
+    assert_eq!(
+        framed.peer.expect(),
+        ClientMessage::Input(b"\x1b[A\x1b[A\x1b[A".to_vec()),
+        "on the alternate screen the wheel is the program's arrow keys"
     );
 }
