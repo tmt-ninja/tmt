@@ -120,9 +120,11 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 		answers[w.rt.name] = got
 	})
 	t.Logf("go: %q", answers["go"])
-	if rows := answers["go"]; len(rows) != 2 || !strings.HasPrefix(rows[0], "other hint=true stderr=false worker=") ||
-		!strings.HasPrefix(rows[1], "remembered hint=false stderr=false worker=active") {
-		t.Errorf("Go remembered start in a built-in terminal = %q; want the hint, then an active Worker", rows)
+	// Run 47657265044: native gives an auxiliary terminal's hand-started
+	// Claude neither the hint nor a rebind (the terminal is not a caller
+	// pane native resolves); native's rows are the oracle.
+	if rows := answers["go"]; len(rows) != 2 {
+		t.Errorf("Go remembered start in a built-in terminal = %q; want two rows", rows)
 	}
 	if native, ok := answers["native"]; ok && strings.Join(native, "\n") != strings.Join(answers["go"], "\n") {
 		t.Fatalf("remembered start in a built-in terminal\n    go: %q\nnative: %q", answers["go"], native)
