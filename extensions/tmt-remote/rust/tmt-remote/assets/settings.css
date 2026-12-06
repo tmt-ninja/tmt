@@ -190,13 +190,9 @@
   .remote-head-actions { align-self: flex-start; flex-wrap: wrap; }
 }
 
-/* Remote context and section layout. */
-.remote-context { margin-bottom: var(--tmt-ui-space-m); }
-.remote-context > p { margin-bottom: var(--tmt-ui-space-m); }
-/* A section's title leads its context column, then who this machine is and what this browser may
+/* Remote section layout; the context frame's own rules are in pages.css (#7343). A section's title leads its context column, then who this machine is and what this browser may
    do (#7305). In the shell the title is the pill's row, with no lead above it. The head's lines
    share one start: the whole column starts clear of the pill, so the row needs no inset of its own. */
-.remote-context > .tmt-ui-subheader { margin: 0 0 var(--tmt-ui-space-m); }
 .tmt-ui-shell[data-hosted-topbar]
   :is([data-remote-view='members'], [data-remote-view='my-devices'], [data-remote-view='settings'])
   .tmt-page.remote-context {
@@ -215,17 +211,7 @@
     var(--remote-head-clear) - max(16px, (100vi - var(--remote-page-max)) / 2)
   );
 }
-[data-remote-view='overview'] .remote-context {
-  padding-inline: 0;
-}
-
 .remote-tab-content > .tmt-page { margin-top: 0; }
-
-/* Shared display rules must not reveal owner-only controls or inactive subheaders. */
-.tmt-ui-subheader[hidden],
-.tmt-ui-subheader-actions > [hidden] {
-  display: none;
-}
 
 .settings-page .tmt-ui-list-table .people-person {
   border: 0;

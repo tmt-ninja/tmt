@@ -8956,8 +8956,8 @@ function members(session, options = {}) {
 //#region src/remote-app.ts
 /** One mounted Remote model and persistent tab panels; paths are declared in remote-routes. */
 async function remoteApp(shell, main, bar, settingsStyles, pages) {
-	await settingsStyles();
 	if (shell.signal.aborted) return;
+	const styled = settingsStyles();
 	const models = [...main.querySelectorAll(":scope > [data-page]")];
 	const registry = remoteRegistryPage(void 0, shell);
 	const listActions = main.querySelector(".remote-head-actions");
@@ -9021,6 +9021,10 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	}
 	frame.append(overviewHead, ...subheaders.values(), contextIdentity, designation, needsYou);
 	main.prepend(frame, globalPanel, ...panels.values());
+	shell.signal.addEventListener("abort", () => {
+		delete main.dataset.remoteView;
+		delete main.dataset.remoteStyled;
+	}, { once: true });
 	function layout() {
 		if (!shown) return;
 		main.dataset.remoteView = shown.id;
@@ -9055,6 +9059,11 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		}
 		for (const part of main.querySelectorAll("[data-view]")) part.hidden = !part.dataset.view.split(" ").includes(shown.id);
 	}
+	shown = remoteItem(location.pathname);
+	layout();
+	await styled;
+	if (shell.signal.aborted) return;
+	main.dataset.remoteStyled = "";
 	const localRename = document.getElementById("remote-local-rename");
 	localRename?.addEventListener("click", () => registry.renameCurrent(localRename), { signal: shell.signal });
 	shell.described((answer) => {
@@ -9126,9 +9135,6 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 		if (!shell.signal.aborted) await start("settings");
 	}
 	window.addEventListener("popstate", () => void show().catch(() => {}), { signal: shell.signal });
-	shell.signal.addEventListener("abort", () => {
-		delete main.dataset.remoteView;
-	}, { once: true });
 	await show();
 }
 //#endregion
