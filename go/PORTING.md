@@ -3665,12 +3665,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   state directory and excludes recorded former shared targets. The isolated
   CLI/API refusal fixtures pin consent and force bypasses and unchanged
   namespaces. Handoff: go-1/isolation-wip, hosted verification pending.
-- [ ] Isolated Ops hotkeys delegation. The installed Ops companion receives
+- [x] Isolated Ops hotkeys delegation. The installed Ops companion receives
   the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
   can still modify shared tmux configuration and load keys on a selected
   live server. The Go dispatcher does not own those effects. Ops owns
-  `extensions/tmt-ops/rust/tmt-ops/src/hotkeys.rs`; the lead is taking this
-  cross-squad isolation limit to Ben. No companion behavior changes here.
+  `extensions/tmt-ops/rust/tmt-ops/src/hotkeys.rs`. Decided (Ben, 2026-12-05,
+  Colab tracker): delegate as native in every build, including isolated and
+  trial; the Go dispatcher does not refuse these subcommands. No companion
+  behavior changes here.
 - [ ] `CLI-43 interactive install offer`. Native
   `extension_command/missing.rs::execute` offers an official PATH miss only
   to a verified human terminal caller. Only merged Go offers it; isolated
@@ -5142,8 +5144,10 @@ both runtimes after receiving sync was added.
         refused bind's created identity retired, the name reusable), which is
         NOT PORTED (GO1-03); :143 too (see the trial below).
       - performance-baseline:270 and large-session:113 assert native timing
-        and tmux fan-out budgets. Listing them needs a decision on whether
-        Go must match native call counts.
+        and tmux fan-out budgets. Decided (Ben, 2026-12-06): Go must match
+        native call counts, so both become required allowlist cases
+        (performance-baseline also needs TMT_PERFORMANCE_BASELINE=1 in the
+        typescript-parity job). Area: Core.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a

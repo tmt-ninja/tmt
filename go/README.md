@@ -3,6 +3,8 @@
 Go port of the native `tmt` executable (`rust/crates`), built on the long-lived
 branch `poc/go`. It is never merged into `main` without a separate owner decision.
 The plan, ownership and open questions are on #6938.
+Phase 2 (area review, alignment and fixes by the TUI, GUI and Core squads) starts from
+[PHASE2.md](PHASE2.md).
 
 ## Isolation
 
