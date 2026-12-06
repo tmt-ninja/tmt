@@ -97,6 +97,7 @@ impl Fixture {
                  'digest usage report --since 7d --json') printf '{{\"version\":1,\"since\":\"7d\"}}';;\n\
                  'digest usage report --since 24h --json') printf '{{\"version\":1,\"since\":\"24h\"}}';;\n\
                  'digest decisions --report --since 24h --json') printf '{{\"version\":1,\"since\":\"24h\",\"members\":[],\"total\":{{}}}}';;\n\
+                 'digest decisions --report --since 24h --recompute 5m --json') printf '{{\"version\":1,\"since\":\"24h\",\"members\":[],\"total\":{{}},\"recompute\":{{\"intervalMs\":300000,\"estimate\":true}}}}';;\n\
                  *) exit 3;;\nesac\n",
                 root.display()
             ),
@@ -196,8 +197,17 @@ fn an_owner_session_reads_limits_usage_and_savings() {
     let savings: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(savings["state"], "ok");
     assert_eq!(savings["report"]["members"], serde_json::json!([]));
-    // Usage and savings of one range are two reads, never one shared answer.
+    let (status, body) = door.get("/x/-/digest/savings/24h/5m");
+    assert_eq!(status, 200, "{body}");
+    let simulated: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(simulated["state"], "ok", "{body}");
+    assert_eq!(simulated["interval"], "5m");
+    assert_eq!(simulated["report"]["recompute"]["estimate"], true);
+    // Usage, savings and a simulation of one range are separate reads, never one shared answer.
     let calls = door.calls();
+    assert!(
+        calls.contains(&"digest decisions --report --since 24h --recompute 5m --json".to_owned())
+    );
     assert!(calls.contains(&"digest usage report --since 24h --json".to_owned()));
     assert!(calls.contains(&"digest decisions --report --since 24h --json".to_owned()));
 }
@@ -252,6 +262,7 @@ fn without_a_live_owner_session_every_read_is_the_generic_404_and_runs_nothing()
         "/x/-/digest/7d",
         "/x/-/digest/bad",
         "/x/-/digest/savings/24h",
+        "/x/-/digest/savings/24h/5m",
     ] {
         let (status, body) = door.send("GET", path, &format!("Cookie: {OWNER}\r\n"));
         assert_eq!((status, body.as_str()), (404, "{}"), "{path}");
@@ -276,12 +287,14 @@ fn cross_site_and_non_get_requests_are_refused_before_any_read() {
         &format!("Cookie: {OWNER}\r\nOrigin: http://evil.example\r\n"),
     );
     assert_eq!(status, 403);
-    let (status, _) = door.send(
-        "GET",
-        "/x/-/digest/savings/24h",
-        &format!("Cookie: {OWNER}\r\nSec-Fetch-Site: cross-site\r\n"),
-    );
-    assert_eq!(status, 403);
+    for path in ["/x/-/digest/savings/24h", "/x/-/digest/savings/24h/5m"] {
+        let (status, _) = door.send(
+            "GET",
+            path,
+            &format!("Cookie: {OWNER}\r\nSec-Fetch-Site: cross-site\r\n"),
+        );
+        assert_eq!(status, 403, "{path}");
+    }
     for method in ["POST", "PUT", "DELETE", "PATCH"] {
         let (status, _) = door.send(
             method,
@@ -310,6 +323,9 @@ fn an_unknown_range_is_the_generic_404_and_a_query_is_the_edge_framing_refusal()
         "/x/-/digest/savings/",
         "/x/-/digest/savings/1h",
         "/x/-/digest/savings/24h/x",
+        "/x/-/digest/savings/24h/1m",
+        "/x/-/digest/savings/24h/5m/",
+        "/x/-/digest/savings/1h/5m",
     ] {
         let (status, body) = door.get(path);
         assert_eq!((status, body.as_str()), (404, "{}"), "{path}");
@@ -318,6 +334,7 @@ fn an_unknown_range_is_the_generic_404_and_a_query_is_the_edge_framing_refusal()
     for path in [
         "/x/-/digest?since=7d",
         "/x/-/digest/savings/24h?x=1",
+        "/x/-/digest/savings/24h/5m?flush-count=1",
         "/x/-/ops?x=1",
     ] {
         assert_eq!(door.get(path).0, 400, "{path}");
