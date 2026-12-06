@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"strconv"
@@ -36,24 +37,29 @@ func (o Observer) probeLaunchCommand(ctx context.Context, launch Incarnation, ma
 	}
 	// Darwin ps truncates comm to its column width when args follows it.
 	// A separate final column preserves the path without trusting argv[0]
-	// as the process name.
-	pid := strconv.Itoa(launch.PID)
-	readField := func(field string, limit int) (string, error) {
-		got, err := o.queryPS(ctx, limit, "-p", pid, "-o", field)
-		if err != nil || got.ExitCode != 0 || !utf8.Valid(got.Stdout) {
+	// as the process name. Native launch_process (#7368): both are read
+	// natively through processText when the runner can; a refused native read
+	// is no match, never a ps read.
+	readField := func(field psField, limit int) (string, error) {
+		value, err := o.processTextWith(ctx, launch.PID, field, limit,
+			[]string{"-p", strconv.Itoa(launch.PID), "-o", string(field)})
+		if errors.Is(err, errCallerAncestry) {
+			return "", nil
+		}
+		if err != nil {
 			return "", err
 		}
-		value := strings.TrimSpace(string(got.Stdout))
+		value = strings.TrimSpace(value)
 		if strings.ContainsRune(value, '\n') {
 			return "", nil
 		}
 		return value, nil
 	}
-	command, err := readField("comm=", 16*1024)
+	command, err := readField(psComm, 16*1024)
 	if err != nil || command == "" {
 		return false, err
 	}
-	args, err := readField("args=", 32*1024)
+	args, err := readField(psArgs, 32*1024)
 	if err != nil || args == "" {
 		return false, err
 	}

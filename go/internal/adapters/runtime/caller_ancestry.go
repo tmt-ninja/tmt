@@ -5,10 +5,15 @@ package runtime
 import (
 	"context"
 	"errors"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 var errCallerAncestry = errors.New("caller process ancestry is unavailable")
@@ -17,9 +22,38 @@ var errCallerAncestry = errors.New("caller process ancestry is unavailable")
 // checks in the same operation.
 type CallerProcessTable struct {
 	rows map[int]processRow
+	// native reads each walked chain from verified native links and names
+	// (#7366, #7368) instead of one ps table; it fills rows as it walks.
+	native *nativeChains
+}
+
+type nativeChains struct {
+	observer Observer
+	// ctx is the bounded operation the table belongs to: native names and
+	// links are read lazily, per walked chain, within it.
+	ctx context.Context //nolint:containedctx // one table serves one bounded operation
+}
+
+// nativeCallerTable is native command_chain's choice (ancestry.rs): a runner
+// that reads links and names natively walks with no subprocess.
+func (o Observer) nativeCallerTable(ctx context.Context) (CallerProcessTable, bool) {
+	if _, links := o.Process.(nativeProcessReader); !links {
+		return CallerProcessTable{}, false
+	}
+	if _, names := o.Process.(nativeTextReader); !names {
+		return CallerProcessTable{}, false
+	}
+	return CallerProcessTable{rows: map[int]processRow{}, native: &nativeChains{observer: o, ctx: ctx}}, true
 }
 
 func (o Observer) ReadCallerProcessTable(ctx context.Context) (CallerProcessTable, error) {
+	if table, native := o.nativeCallerTable(ctx); native {
+		return table, nil
+	}
+	return o.readCallerPSTable(ctx)
+}
+
+func (o Observer) readCallerPSTable(ctx context.Context) (CallerProcessTable, error) {
 	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,comm=")
 	if err != nil {
 		return CallerProcessTable{}, err
@@ -73,6 +107,11 @@ func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, er
 	if !validPID(processID) {
 		return nil, errCallerAncestry
 	}
+	if table.native != nil {
+		if err := table.native.walk(table.rows, processID); err != nil {
+			return nil, err
+		}
+	}
 	chain := make([]int, 0, 16)
 	for pid := processID; len(chain) < 64; {
 		if beforeInit && pid <= 1 {
@@ -82,7 +121,7 @@ func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, er
 			return nil, errCallerAncestry
 		}
 		row := table.rows[pid]
-		if row.command == "" || slices.Contains(chain, pid) {
+		if row.command == "" && !row.opaque || slices.Contains(chain, pid) {
 			return nil, errCallerAncestry
 		}
 		chain = append(chain, pid)
@@ -192,56 +231,193 @@ func (o Observer) nativeLink(ctx context.Context, pid int) (callerLink, bool) {
 	return callerLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, stopped: stopped}, true
 }
 
-// nativeLinkChain is native ancestry.rs native_link_chain: each link's pid,
-// parent and start from one read, a parent never started after its child (a
-// reused pid), and a second read of every link agreeing on all three. A read
-// that fails, disagrees or sees a process that is not live fails closed; it
-// is never completed with ps. PID 1 ends the chain unread.
+// nativeLinkChain is native ancestry.rs native_link_chain: the unnamed walk.
+// PID 1 ends the chain unread.
 func (o Observer) nativeLinkChain(ctx context.Context, first int, firstLink callerLink) ([]int, error) {
-	type read struct {
-		pid  int
-		link callerLink
+	walked, init, err := o.nativeWalk(ctx, first, firstLink, nil)
+	if err != nil {
+		return nil, err
 	}
-	links := make([]read, 0, 16)
-	pid, link := first, firstLink
-	init := false
-	for range 64 {
-		if pid <= 1 || !validPID(pid) || slices.ContainsFunc(links, func(seen read) bool { return seen.pid == pid }) {
-			return nil, errCallerAncestry
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if len(links) > 0 && link.laterThan(links[len(links)-1].link) {
-			return nil, errCallerAncestry
-		}
-		links = append(links, read{pid, link})
-		if link.parent == 0 {
-			break
-		}
-		if link.parent == 1 {
-			init = true
-			break
-		}
-		pid = link.parent
-		var ok bool
-		if link, ok = o.nativeLink(ctx, pid); !ok {
-			return nil, errCallerAncestry
-		}
-	}
-	if !init && links[len(links)-1].link.parent != 0 {
-		return nil, errCallerAncestry
-	}
-	chain := make([]int, 0, len(links)+1)
-	for _, seen := range links {
-		again, ok := o.nativeLink(ctx, seen.pid)
-		if !ok || again != seen.link {
-			return nil, errCallerAncestry
-		}
+	chain := make([]int, 0, len(walked)+1)
+	for _, seen := range walked {
 		chain = append(chain, seen.pid)
 	}
 	if init {
 		chain = append(chain, 1)
 	}
 	return chain, nil
+}
+
+// walkedLink is one link of a verified native walk; name is set only for a
+// named walk, and opaque marks a Denied name.
+type walkedLink struct {
+	pid    int
+	link   callerLink
+	name   string
+	opaque bool
+}
+
+// nativeWalk is native ancestry.rs verified_native_walk: each link's pid,
+// parent and start (and, when firstName is set, its command name) from one
+// read; a parent never started after its child (a reused pid); and a second
+// read of every link agreeing on all of them. A read that fails, disagrees or
+// sees a process that is not live fails closed; it is never completed with
+// ps. It returns the links nearest first, and whether PID 1 (unread) ends it.
+func (o Observer) nativeWalk(ctx context.Context, first int, firstLink callerLink, firstName *walkedLink) ([]walkedLink, bool, error) {
+	named := firstName != nil
+	read := func(pid int) (walkedLink, bool) {
+		link, ok := o.nativeLink(ctx, pid)
+		if !ok {
+			return walkedLink{}, false
+		}
+		seen := walkedLink{pid: pid, link: link}
+		if named {
+			if seen.name, seen.opaque, ok = o.nativeName(ctx, pid); !ok {
+				return walkedLink{}, false
+			}
+		}
+		return seen, true
+	}
+	walked := make([]walkedLink, 0, 16)
+	current := walkedLink{pid: first, link: firstLink}
+	if named {
+		current.name, current.opaque = firstName.name, firstName.opaque
+	}
+	init := false
+	for range 64 {
+		pid := current.pid
+		if pid <= 1 || !validPID(pid) || slices.ContainsFunc(walked, func(seen walkedLink) bool { return seen.pid == pid }) {
+			return nil, false, errCallerAncestry
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if len(walked) > 0 && current.link.laterThan(walked[len(walked)-1].link) {
+			return nil, false, errCallerAncestry
+		}
+		walked = append(walked, current)
+		if current.link.parent == 0 {
+			break
+		}
+		if current.link.parent == 1 {
+			init = true
+			break
+		}
+		var ok bool
+		if current, ok = read(current.link.parent); !ok {
+			return nil, false, errCallerAncestry
+		}
+	}
+	if !init && walked[len(walked)-1].link.parent != 0 {
+		return nil, false, errCallerAncestry
+	}
+	for _, seen := range walked {
+		again, ok := read(seen.pid)
+		if !ok || again != seen {
+			return nil, false, errCallerAncestry
+		}
+	}
+	return walked, init, nil
+}
+
+// nativeName is native ancestry.rs native_name: another user's process is
+// named by nothing (opaque), so it never matches an executable; an unreadable
+// name fails the walk closed.
+func (o Observer) nativeName(ctx context.Context, pid int) (string, bool, bool) {
+	reader, ok := o.Process.(nativeTextReader)
+	if !ok {
+		return "", false, false
+	}
+	switch name, status := reader.NativeProcessName(ctx, pid); {
+	case status == sys.ArgsRead && name != "":
+		return name, false, true
+	case status == sys.ArgsDenied:
+		return "", true, true
+	default:
+		return "", false, false
+	}
+}
+
+// walk fills rows with the verified native named chain from first (native
+// command_chain). A first process with no native link keeps the ps table, as
+// native's does; any later failure fails closed.
+func (n *nativeChains) walk(rows map[int]processRow, first int) error {
+	if _, walked := rows[first]; walked {
+		return nil
+	}
+	o, ctx := n.observer, n.ctx
+	link, ok := o.nativeLink(ctx, first)
+	if !ok {
+		table, err := o.readCallerPSTable(ctx)
+		if err != nil {
+			return err
+		}
+		maps.Copy(rows, table.rows)
+		return nil
+	}
+	name, opaque, ok := o.nativeName(ctx, first)
+	if !ok {
+		return errCallerAncestry
+	}
+	walked, init, err := o.nativeWalk(ctx, first, link, &walkedLink{name: name, opaque: opaque})
+	if err != nil {
+		return err
+	}
+	for _, seen := range walked {
+		row := processRow{parent: seen.link.parent, opaque: seen.opaque}
+		if !seen.opaque {
+			row.command, row.rawCommand = filepath.Base(seen.name), seen.name
+		}
+		rows[seen.pid] = row
+	}
+	if init {
+		rows[1] = processRow{parent: 0, opaque: true}
+	}
+	return nil
+}
+
+// psField is the `ps -o` field a processText read stands in for.
+type psField string
+
+const (
+	psComm psField = "comm="
+	psArgs psField = "args="
+)
+
+// processText is native ancestry.rs process_text: one process's comm= or
+// args= text. A runner that reads it natively never spawns ps for it: the
+// process's link is read before and after and must agree, so an exit or a
+// reused pid mid-read refuses, and a denied or unreadable process refuses
+// too. Only a runner with no native read keeps the bounded ps read.
+func (o Observer) processText(ctx context.Context, pid int, field psField, limit int) (string, error) {
+	return o.processTextWith(ctx, pid, field, limit, []string{"-o", string(field), "-p", strconv.Itoa(pid)})
+}
+
+// processTextWith keeps a call site's own ps argument order for its fallback.
+func (o Observer) processTextWith(ctx context.Context, pid int, field psField, limit int, fallback []string) (string, error) {
+	if reader, ok := o.Process.(nativeTextReader); ok {
+		before, linked := o.nativeLink(ctx, pid)
+		var text string
+		var status sys.ArgsStatus
+		if field == psComm {
+			text, status = reader.NativeProcessName(ctx, pid)
+		} else {
+			var argv []string
+			argv, status = reader.NativeProcessArgv(ctx, pid)
+			text = strings.Join(argv, " ")
+		}
+		after, again := o.nativeLink(ctx, pid)
+		if status != sys.ArgsRead || !linked || !again || before != after {
+			return "", errCallerAncestry
+		}
+		return text, nil
+	}
+	got, err := o.queryPS(ctx, limit, fallback...)
+	if err != nil {
+		return "", err
+	}
+	if got.ExitCode != 0 || !utf8.Valid(got.Stdout) {
+		return "", errCallerAncestry
+	}
+	return string(got.Stdout), nil
 }
