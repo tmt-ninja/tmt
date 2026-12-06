@@ -168,6 +168,9 @@ func TestTalkRecoversAHandStartedClaudeReplacementMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
 	// A provider started by hand under the same name, outside any launch.
 	byHand := filepath.Join(bin, "by-hand", "claude")
+	if err := os.Mkdir(filepath.Dir(byHand), 0700); err != nil {
+		t.Fatal(err)
+	}
 	buildPrivateFixture(t, ctx, byHand, "../../test/fixtures/fakehookcaller")
 	type fixtureRuntime struct{ name, executable string }
 	runtimes := []fixtureRuntime{{"Go", launcher}}
@@ -350,6 +353,9 @@ func TestObserveReplacementFindsTheOneLiveDriverProcessUnderAPrivatePane(t *test
 	observer := runtime.Observer{Process: process.Runner{}}
 	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex, "pi"} {
 		executable := filepath.Join(bin, string(driver), string(driver))
+		if err := os.Mkdir(filepath.Dir(executable), 0700); err != nil {
+			t.Fatal(err)
+		}
 		buildPrivateFixture(t, ctx, executable, "../../test/fixtures/fakehookcaller")
 		for _, copies := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/%d", driver, copies), func(t *testing.T) {

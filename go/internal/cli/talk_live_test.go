@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -691,6 +692,38 @@ func TestLiveInputDriverResolvesNativeRegistry(t *testing.T) {
 	for _, name := range []string{"", "vim", "gemini"} {
 		if got := liveInputDriver(classified, name); got != nil {
 			t.Fatalf("%q = %#v", name, got)
+		}
+	}
+}
+
+// Native talk_command/presentation.rs json_document key order, byte for byte.
+func TestTalkReportJSONKeepsNativeKeyOrder(t *testing.T) {
+	until, remaining, size, at := uint64(9000), uint64(4000), uint64(5), uint64(7)
+	body := "done"
+	identity := &output.TargetIdentity{Name: "Member", CanonicalName: "member"}
+	for _, tc := range []struct {
+		name   string
+		report talkReport
+		want   string
+	}{
+		{"sent", talkReport{Status: "sent", RequestID: "req_1", Target: "Member", Pane: "%1", Identity: identity},
+			`{"requestId":"req_1","target":"Member","pane":"%1","identity":{"name":"Member","canonicalName":"member"},"status":"sent"}`},
+		{"passthrough uncertain", talkReport{Status: "sent", RequestID: "req_1", Target: "Member", Pane: "%1", Identity: identity,
+			Mode: "passthrough", DeliveryState: "uncertain"},
+			`{"requestId":"req_1","target":"Member","pane":"%1","identity":{"name":"Member","canonicalName":"member"},"status":"sent","mode":"passthrough","deliveryState":"uncertain"}`},
+		{"inbox offline", talkReport{Status: "queued", RequestID: "req_1", Target: "Member", Identity: identity, RecipientIdentityID: "id-1",
+			Offline: true, Notification: "not_attempted", WaitingFor: "recipient_inbox_pull", Suggestion: "pull"},
+			`{"requestId":"req_1","target":"Member","identity":{"name":"Member","canonicalName":"member"},"recipientIdentityId":"id-1","status":"queued","offline":true,"notification":"not_attempted","waitingFor":"recipient_inbox_pull","suggestion":"pull"}`},
+		{"digest", talkReport{Status: "sent", RequestID: "req_1", Target: "Member", Pane: "%1", Identity: identity,
+			Digest: true, DigestUntilMs: &until, RemainingMs: &remaining, Notification: "held", WaitingFor: "digest_checklist"},
+			`{"requestId":"req_1","target":"Member","pane":"%1","identity":{"name":"Member","canonicalName":"member"},"status":"sent","digest":true,"digestUntilMs":9000,"remainingMs":4000,"notification":"held","waitingFor":"digest_checklist"}`},
+		{"completed", talkReport{Status: "completed", RequestID: "req_1", Target: "Member", Pane: "%1", Identity: identity,
+			Response: &body, BodyBytes: &size, SubmittedAtMs: &at},
+			`{"requestId":"req_1","target":"Member","pane":"%1","identity":{"name":"Member","canonicalName":"member"},"status":"completed","response":"done","bodyBytes":5,"submittedAtMs":7}`},
+	} {
+		got, err := json.Marshal(tc.report)
+		if err != nil || string(got) != tc.want {
+			t.Fatalf("%s:\n got %s (%v)\nwant %s", tc.name, got, err, tc.want)
 		}
 	}
 }
