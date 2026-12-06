@@ -5376,7 +5376,7 @@ test('Remote tab frame keeps unknown, Member and designated Admin separate', asy
     await expect
       .poll(() => operations.filter((op) => op === 'remote.members.summary').length)
       .toBe(1);
-    // The section's title leads its context column (#7305): its head row is the pill's row.
+    // The section's title leads its context column below the pill.
     await expect(page.locator('#remote-context .tmt-ui-subheader p:visible')).toContainText(
       '1 person · Sending is off',
     );
@@ -5385,17 +5385,13 @@ test('Remote tab frame keeps unknown, Member and designated Admin separate', asy
       .getByRole('heading', { name: 'People', level: 2, exact: true })
       .boundingBox();
     const tableBox = await page.locator('#people .tmt-ui-list-table').boundingBox();
-    // Wider than a phone the title sits beside the pill, just clear of it; on a phone, under the
-    // pill and aligned with the table.
     const pillBox = (await page
       .locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open')
       .boundingBox())!;
-    expect(headingBox!.x).toBe(
-      page.viewportSize()!.width > 900 ? pillBox.x + pillBox.width + 8 : tableBox!.x,
-    );
-    expect(headingBox!.y).toBe(
-      page.viewportSize()!.width > 900 ? pillBox.y : pillBox.y + pillBox.height + 12,
-    );
+    expect(headingBox!.x).toBe(tableBox!.x);
+    const desktop = page.viewportSize()!.width > 900;
+    expect(headingBox!.y - pillBox.y - pillBox.height).toBe(desktop ? 24 : 12);
+    if (desktop) expect(headingBox!.y).toBe(71);
     expect(tableBox!.width).toBeGreaterThan(820);
     await expect(page.locator('#people').getByRole('heading', { name: 'People' })).toHaveCount(0);
     await expect(page.locator('#people-content')).not.toContainText('Invitation:');
