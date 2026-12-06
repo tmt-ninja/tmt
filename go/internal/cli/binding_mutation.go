@@ -206,7 +206,16 @@ func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, cal
 
 // bind is shared by add/name and the run composition. The supplied reference
 // is an exact pane on an explicit socket. caller pins the server and any ancestry evidence.
-func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (bindingEntry, *output.Failure) {
+func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (entry bindingEntry, failure *output.Failure) {
+	// Native bind_with_origin creates or resolves the named identity after
+	// the pane preflight and before observe_for_binding, so a failure past
+	// the preflight leaves what native's creation left (settleCreation).
+	created, original := false, selected
+	defer func() {
+		if failure != nil && created {
+			failure = b.settleCreation(ctx, original, failure)
+		}
+	}()
 	if selected.rememberedStart != nil && (selected.id != selected.rememberedStart.Identity.ID || selected.id == "" ||
 		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||
 		caller.process.PID == 0 || caller.server.ID == "") {
@@ -221,6 +230,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 		return bindingEntry{}, bindingPaneMissing(ref.PaneID)
 	}
+	created = true
 	serverID := caller.server.ID
 	if selected.rememberedStart == nil {
 		var err error
@@ -243,6 +253,8 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
 	if entry, found, failure := b.reuseAutomatic(ctx, key, probe, selected); failure != nil || found {
+		// Native name_auto_identity is its own path, with no creation.
+		created = false
 		return entry, failure
 	}
 	if selected.renameAuto {
@@ -253,6 +265,8 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if pane.Marker == nil {
 		legacy, err = b.host.LegacyBindingMarker(ctx, ref)
 		if err != nil || legacy != "" && !selected.explicitLegacy {
+			// Native refuse_automatic_legacy is part of the preflight.
+			created = false
 			return bindingEntry{}, bindingUnverified()
 		}
 	}
@@ -967,6 +981,42 @@ func (b bindingCLI) compensatePublication(ctx context.Context, reservation core.
 		_, err := tx.Bindings().ReleaseReservation(reservation)
 		return err
 	})
+}
+
+// settleCreation gives a failed ordinary bind (add, name, run) native's
+// durable outcome. Native bind_with_origin commits the named identity's
+// creation (identity::create_or_resolve) before observe_for_binding; Go
+// checks first and creates with the reservation. When the name had no
+// identity, the failure is therefore preceded by that creation here: kept
+// for an uncertain outcome (a later retry binds it), and retired at once
+// for a deterministic refusal when temporary, in one transaction, like
+// native operations.rs abandon_creation. An identity chosen by id, a
+// resume, a remembered start and guarded add create nothing, as in native.
+// The refusal is what the user acts on; native reports a failed cleanup
+// only as a secondary error.
+func (b bindingCLI) settleCreation(ctx context.Context, selected bindingSelection, failure *output.Failure) *output.Failure {
+	if selected.id != "" || selected.guardedName || selected.resume != nil || selected.freshResume != nil ||
+		selected.rememberedStart != nil || selected.name.CanonicalName() == "" {
+		return failure
+	}
+	refused := failure.Code == "PANE_ALREADY_BOUND" || failure.Code == "NAME_ALREADY_ACTIVE" ||
+		failure.Code == "PANE_NOT_FOUND" || failure.Code == "PANE_CHANGED"
+	_ = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		current, err := readBindingSelection(tx, selected)
+		if err != nil || current.identity != nil {
+			return err
+		}
+		created, err := insertBindingIdentity(tx, selected, b.now())
+		if err != nil || !refused || created.Lifetime != core.LifetimeTemporary {
+			return err
+		}
+		retired, err := tx.Identities().Retire(*created, nil, true, b.now())
+		if err == nil && !retired {
+			err = bindingUnverified()
+		}
+		return err
+	})
+	return failure
 }
 
 func insertBindingIdentity(tx ports.StoreTx, selected bindingSelection, now uint64) (*core.Identity, error) {

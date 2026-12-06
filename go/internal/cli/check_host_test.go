@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -124,6 +125,8 @@ esac
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "plain"},
 		{"go", launcher, flavor.EnvHome, "idle"},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "idle"},
+		{"go", launcher, flavor.EnvHome, "fallback"},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "fallback"},
 		{"go", launcher, flavor.EnvHome, "ended"},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "ended"},
 		{"go", launcher, flavor.EnvHome, "ownerless"},
@@ -182,8 +185,8 @@ esac
 		if out := run("driver", "install", driver, "--yes", "--json"); !strings.HasPrefix(out, "status=0 ") {
 			t.Fatalf("%s driver install: %s", tc.flavor, out)
 		}
-		if tc.mode == "idle" || tc.mode == "ended" || tc.mode == "ownerless" || tc.mode == "saved" {
-			verifyNamedNonTmuxIdleCheck(t, ctx, root, identityID, pane, server, tc.mode, func(captureOnly bool) {
+		if tc.mode == "idle" || tc.mode == "fallback" || tc.mode == "ended" || tc.mode == "ownerless" || tc.mode == "saved" {
+			verifyNamedNonTmuxIdleCheck(t, ctx, root, identityID, pane, server, tc.flavor, tc.mode, func(captureOnly bool) {
 				args := []string{"check", "Worker", "--lines", "7", "--json"}
 				if captureOnly {
 					args = append(args, "--capture-only")
@@ -374,10 +377,18 @@ func seedCheckIdleActivity(t *testing.T, ctx context.Context, db *sql.DB, identi
 }
 
 func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Root, identityID string,
-	child, owner runtime.Incarnation, mode string, check func(captureOnly bool), countInput func(string) (int, error),
+	child, owner runtime.Incarnation, engine, mode string, check func(captureOnly bool), countInput func(string) (int, error),
 ) {
 	t.Helper()
-	const message = "exact retained idle check prompt"
+	const marker = "exact retained idle check prompt"
+	const tail = "end of full idle check prompt"
+	message := marker
+	if mode == "fallback" {
+		// Over Claude's 9,000-character hook budget, below 32 KiB,
+		// and short enough per line for a terminal's canonical input.
+		message += "\n" + strings.Repeat(strings.Repeat("x", 120)+"\n", 76) + tail
+	}
+	t.Logf("checking named idle Digest: runtime=%s mode=%s", engine, mode)
 	store, db := seedHeldCheckDigest(t, ctx, root, identityID, message)
 	seedCheckIdleActivity(t, ctx, db, identityID, "claude", child, owner)
 	edit := func(query string, args ...any) {
@@ -404,8 +415,10 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 		if rows := history(); len(rows) != 0 {
 			t.Fatalf("%s made a claim: %+v", stage, rows)
 		}
-		if count, err := countInput(message); err != nil || count != 0 {
-			t.Fatalf("%s sent input: %d, %v", stage, count, err)
+		for _, text := range []string{marker, "▚ TMT Digest · "} {
+			if count, err := countInput(text); err != nil || count != 0 {
+				t.Fatalf("%s/%s %s sent input for %q: count=%d, %v", engine, mode, stage, text, count, err)
+			}
 		}
 	}
 	check(true)
@@ -451,12 +464,26 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 		}
 	}
 
+	wake := digest.WakeLine(rows[0].ChecklistID, 1)
+	want, forbid := []string{wake}, marker
+	if mode == "fallback" {
+		want, forbid = []string{marker, tail}, "▚ TMT Digest · "
+	}
 	waitForPrivateFake(t, ctx, func() (bool, error) {
-		count, err := countInput(message)
-		if count > 1 {
-			return false, fmt.Errorf("idle check sent %d copies", count)
+		count, err := countInput(forbid)
+		if err != nil || count != 0 {
+			return false, fmt.Errorf("%s/%s unexpected input %q: count=%d, %v", engine, mode, forbid, count, err)
 		}
-		return count == 1, err
+		for _, text := range want {
+			count, err := countInput(text)
+			if err != nil || count > 1 {
+				return false, fmt.Errorf("%s/%s expected one %q: count=%d, %v", engine, mode, text, count, err)
+			}
+			if count != 1 {
+				return false, nil
+			}
+		}
+		return true, nil
 	})
 }
 

@@ -157,11 +157,11 @@ func TestCaptureOnlyReplyBindsTypedPromptAndSettlesFirstFinal(t *testing.T) {
 			}
 			turn := "turn"
 			if err := store.transact(ctx, false, func(r records) error {
-				bound, err := bindUncorrelatedPassthroughPrompt(r, "receiver", "session", input.Message, 10100)
+				bound, err := bindPassthroughPrompt(r, "receiver", "session", nil, input.Message, 10100)
 				if err != nil || bound {
 					t.Fatalf("bare request text bound the capture: %t, %v", bound, err)
 				}
-				bound, err = bindUncorrelatedPassthroughPrompt(r, "receiver", "session", prompt, 10100)
+				bound, err = bindPassthroughPrompt(r, "receiver", "session", nil, prompt, 10100)
 				if err != nil || !bound {
 					t.Fatalf("exact rendered prompt bind = %t, %v", bound, err)
 				}

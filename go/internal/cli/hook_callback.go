@@ -343,7 +343,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			}
 		}
 		observation.Prompt = claude.PromptText(body)
-		text, admitted, err := commitManagedPrompt(ctx, store, target,
+		text, admitted, err := commitManagedPrompt(ctx, store, target, observation.Prompt,
 			func() (string, error) {
 				return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
 			},
