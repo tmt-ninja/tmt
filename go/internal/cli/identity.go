@@ -45,6 +45,13 @@ func identityStorageNotWritable(root home.Root, effect string) *output.Failure {
 		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", root.Dir, effect), 1)
 }
 
+func storageAccessFailure(root home.Root, err error, effect string, fallback *output.Failure) *output.Failure {
+	if storage.IsNotWritable(err) {
+		return identityStorageNotWritable(root, effect)
+	}
+	return fallback
+}
+
 func identityOperationFailure() *output.Failure {
 	return bindingFailure("IDENTITY_ERROR", "Could not complete the identity operation.", 1)
 }
@@ -76,7 +83,9 @@ func (app application) runIdentity(ctx context.Context, root home.Root, inv invo
 	if inv.path[1] == "create" || selection.explicit != nil {
 		targets = host.ReadExternalApprovals(root).Targets()
 	}
-	return withIdentityStore(ctx, root, app.store, identityOperationFailure(), func(store ports.Store) output.Report {
+	return withIdentityStoreError(ctx, root, app.store, func(err error) *output.Failure {
+		return storageAccessFailure(root, err, "No identity was changed.", identityOperationFailure())
+	}, func(store ports.Store) output.Report {
 		app.store = store
 		switch inv.path[1] {
 		case "create":

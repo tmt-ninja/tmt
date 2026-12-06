@@ -38,7 +38,9 @@ func (app application) runNotes(ctx context.Context, root home.Root, inv invocat
 		return failure
 	}
 	unavailable := bindingFailure("NOTES_IO_ERROR", "Could not initialize the saved identity notes file.", 1)
-	return withIdentityStore(ctx, root, app.store, unavailable, func(store ports.Store) output.Report {
+	return withIdentityStoreError(ctx, root, app.store, func(err error) *output.Failure {
+		return storageAccessFailure(root, err, "No notes file was initialized.", unavailable)
+	}, func(store ports.Store) output.Report {
 		app.store = store
 		identity, _, failure := app.requestIdentities(ctx, selected, nil)
 		if failure != nil {

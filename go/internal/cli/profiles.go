@@ -119,8 +119,11 @@ func (app application) runProfile(ctx context.Context, root home.Root, inv invoc
 		action = inv.path[1]
 	}
 	unavailable := bindingFailure(strings.ToUpper(string(kind))+"_ERROR", "Could not access profile storage.", 1)
+	openFailure := func(err error) *output.Failure {
+		return storageAccessFailure(root, err, "No profile was changed.", unavailable)
+	}
 	if kind == core.ProfilePreamble && action == "show" && len(inv.operands) == 0 {
-		return withIdentityStore(ctx, root, app.store, unavailable, func(store ports.Store) output.Report {
+		return withIdentityStoreError(ctx, root, app.store, openFailure, func(store ports.Store) output.Report {
 			return listPreambles(ctx, store, unavailable)
 		})
 	}
@@ -148,7 +151,7 @@ func (app application) runProfile(ctx context.Context, root home.Root, inv invoc
 			return failure
 		}
 	}
-	return withIdentityStore(ctx, root, app.store, unavailable, func(store ports.Store) output.Report {
+	return withIdentityStoreError(ctx, root, app.store, openFailure, func(store ports.Store) output.Report {
 		var report profileReport
 		report.kind = kind
 		transact := store.Read
