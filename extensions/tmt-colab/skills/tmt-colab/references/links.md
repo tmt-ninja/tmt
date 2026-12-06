@@ -14,6 +14,15 @@ and the page opens at the top.
 To refer inline to a discussion rather than a page element, use `tmt-thread-ref`; see
 [components](components.md#thread-reference) for the exact attributes and thread lookup.
 
+## Cite in replies
+
+In a Chat or comment reply, cite a page as `colab://page/PAGE_UUID` (its full `pageId`) and a
+block as `colab://block/PAGE_UUID/BLOCK_UUID`, which `tmt colab block link PAGE BLOCK` prints.
+Either may name this page or another, and both join this page's resources. In the reply itself,
+only a block token for this page, written bare rather than in code or a Markdown link, shows as
+a jump chip; other tokens stay plain text. Never paste the `http://127.0.0.1:PORT/...` link
+that `show` or `create` prints: it opens only on this machine, at this door's port.
+
 ## Read and change thread status
 
 Read authenticated discussion before changing status:
