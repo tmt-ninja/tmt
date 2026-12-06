@@ -161,15 +161,24 @@ func (s *requestSession) respondOpsRequestList(ctx context.Context, input jsonte
 	if err != nil {
 		return nil, unavailable()
 	}
-	return requestHistoryPageDocument(query, page), nil
+	ids := make([]core.RequestID, 0, len(page.Items))
+	for _, item := range page.Items {
+		ids = append(ids, item.Summary.Attempt.RequestID)
+	}
+	sends, fault := s.terminalSendsFor(ctx, ids)
+	if fault != nil {
+		return nil, fault
+	}
+	return requestHistoryPageDocument(query, page, sends, now), nil
 }
 
 // requestHistoryPageDocument is native encode_history_page, and for a room
 // encode_room_page's appended changePosition and changedSince.
-func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.RequestHistoryPage) orderedObject {
+func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.RequestHistoryPage,
+	sends map[core.RequestID]*core.TerminalSend, now uint64) orderedObject {
 	items := make([]orderedObject, 0, len(page.Items))
 	for _, item := range page.Items {
-		items = append(items, historyRowDocument(item, query.OriginatorID != nil || page.Room != nil))
+		items = append(items, historyRowDocument(item, sends[item.Summary.Attempt.RequestID], now, query.OriginatorID != nil || page.Room != nil))
 	}
 	timeField := "preparedAtMs"
 	if query.OriginatorID != nil {
@@ -189,8 +198,8 @@ func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.
 	return doc
 }
 
-func historyRowDocument(item storage.RequestHistoryItem, includeResponsePreview bool) orderedObject {
-	document := opsRequestSummaryDocument(item.Summary, item.Passthrough)
+func historyRowDocument(item storage.RequestHistoryItem, send *core.TerminalSend, now uint64, includeResponsePreview bool) orderedObject {
+	document := opsRequestSummaryDocument(item.Summary, send, now, item.Passthrough)
 	document.set("preview", item.Preview)
 	document.set("replyCount", item.ReplyCount)
 	if includeResponsePreview {

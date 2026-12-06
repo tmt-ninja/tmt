@@ -45,6 +45,8 @@ func (app application) runTerminal(ctx context.Context, root home.Root, inv invo
 			return coreAnswerUnreadable()
 		}
 		return terminalListReport{member: name, resource: body, terminals: listing.Terminals, now: time.Now()}
+	case "send":
+		return app.runTerminalSend(ctx, root, inv)
 	default:
 		reference := inv.operands[0]
 		id := strings.TrimPrefix(reference, terminalReferencePrefix)
@@ -192,5 +194,97 @@ func (r terminalScreenReport) JSON() any                  { return r.resource }
 // hidden characters.
 func (r terminalScreenReport) Human(w io.Writer) error {
 	_, err := fmt.Fprintf(w, "%s\n", r.text)
+	return err
+}
+
+// runTerminalSend is native terminal_command.rs send: the line rule first,
+// then the sender from the caller's own bound pane only, then Core decides
+// whether the line types now or waits for the person.
+func (app application) runTerminalSend(ctx context.Context, root home.Root, inv invocation) output.Report {
+	reference := inv.operands[0]
+	id := strings.TrimPrefix(reference, terminalReferencePrefix)
+	if !pty.IsAuxiliaryID(id) {
+		return bindingFailure("USAGE_ERROR", fmt.Sprintf("'%s' is not a terminal reference; use tmt/terminal/<id>.", reference), 1)
+	}
+	line, ok := api.TerminalSendLine(inv.operands[1])
+	if !ok {
+		return bindingFailure("TERMINAL_SEND_INVALID",
+			"Send one nonblank line of at most 4096 bytes, without newlines, tabs or control characters. Nothing was sent.", 1)
+	}
+	sender, failure := app.terminalSender(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	server := api.Server{Root: root, DispatchDelivery: app.apiDispatchDelivery(root)}
+	body, fault := server.TerminalSend(ctx, sender, id, line)
+	if fault != nil {
+		return bindingFailure(fault.Code, fault.Message, 1)
+	}
+	var sent struct {
+		State      string `json:"state"`
+		TerminalID string `json:"terminalId"`
+		SendID     string `json:"sendId"`
+	}
+	if json.Unmarshal(body, &sent) != nil {
+		return coreAnswerUnreadable()
+	}
+	return terminalSentReport{resource: body, state: sent.State, terminalID: sent.TerminalID, sendID: sent.SendID}
+}
+
+// terminalSender is native terminal_command.rs caller: the identity bound to
+// the pane this runs from; anything else has no sender, and nothing is sent.
+func (app application) terminalSender(ctx context.Context, root home.Root) (core.IdentityID, *output.Failure) {
+	ambiguous := bindingFailure("CALLER_IDENTITY_AMBIGUOUS",
+		"Send from your own agent pane: this pane is not bound to one agent, so the sender is unknown. Nothing was sent.", 1)
+	claim, probe, failure := app.caller.observe(ctx)
+	if failure != nil {
+		if failure.Code == "IDENTITY_REQUIRED" {
+			return "", ambiguous
+		}
+		return "", failure
+	}
+	store := app.store
+	if store == nil {
+		opened, err := storage.Open(ctx, root)
+		if err != nil {
+			return "", bindingFailure("STORAGE_UNAVAILABLE", "Could not access identity storage.", 1)
+		}
+		defer opened.Close()
+		store = opened
+	}
+	var identity *core.Identity
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		identity, err = resolveSelectedIdentity(tx, identitySelection{claim: claim, probe: probe})
+		return err
+	})
+	if err != nil {
+		var typed *output.Failure
+		if errors.As(err, &typed) {
+			if typed.Code == "IDENTITY_REQUIRED" {
+				return "", ambiguous
+			}
+			return "", typed
+		}
+		return "", bindingFailure("STORAGE_UNAVAILABLE", "Could not access identity storage.", 1)
+	}
+	return identity.ID, nil
+}
+
+type terminalSentReport struct {
+	resource                  json.RawMessage
+	state, terminalID, sendID string
+}
+
+func (r terminalSentReport) ExitStatus() int            { return 0 }
+func (r terminalSentReport) HumanStream() output.Stream { return output.Stdout }
+func (r terminalSentReport) JSON() any                  { return r.resource }
+
+func (r terminalSentReport) Human(w io.Writer) error {
+	if r.state == "typed" {
+		_, err := fmt.Fprintf(w, "Typed into %s%s.\n", terminalReferencePrefix, r.terminalID)
+		return err
+	}
+	_, err := fmt.Fprintf(w, "Waiting for the person to Allow or Deny (up to 10 minutes); the answer arrives as the result of request %s.\n", r.sendID)
 	return err
 }

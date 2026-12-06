@@ -687,3 +687,77 @@ func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestTerminalSendRefusalsAndAnswersMatchNativeBytes pairs #7302 around a
+// live member's extra terminal: `terminal send` from outside any bound pane
+// (no sender), the line and reference rules, terminalSends.list and the
+// answers that find nothing open. Only ids, the state root and times are
+// normalized.
+func TestTerminalSendRefusalsAndAnswersMatchNativeBytes(t *testing.T) {
+	unknown := randomUUID(t)
+	answers := map[string][]string{}
+	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+		t.Cleanup(w.closeAll)
+		var terminals []string
+		normalize := func(text string) string {
+			for _, id := range liveTerminalID.FindAllString(text, -1) {
+				if !slices.Contains(terminals, id) {
+					terminals = append(terminals, id)
+				}
+			}
+			for i, id := range terminals {
+				text = strings.ReplaceAll(text, id, fmt.Sprintf("<terminal-%d>", i+1))
+			}
+			return strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>",
+				unknown, "<id>", filepath.Base(w.rt.executable)+" ", "<tmt> ").Replace(text)
+		}
+		var got []string
+		call := func(operation, input string) string {
+			status, answer := w.api(operation, input)
+			got = append(got, fmt.Sprintf("%s %s -> %d %s", operation, normalize(input), status, normalize(answer)))
+			return answer
+		}
+		cli := func(args ...string) {
+			res := w.run(w.outside, nil, args...)
+			got = append(got, fmt.Sprintf("%s -> %d %s|%s", normalize(strings.Join(args, " ")), res.ExitCode,
+				normalize(strings.TrimSpace(string(res.Stdout))), normalize(string(res.Stderr))))
+		}
+		opened := call("terminal.open", `{"identityId":"`+w.memberID+`"}`)
+		terminal := liveTerminalID.FindString(opened)
+		if terminal == "" {
+			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
+		}
+		reference := "tmt/terminal/" + terminal
+		for _, json := range []bool{false, true} {
+			flags := []string{}
+			if json {
+				flags = append(flags, "--json")
+			}
+			cli(append([]string{"terminal", "send", reference, "echo hi"}, flags...)...)
+			cli(append([]string{"terminal", "send", reference, "echo a\techo b"}, flags...)...)
+			cli(append([]string{"terminal", "send", reference, "   "}, flags...)...)
+			cli(append([]string{"terminal", "send", "nope", "echo hi"}, flags...)...)
+		}
+		call("terminalSends.list", `{}`)
+		call("terminalSends.list", `{"extra":1}`)
+		call("terminalSends.answer", `{"sendId":"`+unknown+`","allow":true}`)
+		call("terminalSends.answer", `{"sendId":"`+unknown+`","allow":false,"via":"phone"}`)
+		call("terminalSends.answer", `{"sendId":"`+unknown+`","allow":true,"via":"`+strings.Repeat("v", 65)+`"}`)
+		call("terminalSends.answer", `{"sendId":"not-a-request","allow":true}`)
+		call("terminalSends.answer", `{"sendId":"`+unknown+`"}`)
+		call("terminal.close", `{"terminalId":"`+terminal+`","force":true}`)
+		answers[w.rt.name] = got
+	})
+	for _, line := range answers["go"] {
+		t.Logf("go: %s", line)
+	}
+	native, ok := answers["native"]
+	if !ok {
+		return
+	}
+	for i, goAnswer := range answers["go"] {
+		if goAnswer != native[i] {
+			t.Errorf("terminal send answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
+		}
+	}
+}

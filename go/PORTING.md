@@ -4912,11 +4912,35 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     unknown and closed terminals), `TestTerminalCommandRefusalsMatchNative`;
     native unit tests → `TestReadTerminalScreenOnlyHelloSnapshotDetach`
     (frames sent, oversize, exit), `TestTerminalListShowsWhatRunsAndTheReference`.
-  - Open: `terminal send` is #7302 (refuses NOT_PORTED). Go's `terminal.list`
+  - Open: Go's `terminal.list`
     rows carry no `name` (a later native field), so `ls` shows "-" until the
     list op is aligned. Go's dial also requires a private socket entry
     (0600), which native does not check; an Unavailable text from a Go
     network error may differ from Rust's io::Error text.
+
+- [ ] `CLI-56` #7302 an agent asks to type a line into another member's
+  extra terminal (go-2, Phase 2; native cc5c6ef01b; storage is go-1's
+  `ports.TerminalSendStore`).
+  - Done: `tmt terminal send` checks the reference and native's line rule
+    (`api.TerminalSendLine`), takes the sender only from the caller's bound
+    pane (CALLER_IDENTITY_AMBIGUOUS otherwise) and calls Core in process
+    (`api.Server.TerminalSend`; no wire op, as native). The owning member
+    and the configured person type through the one terminal.run admission
+    (`runOpsAuxiliary`); anyone else's line is an ordinary request to the
+    person (`CreateTerminalSend`, native request_text). `terminalSends.list`
+    and `terminalSends.answer` follow native: list settles expiry first and
+    labels a terminal still under its member; Allow rechecks the owner
+    (`pty.TerminalOwner`, own file; label "Terminal N" until named terminals
+    land) and settles TERMINAL_STALE, TERMINAL_NOT_FOUND or the run refusal
+    as failed. `requests.list|show` carry `terminalSend` (a pending line past
+    expiry reads expired). Reply/answer refusal is go-1's storage guard.
+    Tests: `TestTerminalSendLineIsOneNonblankLineOfScriptText` (native),
+    `TestTerminalSendsListAndAnswerWithNothingOpen`, live pair
+    `TestTerminalSendRefusalsAndAnswersMatchNativeBytes`.
+  - Open: the typed and pending paths run only from a bound pane, so no pair
+    covers them yet (a live pair needs the send run inside the member's or a
+    second agent's tmux pane); the list/show terminalSend object is paired
+    only once such a send exists.
 
 ### Native test mappings from merged main
 
