@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -69,7 +70,8 @@ func runExtensionHooks(ctx context.Context, root home.Root, inv invocation) outp
 	}
 	switch inv.path[2] {
 	case "enable":
-		executable, err := os.Executable()
+		// Native extension_hooks_command.rs run: core_executable::selected.
+		executable, err := invoke.CoreExecutable()
 		if err != nil {
 			return bindingFailure("EXTENSION_HOOKS_UNAVAILABLE", err.Error(), 1)
 		}

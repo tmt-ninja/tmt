@@ -134,7 +134,8 @@ func childEnv(root home.Root) ([]string, error) {
 	if !filepath.IsAbs(root.Dir) {
 		return nil, fmt.Errorf("extension dispatch requires a resolved %s home", flavor.Binary)
 	}
-	core, err := os.Executable()
+	// Native extension_command.rs and completion.rs: core_executable::selected.
+	core, err := invoke.CoreExecutable()
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s executable: %w", flavor.Binary, err)
 	}

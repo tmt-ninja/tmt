@@ -3,7 +3,6 @@ package exthooks
 import (
 	"context"
 	json "encoding/json/v2"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -51,7 +50,8 @@ func ContextContributions(ctx context.Context, root home.Root, runner ports.Proc
 			continue
 		}
 		if executable == "" {
-			executable, err = os.Executable()
+			// Native extension_hooks.rs context_contributions: core_executable::selected.
+			executable, err = invoke.CoreExecutable()
 			if err != nil {
 				break
 			}

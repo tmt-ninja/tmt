@@ -50,6 +50,9 @@ func runMain(args []string, stdout, stderr io.Writer, processEntry bool) int {
 	app := systemApplication()
 	app.processEntry = processEntry
 	if executable, err := os.Executable(); err == nil {
+		// Native main.rs declare_core: choose the companions' callback once,
+		// before any command can change the active release.
+		invoke.DeclareCore(install.CallbackExecutable(executable))
 		app.hookFlusherExecutable = executable
 		app.launch = app.launchForeground
 	}
