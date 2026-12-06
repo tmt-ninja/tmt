@@ -29,16 +29,6 @@ type hookGroup struct {
 	Matcher string        `json:"matcher,omitempty"`
 }
 
-// AddLaunchHooks attaches lifecycle hooks to a prepared foreground command.
-func AddLaunchHooks(command ports.ProcessSpec, executable string) (ports.ProcessSpec, error) {
-	args, err := withHooks(command.Args, executable)
-	if err != nil {
-		return ports.ProcessSpec{}, err
-	}
-	command.Args = args
-	return command, nil
-}
-
 // StartsAtPrompt mirrors Claude's native empty-prompt launch check. Positional
 // text, unknown options and explicit end-of-options do not prove readiness.
 func StartsAtPrompt(command ports.ProcessSpec) bool {
@@ -63,12 +53,10 @@ func StartsAtPrompt(command ports.ProcessSpec) bool {
 	return true
 }
 
-// withHooks adds the native lifecycle observations to Claude's invocation-only
-// settings layer. The caller supplies the current build’s executable with a wired __hook handler.
-func withHooks(args []string, executable string) ([]string, error) {
-	return composeLaunchHooks(args, executable, nil)
-}
-
+// composeLaunchHooks adds the native lifecycle observations and the scoped
+// Digest Stop to Claude's invocation-only settings layer (native
+// drivers/claude/digest.rs). The executable is the current build with its
+// __hook and __digest-hook handlers wired.
 func composeLaunchHooks(args []string, executable string, digest *digestLaunchSettings) ([]string, error) {
 	if !filepath.IsAbs(executable) || filepath.Base(executable) != flavor.Binary ||
 		strings.IndexFunc(executable, unicode.IsControl) >= 0 || !invoke.IsExecutable(executable) {
@@ -129,7 +117,7 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 			input = value
 		}
 	}
-	if digest != nil && !strings.HasPrefix(strings.TrimSpace(input), "{") {
+	if !strings.HasPrefix(strings.TrimSpace(input), "{") {
 		value, exists, err := readClaudeSettings(claudeAbsolutePath(digest.dir, input))
 		if err != nil || !exists {
 			return nil, errClaudeSettings
@@ -150,12 +138,9 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 	if !found {
 		hooksText = "{}"
 	}
-	var global claudeHookSettings
-	if digest != nil {
-		global, err = digest.global(includeUser)
-		if err != nil {
-			return nil, err
-		}
+	global, err := digest.global(includeUser)
+	if err != nil {
+		return nil, err
 	}
 	launcher := quoteHookWord(executable)
 	for _, event := range []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop",
@@ -172,53 +157,42 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 		if err != nil {
 			return nil, err
 		}
-		if digest != nil {
-			localOwned, err := claudeSetupOwnsEvent(localGroups, matcher)
-			if err != nil {
-				return nil, err
-			}
-			globalGroups, err := global.groups(event)
-			if err != nil {
-				return nil, err
-			}
-			globalOwned, err := claudeSetupOwnsEvent(globalGroups, matcher)
-			if err != nil {
-				return nil, err
-			}
-			if localOwned || globalOwned {
-				continue
-			}
+		localOwned, err := claudeSetupOwnsEvent(localGroups, matcher)
+		if err != nil {
+			return nil, err
+		}
+		globalGroups, err := global.groups(event)
+		if err != nil {
+			return nil, err
+		}
+		globalOwned, err := claudeSetupOwnsEvent(globalGroups, matcher)
+		if err != nil {
+			return nil, err
+		}
+		if localOwned || globalOwned {
+			continue
 		}
 		group := hookGroup{Matcher: matcher, Hooks: []hookCommand{{Type: "command", Command: command, Timeout: 3}}}
 		encoded, err := json.Marshal(group)
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(localGroups, func(existing jsontext.Value) bool {
-			var group hookGroup
-			return json.Unmarshal(existing, &group) == nil && group.Matcher == matcher &&
-				slices.Contains(group.Hooks, hookCommand{Type: "command", Command: command, Timeout: 3})
-		}) {
-			continue
-		}
 		if hooksText, err = appendRawEvent(hooksText, event, string(encoded)); err != nil {
 			return nil, err
 		}
 	}
-	if digest != nil {
-		scope, err := json.Marshal(digest.launch)
-		if err != nil {
-			return nil, err
-		}
-		entry, err := json.Marshal(hookGroup{Hooks: []hookCommand{{Type: "command", Timeout: 3,
-			Command: launcher + " __digest-hook claude --launch " + quoteHookWord(string(scope)),
-		}}})
-		if err != nil {
-			return nil, err
-		}
-		if hooksText, err = appendRawEvent(hooksText, "Stop", string(entry)); err != nil {
-			return nil, err
-		}
+	scope, err := json.Marshal(digest.launch)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := json.Marshal(hookGroup{Hooks: []hookCommand{{Type: "command", Timeout: 3,
+		Command: launcher + " __digest-hook claude --launch " + quoteHookWord(string(scope)),
+	}}})
+	if err != nil {
+		return nil, err
+	}
+	if hooksText, err = appendRawEvent(hooksText, "Stop", string(entry)); err != nil {
+		return nil, err
 	}
 	data, err := setRawField(input, "hooks", hooksText)
 	if err != nil {
