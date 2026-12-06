@@ -30,19 +30,24 @@ func TestPlainDriverLaunchArguments(t *testing.T) {
 		effort string
 		extra  []string
 		args   []string
+		// managed is the fresh Codex argv after the managed launch step, the
+		// native prepare_managed_launch order (drivers/codex.rs tests).
+		managed []string
 	}{
 		{"claude exact resume", claude.Driver{Executable: fake}, session, "high", []string{"--", "literal prompt"},
-			[]string{"--resume", session, "--model", "chosen", "--effort", "high", "--", "literal prompt"}},
+			[]string{"--resume", session, "--model", "chosen", "--effort", "high", "--", "literal prompt"}, nil},
 		{"codex exact resume", codex.Driver{Executable: fake}, session, "high", nil,
-			[]string{"resume", "-m", "chosen", "-c", `model_reasoning_effort="high"`, session, "--no-daemon"}},
+			[]string{"resume", "-m", "chosen", "-c", `model_reasoning_effort="high"`, session, "--no-daemon"}, nil},
 		{"codex remote", codex.Driver{Executable: fake}, "", "", []string{"--remote", "endpoint"},
-			[]string{"-m", "chosen", "--remote", "endpoint"}},
+			[]string{"-m", "chosen", "--remote", "endpoint"}, []string{"-m", "chosen", "--remote", "endpoint"}},
 		{"codex flag-looking prompt", codex.Driver{Executable: fake}, "", "", []string{"--", "--remote"},
-			[]string{"-m", "chosen", "--no-daemon", "--", "--remote"}},
+			[]string{"-m", "chosen", "--", "--remote"},
+			[]string{"--no-daemon", "--add-dir", "/state", "-m", "chosen", "--", "--remote"}},
 		{"codex flag-looking value", codex.Driver{Executable: fake}, "", "", []string{"--profile", "--remote"},
-			[]string{"-m", "chosen", "--no-daemon", "--profile", "--remote"}},
+			[]string{"-m", "chosen", "--profile", "--remote"},
+			[]string{"--no-daemon", "--add-dir", "/state", "-m", "chosen", "--profile", "--remote"}},
 		{"gemini", gemini.Driver{Executable: fake}, "", "", []string{"--", "literal prompt"},
-			[]string{"--model", "chosen", "--", "literal prompt"}},
+			[]string{"--model", "chosen", "--", "literal prompt"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := tc.driver.LaunchCommand(ports.AgentLaunch{
@@ -54,6 +59,11 @@ func TestPlainDriverLaunchArguments(t *testing.T) {
 			}
 			if got.Path != fake || got.Dir != work || !slices.Equal(got.Args, tc.args) {
 				t.Fatalf("launch path %q, cwd %q, argv %q", got.Path, got.Dir, got.Args)
+			}
+			if tc.managed != nil {
+				if managed := codex.PrepareManagedLaunch(got, "/state", false); !slices.Equal(managed.Args, tc.managed) {
+					t.Fatalf("managed argv %q, want %q", managed.Args, tc.managed)
+				}
 			}
 			if !slices.Contains(got.Env, flavor.EnvHome+"="+root) || !slices.Contains(got.Env, "TMT_AGENT=1") ||
 				slices.Contains(got.Env, flavor.EnvHome+"=parent-root") || slices.Contains(got.Env, "TMT_AGENT=parent-agent") ||
