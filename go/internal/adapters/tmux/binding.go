@@ -86,6 +86,49 @@ func (c Client) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.Endp
 	return probe, nil
 }
 
+// SnapshotPane is native's endpoint snapshot of one current pane
+// (BindingEndpoint::current_snapshot: tmux/mod.rs ensure_server_id_on, then
+// one list-panes filtered to the pane), as whoami and unbind observe the
+// caller's pane: the server's identity, initialized when missing as native
+// does, then the pane's row and its process start. A pane the server does
+// not list, or a pane whose process is not alive, stays unknown.
+func (c Client) SnapshotPane(ctx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+	if !validPane(pane.PaneID) {
+		return core.EndpointProbe{}, errors.New("invalid tmux pane ID")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	id, err := c.ensureServerID(ctx, pane.Server, nil)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	scope, filter, ok := bindingPaneScope([]string{pane.PaneID})
+	if !ok {
+		return core.EndpointProbe{}, errors.New("invalid tmux pane ID")
+	}
+	text, err := c.run(ctx, pane.Server, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", bindingFormat)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	probe := parseScopedBindingProbe(text, pane.Server, scope)
+	if probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Server.ID != id {
+		return core.EndpointProbe{}, nil
+	}
+	observed, err := (runtime.Observer{Process: c.Process}).Observe(ctx, int(probe.Panes[0].PID))
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	if observed.State != runtime.Alive && observed.State != runtime.Suspended {
+		return core.EndpointProbe{}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return core.EndpointProbe{}, err
+	}
+	start := observed.Incarnation.Start
+	probe.Panes[0].Incarnation = &start
+	return probe, nil
+}
+
 // ProbeBindings observes one saved server's selected pane IDs without writing
 // metadata. A live result is a complete inventory only for those IDs.
 func (c Client) ProbeBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string) (core.EndpointProbe, error) {
