@@ -311,6 +311,22 @@ jobs:
               cargo build --locked --offline -p tmt-adapters --example storage-probe
               cp target/debug/examples/storage-probe /parity-bin/storage-probe-native
             '
+      - name: Build the native Colab binary for release fixtures
+        working-directory: .
+        run: |
+          # extension-install.test.ts packs release fixtures from
+          # rust/target/debug/tmt-colab (support/native-artifact.ts), which the
+          # shared E2E image does not build. Build it from the same locked
+          # native-tests stage and mount it there for both arms.
+          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          mkdir -p "$RUNNER_TEMP/tmt-go-parity/fixtures"
+          docker run --rm \
+            --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/fixtures,target=/fixtures" \
+            "$image" sh -eu -c '
+              cargo build --locked -p tmt-colab
+              cp target/debug/tmt-colab /fixtures/tmt-colab
+            '
+          test -x "$RUNNER_TEMP/tmt-go-parity/fixtures/tmt-colab"
       - name: Run unchanged TypeScript cases on both executables
         working-directory: .
         run: |
@@ -560,6 +576,24 @@ jobs:
                   ("test/native/setup.test.ts", "refuses dangling Claude settings symlinks with actionable human and JSON guidance"),
                   ("test/native/legacy-extension-skills.test.ts", "preserves historical links on install, refresh and default uninstall (dangling=false)"),
                   ("test/native/legacy-extension-skills.test.ts", "preserves historical links on install, refresh and default uninstall (dangling=true)"),
+                  ("test/native/extension-install.test.ts", "is reported when Ops is installed beside it and nothing of it is touched"),
+                  ("test/native/extension-install.test.ts", "retains successful activation and one restart hint with a skill warning"),
+                  ("test/native/extension-install.test.ts", "keeps exact published selection consented and refuses a downgrade before changing an installed release"),
+                  ("test/native/extension-install.test.ts", "offers every registered official extension independently of release activation"),
+                  ("test/native/extension-install.test.ts", "installs and upgrades remote without starting it or modifying its private state"),
+                  ("test/native/extension-install.test.ts", "installs and upgrades colab without starting it or modifying its private state"),
+                  ("test/native/extension-install.test.ts", "installs, lists offline, refuses without consent, and uninstalls squad keeping its releases"),
+                  ("test/native/extension-install.test.ts", "names one exact repair command, refuses unsafe damage, and treats healthy repair as a no-op"),
+                  ("test/native/extension-install.test.ts", "repairs a local archive exactly and retains its damaged release and foreign files"),
+                  ("test/native/extension-install.test.ts", "declares optional uses, lists them, answers extensions.uses and warns before removing what they use"),
+                  ("test/native/extension-install.test.ts", "rejects a release whose TMT-USES.json is malformed before anything is published"),
+                  ("test/native/extension-install.test.ts", "publishes bundled skills, refreshes them by name on update, and uninstall removes every owned skill"),
+                  ("test/native/extension-install.test.ts", "installs canonical Colab skill bytes and replaces existing published names"),
+                  ("test/native/extension-install.test.ts", "publishes release skills only with --skills, and never from a store outside HOME"),
+                  ("test/native/extension-install.test.ts", "no follows consent without executing the original command or leaving a partial install"),
+                  ("test/native/extension-install.test.ts", "interrupt follows consent without executing the original command or leaving a partial install"),
+                  ("test/native/extension-install.test.ts", "enter follows consent without executing the original command or leaving a partial install"),
+                  ("test/native/extension-install.test.ts", "agent follows consent without executing the original command or leaving a partial install"),
               ],
               "e2e": [
                   ("test/e2e/remote-operations.e2e.test.ts", "bullets 1/4: delivers direct intent once, recovers its receipt and refuses changed intent"),
@@ -716,6 +750,10 @@ jobs:
                   ("test/e2e/rooms.e2e.test.ts", "sends a room-scoped pane request to one member and rejects another bound pane"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures an unchanged 32-pane workspace with one topology read and no recovery rewrite"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures admitted launch, resume and provider hook observations"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude refuses an unbound provider or unrelated bound shell (false)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex refuses an unbound provider or unrelated bound shell (false)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude refuses an unbound provider or unrelated bound shell (true)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex refuses an unbound provider or unrelated bound shell (true)"),
                   ("test/e2e/ops.e2e.test.ts", "shows the selected agent live screen, with its colours, and stops reading when left (#3536)"),
                   ("test/e2e/driver-switch.e2e.test.ts", "retains claude's exact session across a codex switch in a caller pane"),
                   ("test/e2e/driver-switch.e2e.test.ts", "retains codex's exact session across a claude switch in a caller pane"),
@@ -779,6 +817,7 @@ jobs:
                           "docker", "run", "--rm", "--init", "--network", "none",
                           "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
                           "--mount", f"type=bind,source={reports},target=/parity-reports",
+                          "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
                           "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
                           "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",
                           "--workdir", project, image, "env", "-u", "TMUX", "-u", "TMUX_PANE",
@@ -813,10 +852,15 @@ jobs:
     # both arms: the native bin dir, and a dir holding the Go tmt beside the same native
     # tmt-remote, tmt-colab and provider fixture. tmt-colab and tmt-remote reach Core only
     # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
-    # Dispatch only, like typescript-parity; dist does not depend on it.
+    # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
+    # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       CGO_ENABLED: '0'
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -869,14 +913,16 @@ jobs:
           cp "$native/tmt-remote" "$native/tmt-colab" "$arm/"
           cp "$native/examples/provider-script-fixture" "$arm/examples/"
           sha256sum "$native/tmt" "$arm/tmt" "$arm/tmt-remote" "$arm/tmt-colab" "$arm/examples/provider-script-fixture" | tee "$RUNNER_TEMP/colab-parity/reports/binaries.sha256"
-      - name: Run the Colab acceptance subset on both arms
+      - name: Run this Colab acceptance shard on both arms
         working-directory: typescript
         shell: bash
         run: |
           set -uo pipefail
-          # Core-heavy subset first; widen to every spec once both arms are green.
-          specs=(acceptance/management.spec.ts acceptance/page-check.spec.ts acceptance/agent-status.spec.ts
-                 acceptance/mention-send.spec.ts acceptance/chat.spec.ts acceptance/ask.spec.ts)
+          read -r -a specs <<< "$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"
+          if [ "${#specs[@]}" -eq 0 ]; then
+            echo "Shard ${{ matrix.shard }} of 4 has no spec files; refusing to run the whole suite." >&2
+            exit 1
+          fi
           base="$RUNNER_TEMP/colab-parity"
           rows="| Arm | Passed | Failed | Flaky | Skipped |"$'\n'"| --- | ---: | ---: | ---: | ---: |"
           failed=0
@@ -897,12 +943,12 @@ jobs:
               node typescript/scripts/colab-acceptance-report.mjs) || echo "$arm report unavailable"
             if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
           done
-          printf '## Colab acceptance parity\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Colab acceptance parity, shard ${{ matrix.shard }}/4\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: colab-parity
+          name: colab-parity-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/colab-parity/reports/
             ${{ runner.temp }}/colab-parity/*/colab-acceptance-results/

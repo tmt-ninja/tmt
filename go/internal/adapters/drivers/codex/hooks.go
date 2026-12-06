@@ -106,26 +106,85 @@ func quoteLauncher(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
 }
 
-func observerHook(command string) map[string]any {
-	return map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": int64(3)}}}
+// orderedTable is an inline table written in its insertion order. Native
+// builds hook settings with serde_json's preserve_order, so a table keeps the
+// order its keys were added in (hook_protocol::flat_command_entry: type,
+// command, timeout; drivers/codex/digest.rs compose: events as appended).
+type orderedTable []tableEntry
+
+type tableEntry struct {
+	key   string
+	value any
 }
 
-func composeHooks(hooks map[string]any, sources []hookDocument, launcher string, includeDigest bool) (string, error) {
+func (t orderedTable) MarshalJSON() ([]byte, error) {
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for i, entry := range t {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		key, err := json.Marshal(entry.key)
+		if err != nil {
+			return nil, err
+		}
+		value, err := json.Marshal(entry.value)
+		if err != nil {
+			return nil, err
+		}
+		out.Write(key)
+		out.WriteByte(':')
+		out.Write(value)
+	}
+	out.WriteByte('}')
+	return out.Bytes(), nil
+}
+
+func observerHook(command string) map[string]any {
+	return map[string]any{"hooks": []any{orderedTable{{"type", "command"}, {"command", command}, {"timeout", int64(3)}}}}
+}
+
+// lookup returns a key's value.
+func (t orderedTable) lookup(key string) (any, bool) {
+	for _, entry := range t {
+		if entry.key == key {
+			return entry.value, true
+		}
+	}
+	return nil, false
+}
+
+// set replaces a key's value in place, or appends the key (serde_json
+// preserve_order insertion).
+func (t *orderedTable) set(key string, value any) {
+	for i := range *t {
+		if (*t)[i].key == key {
+			(*t)[i].value = value
+			return
+		}
+	}
+	*t = append(*t, tableEntry{key, value})
+}
+
+func composeHooks(hooks orderedTable, sources []hookDocument, launcher string, includeDigest bool) (string, error) {
 	serialized, err := json.Marshal(hooks)
 	if err != nil {
 		return "", ErrHookSources
 	}
 	sources = append(slices.Clone(sources), hookDocument{"hooks": serialized})
+	hooks = slices.Clone(hooks)
+	// The caller's events keep their source order; native appends an event the
+	// caller did not configure after them, in the order Core adds it.
 	appendHook := func(event, command string) error {
 		var groups []any
-		if previous, present := hooks[event]; present {
+		if previous, present := hooks.lookup(event); present {
 			var ok bool
 			groups, ok = previous.([]any)
 			if !ok {
 				return ErrHookSources
 			}
 		}
-		hooks[event] = append(groups, observerHook(command))
+		hooks.set(event, append(slices.Clone(groups), observerHook(command)))
 		return nil
 	}
 	quoted := quoteLauncher(launcher)
@@ -208,6 +267,21 @@ func writeInlineTOML(out *strings.Builder, value any) error {
 			}
 		}
 		out.WriteByte(']')
+	case orderedTable:
+		out.WriteByte('{')
+		for i, entry := range v {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			if err := writeInlineTOML(out, entry.key); err != nil {
+				return err
+			}
+			out.WriteByte('=')
+			if err := writeInlineTOML(out, entry.value); err != nil {
+				return err
+			}
+		}
+		out.WriteByte('}')
 	case map[string]any:
 		out.WriteByte('{')
 		for i, key := range slices.Sorted(maps.Keys(v)) {

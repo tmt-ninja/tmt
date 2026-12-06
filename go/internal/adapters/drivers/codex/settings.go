@@ -214,8 +214,8 @@ func persistentSources(paths providerPaths, cwd string) ([]hookDocument, error) 
 	}
 }
 
-func invocationSettings(args []string, cwd string) (map[string]any, string, error) {
-	hooks := make(map[string]any)
+func invocationSettings(args []string, cwd string) (orderedTable, string, error) {
+	var hooks orderedTable
 	base := cwd
 	for i := 0; i < len(args) && args[i] != "--"; i++ {
 		arg := args[i]
@@ -260,11 +260,21 @@ func invocationSettings(args []string, cwd string) (map[string]any, string, erro
 			if err != nil || trust {
 				return nil, "", ErrHookSources
 			}
-			for event, group := range entries {
-				if _, duplicate := hooks[event]; duplicate {
+			// The caller's tables keep their source key order, as native's
+			// toml_edit decode and serde_json preserve_order projection do.
+			order, err := readTOMLKeyOrder([]byte(value))
+			if err != nil {
+				return nil, "", ErrHookSources
+			}
+			ordered, ok := order.ordered("\x00hooks", entries).(orderedTable)
+			if !ok {
+				return nil, "", ErrHookSources
+			}
+			for _, entry := range ordered {
+				if _, duplicate := hooks.lookup(entry.key); duplicate {
 					return nil, "", ErrHookSources
 				}
-				hooks[event] = group
+				hooks = append(hooks, entry)
 			}
 		}
 	}

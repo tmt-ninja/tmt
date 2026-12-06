@@ -22,17 +22,31 @@ func (o Observer) MainInPane(ctx context.Context, caller, pane int, provider str
 	if !validPID(caller) || !validPID(pane) || !runtimeName(provider) {
 		return Incarnation{}, nil
 	}
-	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,comm=")
-	if err != nil {
-		return Incarnation{}, err
-	}
-	if got.ExitCode != 0 {
-		if o.ReportCallerProbeFailure {
-			return Incarnation{}, fmt.Errorf("process ancestry inventory exited with status %d", got.ExitCode)
+	var pid int
+	if table, native := o.nativeCallerTable(ctx); native {
+		// Native evidence.rs observe_main_in_pane (#7368): the walk up from the
+		// caller reads the verified native named chain, never a ps table; an
+		// unverifiable chain is no answer.
+		if _, err := table.chain(caller, false); err != nil {
+			if o.ReportCallerProbeFailure {
+				return Incarnation{}, err
+			}
+			return Incarnation{}, nil
 		}
-		return Incarnation{}, nil
+		pid = findMain(table.rows, caller, pane, provider)
+	} else {
+		got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,comm=")
+		if err != nil {
+			return Incarnation{}, err
+		}
+		if got.ExitCode != 0 {
+			if o.ReportCallerProbeFailure {
+				return Incarnation{}, fmt.Errorf("process ancestry inventory exited with status %d", got.ExitCode)
+			}
+			return Incarnation{}, nil
+		}
+		pid = mainPID(got.Stdout, caller, pane, provider)
 	}
-	pid := mainPID(got.Stdout, caller, pane, provider)
 	if pid == 0 {
 		if o.RequireLiveCaller {
 			return Incarnation{}, errors.New("main caller process not found")
@@ -56,6 +70,9 @@ type processRow struct {
 	parent     int
 	command    string
 	rawCommand string
+	// opaque is a verified native link with no name: another user's process or
+	// the PID 1 anchor (#7366, #7368). It is present but never matches.
+	opaque     bool
 	group      int
 	foreground int
 }
@@ -110,7 +127,7 @@ func findMain(rows map[int]processRow, caller, pane int, provider string) int {
 	candidate := 0
 	for pid, depth := caller, 0; pid > 0 && depth < maxDepth; depth++ {
 		row := rows[pid]
-		if row.command == "" {
+		if row.command == "" && !row.opaque {
 			return 0
 		}
 		if runtimeName(row.command) {
