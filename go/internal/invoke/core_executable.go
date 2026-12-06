@@ -2,7 +2,6 @@ package invoke
 
 import (
 	"os"
-	"path/filepath"
 	"sync/atomic"
 )
 
@@ -17,14 +16,14 @@ func DeclareCore(path string) {
 	declaredCore.CompareAndSwap(nil, &path)
 }
 
-// CoreExecutable is native core_executable::selected: the declared Core,
-// else an absolute inherited TMT_EXECUTABLE, else this executable.
+// CoreExecutable is native core_executable::selected for a Core process:
+// the declared Core, else this executable. Native's inherited
+// TMT_EXECUTABLE branch serves processes outside Core that embed its
+// library; every Go caller of this is the Core binary, so an inherited
+// value, which may be untrusted, is never selected.
 func CoreExecutable() (string, error) {
 	if declared := declaredCore.Load(); declared != nil {
 		return *declared, nil
-	}
-	if inherited := os.Getenv("TMT_EXECUTABLE"); filepath.IsAbs(inherited) {
-		return inherited, nil
 	}
 	return os.Executable()
 }
