@@ -176,6 +176,8 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	held := process.HoldChildSignals()
+	defer held.Release()
 	child := exec.Command(command.Path, command.Args...)
 	child.Dir, child.Env = command.Dir, command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
@@ -183,6 +185,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not start the requested provider. No agent was launched.", 1)
 		return refuse(failure)
 	}
+	held.Forward(child.Process)
 	processSpawned = true
 	app.recordLaunchPreset(ctx, store, *entry.binding, intent.Owner, plan, stderr)
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
@@ -652,12 +655,15 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	held := process.HoldChildSignals()
+	defer held.Release()
 	child := exec.Command(plan.command.Path, plan.command.Args...)
 	child.Dir, child.Env = plan.command.Dir, plan.command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
 	if err := child.Start(); err != nil {
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
+	held.Forward(child.Process)
 	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
 	builtin := entry.binding.Server.Host == "pty"
 	// Native run.rs startup_live: a built-in launch first gives the owned
