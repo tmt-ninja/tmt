@@ -66,8 +66,9 @@ func (c Client) Panes(ctx context.Context, server string) ([]ports.PaneEvidence,
 	return panes, nil
 }
 
-// Capture reads text and the reported pane geometry. The text is diagnostic;
-// it cannot prove delivery or request completion.
+// Capture reads the pane's text with one capture-pane, as native
+// capture_pane does. The text is diagnostic; it cannot prove delivery or
+// request completion.
 func (c Client) Capture(ctx context.Context, pane ports.PaneRef, opt ports.CaptureOpts) (ports.Screen, error) {
 	if !validPane(pane.PaneID) {
 		return ports.Screen{}, errors.New("invalid tmux pane ID")
@@ -75,21 +76,6 @@ func (c Client) Capture(ctx context.Context, pane ports.PaneRef, opt ports.Captu
 	if opt.Lines < 0 || opt.Lines > math.MaxInt32 {
 		return ports.Screen{}, errors.New("invalid capture line count")
 	}
-	format := "#{pane_id}\t#{pane_height}\t#{pane_width}"
-	geometry, err := c.run(ctx, pane.Server, 128, nil, "display-message", "-p", "-t", pane.PaneID, format)
-	if err != nil {
-		return ports.Screen{}, err
-	}
-	parts := strings.Split(strings.TrimSuffix(geometry, "\n"), "\t")
-	if len(parts) != 3 || parts[0] != pane.PaneID || !decimal(parts[1]) || !decimal(parts[2]) {
-		return ports.Screen{}, errors.New("invalid tmux pane geometry")
-	}
-	lines, linesErr := strconv.Atoi(parts[1])
-	cols, colsErr := strconv.Atoi(parts[2])
-	if linesErr != nil || colsErr != nil || lines == 0 || cols == 0 {
-		return ports.Screen{}, errors.New("invalid tmux pane geometry")
-	}
-
 	args := []string{"capture-pane", "-p", "-t", pane.PaneID}
 	if opt.Lines > 0 {
 		args = append(args, "-S", "-"+strconv.Itoa(opt.Lines))
@@ -101,7 +87,7 @@ func (c Client) Capture(ctx context.Context, pane ports.PaneRef, opt ports.Captu
 	if err != nil {
 		return ports.Screen{}, err
 	}
-	return ports.Screen{Pane: pane, Text: output, Lines: lines, Cols: cols}, nil
+	return ports.Screen{Pane: pane, Text: output}, nil
 }
 
 // Encode framing characters with tmux format substitutions, following the Rust

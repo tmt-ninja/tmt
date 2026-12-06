@@ -246,6 +246,7 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 	if err != nil {
 		return talkFailure(err)
 	}
+	app.warnTalkOverlap(plan, prepared)
 	report := talkReport{RequestID: prepared.RequestID, Target: plan.target, Pane: target.Pane.PaneID}
 	if target.Binding != nil {
 		recipient := target.Identity

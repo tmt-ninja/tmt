@@ -209,18 +209,20 @@ func TestPublishBindingKeepsNativeMetadataOnPrivateServer(t *testing.T) {
 	}
 }
 
-func TestProbeBindingRejectsChangedSnapshot(t *testing.T) {
+func TestProbeBindingReadsThePaneOnceLikeNativeProbe(t *testing.T) {
 	pane := ports.PaneRef{Server: "/private-test/socket", PaneID: "%1"}
 	calls := 0
 	c := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 		calls++
 		switch calls {
-		case 1, 3:
-			if len(spec.Args) < 7 || spec.Args[1] != "-S" || spec.Args[2] != pane.Server ||
-				spec.Args[3] != "display-message" || spec.Args[6] != pane.PaneID {
+		case 1:
+			// Native tmux/mod.rs probe: one list-panes scoped to the pane.
+			if len(spec.Args) < 8 || spec.Args[1] != "-S" || spec.Args[2] != pane.Server ||
+				spec.Args[3] != "list-panes" || spec.Args[4] != "-a" || spec.Args[5] != "-f" ||
+				spec.Args[6] != "#{==:#{pane_id},"+pane.PaneID+"}" {
 				t.Fatalf("unexpected probe args: %q", spec.Args)
 			}
-			row := strings.Join([]string{pane.Server, testServerID, "101", "1700000000", pane.PaneID, strconv.Itoa(101 + calls), ""}, "\t")
+			row := strings.Join([]string{pane.Server, testServerID, "101", "1700000000", pane.PaneID, "102", ""}, "\t")
 			return ports.Bounded{Stdout: []byte(row + "\n")}, nil
 		case 2:
 			if spec.Path != "/bin/ps" || len(spec.Args) < 2 || spec.Args[1] != "102" {
@@ -228,13 +230,13 @@ func TestProbeBindingRejectsChangedSnapshot(t *testing.T) {
 			}
 			return ports.Bounded{Stdout: []byte("Sat Jan  1 00:00:00 2000 S\n")}, nil
 		default:
-			t.Fatalf("unexpected fourth command: %q", spec.Args)
+			t.Fatalf("unexpected third command: %q", spec.Args)
 			return ports.Bounded{}, nil
 		}
 	})}
 	got, err := c.ProbeBinding(t.Context(), pane)
-	if calls != 3 || err != nil || got.State != core.EndpointProbeUnknown {
-		t.Fatalf("changed host snapshot: calls = %d, probe = %+v, err = %v", calls, got, err)
+	if calls != 2 || err != nil || got.State != core.EndpointProbeLive || len(got.Panes) != 1 || got.Panes[0].Incarnation == nil {
+		t.Fatalf("probe: calls = %d, probe = %+v, err = %v", calls, got, err)
 	}
 }
 

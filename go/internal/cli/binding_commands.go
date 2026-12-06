@@ -28,6 +28,9 @@ import (
 
 type bindingHost interface {
 	ProbeBinding(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	// SnapshotPane is native current_snapshot of the caller's own pane.
+	SnapshotPane(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	PaneListed(context.Context, ports.PaneRef) (bool, error)
 	ProbeBindings(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, error)
 	EnsureServerID(context.Context, string) (string, error)
 	PublishBinding(context.Context, core.Binding, core.Identity) (bool, error)
@@ -380,6 +383,15 @@ func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failu
 		return *b.caller, nil
 	}
 	claim, failure := resolveCallerClaim(ctx, b.lookup, b.discover)
+	if failure == nil && claim.process.PID == 0 && b.discover != nil {
+		// Native caller.rs resolve checks supplied TMUX and TMUX_PANE with
+		// one display-message on the claimed pane: its ID, socket and server
+		// PID must be the claimed ones (claims_pane).
+		seen, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		if err != nil || seen.Pane != claim.pane || seen.Server.PID != claim.serverPID {
+			failure = callerPaneMissing()
+		}
+	}
 	if failure != nil {
 		return callerClaim{}, bindingFailure("PANE_NOT_FOUND", "Not running inside a resolvable tmux pane.", 3)
 	}

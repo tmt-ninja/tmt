@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,29 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
+
+func TestLaunchChannelRefusesBeforeCallerOrStorage(t *testing.T) {
+	world := t.TempDir()
+	t.Chdir(world)
+	root := filepath.Join(world, "data")
+	t.Setenv(home.EnvHome, root)
+	for _, args := range [][]string{
+		{"run", "--channel", "Agent", "claude"},
+		{"run", "--resume", "--channel", "Agent"},
+		{"resume", "--channel", "Agent"},
+	} {
+		t.Run(args[0]+"/"+args[1], func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			status := Main(args, &stdout, &stderr)
+			if status != 1 || stdout.Len() != 0 || stderr.String() != "error: Message channels require experimental.channel=true\n" {
+				t.Fatalf("%v status=%d stdout=%q stderr=%q", args, status, &stdout, &stderr)
+			}
+			if _, err := os.Lstat(root); !os.IsNotExist(err) {
+				t.Fatalf("%v touched the data root: %v", args, err)
+			}
+		})
+	}
+}
 
 // Native run_command/channel/tests.rs
 // exact_resume_reuses_preference_unless_a_flag_overrides_it and run.rs

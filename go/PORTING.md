@@ -5082,6 +5082,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     `TestProvidersShowMatchesNative` (35 files × human/JSON, root unchanged).
     Help pages are hand-built from the native spec until Step 0 lets
     `TestHelpMatchesNative` check them.
+    help_native.json hand-edited from clap source, verified byte-exact by the
+    native arm in run 47657265044 at native e8723928eb.
   - Launch: `run` and `resume` read the file once at entry (after resume
     --show/--forget) and an invalid file refuses before anything is created
     or launched (pair `TestInvalidProviderFileRefusesLaunchMatchesNative`).

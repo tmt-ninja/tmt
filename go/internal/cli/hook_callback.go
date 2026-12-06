@@ -165,6 +165,16 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	if ctx.Err() != nil {
 		return hookRun{report: app.hookFailed(provider, nil, true), failed: true}
 	}
+	if err == nil {
+		var failure *output.Failure
+		root, failure = app.callbackRoot(root)
+		if failure != nil {
+			// Native provider_hook_command.rs:184–215 keeps discovery failure
+			// provider-facing and reports failure only from the internal worker.
+			return hookRun{report: app.hookFailed(provider, body, ctx.Err() != nil), failed: true,
+				turnEnd: hookTurnEnd(provider, body), publication: publication}
+		}
+	}
 	report := app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
 		turnEnd: hookTurnEnd(provider, body), publication: publication}

@@ -400,7 +400,7 @@ func (b bindingCLI) whoami(ctx context.Context) output.Report {
 		if b.host == nil {
 			return bindingPaneMissing(claim.pane.PaneID)
 		}
-		probe, err = b.host.ProbeBinding(ctx, claim.pane)
+		probe, err = b.host.SnapshotPane(ctx, claim.pane)
 		if err != nil || (probe.State == core.EndpointProbeLive && (!claim.matchesProbe(probe) || bindingPane(probe, claim.pane) == nil)) ||
 			(probe.State != core.EndpointProbeLive && !b.callerPaneExists(ctx, claim.pane, claim)) {
 			return callerPaneMissing()

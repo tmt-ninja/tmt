@@ -222,7 +222,9 @@ func bindingSuccess(entry bindingEntry) bindingReport {
 
 func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, caller callerClaim) bool {
 	if caller.process.PID == 0 {
-		return b.paneDetails(ctx, ref) != nil
+		// One read of the exact pane, never the whole inventory.
+		listed, err := b.host.PaneListed(ctx, ref)
+		return err == nil && listed
 	}
 	host, ok := b.host.(markedHost)
 	if !ok {
