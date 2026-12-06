@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -244,14 +243,13 @@ IFS= read -r keep
 		if err != nil || runPID <= 1 {
 			t.Fatalf("run PID %q: %v", raw, err)
 		}
-		sig := map[string]syscall.Signal{"term": syscall.SIGTERM, "hup": syscall.SIGHUP}[mode]
-		if err := syscall.Kill(runPID, sig); err != nil {
-			t.Fatal(err)
-		}
+		// Signalled from inside the private tmux server, like the stopped case.
+		sig := strings.ToUpper(mode)
+		server.Run("new-window", "-d", "/bin/kill -"+sig+" "+strconv.Itoa(runPID))
 		poll("signal reaches the child or run exits", func() bool { return exists(waiter+".signal") || exists(steps+".out") })
 		if !exists(waiter + ".signal") {
 			status, _ := os.ReadFile(steps + ".out")
-			t.Fatalf("%s %s: run exited %q before forwarding %v to its child", filepath.Base(executable), mode,
+			t.Fatalf("%s %s: run exited %q before forwarding %s to its child", filepath.Base(executable), mode,
 				strings.TrimSpace(string(status)), sig)
 		}
 		if exists(steps + ".out") {
