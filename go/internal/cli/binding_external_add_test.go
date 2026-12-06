@@ -306,15 +306,15 @@ esac
 		`add other: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`add auto: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`mv: status=0 {"renamed":true,"previousName":"Fresh","identity":{"id":"<uuid>","name":"Renamed","canonicalName":"renamed","lifetime":"temporary"},"pane":{"id":"fixture_2","updated":true},"agentName":{"status":"not_linked"}}`,
-		"identities: renamed(retired=false,bound=true)",
+		"identities: other(retired=true,bound=false),renamed(retired=false,bound=true),renamed(retired=true,bound=false)\n",
 		`add unmarked: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
 		"unmarked identity kept: true",
 		`add lost: status=0 {"bound":true,"id":"<uuid>","name":"Renamed","pane":"fixture_2","lifetime":"temporary"`,
-		"identities lost: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
+		"identities lost: other(retired=true,bound=false),renamed(retired=false,bound=true),renamed(retired=true,bound=false),renamed(retired=true,bound=false)\n",
 		"lost identity replaced: true",
 		"marker lost names Renamed: true",
 		`add unknown: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
-		"identities unknown: renamed(retired=false,bound=true),renamed(retired=true,bound=false)",
+		"identities unknown: other(retired=true,bound=false),renamed(retired=false,bound=true),renamed(retired=true,bound=false),renamed(retired=true,bound=false)\n",
 		`add owned marker: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
 		`add orphan: status=0 {"bound":true,"id":"<uuid>","name":"Claimed","pane":"fixture_2","lifetime":"temporary"`,
 		`ls orphan: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Claimed"`,
@@ -326,34 +326,9 @@ esac
 			t.Fatalf("Go add of an external target, missing %s:\n%s", want, got)
 		}
 	}
-	if native, ok := results["native"]; ok {
-		// Known difference, go/PORTING.md GO1-03 "NOT PORTED: native
-		// abandon_creation": native created Other ('add other') and Renamed
-		// ('add auto') before refusing PANE_ALREADY_BOUND and retired them;
-		// Go refuses before creating. Each identities line of native must
-		// hold exactly those two extra retired rows.
-		lines := strings.Split(native, "\n")
-		for i, line := range lines {
-			label, rows, ok := strings.Cut(line, ": ")
-			if !ok || !strings.HasPrefix(label, "identities") {
-				continue
-			}
-			// Each row is name(retired=…,bound=…); split between rows only.
-			kept := strings.Split(rows, "),")
-			for k := range kept[:len(kept)-1] {
-				kept[k] += ")"
-			}
-			for _, abandoned := range []string{"other(retired=true,bound=false)", "renamed(retired=true,bound=false)"} {
-				at := slices.Index(kept, abandoned)
-				if at < 0 {
-					t.Fatalf("native %s lacks the abandoned row %s: %s", label, abandoned, rows)
-				}
-				kept = slices.Delete(kept, at, at+1)
-			}
-			lines[i] = label + ": " + strings.Join(kept, ",")
-		}
-		results["native"] = strings.Join(lines, "\n")
-	}
+	// Native abandon_creation (operations.rs:1025): 'add other' and 'add
+	// auto' created Other and Renamed before refusing PANE_ALREADY_BOUND and
+	// retired them; both arms keep those retired rows.
 	if native, ok := results["native"]; ok && native != got {
 		t.Fatalf("add external target\nGo:\n%s\nnative:\n%s", got, native)
 	}
