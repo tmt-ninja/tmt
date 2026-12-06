@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"strconv"
@@ -73,12 +72,11 @@ func readMCPIdentity(ctx context.Context, store ports.Store, selector string, pi
 		}
 		return err
 	})
-	// Native resolves any selector and answers one that names no identity
-	// as not found, including an empty, pane-like or over-long name.
-	invalidName := errors.Is(err, core.ErrNameEmptyOrControl) || errors.Is(err, core.ErrNamePaneTarget) ||
-		errors.Is(err, core.ErrNameTooLong)
+	// Native resolves any selector (resolve_identity) and answers one that
+	// names no identity as not found, including an empty, pane-like or
+	// over-long name.
 	switch {
-	case err != nil && !invalidName:
+	case err != nil:
 		return nil, mcpUnavailable()
 	case identity == nil:
 		return nil, identityMissing(selector)

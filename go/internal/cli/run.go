@@ -138,11 +138,9 @@ func (app application) runIdentityPreference(ctx context.Context, root home.Root
 	}
 	var found runIdentity
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		// Native run.rs:58 resolve_identity: a name no identity holds is
+		// not found, and the run's own validation refuses it later.
 		identity, err := core.ResolveIdentity(tx.Identities(), name)
-		if errors.Is(err, core.ErrNameEmptyOrControl) || errors.Is(err, core.ErrNamePaneTarget) || errors.Is(err, core.ErrNameTooLong) {
-			// A name no identity can hold: the run's own validation refuses it.
-			return nil
-		}
 		if err != nil || identity == nil {
 			return err
 		}
