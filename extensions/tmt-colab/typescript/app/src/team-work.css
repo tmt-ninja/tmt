@@ -107,8 +107,8 @@
   height: 20px;
   padding: 0 8px;
   border-radius: var(--tmt-ui-radius-pill);
-  background: var(--tmt-ui-surface-mention-agent);
-  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-surface-waiting-soft);
+  color: var(--tmt-ui-color-waiting);
   font-size: var(--tmt-ui-ref-size-1);
   font-weight: 700;
   white-space: nowrap;
