@@ -2997,8 +2997,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   the shared writer, an external driver right after the retire), then
   close_kept_terminal (`TestAPIRemoveKeptBuiltinMemberMatchesNative`, ended
   and running members; the answer is native's outcome, identityId, name,
-  terminalsLeft, pane, paneReason order). A removed built-in binding that was
-  not active also gets close_removed_member, unpaired.
+  terminalsLeft, pane, paneReason order). The `claude-marker-cleared-ended`
+  row exercises `close_removed_member` after the private supervisor's exact
+  marker is cleared. It checks that the same ended supervisor and durable
+  binding still exist before removal, then requires successful retirement
+  and supervisor and socket disappearance before cleanup on both arms.
   A binding that moves to another server is not a divergence. Native
   remove_by_id reads the server for its host (verified_stop/identity.rs
   240-244) and then the entry (core binding/operations.rs 1338-1342);

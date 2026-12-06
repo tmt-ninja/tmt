@@ -285,16 +285,26 @@ func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, root
 		}
 		stop()
 	}
+	markerCleared := mode == "claude-marker-cleared-ended"
+	if markerCleared {
+		if recorded == nil {
+			t.Fatal("no durable binding for marker-clear case")
+		}
+		clearKeptMemberMarker(t, ctx, root, *recorded)
+	}
 	label, status, out := remove(ctx, root, runInput)
-	if strings.HasSuffix(mode, "-ended") {
+	if strings.HasSuffix(mode, "-ended") && (!markerCleared || status == 0) {
 		gone, stop := context.WithTimeout(ctx, 5*time.Second)
-		for !socketGone() && gone.Err() == nil {
+		for (!socketGone() || markerCleared && !supervisorGone(gone)) && gone.Err() == nil {
 			select {
 			case <-gone.Done():
 			case <-time.After(25 * time.Millisecond):
 			}
 		}
 		stop()
+		if markerCleared && status == 0 && (!socketGone() || !supervisorGone(ctx)) {
+			t.Fatal("successful removal left the recorded PTY supervisor or socket alive")
+		}
 	}
 	db, err := sql.Open("sqlite", piSnapshotDSN(root))
 	if err != nil {
@@ -313,6 +323,46 @@ func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, root
 	text = removePane.ReplaceAllString(text, "<pane>")
 	return label + "=" + strconv.Itoa(status) + " " + text + " identities=" + strconv.Itoa(identities) +
 		" bindings=" + strconv.Itoa(bindings) + " socket=" + socket
+}
+
+// clearKeptMemberMarker changes only the private supervisor's marker. The
+// exact binding must still be durable and its ended terminal reachable.
+func clearKeptMemberMarker(t *testing.T, ctx context.Context, root home.Root, binding core.Binding) {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	readKey := func() (core.BindingID, core.IdentityID, string, uint64) {
+		t.Helper()
+		var id core.BindingID
+		var identity core.IdentityID
+		var serverID string
+		var panePID uint64
+		err := db.QueryRowContext(ctx, `SELECT id, identity_id, server_id, pane_pid FROM bindings
+			WHERE pane_id = ? AND socket_path = ? AND server_pid = ? AND server_start_time = ?`,
+			binding.PaneID, binding.Server.Socket, binding.Server.PID, binding.Server.StartTime,
+		).Scan(&id, &identity, &serverID, &panePID)
+		if err != nil {
+			t.Fatalf("read recorded kept PTY binding: %v", err)
+		}
+		return id, identity, serverID, panePID
+	}
+	binding.ID, binding.IdentityID, binding.Server.ID, binding.PanePID = readKey()
+	if applied, err := pty.ClearMemberBinding(ctx, root, core.Identity{ID: binding.IdentityID}, binding); err != nil || !applied {
+		t.Fatalf("clear exact kept PTY marker: applied=%t, error=%v", applied, err)
+	}
+	pane, err := pty.ObservePane(ctx, root, binding.PaneID)
+	if err != nil || pane.Running || pane.Marker != nil || pane.Socket != binding.Server.Socket ||
+		pane.Supervisor != (core.ProcessIncarnation{PID: binding.Server.PID, StartIdentity: binding.Server.StartTime}) {
+		t.Fatalf("expected the same ended supervisor without a marker: %+v, %v", pane, err)
+	}
+	if id, identity, server, pid := readKey(); id != binding.ID || identity != binding.IdentityID ||
+		server != binding.Server.ID || pid != binding.PanePID {
+		t.Fatal("marker clear changed the recorded binding")
+	}
 }
 
 func removeTestExists(path string) bool {
