@@ -458,3 +458,23 @@ func TestDigestOutcomeRejectsInexactLaunchAndUnknownTokenBeforeUpdate(t *testing
 		t.Fatalf("settled target changed row: %s", got)
 	}
 }
+
+// Native session_learning.rs `keeps`: an observer's failure never replaces
+// what an earlier run stored for a launch that is not admitted yet; a binding
+// event's failure does, and either may fail an admitted launch in progress.
+func TestHookFailureKeepsAnEarlierDiagnosticOnlyForAnObserver(t *testing.T) {
+	stored := storedHookDiagnostic{step: new("host_discovery"), reason: new("not_admitted")}
+	fail := core.HookLearningUpdate{Kind: core.HookLearningFail, Failure: "worker_error"}
+	if next, apply := nextHookDiagnostic("pending", stored, fail, false); apply || *next.reason != "not_admitted" {
+		t.Fatalf("observer failure replaced a pending diagnostic: %v %v", apply, *next.reason)
+	}
+	next, apply := nextHookDiagnostic("pending", stored, fail, true)
+	if !apply || *next.step != "host_discovery" || *next.reason != "worker_error" {
+		t.Fatalf("binding failure = %v %+v", apply, next)
+	}
+	admitted := storedHookDiagnostic{step: new("context"), reason: new("in_progress")}
+	budget := core.HookLearningUpdate{Kind: core.HookLearningFail, Failure: "budget_timeout"}
+	if next, apply := nextHookDiagnostic("admitted", admitted, budget, false); !apply || *next.reason != "budget_timeout" {
+		t.Fatalf("admitted observer failure = %v %+v", apply, next)
+	}
+}

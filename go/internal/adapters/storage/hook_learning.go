@@ -111,7 +111,26 @@ func (s *Storage) RecordHookNote(ctx context.Context, launch core.HookCaptureLau
 	}, "")
 }
 
+// RecordHookFailure is native execute's learning.fail for a failed hook:
+// worker_error, or budget_timeout once the work deadline passed. A binding
+// event (native Role::Binding) also replaces what an earlier run stored for a
+// launch that is not admitted yet; an observer never does.
+func (s *Storage) RecordHookFailure(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName,
+	reason string, binding bool,
+) (bool, error) {
+	if reason != "worker_error" && reason != "budget_timeout" {
+		return false, nil
+	}
+	return s.recordDirectHookLearningAs(ctx, core.HookCaptureLearning{
+		Provider: string(driver), Launch: launch, Failure: &reason,
+	}, "", binding)
+}
+
 func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.HookCaptureLearning, workingSession string) (bool, error) {
+	return s.recordDirectHookLearningAs(ctx, learning, workingSession, false)
+}
+
+func (s *Storage) recordDirectHookLearningAs(ctx context.Context, learning core.HookCaptureLearning, workingSession string, binding bool) (bool, error) {
 	launch := learning.Launch
 	if learning.Provider == "" || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
 		launch.OwnerPID == 0 || !safeTime(launch.OwnerPID) || !validStart(launch.OwnerStart) {
@@ -136,7 +155,7 @@ func (s *Storage) recordDirectHookLearning(ctx context.Context, learning core.Ho
 			}
 		}
 		var err error
-		changed, err = writeHookLearning(r, learning, owner, core.HookCaptureNotApplicable)
+		changed, err = writeHookLearningAs(r, learning, owner, core.HookCaptureNotApplicable, binding)
 		return err
 	})
 	return changed && err == nil, err
@@ -308,6 +327,12 @@ type storedHookDiagnostic struct {
 }
 
 func writeHookLearning(r records, learning core.HookCaptureLearning, owner core.ProcessIncarnation, outcome core.HookCaptureOutcome) (bool, error) {
+	return writeHookLearningAs(r, learning, owner, outcome, false)
+}
+
+func writeHookLearningAs(r records, learning core.HookCaptureLearning, owner core.ProcessIncarnation,
+	outcome core.HookCaptureOutcome, bindingRole bool,
+) (bool, error) {
 	binding := learning.Launch.BindingID
 	var status string
 	var diagnostic storedHookDiagnostic
@@ -320,7 +345,7 @@ func writeHookLearning(r records, learning core.HookCaptureLearning, owner core.
 	if err != nil {
 		return false, err
 	}
-	next, apply := nextHookDiagnostic(status, diagnostic, core.ResolveHookLearningUpdate(learning, outcome))
+	next, apply := nextHookDiagnostic(status, diagnostic, core.ResolveHookLearningUpdate(learning, outcome), bindingRole)
 	if !apply {
 		return false, nil
 	}
@@ -330,7 +355,9 @@ func writeHookLearning(r records, learning core.HookCaptureLearning, owner core.
 		next.step, next.reason, next.detail, binding, owner.PID, owner.StartIdentity, learning.Provider))
 }
 
-func nextHookDiagnostic(status string, old storedHookDiagnostic, update core.HookLearningUpdate) (storedHookDiagnostic, bool) {
+// binding is native Role::Binding: only an observer keeps what an earlier run
+// stored for a launch that is not admitted yet (session_learning.rs `keeps`).
+func nextHookDiagnostic(status string, old storedHookDiagnostic, update core.HookLearningUpdate, binding bool) (storedHookDiagnostic, bool) {
 	admitted := status == "admitted"
 	var detail string
 	if old.detail != nil {
@@ -343,7 +370,7 @@ func nextHookDiagnostic(status string, old storedHookDiagnostic, update core.Hoo
 	if update.Kind == core.HookLearningClear {
 		return storedHookDiagnostic{}, admitted && old.step != nil && detail != core.HookLearningNoAdmittedStart
 	}
-	if !admitted && old.step != nil && (update.Kind != core.HookLearningNote || old.detail != nil) {
+	if !binding && !admitted && old.step != nil && (update.Kind != core.HookLearningNote || old.detail != nil) {
 		return old, false
 	}
 	if old.step == nil {

@@ -897,13 +897,50 @@ func recordUndecodedAgyEvent(ctx context.Context, root home.Root, launch hookCoo
 	}
 	_, _ = writer.RecordHookNote(ctx, coordinates, core.DriverAgy, "refused:"+event)
 	_ = writer.Close()
-	// Native Learning::fail tries once within the remaining budget.
-	failure, err := storage.OpenExistingCapture(ctx, root, 0)
-	if err != nil || failure == nil {
+}
+
+// recordAgyHookFailure is native execute's learning.fail for a failed Agy
+// callback: budget_timeout once the work deadline passed, else worker_error.
+// A turn end defers its diagnostics to the Stop capture, so it records
+// nothing here. Only the live launch owner's existing row changes.
+func recordAgyHookFailure(ctx context.Context, root home.Root, launch hookCoordinates, body []byte, spent bool) {
+	name := agy.HookEventName(body)
+	if hookTurnEnd("agy", body) || name == "Stop" || name == "Interrupt" || !proveHookLearningOwner(ctx, launch.Owner) {
 		return
 	}
-	defer failure.Close()
-	_, _ = failure.RecordHookWorkerFailure(ctx, coordinates, core.DriverAgy)
+	reason := "worker_error"
+	if spent {
+		reason = "budget_timeout"
+	}
+	// Native Learning::fail tries once within the remaining budget.
+	writer, err := storage.OpenExistingCapture(ctx, root, 0)
+	if err != nil || writer == nil {
+		return
+	}
+	defer writer.Close()
+	_, _ = writer.RecordHookFailure(ctx, core.HookCaptureLaunch{
+		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+	}, core.DriverAgy, reason, agyBindingRole(body))
+}
+
+// agyBindingRole is native hook_role: only a lifecycle event that no
+// observer decoder claims (a SessionStart, or a resumed first invocation)
+// can bind the launch.
+func agyBindingRole(body []byte) bool {
+	switch name := agy.HookEventName(body); name {
+	case "Stop", "Interrupt", "UserPromptSubmit", "Notification", "PostToolUse", "PostToolUseFailure", "PreToolUse":
+		return false
+	case "SessionStart", "SessionEnd":
+		return true
+	}
+	if _, ok := agy.DecodeStopCapture(body); ok {
+		return false
+	}
+	_, starting := agy.DecodeStartup(body)
+	if _, ok := agy.DecodePreInvocation(body); ok && !starting {
+		return false
+	}
+	return starting
 }
 
 // Native observe_main_event and observe_bound_main_event_with note Unbound or
