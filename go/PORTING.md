@@ -4373,8 +4373,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   for detected executable providers. `TestGuidedSetupHookPreviewMatchesNative`
   pairs the native pre-consent preview for remembered and explicit usage,
   absent Pi consent, kept settings diagnostics and invalid-record refusal.
-  Guided Agy planning only inspects linked targets named `hooks.json`;
-  native permits another owned regular target name. The Claude allowance
+  Guided Agy planning follows an owned regular symlink target by its resolved
+  path regardless of basename, matching native `guided.rs:153–176` and
+  `setup/publication.rs:54–99`. The bounded no-follow read, consent and
+  exact target/bytes recheck still apply. Upgrade preview keeps its filename
+  fence. The Claude allowance
   step follows native `provider_mod::pending` after a valid Claude hook
   plan, using only the bounded module state. The private
   `TestGuidedSetupClaudeAllowanceMatchesNative` pair checks the native
