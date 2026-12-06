@@ -48,6 +48,8 @@ type AuxiliaryTerminal struct {
 	CreatedMs uint64
 	Shell     *string
 	Program   *string
+	// Name is the terminal's display name, nil while unnamed.
+	Name *string
 }
 
 // OpenAuxiliary serializes the roster check and startup across both the Go
@@ -256,8 +258,12 @@ func describeAuxiliary(ctx context.Context, client *TerminalConnection, socket, 
 		if err != nil {
 			return err
 		}
+		// Native pty/terminal.rs ask: the named details where the rename
+		// capability is granted, else the details, else the owner.
 		control := ptyprotocol.ControlTerminal
-		if caps.Tag == ptyprotocol.ReplyCapabilities && caps.CapTermDetail {
+		if caps.Tag == ptyprotocol.ReplyCapabilities && caps.CapTermRename {
+			control = ptyprotocol.ControlTerminalNamedDetail
+		} else if caps.Tag == ptyprotocol.ReplyCapabilities && caps.CapTermDetail {
 			control = ptyprotocol.ControlTerminalDetail
 		}
 		answer, err = client.control(ptyprotocol.Control{Tag: control})
@@ -270,5 +276,5 @@ func describeAuxiliary(ctx context.Context, client *TerminalConnection, socket, 
 		return AuxiliaryTerminal{}, "", nil
 	}
 	return AuxiliaryTerminal{ID: id, Socket: socket, Busy: answer.Busy, CreatedMs: answer.CreatedMs,
-		Shell: answer.ShellName, Program: answer.ProgramName}, core.IdentityID(answer.Owner), nil
+		Shell: answer.ShellName, Program: answer.ProgramName, Name: answer.CustomName}, core.IdentityID(answer.Owner), nil
 }

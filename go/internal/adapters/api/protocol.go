@@ -355,6 +355,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 			return encodeFault(fault)
 		}
 		value = result
+	case opsTerminalRename:
+		result, fault := respondOpsAuxiliaryRename(ctx, s.root, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsTerminalClose:
 		result, fault := respondOpsAuxiliaryClose(ctx, s.root, request)
 		if fault != nil {
@@ -696,7 +702,7 @@ var nativeOperationOrder = []string{
 	"requests.show", "keptReplies.list", "keptReplies.show", "keptReplies.remove", "keptReplies.add",
 	"requests.sendNow",
 	"requests.ack", "responses.recent", "responses.timeline", "pane.screen", "terminal.stream",
-	"terminal.resume", "terminal.relaunch", "terminal.open", "terminal.run", "terminal.list", "terminal.read", "terminal.close", "terminalSends.list", "terminalSends.answer",
+	"terminal.resume", "terminal.relaunch", "terminal.open", "terminal.run", "terminal.list", "terminal.rename", "terminal.read", "terminal.close", "terminalSends.list", "terminalSends.answer",
 	"terminal.command.target", "terminal.command.run", "terminal.command.keep", "terminal.saved.list",
 	"terminal.saved.get", "terminal.saved.move", "terminal.saved.remove", "terminal.saved.openShell",
 	"shell.run", "forms.list", "forms.answer", "dispatch.show", "dispatch.create", "rooms.write",

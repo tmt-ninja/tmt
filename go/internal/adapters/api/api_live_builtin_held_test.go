@@ -1,17 +1,23 @@
 package api
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative is the CLI-14
-// row for an unmanaged built-in member: `tmt run --host pty Worker sh`
+// row for an unmanaged built-in member: `tmt run --host pty -- Worker sh`
 // starts Worker's shell on the built-in host with no provider. Held
 // Digest work for Worker (a non-owner dispatch, marked due) stays held on
 // `check --capture-only`; a plain `check` runs native digest.rs flush,
@@ -22,6 +28,14 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	const message = "tmt-held-builtin-item"
 	answers := map[string][]string{}
+	// The parent logs each arm's change cursor per step: a passing
+	// subtest's own logs are not printed.
+	cursors := map[string][]string{}
+	defer func() {
+		for name, steps := range cursors {
+			t.Logf("%s change cursor: %s", name, strings.Join(steps, " "))
+		}
+	}()
 	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
 		t.Cleanup(w.closeAll)
 		var terminals, ids []string
@@ -43,11 +57,30 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 			for i, id := range ids {
 				text = strings.ReplaceAll(text, id, fmt.Sprintf("<id-%d>", i+1))
 			}
+			// The member's built-in pane, its process ids and start tokens
+			// differ per launch.
+			text = builtInPane.ReplaceAllString(text, "<pty-pane>")
+			text = livePID.ReplaceAllString(text, `"$1":0`)
+			text = liveStart.ReplaceAllString(text, `"$1":"<start>"`)
 			return clock.ReplaceAllString(text, `$1:0`)
 		}
 		var got []string
+		// cursor logs the state's change cursor after each step (not a
+		// compared row): run 47668033796 had Go's history 3 sequences ahead.
+		cursor := func(step string) {
+			db, err := sql.Open("sqlite", readOnlyOracleDSN(filepath.Join(w.root, w.rt.database)))
+			if err != nil {
+				return
+			}
+			defer db.Close()
+			var value int64
+			_ = db.QueryRowContext(w.ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&value)
+			cursors[w.rt.name] = append(cursors[w.rt.name], fmt.Sprintf("%s=%d", step, value))
+		}
+		cursor("world")
 		record := func(label string, status int, answer string) {
 			got = append(got, fmt.Sprintf("%s -> %d %s", label, status, normalize(answer)))
+			cursor(label)
 		}
 		as := func(identity, operation string, input any) (int, string) {
 			t.Helper()
@@ -71,33 +104,13 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 			res := w.run(w.outside, nil, args...)
 			return res.ExitCode, strings.TrimSpace(string(res.Stdout)) + "|" + strings.TrimSpace(string(res.Stderr))
 		}
-		deadline := time.Now().Add(20 * time.Second)
-		waitFor := func(what string, done func() bool) {
-			t.Helper()
-			for !done() {
-				if time.Now().After(deadline) {
-					t.Fatalf("%s: %s never happened", w.rt.name, what)
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-		}
 
-		// Worker starts on the built-in host the native way: a plain shell
-		// launched with run --host pty, which binds Worker with no provider.
-		started := w.run(w.outside, nil, "run", "--host", "pty", "Worker", "sh")
-		if started.ExitCode != 0 {
-			t.Fatalf("%s run --host pty Worker sh = %d %s %s", w.rt.name, started.ExitCode, started.Stdout, started.Stderr)
-		}
-		var worker struct{ ID string }
-		waitFor("Worker bound", func() bool {
-			status, out := cli("ls", "Worker", "--json")
-			var listed struct{ Identities []struct{ ID string } }
-			if status != 0 || json.Unmarshal([]byte(strings.SplitN(out, "|", 2)[0]), &listed) != nil || len(listed.Identities) != 1 {
-				return false
-			}
-			worker.ID = listed.Identities[0].ID
-			return worker.ID != ""
-		})
+		// Worker starts on the built-in host the native way, a plain shell
+		// from run --host pty, which binds Worker with no provider. An
+		// auxiliary terminal's shell is not a caller pane on either runtime
+		// (run 47657265044: name refused PANE_NOT_FOUND on both).
+		worker := struct{ ID string }{w.startBuiltInMember("Worker", "sh")}
+		cursor("run --host pty")
 		read := func() string {
 			_, out := cli("check", "Worker", "--lines", "20", "--capture-only", "--json")
 			return out
@@ -148,3 +161,64 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 		}
 	}
 }
+
+// startBuiltInMember runs `run --host pty -- name program...` outside any
+// host and returns the bound identity. Cleanup ends the member's exact
+// supervisor and proves it and its direct children gone (pid and start),
+// as TestAPIStopRunningAgentMatchesNativeBytes does; a leak fails.
+func (w *liveAPIWorld) startBuiltInMember(name string, program ...string) string {
+	w.t.Helper()
+	t := w.t
+	query := func(statement string, dest ...any) bool {
+		db, err := sql.Open("sqlite", readOnlyOracleDSN(filepath.Join(w.root, w.rt.database)))
+		if err != nil {
+			return false
+		}
+		defer db.Close()
+		return db.QueryRowContext(w.ctx, statement, strings.ToLower(name)).Scan(dest...) == nil
+	}
+	const bound = `SELECT b.server_pid, i.id FROM bindings b JOIN identities i ON i.id = b.identity_id WHERE i.canonical_name = ?`
+	tracked := map[int]sys.ProcessStart{}
+	track := func(pid int) {
+		if starts, ok := sys.ReadProcessStarts(context.Background(), []int{pid}); ok && len(starts) == 1 {
+			tracked[pid] = starts[0]
+		}
+	}
+	var supervisor int
+	t.Cleanup(func() {
+		if start, ok := tracked[supervisor]; ok && processLiveAt(supervisor, start) {
+			if process, err := os.FindProcess(supervisor); err == nil {
+				_ = sys.TerminateProcess(process)
+			}
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for pid, start := range tracked {
+			for processLiveAt(pid, start) {
+				if time.Now().After(deadline) {
+					t.Errorf("%s leaked built-in member process %d", w.rt.name, pid)
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+	})
+	started := w.run(w.outside, nil, append([]string{"run", "--host", "pty", "--", name}, program...)...)
+	var id string
+	if !query(bound, &supervisor, &id) || supervisor <= 0 || id == "" {
+		t.Fatalf("%s run --host pty -- %s %v = %d %s %s", w.rt.name, name, program, started.ExitCode, started.Stdout, started.Stderr)
+	}
+	track(supervisor)
+	for _, child := range childPIDs(supervisor) {
+		track(child)
+	}
+	if started.ExitCode != 0 {
+		t.Fatalf("%s run --host pty -- %s %v = %d %s %s", w.rt.name, name, program, started.ExitCode, started.Stdout, started.Stderr)
+	}
+	return id
+}
+
+var (
+	builtInPane = regexp.MustCompile(`pty_[0-9a-f]{32}`)
+	livePID     = regexp.MustCompile(`"([a-zA-Z]*[pP]id)":\d+`)
+	liveStart   = regexp.MustCompile(`"([a-zA-Z]*[sS]tart)":"[^"]*"`)
+)

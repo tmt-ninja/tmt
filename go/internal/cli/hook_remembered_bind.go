@@ -143,7 +143,10 @@ func (app application) startingHookOffTmux(root home.Root) bool {
 // starting provider hook, with the member or host evidence the remembered
 // binder publishes through (the Agy caller owner, unmarked allowed).
 func (app application) observeStartingHookCaller(ctx context.Context, root home.Root) (hookCallerObservation, *output.Failure) {
-	caller, probe, failure := app.observeAgyCaller(ctx, root, true, false, false)
+	// Native host/pty.rs resolve names the built-in server by its recorded
+	// supervisor UUID; an unmarked pane advertises none, and without it the
+	// remembered bind has no server to bind (run 47674664428).
+	caller, probe, failure := app.observeAgyCaller(ctx, root, true, false, true)
 	if failure != nil {
 		return hookCallerObservation{}, failure
 	}

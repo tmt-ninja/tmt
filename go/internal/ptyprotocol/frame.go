@@ -180,7 +180,8 @@ func (m ClientMessage) Encode() []byte {
 
 // ReadClientMessage decodes one client frame given its kind byte and payload bytes.
 func ReadClientMessage(kind byte, payload []byte) (ClientMessage, error) {
-	if kind >= 0x20 && kind <= 0x30 {
+	// Native lib.rs ClientMessage::read: every control kind, 0x20..=0x34.
+	if kind >= 0x20 && kind <= 0x34 {
 		ctrl, err := ReadControl(kind, payload)
 		if err != nil {
 			return ClientMessage{}, err
