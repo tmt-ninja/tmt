@@ -326,7 +326,10 @@ observeLaunch:
 	tick.Stop()
 	// Native run.rs:941-952: a start hook can race the foreground admission,
 	// so the admitted (or hook-committed) session takes this launch's preset
-	// while this exact owner still holds the binding.
+	// while this exact owner still holds the binding. Native has no deadline
+	// of its own here, only storage's busy handling; the write uses the same
+	// 3 s post-launch bound as this foreground's other store writes after
+	// the startup context (settleFreshReapedLaunch, the plain admission).
 	associate, stopAssociate := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	if err := store.Write(associate, func(tx ports.StoreTx) error {
 		return tx.Bindings().AssociateAdmittedLaunchPreset(*entry.binding, intent.Owner, admitted)
