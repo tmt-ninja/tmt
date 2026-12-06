@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
@@ -53,9 +54,11 @@ func systemApplication() application {
 }
 
 type application struct {
-	stdin    *os.File
-	requests ports.RequestService
-	store    ports.Store
+	// providers is the providers.toml a run or resume read once at entry.
+	providers providerconfig.Config
+	stdin     *os.File
+	requests  ports.RequestService
+	store     ports.Store
 	// hookStarted replaces a provider callback's budget start in tests.
 	hookStarted           time.Time
 	caller                callerSelector
@@ -229,6 +232,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	if err != nil {
 		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 		return publish(stdout, stderr, failure, invocation.json)
+	}
+	if invocation.path[0] == "providers" {
+		// Native main.rs dispatches ProvidersShow before every optional effect.
+		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
 	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
 	if workspaceRefreshEligible(invocation) {

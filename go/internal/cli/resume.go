@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -39,6 +40,11 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
+	providers, failure := readLaunchProviders(root)
+	if failure != nil {
+		return fail(failure)
+	}
+	app.providers = providers
 	builtin := inv.options["host"] == "pty"
 	var member *pty.MemberCallerEvidence
 	if builtin {
@@ -126,7 +132,12 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if failure != nil {
 		return fail(failure)
 	}
-	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), app.caller.lookup); failure != nil {
+	probe := app.caller.lookup
+	if snapshot.Selected != nil {
+		// Native resume.rs probes the provider tree the exact launch would use.
+		probe = providerProbeLookup(probe, app.providers.ChildEnvironment(string(snapshot.Selected.Driver)))
+	}
+	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), probe); failure != nil {
 		return fail(failure)
 	}
 	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
@@ -141,7 +152,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if app.launch == nil {
 		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
 	}
-	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr)
+	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr, app.providers)
 	if failure != nil {
 		return fail(failure)
 	}
@@ -566,7 +577,28 @@ func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnap
 	return failure
 }
 
-func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan, stderr io.Writer) (runPlan, *output.Failure) {
+// prepareExactResume resumes the selected session. Native run.rs applies
+// the session driver's providers.toml environment to a resumed child (never
+// its command) and refuses a message channel when that changes the child.
+func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan,
+	stderr io.Writer, providers providerconfig.Config) (runPlan, *output.Failure) {
+	plan, failure := exactResumePlan(ctx, root, inv, snapshot, selected, stderr)
+	if failure != nil || snapshot.Selected == nil {
+		return plan, failure
+	}
+	fileEnv := providers.ChildEnvironment(string(snapshot.Selected.Driver))
+	if len(fileEnv) == 0 {
+		return plan, nil
+	}
+	if (plan.claudeChannel || plan.piChannel || plan.codexChannel != nil) && providerEnvChangesChild(fileEnv, invoke.LookupEnv) {
+		return runPlan{}, resumeChannelFailure(inv, snapshot.Identity.Name, providerEnvChannelRefused())
+	}
+	plan.command.Env = invoke.OverlayEnv(plan.command.Env, fileEnv)
+	plan.fileSettings = true
+	return plan, nil
+}
+
+func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan, stderr io.Writer) (runPlan, *output.Failure) {
 	session := snapshot.Selected
 	if session == nil {
 		return runPlan{}, resumeConflict()

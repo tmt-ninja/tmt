@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"io"
 	"os"
 	"path/filepath"
@@ -446,7 +447,7 @@ func TestPrepareAgyResumeReplaysModelAndRefusesUnsupportedSettings(t *testing.T)
 	}
 	prepare := func(options map[string]string, model, code string) {
 		t.Helper()
-		plan, failure := prepareExactResume(t.Context(), root, invocation{options: options}, &snapshot, core.ResumePlan{}, io.Discard)
+		plan, failure := prepareExactResume(t.Context(), root, invocation{options: options}, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{})
 		if code != "" {
 			if failure == nil || failure.Code != code || plan.command.Path != "" {
 				t.Fatalf("prepare %v = %+v and %v, want %s", options, plan.command, failure, code)
@@ -499,7 +500,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	}
 	run := func(inv invocation, path string, args []string) ports.ProcessSpec {
 		t.Helper()
-		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{}, io.Discard)
+		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{})
 		if failure != nil || plan.command.Path != path || !slices.Equal(plan.command.Args, args) {
 			t.Fatalf("resume launch = %+v, failure = %+v", plan.command, failure)
 		}
@@ -526,7 +527,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	snapshot.ReplayPreset.Executable = "./fixture-wrapper"
 	run(invocation{}, dir+"/./fixture-wrapper", []string{"--resume", session, "--model", presetModel, "--effort", effort})
 	snapshot.ReplayPreset.Executable = "./missing-wrapper"
-	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard); failure == nil || failure.Code != "LAUNCH_FAILED" {
+	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{}); failure == nil || failure.Code != "LAUNCH_FAILED" {
 		t.Fatalf("missing saved executable fallback: %+v", failure)
 	}
 	snapshot.LaunchPreset = &core.ResumeLaunchPreset{

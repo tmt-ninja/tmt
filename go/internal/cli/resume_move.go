@@ -119,7 +119,7 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	if app.launch == nil {
 		return fail(switchLaunchUnavailable())
 	}
-	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr)
+	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr, app.providers)
 	if failure != nil {
 		return fail(failure)
 	}
