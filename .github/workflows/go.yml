@@ -311,22 +311,63 @@ jobs:
               cargo build --locked --offline -p tmt-adapters --example storage-probe
               cp target/debug/examples/storage-probe /parity-bin/storage-probe-native
             '
-      - name: Build the native Colab binary for release fixtures
+      - name: Build native extension and Herdr fixtures
         working-directory: .
         run: |
-          # extension-install.test.ts packs release fixtures from
-          # rust/target/debug/tmt-colab (support/native-artifact.ts), which the
-          # shared E2E image does not build. Build it from the same locked
-          # native-tests stage and mount it there for both arms.
+          set -euo pipefail
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
-          mkdir -p "$RUNNER_TEMP/tmt-go-parity/fixtures"
+          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
+          mkdir -p "$fixtures/native-release-fixture"
           docker run --rm \
-            --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/fixtures,target=/fixtures" \
+            --mount "type=bind,source=$fixtures,target=/fixtures" \
             "$image" sh -eu -c '
-              cargo build --locked -p tmt-colab
-              cp target/debug/tmt-colab /fixtures/tmt-colab
+              cargo build --locked -p tmt-colab -p tmt-digest -p tmt-driver-herdr --bins
+              cp target/debug/tmt-colab target/debug/tmt-digest /fixtures/
+              cp target/debug/tmt-driver-herdr /fixtures/native-release-fixture/
             '
-          test -x "$RUNNER_TEMP/tmt-go-parity/fixtures/tmt-colab"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Prepare the pinned fixture toolchain
+        working-directory: .
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.0 --profile minimal
+          printf 'RUSTUP_TOOLCHAIN=1.97.0\n' >> "$GITHUB_ENV"
+      - name: Inject the synthetic alpha installation fixture
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+      - name: Build the synthetic alpha CLI in the native test image
+        working-directory: .
+        run: |
+          set -euo pipefail
+          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture"
+          expected=$(node -pe 'require(process.argv[1]).version' "$RUNNER_TEMP/release-version-state.json")
+          docker run --rm --network none \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/rust/Cargo.toml,target=/native/rust/Cargo.toml,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/rust/Cargo.lock,target=/native/rust/Cargo.lock,readonly" \
+            --mount "type=bind,source=$fixtures,target=/fixtures" \
+            "$image" sh -eu -c '
+              cargo build --locked --offline -p tmt-cli --bin tmt
+              test "$(target/debug/tmt --version)" = "$1"
+              cp target/debug/tmt /fixtures/
+            ' fixture "$expected"
+      - name: Verify the synthetic alpha fixture source gate
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
+      - name: Restore development sources and expose offline Cargo metadata inputs
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock
+          git diff --exit-code HEAD --
+          cargo_path=$(rustup which cargo)
+          printf 'PARITY_RUST_TOOLCHAIN=%s\n' "$(dirname "$(dirname "$cargo_path")")" >> "$GITHUB_ENV"
+          printf 'PARITY_CARGO_REGISTRY=%s\n' "${CARGO_HOME:-$HOME/.cargo}/registry" >> "$GITHUB_ENV"
       - name: Run unchanged TypeScript cases on both executables
         working-directory: .
         run: |
@@ -530,6 +571,9 @@ jobs:
                   ("test/native/legacy-extension-skills.test.ts", "preserves historical links on install, refresh and default uninstall (dangling=true)"),
                   ("test/native/extension-install.test.ts", "is reported when Ops is installed beside it and nothing of it is touched"),
                   ("test/native/extension-install.test.ts", "retains successful activation and one restart hint with a skill warning"),
+                  ("test/native/extension-install.test.ts", "keeps independent official product pins and leaves retired Office bytes untouched"),
+                  ("test/native/extension-install.test.ts", "requires interactive approval even for --yes at a human TTY, preserves decline, and applies only the reviewed scopes"),
+                  ("test/native/extension-install.test.ts", "keeps the extension installed when its skills cannot be published"),
                   ("test/native/extension-install.test.ts", "keeps exact published selection consented and refuses a downgrade before changing an installed release"),
                   ("test/native/extension-install.test.ts", "offers every registered official extension independently of release activation"),
                   ("test/native/extension-install.test.ts", "installs and upgrades remote without starting it or modifying its private state"),
@@ -729,16 +773,32 @@ jobs:
                   pattern = "(?:" + "|".join(re.escape(title).replace(r"\ ", " ") for _, title in selected) + ")$"
                   log = reports / f"{name}.log"
                   print(f"Running {name}: {len(selected)} selected cases", flush=True)
+                  native_options = []
+                  command = ["pnpm"]
+                  if suite == "native":
+                      # Root owns the disposable fixture trees, but must obey
+                      # their chmod denials. Installation also reads the
+                      # reviewed workspace version through Cargo metadata.
+                      native_options = [
+                          "--cap-drop", "DAC_OVERRIDE", "--cap-drop", "DAC_READ_SEARCH",
+                          "--mount", f"type=bind,source={os.environ['PARITY_RUST_TOOLCHAIN']},target=/parity-rust,readonly",
+                          "--mount", f"type=bind,source={os.environ['PARITY_CARGO_REGISTRY']},target=/parity-cargo/registry,readonly",
+                          "--env", "CARGO_HOME=/parity-cargo",
+                          "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture'},target=/workspace/rust/target/debug/native-release-fixture,readonly",
+                          "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-digest'},target=/workspace/rust/target/debug/tmt-digest,readonly",
+                      ]
+                      command = ["sh", "-eu", "-c", 'export PATH="/parity-rust/bin:$PATH"; exec pnpm "$@"', "parity"]
                   with log.open("w") as stream:
                       result = subprocess.run([
                           "docker", "run", "--rm", "--init", "--network", "none",
+                          *native_options,
                           "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
                           "--mount", f"type=bind,source={reports},target=/parity-reports",
                           "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
                           "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
                           "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",
                           "--workdir", project, image, "env", "-u", "TMUX", "-u", "TMUX_PANE",
-                          "pnpm", "exec", "vp", "test", "run", "--config", f"test/{suite}/vitest.config.ts",
+                          *command, "exec", "vp", "test", "run", "--config", f"test/{suite}/vitest.config.ts",
                           *files, "-t", pattern, "--reporter=json", f"--outputFile=/parity-reports/{name}.json",
                       ], stdout=stream, stderr=subprocess.STDOUT)
                   try:
