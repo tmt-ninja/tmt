@@ -3,7 +3,7 @@
 //! process in this chain; the nearest such pane is the caller's own.
 
 use super::{
-    CommandError, CommandFailure, CommandRequest, CommandRunner,
+    CommandError, CommandFailure, CommandRequest, CommandRunner, NativeText,
     ps::query_ps,
     runtime::{ProcessObservation, parse_process_observation},
 };
@@ -103,8 +103,23 @@ impl<'a> CallerSnapshot<'a> {
         })
     }
 
-    /// Only the driver recognizing this executable reads its argv.
+    /// Only the driver recognizing this executable reads its argv. A runner that reads
+    /// argv natively never spawns ps for it (#7366): the process's link is read before and
+    /// after, and must agree, so an exit or a reused pid mid-read refuses; a denied or
+    /// unreadable vector refuses too.
     pub(crate) fn arguments(&self, pid: u32) -> Result<String, AncestryError> {
+        let native = u64::from(pid);
+        let before = self.runner.process_link(native, self.deadline);
+        if let Some(read) = self.runner.process_argv(native, self.deadline) {
+            let NativeText::Read(argv) = read else {
+                return Err(AncestryError::Unavailable);
+            };
+            let after = self.runner.process_link(native, self.deadline);
+            if before.is_none() || before != after {
+                return Err(AncestryError::Unavailable);
+            }
+            return Ok(argv.join(" "));
+        }
         let output = query_ps(
             &self.runner,
             &[
@@ -160,6 +175,7 @@ pub fn command_chain<R: CommandRunner>(
         && let Some(link) = runner.process_link(u64::from(first), deadline)
         && let Some(name) = runner.process_name(u64::from(first), deadline)
     {
+        let name = native_name(Some(name))?;
         let (walked, _) =
             verified_native_walk(runner, u64::from(first), (link, Some(name)), deadline)?;
         return walked
@@ -253,6 +269,18 @@ fn native_link_chain<R: CommandRunner>(
 /// whether PID 1 ends it.
 type NativeWalk = (Vec<(u64, Option<String>)>, bool);
 
+/// The name a verified native walk keeps for one link. Another user's process (#7366) is
+/// named by nothing: an empty name no executable matcher accepts, so it never counts as a
+/// provider or a host, while its pid, parent and start are still verified. A runner that
+/// stops answering, or an unreadable name, fails the walk closed.
+fn native_name(read: Option<NativeText<String>>) -> Result<String, AncestryError> {
+    match read {
+        Some(NativeText::Read(name)) if !name.is_empty() => Ok(name),
+        Some(NativeText::Denied) => Ok(String::new()),
+        _ => Err(AncestryError::Unavailable),
+    }
+}
+
 /// One verified native walk: each link's pid, parent and start (and, when `first` came
 /// with a name, its command name) from one read; a parent never started after its child
 /// (a reused pid); and a second read of every link agreeing on all of them. A read that
@@ -270,11 +298,7 @@ fn verified_native_walk<R: CommandRunner>(
             .process_link(pid, deadline)
             .ok_or(AncestryError::Unavailable)?;
         let name = if named {
-            Some(
-                runner
-                    .process_name(pid, deadline)
-                    .ok_or(AncestryError::Unavailable)?,
-            )
+            Some(native_name(runner.process_name(pid, deadline))?)
         } else {
             None
         };
@@ -1489,6 +1513,8 @@ mod tests {
         links: NativeOnly,
         names: HashMap<u64, &'static str>,
         renamed: HashMap<u64, &'static str>,
+        denied: Vec<u64>,
+        argv: HashMap<u64, NativeText<Vec<String>>>,
         name_reads: RefCell<HashMap<u64, usize>>,
     }
     impl NamedNative {
@@ -1497,6 +1523,8 @@ mod tests {
                 links,
                 names: HashMap::from([(1000, "codex"), (900, "zsh"), (700, "tmux: server")]),
                 renamed: HashMap::new(),
+                denied: Vec::new(),
+                argv: HashMap::new(),
                 name_reads: RefCell::default(),
             }
         }
@@ -1505,16 +1533,29 @@ mod tests {
         fn process_link(&self, pid: u64, deadline: Instant) -> Option<ProcessLink> {
             self.links.process_link(pid, deadline)
         }
-        fn process_name(&self, pid: u64, _: Instant) -> Option<String> {
+        fn process_name(&self, pid: u64, _: Instant) -> Option<NativeText<String>> {
             let mut reads = self.name_reads.borrow_mut();
             let count = reads.entry(pid).or_default();
             *count += 1;
+            if self.denied.contains(&pid) {
+                return Some(NativeText::Denied);
+            }
             if *count > 1
                 && let Some(name) = self.renamed.get(&pid)
             {
-                return Some((*name).to_owned());
+                return Some(NativeText::Read((*name).to_owned()));
             }
-            self.names.get(&pid).map(|name| (*name).to_owned())
+            Some(self.names.get(&pid).map_or(NativeText::Unreadable, |name| {
+                NativeText::Read((*name).to_owned())
+            }))
+        }
+        fn process_argv(&self, pid: u64, _: Instant) -> Option<NativeText<Vec<String>>> {
+            Some(
+                self.argv
+                    .get(&pid)
+                    .cloned()
+                    .unwrap_or(NativeText::Unreadable),
+            )
         }
         fn execute(&self, request: CommandRequest<'_>) -> Result<CommandOutput, CommandError> {
             self.links.execute(request)
@@ -1564,11 +1605,75 @@ mod tests {
         assert!(unavailable(&NamedNative::new(reused)));
     }
 
+    /// #7366: another user's process (setuid `ps` could name it, a native read cannot) keeps
+    /// its verified link but no name, so it never matches an executable.
+    #[test]
+    fn a_denied_link_is_verified_but_named_by_nothing() {
+        let mut runner = NamedNative::new(NativeOnly::new(native_chain()));
+        runner.denied.push(700);
+        let chain = command_chain(&runner, 1000, soon()).unwrap();
+        assert_eq!(
+            chain,
+            [
+                (1000, "codex".to_owned()),
+                (900, "zsh".to_owned()),
+                (700, String::new())
+            ]
+        );
+        assert!(
+            chain
+                .iter()
+                .filter(|(_, name)| std::path::Path::new(name).file_name().is_some())
+                .all(|(pid, _)| *pid != 700)
+        );
+    }
+
+    /// #7366: a recognized executable's argv is read natively, with its link agreeing before
+    /// and after; a denied or unreadable vector refuses and never reads ps.
+    #[test]
+    fn caller_arguments_are_read_natively_and_fail_closed() {
+        let mut runner = NamedNative::new(NativeOnly::new(native_chain()));
+        runner.argv.insert(
+            1000,
+            NativeText::Read(vec!["codex".into(), "app-server".into()]),
+        );
+        runner.argv.insert(900, NativeText::Denied);
+        let snapshot = CallerSnapshot::capture(&runner, 1000, soon()).unwrap();
+        assert_eq!(snapshot.arguments(1000).unwrap(), "codex app-server");
+        for pid in [900, 700] {
+            assert!(matches!(
+                snapshot.arguments(pid),
+                Err(AncestryError::Unavailable)
+            ));
+        }
+        // The process exited or its pid was reused between the link reads.
+        let mut reused =
+            NamedNative::new(NativeOnly::new(native_chain()).then(1000, Some((900, 9_000, 0))));
+        reused
+            .argv
+            .insert(1000, NativeText::Read(vec!["codex".into()]));
+        let snapshot = CallerSnapshot {
+            runner: &reused,
+            chain: Vec::new(),
+            deadline: soon(),
+        };
+        assert!(matches!(
+            snapshot.arguments(1000),
+            Err(AncestryError::Unavailable)
+        ));
+    }
+
     /// On Linux the native name is what `ps -o comm=` prints for the same process, the
     /// 15-character kernel truncation included: both read `/proc/<pid>/comm`.
-    #[cfg(target_os = "linux")]
+    /// On macOS the native name is `argv[0]`, which is what `ps -o comm=` prints there; a
+    /// process of another user is named by nothing natively and checked to be one (#7366).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    fn linux_native_names_match_ps_comm_on_a_live_chain() {
+    fn native_names_match_ps_comm_on_a_live_chain() {
+        fn own_uid() -> String {
+            let output = std::process::Command::new("id").arg("-u").output().unwrap();
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        }
         let runner = crate::process::UnixCommandRunner;
         let first = std::process::id();
         let native = command_chain(&runner, first, soon()).unwrap();
@@ -1579,7 +1684,8 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         let output = std::process::Command::new("ps")
-            .args(["-o", "pid=,comm=", "-p", &pids])
+            .args(["-ww", "-o", "pid=,uid=,comm=", "-p", &pids])
+            .env("LC_ALL", "C")
             .output()
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
@@ -1588,13 +1694,17 @@ mod tests {
                 .lines()
                 .find(|line| line.split_whitespace().next() == Some(&pid.to_string()))
                 .unwrap_or_else(|| panic!("{pid} not in ps"));
-            let comm = row
-                .trim_start()
-                .split_once(char::is_whitespace)
-                .unwrap()
-                .1
-                .trim();
+            let rest = row.trim_start();
+            let rest = rest[rest.find(char::is_whitespace).unwrap()..].trim_start();
+            let uid_end = rest.find(char::is_whitespace).unwrap();
+            let (uid, comm) = (&rest[..uid_end], rest[uid_end..].trim());
+            if name.is_empty() {
+                // Denied natively: only another user's process may be, and setuid ps names it.
+                assert_ne!(uid, own_uid(), "{pid} {comm}");
+                continue;
+            }
             assert_eq!(comm, name, "{pid}");
+            #[cfg(target_os = "linux")]
             assert!(name.chars().count() <= 15, "{name}");
         }
     }

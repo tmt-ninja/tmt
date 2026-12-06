@@ -572,10 +572,12 @@ contract owns the shape and sources.
   setup, detection, skill targets, launch, runtime registration and caller recognition.
   The optional `DriverDefinition.identify_caller` callback is independent of the
   launch/lifecycle `Runtime` bundle; the registry remains its only dispatch owner.
-  Caller observers share one ancestry snapshot and deadline. Exactly one recognized
-  driver can supply evidence for host verification. Multiple claimants, including
-  a dedicated caller alongside a shared one, fence implicit identity in either
-  registration order. All-unsupported leaves generic host verification available.
+  Caller observers share one ancestry snapshot and deadline. Its names and argv are read
+  natively (#7366); another user's process is verified but named by nothing, so a provider
+  running as another uid above the hook (for example via `sudo`) is not recognized.
+  Exactly one recognized driver can supply evidence for host verification. Multiple
+  claimants, including a dedicated caller alongside a shared one, fence implicit identity
+  in either registration order. All-unsupported leaves generic host verification available.
   Session discovery and explicit binding accept one valid driver marker only when
   every other driver reports absence. A malformed marker names the refusing driver
   even alongside valid coordinates; multiple valid sessions also refuse admission.
