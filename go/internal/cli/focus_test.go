@@ -443,9 +443,27 @@ func TestFocusRefusesStaleOrUnattachedAsNative(t *testing.T) {
 	}
 	w.attach("t")
 	before = w.views()
-	focusError(t, w.call(worker, focusCall{Args: []string{"focus", "--client"}, NoPane: true}), "HOST_UNSUPPORTED")
+	// Native selects the most recently active client in this session, with
+	// the last row winning ties. Reporting it must leave both views intact.
+	var client, pane string
+	var latest uint64
+	for line := range strings.SplitSeq(w.tmuxText("list-clients", "-t", "t", "-F", "#{client_name}|#{pane_id}|#{client_activity}"), "\n") {
+		fields := strings.Split(line, "|")
+		if len(fields) != 3 {
+			t.Fatalf("invalid client evidence: %q", line)
+		}
+		activity, _ := strconv.ParseUint(fields[2], 10, 64)
+		if client == "" || activity >= latest {
+			client, pane, latest = fields[0], fields[1], activity
+		}
+	}
+	if len(before) != 2 || client == "" || pane == "" {
+		t.Fatalf("want two attached clients and a selected pane: views=%v client=%q pane=%q", before, client, pane)
+	}
+	focusSuccess(t, w.call(worker, focusCall{Args: []string{"focus", "--client"}, NoPane: true}),
+		`{"client":`+focusJSON(client)+`,"pane":`+focusJSON(pane)+`}`)
 	if !maps.Equal(w.views(), before) {
-		t.Fatal("ambiguous key job changed a client view")
+		t.Fatal("reporting the invoking client changed a client view")
 	}
 }
 
@@ -523,6 +541,25 @@ func TestFocusUsageMatchesNativeDiagnostics(t *testing.T) {
 		_, failure := parse(append([]string{"focus"}, test.args...))
 		if failure == nil || failure.Message != test.want {
 			t.Errorf("focus %v = %v, want %q", test.args, failure, test.want)
+		}
+	}
+}
+
+func TestFocusCallerKeepsTmuxSessionWithOrWithoutPane(t *testing.T) {
+	for _, pane := range []string{"%2", ""} {
+		caller, ok := focusCaller(func(key string) (string, bool) {
+			switch key {
+			case "TMUX":
+				return "/private/fixture.sock,123,7", true
+			case "TMUX_PANE":
+				return pane, pane != ""
+			default:
+				return "", false
+			}
+		})
+		if !ok || caller.Socket != "/private/fixture.sock" || caller.ServerPID != 123 ||
+			caller.PaneID != pane || caller.SessionID != "$7" {
+			t.Fatalf("pane %q: caller = %+v, verified claim = %t", pane, caller, ok)
 		}
 	}
 }

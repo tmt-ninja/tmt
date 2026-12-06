@@ -231,6 +231,24 @@ func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.
 		}
 		return result, nil
 	}
+	// Native write.rs: leads, focus and plan configuration (#4892), the lead list Ops publishes.
+	if mutation, approval, ok := orchestration.DecodeConfigWrite(input); ok {
+		if fault := s.open(ctx); fault != nil {
+			return nil, fault
+		}
+		if approval == nil {
+			result, failure := orchestration.PreviewConfig(ctx, s.store, mutation, now)
+			if failure != nil {
+				return nil, orchConfigWriteFault(failure)
+			}
+			return result, nil
+		}
+		result, failure := orchestration.ApplyConfig(ctx, s.store, mutation, *approval, func() uint64 { return uint64(time.Now().UnixMilli()) })
+		if failure != nil {
+			return nil, orchConfigWriteFault(failure)
+		}
+		return result, nil
+	}
 	query, ok := orchestration.DecodeJobWrite(input)
 	if !ok {
 		return nil, invalid()

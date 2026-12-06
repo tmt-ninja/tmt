@@ -26,8 +26,8 @@ type TmuxCaller struct {
 	Socket    string
 	ServerPID uint64
 	PaneID    string
-	// SessionID is the exact $ID parsed from TMUX. It serves key jobs
-	// whose invocation has no TMUX_PANE.
+	// SessionID is the exact $ID parsed from TMUX, used when the
+	// invoking pane has no session or the invocation has no pane.
 	SessionID string
 }
 
@@ -45,25 +45,30 @@ func (c Client) InvokerClient(ctx context.Context, claim TmuxCaller) (ClientView
 	if claim.ServerPID == 0 {
 		return ClientView{}, ErrInvokerClient
 	}
-	if claim.PaneID == "" {
-		if !prefixedNumber(claim.SessionID, '$') {
+	session := claim.SessionID
+	if claim.PaneID != "" {
+		if !validPane(claim.PaneID) {
 			return ClientView{}, ErrInvokerClient
 		}
-		return c.readClient(ctx, claim.Socket, claim.ServerPID, func(view ClientView) bool {
-			return view.SessionID == claim.SessionID
-		})
+		raw, err := c.run(ctx, claim.Socket, bindingOptionLimit, nil,
+			"display-message", "-p", "-t", claim.PaneID, "#{session_id}")
+		if err != nil {
+			return ClientView{}, err
+		}
+		if observed := strings.TrimSpace(raw); observed != "" {
+			pane, err := c.invokerPane(ctx, claim)
+			if err != nil || pane.SessionID != observed {
+				return ClientView{}, ErrInvokerClient
+			}
+			session = observed
+		}
 	}
-	pane, err := c.invokerPane(ctx, claim)
-	if err != nil {
-		return ClientView{}, err
-	}
-	view, err := c.readClient(ctx, claim.Socket, claim.ServerPID, func(view ClientView) bool {
-		return view.SessionID == pane.SessionID
-	})
-	if err != nil || view.PaneID != pane.Pane.PaneID || view.WindowID != pane.WindowID {
+	if !prefixedNumber(session, '$') {
 		return ClientView{}, ErrInvokerClient
 	}
-	return view, nil
+	return c.readClient(ctx, claim.Socket, claim.ServerPID, true, func(view ClientView) bool {
+		return view.SessionID == session
+	})
 }
 
 func (c Client) invokerPane(ctx context.Context, claim TmuxCaller) (PaneSnapshot, error) {
@@ -96,18 +101,19 @@ func (c Client) paneSnapshot(ctx context.Context, pane ports.PaneRef) (PaneSnaps
 	return observation.Candidates[0], nil
 }
 
-func (c Client) readClient(ctx context.Context, socket string, serverPID uint64, pick func(ClientView) bool) (ClientView, error) {
-	format := fields("client_name", "client_tty", "client_pid", "session_id", "window_id", "pane_id", "socket_path", "pid")
+func (c Client) readClient(ctx context.Context, socket string, serverPID uint64, latest bool, pick func(ClientView) bool) (ClientView, error) {
+	format := fields("client_name", "client_tty", "client_pid", "session_id", "window_id", "pane_id", "socket_path", "pid", "client_activity", "client_control_mode")
 	found, err := c.run(ctx, socket, evidenceMaxBytes, nil, "list-clients", "-F", format)
 	if err != nil {
 		return ClientView{}, err
 	}
 	view := ClientView{}
+	var lastActivity uint64
 	for line := range strings.SplitSeq(strings.TrimSuffix(found, "\n"), "\n") {
 		if line == "" {
 			continue
 		}
-		row, valid := decodeRow(line, 8)
+		row, valid := decodeRow(line, 10)
 		if !valid || row[6] != socket || serverPID != 0 && row[7] != strconv.FormatUint(serverPID, 10) {
 			return ClientView{}, ErrInvokerClient
 		}
@@ -117,13 +123,22 @@ func (c Client) readClient(ctx context.Context, socket string, serverPID uint64,
 		if !pick(item) {
 			continue
 		}
-		// More than one match, including a control client, is ambiguous.
-		if view.Name != "" || item.Name == "" || !filepath.IsAbs(item.TTY) ||
+		// A piped control client has no TTY; tmux names it from its own PID.
+		control := row[9] == "1" && item.TTY == "" && item.Name == "client-"+strconv.FormatUint(pid, 10)
+		// An exact-client reread still requires one unique match.
+		if !latest && view.Name != "" || item.Name == "" || (!filepath.IsAbs(item.TTY) && !control) ||
 			strings.ContainsFunc(item.Name, unicode.IsControl) || strings.ContainsFunc(item.TTY, unicode.IsControl) ||
 			!prefixedNumber(item.SessionID, '$') || !prefixedNumber(item.WindowID, '@') || !validPane(item.PaneID) || pidErr != nil || pid == 0 {
 			return ClientView{}, ErrInvokerClient
 		}
-		view = item
+		activity, err := strconv.ParseUint(row[8], 10, 64)
+		if err != nil {
+			activity = 0
+		}
+		// Native invoker_client uses the last row in an activity tie.
+		if view.Name == "" || activity >= lastActivity {
+			view, lastActivity = item, activity
+		}
 	}
 	if view.Name == "" {
 		return ClientView{}, ErrInvokerClient
@@ -219,7 +234,7 @@ func (c Client) verifyUnsharedFocus(ctx context.Context, expected ClientView, ta
 }
 
 func (c Client) clientAfter(ctx context.Context, expected ClientView) (ClientView, error) {
-	after, err := c.readClient(ctx, expected.Socket, 0, func(view ClientView) bool {
+	after, err := c.readClient(ctx, expected.Socket, 0, false, func(view ClientView) bool {
 		return view.Name == expected.Name && view.TTY == expected.TTY && view.Process.PID == expected.Process.PID
 	})
 	if err != nil || after.Process != expected.Process {
@@ -275,6 +290,10 @@ func (c Client) SwapInto(ctx context.Context, claim TmuxCaller, expected ClientV
 	if claim.PaneID == target.Pane.PaneID {
 		return SwapResult{}, ErrNoNeighbour
 	}
+	callerPane, err := c.invokerPane(ctx, claim)
+	if err != nil {
+		return SwapResult{}, err
+	}
 	current, err := c.checkFocus(ctx, claim, expected, target)
 	if err != nil {
 		return SwapResult{}, err
@@ -294,8 +313,8 @@ func (c Client) SwapInto(ctx context.Context, claim TmuxCaller, expected ClientV
 	result := SwapResult{Target: current.Pane.PaneID, Neighbour: next, Already: next == current.Pane.PaneID}
 	if !result.Already {
 		neighbour, err := c.paneSnapshot(ctx, ports.PaneRef{Server: claim.Socket, PaneID: next})
-		if err != nil || neighbour.Server != current.Server || neighbour.WindowID != expected.WindowID ||
-			neighbour.SessionID != expected.SessionID {
+		if err != nil || neighbour.Server != current.Server || neighbour.WindowID != callerPane.WindowID ||
+			neighbour.SessionID != callerPane.SessionID {
 			return SwapResult{}, ErrFocusChanged
 		}
 		if again, err := read(); err != nil || again != text {
