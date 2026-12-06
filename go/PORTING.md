@@ -135,6 +135,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `hook_queue_bootstrap.go:openHookSQLite` | `NoFollow` | `storage/hook_queue.rs::HookQueue::connect`: `READ_WRITE, NO_MUTEX, NOFOLLOW`. |
   | `hook_queue.go:HookQueueHasPending` | `NoFollow` | `storage/hook_queue.rs::HookQueue::has_pending`: `READ_ONLY, NO_MUTEX, NOFOLLOW`, at zero busy timeout. |
   | `hook_capture_prepare.go:OpenExistingCapture` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go uses it for bounded provider callbacks and queued diagnostic writes. |
+  | `codex_thread_index.go:ReadCodexThreadRollout` | `NoFollow` | `drivers/codex/caller_session.rs::indexed_path`: `READ_ONLY, NOFOLLOW, URI` with `mode=ro&readonly_shm=1`, at zero busy timeout, after refusing a linked database or WAL without shared memory. |
   | `hook_capture_prepare.go:openHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
   | `hook_capture_prepare.go:readCaptureSnapshot` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare` and `CaptureEvent::follow_up_context`: `READ_ONLY`, with stock VFS and close policy. |
   | `compaction.go:compactionDSN` | `NoCheckpointOnClose` | `storage/compaction.rs::compact_with`: `READ_WRITE` with no create, zero busy timeout, then `NO_CKPT_ON_CLOSE`. |
