@@ -84,7 +84,7 @@ func (r driverListReport) Human(w io.Writer) error {
 			mark = clistyle.MarkFailed
 		}
 		cells := []clistyle.Cell{
-			{Text: mark.Symbol(), Token: mark.Token()}, {Text: entry.Name}, {Text: version},
+			{Text: mark.Glyph(clistyle.CurrentGlyphs()), Token: mark.Token()}, {Text: entry.Name}, {Text: version},
 			{Text: entry.State}, {Text: clistyle.HomePath(entry.Path, r.userHome)},
 		}
 		if entry.Reason == nil {

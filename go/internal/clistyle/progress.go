@@ -201,11 +201,11 @@ func (p *Progress) mark(state ProgressState) (string, Token) {
 		}
 		return "⠹", TokenAccent
 	case ProgressDone:
-		return MarkDone.Symbol(), MarkDone.Token()
+		return MarkDone.Glyph(CurrentGlyphs()), MarkDone.Token()
 	case ProgressFailed:
-		return MarkFailed.Symbol(), MarkFailed.Token()
+		return MarkFailed.Glyph(CurrentGlyphs()), MarkFailed.Token()
 	case ProgressWarning:
-		return MarkWarning.Symbol(), MarkWarning.Token()
+		return MarkWarning.Glyph(CurrentGlyphs()), MarkWarning.Token()
 	default:
 		return "·", TokenDim
 	}

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -42,12 +43,17 @@ func TestNpmForegroundRechecksExactLauncherAndUniqueImmediateChild(t *testing.T)
 		argv0         string
 		reusedPID     string
 		want          int
+		// refused is the native #7359 refusal step, when the evidence can
+		// never become the selected launcher (launch_process.rs tests
+		// unproved_interpreter_refuses_without_reobserving and
+		// straddled_exec_refuses_a_changed_incarnation_or_wrong_shim).
+		refused string
 	}{
 		{name: "exact", commandPath: "node", want: 40},
 		{name: "absolute node path exceeds Darwin comm column width", commandPath: "/private/fixture/long-installation/bin/node", want: 40},
-		{name: "forged node argv with a different executable", commandPath: "/private/fixture/different/bin/sh", argv0: "node"},
+		{name: "forged node argv with a different executable", commandPath: "/private/fixture/different/bin/sh", argv0: "node", refused: "comm_mismatch"},
 		{name: "second child appears", newChild: true},
-		{name: "launcher argv changes", changedScript: true},
+		{name: "launcher argv changes", changedScript: true, refused: "node_argv_recheck"},
 		{name: "intermediate PID is recycled", reusedPID: "15"},
 		{name: "owner PID is recycled", reusedPID: "20"},
 		{name: "provider PID is recycled", reusedPID: "40"},
@@ -91,6 +97,13 @@ func TestNpmForegroundRechecksExactLauncherAndUniqueImmediateChild(t *testing.T)
 				return ports.Bounded{Stdout: []byte("Sat Jan 1 00:00:00 2000 S\n")}
 			})}
 			got, err := shim.ProveForeground(t.Context(), observer, identity, binding, probe, owner, launcher)
+			var refusal *NpmForegroundRefusal
+			if tc.refused != "" {
+				if !errors.As(err, &refusal) || refusal.Step != tc.refused || got.Incarnation.PID != 0 {
+					t.Fatalf("foreground = %+v, error = %v; want refusal at %s", got, err, tc.refused)
+				}
+				return
+			}
 			if err != nil || got.Incarnation.PID != tc.want {
 				t.Fatalf("foreground = %+v, error = %v", got, err)
 			}
