@@ -215,6 +215,67 @@ pub fn command_chain<R: CommandRunner>(
     Err(AncestryError::Unavailable)
 }
 
+/// The chain from native link reads alone: each link's pid, parent and start from one read,
+/// a parent never started after its child (a reused pid), and a second read of every link
+/// agreeing on all three. A read that fails, disagrees or sees a process that is not live
+/// fails closed; it is never completed with ps. PID 1 ends the chain unread.
+fn native_link_chain<R: CommandRunner>(
+    runner: &R,
+    first: u64,
+    first_link: ProcessLink,
+    deadline: Instant,
+) -> Result<Vec<u64>, AncestryError> {
+    let mut links: Vec<(u64, ProcessLink)> = Vec::new();
+    let (mut pid, mut link) = (first, first_link);
+    let mut init = false;
+    for _ in 0..MAX_DEPTH {
+        if pid <= 1 || pid > MAX_JS_SAFE_INTEGER || links.iter().any(|(seen, _)| *seen == pid) {
+            return Err(AncestryError::Unavailable);
+        }
+        if Instant::now() >= deadline {
+            return Err(timeout());
+        }
+        if !matches!(
+            link.observation,
+            ProcessObservation::Live(_) | ProcessObservation::Stopped(_)
+        ) {
+            return Err(AncestryError::Unavailable);
+        }
+        if let Some((_, child)) = links.last()
+            && link.start.later_than(child.start)
+        {
+            return Err(AncestryError::Unavailable);
+        }
+        let parent = link.parent;
+        links.push((pid, link));
+        match parent {
+            0 => break,
+            1 => {
+                init = true;
+                break;
+            }
+            _ => {}
+        }
+        pid = parent;
+        link = runner
+            .process_link(pid, deadline)
+            .ok_or(AncestryError::Unavailable)?;
+    }
+    if !init && links.last().is_none_or(|(_, link)| link.parent != 0) {
+        return Err(AncestryError::Unavailable);
+    }
+    for (pid, link) in &links {
+        if runner.process_link(*pid, deadline).as_ref() != Some(link) {
+            return Err(AncestryError::Unavailable);
+        }
+    }
+    let mut chain: Vec<u64> = links.into_iter().map(|(pid, _)| pid).collect();
+    if init {
+        chain.push(1);
+    }
+    Ok(chain)
+}
+
 fn native_chain_pids<R: CommandRunner>(
     runner: &R,
     first: u64,
@@ -302,6 +363,13 @@ pub fn chain<R: CommandRunner>(
     first: u64,
     deadline: Instant,
 ) -> Result<Vec<u64>, AncestryError> {
+    // A runner that reads links natively proves the chain with no subprocess (#6705); only a
+    // runner with no native link read uses ps.
+    if first > 1
+        && let Some(link) = runner.process_link(first, deadline)
+    {
+        return native_link_chain(runner, first, link, deadline);
+    }
     if let Some(pids) = native_chain_pids(runner, first, deadline) {
         return batched_chain(runner, &pids, first, deadline);
     }
@@ -443,12 +511,21 @@ pub(crate) fn pinned_chain_through<R: CommandRunner>(
     read_pinned_chain(runner, first, Some(endpoint), deadline)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Pinned-chain reads started on this thread: plain [`chain`] reads native links too, so
+    /// a test that a path reads no pinned chain counts these, not link reads.
+    pub(crate) static PINNED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn read_pinned_chain<R: CommandRunner>(
     runner: &R,
     first: u64,
     endpoint: Option<u64>,
     deadline: Instant,
 ) -> Result<PinnedChain, AncestryError> {
+    #[cfg(test)]
+    PINNED_READS.with(|reads| reads.set(reads.get() + 1));
     let mut links: Vec<PinnedLink> = Vec::new();
     let mut pid = first;
     for _ in 0..MAX_DEPTH {
@@ -1240,5 +1317,114 @@ mod tests {
             AncestryError::Command(command).to_string(),
             "The process ancestry probe could not be cleaned up."
         );
+    }
+
+    /// #6705: native links walk and verify the chain with no subprocess. Under load a `ps`
+    /// spawn in a hook's caller discovery spent most of the hook budget.
+    struct NativeOnly {
+        tree: Tree,
+        /// Reads of each pid; `second` answers a pid's second and later reads.
+        second: HashMap<u64, Option<(u64, u64, u32)>>,
+        reads: RefCell<HashMap<u64, usize>>,
+    }
+    impl NativeOnly {
+        fn new(tree: Tree) -> Self {
+            Self {
+                tree,
+                second: HashMap::new(),
+                reads: RefCell::default(),
+            }
+        }
+        fn then(mut self, pid: u64, link: Option<(u64, u64, u32)>) -> Self {
+            self.second.insert(pid, link);
+            self
+        }
+    }
+    impl CommandRunner for NativeOnly {
+        fn process_link(&self, pid: u64, deadline: Instant) -> Option<ProcessLink> {
+            let mut reads = self.reads.borrow_mut();
+            let count = reads.entry(pid).or_default();
+            *count += 1;
+            if *count > 1
+                && let Some(again) = self.second.get(&pid)
+            {
+                let (parent, seconds, micros) = (*again)?;
+                return Some(ProcessLink {
+                    observation: ProcessObservation::Live(
+                        ProcessIncarnation::new(pid, &format!("native {seconds}")).unwrap(),
+                    ),
+                    parent,
+                    start: StartOrder::precise(seconds, micros),
+                });
+            }
+            self.tree.process_link(pid, deadline)
+        }
+        fn execute(&self, _: CommandRequest<'_>) -> Result<CommandOutput, CommandError> {
+            panic!("available native evidence must not launch ps");
+        }
+    }
+
+    fn native_chain() -> Tree {
+        Tree::default()
+            .native(1000, 900, 4_000, 0)
+            .native(900, 700, 3_000, 0)
+            .native(700, 1, 2_000, 0)
+    }
+
+    #[test]
+    fn native_links_build_the_chain_without_a_subprocess() {
+        let runner = NativeOnly::new(native_chain());
+        assert_eq!(chain(&runner, 1000, soon()).unwrap(), [1000, 900, 700, 1]);
+        // Every link was read twice: the walk, then the agreement check.
+        assert!(runner.reads.borrow().values().all(|reads| *reads == 2));
+        // A parent that started in the same instant as its child is in order.
+        let same = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 5)
+                .native(900, 1, 4_000, 5),
+        );
+        assert_eq!(chain(&same, 1000, soon()).unwrap(), [1000, 900, 1]);
+    }
+
+    #[test]
+    fn a_native_chain_that_cannot_be_verified_fails_closed_without_ps() {
+        let unavailable = |runner: &NativeOnly| {
+            matches!(chain(runner, 1000, soon()), Err(AncestryError::Unavailable))
+        };
+        // A parent that started after its child is a reused pid, not the parent.
+        let reused = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 0)
+                .native(900, 700, 4_000, 1)
+                .native(700, 1, 2_000, 0),
+        );
+        assert!(unavailable(&reused));
+        // A mid-chain native read that fails is never completed by ps.
+        let missing = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 0)
+                .native(700, 1, 2_000, 0),
+        );
+        assert!(unavailable(&missing));
+        // A link reparented between the walk and the second read.
+        assert!(unavailable(
+            &NativeOnly::new(native_chain()).then(900, Some((500, 3_000, 0)))
+        ));
+        // A link whose start changed: another process now holds the pid.
+        assert!(unavailable(
+            &NativeOnly::new(native_chain()).then(700, Some((1, 2_500, 0)))
+        ));
+        // A link that is gone at the second read.
+        assert!(unavailable(
+            &NativeOnly::new(native_chain()).then(1000, None)
+        ));
+        // A zombie on the chain is not a live ancestor.
+        let zombie = NativeOnly::new(
+            Tree::default()
+                .native(1000, 900, 4_000, 0)
+                .zombie(900, 700, 3_000)
+                .native(700, 1, 2_000, 0),
+        );
+        assert!(unavailable(&zombie));
     }
 }
