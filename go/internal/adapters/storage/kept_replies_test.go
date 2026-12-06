@@ -167,3 +167,75 @@ func TestRemoveKeptReplyIsOwnerScopedAndRetainsOtherPins(t *testing.T) {
 	remove(bindingOwnerID, string(keptRequestID), false)
 	requireNoNoticeWrites(t, store, before)
 }
+
+// Native storage/requests/kept.rs add_kept_reply (#7071): keep an answer already received.
+func TestAddKeptReplyKeepsReceivedAnswersUnderTheNativeRules(t *testing.T) {
+	parallelStorageFixture(t)
+	store, body := keptReplyFixture(t)
+	ctx := t.Context()
+	add := func(owner core.IdentityID, key string, want core.KeptReplyAddOutcome) *core.KeptReplyItem {
+		t.Helper()
+		got, err := store.AddKeptReply(ctx, owner, key, keptAtMs)
+		if err != nil || got.Outcome != want || (want == core.KeptReplyAdded) != (got.Item != nil) {
+			t.Fatalf("add %s for %s = %+v, %v, want %s", key, owner, got, err, want)
+		}
+		return got.Item
+	}
+	// Already kept: the existing item comes back unchanged.
+	if item := add(bindingOwnerID, string(keptRequestID), core.KeptReplyAdded); item.Source != core.KeptReplyRequest ||
+		item.Excerpt != strings.Repeat("猫", 160) {
+		t.Fatalf("existing item = %+v", item)
+	}
+	add(bindingOwnerID, string(keptOtherID), core.KeptReplyAddNotYours)
+	add(bindingOwnerID, "req_abcdef00-0000-4000-8000-000000000009", core.KeptReplyAddNotFound)
+	add(bindingOwnerID, "rsp_9", core.KeptReplyAddNotFound)
+
+	// A removed request final is kept again.
+	if removed, err := store.RemoveKeptReply(ctx, bindingOwnerID, string(keptRequestID)); err != nil || !removed {
+		t.Fatalf("remove = %t, %v", removed, err)
+	}
+	add(bindingOwnerID, string(keptRequestID), core.KeptReplyAdded)
+	if detail, err := store.ReadKeptReply(ctx, bindingOwnerID, string(keptRequestID)); err != nil || detail == nil ||
+		detail.Text != body {
+		t.Fatalf("re-kept detail = %+v, %v", detail, err)
+	}
+
+	// A live direct terminal final nobody's request answers is pinned for the person.
+	if item := add(bindingOwnerID, "rsp_2", core.KeptReplyAdded); item.Source != core.KeptReplyTerminal {
+		t.Fatalf("terminal item = %+v", item)
+	}
+	var pinned string
+	if err := store.db.QueryRowContext(ctx, "SELECT kept_owner_identity_id FROM recent_responses WHERE sequence=2").
+		Scan(&pinned); err != nil || pinned != string(bindingOwnerID) {
+		t.Fatalf("terminal pin owner = %q, %v", pinned, err)
+	}
+
+	// A request of the person's with no answer yet.
+	service := NewRequestService(store, &requestClock{ms: keptAtMs})
+	unanswered := core.RequestID("req_abcdef00-0000-4000-8000-000000000004")
+	in := inboxRequest(unanswered)
+	owner, member := bindingOwnerID, bindingOtherID
+	in.Originator.IdentityID = &owner
+	in.Route.Recipient, in.Recipient = &member, &member
+	if _, err := service.Enqueue(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	add(bindingOwnerID, string(unanswered), core.KeptReplyAddNoAnswer)
+
+	// The 64 budget is shared with every other pin and pending keep.
+	if removed, err := store.RemoveKeptReply(ctx, bindingOwnerID, string(keptRequestID)); err != nil || !removed {
+		t.Fatalf("remove = %t, %v", removed, err)
+	}
+	for sequence := 10; sequence < 10+keptReplyBudget; sequence++ {
+		editResumeFixture(t, store, `INSERT INTO recent_responses
+			(sequence,identity_id,text,ended_ms,provider,truncated,expires_ms,original_bytes,kept_owner_identity_id,ordinary_dropped)
+			VALUES (?,?,'pin',?,'codex',0,?,3,?,0)`, sequence, member, keptAtMs, keptAtMs+1, owner)
+	}
+	add(bindingOwnerID, string(keptRequestID), core.KeptReplyAddFull)
+
+	for _, key := range []string{"rsp_0", "rsp_01", "req_00000000-0000-0000-0000-000000000000"} {
+		if _, err := store.AddKeptReply(ctx, bindingOwnerID, key, keptAtMs); !errors.Is(err, errInvalidKeptReply) {
+			t.Fatalf("noncanonical add key %q: %v", key, err)
+		}
+	}
+}

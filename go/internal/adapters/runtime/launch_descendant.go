@@ -155,3 +155,22 @@ func uniqueForegroundChild(rows map[int]processRow, launcher, owner, pane int, d
 	}
 	return candidate
 }
+
+// LaunchField reads one ps field of the exact launch process: comm= (16 KiB)
+// or args= (32 KiB). A failed, non-UTF-8, empty or multi-line read is no
+// value.
+func (o Observer) LaunchField(ctx context.Context, pid int, field string) (string, bool) {
+	limit := 16 * 1024
+	if field == "args=" {
+		limit = 32 * 1024
+	}
+	got, err := o.queryPS(ctx, limit, "-p", strconv.Itoa(pid), "-o", field)
+	if err != nil || got.ExitCode != 0 || !utf8.Valid(got.Stdout) {
+		return "", false
+	}
+	value := strings.TrimSpace(string(got.Stdout))
+	if value == "" || strings.ContainsRune(value, '\n') {
+		return "", false
+	}
+	return value, true
+}

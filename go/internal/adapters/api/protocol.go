@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -78,6 +79,11 @@ func Decode(body []byte) (Request, *Fault) {
 		return Request{}, &Fault{
 			Code: "API_VERSION_UNSUPPORTED", Message: "Unsupported API major version.", Supported: &version,
 		}
+	}
+	// v1 input is a JSON object for every operation (native api.rs, #7163): an array never
+	// binds by position, and any other value is refused here, once.
+	if !bytes.HasPrefix(bytes.TrimLeft(wire.Input, " \t\r\n"), []byte("{")) {
+		return Request{}, invalid()
 	}
 	anonymous := wire.Originator != nil && *wire.Originator == "anonymous"
 	if wire.Originator != nil && !anonymous {
@@ -437,7 +443,7 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 			return encodeFault(fault)
 		}
 		value = result
-	case opsKeptList, opsKeptShow, opsKeptRemove:
+	case opsKeptList, opsKeptShow, opsKeptRemove, opsKeptAdd:
 		result, fault := s.respondOpsKept(ctx, request)
 		if fault != nil {
 			return encodeFault(fault)
@@ -687,7 +693,8 @@ var nativeOperationOrder = []string{
 	"digest.policy.show", "digest.checklist.dueNow", "digest.checklist.flush", "digest.stats.show",
 	"digest.checklist.read", "digest.checklist.history", "digest.checklist.claim", "digest.checklist.settle",
 	"digest.wakeTurns", "capabilities", "storage.root", "workspace.capture", "changes.cursor", "requests.list",
-	"requests.show", "keptReplies.list", "keptReplies.show", "keptReplies.remove", "requests.sendNow",
+	"requests.show", "keptReplies.list", "keptReplies.show", "keptReplies.remove", "keptReplies.add",
+	"requests.sendNow",
 	"requests.ack", "responses.recent", "responses.timeline", "pane.screen", "terminal.stream",
 	"terminal.resume", "terminal.relaunch", "terminal.open", "terminal.run", "terminal.list", "terminal.read", "terminal.close", "terminalSends.list", "terminalSends.answer",
 	"terminal.command.target", "terminal.command.run", "terminal.command.keep", "terminal.saved.list",

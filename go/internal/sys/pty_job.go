@@ -122,3 +122,18 @@ func SignalPTYChildGroups(master *os.File, launcher int, request PTYSignal) erro
 	}
 	return errors.Join(foregroundErr, unix.Kill(-launcher, signal))
 }
+
+// PTYLeadsForeground reports whether pid's process group holds the
+// foreground of the terminal behind master (native supervisor.rs stop_key:
+// getpgid against tcgetpgrp).
+func PTYLeadsForeground(master *os.File, pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	group, err := unix.Getpgid(pid)
+	if err != nil || group <= 0 {
+		return false
+	}
+	active, err := PTYForegroundGroup(master)
+	return err == nil && active == group
+}

@@ -1428,3 +1428,21 @@ func TestActivatedUpgradeCutoverDisabledOutsideMergedBuild(t *testing.T) {
 		}
 	}
 }
+
+// Native native_install_command.rs
+// an_intel_mac_is_refused_plainly_and_supported_platforms_are_not (#7275).
+func TestAnIntelMacIsRefusedPlainlyAndSupportedPlatformsAreNot(t *testing.T) {
+	refusal := platformRefusalFor("darwin", "amd64", "NATIVE_INSTALL_UNSUPPORTED")
+	if refusal == nil || refusal.Code != "NATIVE_INSTALL_UNSUPPORTED" ||
+		refusal.Message != "Intel Mac (x86_64) is not supported. Nothing was changed." {
+		t.Fatalf("Intel Mac refusal = %+v", refusal)
+	}
+	for _, platform := range [][2]string{{"darwin", "arm64"}, {"linux", "arm64"}, {"linux", "amd64"}} {
+		if refusal := platformRefusalFor(platform[0], platform[1], "X"); refusal != nil {
+			t.Fatalf("%v refused: %+v", platform, refusal)
+		}
+	}
+	if platformRefusalFor("windows", "amd64", "X") == nil {
+		t.Fatal("a platform with no native artifact was not refused")
+	}
+}

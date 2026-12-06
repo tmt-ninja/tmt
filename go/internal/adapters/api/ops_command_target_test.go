@@ -37,7 +37,11 @@ func TestOpsShellRunRejectsCallerCwdAndInvalidCommandBeforeStorage(t *testing.T)
 	for _, input := range []string{
 		`{"identityId":"Worker","command":"true"}`,
 		`{"identityId":"` + id + `","command":"true","cwd":"/tmp"}`,
-		`{"identityId":"` + id + `","command":"line1\nline2"}`,
+		// A script keeps LF and TAB (native #7254) but never a lone CR or
+		// only whitespace: api.rs test
+		// shell_run_admits_only_a_bounded_script_and_exact_identity.
+		`{"identityId":"` + id + `","command":"a\rb"}`,
+		`{"identityId":"` + id + `","command":" \n\t"}`,
 		`{"identityId":"` + id + `","command":" "}`,
 	} {
 		result, fault := session.respondOpsShellRun(t.Context(), Request{Operation: opsShellRun, Input: []byte(input)})
