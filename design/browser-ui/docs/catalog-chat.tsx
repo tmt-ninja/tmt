@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { AtSign, Image, Paperclip } from 'lucide-react';
+import '../src/blocks/blocks.css';
 import { CodeTextBlock, TextBlock } from '../src/blocks/index.js';
 import { BrowserChatBubble, BrowserChatComposer, BrowserChatTyping } from '../src/chat/index.js';
 import { BrowserChip } from '../src/chips.js';
@@ -111,7 +112,7 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
         label="Chat composer"
         recipientHint={
           <>
-            傳給 <strong>{recipient}</strong> · Enter 送出
+            To <strong>{recipient}</strong> · Enter to send
           </>
         }
         sendLabel="Send message"

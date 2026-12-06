@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Ellipsis, ListChecks, MessageCircle, MessagesSquare, MousePointer2 } from 'lucide-react';
+import '../src/blocks/blocks.css';
 import { TextBlock } from '../src/blocks/index.js';
 import { BrowserChatBubble } from '../src/chat/index.js';
 import { BrowserMenu } from '../src/menu.js';

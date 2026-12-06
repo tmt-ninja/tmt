@@ -36,7 +36,8 @@
   background: var(--tmt-ui-surface-command);
 }
 .tmt-chat-bubble[data-side='agent'] {
-  inline-size: auto;
+  inline-size: 100%;
+  min-inline-size: 0;
   max-inline-size: none;
   padding-inline: 0;
   border-radius: 0;

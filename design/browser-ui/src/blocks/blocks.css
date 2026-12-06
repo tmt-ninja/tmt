@@ -672,6 +672,11 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.tmt-block-link:focus-visible {
+  border-radius: 2px;
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: 2px;
+}
 /* An agent's text colour and highlight (#7218): a palette name, drawn from its token in each
    theme. A code chip keeps its own background. */
 .tmt-block-highlight {

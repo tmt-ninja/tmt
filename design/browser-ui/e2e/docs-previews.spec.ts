@@ -353,6 +353,15 @@ for (const [width, theme] of [
     await expect(ownByline).toHaveCSS('position', 'absolute');
     await expect(ownByline).toContainText('You');
     await expect(ownByline.locator('time')).toHaveAttribute('datetime', '15:29');
+    // The bubble wraps its words with its own padding and nothing more: no prose margin under them.
+    expect(
+      await own.first().evaluate((bubble) => {
+        const style = getComputedStyle(bubble);
+        const body = bubble.querySelector('.tmt-chat-bubble-body')!.getBoundingClientRect();
+        const box = bubble.getBoundingClientRect();
+        return Math.round(box.bottom - body.bottom) === Math.round(parseFloat(style.paddingBottom));
+      }),
+    ).toBe(true);
     const accessible = await own.ariaSnapshot();
     expect(accessible).toMatch(/You[\s\S]*15:29[\s\S]*Keep the/);
     await expect(conversation.locator('.tmt-chat-message-footer')).toHaveCount(0);

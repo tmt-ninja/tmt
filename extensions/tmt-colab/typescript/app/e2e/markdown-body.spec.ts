@@ -96,7 +96,16 @@ for (const width of [1440, 390])
         await expect(body).toContainText('[bad](javascript:alert(1))');
         await expect(body).toContainText('<script>alert(1)</script>');
         await expect(window.locator('script, img, [href^="javascript"]')).toHaveCount(0);
-        // The body never widens its window.
+        // The body never widens its window, and no block runs past the window's edge, where the
+        // panel would cut it off.
+        expect(
+          await window.evaluate((node) => {
+            const edge = node.getBoundingClientRect().right;
+            return [...node.querySelectorAll('.markdown-body > *')].every(
+              (block) => block.getBoundingClientRect().right <= edge + 1,
+            );
+          }),
+        ).toBe(true);
         expect(await window.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
           true,
         );
