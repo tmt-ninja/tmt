@@ -68,9 +68,11 @@ pub fn execute(
             return Ok(());
         };
         if worker {
+            let host = crate::provider_hook_command::HostOnce::default();
             crate::provider_hook_command::capture_before_digest(
                 provider,
                 input.as_bytes(),
+                &host,
                 deadline,
             )
             .map_err(&mut refuse)?;
@@ -95,6 +97,7 @@ pub fn execute(
                 &session,
                 deadline,
                 SupervisedProbeRunner,
+                &host,
             )
             .map_err(&mut refuse)?;
             storage
@@ -221,6 +224,7 @@ pub fn execute(
                     &session,
                     deadline,
                     UnixCommandRunner,
+                    &crate::provider_hook_command::HostOnce::default(),
                 )
                 .map_err(&mut refuse)?;
                 match restart_notice(lifecycle, &paths, &harness, &session, None, deadline) {
@@ -266,6 +270,7 @@ pub fn execute(
             &session,
             deadline,
             UnixCommandRunner,
+            &crate::provider_hook_command::HostOnce::default(),
         ) {
             Err(stop) => {
                 refuse(stop);

@@ -626,7 +626,8 @@ pub trait RuntimeLifecycle {
         super::hook_protocol::encode_context(text)
     }
 
-    fn host_evidence(&self) -> Result<HostEvidence, LifecycleUnavailable> {
+    /// The hook's host evidence, read within the hook's own `deadline`.
+    fn host_evidence(&self, _deadline: Instant) -> Result<HostEvidence, LifecycleUnavailable> {
         Ok(HostEvidence::Unsupported)
     }
 

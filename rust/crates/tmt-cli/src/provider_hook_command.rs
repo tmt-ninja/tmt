@@ -399,9 +399,11 @@ fn observe_turn(
         return Ok(Observation::default());
     }
     let capture_on = !activity_only;
-    let host = lifecycle
-        .host_evidence()
-        .map_err(|_| TurnFailure::NotApplicable)?;
+    let host = match run.host {
+        Some(once) => once.read(lifecycle, &SupervisedProbeRunner, deadline),
+        None => lifecycle.host_evidence(deadline),
+    }
+    .map_err(|_| TurnFailure::NotApplicable)?;
     if matches!(host, HostEvidence::Unsupported) {
         return unsupported_host(run).map_err(|_| TurnFailure::NotApplicable);
     }
@@ -734,9 +736,57 @@ pub(crate) fn flush_capture_follow_up(
 
 /// Blocking feedback is downstream of the observer's single capture entry.
 /// Digest never installs an answer hook or grants transcript consent.
+/// One Digest Stop worker's host evidence (#7362). Codex reads it from the caller's process
+/// chain, a few hundred milliseconds under load, and the worker needs it both to capture the
+/// final and to verify its launch. The first read keeps the runtime's native link; a later
+/// read reuses the evidence only while one native read finds that same runtime incarnation,
+/// and refuses when it is gone or replaced. Evidence with no runtime pid has nothing to
+/// re-verify, and a runtime whose link could not be read is read afresh.
+#[derive(Default)]
+pub(crate) struct HostOnce(
+    std::cell::RefCell<
+        Option<(
+            HostEvidence,
+            Option<tmt_adapters::process::ancestry::ProcessLink>,
+        )>,
+    >,
+);
+impl HostOnce {
+    pub(crate) fn read(
+        &self,
+        lifecycle: &dyn RuntimeLifecycle,
+        runner: &dyn CommandRunner,
+        deadline: Instant,
+    ) -> Result<HostEvidence, tmt_adapters::runtime::lifecycle::LifecycleUnavailable> {
+        use tmt_adapters::runtime::lifecycle::LifecycleUnavailable;
+        let incarnation = |pid: u32| runner.process_link(u64::from(pid), deadline);
+        let kept = self.0.borrow().clone();
+        match kept {
+            Some((evidence, _)) if evidence.runtime_pid().is_none() => return Ok(evidence),
+            Some((evidence, Some(first))) => {
+                let pid = evidence.runtime_pid().ok_or(LifecycleUnavailable)?;
+                return match incarnation(pid) {
+                    Some(now)
+                        if now.observation == first.observation && now.start == first.start =>
+                    {
+                        Ok(evidence)
+                    }
+                    _ => Err(LifecycleUnavailable),
+                };
+            }
+            _ => {}
+        }
+        let evidence = lifecycle.host_evidence(deadline)?;
+        let link = evidence.runtime_pid().and_then(incarnation);
+        *self.0.borrow_mut() = Some((evidence, link));
+        Ok(evidence)
+    }
+}
+
 pub(crate) fn capture_before_digest(
     provider: &str,
     input: &[u8],
+    host: &HostOnce,
     deadline: Instant,
 ) -> Result<(), DigestStop> {
     if !tmt_adapters::drivers::Registry::builtin()
@@ -766,6 +816,7 @@ pub(crate) fn capture_before_digest(
         Run {
             deadline,
             learning: None,
+            host: Some(host),
             event: SessionLearningEvent::Stop,
         },
     ) {
@@ -1161,6 +1212,7 @@ pub(crate) fn verified_digest_launch<R: CommandRunner + Clone>(
     session: &ProviderSessionId,
     deadline: Instant,
     runner: R,
+    host: &HostOnce,
 ) -> Result<
     (
         tmt_adapters::runtime::hook_protocol::HookLaunch,
@@ -1172,8 +1224,8 @@ pub(crate) fn verified_digest_launch<R: CommandRunner + Clone>(
     if launch.is_some_and(|v| !v.valid()) {
         return Err(DigestStop::LaunchArgument);
     }
-    let host = lifecycle
-        .host_evidence()
+    let host = host
+        .read(lifecycle, &runner, deadline)
         .map_err(|_| DigestStop::LaunchHost)?;
     let mut bound = caller_check(
         verified_caller(
@@ -1432,6 +1484,7 @@ fn observe(
     let run = Run {
         deadline,
         learning,
+        host: None,
         event: SessionLearningEvent::from_hook_name(event_name.as_deref()),
     };
     if activity_only_event && activity.is_none() {
@@ -1505,6 +1558,8 @@ fn observe(
 struct Run<'a> {
     deadline: Instant,
     learning: Option<&'a Learning>,
+    /// A Digest Stop worker's one host read, shared with its launch check (#7362).
+    host: Option<&'a HostOnce>,
     /// The hook event being run, by name only; `Unknown` where none applies.
     event: SessionLearningEvent,
 }
@@ -1552,11 +1607,12 @@ fn observe_lifecycle_event(
     deadline: Instant,
     learning: Option<&Learning>,
 ) -> Result<Observation, ()> {
-    let host = lifecycle.host_evidence().map_err(|_| ())?;
+    let host = lifecycle.host_evidence(deadline).map_err(|_| ())?;
     if matches!(host, HostEvidence::Unsupported) {
         return unsupported_host(Run {
             deadline,
             learning,
+            host: None,
             event: SessionLearningEvent::Unknown,
         });
     }
@@ -2457,7 +2513,7 @@ fn observe_main_event(
     run: Run<'_>,
 ) -> Result<Observation, ()> {
     let deadline = run.deadline;
-    let host = lifecycle.host_evidence().map_err(|_| ())?;
+    let host = lifecycle.host_evidence(deadline).map_err(|_| ())?;
     if matches!(host, HostEvidence::Unsupported) {
         return unsupported_host(run);
     }
@@ -3040,6 +3096,75 @@ mod interrupt_tests;
 mod digest_launch_tests {
     use super::*;
     use tmt_adapters::process::runtime::ProcessObservation as Observed;
+
+    /// A Codex-like host: the runtime is this test process, and each evidence read counts.
+    struct Host(std::sync::atomic::AtomicU64);
+    impl RuntimeLifecycle for Host {
+        fn host_evidence(
+            &self,
+            _deadline: Instant,
+        ) -> Result<HostEvidence, tmt_adapters::runtime::lifecycle::LifecycleUnavailable> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(HostEvidence::Independent {
+                runtime_pid: Some(std::process::id()),
+            })
+        }
+    }
+    /// Native links from the real process table; after `replace()`, the runtime pid
+    /// answers with another live process's link, as a reused pid would.
+    #[derive(Clone, Default)]
+    struct Links(std::rc::Rc<std::cell::Cell<bool>>);
+    impl Links {
+        fn replace(&self) {
+            self.0.set(true);
+        }
+    }
+    impl CommandRunner for Links {
+        fn process_link(
+            &self,
+            pid: u64,
+            deadline: Instant,
+        ) -> Option<tmt_adapters::process::ancestry::ProcessLink> {
+            let pid = if self.0.get() && pid == u64::from(std::process::id()) {
+                u64::from(std::os::unix::process::parent_id())
+            } else {
+                pid
+            };
+            SupervisedProbeRunner.process_link(pid, deadline)
+        }
+        fn execute(
+            &self,
+            _: CommandRequest<'_>,
+        ) -> Result<tmt_adapters::process::CommandOutput, tmt_adapters::process::CommandError>
+        {
+            panic!("host reuse is checked with native reads only")
+        }
+    }
+
+    #[test]
+    fn a_digest_worker_reads_its_host_once_for_the_same_runtime_incarnation() {
+        let (host, links, once) = (Host(0.into()), Links::default(), HostOnce::default());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for _ in 0..2 {
+            assert!(once.read(&host, &links, deadline).is_ok());
+        }
+        assert_eq!(host.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_digest_launch_refuses_when_the_runtime_incarnation_changed_after_capture() {
+        let (host, links, once) = (Host(0.into()), Links::default(), HostOnce::default());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // Capture read the evidence and kept the runtime's link.
+        assert!(once.read(&host, &links, deadline).is_ok());
+        links.replace();
+        let session = ProviderSessionId::new("session").unwrap();
+        assert_eq!(
+            verified_digest_launch("codex", &host, None, &session, deadline, links, &once).err(),
+            Some(DigestStop::LaunchHost)
+        );
+        assert_eq!(host.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
 
     #[test]
     fn caller_and_continuation_faults_have_distinct_bounded_details() {
