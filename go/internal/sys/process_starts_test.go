@@ -6,6 +6,9 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,5 +52,38 @@ func TestNativeProcessStartsForLiveStoppedAndGone(t *testing.T) {
 	cancel()
 	if items, ok = ReadProcessStarts(ctx, []int{current}); ok || items != nil {
 		t.Fatalf("expired observation = %+v, %v", items, ok)
+	}
+}
+
+// Native process_info a_root_owned_process_and_pid_one_have_native_links (#7372):
+// a root-owned ancestor (such as /usr/bin/login under Terminal.app without tmux)
+// and PID 1 have native links for a caller that is not root, as ps reads them.
+func TestNativeProcessStartsReadRootOwnedProcessesAndPIDOne(t *testing.T) {
+	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
+		t.Skip("macOS non-root only: kinfo_proc answers another user's process there")
+	}
+	out, err := exec.Command("/bin/ps", "-A", "-o", "pid=,uid=,ppid=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, parent := 0, 0
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[1] != "0" {
+			continue
+		}
+		pid, _ := strconv.Atoi(fields[0])
+		if pid > 1 {
+			root = pid
+			parent, _ = strconv.Atoi(fields[2])
+			break
+		}
+	}
+	if root == 0 {
+		t.Fatal("no root-owned process")
+	}
+	starts, ok := ReadProcessStarts(t.Context(), []int{root, 1})
+	if !ok || len(starts) != 2 || starts[0].Parent != parent || starts[1].Parent != 0 || !starts[0].Precise {
+		t.Fatalf("root %d (parent %d) and PID 1 starts = %+v, %v", root, parent, starts, ok)
 	}
 }

@@ -63,6 +63,33 @@ func (Runner) NativeProcessStarts(ctx context.Context, pids []int) ([]sys.Proces
 	return sys.ReadProcessStarts(ctx, pids)
 }
 
+// NativeProcessName is native CommandRunner::process_name (process.rs): the
+// command name exactly as `ps -o comm=` prints it. The production runner always
+// answers natively, so it never falls back to ps (#7366, #7368).
+func (Runner) NativeProcessName(ctx context.Context, pid int) (string, sys.ArgsStatus) {
+	if ctx.Err() != nil {
+		return "", sys.ArgsUnreadable
+	}
+	name, status := sys.ProcessCommName(pid)
+	if ctx.Err() != nil {
+		return "", sys.ArgsUnreadable
+	}
+	return name, status
+}
+
+// NativeProcessArgv is native CommandRunner::process_argv (process.rs): the
+// argument vector `ps -o args=` joins with spaces, always answered natively.
+func (Runner) NativeProcessArgv(ctx context.Context, pid int) ([]string, sys.ArgsStatus) {
+	if ctx.Err() != nil {
+		return nil, sys.ArgsUnreadable
+	}
+	argv, status := sys.ProcessArgv(pid)
+	if ctx.Err() != nil {
+		return nil, sys.ArgsUnreadable
+	}
+	return argv, status
+}
+
 // ErrOutputLimit means the child exceeded its byte budget on one stream.
 var ErrOutputLimit = errors.New("child output limit exceeded")
 

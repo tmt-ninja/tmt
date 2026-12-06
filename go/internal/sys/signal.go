@@ -11,6 +11,9 @@ import (
 // TerminationSignal requests orderly process termination on Unix.
 const TerminationSignal = syscall.SIGTERM
 
+// HangupSignal reports a closed controlling terminal on Unix.
+const HangupSignal = syscall.SIGHUP
+
 // KillSignal ends a process that ignored TERM (native explicit stop's KILL).
 const KillSignal = syscall.SIGKILL
 

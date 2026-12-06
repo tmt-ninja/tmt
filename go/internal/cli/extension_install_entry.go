@@ -135,6 +135,9 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
 		skills: result.Skills, changed: result.Changed, repair: repair, retained: retained, restartHint: result.RestartHint}
 	report.offer = firstExtensionInstallTmuxOffer(name, result.Fresh)
+	if inv.has("skills") || !repair {
+		report.retiredSquadHint = extensionRetiredSquadHint(name, prefix)
+	}
 	if inv.has("skills") {
 		report.publication = settleExtensionSkills(prefix, name, skillRoot, userHome, result, false)
 	} else if flavor.NativeCompatible && len(result.Skills) != 0 {
@@ -177,11 +180,28 @@ func standaloneExtensionPrefix(inv invocation, defaultPrefix func() (string, err
 	return prefix, nil
 }
 
+// extensionRepairRequired is native extension_install_command.rs failure()
+// (:199-210) for a RepairRequired cause: one exact repair command, no
+// 'Inspect with:'.
+func extensionRepairRequired(err error) *output.Failure {
+	required := install.RepairRequiredFrom(err)
+	if required == nil {
+		return nil
+	}
+	command := extensionCommand(extensionRepairArgv(required.Product, required.Prefix, required.RequiresArchive))
+	return bindingFailure("EXTENSION_REPAIR_REQUIRED", fmt.Sprintf(
+		"Managed %s release %s failed verification: %s No files were changed. Repair this release with: %s",
+		required.Product, required.Version, required.Detail, command), 1)
+}
+
 func extensionInstallFailure(code string, result install.LocalExtensionInstallation, err error) *output.Failure {
 	var required *install.LocalExtensionCLIRequired
 	if errors.As(err, &required) {
 		failure := bindingFailure(code, err.Error(), 1)
 		failure.Suggestion = flavor.Binary + " upgrade"
+		return failure
+	}
+	if failure := extensionRepairRequired(err); failure != nil {
 		return failure
 	}
 	status := 1
@@ -550,6 +570,9 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		if errors.Is(err, context.Canceled) {
 			return fail(code, "Extension update interrupted before activation.", 130)
 		}
+		if failure := extensionRepairRequired(err); failure != nil {
+			return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)
+		}
 		failure := bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", 1)
 		return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)
 	}
@@ -557,6 +580,9 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned, affects: affects, restartHint: result.RestartHint}
 	if flavor.NativeCompatible && !result.SkippedPinned {
 		report.publication = refreshExtensionSkills(prefix, name, result.LocalExtensionInstallation)
+	}
+	if !result.SkippedPinned {
+		report.retiredSquadHint = extensionRetiredSquadHint(name, prefix)
 	}
 	return publish(stdout, stderr, report, inv.json)
 }
@@ -602,7 +628,17 @@ type localExtensionInstallReport struct {
 	skills                                    []string
 	affects                                   []install.ExtensionAffectedUse
 	publication                               *extensionSkillPublication
-	restartHint                               string
+	retiredSquadHint, restartHint             string
+}
+
+// extensionRetiredSquadHint is native settle_skills' last step
+// (extension_install_command/skills.rs:131-136): an Ops install or upgrade
+// that settles its skills reports a retired Squad beside it, untouched.
+func extensionRetiredSquadHint(product, prefix string) string {
+	if product != "ops" {
+		return ""
+	}
+	return retiredSquadUpgradeHint(prefix)
 }
 
 func (r localExtensionInstallReport) ExitStatus() int            { return 0 }
@@ -613,7 +649,7 @@ func (r localExtensionInstallReport) JSON() any                  { return r }
 func (r localExtensionInstallReport) MarshalJSON() ([]byte, error) {
 	document := r.reportDocument()
 	row := orderCompleteFields(document, "extension", "installed", "changed", "version", "skippedPinned",
-		"executable", "retainedRelease", "skills", "restartHint", "affects")
+		"executable", "retainedRelease", "skills", "retiredSquadHint", "restartHint", "affects")
 	if skills, ok := document["skills"].(map[string]any); ok {
 		row = row.set("skills", orderedExtensionInstallSkills(skills))
 	}
@@ -629,6 +665,9 @@ func (r extensionReportDocument) MarshalJSON() ([]byte, error) {
 
 func (r localExtensionInstallReport) reportDocument() map[string]any {
 	document := r.installationDocument()
+	if r.retiredSquadHint != "" {
+		document["retiredSquadHint"] = r.retiredSquadHint
+	}
 	if r.restartHint != "" {
 		document["restartHint"] = r.restartHint
 	}
@@ -675,6 +714,11 @@ func (r localExtensionInstallReport) installationDocument() map[string]any {
 func (r localExtensionInstallReport) Human(w io.Writer) error {
 	if err := r.writeInstallation(w); err != nil {
 		return err
+	}
+	if r.retiredSquadHint != "" {
+		if _, err := fmt.Fprintln(w, r.retiredSquadHint); err != nil {
+			return err
+		}
 	}
 	if r.restartHint != "" {
 		_, err := fmt.Fprintln(w, r.restartHint)

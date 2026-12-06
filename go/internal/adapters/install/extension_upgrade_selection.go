@@ -146,7 +146,7 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 		missingCommandOK: missingCommand, missingLockOK: true,
 	})
 	if err != nil {
-		return result, &LocalExtensionSlotConflict{err.Error()}
+		return result, &LocalExtensionSlotConflict{message: err.Error(), cause: err}
 	}
 	receipt := expected.receipt
 	if frozen != nil && (receipt.versionText != frozen.previous || receipt.pinned != nil ||
