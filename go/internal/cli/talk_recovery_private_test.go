@@ -94,6 +94,9 @@ func TestTalkRecoversAnIndependentPiReplacementMatchesNative(t *testing.T) {
 var talkVolatile = regexp.MustCompile(`req_[0-9a-f-]{36}|v2_[A-Za-z0-9_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9]{12,}\b`)
 
 func normalizeTalkText(text string) string {
+	// The reply command names the running flavor's binary (flavor.Binary), an
+	// accepted Go and native difference.
+	text = strings.ReplaceAll(text, flavor.Binary+" reply ", "tmt reply ")
 	return talkVolatile.ReplaceAllStringFunc(strings.TrimSpace(text), func(value string) string {
 		switch {
 		case strings.HasPrefix(value, "req_"):
@@ -191,24 +194,15 @@ func TestTalkRecoversAHandStartedClaudeReplacementMatchesNative(t *testing.T) {
 	if want := "runtime=replacement owner=none provider=none"; !strings.HasSuffix(goArm.recovery, want) {
 		t.Fatalf("Go talk recovery %q, want suffix %q", goArm.recovery, want)
 	}
-	// PORTING "Divergence for the final gap review (Ben decides): live talk
-	// input screen gate": native types once the runtime is verified; Go types
-	// into Claude only when its screen classifier reports Idle, which a
-	// hand-started provider never draws. Ben's decision flips this expectation.
-	if goArm.exit != 1 || !strings.Contains(goArm.out, `"code":"DELIVERY_PREPARATION_FAILED"`) || goArm.pane != "<no input>" {
-		t.Fatalf("Go talk = exit %d out %q pane %q; want the screen-gate refusal (PORTING divergence: live talk input screen gate)",
-			goArm.exit, goArm.out, goArm.pane)
-	}
 	native, ok := results["Rust"]
 	if !ok {
 		return
 	}
-	if native.recovery != goArm.recovery {
-		t.Fatalf("talk recovery Go %q, native %q", goArm.recovery, native.recovery)
-	}
-	if native.exit != 0 || !strings.Contains(native.out, `"status":"sent"`) || !strings.HasPrefix(native.pane, "hello from the recovery pair") {
-		t.Fatalf("native talk = exit %d out %q pane %q; want typed input (PORTING divergence: live talk input screen gate)",
-			native.exit, native.out, native.pane)
+	// The hand-started stand-in draws no screen, which Go's Claude classifier
+	// reads as Idle, so this pair does not reach the listed screen-gate
+	// divergence: both arms type the same input.
+	if native != goArm {
+		t.Fatalf("talk recovery Go %+v, native %+v", goArm, native)
 	}
 }
 
