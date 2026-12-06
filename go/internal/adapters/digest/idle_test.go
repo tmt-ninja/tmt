@@ -324,7 +324,7 @@ func TestNonTmuxIdleClaimSettlesExactAttemptAfterDrift(t *testing.T) {
 	}
 }
 
-func TestLaunchGuardAdmitsRememberedPiOnlyOnVerifiedNonTmux(t *testing.T) {
+func TestLaunchGuardRechecksRememberedPiOnEveryHost(t *testing.T) {
 	for _, tc := range []struct {
 		host   string
 		drift  bool
@@ -334,7 +334,8 @@ func TestLaunchGuardAdmitsRememberedPiOnlyOnVerifiedNonTmux(t *testing.T) {
 		{host: "fixture", want: true, probes: 1},
 		{host: "pty", want: true, probes: 1},
 		{host: "fixture", drift: true, probes: 1},
-		{host: "tmux"},
+		{host: "tmux", want: true, probes: 1},
+		{host: "tmux", drift: true, probes: 1},
 	} {
 		name := tc.host
 		if tc.drift {

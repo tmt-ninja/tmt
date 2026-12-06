@@ -33,6 +33,40 @@ func TmuxLaunchGuard(root home.Root, client tmux.Client, readLaunch func(context
 	}
 }
 
+// TmuxCheckLaunchGuard adds native recorded-runtime readiness and ordinary
+// channel routing for remembered Pi to named check's idle path.
+func TmuxCheckLaunchGuard(root home.Root, client tmux.Client, identity core.Identity,
+	readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error),
+	readTarget func(context.Context) (*core.ResumeSnapshot, error), build string, delay time.Duration,
+) LaunchGuard {
+	guard := TmuxLaunchGuard(root, client, readLaunch, delay)
+	prove, send := guard.prove, guard.send
+	observer := runtime.Observer{Process: client.Process}
+	probe := func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
+		return client.ProbeBinding(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
+	}
+	piProof := recordedIdleProof(probe, observer.Observe, observer.CallerAncestry)
+	guard.prove = func(ctx context.Context, launch core.DigestLaunchFence) (bool, error) {
+		if launch.Driver == "pi" && launch.Expected.Server.Host == "tmux" {
+			return piProof(ctx, launch)
+		}
+		return prove(ctx, launch)
+	}
+	guard.send = func(ctx context.Context, launch core.DigestLaunchFence, text string, recheck idleRecheck) (ports.DeliveryOutcome, bool, error) {
+		if launch.Driver == "pi" {
+			outcome, started, fallback, err := tryIdleAdvisory(ctx, root, client.Process, probe, identity, launch.Expected, readTarget, build, text)
+			if !fallback {
+				return outcome, started, err
+			}
+			if ready, err := recheck(ctx); err != nil || !ready {
+				return ports.DeliveryNotStarted, false, err
+			}
+		}
+		return send(ctx, launch, text, recheck)
+	}
+	return guard
+}
+
 func tmuxIdleProof(probeBinding func(context.Context, ports.PaneRef) (core.EndpointProbe, error),
 	proveMain func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (runtime.BoundProvider, error), observer digestRuntimeObserver,
 ) idleProof {
@@ -80,32 +114,9 @@ func NonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(
 		prove:      nonTmuxIdleProof(probe, observer.Observe, observer.CallerAncestry),
 		send: func(ctx context.Context, launch core.DigestLaunchFence, text string, recheck idleRecheck) (ports.DeliveryOutcome, bool, error) {
 			binding := launch.Expected
-			current, err := readTarget(ctx)
-			if err != nil || !sameIdleTarget(current, identity, binding) {
-				return ports.DeliveryNotStarted, false, err
-			}
-			enrolled, err := channel.EnrolledDriver(root, binding.ID)
-			if err != nil {
-				return ports.DeliveryNotStarted, false, err
-			}
-			driver := enrolled
-			if driver == "" && current.PreferredDriver != nil {
-				driver = *current.PreferredDriver
-			}
-			current, err = readTarget(ctx)
-			if err != nil || !sameIdleTarget(current, identity, binding) {
-				return ports.DeliveryNotStarted, false, err
-			}
-			if driver == core.DriverClaude || driver == core.DriverCodex || driver == "pi" {
-				result := sendIdleAdvisory(ctx, root, runner, probe, identity, binding, driver, build, text)
-				outcome, started, fallback := idleAdvisoryOutcome(result)
-				if !fallback {
-					return outcome, started, nil
-				}
-				current, err = readTarget(ctx)
-				if err != nil || !sameIdleTarget(current, identity, binding) {
-					return ports.DeliveryNotStarted, false, err
-				}
+			outcome, started, fallback, err := tryIdleAdvisory(ctx, root, runner, probe, identity, binding, readTarget, build, text)
+			if !fallback {
+				return outcome, started, err
 			}
 			if binding.Server.Host == "pty" {
 				outcome, err := pty.DeliverMember(ctx, root, identity, binding, text, delay)
@@ -115,7 +126,7 @@ func NonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(
 			// the prompt definitely sent nothing. LaunchGuard checked the first.
 			first := true
 			var recheckErr error
-			outcome, err := host.SendExternal(ctx, root, runner, identity, binding, text, delay, func(ctx context.Context) bool {
+			outcome, err = host.SendExternal(ctx, root, runner, identity, binding, text, delay, func(ctx context.Context) bool {
 				if first {
 					first = false
 					return true
@@ -130,6 +141,40 @@ func NonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(
 			return outcome, false, err
 		},
 	}
+}
+
+func tryIdleAdvisory(ctx context.Context, root home.Root, runner ports.Process,
+	probe func(context.Context, core.Binding) (core.EndpointProbe, error), identity core.Identity, binding core.Binding,
+	readTarget func(context.Context) (*core.ResumeSnapshot, error), build, text string,
+) (ports.DeliveryOutcome, bool, bool, error) {
+	current, err := readTarget(ctx)
+	if err != nil || !sameIdleTarget(current, identity, binding) {
+		return ports.DeliveryNotStarted, false, false, err
+	}
+	enrolled, err := channel.EnrolledDriver(root, binding.ID)
+	if err != nil {
+		return ports.DeliveryNotStarted, false, false, err
+	}
+	driver := enrolled
+	if driver == "" && current.PreferredDriver != nil {
+		driver = *current.PreferredDriver
+	}
+	current, err = readTarget(ctx)
+	if err != nil || !sameIdleTarget(current, identity, binding) {
+		return ports.DeliveryNotStarted, false, false, err
+	}
+	if driver == core.DriverClaude || driver == core.DriverCodex || driver == "pi" {
+		result := sendIdleAdvisory(ctx, root, runner, probe, identity, binding, driver, build, text)
+		outcome, started, fallback := idleAdvisoryOutcome(result)
+		if !fallback {
+			return outcome, started, false, nil
+		}
+		current, err = readTarget(ctx)
+		if err != nil || !sameIdleTarget(current, identity, binding) {
+			return ports.DeliveryNotStarted, false, false, err
+		}
+	}
+	return ports.DeliveryNotStarted, false, true, nil
 }
 
 func sameIdleTarget(current *core.ResumeSnapshot, identity core.Identity, binding core.Binding) bool {
@@ -198,11 +243,23 @@ func idleAdvisoryOutcome(result channel.PiSendResult) (outcome ports.DeliveryOut
 func nonTmuxIdleProof(probeBinding func(context.Context, core.Binding) (core.EndpointProbe, error),
 	observe func(context.Context, int) (runtime.Observation, error), ancestry func(context.Context, int) ([]int, error),
 ) idleProof {
+	prove := recordedIdleProof(probeBinding, observe, ancestry)
 	return func(ctx context.Context, launch core.DigestLaunchFence) (bool, error) {
 		binding := launch.Expected
 		if binding.Server.Host == "" || binding.Server.Host == "tmux" {
 			return false, nil
 		}
+		return prove(ctx, launch)
+	}
+}
+
+// Native host/driver.rs::status checks endpoint presence, then tmux and other
+// hosts use process/runtime.rs::binding_runtime for the recorded incarnation.
+func recordedIdleProof(probeBinding func(context.Context, core.Binding) (core.EndpointProbe, error),
+	observe func(context.Context, int) (runtime.Observation, error), ancestry func(context.Context, int) ([]int, error),
+) idleProof {
+	return func(ctx context.Context, launch core.DigestLaunchFence) (bool, error) {
+		binding := launch.Expected
 		probe, err := probeBinding(ctx, binding)
 		if err != nil {
 			return false, nil
