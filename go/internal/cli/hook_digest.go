@@ -81,6 +81,16 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	if err != nil || ctx.Err() != nil {
 		return 0
 	}
+	resolved, failure := app.callbackRoot(root)
+	if failure != nil {
+		// Native digest_hook_command.rs:85,334–354 reports the config
+		// refusal only to the worker supervisor and keeps the provider fail-open.
+		if worker {
+			return reportDigestWorkerFailure(stderr, hookDigestRefusal("worker:config"))
+		}
+		return 0
+	}
+	root = resolved
 	switch provider {
 	case "agy":
 		var status int

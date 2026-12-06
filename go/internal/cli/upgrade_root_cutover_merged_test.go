@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 func TestActivatedWorkersRefuseUnmanagedRootCutoverBeforeEffects(t *testing.T) {
@@ -52,6 +54,77 @@ func TestActivatedWorkersRefuseUnmanagedRootCutoverBeforeEffects(t *testing.T) {
 				t.Fatal("refused worker changed the private namespace")
 			}
 		})
+	}
+}
+
+func TestNativeRootCutoverHooksFailOpen(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	for _, key := range []string{"TMT_HOME", hookLaunchEnv, "TMT_HOOK_DEBUG"} {
+		t.Setenv(key, "")
+	}
+	former := filepath.Join(env["XDG_CONFIG_HOME"], "tmux-team")
+	if err := os.MkdirAll(former, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(former, "marker"), []byte("kept"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := application{hookFlusherExecutable: filepath.Join(world, "unmanaged")}
+	app.caller.lookup = invoke.LookupEnv
+	before := snapshotInstallFixture(t, world)
+	var regularOut, regularErr bytes.Buffer
+	if status := app.run(t.Context(), []string{"config", "--json"}, &regularOut, &regularErr); status != 1 ||
+		!strings.Contains(regularOut.String(), "from an unmanaged executable") {
+		t.Fatalf("regular command did not refuse cutover: exit=%d stdout=%q stderr=%q", status, &regularOut, &regularErr)
+	}
+
+	const start = `{"hook_event_name":"SessionStart","session_id":"11111111-1111-4111-8111-111111111111"}`
+	const stop = `{"conversationId":"private-session","terminationReason":"NO_TOOL_CALL","executionNum":1,"fullyIdle":true}`
+	for _, test := range []struct {
+		name                  string
+		args                  []string
+		input, stdout, stderr string
+		status                int
+	}{
+		{"provider", []string{"__hook", "codex"}, start, "", "tmt: lifecycle context unavailable; continuing without context.\n", 0},
+		{"digest", []string{"__digest-hook", "agy", "--discover-launch"}, stop, "{}", "", 0},
+		{"digest worker", []string{"__digest-hook", "agy", "--discover-launch", "--worker"}, stop, "", "worker:config", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ioDir := t.TempDir()
+			inputPath := filepath.Join(ioDir, "input")
+			if err := os.WriteFile(inputPath, []byte(test.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			in, err := os.Open(inputPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			out, err := os.Create(filepath.Join(ioDir, "output"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			app := app
+			app.stdin = in
+			var stderr bytes.Buffer
+			status := app.run(t.Context(), test.args, out, &stderr)
+			stdout, err := os.ReadFile(out.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status != test.status || string(stdout) != test.stdout || stderr.String() != test.stderr {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", status, stdout, &stderr)
+			}
+		})
+	}
+	if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+		t.Fatal("refused cutover changed the private namespace")
 	}
 }
 
