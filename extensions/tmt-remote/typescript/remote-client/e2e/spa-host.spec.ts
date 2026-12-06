@@ -922,6 +922,76 @@ test.describe('the app in a browser', () => {
     await page.close();
   });
 
+  test("draws a Remote route's head row before the settings sheet arrives (#7343)", async () => {
+    // The connection check paints at once; the settings sheet loads after it. Until then the
+    // overview's head row already holds the pill's row, so the notice starts below it and never
+    // sits beside or under the pill.
+    for (const width of [1440, 1000]) {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const { page } = await openApp('/remote/overview', async (page) => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.route('**/sdk/settings.css', async (route) => {
+          await held;
+          await route.continue();
+        });
+      });
+      const sheet = page.locator('head link[rel="stylesheet"][href="/sdk/settings.css"]');
+      const main = page.locator('.tmt-ui-shell-main');
+      const head = main.locator('#remote-overview-head');
+      const placed = async () => {
+        const pill = (await page.locator('.tmt-ui-topbar .tmt-ui-shell-open').boundingBox())!;
+        const row = (await head.boundingBox())!;
+        // The row spans the column; its title starts past the pill (its head-row inset).
+        const title = (await head.locator('h2').boundingBox())!;
+        const notice = (await main.locator('#notice').boundingBox())!;
+        return {
+          rows: await main.locator('[data-shell-head-row]:visible').count(),
+          headTop: row.y === pill.y,
+          clearsPill: title.x >= pill.x + pill.width + 8,
+          noticeBelow: notice.y >= row.y + row.height,
+        };
+      };
+      const expected = { rows: 1, headTop: true, clearsPill: true, noticeBelow: true };
+      await expect(head).toBeVisible();
+      await expect(main.locator('#notice')).toBeVisible();
+      // The sheet is still held: its link is in place, its rules are not.
+      await expect(sheet).toHaveCount(1);
+      expect(await sheet.evaluate((link: HTMLLinkElement) => !!link.sheet)).toBe(false);
+      expect(await placed(), `${width} held`).toEqual(expected);
+      release();
+      await expect.poll(() => sheet.evaluate((link: HTMLLinkElement) => !!link.sheet)).toBe(true);
+      expect(await placed(), `${width} loaded`).toEqual(expected);
+      await page.close();
+    }
+    // A settings view takes its places from that sheet, so until the sheet has loaded it draws
+    // nothing and the shell's busy mark holds its place; then its head row is in the pill's row.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { page } = await openApp('/remote/members', async (page) => {
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await page.route('**/sdk/settings.css', async (route) => {
+        await held;
+        await route.continue();
+      });
+    });
+    const main = page.locator('.tmt-ui-shell-main');
+    await expect(main).toHaveAttribute('data-remote-view', 'members');
+    await expect(main.locator('#people')).toBeAttached();
+    await expect(main.getByText('People', { exact: true }).first()).toBeHidden();
+    await expect(main.locator(':scope > *:visible')).toHaveCount(0);
+    const busy = page.locator('.tmt-ui-shell-main + .tmt-ui-shell-loading');
+    await expect(busy).toBeVisible();
+    release();
+    await expect(busy).toBeHidden();
+    const head = main.locator('[data-shell-head-row]:visible');
+    await expect(head).toHaveCount(1);
+    await expect(head).toHaveText(/^People/);
+    const pill = (await page.locator('.tmt-ui-topbar .tmt-ui-shell-open').boundingBox())!;
+    expect((await head.boundingBox())!.y).toBe(pill.y);
+    await page.close();
+  });
+
   test('shows the identical rail on every route with one document load', async () => {
     const { page, requests } = await openApp('/');
     await page.evaluate(() => ((window as unknown as { __spa: number }).__spa = 1));

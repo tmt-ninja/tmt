@@ -293,6 +293,29 @@ body:not(:has(.tmt-ui-shell)) {
   font-size: 13px;
 }
 
+/* Remote's context frame (remote-app.ts) draws before the settings sheet loads, with the shown
+   route's head row, so its own rules live here with the landing's (#7343). */
+.remote-context { margin-bottom: var(--tmt-ui-space-m); }
+.remote-context > p { margin-bottom: var(--tmt-ui-space-m); }
+.remote-context > .tmt-ui-subheader { margin: 0 0 var(--tmt-ui-space-m); }
+[data-remote-view='overview'] .remote-context {
+  padding-inline: 0;
+}
+/* A settings view (People, My devices, Settings, My Remotes) takes its places from settings.css:
+   until that sheet has loaded or failed (remote-app.ts marks it), it draws nothing rather than
+   draw in the wrong place, and the shell's busy mark holds the place meanwhile (#7343). */
+[data-remote-view]:not([data-remote-view='overview'], [data-remote-styled]) > * {
+  visibility: hidden;
+}
+.tmt-ui-shell-main[data-remote-view]:not([data-remote-view='overview'], [data-remote-styled])
+  + .tmt-ui-shell-loading {
+  display: grid;
+}
+/* Shared display rules must not reveal owner-only controls or inactive subheaders. */
+.tmt-ui-subheader[hidden],
+.tmt-ui-subheader-actions > [hidden] {
+  display: none;
+}
 /* Overview shares one measure for the header controls and the connection cards. */
 .tmt-page.remote-overview-page,
 [data-remote-view='overview'] .tmt-page.remote-context {
