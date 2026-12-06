@@ -2805,16 +2805,19 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     the sole Working session, binding, owner and runtime in the direct
     writer transaction. Forged owners and launch or activity drift refuse.
   Other prompt refusals, budget expiry and broader supervision remain open.
-- [ ] `CLI-29f`. Final gap review for Agy stale pane-start fences.
+- [x] `CLI-29f`. Agy stale pane-start fences (go-3, closed 12-07).
   Independent Stop adoption has a separate recorded divergence pinned by
-  the paired test. For ordinary PreInvocation after nested tmux wins external
-  caller selection, `provider_hook_command.rs::observe_bound_main_event_with`
-  can render read-only context when the fixture changes only the stored
-  `pane_incarnation` and the runtime/session, endpoint PID and marker remain
-  exact. Native emits an `ephemeralMessage` with the incoming count. Go
-  emits `{}` because its hook requires the exact pane start. Neither writes.
-  Keep Go's hook-time fence for now. Evidence:
-  `TestIndependentAgyExternalPromptAndToolsMatchNative`, nested tmux case.
+  the paired test. Divergence for the final gap review (Ben decides): Go's
+  tmux hook probe carries the pane start and refuses on a stored-start
+  drift (`hook_agy.go` PreInvocation: `EvaluateBinding` plus the exact
+  `PaneIncarnation` match); native's hook snapshot has none
+  (`tmux/mod.rs:543` sets `pane_incarnation: None`; `tmux/binding.rs`
+  fills starts only under a discovery fence), so `evaluate_binding`'s
+  `incarnations_differ` (`observation.rs:63-66`, two known starts) never
+  fires and native proceeds through `observe_bound_main_event_with`
+  (ephemeralMessage with the incoming count). This is not a read-only mode
+  in native. Go returns `{}`. `TestIndependentAgyExternalPromptAndToolsMatchNative`
+  (nested tmux, `pane_incarnation` drift) records both outcomes.
 - [ ] `CLI-29g`. Agy plain-exec prompts and unscoped owned activity.
   First PreInvocation from the exact running sessionless plain tmux pane
   records `admission_refused` and emits the native lifecycle warning when
