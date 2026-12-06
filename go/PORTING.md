@@ -2006,10 +2006,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   47465132326 found native creates empty WAL and SHM sidecars on its first
   bound read; database bytes are unchanged. Provider startup/prompt
   context remains open.
-  Open follow-ups: native host.rs::CallerEnvironment::declared filters
-  empty caller locators before external/caller.rs::callers copies them.
-  Go context still treats a set-empty locator as eligible for a driver
-  caller probe; Go's hook caller already ignores empty locators. Native
+  Native host.rs::CallerEnvironment::declared filters empty caller
+  locators, and so does Go's context (ContextExternalCallerWins;
+  TestContextIgnoresAnEmptyExternalCallerLocator), as its hook caller
+  already did. Open follow-up: native
   host.rs::for_caller_with_drivers starts one 1 s deadline for the nested
   ancestry, driver calls, tmux proof and winning-prefix recheck
   (host/nested.rs::nearest_nested_external). Go spends its separate

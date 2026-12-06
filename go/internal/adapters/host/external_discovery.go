@@ -125,11 +125,13 @@ func (a ExternalApprovals) HookCallerName(lookup func(string) (string, bool)) (s
 func (a ExternalApprovals) ContextExternalCallerWins(ctx context.Context, runner ports.Process,
 	pid int, tmuxPane core.ProcessIncarnation, lookup func(string) (string, bool),
 ) (bool, error) {
+	// Native host.rs CallerEnvironment::declared keeps only nonempty
+	// locators, so a set but empty one names no host.
 	var names []string
 	for _, approval := range a.records {
 		if approval.reason == "" && slices.ContainsFunc(approval.caps.CallerEnv, func(key string) bool {
-			_, present := lookup(key)
-			return present
+			value, present := lookup(key)
+			return present && value != ""
 		}) {
 			names = append(names, approval.record.Name)
 		}

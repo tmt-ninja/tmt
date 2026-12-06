@@ -356,3 +356,19 @@ func TestDiscoveryReportsApprovalGapBesideTmuxWithoutRunningDriver(t *testing.T)
 		t.Fatalf("explicit caller = %+v, %v", result, err)
 	}
 }
+
+// TestContextIgnoresAnEmptyExternalCallerLocator is native host.rs
+// CallerEnvironment::declared: an approved host's locator that is set but
+// empty is not declared, so the context asks no driver and keeps tmux.
+func TestContextIgnoresAnEmptyExternalCallerLocator(t *testing.T) {
+	root, _ := fixtureDriverApproval(t)
+	runner := externalRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatalf("ran %s %v for an empty locator", spec.Path, spec.Args)
+		return ports.Bounded{}, nil
+	})
+	wins, err := ReadExternalApprovals(root).ContextExternalCallerWins(t.Context(), runner, os.Getpid(),
+		core.ProcessIncarnation{}, func(key string) (string, bool) { return "", key == "FIXTURE_PANE" })
+	if wins || err != nil {
+		t.Fatalf("empty locator = %v, %v", wins, err)
+	}
+}
