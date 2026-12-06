@@ -12,9 +12,6 @@ import (
 // Driver prepares interactive Claude Code launches.
 type Driver struct {
 	Executable string // explicit CLI path, or search PATH when empty
-	// HookExecutable opts in to per-launch lifecycle hooks once the caller
-	// has a tmt-go executable with the callback wired.
-	HookExecutable string
 }
 
 var _ ports.Driver = Driver{}
@@ -36,13 +33,6 @@ func (d Driver) LaunchCommand(launch ports.AgentLaunch) (ports.ProcessSpec, erro
 		args = append(args, "--effort", launch.Effort)
 	}
 	args = append(args, launch.Extra...)
-	if d.HookExecutable != "" {
-		var err error
-		args, err = withHooks(args, d.HookExecutable)
-		if err != nil {
-			return ports.ProcessSpec{}, err
-		}
-	}
 	// NOT PORTED (GO2-06): Native channel
 	// enrollment with a verified binding and launch owner.
 	return drivers.Command(d.Name(), d.Executable, launch, args)

@@ -176,3 +176,86 @@ func TestSetupStopObserverRequiresExactSelectedFlavor(t *testing.T) {
 		}
 	}
 }
+
+// Native drivers/claude/digest.rs and setup/document.rs compose_launch_hooks
+// splice the launch settings as raw text, byte for byte: each new member goes
+// before the closing brace as "{comma}\n  {key}: {value}\n", events follow
+// observation order, an existing event keeps its raw entries, the digest
+// Stop entry is appended in place, a PreToolUse entry has "hooks" before its
+// matcher, and every other byte of the caller's settings stays (go-3's pair
+// TestResumeAfterIndependentlyRecordedSessionMatchesNative, run 47699252807).
+func TestDigestLaunchSettingsMatchNativeBytes(t *testing.T) {
+	quoted := func(text string) string {
+		data, err := json.Marshal(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for _, tc := range []struct {
+		name, input string
+		want        func(observer func(string) string, digest string) string
+	}{
+		{name: "empty", want: func(observer func(string) string, digest string) string {
+			hooks := "{" +
+				"\n  \"SessionStart\": [" + observer("") + "]\n" +
+				",\n  \"SessionEnd\": [" + observer("") + "]\n" +
+				",\n  \"UserPromptSubmit\": [" + observer("") + "]\n" +
+				",\n  \"Stop\": [" + observer("stop") + "," + digest + "]\n" +
+				",\n  \"Notification\": [" + observer("") + "]\n" +
+				",\n  \"PostToolUse\": [" + observer("") + "]\n" +
+				",\n  \"PostToolUseFailure\": [" + observer("") + "]\n" +
+				",\n  \"PreToolUse\": [" + observer("form") + "]\n" +
+				",\n  \"PermissionRequest\": [" + observer("") + "]\n" +
+				"}"
+			return "{\n  \"hooks\": " + hooks + "\n}"
+		}},
+		{name: "caller settings", input: `{"model": "m", "n": 1.0e400, "hooks": {"SessionStart": [ {"hooks":[{"type":"command","command":"user hook"}]} ]}, "z": [1, 2]}`,
+			want: func(observer func(string) string, digest string) string {
+				hooks := `{"SessionStart": [{"hooks":[{"type":"command","command":"user hook"}]},` + observer("") + `]` +
+					",\n  \"SessionEnd\": [" + observer("") + "]\n" +
+					",\n  \"UserPromptSubmit\": [" + observer("") + "]\n" +
+					",\n  \"Stop\": [" + observer("stop") + "," + digest + "]\n" +
+					",\n  \"Notification\": [" + observer("") + "]\n" +
+					",\n  \"PostToolUse\": [" + observer("") + "]\n" +
+					",\n  \"PostToolUseFailure\": [" + observer("") + "]\n" +
+					",\n  \"PreToolUse\": [" + observer("form") + "]\n" +
+					",\n  \"PermissionRequest\": [" + observer("") + "]\n" +
+					"}"
+				return `{"model": "m", "n": 1.0e400, "hooks": ` + hooks + `, "z": [1, 2]}`
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var args []string
+			if tc.input != "" {
+				args = []string{"--settings", tc.input}
+			}
+			command, launcher, launch := claudeDigestLaunchFixture(t, "", args...)
+			prepared, err := AddDigestLaunchHooks(command, launcher, launch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, got := digestLaunchSettingsValue(t, prepared.Args)
+			observer := func(kind string) string {
+				callback := quoteHookWord(launcher) + " __hook claude"
+				if kind == "stop" {
+					callback += " --activity-only"
+				}
+				entry := `{"hooks":[{"type":"command","command":` + quoted(callback) + `,"timeout":3}]`
+				if kind == "form" {
+					entry += `,"matcher":"AskUserQuestion|ExitPlanMode"`
+				}
+				return entry + "}"
+			}
+			scope, err := json.Marshal(launch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := `{"hooks":[{"type":"command","command":` +
+				quoted(quoteHookWord(launcher)+" __digest-hook claude --launch "+quoteHookWord(string(scope))) + `,"timeout":3}]}`
+			if want := tc.want(observer, digest); got != want {
+				t.Fatalf("launch settings\n got: %s\nwant: %s", got, want)
+			}
+		})
+	}
+}

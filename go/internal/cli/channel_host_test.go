@@ -88,6 +88,7 @@ resolve-target)
   *'"fx4"'*) printf '%%s\n' '{"error":{"code":"failed","message":"fixture resolve failed"}}' ;;
   *'"fx5"'*) exit 3 ;;
   *'"fx6"'*) printf '%%s\n' '{"ok":{"paneId":"other_6"}}' ;;
+  *'"fx7"'*) kill -TERM $$ ;;
   *) printf '%%s\n' '{"error":{"code":"not_found","message":"no such pane"}}' ;;
   esac ;;
 snapshot)
@@ -185,7 +186,7 @@ esac
 		_ = db.Close()
 		lines = append(lines, fmt.Sprintf("rows: temp retired=%d bindings=%d; moved retired=%d bindings=%d; worker bindings=%d",
 			tempRetired, tempBindings, movedRetired, movedBindings, workerBindings))
-		for _, target := range []string{"fx1", "fx2", "fx9", "fx3", "fx4", "fx5", "fx6"} {
+		for _, target := range []string{"fx1", "fx2", "fx9", "fx3", "fx4", "fx5", "fx6", "fx7"} {
 			lines = append(lines, target+": "+run("channel", "inspect", target, "--json"))
 		}
 		// The approved executable drifts (a private fixture rewrite): its
@@ -220,6 +221,7 @@ esac
 		!strings.Contains(got, `drift fx1: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture is not installed."}}`) ||
 		!strings.Contains(got, `fx4: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Host driver fixture: fixture resolve failed"}}`) ||
 		!strings.Contains(got, `fx5: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Driver fixture: External command failed: Exit { code: Some(3), signal: None }"}}`) ||
+		!strings.Contains(got, `fx7: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Driver fixture: External command failed: Exit { code: None, signal: Some(15) }"}}`) ||
 		!strings.Contains(got, `fx6: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Driver fixture: resolve-target: the resolved pane ID is outside the declared syntax"}}`) {
 		t.Fatalf("Go channel inspect of an external member:\n%s", got)
 	}

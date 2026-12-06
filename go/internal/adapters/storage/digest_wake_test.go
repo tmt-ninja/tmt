@@ -53,6 +53,7 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 	modern, legacy := holdStorageFixture(t), holdStorageFixture(t)
 	ctx := t.Context()
 	in := holdRequest()
+	before := roomFixtureCursor(t, modern)
 	got, err := NewRequestService(modern, &requestClock{ms: 10000}).Prepare(ctx, in)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +63,14 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 	if !reflect.DeepEqual(got, expected) {
 		t.Fatalf("prepared result changed: %+v", got)
 	}
-	// Reconstruct the nil-policy transaction and the exact native flow row.
+	// Native request/service.rs:306–309,370–379 reserves sender attention
+	// before inserting the attempt and records one flow row. Native also writes
+	// a delivery policy. This legacy nil-policy case omits that fourth write.
+	if delta := roomFixtureCursor(t, modern) - before; delta != 3 {
+		t.Fatalf("nil-policy preparation advanced cursor by %d, want 3", delta)
+	}
+	// Native storage/requests.rs:1186–1195,1233,1483–1491 inserts the
+	// first counter at revision one and includes that revision in the attempt.
 	if err := legacy.transact(ctx, false, func(r records) error {
 		attempt, err := prepareAttempt(in, 10000)
 		if err != nil {
@@ -71,7 +79,11 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 		if err := pruneRequests(r, 10000); err != nil {
 			return err
 		}
-		if err := r.Requests().Insert(attempt, in.Message); err != nil {
+		if _, err := r.exec(`INSERT INTO request_attention_identities
+			(identity_id, latest_revision, acknowledged_through) VALUES (?, 1, 0)`, *in.Originator.IdentityID); err != nil {
+			return err
+		}
+		if err := (requestRows{r}).insert(attempt, in.Message, 0, false, 1); err != nil {
 			return err
 		}
 		if _, err := r.exec(`INSERT INTO exchange_flow
@@ -79,7 +91,7 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 			VALUES (?, ?, 'talk', 0, 1, ?)`, *in.Originator.IdentityID, *in.Recipient, len(in.Message)); err != nil {
 			return err
 		}
-		return raiseAttention(r, in.RequestID, *in.Originator.IdentityID, false)
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

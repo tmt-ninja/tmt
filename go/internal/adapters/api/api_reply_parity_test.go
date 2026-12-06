@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -514,9 +516,8 @@ func TestDigestClosingAndQueuedWakeBoundaryMatchesNative(t *testing.T) {
 // TestOrchJobSendLiveMatchesNativeBytes is the live row of 'orch job send':
 // a job owned by the live member Peer, whose pane runs cat, is added through
 // the CLI and sent with a fixed operation id, then sent again (the replay).
-// Each answer is compared, and so is what reached the pane (whether the
-// job's message and a receipt arrived), read with a bounded wait only after
-// an answer that reports a delivery. orch_job_wake stays out of scope.
+// Each arm must deliver one replyable request and replay its exact receipt
+// without typing again. The normalized CLI answers are also compared.
 // Masked: ids, *Ms clock values, the preview digest, the member and the
 // root.
 func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
@@ -525,6 +526,7 @@ func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
 	// The preview digest covers the owner's random id, as in the offline orch
 	// pairs (orchWriteDigest).
 	digest := regexp.MustCompile(`"previewDigest":"[0-9a-f]*"`)
+	replyReceipt := regexp.MustCompile(`--receipt v2_[A-Za-z0-9_-]{22}\b`)
 	const message = "Report the live build"
 	const operation = "55555555-5555-4555-8555-555555555555"
 	answers := map[string][]string{}
@@ -537,20 +539,71 @@ func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got []string
-		step := func(label string, args ...string) string {
+		step := func(label string, args ...string) []byte {
+			t.Helper()
 			res := w.run(w.outside, nil, args...)
+			if res.ExitCode != 0 || res.Truncated || len(res.Stderr) != 0 {
+				t.Fatalf("%s %s failed: %d %s %s", w.rt.name, label, res.ExitCode, res.Stdout, res.Stderr)
+			}
 			text := strings.NewReplacer(w.root, "<root>", w.sandbox, "<sandbox>", w.memberID, "<member>").Replace(
 				strings.TrimSpace(string(res.Stdout)) + "|" + strings.TrimSpace(string(res.Stderr)))
 			text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
 			text = digest.ReplaceAllString(text, `"previewDigest":"<digest>"`)
 			got = append(got, fmt.Sprintf("%s -> %d %s", label, res.ExitCode, text))
-			return string(res.Stdout)
+			return res.Stdout
+		}
+		readThrough := func(marker string) string {
+			t.Helper()
+			// The peer consumes the marker after all input queued by the
+			// completed command, including any erroneous replay wake.
+			w.server.Run("send-keys", "-t", w.pane, "-l", marker)
+			w.server.Run("send-keys", "-t", w.pane, "Enter")
+			for deadline := time.Now().Add(10 * time.Second); ; {
+				body, err := os.ReadFile(delivered)
+				if err == nil && strings.HasSuffix(string(body), marker+"\n") {
+					return string(body)
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: peer did not consume %s: %q (%v)", w.rt.name, marker, body, err)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
 		}
 		step("add", "orch", "job", "add", "--file", job, "--yes", "--json")
-		out := step("send", "orch", "job", "send", "j1", "--yes", "--operation-id", operation, "--json")
-		got = append(got, "pane after send: "+deliveredText(t, delivered, message, strings.Contains(out, `"created":true`)))
-		step("replay", "orch", "job", "send", "j1", "--yes", "--operation-id", operation, "--json")
-		got = append(got, "pane after replay: "+deliveredText(t, delivered, message, false))
+		args := []string{"orch", "job", "send", "j1", "--yes", "--operation-id", operation, "--json"}
+		run := func(label string, created bool) orchestration.JobRunView {
+			t.Helper()
+			body := step(label, args...)
+			var result orchestration.JobRunView
+			if err := json.Unmarshal(body, &result); err != nil || result.Outcome != core.OrchJobRunAccepted ||
+				result.Created == nil || *result.Created != created || result.RunID == nil || *result.RunID == 0 ||
+				result.Dispatch == nil || !result.Dispatch.DispatchReceipt.Valid() ||
+				result.Dispatch.OperationID != operation || len(result.Dispatch.Items) != 1 {
+				t.Fatalf("%s %s: expected accepted job (created=%t), got %s (%v)", w.rt.name, label, created, body, err)
+			}
+			return result
+		}
+		first := run("send", true)
+		item := first.Dispatch.Items[0]
+		if item.RecipientID != core.IdentityID(w.memberID) || item.Acceptance != core.DispatchQueued ||
+			first.Dispatch.Wake == nil || first.Dispatch.Wake.Status != "sent" {
+			t.Fatalf("%s: expected a sent wake to Peer, got %+v", w.rt.name, first.Dispatch)
+		}
+		beforeReplay := readThrough("job-send-fence")
+		if strings.Count(beforeReplay, message) != 1 ||
+			strings.Count(beforeReplay, " reply "+string(item.RequestID)+" ") != 1 ||
+			len(replyReceipt.FindAllString(beforeReplay, -1)) != 1 {
+			t.Fatalf("%s: expected one replyable request at Peer, got %q", w.rt.name, beforeReplay)
+		}
+		replay := run("replay", false)
+		if *replay.RunID != *first.RunID || replay.Dispatch.CreatedAtMs != first.Dispatch.CreatedAtMs ||
+			!slices.Equal(replay.Dispatch.Items, first.Dispatch.Items) || replay.Dispatch.Wake != nil {
+			t.Fatalf("%s: replay did not recover the exact receipt without wake: %+v", w.rt.name, replay.Dispatch)
+		}
+		const replayMarker = "job-replay-fence"
+		if afterReplay := readThrough(replayMarker); afterReplay != beforeReplay+replayMarker+"\n" {
+			t.Fatalf("%s: replay typed extra input: before=%q after=%q", w.rt.name, beforeReplay, afterReplay)
+		}
 		answers[w.rt.name] = got
 	})
 	for _, line := range answers["go"] {

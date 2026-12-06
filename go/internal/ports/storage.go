@@ -91,6 +91,13 @@ type BindingRepo interface {
 	RecoverRuntime(identity core.Identity, expected core.Binding, driver core.DriverName, replacement core.ProcessIncarnation, observedAtMs uint64) (*core.Binding, error)
 	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
 	ObserveIndependentCodexLifecycle(IndependentCodexLifecycle) (bool, error)
+	// CommitIndependentSession is native commit_session for an ownerless
+	// independent start: the proposed state, then launched and remember.
+	CommitIndependentSession(IndependentSessionCommit) (bool, error)
+	// FenceUnconfirmedRuntime is native can_admit's Unknown fence: on the
+	// exact row with the same recorded process and launch owner, a running
+	// state becomes unknown. It returns the current row, or nil if changed.
+	FenceUnconfirmedRuntime(expected core.Binding) (*core.Binding, error)
 	ReadCaptureSelectionFingerprint(core.BindingID) (string, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
@@ -140,6 +147,23 @@ type IndependentClaudeStart struct {
 	Runtime         core.ProcessIncarnation
 	ProviderSession string
 	Model           *string
+	ObservedAtMs    uint64
+}
+
+// IndependentSessionCommit is native provider_hook_command.rs
+// commit_session (:2360-2430) with no launch and fenced preferences: Next
+// replaces Expected's session state exactly, and the started driver
+// session is remembered in Mode. With Refusal set it is instead native
+// record_start_refusal (:2150-2190): a diagnostic-only refusal under the
+// same fence, and Next is ignored.
+type IndependentSessionCommit struct {
+	Expected        core.Binding
+	Fence           core.ResumeFence
+	Next            core.BindingSessionState
+	Driver          core.DriverName
+	Mode            core.ResumeRuntimeMode
+	ProviderSession string
+	Refusal         *StartRefusalReason
 	ObservedAtMs    uint64
 }
 

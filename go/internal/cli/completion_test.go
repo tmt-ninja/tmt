@@ -80,6 +80,18 @@ func TestCompletionEmitsLiteralCandidatesAndRunnableSetup(t *testing.T) {
 			stderr.Len() != 0 || !strings.Contains(stdout.String(), flavor.Binary+" __complete --literal ") {
 			t.Fatalf("%s script exit %d: %q, %q", shell, status, &stdout, &stderr)
 		}
+		if shell == "bash" || shell == "zsh" {
+			for _, word := range []string{"--save", "marked"} {
+				if !strings.Contains(stdout.String(), word) {
+					t.Errorf("%s script missing %q", shell, word)
+				}
+			}
+			for _, word := range []string{"--wait", "--team", "--config", "--verbose", "--debug"} {
+				if strings.Contains(stdout.String(), word) {
+					t.Errorf("%s script exposes %q", shell, word)
+				}
+			}
+		}
 	}
 }
 
@@ -262,8 +274,16 @@ func TestIdentityCompletionRanksPrivateCandidatesWithoutWriting(t *testing.T) {
 func TestBashCompletionDelegatesWithShiftedWords(t *testing.T) {
 	world := t.TempDir()
 	script := filepath.Join(world, "completion.bash")
-	if err := os.WriteFile(script, []byte(bashCompletion), 0600); err != nil {
+	var completion bytes.Buffer
+	if err := writeCompletionScript(&completion, "bash"); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(script, completion.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entry := "_tmt_go_complete"
+	if flavor.NativeCompatible {
+		entry = "_tmt"
 	}
 	fake := "#!/bin/sh\n" +
 		"test \"$#\" = 6 && test \"$1\" = __complete && test \"$2\" = -- && test \"$3\" = run && " +
@@ -285,9 +305,14 @@ _fixture_complete() {
 complete -F _fixture_complete fixture
 COMP_WORDS=("$2" run 'named identity' fixture 'two words')
 COMP_CWORD=4
-_tmt_go_complete
+"$3"
 printf '%s\n' "${COMPREPLY[@]}"
-`, "completion-test", script, flavor.Binary},
+
+COMP_WORDS=("$2" x ackall --)
+COMP_CWORD=3
+"$3"
+printf '%s\n' "${COMPREPLY[@]}"
+`, "completion-test", script, flavor.Binary, entry},
 		Dir: world,
 		Env: []string{"HOME=" + world, "PATH=" + world, "TMT_HOME=" + filepath.Join(world, "state"),
 			"TMUX_TMPDIR=" + t.TempDir()},
@@ -295,8 +320,46 @@ printf '%s\n' "${COMPREPLY[@]}"
 		MaxOut:  4096,
 	}
 	result, err := clitest.RunSpec(t.Context(), spec)
-	if err != nil || result.ExitCode != 0 || len(result.Stderr) != 0 || string(result.Stdout) != "matched candidate\n" {
+	if err != nil || result.ExitCode != 0 || len(result.Stderr) != 0 || string(result.Stdout) != "matched candidate\n--identity\n--incoming\n--json\n--help\n" {
 		t.Fatalf("bash delegation: %#v, %v", result, err)
+	}
+}
+
+func TestZshCompletionOffersScopedOptions(t *testing.T) {
+	world := t.TempDir()
+	shell := "/bin/zsh"
+	if _, err := os.Stat(shell); os.IsNotExist(err) {
+		t.Skip("zsh is unavailable")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	var completion bytes.Buffer
+	if err := writeCompletionScript(&completion, "zsh"); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(world, "completion.zsh")
+	if err := os.WriteFile(script, completion.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spec := ports.ProcessSpec{
+		Path: shell,
+		Args: []string{"-f", "-c", `
+compdef() { :; }
+compadd() { printf '%s\n' "${candidates[@]}"; }
+source "$1"
+words=("$2" x ackall --)
+CURRENT=4
+_tmt_go_static
+`, "completion-test", script, flavor.Binary},
+		Dir: world,
+		Env: []string{"HOME=" + world, "PATH=" + world, "TMT_HOME=" + filepath.Join(world, "state"),
+			"TMUX_TMPDIR=" + t.TempDir()},
+		Timeout: 3 * time.Second, MaxOut: 4096,
+	}
+	result, err := clitest.RunSpec(t.Context(), spec)
+	want := "--incoming\n--json\n--help\n--identity\n"
+	if err != nil || result.ExitCode != 0 || len(result.Stderr) != 0 || string(result.Stdout) != want {
+		t.Fatalf("zsh completion: exit %d, stdout %q, stderr %q, error %v", result.ExitCode, result.Stdout, result.Stderr, err)
 	}
 }
 

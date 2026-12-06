@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -18,9 +19,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -417,6 +421,106 @@ func TestFocusSwapRefusalsMatchNative(t *testing.T) {
 	focusError(t, w.call(worker, focusCall{Args: []string{"focus", target, "--into", "right"}}), "PANE_NOT_FOUND")
 	if !maps.Equal(w.views(), before) {
 		t.Fatal("gone target changed a client view")
+	}
+}
+
+// A missing pane observed on the unchanged server retires a temporary target
+// before refusing the action. The process runner supplies evidence without tmux.
+func TestFocusReconcilesMissingTargetBeforeRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		lifetime       core.Lifetime
+		serverID       string
+		failure        string
+		present, bound bool
+	}{
+		{"temporary", core.LifetimeTemporary, "11111111-1111-4111-8111-111111111111", "was not found.", false, false},
+		{"saved", core.LifetimeSaved, "11111111-1111-4111-8111-111111111111", "is not active.", true, false},
+		{"unverified server", core.LifetimeTemporary, "22222222-2222-4222-8222-222222222222", "", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			world := t.TempDir()
+			store, err := storage.Open(ctx, storagetest.Seed(t, filepath.Join(world, "state")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			server := core.ServerEvidence{Host: "tmux", ID: "11111111-1111-4111-8111-111111111111", Socket: filepath.Join(world, "private.sock"), PID: 432, StartTime: "124"}
+			member := core.Identity{ID: "33333333-3333-4333-8333-333333333333", Name: "worker", CanonicalName: "worker", Lifetime: tc.lifetime}
+			start := "fixture-start"
+			binding := core.Binding{ID: "44444444-4444-4444-8444-444444444444", IdentityID: member.ID, Server: server,
+				PaneID: "%9", PanePID: 433, PaneIncarnation: &start}
+			reservation := core.BindingReservation{Target: binding,
+				Publisher: core.ProcessIncarnation{PID: binding.PanePID, StartIdentity: start}, CreatedAtMs: 100, ExpiresAtMs: 1000}
+			if err := store.Write(ctx, func(tx ports.StoreTx) error {
+				if err := tx.Identities().Insert(member, 100); err != nil {
+					return err
+				}
+				if ok, err := tx.Bindings().Reserve(reservation, nil); err != nil || !ok {
+					return fmt.Errorf("reserve the fixture binding: %t, %v", ok, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Write(ctx, func(tx ports.StoreTx) error {
+				if bound, err := tx.Bindings().Activate(reservation, nil, 101); err != nil || bound == nil {
+					return fmt.Errorf("activate the fixture binding: %v", err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			client := tmux.Client{Path: "/fixture/tmux", Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if len(spec.Args) < 4 || !slices.Equal(spec.Args[:3], []string{"-u", "-S", server.Socket}) {
+					t.Fatalf("unexpected host command: %v", spec.Args)
+				}
+				switch spec.Args[3] {
+				case "list-panes":
+					if !strings.Contains(strings.Join(spec.Args, " "), binding.PaneID) {
+						t.Fatalf("lookup was not scoped to %s: %v", binding.PaneID, spec.Args)
+					}
+					return ports.Bounded{}, nil
+				case "display-message":
+					text := fmt.Sprintf("%s\t%s\t%d\t%s\n", server.Socket, tc.serverID, server.PID, server.StartTime)
+					return ports.Bounded{Stdout: []byte(text)}, nil
+				default:
+					t.Fatalf("a refused focus attempted a host effect: %v", spec.Args)
+					return ports.Bounded{}, nil
+				}
+			})}
+			selector := string(member.ID)
+			entry, direct, failure := focusSelection(ctx, store, selector)
+			if failure != nil || direct || entry.binding == nil {
+				t.Fatalf("fixture target was not resolved by UUID: %+v, %t, %+v", entry, direct, failure)
+			}
+			_, failure = focusTarget(ctx, store, client, server.Socket, selector, entry, false)
+			want := focusChanged()
+			if tc.failure != "" {
+				want = bindingFailure("NAME_NOT_FOUND", "Identity '"+selector+"' "+tc.failure, 3)
+			}
+			if failure == nil || failure.Code != want.Code || failure.Message != want.Message || failure.Status != want.Status {
+				t.Errorf("refusal = %+v, want %+v", failure, want)
+			}
+			if err := store.Read(ctx, func(tx ports.StoreTx) error {
+				remaining, err := tx.Identities().FindByID(member.ID)
+				if err != nil {
+					return err
+				}
+				endpoint, err := tx.Bindings().FindByIdentity(member.ID)
+				if err != nil {
+					return err
+				}
+				retired, err := tx.Identities().IsRetired(member.ID)
+				if err == nil && ((remaining != nil) != tc.present || (endpoint != nil) != tc.bound || retired == tc.present) {
+					t.Errorf("persisted identity = %v, binding = %v, retired = %t; want presence %t, %t", remaining, endpoint, retired, tc.present, tc.bound)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

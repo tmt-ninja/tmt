@@ -434,3 +434,28 @@ func isResumeDrift(err error) bool {
 	var failure *core.RequestFailure
 	return errors.As(err, &failure) && failure.Code == "RUNTIME_CONFLICT" && failure.Status == 5 && failure.Reason == "resume_drift"
 }
+
+// direct-session.e2e.test.ts:622-632: native prepares an exact Codex
+// resume's session hooks before CodexLifecycle::prepare_launch splices the
+// state-root grant after 'resume' (codex.rs:505-513).
+func TestHookLaunchCodexResumeGrantsStateBeforeSessionHooks(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	executable := filepath.Join(root.Dir, flavor.Binary)
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	codexHome := t.TempDir()
+	const thread = "019a0000-0000-7000-8000-000000000001"
+	store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
+	c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
+	command, _, hooks, err := c.prepare(t.Context(), root, core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)},
+		core.DriverCodex, ports.ProcessSpec{Path: "/fixture/codex", Dir: codexHome, Args: []string{"resume", thread, "--no-daemon"},
+			Env: []string{"CODEX_HOME=" + codexHome}},
+		core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}, executable, true,
+		&core.ResumeExpectation{Driver: core.DriverCodex, ProviderSession: thread})
+	args := command.Args
+	if err != nil || !hooks || len(args) != 7 || !slices.Equal(args[:4], []string{"resume", "--add-dir", root.Dir, "-c"}) ||
+		!strings.HasPrefix(args[4], "hooks=") || !slices.Equal(args[5:], []string{thread, "--no-daemon"}) {
+		t.Fatalf("resume argv = %q hooks=%t err=%v", args, hooks, err)
+	}
+}

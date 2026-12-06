@@ -204,7 +204,11 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 		}
 	}
 
-	result.ExitCode, err = sys.WaitChild(ctx, cmd.Process)
+	value, signaled, err := sys.WaitChildResult(ctx, cmd.Process)
+	result.ExitCode = value
+	if signaled {
+		result.ExitCode, result.Signal = -1, value
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ports.Bounded{}, r.stop(cmd.Process, err)
