@@ -2500,7 +2500,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   hook_remembered_bind.go, then continues as Bound; any refusal keeps the
   unbound hint. `TestRememberedProviderSessionStartRebindsMatchesNative`
   pins the binding, marker and absent hint for all three.
-- [ ] `CLI-29b2` follow-up: the same starting-hook rebind in a built-in
+- [x] `CLI-29b2` follow-up: the same starting-hook rebind in a built-in
   member or an approved external pane. unboundStartContext observes such a
   caller through the Agy caller owner (observeAgyCaller, unmarked allowed)
   and bindRememberedStart publishes through its member or host evidence.
@@ -2513,7 +2513,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   starting event on it encodes context_command::unbound_text (:1640-1648);
   Go was silent off tmux. A caller Go cannot observe stays silent (native
   Unobserved when there is no caller pane; a host failure is native Err).
-  Open: a built-in member pair.
+  `TestRememberedClaudeStartInBuiltInTerminalMatchesNative` pairs the
+  built-in case: a hand-started Claude in a built-in terminal gets the hint
+  for an unremembered session and binds saved Worker for its remembered one.
 - [x] `CLI-29b2` follow-up: ordinary `resume` and `--retry` on tmux and
   PTY (`run_bound` → `bind_existing_identity`). Reconcile after the
   existing preflights and before reservation. The writer verifies the
