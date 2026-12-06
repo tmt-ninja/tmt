@@ -12,8 +12,8 @@ import (
 // document, so validation visits items in the same order and reports the
 // same spans: a key's span is where it was first inserted into its table, a
 // [table] is re-inserted at the end of its parent when its section ends, an
-// array of tables spans from its first header, and an implicit table has no
-// span (location 1:1).
+// array of tables spans from its first header, a dotted-key table from its key
+// segment, and a header's implicit table has no span (location 1:1).
 
 type table struct {
 	keys  []string
@@ -203,6 +203,10 @@ func descend(t *table, keys []keyPart, dotted bool) *table {
 		entry := t.items[key.name]
 		if entry == nil {
 			entry = &item{keyAt: key.at, table: newTable(!dotted)}
+			if dotted {
+				// toml_edit spans a dotted-key table from its key segment.
+				entry.at = key.at
+			}
 			t.insert(key.name, entry)
 		}
 		switch {

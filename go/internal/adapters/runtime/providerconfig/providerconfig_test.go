@@ -39,9 +39,10 @@ func TestInvalidDocumentsNameTheSourceWithoutEchoingValues(t *testing.T) {
 		{"[agy.env]\nTMUX = 'secret'", 2, 1, "invalid or reserved environment variable"},
 		{"[agy.env]\n\"1A\" = 'secret'", 2, 1, "invalid or reserved environment variable"},
 		{"[agy]\nenv = { A = 'x', B = 1 }", 2, 22, "environment values must be strings without NUL"},
-		// A [table] spans from its header; a dotted table has no span.
+		// A [table] spans from its header; a dotted table from its key
+		// segment (CI native-pairs, run 47646573939).
 		{"[agy]\n[agy.env.A]\nB = 'secret'", 2, 1, "environment values must be strings without NUL"},
-		{"# c\nagy.env.A.B = 'secret'", 1, 1, "environment values must be strings without NUL"},
+		{"# c\nagy.env.A.B = 'secret'", 2, 9, "environment values must be strings without NUL"},
 		// Item order: a [table] moves to the end of its parent when its
 		// section ends, so [claude]'s field fails before agy's.
 		{"[agy.env]\nA = 'x'\n[claude]\nextra = 1\n[agy]\nextra = 2", 4, 1, "unknown provider launch field"},
