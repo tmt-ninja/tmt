@@ -68,6 +68,23 @@ func (run checkPaneLookupRunner) Run(ctx context.Context, spec ports.ProcessSpec
 	return run(ctx, spec)
 }
 
+// directCheckSnapshotReply answers native check's endpoint snapshot of the
+// resolved pane (show-options for the server identity, one scoped
+// list-panes, then the pane process's start) for the fake tmux runners.
+func directCheckSnapshotReply(spec ports.ProcessSpec, socket, pane string) (ports.Bounded, bool) {
+	const serverID = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+	switch {
+	case spec.Path == "/bin/ps":
+		return ports.Bounded{Stdout: []byte("Sat Jan  1 00:00:00 2000 S\n")}, true
+	case slices.Contains(spec.Args, "show-options"):
+		return ports.Bounded{Stdout: []byte(serverID + "\n")}, true
+	case slices.Contains(spec.Args, "list-panes"):
+		row := strings.Join([]string{socket, serverID, "101", "1700000000", pane, "102", ""}, "\t")
+		return ports.Bounded{Stdout: []byte(row + "\n")}, true
+	}
+	return ports.Bounded{}, false
+}
+
 func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "private.sock")
@@ -90,6 +107,9 @@ func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 			lookups, captures, paneLocatorReads := 0, 0, 0
 			client := tmux.Client{Path: filepath.Join(root, "fake-tmux"),
 				Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					if reply, ok := directCheckSnapshotReply(spec, socket, target); ok {
+						return reply, nil
+					}
 					lookups++
 					want := []string{"-u", "-S", socket, "display-message", "-p", "-t", tc.target}
 					if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) {
@@ -193,6 +213,9 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 			lookups, captures := 0, 0
 			client := tmux.Client{Path: filepath.Join(root, "fake-tmux"),
 				Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					if reply, ok := directCheckSnapshotReply(spec, socket, target); ok {
+						return reply, nil
+					}
 					lookups++
 					want := []string{"-u", "-S", socket, "display-message", "-p", "-t", target}
 					if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) || spec.Timeout <= 0 {

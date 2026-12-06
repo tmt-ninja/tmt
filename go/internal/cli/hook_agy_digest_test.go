@@ -421,17 +421,7 @@ func TestAgyDigestPinnedCallerPaneRefusals(t *testing.T) {
 				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
 				discover: func(_ context.Context, socket string, pid uint64, pane string, caller int) (tmux.PaneSnapshot, error) {
 					discoveries++
-					if tc.ambient {
-						// Native caller.rs resolve verifies a complete
-						// TMUX/TMUX_PANE claim with one display-message.
-						if discoveries > 1 || socket != server.Socket || pid != 42 || pane != ref.PaneID || caller != os.Getpid() {
-							t.Fatalf("unexpected claim verification: %q, %d, %q, %d (call %d)", socket, pid, pane, caller, discoveries)
-						}
-						verified := server
-						verified.PID = 42
-						return tmux.PaneSnapshot{Pane: ref, Server: verified, Process: pinned}, nil
-					}
-					if discoveries > 1 || socket != "" || pid != 0 || pane != "" || caller != os.Getpid() {
+					if tc.ambient || discoveries > 1 || socket != "" || pid != 0 || pane != "" || caller != os.Getpid() {
 						t.Fatalf("unexpected discovery: %q, %d, %q, %d (call %d)", socket, pid, pane, caller, discoveries)
 					}
 					return tmux.PaneSnapshot{Pane: ref, Server: server, Process: pinned}, nil
@@ -465,8 +455,10 @@ func TestAgyDigestPinnedCallerPaneRefusals(t *testing.T) {
 					t.Fatalf("worker refusal=%q, want %q", &stderr, tc.refusal)
 				}
 			}
-			// One discovery either way: the ambient claim's is its verification.
 			wantDiscoveries := 1
+			if tc.ambient {
+				wantDiscoveries = 0
+			}
 			if got != nil || !errors.Is(err, wantErr) || discoveries != wantDiscoveries || probes != 1 ||
 				store.reads != tc.wantReads || store.writes != 0 {
 				t.Fatalf("launch=%+v error=%v discoveries=%d probes=%d reads=%d writes=%d",

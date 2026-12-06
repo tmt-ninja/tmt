@@ -70,7 +70,9 @@ func (app application) runUnbind(ctx context.Context, root home.Root) output.Rep
 func (b bindingCLI) unbind(ctx context.Context, claim callerClaim) output.Report {
 	pane := claim.pane
 	unbound := bindingFailure("UNBOUND_PANE", "Pane has no active global name.", 1)
-	probe, err := b.host.SnapshotPane(ctx, pane)
+	// Native unbind proves the pane without initializing a server's TMT
+	// identity (TestUnbindDetachesSavedAndRetiresTemporaryOnPrivateTmux).
+	probe, err := b.host.ProbeBinding(ctx, pane)
 	if err != nil {
 		return callerPaneMissing()
 	}
