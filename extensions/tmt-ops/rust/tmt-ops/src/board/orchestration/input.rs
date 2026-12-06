@@ -13,7 +13,6 @@ pub(in crate::board) enum Control {
     /// A timeline cell: the start of the first interval inside it.
     Now,
     MatrixCell(usize, usize, Option<super::route_matrix::Header>),
-    MatrixExpand,
     MatrixScope,
     MatrixEdit,
     /// Allow the selected blocked route once.
@@ -68,9 +67,6 @@ impl App {
         let focus = self.orchestration.focus();
         let rules = self.orchestration.on_page(super::DeckPage::Rules);
         let jobs = self.orchestration.on_page(super::DeckPage::Jobs);
-        if action == Ui::Zoom {
-            return Some(self.activity_zoom());
-        }
         if action == Ui::DeckPrevious || action == Ui::DeckNext {
             return Some(self.orchestration_control(Control::Turn(action == Ui::DeckNext)));
         }
@@ -222,7 +218,6 @@ impl App {
             Control::MatrixCell(row, column, header) => {
                 return self.matrix_select(row, column, header);
             }
-            Control::MatrixExpand => return self.matrix_expand(),
             Control::MatrixScope => return self.matrix_scopes(),
             Control::MatrixEdit => return self.matrix_edit(),
             Control::Allow if self.orchestration.focus() == super::Section::Matrix => {
@@ -261,7 +256,6 @@ impl App {
         let state = &mut self.orchestration;
         match control {
             Control::MatrixCell(..)
-            | Control::MatrixExpand
             | Control::MatrixScope
             | Control::MatrixEdit
             | Control::OwnerChoose
@@ -292,10 +286,6 @@ impl App {
             }
             Control::SelectSection(section) => {
                 state.section = section;
-                state.zoom = None;
-                if section != super::Section::Matrix {
-                    state.matrix.expanded = false;
-                }
             }
             Control::Section | Control::PreviousSection if !focusable.is_empty() => {
                 let sections = focusable;
@@ -309,10 +299,6 @@ impl App {
                     1
                 };
                 state.section = sections[(at + step) % sections.len()];
-                state.zoom = None;
-                if state.section != super::Section::Matrix {
-                    state.matrix.expanded = false;
-                }
             }
             Control::Section | Control::PreviousSection => {}
             Control::Turn(later) => {
@@ -327,7 +313,6 @@ impl App {
             Control::Page(page) => {
                 state.section = super::Section::Deck;
                 state.deck = page;
-                state.matrix.expanded = false;
             }
             Control::Job(index) => {
                 let job = state

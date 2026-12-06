@@ -20,7 +20,6 @@ use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Default)]
 pub(in crate::board) struct Selection {
-    pub expanded: bool,
     pub header: Option<Header>,
     narrow: std::cell::Cell<bool>,
     scope: Option<MatrixScope>,
@@ -375,16 +374,9 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         .iter()
         .position(|m| m.identity_id == to.identity_id)
         .unwrap_or_default();
-    // On Activity the context panel explains the selected cell; only the expanded matrix
-    // keeps its own detail rows.
-    let details = match (matrix.expanded, area.height >= 13) {
-        (false, _) => 0,
-        (true, true) => 5,
-        (true, false) => 2,
-    };
     let rows = usize::from(
         area.height
-            .saturating_sub(top + details + u16::from(!narrow) + u16::from(show_legend)),
+            .saturating_sub(top + u16::from(!narrow) + u16::from(show_legend)),
     );
     let fit = |value: &str, width, align| {
         grid::fit(
@@ -575,36 +567,6 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
     }
     if show_legend {
         single(frame, top, legend.into(), Role::Muted);
-        top += 1;
-    }
-    if details == 0 {
-        return;
-    }
-    let hidden = members.len().saturating_sub(rows);
-    let arrow = if hidden > 0 && !narrow {
-        format!(" · {hidden} offscreen")
-    } else {
-        String::new()
-    };
-    let label = match matrix.header {
-        Some(Header::Sender) => format!("{} · sends", from.name),
-        Some(Header::Recipient) => format!("{} · receives", to.name),
-        None => format!("{} → {}", from.name, to.name),
-    };
-    single(frame, top, format!("{label}{arrow}"), Role::Text);
-    for (offset, value) in detail(
-        snapshot,
-        from,
-        to,
-        digest_off,
-        state.follow_now,
-        matrix.header,
-    )
-    .into_iter()
-    .take(usize::from(details - 1))
-    .enumerate()
-    {
-        single(frame, top + 1 + offset as u16, value, Role::Muted);
     }
 }
 
@@ -642,127 +604,6 @@ fn deciding_plan<'a>(
             .or(source.plan_id.as_deref()),
         RouteSource::Policy(source) => source.plan_id.as_deref(),
         RouteSource::Grant { .. } => None,
-    }
-}
-
-fn detail(
-    snapshot: &Snapshot,
-    from: &Member,
-    to: &Member,
-    digest_off: bool,
-    live: bool,
-    header: Option<Header>,
-) -> Vec<String> {
-    let sender = &from.effective.sending;
-    let receive = |m: &Member| {
-        let (value, mark, _) = receiving(m, digest_off);
-        let source = if digest_off {
-            "Digest off".into()
-        } else {
-            snapshot
-                .document
-                .source_label(&m.effective.receiving.source)
-        };
-        format!("Receiving {mark} {value} ← {source}")
-    };
-    let next = |ms: Option<u64>| ms.map_or_else(|| "—".into(), |ms| snapshot.clock(ms));
-    match header {
-        Some(Header::Sender) => vec![
-            format!(
-                "Sending {} ← {}",
-                sender.value,
-                snapshot.document.source_label(&sender.source)
-            ),
-            receive(from),
-            format!("Next change {}", next(from.next_change_at_ms)),
-        ],
-        Some(Header::Recipient) => vec![
-            receive(to),
-            format!("Next change {}", next(to.next_change_at_ms)),
-        ],
-        None => {
-            let route = snapshot.sending.route(&from.identity_id, &to.identity_id);
-            let allowed = route.map_or_else(
-                || "Send —".into(),
-                |route| match &route.source {
-                    RouteSource::Grant { until_ms } => {
-                        format!("Send ✓ until {} ← route grant", snapshot.clock(*until_ms))
-                    }
-                    RouteSource::Policy(source) => format!(
-                        "Send {} ← {}",
-                        match route.verdict {
-                            Verdict::Allowed => "allowed",
-                            Verdict::Blocked => "✕ restricted",
-                            Verdict::NeedsPerson => "◆ needs a person",
-                        },
-                        snapshot.document.source_label(source)
-                    ),
-                },
-            );
-            let pair = live
-                .then(|| snapshot.sending.pair(&from.identity_id, &to.identity_id))
-                .flatten();
-            let held = pair.is_some_and(|pair| pair.held)
-                || route.is_some_and(|route| route.verdict == Verdict::NeedsPerson);
-            let allowed = if held {
-                let verdict_source = route.and_then(|route| match &route.source {
-                    RouteSource::Policy(source) if route.verdict == Verdict::NeedsPerson => {
-                        Some(source)
-                    }
-                    _ => None,
-                });
-                let source = verdict_source
-                    .or_else(|| pair.and_then(|pair| pair.limit_source(&to.identity_id)))
-                    .map_or_else(
-                        || "—".into(),
-                        |source| snapshot.document.source_label(source),
-                    );
-                format!("Send ◆ held · needs a person ← {source}")
-            } else {
-                allowed
-            };
-            let traffic = pair.map_or_else(
-                || {
-                    if live
-                        && snapshot.sending.talks.is_some()
-                        && !snapshot.sending.talks_truncated
-                        && from.identity_id != to.identity_id
-                    {
-                        "This hour · Total 0 / —".into()
-                    } else {
-                        "This hour · Total —".into()
-                    }
-                },
-                |pair| {
-                    let limit = pair
-                        .limit
-                        .map_or_else(|| "unlimited".into(), |n| n.to_string());
-                    let window = pair
-                        .window_start_ms
-                        .map_or_else(String::new, |ms| format!(" · since {}", snapshot.clock(ms)));
-                    let held = if pair.held {
-                        format!(" · ◆ {} held", pair.held_count)
-                    } else {
-                        String::new()
-                    };
-                    format!("This hour · Total {} / {limit}{window}{held}", pair.count)
-                },
-            );
-            let grant = route.and_then(|route| match &route.source {
-                RouteSource::Grant { until_ms } => Some(*until_ms),
-                _ => None,
-            });
-            let change = [from.next_change_at_ms, to.next_change_at_ms, grant]
-                .into_iter()
-                .flatten()
-                .min();
-            vec![
-                allowed,
-                receive(to),
-                traffic,
-                format!("Next change {}", next(change)),
-            ]
-        }
     }
 }
 
@@ -919,14 +760,6 @@ fn entry(key: String, label: String, choice: Choice) -> MenuEntry {
 
 impl App {
     pub(in crate::board) fn matrix_key(&mut self, key: KeyEvent) -> Option<Effect> {
-        if key.code == KeyCode::Esc
-            && key.modifiers == KeyModifiers::NONE
-            && self.orchestration.zoom.is_some()
-        {
-            self.orchestration.zoom = None;
-            self.invalidate_frame_geometry();
-            return Some(Effect::None);
-        }
         // Esc on a selected rule hands the behaviour card back to the selected agent (#7253).
         if key.code == KeyCode::Esc
             && key.modifiers == KeyModifiers::NONE
@@ -942,7 +775,6 @@ impl App {
         let control = match key.code {
             // / picks the squad, as it filters everywhere else (#7256).
             KeyCode::Char('/') => Control::MatrixScope,
-            KeyCode::Esc if self.orchestration.matrix.expanded => Control::MatrixExpand,
             // Esc hands the behaviour card back to the selected agent.
             KeyCode::Esc => Control::SelectSection(Section::Agents),
             _ => return None,
@@ -959,30 +791,6 @@ impl App {
             _ => return None,
         };
         Some(self.orchestration_control(control))
-    }
-
-    /// z: the focused Activity area full screen, or back; the matrix keeps its own expanded
-    /// view (#7256).
-    pub(super) fn activity_zoom(&mut self) -> Effect {
-        let focus = self.orchestration.focus();
-        if focus == Section::Matrix {
-            return self.matrix_expand();
-        }
-        let state = &mut self.orchestration;
-        state.zoom = if state.zoom == Some(focus) {
-            None
-        } else {
-            Some(focus)
-        };
-        self.invalidate_frame_geometry();
-        Effect::None
-    }
-
-    pub(super) fn matrix_expand(&mut self) -> Effect {
-        self.orchestration.matrix.expanded = !self.orchestration.matrix.expanded;
-        self.orchestration.section = Section::Matrix;
-        self.invalidate_frame_geometry();
-        Effect::None
     }
 
     fn matrix_move(&mut self, action: Ui) -> Effect {
@@ -1202,7 +1010,6 @@ mod tests {
         let app = super::super::tests::captures::route_case(
             "activity-matrix-restricted",
             crate::look::Look::default(),
-            100,
         );
         let (from, to) = selected(&app).unwrap();
         let visible = members(&app, app.orchestration.snapshot().unwrap());
@@ -1249,7 +1056,6 @@ mod tests {
             let app = super::super::tests::captures::route_case(
                 "activity-matrix-held",
                 crate::look::Look::default(),
-                width,
             );
             let mut terminal = Terminal::new(TestBackend::new(width, 36)).unwrap();
             terminal
@@ -1277,16 +1083,11 @@ mod tests {
         let app = super::super::tests::captures::route_case(
             "activity-matrix-held",
             crate::look::Look::default(),
-            160,
         );
         let snapshot = app.orchestration.snapshot().unwrap();
         let (from, to) = selected(&app).unwrap();
         for (sender, recipient) in [(from, to), (to, from)] {
             assert_eq!(tile(snapshot, sender, recipient, false, true).0, "◷ 20");
-            assert_eq!(
-                detail(snapshot, sender, recipient, false, true, None)[0],
-                "Send ◆ held · needs a person ← Base"
-            );
         }
     }
 }

@@ -1115,9 +1115,6 @@ pub struct App {
     pub follow: bool,
     /// Opened as a tmux popup: a successful jump closes the board.
     pub popup: bool,
-    /// z on Agents: the focused area (member list or reader) over the whole body until z or
-    /// Esc, as on Activity (#7256).
-    pub(in crate::board) agents_zoom: Option<Pane>,
     /// Notices a replaced binary or a reload request; inert unless `run` starts it.
     pub(super) reload: super::reload::Watch,
     /// Set when the session ends to reload: the state the next process resumes.
@@ -2539,12 +2536,6 @@ impl App {
                 if !policy.side_shown() && !self.conversation_revealed() {
                     collapsed.insert(Pane::Replies);
                 }
-                if let Some(zoomed) = self.agents_zoom {
-                    collapsed = [Pane::Rows, Pane::Replies]
-                        .into_iter()
-                        .filter(|pane| *pane != zoomed)
-                        .collect();
-                }
             }
             super::shell::OpsTab::Activity => {
                 let policy = self.digest_panels();
@@ -2593,19 +2584,6 @@ impl App {
             crate::config::OpsLayout::Stack => Preference::Stack,
         };
         let focused = self.focused() == Pane::Replies;
-        if let Some(zoomed) = self.agents_zoom {
-            // The zoomed area takes the whole body, the Usage band included.
-            let (list, conversation) = if zoomed == Pane::Replies {
-                (None, Some(area))
-            } else {
-                (Some(area), None)
-            };
-            return Some(AgentsBody {
-                placement: Placement { list, conversation },
-                usage: ratatui::layout::Rect { height: 0, ..area },
-                column: area,
-            });
-        }
         let policy = self.overview_panels();
         let both = policy.shown(crate::config::OverviewPanel::Monitor)
             && (policy.side_shown() || self.conversation_revealed());
@@ -2999,7 +2977,7 @@ impl App {
             Verb::Talk | Verb::Reply if row["plainProgram"].is_string() => {
                 return self.jump_to_terminal(&row).unwrap_or_else(|| {
                     self.say(format!(
-                        "{} runs a plain program, not an AI agent; it has no chat. Use J to reach its terminal.",
+                        "{} runs a plain program, not an AI agent; it has no chat. Use z to reach its terminal.",
                         row["name"].as_str().unwrap_or("This member")
                     ))
                 });
@@ -4409,9 +4387,9 @@ impl App {
         let Some(menu) = &mut self.menu else {
             return Effect::None;
         };
-        let direct_jump = menu.anchor.is_some() && key.code == KeyCode::Char('J');
+        let direct_jump = menu.anchor.is_some() && key.code == KeyCode::Char('z');
         let chosen = match key.code {
-            KeyCode::Char('J') if direct_jump => menu
+            KeyCode::Char('z') if direct_jump => menu
                 .entries
                 .iter()
                 .find(|entry| entry.key == crate::config::HOST_ACTION_KEY)

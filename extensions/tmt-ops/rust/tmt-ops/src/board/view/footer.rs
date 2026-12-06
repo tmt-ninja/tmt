@@ -513,12 +513,6 @@ fn agents_legend(app: &App) -> Option<Hints> {
             keys.push((key_label(&key).into(), word));
         }
     }
-    // A zoomed list names its way back, as Activity's z does (#7256).
-    if app.agents_zoom.is_some()
-        && let Some(key) = find(Verb::Ui(Ui::Zoom), "z")
-    {
-        keys.push((key_label(&key).into(), "close".into()));
-    }
     let search_word = if app.search.is_empty() {
         "search"
     } else {
@@ -605,15 +599,6 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
                 ("Esc".into(), "agent".into()),
             ]);
             actions.push((Ui::Why, "w", "why"));
-            actions.push((
-                Ui::Zoom,
-                "z",
-                if state.matrix.expanded {
-                    "close"
-                } else {
-                    "zoom"
-                },
-            ));
             let (restricted, held) = crate::board::orchestration::route_matrix::actions(app);
             if restricted {
                 actions.push((Ui::AllowOnce, "a", "allow once"));
@@ -665,15 +650,6 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
     }
     if state.focus() == Section::Deck {
         actions.push((Ui::DeckNext, "]", "page"));
-    }
-    // z shows the focused area full screen; the matrix names its own above (#7256).
-    if state.focus() != Section::Matrix {
-        let word = if state.zoom.is_some() {
-            "close"
-        } else {
-            "zoom"
-        };
-        actions.push((Ui::Zoom, "z", word));
     }
     if state.focus() == Section::Agents
         && !bindings.contains_key("h")

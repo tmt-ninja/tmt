@@ -1151,18 +1151,6 @@ impl App {
         Effect::None
     }
 
-    /// z on Agents: the conversation full screen, or back (#7256).
-    /// z: the focused area full screen, or back (#7256).
-    fn agents_zoom(&mut self) -> Effect {
-        self.agents_zoom = match self.agents_zoom {
-            Some(_) => None,
-            None => Some(self.focused()),
-        };
-        self.invalidate_frame_geometry();
-        self.restore_focus();
-        Effect::None
-    }
-
     pub(in crate::board) fn workspace_action(&mut self, action: OpsUiAction) -> Effect {
         use OpsUiAction::*;
         if self.shell.tab == super::super::shell::OpsTab::Activity
@@ -1243,7 +1231,6 @@ impl App {
             TerminalNew | TerminalType | TerminalFullScreen | TerminalClose | TerminalRename => {
                 return self.terminal_action(action);
             }
-            Zoom => return self.agents_zoom(),
             OrchestrationDay | OrchestrationWeek | OrchestrationMonth | OrchestrationPlans
             | OrchestrationNow | OrchestrationEarlier | OrchestrationLater | AllowOnce
             | FocusHour | EndFocus | ReleaseHeld | Why | OrchestrationSection | JobPause
@@ -1532,9 +1519,6 @@ impl App {
             && let Some(effect) = self.matrix_key(key)
         {
             return effect;
-        }
-        if self.agents_zoom.is_some() && key.code == KeyCode::Esc && key.modifiers.is_empty() {
-            return self.agents_zoom();
         }
         if let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name)) {
             if action.verb == Verb::Ui(OpsUiAction::KeepReply) {

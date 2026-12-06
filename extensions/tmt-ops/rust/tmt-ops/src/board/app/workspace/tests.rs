@@ -699,7 +699,7 @@ fn compact_workspace_labels_keep_name_state_and_complete_source_units() {
     for width in [40, 60, 100] {
         let row = painted_member_row(&app, width, 36);
         let expected_name = if width == 40 {
-            "work… J open"
+            "work… z open"
         } else {
             "worker"
         };
@@ -865,7 +865,7 @@ fn frame_rows_never_retain_old_roster_filter_or_membership_authority() {
         .name = "renamed-worker".into();
     let renamed = painted_member_row(&app, 160, 36);
     assert!(
-        renamed.starts_with("   └ renamed-worker   J open  "),
+        renamed.starts_with("   └ renamed-worker   z open  "),
         "{renamed}"
     );
     app.search = "no-match".into();
@@ -1309,11 +1309,11 @@ fn reader_dispatch_help_and_footer_share_effective_keys_and_preserve_overrides()
     paint(&app, 160, 36);
     key(&mut app, KeyCode::Tab);
     let target = app.workspace.selected.clone();
-    assert_eq!(app.bindings()["J"].text, "jump");
+    assert_eq!(app.bindings()["z"].text, "jump");
     assert_eq!(app.bindings()["j"].text, "scroll-down");
     assert_eq!(app.bindings()["1"].text, "agents");
     assert_eq!(
-        key(&mut app, KeyCode::Char('J')),
+        key(&mut app, KeyCode::Char('z')),
         Effect::Act(Request::Jump(MEMBER.into()))
     );
     assert_eq!(app.workspace.selected, target);
@@ -1406,7 +1406,7 @@ fn refresh_preserves_pane_focus_and_selected_factory_host_action() {
     paint(&app, 160, 36);
     assert_eq!(app.focused_pane(), Some(Pane::Replies));
     assert_eq!(
-        key(&mut app, KeyCode::Char('J')),
+        key(&mut app, KeyCode::Char('z')),
         Effect::Act(Request::Jump(MEMBER.into()))
     );
     assert_eq!(app.workspace.selected, selected);
@@ -1658,7 +1658,7 @@ fn selected_member_host_uses_the_frozen_uuid_and_overview_has_membership_actions
     app.shell.tab = OpsTab::Agents;
 
     assert_eq!(
-        key(&mut app, KeyCode::Char('J')),
+        key(&mut app, KeyCode::Char('z')),
         Effect::Act(Request::Jump(MEMBER.into()))
     );
     assert_eq!(key(&mut app, KeyCode::Char('m')), Effect::None);
@@ -2342,12 +2342,12 @@ fn overview_reader_resize_and_refresh_keep_reader_keys_instead_of_host_scope() {
     app.set_body_width(160);
     assert_eq!(app.shell.tab, OpsTab::Agents);
     assert_eq!(app.focused_pane(), Some(Pane::Replies));
-    assert_eq!(app.bindings()["J"].text, "jump");
+    assert_eq!(app.bindings()["z"].text, "jump");
     app.set_body_width(80);
     assert_eq!(app.shell.tab, OpsTab::Agents);
     assert_eq!(app.focused_pane(), Some(Pane::Replies));
     paint(&app, 80, 36);
-    assert_eq!(app.bindings()["J"].text, "jump");
+    assert_eq!(app.bindings()["z"].text, "jump");
     assert_eq!(app.workspace.selected, selected);
 }
 
@@ -2387,7 +2387,7 @@ pub(in crate::board) fn open_hint_cells(
     let text: String = (row.x..row.right())
         .map(|x| buffer[(x, row.y)].symbol())
         .collect();
-    let offset = text.find(" J open")?;
+    let offset = text.find(" z open")?;
     let start = row.x + text[..offset].chars().count() as u16;
     Some(start..start + 7)
 }
@@ -2524,8 +2524,8 @@ fn the_default_host_action_is_listed_in_help_and_left_out_of_the_one_line_footer
     let app = board();
     let lines = paint(&app, 160, 36);
     assert!(!lines.last().unwrap().contains("J host"));
-    assert!(!lines.last().unwrap().contains("J open"));
-    assert!(help_lists(&app, "J"));
+    assert!(!lines.last().unwrap().contains("z open"));
+    assert!(help_lists(&app, "z"));
 }
 
 #[test]
@@ -2553,7 +2553,7 @@ fn workspace_settings_cancel_returns_to_the_exact_reader_without_factory_actions
         assert_eq!(app.workspace.selected, selected);
         assert_eq!(app.focused_pane(), Some(Pane::Replies));
         assert_eq!(
-            key(&mut app, KeyCode::Char('J')),
+            key(&mut app, KeyCode::Char('z')),
             Effect::Act(Request::Jump(MEMBER.into())),
             "restoring Reader preserves the selected factory host action"
         );
@@ -3455,13 +3455,13 @@ fn workspace_focus_ignores_retired_home_composition_and_jumps_from_the_tree() {
     paint(&app, 160, 36);
     assert_eq!(app.focused_pane(), Some(Pane::Rows));
     assert_eq!(
-        key(&mut app, KeyCode::Char('J')),
+        key(&mut app, KeyCode::Char('z')),
         Effect::Act(Request::Jump(MEMBER.into()))
     );
     key(&mut app, KeyCode::Tab);
     assert_eq!(app.focused_pane(), Some(Pane::Replies));
     assert_eq!(
-        key(&mut app, KeyCode::Char('J')),
+        key(&mut app, KeyCode::Char('z')),
         Effect::Act(Request::Jump(MEMBER.into()))
     );
     let original = app.workspace.selected.clone();
@@ -5048,7 +5048,7 @@ fn committed_search_count_lives_in_filter_and_highlights_matching_name() {
         .expect("matching member remains actionable");
     let row = &lines[usize::from(name_row)];
     assert!(
-        row.contains(&format!(" P  {VISIBLE}… J open")),
+        row.contains(&format!(" P  {VISIBLE}… z open")),
         "label, fitted name and complete hint stay together: {row}"
     );
     assert!(app.workspace_strip_hits.borrow().iter().any(|(_, choice)| matches!(choice, Choice::LabelTarget(OpsTarget::Member { identity_id, .. }) if identity_id == MEMBER)));
@@ -6088,7 +6088,7 @@ fn provider_form_paint_is_read_only_and_jump_uses_existing_target() {
     paint(&app, 160, 36);
     drop(no_commands);
     assert_eq!(
-        key(&mut app, KeyCode::Char('J')),
+        key(&mut app, KeyCode::Char('z')),
         Effect::Act(Request::Jump(MEMBER.into()))
     );
     app.view
@@ -6104,7 +6104,7 @@ fn provider_form_paint_is_read_only_and_jump_uses_existing_target() {
             identity_id: MEMBER.into(),
         })
         .unwrap()["pane"] = serde_json::Value::Null;
-    assert_eq!(key(&mut app, KeyCode::Char('J')), Effect::None);
+    assert_eq!(key(&mut app, KeyCode::Char('z')), Effect::None);
     assert!(
         app.notice
             .as_deref()
