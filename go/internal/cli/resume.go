@@ -78,6 +78,14 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			return fail(bindingFailure("RESUME_SETTINGS_INVALID", "Model and effort must be bounded, non-option tokens.", 1))
 		}
 	}
+	// Native resume_command.rs execute: a named resume goes straight to
+	// run_observed, which starts the built-in host for a caller in no host
+	// with no --host (run_command.rs:270-279). Only the executable itself
+	// may start the built-in host (processEntry).
+	if !builtin && herdr == nil && inv.options["host"] == "" && len(inv.operands) > 0 &&
+		app.processEntry && app.callerOutsideAnyHost(root) {
+		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
+	}
 
 	bindings := newBindingCLI(app.store, app.caller.lookup)
 	var selection identitySelection
