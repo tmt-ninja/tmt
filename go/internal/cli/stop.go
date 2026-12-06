@@ -525,11 +525,13 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 // stopProcessRefusal is native StopRefusal::process.
 func stopProcessRefusal(err error) *output.Failure {
 	reason := err.Error()
+	var unverified verifiedstop.Unverified
 	switch {
 	case errors.Is(err, verifiedstop.ErrTimedOut):
 		reason = "The agent did not conclusively exit within the stop allowance"
+	case errors.As(err, &unverified):
 	case errors.Is(err, verifiedstop.ErrUnverified):
-		reason = "The agent's process incarnation could not be verified"
+		reason = verifiedstop.Unverified{Observation: verifiedstop.Unreadable}.Error()
 	}
 	return stopRefusal("PROCESS_ERROR", reason+". Exit the old agent in its pane before retrying.")
 }

@@ -36,7 +36,15 @@ func (s Stopper) Live(ctx context.Context, expected runtime.Incarnation) (bool, 
 }
 
 func live(ctx context.Context, o observer, expected runtime.Incarnation) (bool, error) {
+	deadline, bounded := ctx.Deadline()
+	started := time.Now()
 	observation, err := o.Observe(ctx, expected.PID)
+	// A read that started before its deadline and finished after it is late
+	// (native #7357), decided on the monotonic clock, never from its result.
+	// Its result is past its deadline, so it proves nothing.
+	if bounded && started.Before(deadline) && !time.Now().Before(deadline) {
+		return false, Unverified{Observation: LateRead}
+	}
 	if err != nil {
 		return false, stopError(err)
 	}
@@ -45,10 +53,32 @@ func live(ctx context.Context, o observer, expected runtime.Incarnation) (bool, 
 		return true, nil
 	case runtime.Gone:
 		return false, nil
+	}
+	switch {
+	case observation.State == runtime.Suspended:
+		return false, Unverified{Observation: StoppedProcess}
 	default:
-		return false, ErrUnverified
+		return false, Unverified{Observation: Unreadable}
 	}
 }
+
+// Why a stop could not verify the exact incarnation (native runtime.rs
+// Unverifiable), named in its refusal.
+const (
+	LateRead       = "late_read"
+	StoppedProcess = "stopped"
+	Unreadable     = "unreadable"
+)
+
+// Unverified is native StopRuntimeError::Unverified: it matches ErrUnverified
+// and names what the read saw.
+type Unverified struct{ Observation string }
+
+func (u Unverified) Error() string {
+	return "The agent's process incarnation could not be verified (observation: " + u.Observation + ")"
+}
+
+func (Unverified) Is(target error) bool { return target == ErrUnverified }
 
 // Send is native runtime.rs request_runtime_signal: the exact incarnation is
 // re-verified immediately before its one signal, and whatever cannot be
@@ -103,6 +133,12 @@ func waitExit(ctx context.Context, o observer, expected runtime.Incarnation, dea
 		read, cancel := context.WithDeadline(ctx, deadline)
 		alive, err := live(read, o, expected)
 		cancel()
+		// The allowance ended while the read ran: no conclusive exit, which
+		// is a timeout. Any signal that follows re-verifies first.
+		var unverified Unverified
+		if errors.As(err, &unverified) && unverified.Observation == LateRead {
+			return ErrTimedOut
+		}
 		if err != nil {
 			return err
 		}
