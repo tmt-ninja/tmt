@@ -68,8 +68,9 @@ Nothing below is on `poc/go` yet; each needs one green run in Phase 2.
 - Decided (Ben, 2026-12-05): GO1-11 wake-turn usage-row prune follows native, merged build only.
   When landing `go-1/check-combined`, change its PORTING line "pending Ben authorization" to this decision.
 - Decided (Ben, 2026-12-05): Ops `hotkeys install` and `rm` delegate as native in every build.
-- Pending owner decision: whether Go must match native tmux call counts in a large session
-  (`performance-baseline` and `large-session` e2e, not yet run on Go; Colab question, milestone E).
+- Decided (Ben, 2026-12-06): Go must match native tmux call counts in a large session.
+  `performance-baseline` and `large-session` e2e become required allowlist cases (Core; the
+  baseline needs `TMT_PERFORMANCE_BASELINE=1` in the `typescript-parity` job).
 
 ## Per-area parity lists
 

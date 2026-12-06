@@ -5096,8 +5096,10 @@ both runtimes after receiving sync was added.
         refused bind's created identity retired, the name reusable), which is
         NOT PORTED (GO1-03); :143 too (see the trial below).
       - performance-baseline:270 and large-session:113 assert native timing
-        and tmux fan-out budgets. Listing them needs a decision on whether
-        Go must match native call counts.
+        and tmux fan-out budgets. Decided (Ben, 2026-12-06): Go must match
+        native call counts, so both become required allowlist cases
+        (performance-baseline also needs TMT_PERFORMANCE_BASELINE=1 in the
+        typescript-parity job). Area: Core.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a
