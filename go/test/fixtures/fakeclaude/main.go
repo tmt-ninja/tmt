@@ -80,9 +80,13 @@ func run() error {
 	for steps.Scan() {
 		switch step := steps.Text(); step {
 		case "startup":
-			out, err := invoke(binary, []string{"__hook", "claude"}, map[string]any{
-				"hook_event_name": "SessionStart", "source": "startup",
-			})
+			start := map[string]any{"hook_event_name": "SessionStart", "source": "startup"}
+			// Opt in with TMT_FAKE_CLAUDE_MODEL to report the model Claude
+			// started with, as a real SessionStart does.
+			if model := os.Getenv("TMT_FAKE_CLAUDE_MODEL"); model != "" {
+				start["model"] = model
+			}
+			out, err := invoke(binary, []string{"__hook", "claude"}, start)
 			if err != nil {
 				return err
 			}

@@ -324,6 +324,16 @@ observeLaunch:
 	}
 	cancel()
 	tick.Stop()
+	// Native run.rs:941-952: a start hook can race the foreground admission,
+	// so the admitted (or hook-committed) session takes this launch's preset
+	// while this exact owner still holds the binding.
+	associate, stopAssociate := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	if err := store.Write(associate, func(tx ports.StoreTx) error {
+		return tx.Bindings().AssociateAdmittedLaunchPreset(*entry.binding, intent.Owner, admitted)
+	}); err != nil {
+		_ = warn(stderr, flavor.Binary+": could not associate this launch preset with its admitted session.")
+	}
+	stopAssociate()
 	var closeErr error
 	if admitted != nil && plan.closeStore != nil {
 		closeErr = plan.closeStore()
