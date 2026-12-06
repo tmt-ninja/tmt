@@ -376,11 +376,8 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 	if tmux.PaneLookupSocketPermissionDenied(ctx, socket, err) {
 		return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
 	}
-	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		return bindingFailure("RECONCILIATION_FAILED", "Could not execute tmux operation (ETIMEDOUT).", 1)
-	}
-	if errors.Is(err, process.ErrOutputLimit) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		return bindingFailure("RECONCILIATION_FAILED", "Could not execute tmux operation (ENOBUFS).", 1)
+	if failure := directCheckTmuxBudgetFailure(err); failure != nil {
+		return failure
 	}
 	if errors.Is(err, process.ErrChildNotStarted) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		errno := process.ExecPermissionErrno(err)
@@ -435,6 +432,9 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 	// record names the pane.
 	probe, err := client.SnapshotPane(ctx, pane)
 	if err != nil {
+		if failure := directCheckTmuxBudgetFailure(err); failure != nil {
+			return bindingEntry{}, failure
+		}
 		return bindingEntry{}, checkEndpointFailure()
 	}
 	if len(candidates) == 0 || probe.State != core.EndpointProbeLive {
@@ -454,6 +454,22 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 		break
 	}
 	return bindingEntry{}, nil
+}
+
+// Only a tmux command failure carries native's command diagnostic. A
+// process observation can spend the same deadline while proving the pane.
+func directCheckTmuxBudgetFailure(err error) *output.Failure {
+	if !tmux.IsCommandFailure(err) || errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return nil
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return directCheckTmuxExecFailure("ETIMEDOUT")
+	case errors.Is(err, process.ErrOutputLimit):
+		return directCheckTmuxExecFailure("ENOBUFS")
+	default:
+		return nil
+	}
 }
 
 func directCheckTmuxExecFailure(errno string) *output.Failure {

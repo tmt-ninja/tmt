@@ -250,9 +250,12 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "private.sock")
 	pane := ports.PaneRef{Server: socket, PaneID: target}
+	const generic = `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not verify the recipient's tmux endpoint."}}` + "\n"
+	const genericHuman = "error: Could not verify the recipient's tmux endpoint\n"
 	const missing = `{"error":{"code":"PANE_NOT_FOUND","message":"Pane target '%4' was not found."}}` + "\n"
 	for _, tc := range []struct {
 		name   string
+		failAt string
 		reply  ports.Bounded
 		err    error
 		status int
@@ -282,23 +285,56 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 			human: "error: Pane target '%4' was not found\n"},
 		{name: "cleanup not confirmed", err: errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed),
 			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
+		{name: "scoped snapshot timed out", failAt: "list-panes", err: context.DeadlineExceeded, status: 1,
+			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ETIMEDOUT)."}}` + "\n",
+			human: "error: Could not execute tmux operation (ETIMEDOUT)\n"},
+		{name: "scoped snapshot output limit", failAt: "list-panes", err: process.ErrOutputLimit, status: 1,
+			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ENOBUFS)."}}` + "\n",
+			human: "error: Could not execute tmux operation (ENOBUFS)\n"},
+		{name: "scoped snapshot cleanup not confirmed", failAt: "list-panes",
+			err: errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed), status: 1, json: generic, human: genericHuman},
+		{name: "pane process proof timed out", failAt: "ps", err: context.DeadlineExceeded, status: 1, json: generic, human: genericHuman},
 		{name: "resolved pane", reply: ports.Bounded{Stdout: []byte(socket + "\t" + target + "\n")},
 			json:  `{"target":"%4","pane":"%4","lines":2,"output":"private capture"}` + "\n",
 			human: "OUTPUT %4 %4\nprivate capture\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lookups, captures := 0, 0
+			var calls []string
+			captures := 0
 			client := tmux.Client{Path: filepath.Join(root, "fake-tmux"),
 				Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					op := "ps"
+					if spec.Path != "/bin/ps" {
+						if len(spec.Args) < 4 || !slices.Equal(spec.Args[:3], []string{"-u", "-S", socket}) || spec.Timeout <= 0 {
+							t.Fatalf("unexpected tmux command: %+v", spec)
+						}
+						op = spec.Args[3]
+					}
+					calls = append(calls, op)
+					switch op {
+					case "display-message":
+						want := []string{"-p", "-t", target}
+						if len(spec.Args) != 8 || !slices.Equal(spec.Args[4:7], want) {
+							t.Fatalf("unexpected pane lookup: %+v", spec)
+						}
+						if tc.failAt != "" {
+							return ports.Bounded{Stdout: []byte(socket + "\t" + target + "\n")}, nil
+						}
+						return tc.reply, tc.err
+					case "list-panes":
+						want := []string{"-a", "-f", "#{==:#{pane_id}," + target + "}", "-F"}
+						if len(spec.Args) != 9 || !slices.Equal(spec.Args[4:8], want) {
+							t.Fatalf("unexpected pane snapshot: %+v", spec)
+						}
+					}
+					if op == tc.failAt {
+						return tc.reply, tc.err
+					}
 					if reply, ok := directCheckSnapshotReply(spec, socket, target); ok {
 						return reply, nil
 					}
-					lookups++
-					want := []string{"-u", "-S", socket, "display-message", "-p", "-t", target}
-					if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) || spec.Timeout <= 0 {
-						t.Fatalf("unexpected pane lookup: %+v", spec)
-					}
-					return tc.reply, tc.err
+					t.Fatalf("unexpected probe command: %+v", spec)
+					return ports.Bounded{}, nil
 				}),
 			}
 			app := application{
@@ -335,12 +371,19 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 				status != 0 && (stderr.String() != tc.human || stdout.Len() != 0) {
 				t.Fatalf("human: status=%d stdout=%q stderr=%q", status, &stdout, &stderr)
 			}
+			wantCalls := []string{"display-message"}
+			if tc.failAt != "" || tc.status == 0 {
+				wantCalls = append(wantCalls, "show-options", "list-panes")
+			}
+			if tc.failAt == "ps" || tc.status == 0 {
+				wantCalls = append(wantCalls, "ps")
+			}
 			wantCaptures := 0
 			if tc.status == 0 {
 				wantCaptures = 1
 			}
-			if lookups != 1 || captures != wantCaptures {
-				t.Fatalf("lookups=%d captures=%d; want one lookup and %d captures", lookups, captures, wantCaptures)
+			if !slices.Equal(calls, wantCalls) || captures != wantCaptures {
+				t.Fatalf("commands=%q captures=%d; want %q and %d captures", calls, captures, wantCalls, wantCaptures)
 			}
 		})
 	}
