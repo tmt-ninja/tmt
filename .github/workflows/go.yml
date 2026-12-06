@@ -616,6 +616,7 @@ jobs:
                   ("test/e2e/direct-session.e2e.test.ts", "Codex publishes fresh, same-session and switched resume addresses (fresh)"),
                   ("test/e2e/direct-session.e2e.test.ts", "Codex publishes fresh, same-session and switched resume addresses (remembered)"),
                   ("test/e2e/direct-session.e2e.test.ts", "Codex publishes fresh, same-session and switched resume addresses (hook-switch)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "flushes the user result before an optional native probe may complete"),
                   ("test/e2e/remote-operations.e2e.test.ts", "bullet 3: permits its selected identity, refuses another identity and refuses an expired grant"),
                   ("test/e2e/remote-operations.e2e.test.ts", "owner-device reads: permitted projections and pending/empty final result work; out-of-scope read refuses"),
                   ("test/e2e/remote-operations.e2e.test.ts", "bullet 6: an enrolled pane receives Remote through its channel and is never pasted to"),

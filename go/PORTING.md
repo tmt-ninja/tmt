@@ -2996,8 +2996,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   - direct-session: the 4 'refuses an unbound provider or unrelated
     bound shell' rows run on Go; the 10 'preserves successful commands and
     admits only exact main sessions' rows and the 3 Codex resume-address
-    rows run with go-3's caller-session port (complete-binding). The
-    output-first flush row stays parked until it runs.
+    rows and the output-first flush row run with go-3's caller-session
+    port (complete-binding).
   - run-harness 'resumes a verified bound seat through its recorded
     wrapper, observed model and bounded preset': failed on Go.
   - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over
@@ -3251,7 +3251,6 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   writer, storage `CommitIndependentSession` (native commit_session, go-3).
   Native refused_start runs on the stored state before admission and
   records through the same writer (record_start_refusal, diagnostic only).
-  The direct-session flush row stays parked until it runs.
   In both runtimes the parent captures after the session commit
   and Pi runs its hook synchronously, so the Pi channel listens only after
   that capture: channel readiness trails session admission, and the
