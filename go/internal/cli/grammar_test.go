@@ -61,6 +61,8 @@ func TestGrammarRejectsInvalidOptionsBeforeExecution(t *testing.T) {
 		{args: []string{"x", "--limit", "2", "listen"}, want: []string{"limit", "listen"}, code: "USAGE_ERROR"},
 		{args: []string{"reply", "req", "--receipt", "token", "--message=", "--stdin"}, want: []string{"exactly one"}, code: "USAGE_ERROR"},
 		{args: []string{"run", "--json", "worker"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
+		{args: []string{"role", "show", "--timeout", "1s"}, want: []string{"Usage: " + flavor.Binary + " role show [OPTIONS]", "Try `" + flavor.Binary + " help role show`"}, code: "USAGE_ERROR"},
+		{args: []string{"role", "show", "--timeout", "1s", "--json"}, want: []string{"Usage: " + flavor.Binary + " role show [OPTIONS]", "Try `" + flavor.Binary + " help role show`"}, code: "USAGE_ERROR", json: true},
 		{args: []string{"name", "--help", "--json"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
 		{args: []string{"attach", "--detach-others", "worker"}, want: []string{"--detach-others"}, code: "USAGE_ERROR"},
 		{args: []string{"--version", "--json"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},

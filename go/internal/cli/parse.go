@@ -291,7 +291,13 @@ func parse(args []string) (invocation, *output.Failure) {
 	// Keep diagnostics deterministic even when several options are invalid.
 	for _, opt := range options {
 		if parsed.has(opt.name) && !command.accepts(opt.name) {
-			return fail("USAGE_ERROR", fmt.Sprintf("Unknown option or argument '%s' for %s.", opt.name, command.name))
+			message := fmt.Sprintf("Unknown option or argument '%s' for %s.", opt.name, command.name)
+			if !clapHiddenPath(scan.chain) {
+				path, usage := clapHelpUsage(scan.chain)
+				help := strings.Join(append([]string{flavor.Binary, "help"}, chainNames(scan.chain)...), " ")
+				message += fmt.Sprintf("\nUsage: %s\nTry `%s` for supported options.", strings.TrimSpace(path+" "+usage), help)
+			}
+			return fail("USAGE_ERROR", message)
 		}
 	}
 	if command.name == "team" || parsed.has("team") && command.accepts("team") {
