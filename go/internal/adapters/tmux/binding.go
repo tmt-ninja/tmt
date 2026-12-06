@@ -46,26 +46,26 @@ var rawEndpointFormat = strings.Join([]string{
 		"session_name", "window_index", AgentOption),
 }, workspaceSessionSeparator)
 
-// ProbeBinding observes only the exact pane on the explicit socket. It never
-// initializes missing host metadata or treats an unavailable probe as loss.
+// ProbeBinding observes only the exact pane on the explicit socket with one
+// list-panes filtered to it, as native tmux/mod.rs probe does (one scoped
+// read, no re-read), then the pane process's liveness from the runtime. It
+// never initializes missing host metadata or treats an unavailable probe as
+// loss: a pane the server does not list stays unknown.
 func (c Client) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
-	if !validPane(pane.PaneID) {
+	scope, filter, ok := bindingPaneScope([]string{pane.PaneID})
+	if !ok || len(scope) != 1 {
 		return core.EndpointProbe{}, errors.New("invalid tmux pane ID")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	read := func() (string, error) {
-		return c.run(ctx, pane.Server, bindingOptionLimit, nil, "display-message", "-p", "-t", pane.PaneID, bindingFormat)
-	}
-	text, err := read()
+	text, err := c.run(ctx, pane.Server, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", bindingFormat)
 	if err != nil {
 		return core.EndpointProbe{}, err
 	}
-	probe, ok := parseBindingProbe(text, pane)
-	if !ok {
+	probe := parseScopedBindingProbe(text, pane.Server, scope)
+	if probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 {
 		return core.EndpointProbe{}, nil
 	}
-
 	observed, err := (runtime.Observer{Process: c.Process}).Observe(ctx, int(probe.Panes[0].PID))
 	if err != nil {
 		return core.EndpointProbe{}, err
@@ -73,13 +73,8 @@ func (c Client) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.Endp
 	if observed.State != runtime.Alive && observed.State != runtime.Suspended {
 		return core.EndpointProbe{}, nil
 	}
-	// The process observation must still correspond to the same host snapshot.
-	fresh, err := read()
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return core.EndpointProbe{}, err
-	}
-	if fresh != text || ctx.Err() != nil {
-		return core.EndpointProbe{}, ctx.Err()
 	}
 	start := observed.Incarnation.Start
 	probe.Panes[0].Incarnation = &start
@@ -118,36 +113,14 @@ func (c Client) SnapshotPane(ctx context.Context, pane ports.PaneRef) (core.Endp
 	if !validPane(pane.PaneID) {
 		return core.EndpointProbe{}, errors.New("invalid tmux pane ID")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	id, err := c.ensureServerID(ctx, pane.Server, nil)
 	if err != nil {
 		return core.EndpointProbe{}, err
 	}
-	scope, filter, ok := bindingPaneScope([]string{pane.PaneID})
-	if !ok {
-		return core.EndpointProbe{}, errors.New("invalid tmux pane ID")
-	}
-	text, err := c.run(ctx, pane.Server, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", bindingFormat)
-	if err != nil {
+	probe, err := c.ProbeBinding(ctx, pane)
+	if err != nil || probe.State != core.EndpointProbeLive || probe.Server.ID != id {
 		return core.EndpointProbe{}, err
 	}
-	probe := parseScopedBindingProbe(text, pane.Server, scope)
-	if probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Server.ID != id {
-		return core.EndpointProbe{}, nil
-	}
-	observed, err := (runtime.Observer{Process: c.Process}).Observe(ctx, int(probe.Panes[0].PID))
-	if err != nil {
-		return core.EndpointProbe{}, err
-	}
-	if observed.State != runtime.Alive && observed.State != runtime.Suspended {
-		return core.EndpointProbe{}, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return core.EndpointProbe{}, err
-	}
-	start := observed.Incarnation.Start
-	probe.Panes[0].Incarnation = &start
 	return probe, nil
 }
 
