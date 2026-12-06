@@ -258,7 +258,11 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, herdrC
 		// selectRunCommand always names the command a run launches.
 		return runPlan{}, runCommandRequired()
 	}
-	name, err := core.ValidateName(inv.operands[0])
+	// Native parses run's name without validating it (parser.rs:345-353)
+	// and validates it when binding, after host startup. This early check
+	// keeps only the built-in target rules; the approved hosts' targets
+	// refuse at the bind (bindingCLI.targets).
+	name, err := (core.HostTargets{}).ValidateName(inv.operands[0])
 	if err != nil {
 		return runPlan{}, bindingRejected(err)
 	}

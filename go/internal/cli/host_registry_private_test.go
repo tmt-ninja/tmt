@@ -105,7 +105,6 @@ func TestApprovedHostTargetIsNoNameMatchesNative(t *testing.T) {
 	for _, want := range []string{
 		`"identity create h1 --json" -> 1 {"error":{"code":"INVALID_NAME","message":"Identity name must not look like a pane target."}}`,
 		`"stop h1 --json" -> 3 {"error":{"code":"NAME_NOT_FOUND","message":"Identity 'h1' was not found."}}`,
-		"Identity name must not look like a pane target",
 	} {
 		if !strings.Contains(results["go"], want) {
 			t.Fatalf("Go with the approved target h1, missing %s:\n%s", want, results["go"])

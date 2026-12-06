@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -67,9 +68,9 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 				time.Sleep(25 * time.Millisecond)
 			}
 		}
-		waitFor("first prompt", func() bool {
-			_, answer := w.api("terminal.read", `{"terminalId":"`+terminal+`"}`)
-			return strings.Contains(answer, `"text":"$ `)
+		waitFor("idle terminal", func() bool {
+			_, listed := w.api("terminal.list", `{"identityId":"`+w.memberID+`"}`)
+			return regexp.MustCompile(`"terminalId":"` + terminal + `"[^}]*"busy":false`).MatchString(listed)
 		})
 		dir := filepath.Join(w.sandbox, "caller")
 		if err := os.Mkdir(dir, 0o700); err != nil {

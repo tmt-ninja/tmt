@@ -268,7 +268,10 @@ func (s *requestSession) respondTerminalSendsAnswer(ctx context.Context, request
 	if err != nil || settled == nil {
 		return nil, unavailable()
 	}
-	return s.terminalSendDocument(ctx, *settled, nil)
+	// Native answer (api/terminal_send.rs:232-263): an allowed send's
+	// document names the terminal it was typed into, or its id when the
+	// terminal is stale or gone.
+	return s.terminalSendDocument(ctx, *settled, &typing.Terminal)
 }
 
 // terminalSendsFor reads the terminal send behind each listed request; only

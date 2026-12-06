@@ -3691,7 +3691,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   main.rs:173. The package-level name and identity helpers (ValidateName,
   IsPaneTarget, ResolveIdentity, FindIdentityByName, AddressesPane) consult
   it, so every command and api operation reads approved targets as native.
-  Only Main registers; in-process tests never do.
+  Only ProcessMain (cmd/tmt-go) registers; in-process callers of Main and
+  app.run never do.
   `TestRegisteredHostsReserveTargetsOncePerProcess`,
   `TestRegistersExternalHostsLikeNativeMain` and the pair
   `TestApprovedHostTargetIsNoNameMatchesNative` ('run h1 claude', 'stop h1',

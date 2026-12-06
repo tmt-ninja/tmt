@@ -32,10 +32,22 @@ import (
 // Version is injected at build time with -ldflags "-X .../cli.Version=...".
 var Version = "0.0.0-go-dev"
 
-// Main runs one invocation and returns the process exit status.
+// ProcessMain is the executable's one invocation: it also registers the
+// approved host grammars for the process (core.RegisterExternalHosts, written
+// once per process). Only cmd/tmt-go calls it.
+func ProcessMain(args []string, stdout, stderr io.Writer) int {
+	return runMain(args, stdout, stderr, true)
+}
+
+// Main runs one invocation and returns the process exit status. In-process
+// callers (tests) may call it repeatedly, so it registers no host grammars.
 func Main(args []string, stdout, stderr io.Writer) int {
+	return runMain(args, stdout, stderr, false)
+}
+
+func runMain(args []string, stdout, stderr io.Writer, registerHosts bool) int {
 	app := systemApplication()
-	app.registerHosts = true
+	app.registerHosts = registerHosts
 	if executable, err := os.Executable(); err == nil {
 		app.hookFlusherExecutable = executable
 		app.launch = app.launchForeground
@@ -78,7 +90,7 @@ type application struct {
 	upgradeSource         coreUpgradeSource
 	upgradeRunner         ports.Process
 	upgradeTerminal       *upgradeTerminal
-	// registerHosts is set only by Main, the one invocation of a process:
+	// registerHosts is set only by ProcessMain, the one invocation of a process:
 	// core's host registry is written once per process.
 	registerHosts bool
 }
