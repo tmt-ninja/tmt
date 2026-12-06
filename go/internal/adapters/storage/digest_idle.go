@@ -21,8 +21,11 @@ func (s *Storage) DigestIdleBinding(ctx context.Context, id core.IdentityID) (*c
 			return err
 		}
 		binding := recipient.binding
-		if binding == nil || binding.Session.RuntimeState != "running" || binding.Session.LaunchOwner == nil ||
-			binding.Session.PlainProgram != nil || !recipient.currentUsage || !recipient.supportsDigestIdle() {
+		if binding == nil || binding.Session.RuntimeState != "running" || binding.Session.PlainProgram != nil ||
+			!recipient.currentUsage || !recipient.supportsDigestIdle() {
+			return nil
+		}
+		if binding.Session.LaunchOwner == nil && *recipient.driver != core.DriverAgy {
 			return nil
 		}
 		activity := recipient.activity()

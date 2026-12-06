@@ -33,6 +33,19 @@ func guardedDigestSend(root home.Root, host delivery.PasteHost, runner ports.Pro
 			Identity: core.Identity{ID: b.IdentityID},
 		}
 		input := ports.DeliveryInput{Text: text, Submit: drivers.Enter(), BeforeSubmit: delay}
+		if launch.Driver == core.DriverAgy {
+			// Native host::driver::send verifies runtime status again after
+			// the capture writer, before it submits the prompt.
+			if _, err := delivery.CheckPasteTarget(ctx, host, runner, root, target); err != nil {
+				return ports.DeliveryNotStarted, false, err
+			}
+			live, err := agyDigestRuntimeLive(ctx, runtime.Observer{Process: runner}, b.Session)
+			if err != nil || !live {
+				return ports.DeliveryNotStarted, false, err
+			}
+			outcome, err := host.Deliver(ctx, target.Pane, input)
+			return outcome, false, err
+		}
 		outcome, _, err := delivery.GuardedPaste(ctx, host, runner, root, target, input)
 		// A successful pane submit alone does not confirm a provider turn.
 		return outcome, false, err

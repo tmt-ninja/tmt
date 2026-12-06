@@ -30,8 +30,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     legacy message fallback for old rows. Settlement records the first
     full final under a savepoint, keeps a bounded captured copy, and
     projects the native reply-not-recorded state on refusal. The Agy Stop
-    worker captures without handing off pending work. Idle Digest and other
-    routing callers still need to invoke the capture start methods.
+    worker captures without handing off pending work. Named check and API
+    verified idle Digest start a capture after the fresh launch proof for
+    the exact paste, limited to one replyable request and five notes.
+    `TestManagedAgyIdleDigestCaptureMatchesNative` pairs the typed text,
+    captured final, and next held request. Individual request delivery routes
+    still need to invoke the capture start method.
   - Schema 103 stores terminal sends with their request, applies the native
     rate and pending limits, and records the first final on Deny, expiry or
     typing result. Ordinary replies cannot settle terminal sends. go-2 owns
