@@ -29,7 +29,11 @@ use tmt_core::{
 };
 
 const BUDGET: Duration = Duration::from_millis(crate::invocation::MAXIMUM_HOOK_WORK_BUDGET_MS);
-use crate::session_learning::{Learning, Role};
+use crate::session_learning::{
+    Learning, PANE_CONTEXT, Role, SESSION_CLOSE, SESSION_OPEN, SESSION_PREFERENCES, SESSION_PRESET,
+    SESSION_REFRESH, SESSION_WRITE, hook_debug_enabled, note_hook_storage_error,
+    note_hook_storage_refusal, worker_storage_failure,
+};
 use tmt_core::binding::session::launch::SessionLearningDigestStop as DigestStop;
 use tmt_core::binding::session::launch::{
     SessionLearningDetail, SessionLearningEvent, SessionLearningReason as Reason,
@@ -40,10 +44,6 @@ const ERROR_LINE: &str = "tmt: lifecycle context unavailable; continuing without
 /// With `TMT_HOOK_DEBUG=1`, the line before `ERROR_LINE` when the hook's own
 /// fixed budget ran out, so a caller can tell an overrun from a refusal.
 const BUDGET_SPENT_LINE: &str = "tmt: hook budget spent.";
-
-fn debug_budget() -> bool {
-    std::env::var_os("TMT_HOOK_DEBUG").as_deref() == Some(std::ffi::OsStr::new("1"))
-}
 
 /// Provider hooks always exit successfully. The existing bounded process owner
 /// terminates/reaps the internal worker on timeout; no daemon, permission decision,
@@ -133,6 +133,12 @@ pub fn execute(
                 if error.kind == tmt_adapters::process::CommandFailure::Timeout {
                     failure_reason = Reason::BudgetTimeout;
                 }
+                if hook_debug_enabled()
+                    && let Some(output) = error.output
+                    && let Some(line) = worker_storage_failure(&output.stderr)
+                {
+                    let _ = writeln!(io::stderr().lock(), "{line}");
+                }
             })?;
         if !output.stderr.is_empty() {
             return Err(());
@@ -151,6 +157,14 @@ pub fn execute(
         failure_reason = Reason::BudgetTimeout;
     }
     let budget_spent = failed && matches!(failure_reason, Reason::BudgetTimeout);
+    if worker
+        && failed
+        && let Some(line) = learning
+            .as_ref()
+            .and_then(Learning::take_hook_storage_failure)
+    {
+        let _ = writeln!(io::stderr().lock(), "{line}");
+    }
     if failed
         && let Some(learning) = &learning
         && learning.fail(failure_reason, diagnostic_deadline).is_err()
@@ -209,7 +223,7 @@ fn write_unavailable_context_error(
     worker: bool,
 ) {
     if !turn_end {
-        if budget_spent && !worker && debug_budget() {
+        if budget_spent && !worker && hook_debug_enabled() {
             let _ = writeln!(stderr, "{BUDGET_SPENT_LINE}");
         }
         let _ = writeln!(stderr, "{ERROR_LINE}");
@@ -1189,7 +1203,10 @@ fn observed_hook_pane<R: CommandRunner + Clone>(
         tmt_adapters::request_runtime::wall_time_ms(),
         context_wait,
     )
-    .map_err(|error| CallerProbeFailure::Storage(error.code))?;
+    .map_err(|error| {
+        note_hook_storage_error(stage_learning, PANE_CONTEXT, &error);
+        CallerProbeFailure::Storage(error.code)
+    })?;
     let pid = observed_pane.pane_pid;
     let marked = observed_pane.marker.is_some();
     Ok(Some(HookPane {
@@ -1825,10 +1842,14 @@ fn observe_bound_lifecycle_event_with(
         next.start_refusal = None;
     }
     if Instant::now() >= deadline {
+        note_hook_storage_refusal(learning, SESSION_OPEN, deadline);
         return Err(());
     }
-    let mode = lifecycle.mode(host).ok_or(())?;
-    let mut storage = Storage::open_hook(&paths.database, deadline).map_err(|_| ())?;
+    let mode = lifecycle.mode(host).ok_or_else(|| {
+        note_hook_storage_refusal(learning, SESSION_OPEN, deadline);
+    })?;
+    let mut storage = Storage::open_hook(&paths.database, deadline)
+        .map_err(|error| note_hook_storage_error(learning, SESSION_OPEN, &error))?;
     let changed = commit_session(
         &mut storage,
         SessionCommit {
@@ -1841,13 +1862,13 @@ fn observe_bound_lifecycle_event_with(
             fence_preferences: event.starting() || owned_resume,
         },
     )
-    .map_err(|_| ())?;
+    .map_err(|error| note_hook_storage_error(learning, SESSION_WRITE, &error))?;
     if changed
         && event.starting()
         && let Some(owner) = next.launch_owner.as_ref()
         && let Some(session) = storage
             .session_preferences(&binding.identity_id)
-            .map_err(|_| ())?
+            .map_err(|error| note_hook_storage_error(learning, SESSION_PREFERENCES, &error))?
             .remembered
             .as_ref()
     {
@@ -1859,7 +1880,7 @@ fn observe_bound_lifecycle_event_with(
             session,
             &RuntimeRegistry::first_party(),
         )
-        .map_err(|_| ())?;
+        .map_err(|error| note_hook_storage_error(learning, SESSION_PRESET, &error))?;
     }
     let post_commit =
         if changed && Instant::now() < deadline && (event.starting() || starting_turn.is_some()) {
@@ -1873,7 +1894,7 @@ fn observe_bound_lifecycle_event_with(
             Ok(None)
         };
     let mut refreshed = if changed {
-        post_commit.map_err(|_| ())?
+        post_commit.map_err(|error| note_hook_storage_error(learning, SESSION_REFRESH, &error))?
     } else {
         let _ = post_commit;
         None
@@ -1960,8 +1981,11 @@ fn observe_bound_lifecycle_event_with(
             )?;
         }
     }
-    storage.close().map_err(|_| ())?;
+    storage
+        .close()
+        .map_err(|error| note_hook_storage_error(learning, SESSION_CLOSE, &error))?;
     if !changed || Instant::now() >= deadline {
+        note_hook_storage_refusal(learning, SESSION_WRITE, deadline);
         return Err(());
     }
     // Only a committed, verified lifecycle observation reaches this branch.
