@@ -36,6 +36,7 @@ import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js'
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
 import { usePageHierarchy } from './page-hierarchy.js';
+import { PageMyTeam } from './team-work.js';
 import { OutsideLinkContext, usePageLinks } from './page-link-bar.js';
 import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
@@ -987,9 +988,10 @@ async function loadSpaceHome({ context }: { context: AppContext }) {
   context.rememberPages?.(
     home.pageIds ?? home.pages.map((page) => ({ pageId: page.id, deleted: false })),
   );
-  // A quick switcher opened later shows this list at once and refreshes it.
+  // A quick switcher opened later shows this list at once and refreshes it. Home reads the list as
+  // remembered, so a page the owner is refolding keeps its last summary there too (#7314).
   rememberPages(context.transport, context.space, home.pages);
-  return home;
+  return { ...home, pages: rememberedPages(context.transport, context.space) ?? home.pages };
 }
 function HomePending() {
   const workView = useRouterState({
@@ -4190,6 +4192,14 @@ function OpenPage({
                     }
                   }}
                 >
+                  {view.team && (
+                    <PageMyTeam
+                      transport={transport}
+                      space={space}
+                      pageId={snapshot.id}
+                      work={view.work}
+                    />
+                  )}
                   <LazyStructuredPage
                     key={snapshot.id}
                     pageId={snapshot.id}

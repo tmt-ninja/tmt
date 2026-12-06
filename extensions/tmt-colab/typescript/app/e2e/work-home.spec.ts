@@ -11,6 +11,8 @@ test('Work home counts open work, filters by a status and lists what was done', 
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
+    // These cases read the pages view, chosen explicitly: Work opens on the team tree (#7314).
+    localStorage.setItem('tmt-colab-work-home-view-2', 'pages');
     await (await import(path)).mountPageList('work-home', '/work');
   });
   const home = page.locator('#list-fixture');
@@ -65,6 +67,9 @@ test('numbered to-dos are remembered and open their blocks on the parent page', 
       await (await import(path)).mountPageList('work-home', '/colab/work');
     });
   await page.goto('/');
+  // It starts on the pages view, chosen explicitly (Work opens on the team tree, #7314); the
+  // reload below reads back whatever view was chosen last.
+  await page.evaluate(() => localStorage.setItem('tmt-colab-work-home-view-2', 'pages'));
   await mount();
   const home = page.locator('#list-fixture');
   const pages = home.getByRole('button', { name: 'Pages only' });
@@ -100,6 +105,8 @@ test('Work home reads owner activity once per event, never in a loop', async ({ 
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
+    // These cases read the pages view, chosen explicitly: Work opens on the team tree (#7314).
+    localStorage.setItem('tmt-colab-work-home-view-2', 'pages');
     await (await import(path)).mountPageList('work-home', '/work');
   });
   const counts = () =>
@@ -120,6 +127,8 @@ test('a Work home row shows status details from its dot and opens its page from 
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
+    // These cases read the pages view, chosen explicitly: Work opens on the team tree (#7314).
+    localStorage.setItem('tmt-colab-work-home-view-2', 'pages');
     await (await import(path)).mountPageList('work-home', '/work');
   });
   const home = page.locator('#list-fixture');
@@ -147,6 +156,8 @@ for (const width of [390, 1440])
     await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
     await page.evaluate(async () => {
       const path = '/test/page-list-browser.tsx';
+      // These cases read the pages view, chosen explicitly: Work opens on the team tree (#7314).
+      localStorage.setItem('tmt-colab-work-home-view-2', 'pages');
       await (await import(path)).mountPageList('work-home', '/colab/work');
     });
     const home = page.locator('#list-fixture');
@@ -194,6 +205,8 @@ for (const width of [390, 1440])
 async function mountOrder(page: import('@playwright/test').Page) {
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
+    // These cases read the pages view, chosen explicitly: Work opens on the team tree (#7314).
+    localStorage.setItem('tmt-colab-work-home-view-2', 'pages');
     await (await import(path)).mountPageList('work-order', '/colab/work?project=Colab');
   });
   await expect(page.getByRole('button', { name: 'Pages only' })).toBeVisible();
@@ -584,6 +597,8 @@ for (const width of [1440, 390])
       await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
       await page.evaluate(async () => {
         const path = '/test/page-list-browser.tsx';
+        // These cases read the pages view, chosen explicitly: Work opens on the team tree (#7314).
+        localStorage.setItem('tmt-colab-work-home-view-2', 'pages');
         await (await import(path)).mountPageList('work-home', '/colab/work');
       });
       const home = page.locator('#list-fixture');

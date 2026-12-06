@@ -3719,9 +3719,14 @@ The owner-device `page.set` action changes only the named fields in one expected
 null clears a field. The CLI resolves owner names through the existing identity lookup. Invalid
 values or a stale revision refuse the write. Native and browser decoders validate these fields,
 and epoch baselines retain them. A shell cannot carry them.
-`tmt colab page set PAGE` accepts `--owner`, `--priority`, `--next`, and `--blocked`; the
-`--clear-owner`, `--clear-next`, and `--clear-blocked` flags remove those optional fields. The
-owner's `ls --json` and `show --json` include the available fields and `workNumber`.
+`meta.team` (#7314) names the squad whose Work page this is: 1 to 64 lowercase letters, digits
+and hyphens, starting and ending with a letter or digit (`vectors/team-name-v1.json`). The owner
+admits one page per team: naming a team that another readable page holds refuses the write with
+`COLAB_TEAM_TAKEN` (reason `team-taken`) and names that page; clearing a team needs no admission.
+It is display and grouping data, not authority.
+`tmt colab page set PAGE` accepts `--owner`, `--priority`, `--next`, `--blocked` and `--team`; the
+`--clear-owner`, `--clear-next`, `--clear-blocked` and `--clear-team` flags remove those optional
+fields. The owner's `ls --json` and `show --json` include the available fields and `workNumber`.
 
 An ordinary page has an independent manual state: `todo`, `in-progress`, or `done`. It is the optional `meta.pageState` string in the encrypted content document; an absent value reads as `todo`. Invalid values are refused by native and browser decoders. A dashboard shell is not a ticket: it cannot carry this field and its state and progress read as `null`. Only an explicit owner-device structured `page.state` action `{state}` changes the field; its revision and operation follow the existing structured publication path. The owner's CLI, agents and paired browser use that admission; a share or non-owner writer gains no authority. Other devices and admitted readers observe the encrypted page state through normal sync. Source edits and epoch baselines retain it.
 
@@ -6653,7 +6658,7 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   Work home, the list's search and `tmt colab ls --json --work` read the same values; neither is
   written by an agent.
 - `author` is the effective creator's bounded display label ([question metadata](#question-metadata-5052)), falling back to `originalAuthor` for legacy display only. That label alone is never a creator, routing reference, identity proof or the last editor.
-- `fields`, when present, is the owner fold's `{owner?, priority?, next?, blocked?}` using the
+- `fields`, when present, is the owner fold's `{owner?, priority?, next?, blocked?, team?}` using the
   admitted work-field bounds. It is display-only and may be omitted when it does not fit the
   discovery response budget. Its text is never interpreted as HTML or authority.
 - `work` is the page's direct sub-pages as the list shows them (see [Work](#work-4050)), omitted
