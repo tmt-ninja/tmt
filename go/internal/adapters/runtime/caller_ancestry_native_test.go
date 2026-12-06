@@ -129,3 +129,25 @@ func TestCallerAncestryNativeChainThatCannotBeVerifiedFailsClosedWithoutPS(t *te
 		})
 	}
 }
+
+// Native ancestry.rs pid_one_is_an_anchor_that_is_never_read (#7368): PID 1 has
+// neither a native read nor a ps row, so any read of it would refuse; the pinned
+// chain still ends at the link whose parent is 1, with no PID 1 entry and no ps.
+func TestPinnedCallerAncestryEndsAtThePIDOneAnchorUnread(t *testing.T) {
+	runner := newNativeLinkRunner(t, map[int]sys.ProcessStart{
+		100: liveLink(90, 3_000, 500),
+		90:  liveLink(80, 3_000, 400),
+		80:  liveLink(1, 2_000, 0),
+	})
+	chain, err := (Observer{Process: runner}).PinnedCallerAncestry(t.Context(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	for _, link := range chain {
+		got = append(got, link.PID)
+	}
+	if !slices.Equal(got, []int{100, 90, 80}) || runner.reads[1] != 0 {
+		t.Fatalf("pinned chain = %v, PID 1 reads %d", got, runner.reads[1])
+	}
+}

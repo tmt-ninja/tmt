@@ -95,7 +95,8 @@ func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, er
 }
 
 // PinnedCallerAncestry reads parent and incarnation together for each link
-// before any host probe can decide which pane owns the caller.
+// before any host probe can decide which pane owns the caller. It ends before
+// PID 1, the unread anchor, or PID 0.
 func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnation, error) {
 	chain := make([]Incarnation, 0, 16)
 	var childStart time.Time
@@ -115,7 +116,11 @@ func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnat
 			break
 		}
 		chain = append(chain, observed.Incarnation)
-		if parent == 0 {
+		// Native ancestry.rs read_pinned_chain (#7368): PID 1 is a fixed anchor. It cannot
+		// exit or be reused while its system lives and started before every process, so a
+		// link whose parent is 1 ends the chain with no read of it, and PID 1 is never an
+		// entry, provider, host or named match.
+		if parent == 0 || parent == 1 {
 			return chain, nil
 		}
 		pid, childStart = parent, stamp
