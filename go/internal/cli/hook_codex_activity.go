@@ -73,7 +73,7 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		starting := event.Transition == codex.HookStarted
 		// Native drivers/codex.rs:235–242 admits a proved starting key
 		// even when the ownerless binding has no prior runtime.
-		if starting && canAdmitInitialHookKey(current) {
+		if starting && unadmittedHookKey(current) {
 			current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverCodex, event.Session, read)
 			if current == nil {
 				return hookReport{}
