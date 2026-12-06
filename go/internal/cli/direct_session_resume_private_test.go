@@ -52,9 +52,11 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	// (run_command/resume.rs:26-64, check_process :66-89), then rechecks it
 	// at launch in can_admit (run.rs:548-566): gone resumes, live and stopped
 	// refuse as still attached, unknown refuses as unconfirmed. A fresh run
-	// has only can_admit (run.rs:548-605): live and stopped refuse, unknown
-	// fences the row, warns that delivery is off and launches, gone launches.
-	const attached = "status=5 argv= stderr=error: An agent is still attached to this pane (possibly suspended). Resume it with fg or exit it first."
+	// has only can_admit (run.rs:548-605): live and stopped refuse, gone
+	// launches, and unknown fences the row to unknown and warns that
+	// delivery is off; the Claude launch's exact-row intent then refuses the
+	// changed row (run.rs:745-760), so the old key stays.
+	const attached = "status=5 argv= stderr=error: An agent is still attached to this pane (possibly suspended). Resume it with fg or exit it first"
 	want := map[string]string{
 		"resume gone":    "status=0 ",
 		"resume live":    "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
@@ -63,7 +65,7 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 		"run gone":       "status=0 ",
 		"run live":       attached,
 		"run stopped":    attached,
-		"run unknown":    "status=0 ",
+		"run unknown":    "status=1 argv= stderr=warning: " + flavor.Binary + ": automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits",
 	}
 	for _, command := range []string{"resume", "run"} {
 		for _, mode := range []string{"gone", "live", "stopped", "unknown"} {
@@ -75,7 +77,7 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 			}
 			got := strings.ReplaceAll(results["go"], "warning: "+flavor.Binary+": no launch preset is associated with this session; using its registered driver command\\n", "")
 			if !strings.HasPrefix(got, want[row]) || row == "run unknown" &&
-				(!strings.Contains(got, "automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits") ||
+				(!strings.Contains(got, "error: The binding changed before launch. No new agent was launched; inspect the member and rerun this command") ||
 					!strings.HasSuffix(got, " runtime=unknown,"+strconv.FormatUint(1<<31, 10))) {
 				t.Errorf("Go %s = %s, want prefix %s", row, results["go"], want[row])
 			}
@@ -165,8 +167,11 @@ IFS= read -r keep
 	status, _ := os.ReadFile(steps + ".final")
 	stderr, _ := os.ReadFile(steps + ".err")
 	argv, _ := os.ReadFile(args)
-	outcome := "status=" + strings.TrimSpace(string(status)) + " argv=" + strings.TrimSpace(string(argv)) +
-		" stderr=" + strings.ReplaceAll(strings.TrimSpace(string(stderr)), "\n", "\\n")
+	// Each arm has its own executable (in the hook settings) and private
+	// tmux socket (in the border hint).
+	private := strings.NewReplacer(executable, "<tmt>", server.Socket, "<socket>")
+	outcome := "status=" + strings.TrimSpace(string(status)) + " argv=" + private.Replace(strings.TrimSpace(string(argv))) +
+		" stderr=" + strings.ReplaceAll(private.Replace(strings.TrimSpace(string(stderr))), "\n", "\\n")
 	if command == "run" && mode == "unknown" {
 		// Native admit_foreground records nothing for the launched child when
 		// can_admit is false (admission.rs:108-129): the old key stays.

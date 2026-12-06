@@ -22,9 +22,10 @@ import (
 //   - a live or stopped recorded agent refuses (5);
 //   - a resume then refuses anything not proved gone (check_process,
 //     run_command/resume.rs:66-89);
-//   - an unconfirmed process fences the exact row (running becomes unknown),
-//     warns that automatic delivery is off and launches without foreground
-//     admission (canAdmit false);
+//   - an unconfirmed process fences the exact row (running becomes unknown)
+//     and warns that automatic delivery is off; a driver launch's exact-row
+//     intent then refuses the changed row, a plain one launches without
+//     foreground admission (canAdmit false);
 //   - a gone process launches with its row as stored.
 //
 // Storage launch writers keep only their exact-row fences.
@@ -71,7 +72,8 @@ func foregroundLaunchAdmissionWith(ctx context.Context, observe func(context.Con
 	if err != nil || fenced == nil {
 		return false, bindingFailure("RUNTIME_CONFLICT", "The runtime attachment changed before launch; no command was launched.", 5)
 	}
-	entry.binding = fenced
+	// The launch keeps the row it observed, as native does: its exact-row
+	// launch intent then refuses the fenced row (run.rs:745-760).
 	file, _ := stderr.(*os.File)
 	_ = clistyle.WriteWarning(stderr, clistyle.DiagnosticTerminal(file, nil), flavor.Binary+
 		": automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits",

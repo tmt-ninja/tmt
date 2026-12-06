@@ -86,6 +86,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if plan.plain {
 		return app.launchPlainForeground(ctx, root, store, entry, plan, refuse, stdout, stderr)
 	}
+	// Native run.rs updates the pane cosmetics (badge, border hint) right
+	// after can_admit, before the channel lease and the launch intent.
+	app.refreshForegroundPane(ctx, root, entry, stderr)
 	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
 	if err != nil || intent == nil {
 		var typed *core.RequestFailure
@@ -94,6 +97,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}
 		if plan.resume != nil && (err == nil || errors.Is(err, errHookLaunchChanged)) {
 			return refuse(resumeConflict())
+		}
+		if errors.Is(err, errHookLaunchChanged) {
+			// Native begin_launch_observation refusal (run.rs:752-760).
+			return refuse(bindingFailure("RUNTIME_CONFLICT",
+				"The binding changed before launch. No new agent was launched; inspect the member and rerun this command.", 1))
 		}
 		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the provider launch intent. No agent was launched.", 1)
 		return refuse(failure)
@@ -168,7 +176,6 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer signal.Stop(interrupts)
 	// Native run_command/run.rs refreshes the committed server before
 	// spawning the foreground. Built-in capture follows member confirmation.
-	app.refreshForegroundPane(ctx, root, entry, stderr)
 	if plan.autoNameNotice != "" {
 		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
 	}

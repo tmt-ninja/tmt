@@ -76,7 +76,9 @@ func TestForegroundLaunchAdmissionMatchesNativeOutcomes(t *testing.T) {
 			t.Fatalf("%s admit=%t fences=%d", tc.name, admit, store.calls)
 		}
 		if tc.fenced {
-			if entry.binding.Session.RuntimeState != "unknown" ||
+			// The launch keeps the observed row; its intent then refuses the
+			// fenced one, as native's does.
+			if entry.binding.Session.RuntimeState != "running" ||
 				!strings.Contains(stderr.String(), "automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits") {
 				t.Fatalf("%s binding=%+v stderr=%q", tc.name, entry.binding.Session, stderr.String())
 			}

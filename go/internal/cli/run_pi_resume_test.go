@@ -78,7 +78,8 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	// A stale running row whose recorded Pi is gone resumes like a settled
 	// one: native can_admit proves the process gone (run_command/run.rs
 	// :548-566) and admit_foreground fences only the exact row.
-	if got, want := argv["go"]["stale"], argv["go"]["fixture/model"]; got != want {
+	argvOnly := func(got string) string { argvPart, _, _ := strings.Cut(got, " channel="); return argvPart }
+	if got, want := argvOnly(argv["go"]["stale"]), argvOnly(argv["go"]["fixture/model"]); got != want {
 		t.Fatalf("Go resume over a stale running row = %s, want %s", got, want)
 	}
 	if native, ok := argv["native"]; ok {
