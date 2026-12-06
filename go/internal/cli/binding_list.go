@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -378,17 +379,32 @@ type bindingCallerSession struct {
 }
 
 func (b bindingCLI) whoami(ctx context.Context) output.Report {
-	claim, failure := b.callerClaim(ctx)
-	if failure != nil {
-		return failure
-	}
-	if b.host == nil {
-		return bindingPaneMissing(claim.pane.PaneID)
-	}
-	probe, err := b.host.ProbeBinding(ctx, claim.pane)
-	if err != nil || (probe.State == core.EndpointProbeLive && (!claim.matchesProbe(probe) || bindingPane(probe, claim.pane) == nil)) ||
-		(probe.State != core.EndpointProbeLive && !b.callerPaneExists(ctx, claim.pane, claim)) {
-		return callerPaneMissing()
+	var claim callerClaim
+	var probe core.EndpointProbe
+	var err error
+	if b.externalCaller != nil {
+		// Native whoami on the caller's approved external host: the same
+		// pane_presence through that host's own observation of the pane.
+		server, observed, err := observeExternalCaller(ctx, b.root, b.externalCaller)
+		if err != nil || observed == nil {
+			return callerPaneMissing()
+		}
+		claim.pane = ports.PaneRef{Server: server.Socket, PaneID: b.externalCaller.PaneID}
+		probe = core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{*observed}}
+	} else {
+		var failure *output.Failure
+		claim, failure = b.callerClaim(ctx)
+		if failure != nil {
+			return failure
+		}
+		if b.host == nil {
+			return bindingPaneMissing(claim.pane.PaneID)
+		}
+		probe, err = b.host.ProbeBinding(ctx, claim.pane)
+		if err != nil || (probe.State == core.EndpointProbeLive && (!claim.matchesProbe(probe) || bindingPane(probe, claim.pane) == nil)) ||
+			(probe.State != core.EndpointProbeLive && !b.callerPaneExists(ctx, claim.pane, claim)) {
+			return callerPaneMissing()
+		}
 	}
 	var identity *core.Identity
 	var bound *core.Binding
@@ -441,6 +457,42 @@ func (b bindingCLI) whoami(ctx context.Context) output.Report {
 		}
 		return clistyle.WriteHint(w, outputTerminal(w), flavor.Binary+" name <name>")
 	}}
+}
+
+// listHereExternal is native labeled_caller_pane for ls --here on an
+// approved external host: the caller pane's session, the part of its target
+// before ':' (binding_command.rs:693-703), or empty when it has none.
+func listHereExternal(ctx context.Context, root home.Root, caller *host.ExternalFocusCaller) (string, *output.Failure) {
+	observe, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	endpoint, err := host.ReadExternalApprovals(root).OpenAdoption(observe, process.Runner{}, caller.PaneID)
+	if err == nil && endpoint != nil && endpoint.Name() == caller.Server.Host {
+		if observed, failure := observeGuardedExternal(observe, endpoint, caller.Server.Socket, caller.PaneID); failure == nil {
+			if observed.row.Target == nil {
+				return "", nil
+			}
+			session, _, found := strings.Cut(*observed.row.Target, ":")
+			if !found {
+				return "", nil
+			}
+			return session, nil
+		}
+	}
+	failure := bindingFailure("PANE_NOT_FOUND", "`"+flavor.Binary+" ls --here` needs a tmux pane, and this is not one.", 3)
+	failure.Suggestion = "Run it inside tmux, or drop --here to list every agent."
+	return "", failure
+}
+
+// paneTargetSession is native's row session: the pane target before ':'.
+func paneTargetSession(pane *bindingPaneDocument) string {
+	if pane == nil {
+		return ""
+	}
+	session, _, found := strings.Cut(pane.Target, ":")
+	if !found {
+		return ""
+	}
+	return session
 }
 
 func (b bindingCLI) listHere(ctx context.Context) (*tmux.PaneSnapshot, *output.Failure) {
@@ -746,6 +798,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 					row.address = &address
 				}
 			}
+		}
+		if b.hereExternal != nil && (*b.hereExternal == "" || paneTargetSession(row.pane) != *b.hereExternal) {
+			continue
 		}
 		if b.here != nil && (row.pane == nil || row.pane.Location == nil || row.pane.Location.Session != b.here.Session ||
 			row.binding.Server.Socket != b.here.Pane.Server || row.binding.Server.PID != b.here.Server.PID) {

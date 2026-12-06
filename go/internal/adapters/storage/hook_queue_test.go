@@ -489,7 +489,7 @@ func TestCurrentCaptureAdvancesOnlyMatchingTurnActivity(t *testing.T) {
 	assertDigestContinuation(t, store, true)
 	current := currentDigestBinding(t, store)
 	prompt := ports.DigestPromptObservation{Expected: current, Owner: *current.Session.LaunchOwner,
-		Runtime: *current.Session.Runtime, ProviderSession: "old-session", ObservedAtMs: 10200}
+		Runtime: *current.Session.Runtime, ProviderSession: "old-session", ObservedAtMs: 10200, Prompt: new("next prompt")}
 	for _, reject := range []func(*ports.DigestPromptObservation){
 		func(p *ports.DigestPromptObservation) { p.Expected.ID = bindingID2 },
 		func(p *ports.DigestPromptObservation) { p.ProviderSession = "different-session" },

@@ -243,11 +243,8 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	// The fake publishes its exact cwd and argv before it reads the console.
 	// Re-observe the committed binding and peer only after that fixture signal.
 	raw := readBuiltinRevivalProof(t, ctx, proof)
-	records, err := storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{id})
-	if err != nil || len(records) != 1 || records[0].Binding == nil {
-		t.Fatalf("read exact restored binding: %+v (%v)", records, err)
-	}
-	observed, err := pty.ReadTerminalState(ctx, root, records[0].Identity, *records[0].Binding)
+	identity, binding := readBuiltinRevivalBinding(t, ctx, root.Database, id)
+	observed, err := pty.ReadTerminalState(ctx, root, identity, binding)
 	if err != nil || observed.Ended != nil || observed.Shell {
 		t.Fatalf("read exact restored member: %+v (%v)", observed, err)
 	}
@@ -263,10 +260,31 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	if row := run(); row.Status != "skipped" || row.Reason != "live" {
 		t.Fatalf("repeat restore = %+v", row)
 	}
-	next, err := storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{id})
-	if err != nil || len(next) != 1 || next[0].Binding == nil || next[0].Binding.ID != records[0].Binding.ID {
-		t.Fatalf("repeat restore replaced live binding: %+v (%v)", next, err)
+	_, next := readBuiltinRevivalBinding(t, ctx, root.Database, id)
+	if next.ID != binding.ID {
+		t.Fatalf("repeat restore replaced live binding: %s -> %s", binding.ID, next.ID)
 	}
+}
+
+func readBuiltinRevivalBinding(t *testing.T, ctx context.Context, database string, id core.IdentityID) (core.Identity, core.Binding) {
+	t.Helper()
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(database))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var identity core.Identity
+	var binding core.Binding
+	err = db.QueryRowContext(ctx, `SELECT i.id,i.name,i.canonical_name,i.lifetime,b.id,b.identity_id,
+		b.transport,b.server_id,b.socket_path,b.server_pid,b.server_start_time,b.pane_id,b.pane_pid,b.pane_incarnation
+		FROM identities i JOIN bindings b ON b.identity_id=i.id WHERE i.id=? AND i.retired_at_ms IS NULL`, id).
+		Scan(&identity.ID, &identity.Name, &identity.CanonicalName, &identity.Lifetime, &binding.ID, &binding.IdentityID,
+			&binding.Server.Host, &binding.Server.ID, &binding.Server.Socket, &binding.Server.PID, &binding.Server.StartTime,
+			&binding.PaneID, &binding.PanePID, &binding.PaneIncarnation)
+	if err != nil {
+		t.Fatalf("read exact restored binding: %v", err)
+	}
+	return identity, binding
 }
 
 func seedWorkspaceRevivalSession(t *testing.T, ctx context.Context, database string, id core.IdentityID, session string) {

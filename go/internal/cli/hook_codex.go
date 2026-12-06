@@ -122,6 +122,11 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	if !accepted {
 		return hookReport{}
 	}
+	if launch == nil && (event.Transition == codex.HookStarted || event.Transition == codex.HookEnded) {
+		if report, handled := app.runIndependentCodexLifecycle(ctx, root, event); handled {
+			return report
+		}
+	}
 	var refresh *core.Binding
 	var probe core.EndpointProbe
 	err = app.withCodexHookEvidence(ctx, root, launch, event, true, process.Runner{}, func(store ports.Store, evidence codexHookEvidence) error {
@@ -141,9 +146,14 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	}
 	if refresh == nil {
 		if launch == nil && event.Transition != codex.HookEnded {
-			context, failed := app.unboundStartContext(ctx, root, "codex", nil)
+			context, failed, rebound := app.unboundStartContext(ctx, root, "codex", nil, event.Session)
 			if failed {
 				return app.hookFailed("codex", body, false)
+			}
+			if rebound != nil {
+				// Native continues as Bound; the pane is bound now, so this
+				// second pass cannot rebind again.
+				return app.runCodexLifecycle(ctx, root, body, launch)
 			}
 			return hookReport{context: context}
 		}
@@ -172,7 +182,7 @@ func (app application) withCodexHookEvidence(ctx context.Context, root home.Root
 	// Native observed_hook_pane resolves every provider callback through
 	// Host::for_verified_caller, so inside a built-in member the caller is the
 	// member, as for Claude and Pi.
-	claim, probe, failure, builtin := app.observeBuiltinHookCaller(ctx, root)
+	claim, probe, failure, builtin := app.observeVerifiedHookCaller(ctx, root)
 	if !builtin {
 		claim, probe, failure = app.caller.observeHook(ctx)
 	}

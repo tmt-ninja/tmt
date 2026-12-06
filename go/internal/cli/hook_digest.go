@@ -253,37 +253,47 @@ func (app application) observeIndependentClaudeStop(ctx context.Context, root ho
 		if !ok {
 			return hookReport{}
 		}
-		current = admitIndependentClaudeKey(ctx, store, current, runtime, stop.Session, read)
+		current = admitIndependentHookKey(ctx, store, current, runtime, core.DriverClaude, stop.Session, read)
 		if current == nil || !hookCommitAllowed(ctx) {
 			return hookReport{}
 		}
 		binding := *current.PriorBinding
-		event, err := capture.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+		preparation := ports.HookCapturePreparation{
 			Expected: binding, Runtime: runtime, Driver: core.DriverClaude, ProviderSession: stop.Session,
 			Model: stop.Model, Continuation: stop.Continuation, Final: stop.Final, ObservedAtMs: hookNowMs(),
 			CaptureSelectionFingerprint: selection,
-		})
+		}
+		event, err := capture.PrepareHookCapture(ctx, preparation)
 		if err != nil {
 			noteHookFailure(ctx)
 		} else if event != nil {
-			app.publishIndependentClaudeStop(ctx, root, capture, binding, *event)
+			app.publishIndependentStop(ctx, root, preparation, *event)
 		}
 		return hookReport{}
 	})
 	return handled
 }
 
-func (app application) publishIndependentClaudeStop(ctx context.Context, root home.Root, capture ports.CaptureStore,
-	binding core.Binding, event core.HookCaptureEvent,
+func (app application) publishIndependentStop(ctx context.Context, root home.Root,
+	preparation ports.HookCapturePreparation, event core.HookCaptureEvent,
 ) {
-	open := func(ctx context.Context) (ports.CaptureStore, func() error, error) {
+	captured, err := settlePreparedProviderCapture(ctx, event, func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
+		return app.publishHookCapture(ctx, root, event)
+	}, func(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
 		writer, err := openExistingHookStore(ctx, root)
-		if err != nil || writer == nil {
-			return nil, nil, err
+		if err != nil {
+			return core.HookCaptureReceipt{}, err
 		}
-		return writer, writer.Close, nil
-	}
-	captured, err := app.publishPreparedProviderCaptureWithFailure(ctx, root, capture, event, open,
+		if writer == nil {
+			return core.HookCaptureReceipt{}, errors.New("direct capture writer unavailable")
+		}
+		receipt, err := writer.CommitIndependentDirectCapture(ctx, event, preparation)
+		closeErr := writer.Close()
+		if err == nil {
+			err = closeErr
+		}
+		return receipt, err
+	},
 		func(publication core.HookPublication, cause error) {
 			if event.Capture == nil || event.Capture.Response == nil {
 				return
@@ -298,7 +308,7 @@ func (app application) publishIndependentClaudeStop(ctx context.Context, root ho
 	if err != nil {
 		noteHookFailure(ctx)
 	} else if captured {
-		noteHookWorkspace(ctx, binding.Server)
+		noteHookWorkspace(ctx, preparation.Expected.Server)
 	}
 }
 
@@ -325,7 +335,7 @@ func (app application) proveClaudeStop(ctx context.Context, root home.Root, stor
 			reportedPID = uint32(pid)
 		}
 	}
-	claim, probe, failure, probed := app.observeBuiltinHookCaller(ctx, root)
+	claim, probe, failure, probed := app.observeVerifiedHookCaller(ctx, root)
 	if !probed {
 		var observationErr error
 		claim, probe, failure, probed, observationErr = app.caller.observeCallerWithError(ctx, forDigest)

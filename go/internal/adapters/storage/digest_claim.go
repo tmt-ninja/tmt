@@ -23,7 +23,13 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 			return err
 		}
 		if q.Launch != nil {
-			if err := verifyDigestLaunch(r, q.IdentityID, *q.Launch); err != nil {
+			if q.Opportunity == core.DigestOpportunityIdle && q.Launch.Expected.Server.Host != "" &&
+				q.Launch.Expected.Server.Host != "tmux" {
+				err = verifyNonTmuxIdleLaunch(r, q.IdentityID, *q.Launch)
+			} else {
+				err = verifyDigestLaunch(r, q)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -92,14 +98,16 @@ func (failure DigestLaunchFenceFailure) Unwrap() error {
 	return digestFailure("DIGEST_ATTEMPT_MISMATCH", 5)
 }
 
-func verifyDigestLaunch(r records, id core.IdentityID, fence core.DigestLaunchFence) error {
+func verifyDigestLaunch(r records, q core.DigestClaim) error {
+	id, fence := q.IdentityID, *q.Launch
 	found, err := r.Bindings().FindByIdentity(id)
 	if err != nil {
 		return err
 	}
 	expected := fence.Expected
+	ownerOptional := q.Opportunity == core.DigestOpportunityIdle && fence.Driver == core.DriverAgy
 	if found == nil || expected.IdentityID != id || found.Session.RuntimeState != "running" ||
-		found.Session.Runtime == nil || found.Session.LaunchOwner == nil || found.Session.ProviderSessionID == nil ||
+		found.Session.Runtime == nil || (!ownerOptional && found.Session.LaunchOwner == nil) || found.Session.ProviderSessionID == nil ||
 		*found.Session.ProviderSessionID != fence.ProviderSession {
 		return DigestLaunchBindingChanged
 	}
@@ -117,6 +125,22 @@ func verifyDigestLaunch(r records, id core.IdentityID, fence core.DigestLaunchFe
 		return err
 	}
 	if !remembered {
+		return DigestLaunchRememberedChanged
+	}
+	return nil
+}
+
+// The non-tmux idle probe may prove a still-live runtime on an ended
+// row. Match the unchanged saved row here; proof never rewrites the runtime.
+func verifyNonTmuxIdleLaunch(r records, id core.IdentityID, expected core.DigestLaunchFence) error {
+	current, err := readDigestIdleBinding(r, id)
+	if err != nil {
+		return err
+	}
+	if current == nil || expected.Expected.IdentityID != id || !matchBinding(&current.Expected, &expected.Expected, false) {
+		return DigestLaunchBindingChanged
+	}
+	if current.Driver != expected.Driver || current.ProviderSession != expected.ProviderSession {
 		return DigestLaunchRememberedChanged
 	}
 	return nil
@@ -210,7 +234,7 @@ func digestStale(r records, id core.IdentityID, now uint64) (*digestChecklistRow
 
 func reapDigestClaim(r records, c *digestChecklistRow, now uint64) error {
 	if c.Projection == core.DigestProjectionIncomingSummary {
-		return settleDigestRows(r, c, core.DigestStateUncertain, now, false)
+		return settleDigestRows(r, c, core.DigestStateUncertain, now, false, false)
 	}
 	open, err := digestWorthOffering(r, c.IdentityID, &c.ID, now)
 	if err != nil {
@@ -238,6 +262,14 @@ func reapDigestClaim(r records, c *digestChecklistRow, now uint64) error {
 }
 
 func (s *Storage) Settle(ctx context.Context, q core.DigestSettlement) (bool, error) {
+	return s.settleDigest(ctx, q, false)
+}
+
+func (s *Storage) SettleDigestWakeLine(ctx context.Context, q core.DigestSettlement) (bool, error) {
+	return s.settleDigest(ctx, q, true)
+}
+
+func (s *Storage) settleDigest(ctx context.Context, q core.DigestSettlement, wakeLine bool) (bool, error) {
 	if !safeTime(q.NowMs) || !q.Outcome.Valid() || q.Outcome == core.DigestStateClaimed ||
 		q.MessageStarted && q.Outcome != core.DigestStateDelivered {
 		return false, digestInvalid()
@@ -260,7 +292,7 @@ func (s *Storage) Settle(ctx context.Context, q core.DigestSettlement) (bool, er
 		if current.State != core.DigestStateClaimed {
 			return digestFailure("DIGEST_STATE_INVALID", 5)
 		}
-		if err := settleDigestRows(r, current, q.Outcome, q.NowMs, q.MessageStarted); err != nil {
+		if err := settleDigestRows(r, current, q.Outcome, q.NowMs, q.MessageStarted, wakeLine); err != nil {
 			return err
 		}
 		changed = true
@@ -269,7 +301,7 @@ func (s *Storage) Settle(ctx context.Context, q core.DigestSettlement) (bool, er
 	return err == nil && changed, err
 }
 
-func settleDigestRows(r records, c *digestChecklistRow, outcome core.DigestState, now uint64, started bool) error {
+func settleDigestRows(r records, c *digestChecklistRow, outcome core.DigestState, now uint64, started, wakeLine bool) error {
 	if outcome == core.DigestStateDelivered {
 		_, delivered, err := digestCounters(r, c.IdentityID)
 		if err != nil {
@@ -304,7 +336,7 @@ func settleDigestRows(r records, c *digestChecklistRow, outcome core.DigestState
 			ON CONFLICT(identity_id) DO UPDATE SET delivered_digests=digest_counters.delivered_digests+1`, c.IdentityID); err != nil {
 			return err
 		}
-		if c.Projection == core.DigestProjectionFull {
+		if c.Projection == core.DigestProjectionFull && !wakeLine {
 			if err := confirmDeliveredDigest(r, c, now, started); err != nil {
 				return err
 			}

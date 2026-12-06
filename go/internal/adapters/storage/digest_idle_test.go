@@ -1,6 +1,9 @@
 package storage
 
 import (
+	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -133,6 +136,97 @@ func TestDigestIdleBindingReadsNativeAgyAndPiActivity(t *testing.T) {
 				driver_state=json_set(driver_state,'$.activity.state','working') WHERE identity_id=?`, bindingOwnerID)
 			if fence := idle(); fence != nil {
 				t.Fatalf("working activity was admitted as idle: %+v", fence)
+			}
+		})
+	}
+}
+
+func TestNonTmuxDigestIdleClaimKeepsSavedRuntimeAndStopFence(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	seedDigestRequest(t, store, 1, false)
+	editResumeFixture(t, store, `UPDATE bindings SET transport='pty',pane_id='pty_fixture',runtime_state='ended',
+		last_transition='ended',runtime_pid=601,runtime_start_identity='runtime',observed_provider_session_id='session' WHERE id=?`, binding.ID)
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+		VALUES (?,'claude','claude','default','session',3,
+		'{"activity":{"session":"session","pid":601,"start":"runtime","state":"idle","turn":null,"sinceMs":10000,"lastActivityMs":10000}}')`,
+		bindingOwnerID)
+	if _, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: 12000}); err != nil {
+		t.Fatal(err)
+	}
+	fence, err := store.DigestIdleBinding(ctx, bindingOwnerID)
+	if err != nil || fence == nil || fence.Expected.Session.RuntimeState != "ended" || fence.Expected.Session.LaunchOwner != nil {
+		t.Fatalf("ended ownerless candidate = %+v, %v", fence, err)
+	}
+	claim := core.DigestClaim{IdentityID: bindingOwnerID, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+		Opportunity: core.DigestOpportunityTurnBoundary, Kind: core.DigestProjectionFull, NowMs: 12000, Launch: fence}
+	if got, err := store.Claim(ctx, claim); got != nil || !errors.Is(err, DigestLaunchBindingChanged) {
+		t.Fatalf("Stop admitted the idle-only row: %+v, %v", got, err)
+	}
+	claim.Opportunity = core.DigestOpportunityIdle
+	editResumeFixture(t, store, "UPDATE bindings SET last_transition='started' WHERE id=?", binding.ID)
+	if got, err := store.Claim(ctx, claim); got != nil || !errors.Is(err, DigestLaunchBindingChanged) {
+		t.Fatalf("idle claim admitted exact row drift: %+v, %v", got, err)
+	}
+	editResumeFixture(t, store, "UPDATE bindings SET last_transition='ended' WHERE id=?", binding.ID)
+	for _, flags := range [][2]any{{11000, nil}, {nil, 11001}, {11000, 11001}} {
+		editResumeFixture(t, store, "UPDATE identity_session_preferences SET stale_at_ms=?,resume_pending_at_ms=? WHERE identity_id=?",
+			flags[0], flags[1], bindingOwnerID)
+		if got, err := store.DigestIdleBinding(ctx, bindingOwnerID); err != nil || !reflect.DeepEqual(got, fence) {
+			t.Fatalf("freshness flags %v hid remembered activity: %+v, %v", flags, got, err)
+		}
+	}
+	handOverDigestContinuation(t, store, digestTestNext, digestTestNextToken, core.DigestStateDelivered)
+	if got, err := store.Claim(ctx, claim); got != nil || !errors.Is(err, DigestLaunchBindingChanged) {
+		t.Fatalf("idle claim admitted a new open continuation: %+v, %v", got, err)
+	}
+	if got, err := store.DigestIdleBinding(ctx, bindingOwnerID); got != nil || err != nil {
+		t.Fatalf("idle reader admitted an open continuation: %+v, %v", got, err)
+	}
+	editResumeFixture(t, store, "UPDATE focus_checklists SET confirmed_at_ms=11900 WHERE id=?", digestTestNext)
+
+	if got, err := store.Claim(ctx, claim); got == nil || err != nil {
+		t.Fatalf("idle claim = %+v, %v", got, err)
+	}
+	after, err := store.DigestIdleBinding(ctx, bindingOwnerID)
+	if err != nil || !reflect.DeepEqual(after, fence) {
+		t.Fatalf("idle claim rewrote saved runtime: before %+v, after %+v, %v", fence, after, err)
+	}
+}
+
+func TestNonTmuxIdleActivityUsesExactDecodedRememberedState(t *testing.T) {
+	const raw = `{"activity":{"session":"session","pid":601,"start":"runtime","state":"idle","turn":null,"sinceMs":10000,"lastActivityMs":10000}}`
+	const session = "session"
+	remembered, preferred := core.DriverClaude, core.DriverCodex
+	version := uint16(3)
+	binding := core.Binding{
+		Server:  core.ServerEvidence{Host: "pty"},
+		Session: core.BindingSessionState{Runtime: &core.ProcessIncarnation{PID: 601, StartIdentity: "runtime"}, ProviderSessionID: new(session)},
+	}
+	for _, tc := range []struct {
+		name, raw          string
+		remembered         *core.DriverName
+		usageCurrent, idle bool
+	}{
+		{"current", raw, &remembered, true, true},
+		{"usage is not current", raw, &remembered, false, true},
+		{"preferred only", raw, nil, false, false},
+		{"missing activity", `{}`, &remembered, true, false},
+		{"malformed activity", strings.Replace(raw, `"turn":null,`, "", 1), &remembered, true, false},
+		{"unknown fields", strings.Replace(raw, `{"activity"`, `{"other":1,"activity"`, 1), &remembered, true, false},
+		{"working", strings.Replace(raw, `"idle"`, `"working"`, 1), &remembered, true, false},
+		{"different session", strings.Replace(raw, `"session":"session"`, `"session":"foreign"`, 1), &remembered, true, false},
+		{"reused PID", strings.Replace(raw, `"start":"runtime"`, `"start":"replacement"`, 1), &remembered, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipient := digestRecipient{binding: &binding, driver: &preferred, rememberedDriver: tc.remembered,
+				rememberedSession: new(session), stateVersion: &version, rawState: []byte(tc.raw), currentUsage: tc.usageCurrent}
+			driver, activity := recipient.savedIdleActivity()
+			if (activity != nil) != tc.idle || tc.idle && driver != remembered || !tc.idle && driver != "" {
+				t.Fatalf("driver %q, activity %+v, want idle %v", driver, activity, tc.idle)
 			}
 		})
 	}

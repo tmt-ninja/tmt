@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -117,8 +119,15 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if direct && strings.HasPrefix(core.TargetText(target), "pty_") {
 		return app.checkPTYTarget(ctx, root, target, lines)
 	}
+	// Native check_command.rs flushes the selected identity's idle Digest
+	// before capture, except for a capture-only read.
+	var flush *time.Duration
+	if !inv.has("capture-only") {
+		delay := timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
+		flush = &delay
+	}
 	if direct {
-		return app.checkDirect(ctx, target, lines)
+		return app.checkDirect(ctx, root, target, lines, flush)
 	}
 	if identity == nil {
 		return identityMissing(target)
@@ -127,13 +136,6 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 		return inactiveCheckTarget(target)
 	}
 
-	// Native check_command.rs flushes the named identity's idle Digest
-	// before capture, except for a capture-only read.
-	var flush *time.Duration
-	if !inv.has("capture-only") {
-		delay := timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
-		flush = &delay
-	}
 	var pin *string
 	if pinned {
 		pin = &expected
@@ -276,23 +278,40 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 		_, err = digest.DeliverChecklist(ctx, store, input, send)
 		return err
 	}
-	// NOT PORTED (CLI-14): the idle-proof flush on an external or built-in
-	// host. digest.LaunchGuard.verified (adapters/digest/idle.go:60, go-1's
-	// Digest area) admits only a tmux foreground; native idle_entry is
-	// host-neutral.
-	if binding.Server.Host != "tmux" || app.tmux == nil {
-		return nil
+	var guard digest.LaunchGuard
+	if binding.Server.Host == "tmux" {
+		if app.tmux == nil {
+			return nil
+		}
+		client, err := app.tmux()
+		if err != nil {
+			return err
+		}
+		guard = digest.TmuxLaunchGuard(root, client, store.DigestIdleBinding, delay)
+	} else {
+		guard = digest.NonTmuxLaunchGuard(root, identity, func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
+			launch, err := store.DigestIdleBinding(ctx, id)
+			if err != nil || launch == nil || !reflect.DeepEqual(launch.Expected, binding) {
+				return nil, err
+			}
+			return launch, nil
+		}, func(ctx context.Context) (*core.ResumeSnapshot, error) {
+			var current *core.ResumeSnapshot
+			err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+				var err error
+				current, err = tx.Bindings().ReadResume(id)
+				return err
+			})
+			return current, err
+		}, Version, delay)
 	}
-	client, err := app.tmux()
-	if err != nil {
-		return err
-	}
-	target, err := digest.TmuxLaunchGuard(root, client, store.DigestIdleBinding, delay).Prepare(ctx, id)
+	target, err := guard.Prepare(ctx, id)
 	if err != nil || target == nil || !reflect.DeepEqual(target.Launch.Expected, binding) {
 		return err
 	}
 	input.Launch, input.AllowSummary = &target.Launch, true
-	_, err = digest.DeliverChecklist(ctx, store, input, target.Send)
+	input.PromptWake = digest.PromptWakeDriver(root, target.Launch)
+	_, err = digest.DeliverIdleChecklist(ctx, store, input, target)
 	return err
 }
 
@@ -330,7 +349,7 @@ func checkEndpointFailure() *output.Failure {
 	return &output.Failure{Code: "RECONCILIATION_FAILED", Message: "Could not verify the recipient's tmux endpoint.", Status: 1}
 }
 
-func (app application) checkDirect(ctx context.Context, target string, lines uint64) output.Report {
+func (app application) checkDirect(ctx context.Context, root home.Root, target string, lines uint64, flush *time.Duration) output.Report {
 	if app.tmux == nil || app.caller.lookup == nil {
 		return callerPaneMissing()
 	}
@@ -347,6 +366,9 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 	}
 	client, err := app.tmux()
 	if err != nil {
+		if errno := directCheckTmuxLookupErrno(os.Getenv("PATH"), err); errno != "" {
+			return directCheckTmuxExecFailure(errno)
+		}
 		return checkEndpointFailure()
 	}
 	pane, err := client.ResolvePane(ctx, socket, target)
@@ -365,13 +387,112 @@ func (app application) checkDirect(ctx context.Context, target string, lines uin
 			errno = "ENOENT"
 		}
 		if errno != "" {
-			return bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf("Could not execute tmux operation (%s).", errno), 1)
+			return directCheckTmuxExecFailure(errno)
 		}
 	}
 	if err != nil {
 		return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
 	}
-	return app.captureCheck(ctx, target, pane, lines, nil)
+	observed, failure := app.readDirectCheckBinding(ctx, client, pane)
+	if failure != nil {
+		return failure
+	}
+	if observed.identity != nil {
+		if failure := app.flushBeforeCheck(ctx, root, *observed.identity, *observed.binding, pane, flush); failure != nil {
+			return failure
+		}
+	}
+	return app.captureCheck(ctx, target, pane, lines, observed.identity)
+}
+
+// readDirectCheckBinding freezes the pane's candidates before host observation.
+// The selected server ID from the scoped probe, never the pane ID alone,
+// chooses which record reconciliation may touch.
+func (app application) readDirectCheckBinding(ctx context.Context, client tmux.Client, pane ports.PaneRef) (bindingEntry, *output.Failure) {
+	var candidates []bindingEntry
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		bindings, err := tx.Bindings().ListByPane("tmux", pane.PaneID)
+		if err != nil {
+			return err
+		}
+		for _, binding := range bindings {
+			identity, err := tx.Identities().FindByID(binding.IdentityID)
+			if err != nil {
+				return err
+			}
+			if identity != nil {
+				candidates = append(candidates, bindingEntry{identity: identity, binding: &binding})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return bindingEntry{}, checkIdentityFailure(err)
+	}
+	if len(candidates) == 0 {
+		return bindingEntry{}, nil
+	}
+	probe, err := client.ProbeBinding(ctx, pane)
+	if err != nil {
+		return bindingEntry{}, checkEndpointFailure()
+	}
+	if probe.State != core.EndpointProbeLive {
+		return bindingEntry{}, nil
+	}
+	for _, candidate := range candidates {
+		if candidate.binding.Server.ID != probe.Server.ID {
+			continue
+		}
+		current, err := reconcileTargetEntry(ctx, app.store, candidate, probe)
+		if err != nil {
+			return bindingEntry{}, checkIdentityFailure(err)
+		}
+		if current.state == core.BindingActive && current.entry.binding != nil {
+			return current.entry, nil
+		}
+		break
+	}
+	return bindingEntry{}, nil
+}
+
+func directCheckTmuxExecFailure(errno string) *output.Failure {
+	return bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf("Could not execute tmux operation (%s).", errno), 1)
+}
+
+// LookPath collapses absent and unusable candidates into ErrNotFound. Inspect
+// only absolute PATH entries on that failure, and leave uncertain results and
+// ErrDot on the existing refusal path.
+func directCheckTmuxLookupErrno(path string, err error) string {
+	if !errors.Is(err, exec.ErrNotFound) || path == "" {
+		return ""
+	}
+	permission := ""
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			return ""
+		}
+		info, err := os.Stat(filepath.Join(dir, "tmux"))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			if errno := process.ExecPermissionErrno(err); errno != "" {
+				permission = errno
+				continue
+			}
+			return ""
+		case info.IsDir() || info.Mode().Perm()&0111 == 0:
+			permission = "EACCES"
+		default:
+			// It could have appeared since LookPath failed, or access
+			// could depend on its owner, ACL or the filesystem.
+			return ""
+		}
+	}
+	if permission != "" {
+		return permission
+	}
+	return "ENOENT"
 }
 
 func (app application) captureCheck(ctx context.Context, target string, pane ports.PaneRef, lines uint64, identity *core.Identity) output.Report {
@@ -392,7 +513,6 @@ func (app application) captureCheck(ctx context.Context, target string, pane por
 // checkExternalMember is native check_command.rs for a name bound on an
 // external host: target.rs resolve_identity observes and reconciles the
 // binding through its approved driver, then Host::capture reads the pane.
-// NOT PORTED (CLI-14): digest flush_idle before the capture.
 func (app application) checkExternalMember(ctx context.Context, root home.Root, target string, identity core.Identity,
 	binding core.Binding, lines uint64, flush *time.Duration, pin *string,
 ) output.Report {
@@ -459,9 +579,10 @@ func captureExternalCheck(ctx context.Context, root home.Root, target string, se
 
 // externalCaptureFailure is native check_command.rs capture_failure for an
 // external host: a driver refusal names the driver and its answer; another
-// error shows its HostError Display.
-// NOT PORTED (CLI-14): HostError Display for trust errors, which fall back
-// to the Go error text.
+// error shows its HostError Display (host.DriverFailure.HostText, which
+// covers untrusted drivers and Core's evidence).
+// NOT PORTED (CLI-14): HostError Display for ServerIds and Process errors,
+// which fall back to the Go error text.
 func externalCaptureFailure(hostName, paneID string, err error) *output.Failure {
 	prefix := fmt.Sprintf("Failed to capture pane %s on host %s: ", paneID, hostName)
 	var driver *host.DriverFailure
@@ -481,9 +602,6 @@ func externalCaptureFailure(hostName, paneID string, err error) *output.Failure 
 // checkPTYMember is native check_command.rs for a name bound on the built-in
 // host: the member is observed through its supervisor like talk's built-in
 // path, then host/pty.rs capture reads the pane.
-// NOT PORTED (CLI-14): native current_presence's reconcile of a built-in
-// binding (Go reads it without repairs, as every built-in path does) and
-// Digest flush_idle before the capture.
 func (app application) checkPTYMember(ctx context.Context, root home.Root, target string, identity core.Identity,
 	binding core.Binding, lines uint64, flush *time.Duration, pin *string,
 ) output.Report {
@@ -537,9 +655,8 @@ func capturePTYCheck(ctx context.Context, target, socket, paneID string, lines u
 		if errors.Is(err, pty.ErrCaptureRefused) {
 			message += "Host driver pty: the supervisor refused capture."
 		} else {
-			// NOT PORTED (CLI-14): HostError::Pty Display ("Built-in host:
-			// <io error>") with Rust's io error text.
-			message += "Built-in host: " + err.Error()
+			// HostError::Pty Display: "Built-in host: " and Rust's io error.
+			message += pty.HostErrorText(err)
 		}
 		return &output.Failure{Code: "ERROR", Message: message, Status: 1}
 	}

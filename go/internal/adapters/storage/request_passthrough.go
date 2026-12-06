@@ -52,28 +52,47 @@ func (s *RequestService) startCaptureFor(ctx context.Context, id core.RequestID,
 	if id == "" || prompt == "" {
 		return false, requestState()
 	}
-	started := false
+	var started bool
 	err := s.transact(ctx, false, func(r records, now uint64) error {
-		attempt, err := r.Requests().FindByID(id)
-		if err != nil || attempt == nil || attempt.Kind != core.RequestKindRequest || attempt.ResponseSubmittedAtMs != nil {
-			return err
-		}
-		if wakeClaimed {
-			wake, err := readRequestWake(r, id)
-			if err != nil || wake.observed(now) != core.WakeClaimed {
-				return err
-			}
-		}
-		policy, err := deliveryPolicy(r, id)
-		if err != nil || policy.mode != string(core.RequestDeliveryRequest) {
-			return err
-		}
-		_, err = r.exec(`INSERT INTO request_passthrough(request_id,delivered_at_ms,state,prompt_text,records_reply)
-			VALUES(?,?,'pending',?,1) ON CONFLICT(request_id) DO NOTHING`, id, now, prompt)
-		started = err == nil
+		var err error
+		started, err = startCaptureFor(r, id, prompt, now, wakeClaimed)
 		return err
 	})
 	return started && err == nil, err
+}
+
+// StartDigestReplyCapture binds an idle checklist's exact paste to its one replyable request.
+func (s *Storage) StartDigestReplyCapture(ctx context.Context, id core.RequestID, prompt string, now uint64) (bool, error) {
+	if id == "" || prompt == "" || !safeTime(now) {
+		return false, requestState()
+	}
+	var started bool
+	err := s.transact(ctx, false, func(r records) error {
+		var err error
+		started, err = startCaptureFor(r, id, prompt, now, false)
+		return err
+	})
+	return started && err == nil, err
+}
+
+func startCaptureFor(r records, id core.RequestID, prompt string, now uint64, wakeClaimed bool) (bool, error) {
+	attempt, err := r.Requests().FindByID(id)
+	if err != nil || attempt == nil || attempt.Kind != core.RequestKindRequest || attempt.ResponseSubmittedAtMs != nil {
+		return false, err
+	}
+	if wakeClaimed {
+		wake, err := readRequestWake(r, id)
+		if err != nil || wake.observed(now) != core.WakeClaimed {
+			return false, err
+		}
+	}
+	policy, err := deliveryPolicy(r, id)
+	if err != nil || policy.mode != string(core.RequestDeliveryRequest) {
+		return false, err
+	}
+	_, err = r.exec(`INSERT INTO request_passthrough(request_id,delivered_at_ms,state,prompt_text,records_reply)
+		VALUES(?,?,'pending',?,1) ON CONFLICT(request_id) DO NOTHING`, id, now, prompt)
+	return err == nil, err
 }
 
 func startPassthroughCapture(r records, id core.RequestID, now uint64) error {

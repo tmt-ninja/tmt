@@ -116,7 +116,6 @@ var options = []optionSpec{
 	{name: "resume", help: "Resume the remembered session; put this option before the name"},
 	{name: "channel", help: "Require an experimental message channel"},
 	{name: "no-channel", help: "Use plain paste delivery for this launch (put before the name)"},
-	{name: "remote", value: true, help: "Send to an agent on this Remote peer and return at once"},
 	{name: "urgent", help: "Bypass Digest only; all delivery guards still apply"},
 	{name: "passthrough", help: "Type a person's own message into the agent's pane as is; not a request, returns at once"},
 	{name: "kind", value: true, help: "Checklist purpose (default: fyi)"},
@@ -187,6 +186,9 @@ var grammar = commandSpec{
 			{name: "set", summary: "Set a setting", options: []string{"global"}, operands: []operandSpec{required("key"), required("value")}},
 			{name: "rm", aliases: []string{"clear"}, summary: "Reset local setting overrides", operands: []operandSpec{optional("key")}},
 		}},
+		{name: "providers", summary: "Inspect provider launch configuration", children: []commandSpec{
+			{name: "show", summary: "Show effective global provider launch settings and their sources"},
+		}},
 		{name: "identity", summary: "Manage identity records, metadata and self-reported status", children: []commandSpec{
 			{name: "create", summary: "Create or save an identity", operands: []operandSpec{required("name")}},
 			{name: "mv", aliases: []string{"rename"}, summary: "Rename an identity", operands: []operandSpec{required("old"), required("new")}},
@@ -238,7 +240,7 @@ var grammar = commandSpec{
 			operands: []operandSpec{required("old"), required("new")}},
 		{name: "talk", visibleAlias: "send", summary: "Send a request and wait for its durable reply",
 			operands: []operandSpec{required("target"), required("message")},
-			options:  []string{"force", "delay", "detach", "timeout", "no-preamble", "identity", "room", "remote", "expect-name", "urgent", "passthrough", "kind"}},
+			options:  []string{"force", "delay", "detach", "timeout", "no-preamble", "identity", "room", "urgent", "passthrough", "kind"}},
 		{name: "check", visibleAlias: "read", summary: "Capture diagnostic pane output",
 			operands: []operandSpec{required("target"), optional("capture-lines")}, options: []string{"lines", "capture-only", "expect-name"}},
 		{name: "channel", summary: "Inspect or recover a message-channel enrollment", children: []commandSpec{
@@ -267,6 +269,11 @@ var grammar = commandSpec{
 				operands: []operandSpec{required("room"), required("message")}, options: []string{"identity", "operation-id"}},
 			{name: "broadcast", summary: "Queue a no-reply announcement per room member",
 				operands: []operandSpec{required("room"), required("message")}, options: []string{"identity", "operation-id"}},
+		}},
+		{name: "terminal", summary: "List, read and type into a member's extra terminals", children: []commandSpec{
+			{name: "ls", aliases: []string{"list"}, summary: "List a member's extra terminals, oldest first", operands: []operandSpec{required("member")}},
+			{name: "read", summary: "Print an extra terminal's current screen as text", operands: []operandSpec{required("terminal")}},
+			{name: "send", summary: "Type one line, then Enter, into an extra terminal", operands: []operandSpec{required("terminal"), required("line")}},
 		}},
 		{name: "inbox", summary: "List requests waiting on you for a final response", options: []string{"identity", "limit", "from"}},
 		{name: "answer", summary: "Answer the request an identity is waiting on you for",

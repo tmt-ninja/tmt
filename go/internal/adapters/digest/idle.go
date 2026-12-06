@@ -2,6 +2,7 @@ package digest
 
 import (
 	"context"
+	"math"
 	"reflect"
 	"sync/atomic"
 
@@ -10,22 +11,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-type IdleHost interface {
-	ProbeBinding(context.Context, ports.PaneRef) (core.EndpointProbe, error)
-}
+type idleProof func(context.Context, core.DigestLaunchFence) (bool, error)
+type idleRecheck func(context.Context) (bool, error)
 
-type IdleRuntime interface {
-	ProveBoundMain(context.Context, core.Identity, core.Binding, core.EndpointProbe) (runtime.BoundProvider, error)
-}
-
-// LaunchGuard checks the stored session and its live foreground placement.
-// ReadLaunch selects the exact session that meets the requested readiness.
-// Send is the guarded Digest transport for the supplied exact launch.
+// LaunchGuard checks the stored session and verifies readiness on its host.
 type LaunchGuard struct {
 	ReadLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error)
-	Host       IdleHost
-	Runtime    IdleRuntime
-	Send       func(context.Context, core.DigestLaunchFence, string) (ports.DeliveryOutcome, bool, error)
+	prove      idleProof
+	send       func(context.Context, core.DigestLaunchFence, string, idleRecheck) (ports.DeliveryOutcome, bool, error)
 }
 
 // Prepare pins the launch for the durable claim and rechecks it before delivery.
@@ -34,19 +27,32 @@ func (g LaunchGuard) Prepare(ctx context.Context, id core.IdentityID) (*Prepared
 	if launch == nil || err != nil {
 		return nil, err
 	}
+	recheck := func(ctx context.Context) (bool, error) {
+		fresh, err := g.verified(ctx, id)
+		return reflect.DeepEqual(fresh, launch), err
+	}
 	var used atomic.Bool
+	send := func(ctx context.Context, text string, before func(context.Context) error) (ports.DeliveryOutcome, bool, error) {
+		if used.Swap(true) {
+			return ports.DeliveryNotStarted, false, nil
+		}
+		ready, err := recheck(ctx)
+		if err != nil || !ready {
+			return ports.DeliveryNotStarted, false, err
+		}
+		if before != nil {
+			if err := before(ctx); err != nil {
+				return ports.DeliveryNotStarted, false, err
+			}
+		}
+		return g.send(ctx, *launch, text, recheck)
+	}
 	return &PreparedDelivery{
 		Launch: *launch,
 		Send: func(ctx context.Context, text string) (ports.DeliveryOutcome, bool, error) {
-			if used.Swap(true) {
-				return ports.DeliveryNotStarted, false, nil
-			}
-			fresh, err := g.verified(ctx, id)
-			if err != nil || !reflect.DeepEqual(fresh, launch) {
-				return ports.DeliveryNotStarted, false, err
-			}
-			return g.Send(ctx, *fresh, text)
+			return send(ctx, text, nil)
 		},
+		sendAfterProof: send,
 	}, nil
 }
 
@@ -57,21 +63,14 @@ func (g LaunchGuard) verified(ctx context.Context, id core.IdentityID) (*core.Di
 	}
 	b := launch.Expected
 	session := b.Session
-	if b.IdentityID != id || b.Server.Host != "tmux" || b.Server.Socket == "" ||
-		session.RuntimeState != "running" || session.Runtime == nil || session.LaunchOwner == nil ||
+	if b.IdentityID != id || b.Server.Socket == "" ||
+		session.Runtime == nil ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != launch.ProviderSession || launch.ProviderSession == "" ||
-		!launch.Driver.Valid() || session.PlainProgram != nil {
+		(launch.Driver != core.DriverAgy && !launch.Driver.Valid()) || session.PlainProgram != nil {
 		return nil, nil
 	}
-	probe, err := g.Host.ProbeBinding(ctx, ports.PaneRef{Server: b.Server.Socket, PaneID: b.PaneID})
-	if err != nil {
-		return nil, err
-	}
-	// Binding ownership is keyed on the saved UUID. Renaming a member leaves
-	// its existing marker valid.
-	provider, err := g.Runtime.ProveBoundMain(ctx, core.Identity{ID: id}, b, probe)
-	if err != nil || provider.Name != string(launch.Driver) ||
-		uint64(provider.Incarnation.PID) != session.Runtime.PID || provider.Incarnation.Start != session.Runtime.StartIdentity {
+	ready, err := g.prove(ctx, *launch)
+	if err != nil || !ready {
 		return nil, err
 	}
 	fresh, err := g.ReadLaunch(ctx, id)
@@ -79,4 +78,31 @@ func (g LaunchGuard) verified(ctx context.Context, id core.IdentityID) (*core.Di
 		return nil, err
 	}
 	return launch, ctx.Err()
+}
+
+type digestRuntimeObserver interface {
+	Observe(context.Context, int) (runtime.Observation, error)
+}
+
+func agyDigestRuntimeLive(ctx context.Context, observer digestRuntimeObserver, session core.BindingSessionState) (bool, error) {
+	if session.RuntimeState != "running" || session.Runtime == nil {
+		return false, nil
+	}
+	for _, expected := range []*core.ProcessIncarnation{session.Runtime, session.LaunchOwner} {
+		if expected == nil {
+			continue
+		}
+		if expected.PID == 0 || expected.PID > math.MaxInt32 {
+			return false, nil
+		}
+		key := runtime.Incarnation{PID: int(expected.PID), Start: expected.StartIdentity}
+		if !key.Valid() {
+			return false, nil
+		}
+		observation, err := observer.Observe(ctx, key.PID)
+		if err != nil || observation.Match(key) != runtime.Alive {
+			return false, err
+		}
+	}
+	return true, ctx.Err()
 }

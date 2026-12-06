@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -35,6 +36,149 @@ func (f liveRequestFake) ReadClaimedWake(_ context.Context, proof core.ReleasedW
 
 func (f liveRequestFake) SettleReleasedWake(_ context.Context, settlement core.ReleasedWakeSettlement) error {
 	return f.settle(settlement)
+}
+
+type talkRecoveryRepo struct {
+	callerBindingRepo
+	commit func(core.Identity, core.Binding, core.ProcessIncarnation) *core.Binding
+}
+
+func (r *talkRecoveryRepo) ReadPreferredDriver(core.IdentityID) (*core.DriverName, error) {
+	driver := core.DriverClaude
+	return &driver, nil
+}
+
+func (r *talkRecoveryRepo) RecoverClaudeRuntime(identity core.Identity, expected core.Binding, replacement core.ProcessIncarnation, _ uint64) (*core.Binding, error) {
+	return r.commit(identity, expected, replacement), nil
+}
+
+type talkRecoveryStore struct {
+	ports.Store
+	tx listingTestTx
+}
+
+func (s talkRecoveryStore) Read(_ context.Context, fn func(ports.StoreTx) error) error {
+	return fn(s.tx)
+}
+
+func (s talkRecoveryStore) Write(_ context.Context, fn func(ports.StoreTx) error) error {
+	return fn(s.tx)
+}
+
+func TestNamedTalkRecoversClaudeBeforeEnqueueAndDelivery(t *testing.T) {
+	records, recipient, sender := requestIdentitiesFixture()
+	old := core.ProcessIncarnation{PID: 30, StartIdentity: "incumbent-start"}
+	replacement := core.ProcessIncarnation{PID: 40, StartIdentity: "replacement-start"}
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "running", Runtime: &old, ProviderSessionID: new("old-session")},
+	}
+	marker := binding.Marker(*recipient)
+	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
+	for _, refused := range []bool{false, true} {
+		name := "committed"
+		if refused {
+			name = "stale write"
+		}
+		t.Run(name, func(t *testing.T) {
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}}
+			expected := binding
+			if !refused {
+				expected.Session = core.BindingSessionState{RuntimeState: "running", LastTransition: new("started"), Runtime: &replacement}
+			}
+			var committed, delivered bool
+			repo.commit = func(identity core.Identity, prior core.Binding, candidate core.ProcessIncarnation) *core.Binding {
+				if identity != *recipient || !reflect.DeepEqual(prior, binding) || candidate != replacement || committed {
+					t.Fatalf("unexpected recovery write: %+v %+v %+v", identity, prior, candidate)
+				}
+				committed = true
+				if refused {
+					return nil
+				}
+				repo.row = expected
+				return &repo.row
+			}
+
+			var request core.RequestID
+			var attempt core.AttemptID
+			generation := core.WakeClaimGeneration{1}
+			app := application{
+				store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
+				caller: callerSelector{probe: func(_ context.Context, ref ports.PaneRef) (core.EndpointProbe, error) {
+					if ref != pane {
+						t.Fatalf("probe = %+v", ref)
+					}
+					return core.EndpointProbe{
+						State: core.EndpointProbeLive, Server: binding.Server,
+						Panes: []core.PaneObservation{{ID: pane.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}},
+					}, nil
+				}},
+				live: liveTalkHost{
+					claudeReplacement: func(_ context.Context, pid uint64, incumbent core.ProcessIncarnation) (core.ProcessIncarnation, error) {
+						if pid != binding.PanePID || incumbent != old {
+							t.Fatalf("observed wrong pane or incumbent: %d %+v", pid, incumbent)
+						}
+						return replacement, nil
+					},
+					driver: func(_ context.Context, _ core.Identity, current core.Binding, _ core.EndpointProbe) (ports.Driver, error) {
+						if refused {
+							return nil, nil
+						}
+						if !reflect.DeepEqual(current, expected) {
+							t.Fatalf("readiness received stale runtime: %+v", current)
+						}
+						return claude.Driver{}, nil
+					},
+					deliver: func(_ context.Context, _ home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+						if refused || delivered || !reflect.DeepEqual(target.Binding, &expected) || !strings.HasPrefix(input.Text, "hello\n") {
+							t.Fatalf("unexpected input or target: %+v %+v", target, input)
+						}
+						delivered = true
+						return ports.DeliveryDelivered, nil
+					},
+				},
+				requests: liveRequestFake{
+					talkWaitFake: talkWaitFake{RequestService: heldTalkRequests{accept: func(in core.PrepareRequest, enqueue bool) (core.PreparedRequest, error) {
+						if !enqueue || !committed || !reflect.DeepEqual(repo.row, expected) {
+							t.Fatalf("enqueue before recovery decision: %+v", repo.row.Session)
+						}
+						request, attempt = in.RequestID, in.AttemptID
+						return core.PreparedRequest{RequestID: request, AttemptID: attempt, Receipt: "fixture"}, nil
+					}}},
+					claim: func(core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error) {
+						return core.ReleasedWakeClaim{Claimed: true, Generation: &generation}, nil
+					},
+					wake: func(core.ReleasedWakeProof) (*core.ReleasedWakePayload, error) {
+						return &core.ReleasedWakePayload{Attempt: core.RequestAttempt{RequestID: request, AttemptID: attempt}, Message: "hello"}, nil
+					},
+					settle: func(result core.ReleasedWakeSettlement) error {
+						want := core.WakeSent
+						if refused {
+							want = core.WakeUnavailable
+						}
+						if result.Outcome != want {
+							t.Fatalf("settlement: got %v, want %v", result.Outcome, want)
+						}
+						return nil
+					},
+				},
+			}
+			senderName := string(sender.Name)
+			report := app.talk(t.Context(), talkPlan{
+				root: home.Root{Dir: t.TempDir()}, sender: &senderName, target: string(recipient.Name),
+				message: "hello", timeout: time.Second, detach: true,
+			})
+			if refused {
+				failed, ok := report.(*output.Failure)
+				if !ok || failed.Code != "DELIVERY_PREPARATION_FAILED" || delivered {
+					t.Fatalf("stale recovery granted input: %+v", report)
+				}
+			} else if report.ExitStatus() != 0 || !delivered {
+				t.Fatalf("recovered talk did not deliver: %+v", report)
+			}
+		})
+	}
 }
 
 func TestOfflineTalkSettlesItsClaimWithoutReadingForTransport(t *testing.T) {

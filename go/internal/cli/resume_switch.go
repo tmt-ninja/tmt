@@ -124,7 +124,7 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 	// run.rs:400-413: the channel preflight runs before the move; its failure
 	// keeps resumeChannelFailure's remedy, and only a channel that would be
 	// used is refused, since a handoff cannot travel through it.
-	plan, failure := prepareExactResume(ctx, root, inv, choice, selected, stderr)
+	plan, failure := prepareExactResume(ctx, root, inv, choice, selected, stderr, app.providers)
 	if failure != nil {
 		return runPlan{}, failure
 	}
@@ -155,7 +155,7 @@ func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root
 			fresh.options[option] = value
 		}
 	}
-	plan, failure := prepareRun(ctx, root, fresh, nil)
+	plan, failure := prepareRun(ctx, root, fresh, runCallerHosts{}, app.providers)
 	if failure != nil {
 		return runPlan{}, failure
 	}

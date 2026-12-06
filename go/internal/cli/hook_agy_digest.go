@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -33,7 +32,7 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 		if !ok || stop.Session != session {
 			return 0, false
 		}
-		if err := app.prepareAgyDigestHandoff(ctx, root, out, stop, scope); err != nil {
+		if err := app.prepareAgyDigestCapture(ctx, root, stop); err != nil {
 			return reportDigestWorkerFailure(stderr, err), false
 		}
 		return 0, false
@@ -47,11 +46,7 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 	report := runProviderDigestWorker(ctx, runner, executable, "agy", env, body, scope)
 	learning := report.learningOutcome()
 	defer func() { app.recordDigestOutcome(ctx, root, "agy", scope, learning) }()
-	handoff := report.handoff
-	if handoff == nil && (!legacy || report.refusal != "") {
-		return 0, false
-	}
-	if handoff != nil && (handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) || handoff.Session != session) {
+	if !legacy || report.refusal != "" || report.handoff != nil {
 		return 0, false
 	}
 	store, closeStore, err := app.openDigestStore(ctx, root)
@@ -59,39 +54,17 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 		return 0, false
 	}
 	defer closeStore()
-	if handoff == nil {
-		evidence, err := app.observeAgyDigestLaunch(ctx, store, session, scope, nil, true, runner)
-		learning, attempted = publishLegacyDigestNotice(ctx, root, out, core.DriverAgy, session, evidence != nil, err, learning)
-		return 0, attempted
-	}
-	claim := digest.ClaimedChecklist{
-		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
-		Text:  handoff.Digest,
-	}
-	var recheckRefusal hookDigestRefusal
-	recheck := func(ctx context.Context) bool {
-		evidence, err := app.observeAgyDigestLaunch(ctx, store, session, &handoff.Launch, handoff.Runtime, true, runner)
-		if err != nil {
-			_ = errors.As(err, &recheckRefusal)
-			return false
-		}
-		return evidence != nil && evidence.runtime == *handoff.Runtime
-	}
-	write := func(ctx context.Context, payload []byte) (int, error) {
-		attempted = true
-		return process.WriteHandoff(ctx, out, payload)
-	}
-	decorate := legacyDigestDecoration(legacy, root, core.DriverAgy, session)
-	learning, _ = publishProviderStopDigest(ctx, store, claim, agy.EncodeDigestTurn, recheck, decorate, write, hookNowMs)
-	if recheckRefusal != "" {
-		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(recheckRefusal)}
-	}
+	evidence, err := app.observeAgyDigestLaunch(ctx, store, session, scope, nil, true, runner)
+	learning, attempted = publishLegacyDigestNotice(ctx, root, out, core.DriverAgy, session, evidence != nil, err, learning)
 	return 0, attempted
 }
 
-func (app application) prepareAgyDigestHandoff(ctx context.Context, root home.Root, out *os.File,
-	stop agy.StopCapture, scope *core.HookCaptureLaunch,
-) error {
+// Native stops after capture for Agy (#7128). Its pending checklist is
+// delivered at an idle prompt, where the exact reply capture can be bound.
+func (app application) prepareAgyDigestCapture(ctx context.Context, root home.Root, stop agy.StopCapture) error {
+	if !agy.HasSetupStopObserver() {
+		return nil
+	}
 	runner, err := process.SupervisedProbes()
 	if err != nil {
 		return err
@@ -113,33 +86,9 @@ func (app application) prepareAgyDigestHandoff(ctx context.Context, root home.Ro
 		return nil
 	}
 	defer closeStore()
-	// Native capture_before_digest runs without launch learning or a supplied
-	// scope. Only its publication failure blocks subsequent launch admission.
-	if agy.HasSetupStopObserver() {
-		capture, _ := app.observeAgyDigestLaunch(ctx, store, stop.Session, nil, nil, false, runner)
-		if err := app.captureAgyBeforeDigest(ctx, root, store, capture, stop, hookNowMs()); err != nil {
-			return err
-		}
-	}
-	evidence, err := app.observeAgyDigestLaunch(ctx, store, stop.Session, scope, nil, true, runner)
-	if err != nil || evidence == nil {
-		return err
-	}
-	if err := app.drainHookCapturesForDigest(ctx, root, store, evidence.launch.IdentityID); err != nil {
-		return digestWorkerStageFailure("ingest", err)
-	}
-	claim, err := claimDigestWorkerChecklist(ctx, out, store, closeStore, digest.ClaimInput{
-		IdentityID: evidence.launch.IdentityID, Opportunity: core.DigestOpportunityTurnBoundary,
-		Launch:          &core.DigestLaunchFence{Expected: evidence.binding, ProviderSession: stop.Session, Driver: "agy"},
-		RequireFirstFit: true, NowMs: hookNowMs(),
-	})
-	if err != nil || claim == nil {
-		return err
-	}
-	return writeDigestWorkerHandoff(ctx, out, closeStore, hookDigestHandoff{
-		Launch: evidence.launch, Runtime: &evidence.runtime, Session: stop.Session,
-		ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
-	})
+	// BeforeDigest capture does not use the supplied launch or record launch learning.
+	capture, _ := app.observeAgyDigestLaunch(ctx, store, stop.Session, nil, nil, false, runner)
+	return app.captureAgyBeforeDigest(ctx, root, store, capture, stop, hookNowMs())
 }
 
 func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.Store, session string,

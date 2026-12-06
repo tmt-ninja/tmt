@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -188,7 +189,7 @@ func publishRequest(binding core.Binding, identity core.Identity, conditional bo
 }
 
 // RefreshExternalMarkerName is native driver.rs refresh_marker_name for a
-// Bound or Renamed binding on an external host: when the pane's marker is
+// committed binding on an external host: when the pane's marker is
 // this binding's but names the identity's old name, publish it again. Only a
 // cleanup failure is an error; anything else leaves the pane as it is,
 // since a stale marker name never detaches.
@@ -197,21 +198,24 @@ func RefreshExternalMarkerName(ctx context.Context, root home.Root, runner ports
 	if identity.ID != binding.IdentityID {
 		return MarkerAbsent, nil
 	}
-	// Native host.rs update_binding_cosmetics: any error but a cleanup
-	// failure is PaneRefresh::Failed.
-	failed := func(err error) (MarkerRefresh, error) {
+	// Native host.rs uses one budget for driver admission, probe and publish.
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	// Native probes treat ordinary observation errors as Unknown. Only a
+	// failed publish of an observed stale marker is reported as Failed.
+	failure := func(result MarkerRefresh, err error) (MarkerRefresh, error) {
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 			return MarkerFailed, err
 		}
-		return MarkerFailed, nil
+		return result, nil
 	}
 	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpSnapshot)
 	if err != nil {
-		return failed(err)
+		return failure(MarkerAbsent, err)
 	}
 	probe, err := driver.observePanes(ctx, binding.Server, []string{binding.PaneID})
-	if err != nil {
-		return failed(err)
+	if err != nil || ctx.Err() != nil || probe.State != core.EndpointProbeLive {
+		return failure(MarkerAbsent, err)
 	}
 	marker := focusPaneEvidence(probe, binding.PaneID).Marker
 	if marker == nil || marker.BindingID != binding.ID {
@@ -219,7 +223,7 @@ func RefreshExternalMarkerName(ctx context.Context, root home.Root, runner ports
 	}
 	if marker.Name != identity.Name || marker.CanonicalName != identity.CanonicalName {
 		if err := driver.deliver(ctx, driverprotocol.OpPublish, publishRequest(binding, identity, driver.caps.ConditionalPublish)); err != nil {
-			return failed(err)
+			return failure(MarkerFailed, err)
 		}
 	}
 	return MarkerUpdated, nil

@@ -26,7 +26,6 @@ func registerOrchGrammar() {
 	registerPlanGrammar(orch.child("plan"))
 	registerJobsGrammar(orch.child("job"))
 	registerJobWriteGrammar(orch.child("job"))
-	registerJobImportGrammar(orch.child("job"))
 	registerJobSendGrammar(orch.child("job"))
 	registerTalksGrammar(orch)
 	registerConfigWriteGrammar(orch)
@@ -138,7 +137,6 @@ type orchStore interface {
 	ports.OrchTalkResumer
 	ports.OrchConfigWriter
 	ports.OrchJobWriter
-	ports.OrchJobImporter
 	ports.Store
 }
 

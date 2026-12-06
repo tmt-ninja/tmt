@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -214,7 +215,7 @@ func TestClaudeChannelPathTooLongMatchesNative(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	_, failure = prepareRun(t.Context(), root, inv, nil)
+	_, failure = prepareRun(t.Context(), root, inv, runCallerHosts{}, providerconfig.Config{})
 	if failure == nil || failure.Code != "CHANNEL_UNAVAILABLE" || failure.Message != "The channel socket path is too long for a Unix socket." {
 		t.Fatalf("long channel path = %+v", failure)
 	}

@@ -161,6 +161,9 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 	}
 	existing, occupied, failure := b.guardedOwner(ctx, target.observation, selected)
 	if failure != nil {
+		if failure.Code == "PANE_ALREADY_BOUND" {
+			failure = b.settleCreation(ctx, selected, failure)
+		}
 		return bindingEntry{}, false, false, failure
 	}
 	if failure := recheck(); failure != nil {

@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -344,7 +344,7 @@ func fixtureBuild(ctx context.Context, target, source string) *exec.Cmd {
 
 func readOnlyDB(t *testing.T, dir string) *sql.DB {
 	t.Helper()
-	dsn := (&url.URL{Scheme: "file", Path: filepath.Join(dir, flavor.DatabaseName), RawQuery: "mode=ro"}).String()
+	dsn := storagetest.ReadOnlyOracleDSN(filepath.Join(dir, flavor.DatabaseName))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)

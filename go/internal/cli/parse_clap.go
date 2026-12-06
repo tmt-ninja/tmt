@@ -409,9 +409,7 @@ func missingSubcommand(chain []*commandSpec) string {
 		return ""
 	}
 	usage := clapUsage(chain, nil, 0)
-	// Native declares no required subcommand for workspace, yet its typed
-	// translation panics without one (#7153); Go refuses like every parent.
-	if !strings.HasSuffix(usage, "<COMMAND>") && strings.Join(chainNames(chain), " ") != "workspace" {
+	if !strings.HasSuffix(usage, "<COMMAND>") {
 		return ""
 	}
 	path := strings.Join(append([]string{flavor.Binary}, chainNames(chain)...), " ")

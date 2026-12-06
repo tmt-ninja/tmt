@@ -26,6 +26,8 @@ type IdentityRepo interface {
 type BindingRepo interface {
 	FindByIdentity(core.IdentityID) (*core.Binding, error)
 	FindByEndpoint(core.EndpointKey) (*core.Binding, error)
+	// ListByPane reads active bindings for one host and pane across servers.
+	ListByPane(host, paneID string) ([]core.Binding, error)
 	// BindingExists includes durable owners and targets of pending reservations.
 	BindingExists(core.BindingID) (bool, error)
 	List() ([]core.Binding, error)
@@ -84,11 +86,15 @@ type BindingRepo interface {
 	CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveClaudeLifecycle(ClaudeLifecycleObservation) (bool, error)
+	// RecoverClaudeRuntime commits a proved replacement only while the prior
+	// identity, binding and preferred Claude driver still match.
+	RecoverClaudeRuntime(identity core.Identity, expected core.Binding, replacement core.ProcessIncarnation, observedAtMs uint64) (*core.Binding, error)
 	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
+	ObserveIndependentCodexLifecycle(IndependentCodexLifecycle) (bool, error)
 	ReadCaptureSelectionFingerprint(core.BindingID) (string, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
-	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)
+	ReadRememberedStart(harness core.DriverName, session string) (*core.ResumeSnapshot, error)
 	ObserveAgyStartup(AgyStartupObservation) (bool, error)
 	ContinueAgySession(AgySessionContinuation) (bool, error)
 	ContinueClaudeSession(OwnedSessionContinuation) (bool, error)
@@ -111,6 +117,8 @@ type DigestPromptObservation struct {
 	Owner, Runtime  core.ProcessIncarnation
 	ProviderSession string
 	ObservedAtMs    uint64
+	Prompt          *string // Prompt input, when supplied.
+	KeepOwner       *core.IdentityID
 }
 
 // InitialSessionAdoption carries an exact independent main-process proof
@@ -131,6 +139,16 @@ type IndependentClaudeStart struct {
 	Fence           core.ResumeFence
 	Runtime         core.ProcessIncarnation
 	ProviderSession string
+	Model           *string
+	ObservedAtMs    uint64
+}
+
+type IndependentCodexLifecycle struct {
+	Expected        core.Binding
+	Fence           core.ResumeFence
+	Runtime         core.ProcessIncarnation
+	ProviderSession string
+	Transition      core.LaunchTransition
 	Model           *string
 	ObservedAtMs    uint64
 }
@@ -173,6 +191,8 @@ type CodexHookObservation struct {
 	Kind                 core.CodexHookKind
 	Mode                 core.ResumeRuntimeMode
 	ObservedAtMs         uint64
+	Prompt               *string
+	KeepOwner            *core.IdentityID
 }
 
 // AgyHookTarget freezes the full binding and current and retained preferences
