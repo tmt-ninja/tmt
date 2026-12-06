@@ -198,8 +198,12 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 		// Native binds a switch through bind_existing_identity, whose
 		// reconcile_before_bind probes the identity's recorded binding and
 		// reconciles it (a pane whose marker now names someone else is lost)
-		// before observing the destination (core binding/operations.rs).
-		unresumed.reconcileSavedName = true
+		// before observing the destination (core binding/operations.rs). Go's
+		// resume --new binds the same way, through freshResume.
+		var failure *output.Failure
+		if unresumed.freshResume, failure = readFreshResume(ctx, store, choice.Identity.ID); failure != nil {
+			return bindingEntry{}, failure
+		}
 		return target.bind(ctx, unresumed)
 	}
 	activate := func(entry bindingEntry, plan *runPlan) *output.Failure {
