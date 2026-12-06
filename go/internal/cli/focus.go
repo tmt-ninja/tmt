@@ -346,11 +346,11 @@ func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, soc
 		pane = ports.PaneRef{Server: socket, PaneID: entry.binding.PaneID}
 	}
 	seen, err := client.Discover(ctx, socket, pane.PaneID)
-	if err == nil && len(seen.Candidates) == 0 {
+	if err == nil && !seen.Truncated && len(seen.Candidates) == 0 {
 		if direct {
 			return tmux.PaneSnapshot{}, bindingPaneMissing(selector)
 		}
-		return tmux.PaneSnapshot{}, focusInactive(selector)
+		return tmux.PaneSnapshot{}, reconcileMissingFocusTarget(ctx, store, client, selector, entry)
 	}
 	if err != nil || seen.Truncated || len(seen.Candidates) != 1 {
 		return tmux.PaneSnapshot{}, focusChanged()
@@ -388,6 +388,30 @@ func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, soc
 		return tmux.PaneSnapshot{}, focusChanged()
 	}
 	return target, nil
+}
+
+// An empty pane lookup alone does not prove loss. Use the recorded server
+// and exact pane to reconcile, then classify against the committed record.
+func reconcileMissingFocusTarget(ctx context.Context, store ports.Store, client tmux.Client, selector string, entry bindingEntry) *output.Failure {
+	probe, err := client.ProbeBindings(ctx, entry.binding.Server, []string{entry.binding.PaneID})
+	if err != nil {
+		return focusChanged()
+	}
+	state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe)
+	if state != core.BindingEndpointLost {
+		return focusChanged()
+	}
+	current, err := reconcileTargetEntry(ctx, store, entry, probe)
+	if err != nil {
+		return focusStoreFailure()
+	}
+	if current.entry.identity == nil {
+		return identityMissing(selector)
+	}
+	if current.entry.binding != nil {
+		return focusChanged()
+	}
+	return focusInactive(selector)
 }
 
 func focusClientReport(viewer, pane string) output.Report {
