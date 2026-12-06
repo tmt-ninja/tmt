@@ -42,7 +42,7 @@ func (b bindingCLI) bindExternalCaller(ctx context.Context, root home.Root, call
 		return bindingEntry{}, failure
 	}
 	expect := discoveryDigest(observed.fence, caller.PaneID, discoveryDriver(observed.row.Display.Command))
-	target, failure := b.guardedExternalCandidate(ctx, root, caller.PaneID, caller.Server.Socket, expect)
+	target, failure := b.guardedExternalCandidate(ctx, root, host.ReadExternalApprovals(root), caller.PaneID, caller.Server.Socket, expect)
 	if failure != nil {
 		return bindingEntry{}, failure
 	}

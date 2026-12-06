@@ -29,10 +29,10 @@ type externalServerRecorder interface {
 	HostServerID(context.Context, storage.HostServerIncarnation, uint64) (string, error)
 }
 
-func (b bindingCLI) guardedExternalCandidate(ctx context.Context, root home.Root, pane, socket, expect string) (*guardedExternalTarget, *output.Failure) {
+func (b bindingCLI) guardedExternalCandidate(ctx context.Context, root home.Root, approvals host.ExternalApprovals, pane, socket, expect string) (*guardedExternalTarget, *output.Failure) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	endpoint, err := host.ReadExternalApprovals(root).OpenAdoption(ctx, process.Runner{}, pane)
+	endpoint, err := approvals.OpenAdoption(ctx, process.Runner{}, pane)
 	if err != nil {
 		return nil, guardedDriverFailure(err)
 	}

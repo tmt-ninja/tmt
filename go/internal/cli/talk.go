@@ -263,6 +263,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	var room *core.MeetingRoom
 	// Native names::is_pane_target reads every approved host's target syntax.
 	approvals := host.ReadExternalApprovals(plan.root)
+	targets := approvals.Targets()
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if plan.room != nil {
@@ -272,12 +273,12 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 			}
 		}
 		records := tx.Identities()
-		directPane, err = approvals.Targets().AddressesPane(records, plan.target)
+		directPane, err = targets.AddressesPane(records, plan.target)
 		if err != nil {
 			return err
 		}
 		if !directPane {
-			recipient, err = core.FindIdentityByName(records, plan.target)
+			recipient, err = targets.FindIdentityByName(records, plan.target)
 			if errors.Is(err, core.ErrNameEmptyOrControl) || errors.Is(err, core.ErrNamePaneTarget) || errors.Is(err, core.ErrNameTooLong) {
 				return nil
 			}

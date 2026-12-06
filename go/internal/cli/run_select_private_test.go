@@ -47,7 +47,7 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"bare", "bare-save", "remembered", "none", "collision", "dash", "bare-add"}
+	modes := []string{"bare", "bare-save", "remembered", "none", "collision", "dash", "bare-add", "reserved-name"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -67,7 +67,8 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 		"none":       {"run=1 ", "Specify a command, e.g. <tmt> run opus claude; no usable harness is remembered", "launched=false"},
 		"collision": {"run=5 ", "'claude' is both an identity and a registered command. Use `<tmt> run claude claude` to launch that identity",
 			"launched=false"},
-		"dash": {"run=1 ", "The command must not start with '-'. TMT options go before the name", "launched=false"},
+		"reserved-name": {"run=1 ", "Identity name must not look like a pane target.", "identities= pane=none", "launched=false"},
+		"dash":          {"run=1 ", "The command must not start with '-'. TMT options go before the name", "launched=false"},
 		// GO1-03: native Bind renames an automatic identity only without a
 		// pane selector (binding_command.rs:584-590), so an explicit add of
 		// the running automatic member's pane refuses.
@@ -105,6 +106,14 @@ func runSelectOutcome(t *testing.T, ctx context.Context, executable, rootKey, bi
 	if err != nil {
 		t.Fatal(err)
 	}
+	if mode == "reserved-name" {
+		driver := writeAdmittedGrammarFixture(t, world)
+		cmd := exec.CommandContext(ctx, executable, "driver", "install", driver, "--yes", "--json")
+		cmd.Dir, cmd.Env = world, clitest.RequireEnvironment(t, env)
+		if out, err := clitest.CombinedOutput(cmd); err != nil {
+			t.Fatalf("install private grammar: %v, %s", err, out)
+		}
+	}
 	steps := filepath.Join(world, "step")
 	host, err := newTmuxClient()
 	if err != nil {
@@ -124,6 +133,7 @@ bare|bare-add) "$1" run claude 2> "$2.err" ;;
 bare-save) "$1" run --save claude 2> "$2.err" ;;
 none) "$1" run Worker 2> "$2.err" ;;
 dash) "$1" run Worker -x 2> "$2.err" ;;
+reserved-name) "$1" run fx1 claude 2> "$2.err" ;;
 esac
 printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2.out"
 IFS= read -r keep

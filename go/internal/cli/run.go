@@ -298,7 +298,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 	// Native parses run's name without validating it (parser.rs:345-353)
 	// and validates it when binding, after host startup. This early check
 	// keeps only the built-in target rules; the approved hosts' targets
-	// refuse at the bind (bindingCLI.targets).
+	// refuse at the bind in runProvider.
 	name, err := (core.HostTargets{}).ValidateName(inv.operands[0])
 	if err != nil {
 		return runPlan{}, bindingRejected(err)
@@ -502,6 +502,11 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	defer app.finishObservedRun(ctx, root, member == nil && herdr == nil, plan.closeStore, stderr,
 		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store, bindings.root = store, root
+	// Native bind_runtime_identity_with_creation validates the registered
+	// target grammar after host preflight. PTY supervisor re-entry arrives here too.
+	if _, err := core.ValidateName(inv.operands[0]); err != nil {
+		return publish(stdout, stderr, bindingRejected(err), false)
+	}
 	plan.binding.reconcileSavedName = true
 	var entry bindingEntry
 	switch {
