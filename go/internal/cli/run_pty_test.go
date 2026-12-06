@@ -1550,7 +1550,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 			// The trial mix: native check reads a Go-supervised member.
 			executable = os.Getenv("TMT_GO_PARITY_NATIVE")
 		}
-		verifyPTYCheck(t, ctx, cmd, executable, root, store, *entry.identity, *entry.binding)
+		verifyPTYCheck(t, ctx, cmd, executable, launch, root, store, *entry.identity, *entry.binding)
 	}
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
@@ -1935,7 +1935,7 @@ func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, su
 // Capture and the last lines of the screen), and a missing pty_ pane is
 // PANE_NOT_FOUND. The native case runs native check on the same kind of
 // Go-supervised member.
-func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, executable string, root home.Root,
+func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, executable, engine string, root home.Root,
 	store ports.Store, identity core.Identity, binding core.Binding,
 ) {
 	t.Helper()
@@ -2004,7 +2004,7 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 	}
 	verifyNamedNonTmuxIdleCheck(t, ctx, root, string(identity.ID),
 		runtime.Incarnation{PID: int(runtimeKey.PID), Start: runtimeKey.StartIdentity},
-		runtime.Incarnation{PID: int(ownerKey.PID), Start: ownerKey.StartIdentity}, "idle",
+		runtime.Incarnation{PID: int(ownerKey.PID), Start: ownerKey.StartIdentity}, engine, "idle",
 		func(captureOnly bool) {
 			args := []string{"check", "Member", "--lines", "3", "--json"}
 			if captureOnly {
