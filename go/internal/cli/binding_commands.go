@@ -193,8 +193,8 @@ type paneBadgeUpdate struct {
 	identity core.Identity
 	ended    bool
 	hint     bool
-	// explicit marks native binding_command.rs Bound or Renamed cosmetics
-	// (add, name, mv), which also refresh an external host's marker name.
+	// explicit allows post-bind, rename and foreground-start cosmetics
+	// to refresh an external host's marker name.
 	explicit bool
 }
 

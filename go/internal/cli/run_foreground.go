@@ -161,7 +161,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer signal.Stop(interrupts)
 	// Native run_command/run.rs refreshes the committed server before
 	// spawning the foreground. Built-in capture follows member confirmation.
-	app.launchCosmetics(ctx, root, entry, stderr)
+	app.refreshForegroundPane(ctx, root, entry, stderr)
 	if plan.autoNameNotice != "" {
 		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
 	}
@@ -614,6 +614,23 @@ func (app application) observeForeground(ctx context.Context, observer runtime.O
 	return launcher
 }
 
+// Native run.rs refreshes the committed marker before spawning. Only tmux
+// also refreshes workspace state and can display a border hint.
+func (app application) refreshForegroundPane(ctx context.Context, root home.Root, entry bindingEntry, stderr io.Writer) {
+	if entry.binding.Server.Host == "pty" {
+		return
+	}
+	update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true}
+	if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
+		_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
+	} else if hint {
+		writePaneBorderHint(stderr, entry.binding)
+	}
+	if entry.binding.Server.Host == "tmux" {
+		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
+	}
+}
+
 // launchPlainForeground is native run.rs for a command no driver claims
 // (claim None, NoLifecycle): no launch observation, hook coordinates or
 // channel; the exact owned child is admitted with its plain_program
@@ -631,7 +648,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	app.launchCosmetics(ctx, root, entry, stderr)
+	app.refreshForegroundPane(ctx, root, entry, stderr)
 	if plan.autoNameNotice != "" {
 		_, _ = fmt.Fprintln(stderr, flavor.Binary+": "+plan.autoNameNotice)
 	}
@@ -743,32 +760,4 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
 	return process.ForegroundExit(waited)
-}
-
-// launchCosmetics is native run.rs update_binding_cosmetics(Bound) before the
-// foreground spawns, then the tmux server refresh. On tmux it repaints the
-// badge (with the border hint); an approved external host has no badge and
-// only republishes a stale marker name (host.rs update_binding_cosmetics ->
-// driver.rs refresh_marker_name). Native treats the built-in host as the
-// external host "pty" and probes its supervisor the same way; the marker
-// was just published by the bind, so that refresh changes nothing here.
-// NOT PORTED (CLI-25): the built-in host's marker-name probe.
-func (app application) launchCosmetics(ctx context.Context, root home.Root, entry bindingEntry, stderr io.Writer) {
-	switch entry.binding.Server.Host {
-	case "pty":
-		return
-	case "tmux":
-		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true}
-		if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
-			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
-		} else if hint {
-			writePaneBorderHint(stderr, entry.binding)
-		}
-		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
-	default:
-		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, explicit: true}
-		if _, err := app.updatePaneBadge(ctx, root, &update); err != nil {
-			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
-		}
-	}
 }

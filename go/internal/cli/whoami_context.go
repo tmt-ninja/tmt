@@ -52,14 +52,12 @@ type callerContextDocument struct {
 }
 
 func (app application) whoamiContext(ctx context.Context, root home.Root, inv invocation) output.Report {
-	// Native host.rs for_caller_with_drivers starts one 1 s deadline for the
-	// caller's host: the nested ancestry, driver calls, tmux proof and the
-	// winning-prefix recheck all spend it.
-	selection := time.Now().Add(time.Second)
 	if app.caller.lookup == nil || app.tmux == nil {
 		return unavailableCallerContext()
 	}
-	claim, failure := resolveCallerClaim(ctx, app.caller.lookup, app.caller.discover)
+	selection, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	claim, failure := resolveCallerClaim(selection, app.caller.lookup, app.caller.discover)
 	if failure != nil {
 		return unavailableCallerContext()
 	}
@@ -67,7 +65,7 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 	if err != nil {
 		return unavailableCallerContext()
 	}
-	page, err := client.Discover(ctx, claim.pane.Server, claim.pane.PaneID)
+	page, err := client.Discover(selection, claim.pane.Server, claim.pane.PaneID)
 	if err != nil || page.Truncated || len(page.Candidates) != 1 {
 		return unavailableCallerContext()
 	}
@@ -81,13 +79,11 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 	observation := core.PaneObservation{
 		ID: pane.Pane.PaneID, PID: pane.Process.PID, Incarnation: &pane.Process.StartIdentity, Marker: pane.Marker,
 	}
-	if !claim.matchesEndpoint(pane.Server, &observation) || app.contextTmuxSuppressed(ctx, root, pane.Process) {
+	if !claim.matchesEndpoint(pane.Server, &observation) || app.contextTmuxSuppressed(selection, root, pane.Process) {
 		return unavailableCallerContext()
 	}
-	ranking, cancel := context.WithDeadline(ctx, selection)
-	external, err := host.ReadExternalApprovals(root).ContextExternalCallerWins(ranking, process.Runner{},
+	external, err := host.ReadExternalApprovals(root).ContextExternalCallerWins(selection, process.Runner{},
 		os.Getpid(), pane.Process, app.caller.lookup)
-	cancel()
 	if err != nil || external {
 		return unavailableCallerContext()
 	}

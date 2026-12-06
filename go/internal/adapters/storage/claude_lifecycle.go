@@ -24,32 +24,9 @@ func (r bindingRows) ObserveIndependentClaudeStart(event ports.IndependentClaude
 	if selected == nil || selected.Driver != core.DriverClaude || selected.Mode != "default" || selected.ProviderSession != session {
 		return false, nil
 	}
-	var raw *string
-	var version *uint16
-	if selected.State != nil {
-		raw, version = &selected.State.JSON, &selected.State.Version
-	}
-	previous, _, _ := loadActivityDocument(raw, version)
-	document, err := startedDocument(previous, ports.LaunchActivityObservation{
-		Model: event.Model, ObservedAtMs: event.ObservedAtMs, Transition: core.LaunchTransitionStarted,
-	})
+	encoded, nextVersion, err := independentStartDocument(selected.State, event.Model, event.ObservedAtMs)
 	if err != nil {
 		return false, err
-	}
-	var encoded *string
-	var nextVersion *uint16
-	// Native runtime/driver_state.rs::Document::write selects no document
-	// for empty state, MODEL_STATE_VERSION (1) for a kept model alone, or
-	// OBSERVED_STATE_VERSION (5) for the model reported by this start.
-	if len(document) > 0 {
-		value, err := encodeDriverState(document)
-		if err != nil {
-			return false, err
-		}
-		encoded, nextVersion = &value, new(uint16(1))
-		if document["observed"] != nil {
-			*nextVersion = 5
-		}
 	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET last_transition='started',runtime_start_refusal=NULL
 		WHERE id=? AND runtime_state='running' AND last_transition IS ? AND runtime_pid=? AND runtime_start_identity=?
@@ -64,6 +41,37 @@ func (r bindingRows) ObserveIndependentClaudeStart(event ports.IndependentClaude
 	// remember resets stale and pending stamps (binding/session.rs).
 	err = r.rememberDriverSession(expected.IdentityID, core.DriverClaude, "default", session, encoded, nextVersion)
 	return err == nil, err
+}
+
+func independentStartDocument(state *core.ResumeDriverState, model *string, observedAtMs uint64) (*string, *uint16, error) {
+	var raw *string
+	var version *uint16
+	if state != nil {
+		raw, version = &state.JSON, &state.Version
+	}
+	previous, _, _ := loadActivityDocument(raw, version)
+	document, err := startedDocument(previous, ports.LaunchActivityObservation{
+		Model: model, ObservedAtMs: observedAtMs, Transition: core.LaunchTransitionStarted,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	var encoded *string
+	var nextVersion *uint16
+	// Native runtime/driver_state.rs::Document::write selects no document
+	// for empty state, MODEL_STATE_VERSION (1) for a kept model alone, or
+	// OBSERVED_STATE_VERSION (5) for the model reported by this start.
+	if len(document) > 0 {
+		value, err := encodeDriverState(document)
+		if err != nil {
+			return nil, nil, err
+		}
+		encoded, nextVersion = &value, new(uint16(1))
+		if document["observed"] != nil {
+			*nextVersion = 5
+		}
+	}
+	return encoded, nextVersion, nil
 }
 
 // ObserveClaudeLifecycle is native commit_session plus set_session_state

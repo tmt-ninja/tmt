@@ -122,6 +122,11 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	if !accepted {
 		return hookReport{}
 	}
+	if launch == nil && (event.Transition == codex.HookStarted || event.Transition == codex.HookEnded) {
+		if report, handled := app.runIndependentCodexLifecycle(ctx, root, event); handled {
+			return report
+		}
+	}
 	var refresh *core.Binding
 	var probe core.EndpointProbe
 	err = app.withCodexHookEvidence(ctx, root, launch, event, true, process.Runner{}, func(store ports.Store, evidence codexHookEvidence) error {

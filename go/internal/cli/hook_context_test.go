@@ -283,6 +283,11 @@ esac
 					if err != nil || enable.ExitCode != 0 || enable.Truncated {
 						t.Fatalf("enable fake extension = %+v, %v", enable, err)
 					}
+					promptText, firstTurn, nextTurn := "private prompt", "null", "null"
+					if tc.provider == "codex" {
+						promptText, firstTurn, nextTurn = "private ignored prompt", `"turn-one"`, `"turn-two"`
+					}
+					seedManagedPromptInputs(t, ctx, root, promptText)
 					send(tc.prompt)
 					want := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Extension promptcontext (informational): \"line one\\nline \\\"two\\\"\"\n"}}`
 					if got := read(tc.prompt); got != want {
@@ -296,6 +301,7 @@ esac
 					if id, ok := input["identityId"].(string); !ok || !core.IsCanonicalIdentityID(id) {
 						t.Fatalf("extension identity = %v", input["identityId"])
 					}
+					assertManagedPromptBatches(t, ctx, root, fmt.Sprintf(`[[[%s,0]],["bound","pending"],1]`, firstTurn))
 					send(tc.foreign)
 					if got := read(tc.foreign); got != "" {
 						t.Fatalf("foreign prompt = %q", got)
@@ -310,12 +316,60 @@ esac
 						t.Fatalf("prompt after end = %q, want %q", got, want)
 					}
 					assertManagedPromptRuntime(t, ctx, root, "running")
+					assertManagedPromptBatches(t, ctx, root, fmt.Sprintf(`[[[%s,1],[%s,0]],["bound","pending"],1]`,
+						firstTurn, nextTurn))
 					if got := read("prompt-context.calls"); got != "context\ncontext\n" {
 						t.Fatalf("extension calls = %q, want current and continued prompt calls", got)
 					}
 				})
 			}
 		})
+	}
+}
+
+func seedManagedPromptInputs(t *testing.T, ctx context.Context, root home.Root, prompt string) {
+	t.Helper()
+	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=rw&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now().UnixMilli()
+	for offset, id := range []string{"typed-bound", "typed-pending"} {
+		delivered := now - int64(2-offset)
+		if _, err := db.ExecContext(ctx, `INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+			wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+			message_text,message_bytes,message_expires_at_ms,wake_state)
+			SELECT ?,?,'inbox',identity_id,0,'sent',0,0,?,?,?, ?,?,?,'sent' FROM bindings`,
+			"attempt-"+id, id, delivered, now+60_000, now+120_000, prompt, len(prompt), now+60_000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state)
+			VALUES (?,?,'pending')`, id, delivered); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertManagedPromptBatches(t *testing.T, ctx context.Context, root home.Root, want string) {
+	t.Helper()
+	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var got string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(
+		json((SELECT json_group_array(json_array(provider_turn,closed_ms IS NOT NULL))
+			FROM (SELECT provider_turn,closed_ms FROM capture_batches ORDER BY created_ms))),
+		json((SELECT json_group_array(state) FROM (SELECT state FROM request_passthrough ORDER BY request_id))),
+		(SELECT count(*) FROM capture_entries e JOIN capture_batches b ON b.id=e.batch_id
+			JOIN request_passthrough p ON p.request_id=e.request_id
+			WHERE e.kind='input' AND p.request_id='typed-bound' AND p.bound_session=b.session_id
+			AND p.bound_turn IS b.provider_turn))`).Scan(&got); err != nil || got != want {
+		t.Fatalf("managed prompt batches = %s (%v), want %s", got, err, want)
 	}
 }
 
@@ -335,16 +389,39 @@ func assertManagedPromptRuntime(t *testing.T, ctx context.Context, root home.Roo
 }
 
 func TestIndependentClaudePromptContextMatchesNative(t *testing.T) {
-	checkIndependentClaudeContextPair(t, "")
+	checkIndependentContextPair(t, "claude", "")
 }
 
-func TestIndependentClaudeStopMatchesNative(t *testing.T) {
+func TestIndependentCodexPromptContextMatchesNative(t *testing.T) {
+	checkIndependentContextPair(t, "codex", "")
+}
+
+func TestIndependentCodexStopMatchesNative(t *testing.T) {
 	for _, mode := range []string{"queued", "missing-queue"} {
-		t.Run(mode, func(t *testing.T) { checkIndependentClaudeContextPair(t, mode) })
+		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
 	}
 }
 
-func checkIndependentClaudeContextPair(t *testing.T, stopMode string) {
+func TestIndependentCodexLocatorsRefusePresentEmptyValues(t *testing.T) {
+	for _, key := range []string{"TMT_GO_HOOK_LAUNCH", "TMT_LAUNCH_OBSERVATION", "TMT_CODEX_CHANNEL_BINDING", "TMT_CODEX_CHANNEL_GENERATION"} {
+		for _, value := range []string{"", "incomplete"} {
+			if independentCodexLocatorsAbsent(func(name string) (string, bool) { return value, name == key }) {
+				t.Fatalf("%s=%q admitted independent Codex", key, value)
+			}
+		}
+	}
+	if !independentCodexLocatorsAbsent(func(string) (string, bool) { return "", false }) {
+		t.Fatal("absent locators refused independent Codex")
+	}
+}
+
+func TestIndependentClaudeStopMatchesNative(t *testing.T) {
+	for _, mode := range []string{"queued", "missing-queue", "missing-queue-provisional"} {
+		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "claude", mode) })
+	}
+}
+
+func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -359,12 +436,12 @@ func checkIndependentClaudeContextPair(t *testing.T, stopMode string) {
 		}
 		engines = append(engines, engine{"Rust", native})
 	}
-	fake := filepath.Join(bin, "claude")
+	fake := filepath.Join(bin, provider)
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	contexts := make(map[string]string)
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
-			contexts[rt.name] = checkIndependentClaudePrompt(t, ctx, fake, rt.binary, stopMode, rt.name == "Rust")
+			contexts[rt.name] = checkIndependentPrompt(t, ctx, fake, rt.binary, provider, stopMode)
 		})
 	}
 	if native, ok := contexts["Rust"]; ok && contexts["Go"] != native {
@@ -372,7 +449,7 @@ func checkIndependentClaudeContextPair(t *testing.T, stopMode string) {
 	}
 }
 
-func checkIndependentClaudePrompt(t *testing.T, ctx context.Context, fake, launcher, stopMode string, native bool) string {
+func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, provider, stopMode string) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -471,7 +548,7 @@ IFS= read -r keep
 	}
 	event := func(index int, thread string) string {
 		t.Helper()
-		return send(index, fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":%q,"prompt":"private prompt"}`, thread))
+		return send(index, fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":%q,"turn_id":"fixture-turn","prompt":"private prompt"}`, thread))
 	}
 	calls := func(want string) {
 		t.Helper()
@@ -499,8 +576,13 @@ IFS= read -r keep
 	}
 	first := event(2, session)
 	afterPrompt := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
+	mode := "default"
+	startIndex, wantCalls := 5, "context\ncontext\ncontext\n"
+	if provider == "codex" {
+		mode = "embedded"
+	}
 	wantRow := independentPromptRow{binding: baseline.binding, state: "running", transition: "started",
-		runtime: pid, start: afterPrompt.start, observed: session, remembered: session, driver: "claude", mode: "default"}
+		runtime: pid, start: afterPrompt.start, observed: session, remembered: session, driver: provider, mode: mode}
 	if wantRow.start == "" || afterPrompt != wantRow {
 		t.Fatalf("first prompt session = %+v, want %+v", afterPrompt, wantRow)
 	}
@@ -525,12 +607,31 @@ IFS= read -r keep
 	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
 		t.Fatalf("current and foreign prompts changed admission: %+v", got)
 	}
-	start := send(5, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"startup","session_id":%q,"model":"claude-test"}`, session))
+	if provider == "codex" {
+		if got := send(5, fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":%q}`, session)); got != want {
+			t.Fatalf("verified turnless prompt = %q, want %q", got, want)
+		}
+		calls("context\ncontext\ncontext\n")
+		dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=ro&_pragma=busy_timeout%285000%29"}
+		db, err := sql.Open("sqlite", dsn.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var rows string
+		if err := db.QueryRowContext(ctx, `SELECT json_group_array(json_array(provider_turn,closed_ms))
+			FROM capture_batches WHERE identity_id=?`, named.ID).Scan(&rows); err != nil || rows != `[["fixture-turn",null]]` {
+			t.Fatalf("same-turn and turnless prompts changed batches: %s (%v)", rows, err)
+		}
+		startIndex, wantCalls = 6, wantCalls+"context\n"
+	}
+	model := provider + "-test"
+	start := send(startIndex, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"startup","session_id":%q,"model":%q}`, session, model))
 	if !strings.HasPrefix(start, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"TMT identity: \"Prompt Reader\" (saved)\n`) ||
 		!strings.Contains(start, `Extension ctxfix (informational): \"private independent context\"\n`) {
 		t.Fatalf("same-key startup context = %q", start)
 	}
-	calls("context\ncontext\ncontext\n")
+	calls(wantCalls)
 	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
 		t.Fatalf("startup changed ownerless session coordinates: %+v", got)
 	}
@@ -547,12 +648,32 @@ IFS= read -r keep
 	}
 	var state map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(document), &state); err != nil || version != 5 || len(state) != 2 ||
-		string(state["model"]) != `"claude-test"` || !strings.HasPrefix(string(state["observed"]), `{"model":"claude-test","observedAtMs":`) {
+		string(state["model"]) != strconv.Quote(model) ||
+		!strings.HasPrefix(string(state["observed"]), fmt.Sprintf(`{"model":%q,"observedAtMs":`, model)) {
 		t.Fatalf("ownerless after_start state = v%d %s (%v)", version, document, err)
 	}
-	endIndex, wantCalls := 6, "context\ncontext\ncontext\n"
-	if stopMode != "" {
-		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, native, send, event)
+	endIndex := startIndex + 1
+	if provider == "codex" {
+		if got := event(7, session); got != want {
+			t.Fatalf("prompt after startup = %q, want %q", got, want)
+		}
+		index := 8
+		if stopMode != "" {
+			checkIndependentCodexStops(t, ctx, root, db, stopMode, session, send)
+			index += 3
+		}
+		run(env, "extension", "hooks", "disable", "ctxfix", "--json")
+		if got := event(index, session); got != "" {
+			t.Fatalf("disabled extension prompt = %q", got)
+		}
+		run(env, "extension", "hooks", "enable", "ctxfix", "--json")
+		if got := event(index+1, session); got != want {
+			t.Fatalf("re-enabled extension prompt = %q, want %q", got, want)
+		}
+		endIndex, wantCalls = index+2, wantCalls+"context\ncontext\n"
+	}
+	if provider == "claude" && stopMode != "" {
+		checkIndependentClaudeStops(t, ctx, root, db, stopMode, session, want, send, event)
 		endIndex, wantCalls = 11, wantCalls+"context\n"
 	}
 	if got := send(endIndex, fmt.Sprintf(`{"hook_event_name":"SessionEnd","reason":"other","session_id":%q}`, session)); got != "" {
@@ -569,8 +690,8 @@ IFS= read -r keep
 	return strings.ReplaceAll(strings.ReplaceAll(start, world, "<home>"), string(named.ID), "<identity>")
 }
 
-func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
-	mode, session, promptContext string, native bool, send, prompt func(int, string) string,
+func checkIndependentCodexStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
+	mode, session string, send func(int, string) string,
 ) {
 	t.Helper()
 	queuePath := filepath.Join(root.Dir, "hook-writes.db")
@@ -578,6 +699,50 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 		t.Fatal(err)
 	}
 	if mode == "missing-queue" {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			if err := os.Remove(queuePath + suffix); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+	for offset, stop := range []struct{ turn, final, want string }{
+		{"older-turn", "foreign answer", `[[],[["no_admitted_start",0]]]`},
+		{"fixture-turn", "exact Codex final", `[["exact Codex final"],[["committed",0],["no_admitted_start",0]]]`},
+		{"fixture-turn", "exact Codex final", `[["exact Codex final"],[["committed",0],["duplicate",0],["no_admitted_start",0]]]`},
+	} {
+		if got := send(8+offset, fmt.Sprintf(`{"hook_event_name":"Stop","session_id":%q,"turn_id":%q,"stop_hook_active":false,"last_assistant_message":%q}`,
+			session, stop.turn, stop.final)); got != "" {
+			t.Fatalf("ownerless Codex Stop output = %q", got)
+		}
+		if mode == "queued" {
+			waitPrivateHookCaptures(t, ctx, root)
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+				return len(logs) == 0, err
+			})
+		} else if _, err := os.Lstat(queuePath); !os.IsNotExist(err) {
+			t.Fatalf("direct Stop created a hook queue: %v", err)
+		}
+		var got string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(
+			json((SELECT json_group_array(text) FROM recent_responses)),
+			json((SELECT json_group_array(json_array(outcome,batch_id IS NULL))
+				FROM (SELECT outcome,batch_id FROM hook_capture_receipts ORDER BY outcome))) )`).Scan(&got); err != nil ||
+			got != stop.want {
+			t.Fatalf("ownerless Codex capture rows = %s (%v), want %s", got, err, stop.want)
+		}
+	}
+}
+
+func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
+	mode, session, promptContext string, send, prompt func(int, string) string,
+) {
+	t.Helper()
+	queuePath := filepath.Join(root.Dir, "hook-writes.db")
+	if _, err := os.Lstat(queuePath); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "queued" {
 		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 			if err := os.Remove(queuePath + suffix); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
@@ -611,22 +776,30 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 			t.Fatalf("capture rows = %s (%v), want %s", got, err, want)
 		}
 	}
-	// Native begins one input batch per prompt. Go currently begins its
-	// first batch at capture, so prior admissions and receipt coordinates
-	// differ even though the capture outcomes and retained final agree.
-	beforeFinalBatches, finalBatches, unadmittedBatchIsNull := 0, 1, 1
-	if native {
-		beforeFinalBatches, finalBatches, unadmittedBatchIsNull = 2, 3, 0
-	}
 	stop(6, session, "private unadmitted answer")
-	rows(fmt.Sprintf(`[%d,[["no_admitted_start",%d]],[]]`, beforeFinalBatches, unadmittedBatchIsNull))
+	rows(`[2,[["no_admitted_start",0]],[]]`)
 	if got := prompt(7, session); got != promptContext {
 		t.Fatalf("prompt before final = %q", got)
 	}
+	committedBatchIsNull, batches := 0, 3
+	if mode == "missing-queue-provisional" {
+		// Simulate a Working turn captured by a build that did not open a
+		// batch at prompt admission. This fixture touches only its private DB.
+		dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=rw&_pragma=busy_timeout%28100%29"}
+		writer, err := sql.Open("sqlite", dsn.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = writer.ExecContext(ctx, "UPDATE capture_batches SET closed_ms=created_ms WHERE closed_ms IS NULL")
+		closeErr := writer.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("seed absent current batch: %v (%v)", err, closeErr)
+		}
+		committedBatchIsNull, batches = 1, 4
+	}
 	stop(8, session, "private final")
-	rows(fmt.Sprintf(`[%d,[["committed",0],["no_admitted_start",%d]],["private final"]]`, finalBatches, unadmittedBatchIsNull))
-	wantFinal := fmt.Sprintf(`[%d,[["committed",0],["duplicate",0],["no_admitted_start",%d]],["private final"]]`,
-		finalBatches, unadmittedBatchIsNull)
+	rows(fmt.Sprintf(`[%d,[["committed",%d],["no_admitted_start",0]],["private final"]]`, batches, committedBatchIsNull))
+	wantFinal := fmt.Sprintf(`[%d,[["committed",%d],["duplicate",0],["no_admitted_start",0]],["private final"]]`, batches, committedBatchIsNull)
 	stop(9, session, "private final")
 	rows(wantFinal)
 	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")
