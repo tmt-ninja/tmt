@@ -195,7 +195,26 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 	status := "admitted"
 	var step, reason *string
-	if admission.AlreadyExited {
+	if admission.Observed == ports.LaunchStopped {
+		// Native record_stopped_launch (binding/session.rs:329-358) keeps
+		// the admitted key (the resumed session, never a staged one,
+		// admission.rs:168) and the owner for duplicate refusal, Unknown and
+		// without delivery. The observation is Admitted when the key learned
+		// a session, else Settled as a storage conflict (admission.rs:272-293).
+		runtimeState = "unknown"
+		if intent.Resume == nil || intent.Resume.PendingAtMs == nil {
+			session = nil
+		}
+		// admission.rs:147-166: a staged session that names another thread
+		// than the admitted key settles the launch as a conflict, unadmitted.
+		if stored.status == "pending" && session != nil && *stored.session != *session {
+			ok, err := r.settleProviderLaunchIntent(binding.ID, intent.Owner, "settled", new("storage"), new("conflict"))
+			return nil, requiredMutation(ok, err, "launch intent changed during stopped admission")
+		}
+		if session == nil {
+			status, step, reason = "settled", new("storage"), new("conflict")
+		}
+	} else if admission.Observed == ports.LaunchExited {
 		// Native record_launched_exit retains the exact incarnation, without
 		// learning a staged session or admitting it for live delivery.
 		if stored.observedAt != nil && *stored.observedAt > now {
@@ -227,7 +246,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		launch_owner_pid = ?, launch_owner_start_identity = ?,
 		runtime_start_refusal = CASE WHEN ? THEN runtime_start_refusal END, plain_program = NULL
 		WHERE id = ? AND identity_id = ?`, runtimeState, transition, runtime.PID, runtime.StartIdentity, session,
-		intent.Owner.PID, intent.Owner.StartIdentity, admission.AlreadyExited, binding.ID, binding.IdentityID))
+		intent.Owner.PID, intent.Owner.StartIdentity, admission.Observed != ports.LaunchLive, binding.ID, binding.IdentityID))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during launch admission")
 	}
@@ -238,7 +257,9 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, err
 		}
 	}
-	if !admission.AlreadyExited {
+	// Native set_session_state closes open captures on a new key
+	// (bindings.rs:274-288); every Live or Stopped admission keys a new child.
+	if admission.Observed != ports.LaunchExited {
 		if _, err := r.exec("UPDATE capture_batches SET closed_ms = MAX(created_ms, ?1) WHERE binding_id = ?2 AND closed_ms IS NULL",
 			now, binding.ID); err != nil {
 			return nil, err
@@ -249,10 +270,23 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		if err != nil {
 			return nil, err
 		}
+	} else if admission.Observed == ports.LaunchStopped {
+		// Native remember_driver (admission.rs:246-247, :312-323), fresh or
+		// resumed, after staged learning is dropped (:168).
+		channel, err := r.launchedChannel(binding.IdentityID, intent.Driver)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.selectRememberedDriver(binding.IdentityID, intent.Driver, channel); err != nil {
+			return nil, err
+		}
+		if nextDigest, err = launchPreferencesFingerprint(r.records, binding.ID); err != nil {
+			return nil, err
+		}
 	}
 	// Learning changed these preferences under the original fence. Preserve
 	// the successor fence for subsequent exact Codex lifecycle observations.
-	if !admission.AlreadyExited && stored.status == "pending" && intent.Driver == core.DriverCodex {
+	if admission.Observed == ports.LaunchLive && stored.status == "pending" && intent.Driver == core.DriverCodex {
 		nextDigest, err = launchPreferencesFingerprint(r.records, binding.ID)
 		if err != nil {
 			return nil, err
@@ -268,8 +302,11 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "launch intent changed during runtime admission")
 	}
-	// run.rs:900-912: the admitted session takes this launch's preset.
-	if session != nil {
+	// run.rs:900-912: the admitted session takes this launch's preset. A
+	// stopped key is associated after admission by the CLI
+	// (AssociateAdmittedLaunchPreset, run.rs:941-953), so a preset failure
+	// cannot roll back its exact ownership.
+	if session != nil && admission.Observed != ports.LaunchStopped {
 		if err := r.associateCurrentLaunch(binding.IdentityID, session); err != nil {
 			return nil, err
 		}
@@ -303,19 +340,25 @@ func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original st
 }
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
+	// Stopped holds no lease: a channel proves its lease only from a running
+	// foreground, so the CLI keeps channel launches on the live loop.
+	if admission.Observed > ports.LaunchStopped || admission.Observed == ports.LaunchStopped &&
+		(admission.Intent.Driver == agyDriver || admission.Intent.Driver == piDriver || admission.LeaseSession != "") {
+		return false
+	}
 	lease := admission.LeaseSession
 	if admission.Intent.Driver == agyDriver {
 		if resume := admission.Intent.Resume; resume != nil {
-			return lease == "" && !admission.AlreadyExited && (resume.Channel == nil || !*resume.Channel) &&
+			return lease == "" && admission.Observed == ports.LaunchLive && (resume.Channel == nil || !*resume.Channel) &&
 				(admission.Channel == nil || !*admission.Channel && resume.Channel != nil)
 		}
 		return lease == "" && admission.Channel != nil && !*admission.Channel
 	}
 	if admission.Intent.Driver == piDriver {
 		// A Pi channel enrolls through its extension; it never holds a lease session.
-		return !admission.AlreadyExited && lease == ""
+		return admission.Observed == ports.LaunchLive && lease == ""
 	}
-	if admission.AlreadyExited {
+	if admission.Observed == ports.LaunchExited {
 		driver := admission.Intent.Driver
 		return admission.Intent.Resume == nil && lease == "" && admission.Channel != nil && !*admission.Channel &&
 			(driver == core.DriverClaude || driver == core.DriverCodex)
@@ -353,6 +396,35 @@ func (r bindingRows) selectLaunchChannel(binding core.Binding, intent ports.Laun
 	}
 	// Native advance_preferences: one fingerprint, fresh or resume.
 	return launchPreferencesFingerprint(r.records, binding.ID)
+}
+
+// launchedChannel is the channel native SessionPreferences::launched
+// (binding/session.rs:208-232) leaves when driver is launched: the current
+// channel only while driver stays preferred, and a retained record's own
+// channel when that record is promoted to remembered.
+func (r bindingRows) launchedChannel(id core.IdentityID, driver core.DriverName) (*bool, error) {
+	var preferred, remembered sql.NullString
+	var current *bool
+	err := r.one(`SELECT preferred_harness, remembered_harness, channel FROM identity_session_preferences
+		WHERE identity_id = ?`, id).Scan(&preferred, &remembered, &current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	var channel *bool
+	if preferred.Valid && preferred.String == string(driver) {
+		channel = current
+	}
+	if !remembered.Valid || remembered.String != string(driver) {
+		var retained *bool
+		err := r.one(`SELECT channel FROM identity_resume_records WHERE identity_id = ? AND harness = ?`, id, driver).
+			Scan(&retained)
+		if err == nil {
+			channel = retained
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	return channel, nil
 }
 
 func (r bindingRows) selectRememberedDriver(id core.IdentityID, driver core.DriverName, channel *bool) error {

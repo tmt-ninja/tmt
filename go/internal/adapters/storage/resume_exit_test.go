@@ -73,7 +73,7 @@ func TestResumeExitBeforeAdmissionRecordsLikeNative(t *testing.T) {
 		ok, err := tx.Bindings().CreateLaunchIntent(freshIntent)
 		requireBindingChange(t, ok, err, true)
 		got, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: freshIntent, Runtime: runtime,
-			ObservedAtMs: 2700, Channel: &plain, AlreadyExited: true})
+			ObservedAtMs: 2700, Channel: &plain, Observed: ports.LaunchExited})
 		if err != nil || got == nil {
 			t.Fatalf("reference exit = %+v, %v", got, err)
 		}
