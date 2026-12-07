@@ -41,6 +41,7 @@ env:
 
 jobs:
   test:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +130,7 @@ jobs:
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
   race:
-    if: github.event_name == 'workflow_dispatch'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -165,7 +166,7 @@ jobs:
   # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
   # otherwise run only in the local gate (12-04: host memory gate).
   native-pairs:
-    if: github.event_name == 'workflow_dispatch'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -213,6 +214,7 @@ jobs:
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
   dist:
+    if: false
     needs: [test]
     concurrency:
       group: go-dist-${{ github.ref }}
@@ -1123,6 +1125,11 @@ jobs:
                   name = f"{runtime}-{suite}"
                   files = sorted({file for file, _ in selected})
                   pattern = "(?:" + "|".join(re.escape(title).replace(r"\ ", " ") for _, title in selected) + ")$"
+                  if suite != "e2e":
+                      continue
+                  # core-opus/codex-probe (throwaway, never merged): the 39 Go-failing channel rows.
+                  files = ["test/e2e/claude-channel.e2e.test.ts", "test/e2e/codex-channel.e2e.test.ts"]
+                  pattern = "(?:" + "|".join(re.escape(t).replace(r"\ ", " ") for t in ["disabled experimental channels resume an ended channel seat with paste and preserve exact preference bytes", "unavailable Digest hooks (bare) launch the original command", "unavailable Digest hooks (safe mode) launch the original command", "unavailable Digest hooks (inline hooks disabled) launch the original command", "unavailable Digest hooks (managed hooks only) launch the original command", "unavailable Digest hooks (multiple settings) launch the original command", "unavailable Digest hooks (edited owned hook) launch the original command", "unavailable Digest hooks (unreadable settings) launch the original command", "an enrolled live channel retains delivery when provider bookkeeping is Unknown", "Digest channel=true nativeParent=true dueNow=false flush=false fences checklist delivery at a verified idle check", "Digest channel=true nativeParent=false dueNow=false flush=false fences checklist delivery at a verified idle check", "Digest channel=true nativeParent=true dueNow=true flush=false fences checklist delivery at a verified idle check", "Digest channel=true nativeParent=true dueNow=true flush=true fences checklist delivery at a verified idle check", "Digest channel=true nativeParent=false dueNow=false flush=true fences checklist delivery at a verified idle check", "a resumed channel=true Claude records activity and consumption after an identity rename", "a resumed channel=false Claude records activity and consumption after an identity rename", "losing the pane marker never makes the pane of a live opted-in session a paste target", "a record that names no pane is reported by name and blocks nothing, at both paste sites (a name, then the unbound raw pane)", "legacy enrollment delivers a reply notification through its channel and never by paste", "disabled experimental channels resume an ended channel seat with paste and preserve exact preference bytes", "preserves private Codex permissions and user roots under workspace-write", "preserves private Codex permissions and user roots under read-only", "preserves private Codex permissions and user roots under danger-full-access", "Default launches plain Codex without enrollment and processes paste", "unqualified build does not affect plain Default launch; strict mode fails", "qualification advisory does not affect plain Default launch; strict mode fails", "missing app-server does not affect plain Default launch; strict mode fails", "exact resume mode=false uses the remembered thread without substitution", "flagless and failed explicit channel resume preserve channel=0", "flagless and failed explicit channel resume preserve channel=null", "Digest composition refusal preserves Codex user argv --disable hooks", "Digest composition refusal preserves Codex user argv -c allow_managed_hooks_only=true", "Digest composition refusal preserves Codex user argv -c hooks.Stop=[] -c hooks.Stop=[]", "Digest composition refusal preserves Codex user argv with config.toml hooks", "archived receipt is terminal with one queue frame and no fallback", "reply notification uses native route while a never-enrolled originator proves paste control", "pre-admission enrollment wins route selection even without a preferred harness", "Unknown stays scoped and unpruned after server cleanup; same-binding same-pane explicit relaunch replaces it", "unattributed records warn by name at both paste sites without blocking an unrelated pane"]) + ")$"
                   log = reports / f"{name}.log"
                   report_file = reports / f"{name}.json"
                   print(f"Running {name}: {len(selected)} selected cases", flush=True)
@@ -1189,13 +1196,13 @@ jobs:
           path: ${{ runner.temp }}/tmt-go-parity/reports/
           if-no-files-found: warn
   colab-parity:
+    if: false
     # Colab through tmt-go (Phase 2, GUI). The native Colab real-binary acceptance runs on
     # both arms: the native bin dir, and a dir holding the Go tmt beside the same native
     # tmt-remote, tmt-colab and provider fixture. tmt-colab and tmt-remote reach Core only
     # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
     # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
     # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     strategy:
