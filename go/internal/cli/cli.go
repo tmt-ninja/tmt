@@ -239,11 +239,15 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, runStorageCompaction(ctx, root), invocation.json)
 	}
 
-	if invocation.path[0] == "__allowance" {
-		return app.runAllowance(ctx, invocation.operands[0])
-	}
-
-	if invocation.path[0] == "__consumption-sample" {
+	if invocation.path[0] == "__allowance" || invocation.path[0] == "__consumption-sample" {
+		// Native discovers the root here too (rename refusal included) and
+		// stays silent when it fails.
+		if _, failure := app.callbackRoot(home.Root{}); failure != nil {
+			return rootDiscoverySilentStatus(invocation.path)
+		}
+		if invocation.path[0] == "__allowance" {
+			return app.runAllowance(ctx, invocation.operands[0])
+		}
 		return app.runUsageSample(ctx, stdout)
 	}
 
@@ -257,12 +261,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		var failure *output.Failure
 		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 		if failure != nil {
-			// Native identity_command.rs:153 wraps discovery failures in the
-			// same bounded error as storage. Rename is a binding command.
-			if invocation.path[0] == "identity" && invocation.path[1] != "mv" {
-				failure = identityOperationFailure()
-			}
-			return publish(stdout, stderr, failure, invocation.json)
+			return publish(stdout, stderr, rootDiscoveryFailure(invocation.path, failure), invocation.json)
 		}
 	} else {
 		root, err = home.Resolve(invoke.LookupEnv, userHome)

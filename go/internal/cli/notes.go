@@ -37,7 +37,7 @@ func (app application) runNotes(ctx context.Context, root home.Root, inv invocat
 	if failure != nil {
 		return failure
 	}
-	unavailable := bindingFailure("NOTES_IO_ERROR", "Could not initialize the saved identity notes file.", 1)
+	unavailable := notesUnavailable()
 	return withIdentityStoreError(ctx, root, app.store, func(err error) *output.Failure {
 		return storageAccessFailure(root, err, "No notes file was initialized.", unavailable)
 	}, func(store ports.Store) output.Report {
@@ -248,4 +248,9 @@ func invalidUTF8Subpart(data []byte) int {
 		size++
 	}
 	return size
+}
+
+// notesUnavailable is native notes_command.rs notes_failure.
+func notesUnavailable() *output.Failure {
+	return bindingFailure("NOTES_IO_ERROR", "Could not initialize the saved identity notes file.", 1)
 }

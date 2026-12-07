@@ -4561,7 +4561,17 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   carried in the moved directory. The subprocess guard requires explicit
   roots, so default-root native pairing still needs a sanctioned fixture.
   Ordinary discovery and former-basename fallback remain separate.
-  Hosted gate pending.
+  Every ordinary command runs the managed discovery at the CLI entry
+  (f8b6a2f937, core-codex). A refusal renders as each native family's own
+  discover() site does (`rootDiscoveryFailure`, the families' existing
+  helpers): identity, exchange and listen, exchange flow, inbox and answer,
+  reply and result, notes, role and preamble, tick, orch, room (dispatch
+  passes it through), storage and mcp. Every other command passes through
+  native's INTERNAL_ERROR text. `__allowance` (status 0) and
+  `__consumption-sample` (status 1) stay silent. go-3's
+  `clitest.NewDefaultRootWorld` (archtest-limited) runs
+  `TestDefaultRootCutoverMatchesNative` over five default-root worlds and
+  one refused world per family.
 - [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
   (Colab 4a0ea428 questions), in the merged build only. Native
   `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the

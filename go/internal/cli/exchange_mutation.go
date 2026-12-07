@@ -94,7 +94,7 @@ func (app application) mutateExchange(ctx context.Context, inv invocation, me *c
 func exchangeFailure(err error) *output.Failure {
 	failure := responseServiceFailure(err)
 	if failure.Code == "RESPONSE_ERROR" {
-		return &output.Failure{Code: "X_ERROR", Message: "Could not complete the exchange operation.", Status: 1}
+		return exchangeUnavailable()
 	}
 	return failure
 }
