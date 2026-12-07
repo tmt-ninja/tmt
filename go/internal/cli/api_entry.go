@@ -43,23 +43,32 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	root, failure := adapterRoot()
-	if failure != nil {
-		return publish(stdout, stderr, failure, true)
-	}
-	// Native api_command.rs:59-89 discovers the root (rename included) only
-	// at the first request that needs paths, and again after a refusal.
-	registered := false
-	server := api.Server{Discover: func() (api.Server, bool) {
-		discovered, refused := app.callbackRoot(root)
-		if refused != nil {
-			return api.Server{}, false
+	// Native api_command.rs:59-89 discovers the root for each request that
+	// needs paths until one succeeds; a failure, the plain resolution's
+	// included, is that request's API_UNAVAILABLE.
+	discover := func() (home.Root, bool) {
+		root, failure := adapterRoot()
+		if failure != nil {
+			return home.Root{}, false
 		}
-		if app.processEntry && !registered {
-			// Native Invocation::Api reaches main.rs:173 register_approved
-			// too: approved hosts' targets are registered once.
-			core.RegisterExternalHosts(host.ReadExternalApprovals(discovered).Targets())
-			registered = true
+		discovered, refused := app.callbackRoot(root)
+		return discovered, refused == nil
+	}
+	// Native main.rs:173 register_approved discovers (and so moves a
+	// managed former root) before the api session serves anything, and
+	// registers approved hosts once: none when that discovery fails
+	// (host/external.rs:24-41). Request retries only resolve the root.
+	if started, ok := discover(); app.processEntry {
+		var targets core.HostTargets
+		if ok {
+			targets = host.ReadExternalApprovals(started).Targets()
+		}
+		core.RegisterExternalHosts(targets)
+	}
+	server := api.Server{Discover: func() (api.Server, bool) {
+		discovered, ok := discover()
+		if !ok {
+			return api.Server{}, false
 		}
 		return api.Server{
 			Root: discovered, ExecuteJob: app.jobAPIExecution(discovered),

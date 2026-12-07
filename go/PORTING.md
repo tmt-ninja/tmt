@@ -4595,10 +4595,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   one refused world per family.
   - `tmt api` and `api --session` discover lazily like native
     api_command.rs:59-89 (`Server.Discover`): an invalid envelope keeps its
-    fault and the constant capabilities answer without discovery; the first
-    request that needs paths discovers (a managed move happens there), a
-    refusal answers API_UNAVAILABLE and the next such request discovers
-    again. `TestLazyDiscoveryFollowsNativeOrder` pins the resolver calls;
+    fault and the constant capabilities answer without discovery; each
+    request that needs paths discovers until one succeeds, and a failure
+    (plain resolution included) answers API_UNAVAILABLE. Like native
+    main.rs:173 register_approved, one discovery runs before serving and
+    its failure is ignored, so a managed move happens at startup. `TestLazyDiscoveryFollowsNativeOrder` pins the resolver calls;
     the pair has the three refused-world rows.
   - Families that check before discovery receive a `commandRoot` that holds
     only the refusal (`runRefusedRoot`): x, inbox, answer, reply and result
