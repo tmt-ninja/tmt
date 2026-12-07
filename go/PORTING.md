@@ -5345,7 +5345,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   A private Rust `install_product` probe with the same synthetic Ops
   versions checked link target, generation count, and retained bytes.
   The ordinary inventory still identifies partial installs as such.
-- [ ] `CLI-48b`. Inbound published installer protocol 1 in merged builds.
+- [x] `CLI-48b`. Inbound published installer protocol 1 in merged builds.
   Native `handoff.rs` and `mod.rs::legacy_target` map to the 16 KiB
   decoder, local artifact verification and same-layout installer.
   Any current pointer entry selects the current layout, including a dangling
@@ -5366,8 +5366,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Run 47699948402 passes the TS frozen-protocol and versioned-handoff
   cases in `native-installation.test.ts` on both executables, and
   `TestLegacyNativeHandoffSameLayoutMatchesNative` ran and passed in
-  47705773579 (nativecompat && !trial, oracle set). Only the final gap
-  review item above remains open.
+  47705773579 (nativecompat && !trial, oracle set), and again with its
+  native subtest logged as pair evidence in run 47898996649 on
+  1de6038097. go-1/cli48b-wip (5864ab5e0e) is an ancestor of poc/go.
+  - [ ] For the final gap review, with the CLI-48d archive fence: the
+    current-layout path refuses a Rust predecessor under lib/tmt.
 - [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
@@ -7101,7 +7104,8 @@ both runtimes after receiving sync was added.
   submittedAtMs, bodyBytes, expiresAtMs, response,
   `exchange_command/presentation.rs` `final_document`; Go had expiresAtMs
   before bodyBytes), pair `TestExchangeShowRetainedFinalBytesMatchNative`
-  (whole documents as text, open until green); and a partial `ls
+  (whole `x show` and `x` documents as text, equal on both arms in run
+  47898996649); and a partial `ls
   --detected` (native error, status, identities, detected,
   `binding_command/presentation.rs` :150-164), unit
   `TestPartialDetectedListFollowsNativeMemberOrder`, no pair: a host scan
