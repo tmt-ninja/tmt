@@ -1,6 +1,7 @@
 package tick
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"maps"
@@ -261,6 +262,81 @@ func TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative(t *testing.T) {
 				}
 				settle("api --session with a command in flight", recorded)
 			}
+
+			// The failing Ops case closes and deletes an offline member through
+			// the board's session and then quits. The same two operations here,
+			// on the identity the clock has been sending to: each answers inside
+			// the board's 15 s call limit (core.rs:18), and whatever the session
+			// started for them is listed with its arguments and must not outlive
+			// the session by more than a second.
+			var output bytes.Buffer
+			acting := exec.CommandContext(ctx, bin.path, "api", "--session")
+			acting.Env, acting.Stderr = env, &output
+			sys.OwnProcessGroup(acting)
+			input, err := acting.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			answers, err := acting.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := clitest.Start(acting); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sys.KillChildGroup(acting.Process.Pid) })
+			lines := make(chan string, 4)
+			go func() {
+				defer close(lines)
+				reader := bufio.NewReader(answers)
+				for {
+					line, err := reader.ReadString('\n')
+					if line != "" {
+						lines <- line
+					}
+					if err != nil {
+						return
+					}
+				}
+			}()
+			seen := map[int]string{}
+			for _, operation := range []string{
+				`{"version":1,"operation":"identity.stop","input":{"identityId":"` + string(owner.ID) + `","expectedName":"Owner","close":true}}`,
+				`{"version":1,"operation":"identity.remove","input":{"identityId":"` + string(owner.ID) + `","expectedName":"Owner"}}`,
+			} {
+				asked := time.Now()
+				if _, err := input.Write([]byte(operation + "\n")); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case answer, ok := <-lines:
+					if !ok {
+						t.Fatalf("the session ended before answering %s; stderr %s", operation, &output)
+					}
+					t.Logf("%s answered in %s: %s", operation, time.Since(asked).Round(time.Millisecond), strings.TrimSpace(answer))
+				case <-time.After(15 * time.Second):
+					t.Fatalf("no answer to %s within the board's 15 s call limit; descendants %q; stderr %s", operation,
+						slices.Sorted(maps.Values(privateDescendants(privateProcessTable(t, ctx, env), acting.Process.Pid))), &output)
+				}
+				maps.Copy(seen, privateDescendants(privateProcessTable(t, ctx, env), acting.Process.Pid))
+			}
+			closed = time.Now()
+			if err := input.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for range lines {
+			}
+			ended := make(chan error, 1)
+			go func() { ended <- acting.Wait() }()
+			select {
+			case err := <-ended:
+				t.Logf("api --session after stop and remove: ended %s after its input closed (%v); descendants seen after the operations: %q",
+					time.Since(closed).Round(time.Millisecond), err, slices.Sorted(maps.Values(seen)))
+			case <-time.After(time.Second):
+				t.Fatalf("api --session is alive 1 s after its input closed following stop and remove; descendants %q; stderr %s",
+					remaining(seen), &output)
+			}
+			settle("api --session after stop and remove", seen)
 		})
 	}
 }
