@@ -189,7 +189,19 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 			if command.name == "focus" && len(scan.operands) == 0 && i+1 < len(args) {
 				scan.focusArgs = append(scan.focusArgs, "target")
 			}
-			scan.addOperands(chain, args[i+1:]...)
+			rest := args[i+1:]
+			// Clap refuses a value past the last operand after -- too.
+			if command.summary != "" && !command.trailing && !command.variadic {
+				for j, value := range rest {
+					if len(scan.operands)+j >= len(command.operands) {
+						scan.addOperands(chain, rest[:j]...)
+						scan.unknownArgument(chain, value, clapValue, nil)
+						rest = nil
+						break
+					}
+				}
+			}
+			scan.addOperands(chain, rest...)
 			i = len(args)
 		case strings.HasPrefix(token, "--"):
 			name, value, supplied := strings.Cut(token[2:], "=")
@@ -291,7 +303,7 @@ func parse(args []string) (invocation, *output.Failure) {
 	// Keep diagnostics deterministic even when several options are invalid.
 	for _, opt := range options {
 		if parsed.has(opt.name) && !command.accepts(opt.name) {
-			return fail("USAGE_ERROR", fmt.Sprintf("Unknown option or argument '%s' for %s.", opt.name, command.name))
+			return fail("USAGE_ERROR", unknownOptionMessage(scan.chain, opt.name, command))
 		}
 	}
 	if command.name == "team" || parsed.has("team") && command.accepts("team") {
@@ -660,4 +672,17 @@ func validateExchangeOptions(inv invocation) string {
 	}
 	_, failure := optionalDecimal(inv, "after", 0, core.MaxJSSafeInteger)
 	return failure
+}
+
+// unknownOptionMessage is native parser.rs validate_options: a public command
+// adds its usage and the help command to try (:143-155); a hidden one, which
+// has no help page, keeps the message alone.
+func unknownOptionMessage(chain []*commandSpec, name string, command *commandSpec) string {
+	message := fmt.Sprintf("Unknown option or argument '%s' for %s.", name, command.name)
+	if command.hidden || clapHiddenPath(chain) {
+		return message
+	}
+	path, rest := clapHelpUsage(chain)
+	example := strings.Join(append([]string{flavor.Binary, "help"}, chainNames(chain)...), " ")
+	return message + "\nUsage: " + strings.TrimSpace(path+" "+rest) + "\nTry `" + example + "` for supported options."
 }
