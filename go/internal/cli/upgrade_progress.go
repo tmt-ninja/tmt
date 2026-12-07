@@ -2,7 +2,9 @@ package cli
 
 import (
 	"io"
+	"math"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -12,12 +14,17 @@ import (
 )
 
 type upgradeProgress struct {
-	mu        sync.Mutex
-	writer    io.Writer
-	terminal  clistyle.Terminal
-	view      *clistyle.Progress
-	region    *clistyle.ProgressRegion
-	products  map[string]*upgradeProgressBlock
+	mu       sync.Mutex
+	writer   io.Writer
+	terminal clistyle.Terminal
+	view     *clistyle.Progress
+	region   *clistyle.ProgressRegion
+	products map[string]*upgradeProgressBlock
+	// order is the plan's product order: a product's block takes its place
+	// in it whatever order the products start in (native Screen::ranked).
+	order []string
+	// rows reads the terminal's rows before every frame; zero is unknown.
+	rows      func() int
 	now       func() time.Time
 	animate   bool
 	stop      chan struct{}
@@ -60,8 +67,21 @@ func newUpgradeProgressScreen(writer io.Writer, json, extensions bool) *upgradeP
 	if extensions {
 		p.region = &clistyle.ProgressRegion{Live: live}
 		p.products = make(map[string]*upgradeProgressBlock)
+		p.rows = func() int {
+			rows, _ := clistyle.ProbeRows(stream)
+			return rows
+		}
 	} else {
 		p.view = clistyle.NewProgress("Upgrading "+flavor.Binary, live)
+	}
+	return p
+}
+
+// planned records the plan's product order for the blocks of this screen
+// (native_upgrade_command complete.rs :147-158, extensions.rs :124-130).
+func (p *upgradeProgress) planned(products []string) *upgradeProgress {
+	if p != nil {
+		p.order = products
 	}
 	return p
 }
@@ -120,7 +140,11 @@ func (p *upgradeProgress) settleProduct(product, verb string, failed, warning bo
 func (p *upgradeProgress) productBlock(product, title string) *upgradeProgressBlock {
 	block := p.products[product]
 	if block == nil {
-		block = &upgradeProgressBlock{view: p.region.Add(title), started: p.now()}
+		rank := slices.Index(p.order, product)
+		if rank < 0 {
+			rank = math.MaxInt
+		}
+		block = &upgradeProgressBlock{view: p.region.AddRanked(title, rank), started: p.now()}
 		p.products[product] = block
 	}
 	return block
@@ -194,6 +218,9 @@ func (p *upgradeProgress) draw(now time.Time) {
 		p.hidden = true
 	}
 	if p.region != nil {
+		// Read each frame: the terminal may be resized while progress shows
+		// (native_progress.rs View::paint :78-80).
+		p.region.SetHeight(p.rows())
 		p.failed = p.region.Write(p.writer, p.terminal) != nil
 	} else {
 		p.failed = p.view.Write(p.writer, p.terminal) != nil

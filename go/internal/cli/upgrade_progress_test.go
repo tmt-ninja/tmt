@@ -99,6 +99,8 @@ func TestExtensionUpgradeProgressClosesSharedLiveRegion(t *testing.T) {
 	var out bytes.Buffer
 	p := newExtensionUpgradeProgress(&out, false)
 	p.region.Live, p.animate = true, true
+	// The region redraws only on a terminal of known height; a buffer has none.
+	p.rows = func() int { return 40 }
 	for _, product := range []string{"ops", "digest"} {
 		p.observeExtension(extensionProgressRecord{Product: product, Event: extensionProgressEvent{Kind: "verifying"}})
 	}
@@ -118,4 +120,41 @@ func TestExtensionUpgradeProgressClosesSharedLiveRegion(t *testing.T) {
 	default:
 		t.Fatal("spinner still running after worker completion")
 	}
+}
+
+// Native places a product's block at its place in the plan whatever order
+// the products start in (native_upgrade_command complete.rs :146-175 and
+// extensions.rs :124-130, :297-300, Screen::ranked), and reads the terminal's
+// rows before every frame (native_progress.rs :78-80).
+func TestExtensionUpgradeProgressKeepsThePlanOrderAndReadsTheRows(t *testing.T) {
+	var out bytes.Buffer
+	p := newExtensionUpgradeProgress(&out, false).planned([]string{"ops", "digest"})
+	p.region.Live = true
+	rows := 40
+	p.rows = func() int { return rows }
+	verifying := func(product string) {
+		p.observeExtension(extensionProgressRecord{Product: product, Event: extensionProgressEvent{Kind: "verifying"}})
+	}
+	verifying("digest")
+	out.Reset()
+	verifying("ops")
+	frame := out.String()
+	ops, digest := strings.Index(frame, "Upgrading ops"), strings.Index(frame, "Upgrading digest")
+	if ops < 0 || digest < ops || !strings.Contains(frame, "\x1b[4A") {
+		t.Fatalf("the later product of an earlier rank is not drawn first: %q", frame)
+	}
+	// An unplanned product goes below the planned ones.
+	out.Reset()
+	verifying("colab")
+	if frame := out.String(); strings.Index(frame, "Upgrading colab") < strings.Index(frame, "Upgrading digest") {
+		t.Fatalf("an unplanned product moved above a planned one: %q", frame)
+	}
+	// The terminal shrinks below what is drawn: no more cursor movement.
+	rows = 6
+	out.Reset()
+	p.observeExtension(extensionProgressRecord{Product: "ops", Event: extensionProgressEvent{Kind: "verified"}})
+	if frame := out.String(); strings.Contains(frame, "\x1b[") || strings.Count(frame, "\n") != 1 || !strings.Contains(frame, "Upgrading ops") {
+		t.Fatalf("a shrunken terminal still redraws: %q", frame)
+	}
+	p.close()
 }

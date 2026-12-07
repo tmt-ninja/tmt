@@ -127,70 +127,255 @@ func (p *Progress) finished() bool {
 		slices.ContainsFunc(p.rows[:], func(row progressRow) bool { return row.state == ProgressFailed })
 }
 
-// ProgressRegion owns ordered progress blocks that share one output region.
-type ProgressRegion struct {
-	Live    bool
-	blocks  []*Progress
-	written []string
-	settled int
+// current is the step a one-line row shows: the furthest one that has started.
+func (p *Progress) current() Step {
+	for _, step := range []Step{StepActivate, StepVerify, StepDownload} {
+		if p.rows[step].state != ProgressWaiting {
+			return step
+		}
+	}
+	return StepDownload
 }
 
+type progressReached struct {
+	shown bool
+	step  Step
+	state ProgressState
+}
+
+func (p *Progress) reached() progressReached {
+	step := p.current()
+	return progressReached{shown: true, step: step, state: p.rows[step].state}
+}
+
+// renderRow is the block as one line: its title, then the step it has
+// reached. A still row keeps the still running mark.
+func (p *Progress) renderRow(b *strings.Builder, terminal Terminal, live, still bool) {
+	step := p.current()
+	row := p.rows[step]
+	mark, token := p.mark(row.state)
+	if still && row.state == ProgressRunning {
+		mark = "⠹"
+	}
+	detail := row.detail
+	if row.hasTransfer {
+		detail = transferText(row.transfer, row.state == ProgressRunning)
+	}
+	p.writeLine(b, terminal, live, fmt.Sprintf("%s %s  %s %s", mark, p.title, progressLabels[step], detail), token)
+}
+
+// progressBlockLines is a block's lines: its title and one row per step.
+const progressBlockLines = 4
+
+// ProgressRegion owns the progress blocks that share one output region, as
+// native tmt-cli-style progress.rs Live does.
+//
+// Blocks draw in rank order; blocks of one rank keep the order they were
+// added. A live frame moves up exactly the lines this region last drew and
+// replaces every block still in progress. Once the leading blocks are final
+// they leave the region and are never redrawn.
+//
+// The region never moves above the top of the screen, because the terminal
+// stops the cursor there and the next frame would scroll a stale copy away.
+// When the blocks do not fit in the height, each block is drawn as one row;
+// when even those rows do not fit, or the height is unknown, the region stops
+// redrawing and appends one line whenever a block reaches another step.
+//
+// Without Live each block is written whole, with no escapes, when it changed.
+type ProgressRegion struct {
+	Live   bool
+	blocks []*Progress
+	ranks  []int
+	// order holds block indices in drawing order.
+	order  []int
+	height int
+	// appending: the region gave up redrawing and only appends from now on.
+	appending bool
+	// Entries of order before settled are printed in their final form.
+	settled int
+	// Each live entry's text as last written, and the lines it took.
+	written []string
+	lines   []int
+	// The step and state each block last displayed in a frame or an append.
+	displayed []progressReached
+}
+
+// Add adds a block below the others.
 func (r *ProgressRegion) Add(title string) *Progress {
+	return r.AddRanked(title, math.MaxInt)
+}
+
+// AddRanked adds a block before every block still in progress with a higher
+// rank, so the blocks keep a planned order whatever order they start in. A
+// block never moves above one already printed in its final form.
+func (r *ProgressRegion) AddRanked(title string, rank int) *Progress {
+	index := len(r.blocks)
 	block := NewProgress(title, false)
 	r.blocks = append(r.blocks, block)
+	r.ranks = append(r.ranks, rank)
+	r.displayed = append(r.displayed, progressReached{})
+	position := len(r.order)
+	for offset, other := range r.order[r.settled:] {
+		if r.ranks[other] > rank {
+			position = r.settled + offset
+			break
+		}
+	}
+	r.order = slices.Insert(r.order, position, index)
+	// A new entry takes no lines until it is drawn.
+	if entry := position - r.settled; !r.appending && entry <= len(r.written) {
+		r.written = slices.Insert(r.written, entry, "")
+		r.lines = slices.Insert(r.lines, entry, 0)
+	}
 	return block
 }
 
+// SetHeight records the terminal's rows, read by the caller before each
+// frame; zero or less means unknown. A live region of unknown height appends
+// instead of redrawing.
+func (r *ProgressRegion) SetHeight(rows int) {
+	r.height = max(rows, 0)
+}
+
 func (r *ProgressRegion) Running() bool {
-	return slices.ContainsFunc(r.blocks[r.settled:], func(block *Progress) bool {
+	return slices.ContainsFunc(r.blocks, func(block *Progress) bool {
 		return !block.finished() && block.Running()
 	})
 }
 
 func (r *ProgressRegion) SetFrame(frame uint) {
-	for _, block := range r.blocks[r.settled:] {
+	for _, block := range r.blocks {
 		block.SetFrame(frame)
 	}
 }
 
-func (r *ProgressRegion) Write(out io.Writer, terminal Terminal) error {
-	frames := make([]string, 0, len(r.blocks)-r.settled)
-	for _, block := range r.blocks[r.settled:] {
-		var b strings.Builder
-		block.render(&b, terminal, r.Live)
-		frames = append(frames, b.String())
+type progressLayout uint8
+
+const (
+	progressLayoutBlocks progressLayout = iota
+	progressLayoutRows
+	progressLayoutAppend
+)
+
+func (r *ProgressRegion) layout() progressLayout {
+	entries := len(r.order) - r.settled
+	drawn := 0
+	for _, lines := range r.lines {
+		drawn += lines
 	}
+	// The cursor rests on the line below the region, so the region gets one
+	// row less. A terminal made shorter than what is drawn can no longer
+	// reach its top.
+	room := r.height - 1
+	switch {
+	case r.appending || r.height == 0 || drawn > room:
+		return progressLayoutAppend
+	case entries*progressBlockLines <= room:
+		return progressLayoutBlocks
+	case entries <= room:
+		return progressLayoutRows
+	default:
+		return progressLayoutAppend
+	}
+}
+
+func (r *ProgressRegion) Write(out io.Writer, terminal Terminal) error {
 	var output strings.Builder
-	if r.Live {
-		if !slices.Equal(frames, r.written) {
-			output.WriteString("\x1b[?2026h")
-			if len(r.written) > 0 {
-				fmt.Fprintf(&output, "\x1b[%dA", len(r.written)*4)
-			}
-			output.WriteString("\x1b[?7l")
-			for _, frame := range frames {
-				output.WriteString(frame)
-			}
-			output.WriteString("\x1b[?7h\x1b[?2026l")
-		}
-	} else {
-		for i, frame := range frames {
-			if i >= len(r.written) || r.written[i] != frame {
-				output.WriteString(frame)
-			}
-		}
+	switch {
+	case !r.Live:
+		r.plain(&output, terminal)
+	case r.layout() == progressLayoutBlocks:
+		r.redraw(&output, terminal, false)
+	case r.layout() == progressLayoutRows:
+		r.redraw(&output, terminal, true)
+	default:
+		r.append(&output, terminal)
 	}
 	if output.Len() > 0 {
 		if err := writeProgress(out, output.String()); err != nil {
 			return err
 		}
 	}
-	r.written = frames
-	for r.settled < len(r.blocks) && r.blocks[r.settled].finished() {
+	for r.settled < len(r.order) && r.blocks[r.order[r.settled]].finished() {
 		r.settled++
-		r.written = r.written[1:]
+		if len(r.written) > 0 {
+			r.written = r.written[1:]
+			r.lines = r.lines[1:]
+		}
 	}
 	return flushProgress(out)
+}
+
+func (r *ProgressRegion) redraw(output *strings.Builder, terminal Terminal, rows bool) {
+	frames := make([]string, 0, len(r.order)-r.settled)
+	for _, index := range r.order[r.settled:] {
+		var b strings.Builder
+		if rows {
+			r.blocks[index].renderRow(&b, terminal, true, false)
+		} else {
+			r.blocks[index].render(&b, terminal, true)
+		}
+		frames = append(frames, b.String())
+	}
+	if slices.Equal(frames, r.written) {
+		return
+	}
+	drawn := 0
+	for _, lines := range r.lines {
+		drawn += lines
+	}
+	output.WriteString("\x1b[?2026h")
+	if drawn > 0 {
+		fmt.Fprintf(output, "\x1b[%dA", drawn)
+	}
+	output.WriteString("\x1b[?7l")
+	for _, frame := range frames {
+		output.WriteString(frame)
+	}
+	lines := progressBlockLines
+	if rows {
+		lines = 1
+	}
+	if len(frames)*lines < drawn {
+		// A shorter frame clears what the taller one left below it.
+		output.WriteString("\x1b[J")
+	}
+	output.WriteString("\x1b[?7h\x1b[?2026l")
+	r.lines = slices.Repeat([]int{lines}, len(frames))
+	r.written = frames
+	for _, index := range r.order[r.settled:] {
+		r.displayed[index] = r.blocks[index].reached()
+	}
+}
+
+// append leaves whatever is on screen and adds one plain row per step a
+// block reaches.
+func (r *ProgressRegion) append(output *strings.Builder, terminal Terminal) {
+	r.appending = true
+	r.written, r.lines = nil, nil
+	for _, index := range r.order[r.settled:] {
+		block := r.blocks[index]
+		if reached := block.reached(); r.displayed[index] != reached {
+			block.renderRow(output, terminal, false, true)
+			r.displayed[index] = reached
+		}
+	}
+}
+
+func (r *ProgressRegion) plain(output *strings.Builder, terminal Terminal) {
+	frames := make([]string, 0, len(r.order)-r.settled)
+	for _, index := range r.order[r.settled:] {
+		var b strings.Builder
+		r.blocks[index].render(&b, terminal, false)
+		frames = append(frames, b.String())
+	}
+	for entry, frame := range frames {
+		if entry >= len(r.written) || r.written[entry] != frame {
+			output.WriteString(frame)
+		}
+	}
+	r.lines = slices.Repeat([]int{progressBlockLines}, len(frames))
+	r.written = frames
 }
 
 func (p *Progress) mark(state ProgressState) (string, Token) {

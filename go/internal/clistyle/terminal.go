@@ -35,6 +35,26 @@ func ProbeWidth(stream *os.File) (int, bool) {
 	return cols, true
 }
 
+// ProbeRows reports a positive terminal row count when one is available.
+func ProbeRows(stream *os.File) (int, bool) {
+	if stream == nil {
+		return 0, false
+	}
+	conn, err := stream.SyscallConn()
+	if err != nil {
+		return 0, false
+	}
+	var rows int
+	var probeErr error
+	err = conn.Control(func(fd uintptr) {
+		_, rows, probeErr = term.GetSize(int(fd))
+	})
+	if err != nil || probeErr != nil || rows <= 0 {
+		return 0, false
+	}
+	return rows, true
+}
+
 // OutputTerminal decides how a human output stream renders. JSON is plain
 // and unbounded. A terminal with no usable width also leaves values whole.
 func OutputTerminal(stream *os.File, json bool, theme *Theme) Terminal {

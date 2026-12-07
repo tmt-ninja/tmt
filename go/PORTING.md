@@ -7325,6 +7325,30 @@ both runtimes after receiving sync was added.
   literal: the binding mutation documents, `x show` detail, `x ack` all,
   `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
   nested order below the top level of the matched ones.
+- [ ] The upgrade progress screen's order and layouts (go-4; read of
+  tmt-cli-style `progress.rs` Live :284-562 and `native_progress.rs`
+  Screen/View :15-245), ported into `clistyle.ProgressRegion`. (S1) A
+  product's block takes its place in the plan whatever order the products
+  start in (`add_ranked` :350-366, from `native_upgrade_command`
+  `complete.rs` :146-175 and `extensions.rs` :124-130); Go appended it at
+  the product's first event. (S2) The terminal's rows are read before
+  every frame (:78-80) and the region lays out full blocks when they fit in
+  rows-1, one row per product when only that fits, and otherwise, or with
+  no known height, stops redrawing and appends one plain row per step a
+  block reaches (`layout` :419-431; the #7066 fix). Go had no height and
+  always moved the cursor up four lines a block, which leaves stale copies
+  on a terminal shorter than the region. Units, mirroring
+  `native_progress/screen_tests.rs` through a least terminal model (plan
+  order and "once on screen" are facts about the screen, not one frame's
+  bytes): `TestShortRegionShowsEachProductOnceInPlanOrder`,
+  `TestTallRegionKeepsTheFullBlocks`,
+  `TestRegionTooShortOrOfUnknownHeightAppends`; the first and third fail
+  with the layouts or the rank switched off. In `cli`,
+  `TestExtensionUpgradeProgressKeepsThePlanOrderAndReadsTheRows`. Not
+  ported: the single Core block (`clistyle.Progress.Write`) still moves up
+  its own four lines without a height, where native draws every block
+  through Live; and `note()`, which has no production caller on native.
+  Open until a run is green; no pair exists for the screen.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
