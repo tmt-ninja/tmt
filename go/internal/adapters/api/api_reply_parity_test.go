@@ -208,54 +208,97 @@ func deliveredText(t *testing.T, path, message string, delivering bool) string {
 	}
 }
 
-// TestAPIChecklistFlushLiveMatchesNativeBytes is the live row of
-// digest.checklist.flush: a held, due request for the live member Peer,
-// whose pane runs cat, is flushed with whenBusy false and then true. Each
-// answer is compared, and so is what reached the pane (whether the message
-// and a receipt arrived), read with a bounded wait only after an answer
-// that reports a delivery. Masked: ids, *Ms clock values and the root.
+// TestAPIChecklistFlushLiveMatchesNativeBytes pairs ordinary fallback for
+// keyless tmux bindings and the installed-hook control. Only the private
+// root, identity IDs and times are normalized.
 func TestAPIChecklistFlushLiveMatchesNativeBytes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		preferred core.DriverName
+		wantHeld  bool
+	}{
+		{name: "unmanaged"},
+		{name: "basic Gemini", preferred: core.DriverGemini},
+		{name: "ownerless Pi", preferred: "pi"},
+		{name: "installed Claude", preferred: core.DriverClaude, wantHeld: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answers := map[string][]string{}
+			forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
+				answers[w.rt.name] = verifyKeylessLiveFlush(t, w, tc.preferred, tc.wantHeld)
+			})
+			if native, ok := answers["native"]; ok && !slices.Equal(answers["go"], native) {
+				t.Errorf("live flush differs\nGo:   %v\nRust: %v", answers["go"], native)
+			}
+		})
+	}
+}
+
+func verifyKeylessLiveFlush(t *testing.T, w *liveAPIWorld, preferred core.DriverName, wantHeld bool) []string {
+	t.Helper()
 	clock := regexp.MustCompile(`("[a-zA-Z]*(Ms|At)"):\d+`)
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	const message = "Held for the live flush"
-	answers := map[string][]string{}
-	forEachLiveAPIRuntime(t, func(t *testing.T, w *liveAPIWorld) {
-		delivered, call := digestLiveWorld(t, w, message)
-		var got []string
-		for _, busy := range []bool{false, true} {
-			status, answer := call("", "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":%t}`, w.memberID, busy), "")
-			want := "delivered"
-			if busy {
-				want = "nothing_due"
-			}
-			if status != 0 || !strings.Contains(answer, `"state":"`+want+`"`) {
-				t.Fatalf("%s flush whenBusy=%t: %d %s, want %s", w.rt.name, busy, status, answer, want)
-			}
-			delivering := !busy
-			text := strings.NewReplacer(w.root, "<root>", w.memberID, "<member>").Replace(answer)
-			text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
-			pane := deliveredText(t, delivered, message, delivering)
-			if delivering && pane != "received=true message=true receipt=true" {
+	delivered, call := digestLiveWorld(t, w, message)
+	db, err := sql.Open("sqlite", filepath.Join(w.root, w.rt.database))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if preferred != "" {
+		if _, err := db.ExecContext(w.ctx, `INSERT INTO identity_session_preferences(identity_id,preferred_harness)
+			VALUES (?,?)`, w.memberID, preferred); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, busy := range []bool{false, true} {
+		status, answer := call("", "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":%t}`, w.memberID, busy), "")
+		want := "delivered"
+		if wantHeld {
+			want = "not_idle"
+		} else if busy {
+			want = "nothing_due"
+		}
+		if status != 0 || !strings.Contains(answer, `"state":"`+want+`"`) {
+			t.Fatalf("%s flush whenBusy=%t: %d %s, want %s", w.rt.name, busy, status, answer, want)
+		}
+		text := strings.NewReplacer(w.root, "<root>", w.memberID, "<member>").Replace(answer)
+		text = clock.ReplaceAllString(uuid.ReplaceAllString(text, "<id>"), `$1:0`)
+		if want == "delivered" {
+			if pane := deliveredText(t, delivered, message, true); pane != "received=true message=true receipt=true" {
 				t.Fatalf("%s did not deliver one replyable checklist: %s", w.rt.name, pane)
 			}
-			got = append(got, fmt.Sprintf("flush whenBusy=%t -> %d %s | pane %s", busy, status, text, pane))
 		}
-		body, err := os.ReadFile(delivered)
-		if err != nil || strings.Count(string(body), message) != 1 {
-			t.Fatalf("%s typed the checklist more or less than once: %q (%v)", w.rt.name, body, err)
-		}
-		answers[w.rt.name] = got
-	})
-	for _, line := range answers["go"] {
-		t.Logf("go: %s", line)
+		got = append(got, fmt.Sprintf("flush whenBusy=%t -> %d %s", busy, status, text))
 	}
-	if native, ok := answers["native"]; ok {
-		for i, goAnswer := range answers["go"] {
-			if goAnswer != native[i] {
-				t.Errorf("live flush differs\n    go: %s\nnative: %s", goAnswer, native[i])
-			}
-		}
+	var claims, held int
+	if err := db.QueryRowContext(w.ctx, `SELECT
+		(SELECT count(*) FROM focus_checklists WHERE identity_id=?1),
+		(SELECT count(*) FROM focus_items WHERE identity_id=?1 AND checklist_id IS NULL)`, w.memberID).
+		Scan(&claims, &held); err != nil {
+		t.Fatal(err)
 	}
+	// Wait for a private sentinel after both calls so the receiver has
+	// consumed any earlier input before testing for an empty delivery.
+	const sentinel = "private receiver barrier"
+	w.server.Run("send-keys", "-t", w.pane, "-l", sentinel)
+	w.server.Run("send-keys", "-t", w.pane, "Enter")
+	if received := deliveredText(t, delivered, sentinel, true); !strings.Contains(received, "message=true") {
+		t.Fatalf("%s did not consume the receiver barrier: %s", w.rt.name, received)
+	}
+	body, err := os.ReadFile(delivered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wantHeld {
+		if claims != 0 || held != 1 || strings.TrimSpace(string(body)) != sentinel {
+			t.Fatalf("%s changed the held checklist: claims=%d held=%d input=%q", w.rt.name, claims, held, body)
+		}
+	} else if claims != 1 || held != 0 || strings.Count(string(body), message) != 1 {
+		t.Fatalf("%s did not claim and deliver exactly once: claims=%d held=%d input=%q", w.rt.name, claims, held, body)
+	}
+	return got
 }
 
 // TestAPIWakeStepLiveMatchesNativeBytes distinguishes pane presence from
