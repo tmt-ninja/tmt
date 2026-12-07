@@ -161,7 +161,9 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 // here for an installation that was fine before: the confirm wrapped below is
 // confirmNativeCurrent, whose reader (checkNativeLauncher) already refuses a
 // prefix whose bin is a link, before the stage and again before the pointer
-// moves. Native follows a linked bin; that older difference is in PORTING.
+// moves. Native refuses a linked bin as well: Layout's directory rule
+// (publication.rs :60-75, used by existing_identity :103-115 and open_product
+// :163) reads bin without following a link.
 func nativePublishLinks(prefix string, confirm func() error) (check, finalize func() error) {
 	check = func() error {
 		if err := confirm(); err != nil {

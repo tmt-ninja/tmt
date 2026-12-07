@@ -7285,14 +7285,18 @@ both runtimes after receiving sync was added.
   `bin/tmux-team` (a real file or another link, such as an old package's)
   now refuses the upgrade before anything is activated, where Go used to
   upgrade and leave it alone.
-  Open, found while checking this (go-2's question): a prefix whose `bin`
-  is itself a link to a directory. Native follows it like any path
-  (`check_links`, `ensure_links`; its rule is that prefix ancestors may be
-  aliases and only managed leaf entries may not). Go's installation reader
-  on the publish path (`checkNativeLauncher`, `native_managed.go`) requires
-  `bin` to be a real directory and answers that the installation is not
-  managed, so such an installation cannot be upgraded by Go at all. Not
-  changed here.
+  Not a difference (checked after go-2's question, and a first reading of
+  mine that said otherwise is withdrawn): a prefix whose `bin` is itself a
+  link to a directory is refused on BOTH sides. Native's `Layout` reads
+  `<prefix>/bin` without following a link (`publication.rs` `directory`
+  :60-75, called for bin by `existing_identity` :103-115, `open_product`
+  :163 and the test-only `open_former`), so `inspect` answers unmanaged
+  (`managed.rs` :53-56 maps the layout failure), activation refuses,
+  `remove_product` validates "real directories, not symlink aliases"
+  (`remove.rs` :173-174) and repair's `safe_layout` checks bin the same
+  way (`repair.rs` :90-100). Go's `requireNativeDirectories` and
+  `checkNativeLauncher` are the same rule. Native's "ancestors may be
+  aliases" is about the ancestors of the prefix, which both sides resolve.
   Same head: the three text files of a CLI release are written 0644
   whatever the archive's mode bits say, as native does (:381-407); both
   sides' later verification only requires the executable bit on
