@@ -5722,7 +5722,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   discovery preserves the original path for a dotfiles symlink and
   quietly skips missing and malformed blocks. Go retains its existing
   regular non-executable file check, so a configuration native would
-  read can instead produce a read error. Private tests cover precedence
+  read can instead produce a read error. Consequence (go-4 sweep; with
+  Ben, unchanged until he answers): a `config.toml` with any execute bit,
+  ordinary on a mounted exFAT or Windows volume, makes `install herdr`
+  fail, makes the upgrade refresh skip the path, and makes `uninstall`
+  fail at planning (`managedHerdrConfig` returns the error), where native
+  does all three. Labelled for the final gap review, no port: Go refuses a
+  Herdr target named `tmt` or the flavor's binary; on refresh and
+  uninstall of a non-UTF-8 configuration native rewrites the file lossily
+  (invalid bytes become U+FFFD) while Go skips the refresh and keeps every
+  other byte on uninstall; for an empty second line from `herdr config
+  check` native's reason is empty and Go says "herdr config check found
+  issues". The block's bytes are equal for a launcher path with `& < >`
+  (unit row in `TestInstallHerdrBlockUsesNativeShellQuoting`). Private tests cover precedence
   and preserve the namespace and bytes. After successful Core refresh
   and release of the managed installation lock, the worker refreshes the
   owned Pi bridge, then an existing Herdr block, following
