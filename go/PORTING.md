@@ -5843,6 +5843,13 @@ both runtimes after receiving sync was added.
         native call counts, so both become required allowlist cases
         (performance-baseline also needs TMT_PERFORMANCE_BASELINE=1 in the
         typescript-parity job). Area: Core.
+    - Test technique for final gap review: exchange-attention.e2e.test.ts
+      :507, :692 and :757 probe the process leader's native poll wait
+      (exchange_command/listen.rs:212, interrupt.rs:137). Go parks a goroutine,
+      so the leader cannot be required to sit in poll without OS-thread
+      pinning. `TestExchangeListenerLifecycleMatchesNative` checks late queue
+      wake, interrupt without mutation and exact identity retirement on both
+      arms using the owned listener's open private database as readiness.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a

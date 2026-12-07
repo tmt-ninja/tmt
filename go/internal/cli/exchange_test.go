@@ -3,11 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -204,6 +207,220 @@ func TestExchangeHousekeepingRequiresAdmittedIdentity(t *testing.T) {
 	t.Run("Go", func(t *testing.T) { check(t, "") })
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		t.Run("native", func(t *testing.T) { check(t, native) })
+	}
+}
+
+// TestExchangeListenerLifecycleMatchesNative observes the owned listener's
+// open database after interrupt handling is installed, independent of which
+// thread or syscall implements the wait. The listener has no tmux executable.
+func TestExchangeListenerLifecycleMatchesNative(t *testing.T) {
+	var lsof string
+	switch goruntime.GOOS {
+	case "linux":
+		// The runner can observe its own child through procfs.
+	case "darwin":
+		var err error
+		lsof, err = exec.LookPath("lsof")
+		if err != nil {
+			t.Fatal("listener readiness requires lsof on macOS")
+		}
+	default:
+		t.Skip("no private descriptor observer on this platform")
+	}
+	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if binary.err != nil {
+		t.Fatal(binary.err)
+	}
+	for _, arm := range []struct{ name, path string }{
+		{"go", binary.path}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE")},
+	} {
+		if arm.name == "native" && (!flavor.NativeCompatible || arm.path == "") {
+			continue
+		}
+		t.Run(arm.name, func(t *testing.T) {
+			for _, scenario := range []string{"late_queue", "interrupt", "retire"} {
+				t.Run(scenario, func(t *testing.T) {
+					testExchangeListenerLifecycle(t, arm.path, lsof, scenario)
+				})
+			}
+		})
+	}
+}
+
+func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario string) {
+	t.Helper()
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(world, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	nativeRoot := root.Dir
+	if !flavor.NativeCompatible {
+		nativeRoot = filepath.Join(world, "native")
+	}
+	env := []string{"HOME=" + world, "PATH=" + bin, "TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + root.Dir}
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	_, receiver, sender := requestIdentitiesFixture()
+	now := time.Now().UnixMilli()
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(*receiver, uint64(now)); err != nil {
+			return err
+		}
+		return tx.Identities().Insert(*sender, uint64(now))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const requestID core.RequestID = "req_listener_fixture"
+	writer := storage.NewRequestService(store, exchangeFixtureClock(now))
+	queue := func() {
+		t.Helper()
+		_, err := writer.Enqueue(t.Context(), core.PrepareRequest{
+			RequestID: requestID, AttemptID: "a_listener_fixture", Kind: core.RequestKindRequest,
+			Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID},
+			Recipient: &receiver.ID, Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &receiver.ID},
+			Message: "private listener fixture", ExpiresAtMs: uint64(now + 120000), RetentionDays: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if scenario == "interrupt" {
+		queue()
+	}
+	cursor, usage, err := store.ReadChangeCursors(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout, debounce := "120s", "120s"
+	if scenario == "late_queue" {
+		timeout, debounce = "5s", "1ms"
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, executable, "x", "listen", "--identity", receiver.CanonicalName,
+		"--timeout", timeout, "--debounce", debounce, "--json")
+	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = env, world, &stdout, &stderr
+	if err := clitest.Start(cmd); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	waitExchangeListenerDatabase(t, ctx, lsof, cmd.Process.Pid, root.Database, world, env, done)
+	switch scenario {
+	case "late_queue":
+		queue()
+	case "interrupt":
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			t.Fatal(err)
+		}
+	case "retire":
+		replacement := *receiver
+		replacement.ID = "33333333-0000-4000-8000-000000000000"
+		if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+			repo := tx.Identities()
+			stored, err := repo.FindByID(receiver.ID)
+			if err != nil || stored == nil {
+				t.Fatalf("read listener identity: %v, %v", stored, err)
+			}
+			retired, err := repo.Retire(*stored, nil, false, uint64(now+1))
+			if err != nil || !retired {
+				t.Fatalf("retire listener identity: %t, %v", retired, err)
+			}
+			return repo.Insert(replacement, uint64(now+2))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	select {
+	case <-done:
+	case <-deadline.C:
+		t.Fatal("listener did not respond to the fixture event within 2 seconds")
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected listener stderr: %s", &stderr)
+	}
+	if scenario == "late_queue" {
+		var report listenReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); waitErr != nil || err != nil ||
+			report.Reason != "messages" || report.IdentityID != receiver.ID || report.NextAfter != nil ||
+			len(report.Items) != 1 || report.Items[0].RequestID != requestID || report.Items[0].Revision != 1 ||
+			report.Items[0].Kind != "request" || report.Items[0].Acknowledged {
+			t.Fatalf("late queue: %v, %v: %s", waitErr, err, &stdout)
+		}
+		return
+	}
+	wantStatus, wantCode := 3, "IDENTITY_RETIRED"
+	if scenario == "interrupt" {
+		wantStatus, wantCode = 1, "INTERRUPTED"
+	}
+	var result struct{ Error struct{ Code string } }
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil ||
+		cmd.ProcessState.ExitCode() != wantStatus || result.Error.Code != wantCode {
+		t.Fatalf("listener result: %v, %v: %s, want %d %s", waitErr, err, &stdout, wantStatus, wantCode)
+	}
+	if scenario == "interrupt" {
+		afterCursor, afterUsage, err := store.ReadChangeCursors(t.Context())
+		page, readErr := writer.ListX(t.Context(), core.XQuery{Identity: receiver.ID, Direction: core.XIncoming})
+		if err != nil || readErr != nil || afterCursor != cursor || afterUsage != usage || len(page.Items) != 1 ||
+			page.Items[0].RequestID != requestID || page.Items[0].Revision != 1 || page.Items[0].Acknowledged {
+			t.Fatalf("interrupt changed attention: cursors %d/%d to %d/%d, page %+v (%v, %v)",
+				cursor, usage, afterCursor, afterUsage, page, err, readErr)
+		}
+	}
+}
+
+func waitExchangeListenerDatabase(t *testing.T, ctx context.Context, lsof string, pid int, database, world string, env []string, done <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if lsof == "" {
+			fd := filepath.Join("/proc", strconv.Itoa(pid), "fd")
+			entries, _ := os.ReadDir(fd)
+			for _, entry := range entries {
+				if name, err := os.Readlink(filepath.Join(fd, entry.Name())); err == nil && name == database {
+					return
+				}
+			}
+		} else {
+			probe := exec.CommandContext(ctx, lsof, "-nP", "-a", "-p", strconv.Itoa(pid), "-Fn", "--", database)
+			probe.Dir, probe.Env = world, env
+			out, err := clitest.Output(probe)
+			if err == nil && strings.Contains("\n"+string(out), "\nn"+database+"\n") {
+				return
+			}
+		}
+		select {
+		case <-done:
+			t.Fatal("listener exited before opening its private database")
+		case <-ctx.Done():
+			t.Fatal("listener did not open its private database")
+		case <-tick.C:
+		}
 	}
 }
 
