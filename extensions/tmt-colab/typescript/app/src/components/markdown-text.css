@@ -23,7 +23,17 @@
 /* A nested list already sits in its item's text column, so it takes the level's marker shape
    without the page's own indent. */
 .markdown-body .tmt-block-list {
+  grid-template-columns: minmax(20px, max-content) minmax(0, 1fr);
   padding-inline-start: 0;
+}
+/* The page's bullet rules also match markers inside a descendant list. The ordered item
+   supplies its own marker, even when an ancestor is a bullet. */
+.markdown-body .tmt-block-list[data-marker='number'] > .tmt-block-list-marker {
+  display: block;
+  white-space: nowrap;
+}
+.markdown-body .tmt-block-list[data-marker='number'] > .tmt-block-list-marker::before {
+  display: none;
 }
 .markdown-body .tmt-block-text {
   white-space: pre-wrap;
@@ -53,6 +63,24 @@
 .markdown-body .tmt-block-code-body[data-wrap='false'] {
   padding-inline: 0;
   border-inline: 12px solid transparent;
+}
+/* A deliberate track keeps horizontal overflow visible on systems with overlay scrollbars. */
+.markdown-body .tmt-block-code-body[data-wrap='false']::-webkit-scrollbar {
+  height: var(--tmt-ui-space-s);
+}
+.markdown-body .tmt-block-code-body[data-wrap='false']::-webkit-scrollbar-track {
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-rule-soft);
+}
+.markdown-body .tmt-block-code-body[data-wrap='false']::-webkit-scrollbar-thumb {
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-color-secondary);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .markdown-body .tmt-block-code-body[data-wrap='false'] {
+    scrollbar-width: thin;
+    scrollbar-color: var(--tmt-ui-color-secondary) var(--tmt-ui-surface-rule-soft);
+  }
 }
 
 .reply-block-references {

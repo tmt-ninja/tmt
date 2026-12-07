@@ -6,7 +6,7 @@ import { shortLocation, shortLocationPrefix, validPagePrefix } from './short-lin
  * HTML: the renderer turns it into React elements, so no author text is ever parsed as markup.
  *
  * Blocks: paragraph, `#` to `###` headings, fenced code, block quote, bullet and numbered lists
- * (nested to `MAX_DEPTH`) and pipe tables (a header row, a delimiter row, then body rows; up to
+ * (nested to `MAX_DEPTH`), thematic breaks and pipe tables (a header row, a delimiter row, then body rows; up to
  * `MAX_COLUMNS` columns; alignment colons are read and not kept). Inline: `code`, **strong**, *emphasis* and `[text](link)`. Everything else
  * stays literal text: raw HTML, entities as typed, deeper headings, images and any other syntax. A
  * source over `MAX_SOURCE` characters, or a tree over `MAX_NODES`, falls back to plain paragraphs.
@@ -20,6 +20,7 @@ export type Block =
   | { kind: 'paragraph'; children: Inline[] }
   | { kind: 'heading'; level: 1 | 2 | 3; children: Inline[] }
   | { kind: 'code'; value: string }
+  | { kind: 'divider' }
   | { kind: 'quote'; children: Block[] }
   | { kind: 'list'; ordered: boolean; start: number; items: Block[][] }
   | { kind: 'table'; head: Inline[][]; rows: Inline[][][] };
@@ -145,6 +146,8 @@ function tableAt(lines: readonly string[], at: number): number {
   return columns <= MAX_COLUMNS && cells(delimiter).length === columns ? columns : 0;
 }
 
+const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
 const startsBlock = (lines: readonly string[], at: number) => {
   const line = lines[at]!;
   return (
@@ -189,6 +192,13 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
           ? { kind: 'paragraph', children: [{ kind: 'text', value: inner.join('\n') }] }
           : { kind: 'quote', children: blocks(inner, depth + 1, budget, origin) },
       );
+      continue;
+    }
+    // A thematic break takes precedence over a list marker at the start of a block.
+    if (THEMATIC_BREAK.test(line)) {
+      i++;
+      spend(budget);
+      out.push({ kind: 'divider' });
       continue;
     }
     const item = ITEM.exec(line);
@@ -510,6 +520,8 @@ export function markdownLine(source: string, origin: string): PhrasingInline[] {
         case 'code':
           gap();
           out.push({ kind: 'code', value: line(node.value) });
+          break;
+        case 'divider':
           break;
         case 'quote':
           blocks(node.children);

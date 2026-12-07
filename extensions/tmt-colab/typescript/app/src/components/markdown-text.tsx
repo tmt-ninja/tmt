@@ -1,5 +1,6 @@
 import { useRouter } from '@tanstack/react-router';
 import {
+  DividerBlock,
   HeadingBlock,
   ListItemBlock,
   QuoteBlock,
@@ -128,6 +129,8 @@ function blockOf(block: Block, context: Context, nesting: number): ReactNode {
           </pre>
         </div>
       );
+    case 'divider':
+      return <DividerBlock />;
     case 'quote':
       return <QuoteBlock>{blocksOf(block.children, context, nesting)}</QuoteBlock>;
     case 'list': {

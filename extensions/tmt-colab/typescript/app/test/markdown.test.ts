@@ -83,12 +83,25 @@ it('renders fenced code as text, lists, numbered lists and quotes', () => {
 
 it('keeps unsupported syntax as the text the author wrote', () => {
   const source =
-    '#### Deep heading\n\n#nospace\n\n![image](https://example.com/x.png)\n\n---\n\n| a |\n---';
+    '#### Deep heading\n\n#nospace\n\n![image](https://example.com/x.png)\n\n| a |\n---';
   const tree = parse(source);
   expect(tree.every((block) => block.kind === 'paragraph')).toBe(true);
   expect(render(source)).not.toMatch(/<(h\d|img|hr|table)[ >]/);
   expect(render(source)).toContain('#### Deep heading');
   expect(render(source)).toContain('#nospace');
+});
+
+it('draws standalone thematic breaks as page dividers and leaves them out of previews', () => {
+  const source = 'before\n\n---\n\nafter';
+  expect(parse(source).map((block) => block.kind)).toEqual(['paragraph', 'divider', 'paragraph']);
+  expect(render(source).replaceAll('>\n\n<', '><')).toContain(
+    'before</p><hr data-slot="divider-block" class="tmt-block-divider"/>' + P + 'after</p>',
+  );
+  expect(markdownPlainText(source, origin)).toBe('before after');
+  for (const marker of ['---', '* * *', '  ___'])
+    expect(parse(marker)).toEqual([{ kind: 'divider' }]);
+  expect(parse('```\n---\n```')).toEqual([{ kind: 'code', value: '---' }]);
+  expect(words(paragraph(parse('before\n---')[0]).children)).toBe('before\n---');
 });
 
 it('reads # to ### headings in the page heading sizes', () => {

@@ -34,15 +34,21 @@ const run = (page: Page, method: string, argument?: unknown) =>
     async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
     { fixture, method, argument },
   );
-async function open(page: Page, surface: 'chat' | 'thread', width: number, theme: string) {
+async function open(
+  page: Page,
+  surface: 'chat' | 'thread',
+  width: number,
+  theme: 'light' | 'dark',
+  replyText = reply,
+) {
   await page.setViewportSize({ width, height: 900 });
-  await page.emulateMedia({ colorScheme: theme as 'light' | 'dark' });
+  await page.emulateMedia({ colorScheme: theme });
   await page.addInitScript((value) => {
     document.documentElement.dataset.theme = value;
   }, theme);
   await page.goto('/');
   await run(page, 'mount');
-  await run(page, 'conversation', { surface, state: 'replied', reply });
+  await run(page, 'conversation', { surface, state: 'replied', reply: replyText });
   const host = page.locator('#ask-page-fixture');
   await expect(host.locator('.status')).toContainText('Live');
   if (surface === 'thread') {
@@ -177,6 +183,105 @@ for (const width of [1440, 390])
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`markdown-${surface}-${width}-${theme}.png`) });
       });
+
+const wideCommand = `tmt colab block batch ${'long-page-id-'.repeat(8)} --file ops.json`;
+const mixedBlocks = [
+  '- Bullet root',
+  '  1. Ordered child',
+  '     - Bullet grandchild',
+  '  2. Ordered sibling',
+  '',
+  '1. Ordered root',
+  '   - Bullet child',
+  '     1. Ordered grandchild',
+  '   - Bullet sibling',
+  '',
+  '---',
+  '',
+  '```sh',
+  wideCommand,
+  '```',
+].join('\n');
+
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`mixed list markers, divider and wide code in Chat at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      const chat = await open(page, 'chat', width, theme, mixedBlocks);
+      const body = chat.locator('[data-turn-role="agent"]').getByTestId('ask-reply');
+      const unordered = body.locator(':scope > ul');
+      const ordered = body.locator(':scope > ol');
+      await expect(unordered.locator(':scope > li > .tmt-block-list-text > ol > li')).toHaveCount(
+        2,
+      );
+      await expect(ordered.locator(':scope > li > .tmt-block-list-text > ul > li')).toHaveCount(2);
+      await expect(unordered.locator('ol li ul li .tmt-block-text')).toHaveText(
+        'Bullet grandchild',
+      );
+      await expect(ordered.locator('ul li ol li .tmt-block-text')).toHaveText('Ordered grandchild');
+      await expect(body.locator('ol > li > .tmt-block-list-marker')).toHaveText([
+        'a.',
+        'b.',
+        '1.',
+        'i.',
+      ]);
+      await expect(body.locator('li')).toHaveCount(8);
+      await expect(body.locator('li > .tmt-block-list-marker')).toHaveCount(8);
+
+      const markerPaint = await body.locator('li > .tmt-block-list-marker').evaluateAll((nodes) =>
+        nodes.map((marker) => {
+          const item = marker.parentElement!;
+          const range = document.createRange();
+          range.selectNodeContents(marker);
+          const pseudo = getComputedStyle(marker, '::before');
+          return {
+            ordered: item.matches('[data-marker="number"]'),
+            nativeMarker: getComputedStyle(item).display === 'list-item',
+            bullet: pseudo.content === '""' && pseudo.display !== 'none',
+            lines: range.getClientRects().length,
+          };
+        }),
+      );
+      for (const marker of markerPaint) {
+        expect(marker.nativeMarker).toBe(false);
+        expect(marker.bullet).toBe(!marker.ordered);
+        if (marker.ordered) expect(marker.lines).toBe(1);
+      }
+
+      const divider = body.getByRole('separator');
+      await expect(divider).toHaveCount(1);
+      await expect(divider).toHaveCSS('border-block-start-style', 'solid');
+      await expect(divider).toHaveCSS('border-block-start-width', '1px');
+      await expect(body).not.toContainText('---');
+
+      const code = body.locator('pre.tmt-block-code-body');
+      await expect(code).toHaveText(wideCommand);
+      await expect(code).toHaveCSS('overflow-x', 'auto');
+      const geometry = await code.evaluate((node) => ({
+        overflow: node.scrollWidth - node.clientWidth,
+        gutter: node.getBoundingClientRect().height - node.clientHeight,
+        track: getComputedStyle(node, '::-webkit-scrollbar-track').backgroundColor,
+        thumb: getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor,
+      }));
+      expect(geometry.overflow).toBeGreaterThan(0);
+      expect(geometry.gutter).toBeGreaterThan(0);
+      expect(geometry.thumb).not.toBe('rgba(0, 0, 0, 0)');
+      expect(geometry.track).not.toBe(geometry.thumb);
+      await code.hover();
+      await page.mouse.wheel(geometry.overflow * 2, 0);
+      await expect.poll(() => code.evaluate((node) => node.scrollLeft)).toBe(geometry.overflow);
+      expect(
+        await code.evaluate((node) => {
+          const text = node.querySelector('code')!.firstChild!;
+          const lastCharacter = document.createRange();
+          lastCharacter.setStart(text, text.textContent!.length - 1);
+          lastCharacter.setEnd(text, text.textContent!.length);
+          const clip = node.getBoundingClientRect().left + node.clientLeft + node.clientWidth;
+          return lastCharacter.getBoundingClientRect().right <= clip;
+        }),
+      ).toBe(true);
+    });
 
 for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark'] as const) {

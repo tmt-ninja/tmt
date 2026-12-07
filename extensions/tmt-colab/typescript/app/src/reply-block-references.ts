@@ -207,6 +207,7 @@ export function projectReplyBlockReferences(
           ];
         }
         case 'code':
+        case 'divider':
           return [block];
         case 'quote': {
           const children = bodies(block.children);
