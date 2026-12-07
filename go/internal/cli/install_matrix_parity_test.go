@@ -25,7 +25,8 @@ var installMatrixProviders = []string{"claude", "codex", "gemini", "agy", "pi", 
 // TestInstallProviderMatrixMatchesNative pairs the install command per
 // provider, in human and in JSON form, each form in its own fresh world:
 // install <provider>, its repeat (current), install <provider> --force, an
-// unknown provider, then a bare install. Every row compares the status,
+// unknown provider, a bare install, then an upper-case provider and an
+// upper-case HERDR. Every row compares the status,
 // stdout and stderr, and the provider tree written so far (paths, modes,
 // bytes and link targets). Only the world root is masked. Pi's extension
 // consent is unanswered (no --yes, no terminal), so both runtimes skip it.
@@ -61,6 +62,10 @@ func TestInstallProviderMatrixMatchesNative(t *testing.T) {
 		}
 		step("install", "no-such-provider")
 		step("install")
+		// The operand keeps its typed case: a provider and "all" match without
+		// case, and only the exact word herdr selects the back key.
+		step("install", "CLAUDE")
+		step("install", "HERDR")
 		return rows
 	}
 	results := map[string]map[bool][]row{"go": {}, "native": {}}

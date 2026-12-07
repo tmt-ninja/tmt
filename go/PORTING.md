@@ -3870,9 +3870,51 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   a native pair in `install_guidance_test.go` and `install_herdr_test.go`.
   `TestInstallProviderMatrixMatchesNative` pairs every registered provider
   in human and JSON form (install, its repeat, --force, an unknown provider,
-  a bare install) with the written tree, and proves by stat that the real
-  home's guidance targets stay unchanged. It has run only in hosted CI,
-  not yet green.
+  a bare install, an upper-case provider and an upper-case HERDR) with the
+  written tree, and proves by stat that the real home's guidance targets
+  stay unchanged. Run 47762697614 (poc/go dea4487b03, native-pairs) passes
+  every install pair.
+  Aligned with native on 12-07 (go-4/cli-37-install):
+  - The operand stays as typed (`main.rs` `Invocation::Install`): only the
+    exact word herdr selects the back key, so `install HERDR` is an unknown
+    agent, while a provider and "all" match without case.
+  - The hook launcher (`drivers/pi/user_extension.rs::detect_launcher`) is
+    the first executable `tmt` on PATH, unresolved, else the running
+    executable; an empty PATH is the working directory. Merged build only:
+    the standalone flavor installs beside a native `tmt`, and the trial runs
+    on the real root before the merge, so both keep the same-file rule and
+    never write another build into Pi's extension or Herdr's keys. Native
+    does not validate the detected path and neither does the merged build
+    (Pi validates what it renders). The Pi and Herdr pairs compare the
+    launcher as written; under the trial their Go rows expect the running
+    executable.
+  - Pi's version is asked of the `pi` a spawn by name would run, and more
+    than 1024 bytes of output fails the check (`drivers/pi.rs::check_version`).
+  - An occupied skill target is published over like native
+    `files.rs::replace_link`, in install (a regular file or a link to one)
+    and in refresh (`refresh.rs`: every recorded target that exists and
+    carries a current bundled name, whatever is there, through a linked
+    parent too, a second spelling of one entry dropped; a name outside the
+    bundle is the conflict). Owner decision 2026-12-05, merged build only:
+    the standalone flavor keeps its guard, and trial keeps
+    preserve-and-report until the merge (lead 12-07, from Ben 12-05
+    merged-build-only). In the merged build this removes a guard: an
+    executable file or a user's directory at a recorded skill path is
+    replaced without a backup, as native does. One seam, `install/guidance.go`
+    `replacesOccupiedSkillTargets`, pinned per flavor by
+    `TestOccupiedSkillTargetSeamByFlavor`.
+    `TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative` pairs
+    refresh; guided setup keeps its own refusal (CLI-48e).
+  - The skill installation lock refuses in native's words
+    (`file_lock.rs::exclusive` under `files.rs::lock`).
+    `TestInstallLockDirectoryAndFileLeavesMatchNative` pairs a directory at
+    the lock path and both file leaves; `TestHeldSkillInstallLockMatchesNative`
+    (adapters/install) pairs a lock another installer holds.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: Go also refuses a skill installation lock file another user
+    owns ("Invalid skill installation lock.", `install/guidance.go`
+    `withSkillInstallLock`); native has no owner check. No paired row: a
+    test cannot create a file of another user.
 - [ ] `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
   Upgrade is dispatched in full (entry, preview, consent, progress,
   integrations, pane and root cutover, extension plans). Native pairs: the
@@ -5926,12 +5968,9 @@ both runtimes after receiving sync was added.
     Install-area gaps (go-3/install-gaps): ported with their TS cases as
     acceptance tests: install --dir usage errors, hidden subcommand
     suggestions, the skill refresh worker's operand refusal, and the
-    former-name Core database (#2292). Stricter than native, kept for the
-    final review: skill-refresh.test.ts's 'refreshes bundled names over
-    occupied entries' stays off the Go allowlist, because native refresh.rs
-    replace_link deletes a user-owned file or directory at a registered
-    target without a backup, while Go preserves it as a conflict;
-    tmt-go-lead raises with Core whether native should back up or refuse.
+    former-name Core database (#2292). skill-refresh.test.ts's 'refreshes
+    bundled names over occupied entries' is on the Go allowlist since 12-07
+    (CLI-37: the merged build republishes like native).
     setup.test.ts's stalled probe is caller-host discovery (native runs PATH
     tmux by ancestry when TMUX is unset), routed to go-2.
     First pass (go-3/ts-allow-install, run 47422460658): 60 of the 73

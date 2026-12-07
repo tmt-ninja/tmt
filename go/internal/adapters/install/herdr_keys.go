@@ -61,7 +61,7 @@ func InstallHerdrKeys(ctx context.Context, approve func(path, block string) (boo
 	if err != nil {
 		return HerdrKeysReport{}, err
 	}
-	search := filepath.SplitList(os.Getenv("PATH"))
+	search := searchPath()
 	launcher, err := installLauncher(cwd, search)
 	if err != nil {
 		return HerdrKeysReport{}, err
@@ -131,7 +131,7 @@ func RefreshHerdrKeys(ctx context.Context) (refreshed *RefreshedGuidance, skippe
 	if err != nil {
 		return nil, "", err
 	}
-	search := filepath.SplitList(invoke.Getenv("PATH"))
+	search := searchPath()
 	launcher, err := installLauncher(cwd, search)
 	if err != nil {
 		return nil, "", err
