@@ -115,7 +115,7 @@ func (app application) wakeAPICaptured(ctx context.Context, root home.Root, serv
 	}
 	proof := core.ReleasedWakeProof{RequestID: item.RequestID, RecipientID: item.RecipientID, Generation: *claim.Generation}
 	failed := false
-	state := app.deliverAPIWake(ctx, root, item, delay, false, func(ctx context.Context) (string, bool) {
+	state, readErr := app.deliverAPIWakeChecked(ctx, root, item, delay, false, func(ctx context.Context) (string, bool) {
 		payload, err := service.ReadClaimedWake(ctx, proof)
 		if err != nil || payload == nil {
 			failed = err != nil
@@ -135,7 +135,8 @@ func (app application) wakeAPICaptured(ctx context.Context, root home.Root, serv
 		failed = err != nil
 		return text, typed
 	})
-	if failed {
+	if failed || readErr != nil {
+		// Native dispatch/wake.rs:81: an error keeps the claim, unsettled.
 		return core.WakeClaimed
 	}
 	clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -148,43 +149,59 @@ func (app application) wakeAPICaptured(ctx context.Context, root home.Root, serv
 
 func (app application) deliverAPIWake(ctx context.Context, root home.Root, item core.DispatchItem, delay time.Duration,
 	passthrough bool, read func(context.Context) (string, bool)) core.WakeState {
+	state, _ := app.deliverAPIWakeChecked(ctx, root, item, delay, passthrough, read)
+	return state
+}
+
+// deliverAPIWakeChecked also returns a failed recipient read: native
+// send_request propagates that StorageError (delivery.rs:339-341, 478-487),
+// so deliver_released keeps its claim instead of settling a proven-unsent
+// wake. A read that succeeds and finds no recipient is still Unavailable.
+func (app application) deliverAPIWakeChecked(ctx context.Context, root home.Root, item core.DispatchItem, delay time.Duration,
+	passthrough bool, read func(context.Context) (string, bool)) (core.WakeState, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second+delay)
 	defer cancel()
 	recipient, binding, err := app.sendNowRecipient(ctx, item.RecipientID)
-	if err != nil || recipient == nil || binding == nil {
-		return core.WakeUnavailable
+	if err != nil {
+		return core.WakeClaimed, err
+	}
+	if recipient == nil || binding == nil {
+		return core.WakeUnavailable, nil
 	}
 	runner := process.Runner{}
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	if binding.Session.PlainProgram != nil || binding.Session.RuntimeState == "ended" {
-		return core.WakeUnavailable
+		return core.WakeUnavailable, nil
 	}
 	switch binding.Server.Host {
 	case "tmux":
 		if app.caller.probe == nil {
-			return core.WakeUnavailable
+			return core.WakeUnavailable, nil
 		}
 		probe, err := app.caller.probe(ctx, pane)
 		if state, _ := core.EvaluateBinding(*recipient, binding, probe); err != nil || state != core.BindingActive {
-			return core.WakeUnavailable
+			return core.WakeUnavailable, nil
 		}
 	case "pty":
 		if sendNowMemberRefusal(ctx, root, *recipient, *binding) != "" {
-			return core.WakeUnavailable
+			return core.WakeUnavailable, nil
 		}
 	default:
 		probe := sendNowExternalProbe(ctx, root, runner, *binding)
 		if state, _ := core.EvaluateBinding(*recipient, binding, probe); state != core.BindingActive {
-			return core.WakeUnavailable
+			return core.WakeUnavailable, nil
 		}
 	}
 	current, currentBinding, err := app.sendNowRecipient(ctx, item.RecipientID)
-	if err != nil || current == nil || *current != *recipient || !reflect.DeepEqual(currentBinding, binding) {
-		return core.WakeUnavailable
+	if err != nil {
+		return core.WakeClaimed, err
+	}
+	if current == nil || *current != *recipient || !reflect.DeepEqual(currentBinding, binding) {
+		return core.WakeUnavailable, nil
 	}
 	text, eligible := read(ctx)
 	if !eligible || ctx.Err() != nil {
-		return core.WakeUnavailable
+		return core.WakeUnavailable, nil
 	}
 	target := delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient}
 	var outcome ports.DeliveryOutcome
@@ -205,10 +222,10 @@ func (app application) deliverAPIWake(ctx context.Context, root home.Root, item 
 	}
 	switch {
 	case outcome == ports.DeliveryDelivered && err == nil:
-		return core.WakeSent
+		return core.WakeSent, nil
 	case outcome == ports.DeliveryNotStarted:
-		return core.WakeUnavailable
+		return core.WakeUnavailable, nil
 	default:
-		return core.WakeUncertain
+		return core.WakeUncertain, nil
 	}
 }
