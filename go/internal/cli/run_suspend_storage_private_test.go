@@ -131,7 +131,7 @@ IFS= read -r keep
 	// close as TypeScript does, then suspend from the terminal.
 	released := func() bool { return !processTreeHoldsFile(owner, root) }
 	if !poll("launch storage close", 5*time.Second, released) {
-		fatal("the admitted run still holds its store")
+		fatal("the admitted run still holds its store: " + processTreeStoreHolders(owner, root))
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "C-z")
 	suspended := "running"
@@ -179,6 +179,41 @@ func processTreeHoldsFile(pid int, root home.Root) bool {
 					pending = append(pending, child)
 				}
 			}
+		}
+	}
+	return false
+}
+
+// processTreeStoreHolders names each process in pid's tree holding root's
+// database open, with its command line, for a failure message.
+func processTreeStoreHolders(pid int, root home.Root) string {
+	var holders []string
+	pending := []int{pid}
+	for len(pending) > 0 {
+		current := pending[0]
+		pending = pending[1:]
+		if processTreeHoldsFileOnly(current, root) {
+			cmdline, _ := os.ReadFile("/proc/" + strconv.Itoa(current) + "/cmdline")
+			holders = append(holders, strconv.Itoa(current)+"="+strings.ReplaceAll(string(cmdline), "\x00", " "))
+		}
+		tasks, _ := os.ReadDir("/proc/" + strconv.Itoa(current) + "/task")
+		for _, task := range tasks {
+			children, _ := os.ReadFile("/proc/" + strconv.Itoa(current) + "/task/" + task.Name() + "/children")
+			for _, field := range strings.Fields(string(children)) {
+				if child, err := strconv.Atoi(field); err == nil {
+					pending = append(pending, child)
+				}
+			}
+		}
+	}
+	return "owner " + strconv.Itoa(pid) + "; holders " + strings.Join(holders, "; ")
+}
+
+func processTreeHoldsFileOnly(pid int, root home.Root) bool {
+	fds, _ := os.ReadDir("/proc/" + strconv.Itoa(pid) + "/fd")
+	for _, fd := range fds {
+		if link, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/fd/" + fd.Name()); err == nil && link == root.Database {
+			return true
 		}
 	}
 	return false
