@@ -3511,9 +3511,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   HOOK_RESERVE 200 ms. The work-budget-ms value parser is native's for
   `__hook` and `__digest-hook` (clap invalid-value text), paired in
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
-  Open: Codex hook paths do not name their server yet (rebase onto go-2's
-  codex-cb first); Agy tool activity names none (its storage reports only
-  waitingSince). `__hook --caller-session` is native
+  Codex hook paths name their committed observation's server (2a530ac828,
+  paired by 4227fa1a23). Open: Agy tool activity names none (its storage
+  reports only waitingSince). `__hook --caller-session` is native
   caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
   on the tmux, approved external and built-in hosts, and `add`/`name` run
   native complete_binding plus the Bound session completion
@@ -3598,9 +3598,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     appends the native Full report suffix only after the failed report is
     written. The private Go/Rust cases in
     `TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale` pin the
-    permission and datagram JSON, human text, saved failure and unchanged
-    socket inode. The regular-file case still takes Go's pre-tmux type refusal
-    and compares status, code and inode.
+    permission, datagram and regular-file JSON, human text, saved failure and
+    unchanged socket inode. A regular file at the socket path is still
+    refused with nothing restored and the file untouched; the type check
+    moved from Go's own pre-check to tmux's failure to connect (go-5, 12-07),
+    as in native `workspace_restore_layout`
+    (`tmux/workspace_restore.rs:208-239`), so the text and saved report are
+    native's ordinary tmux exit. Only a socket inode can be taken as stale
+    (`staleRestoreSocket`), so tmt never starts a server over the file. The
+    file row compares the inode before and after on both runtimes and fails
+    if either ever unlinks or replaces the file.
   - [x] `tmux/command_directory.go` reads the raw cwd from native
     `tmux/evidence.rs::endpoint_format` and retains the exact binding and
     incarnation checks. `TestCommandDirectoryWireMatchesNative` pairs
@@ -3611,6 +3618,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     to prevent a shifted row from naming another directory, and rejects
     conflicting cwd values across linked appearances.
   - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
+  - [ ] Divergence for the final gap review (Ben decides): Go's window-size release (`tmux/workspace_restore.go` `ReleaseWindowSize`) also requires the window's `window-size` to still be `manual`, so a release of an override that is gone refuses; native `release_window_size` (`tmux/workspace_restore.rs:983-998`) sends the unset with no condition of its own. `TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize` pins the command, the unset and that refusal.
+  - [x] Window-size release follows native (go-5, 12-07; `tmux/workspace_restore.rs:860-864`, `:983-998`): `adapters/workspace/restore.go` `releaseHeldWindowSize` reports only the build's own failure when the release fails too (Go joined both), fails a clean restore whose release fails, and releases under the later of the restore deadline and now plus the 2 s grace (Go always took 2 s). Native rows `tests.rs:658`, `:696`, `:712`, `:741`, `:752` are `TestRestoreReleasesTheWindowSizeOverrideOnEveryExitPath` and `TestRestoreReleaseRunsAfterTheRestoreDeadlineHasPassed`. Native rows with a ported behaviour and no Go row until now: `tests.rs:833` is `TestRestoreDirectoryFallsBackToTheNearestExistingParent`, `workspace_restore_command/builtin.rs:790` is `TestWorkspaceBuiltinFailedStartKeepsOnlyTheEndOfItsOutput`, `workspace_restore_command.rs:1125` is `TestRestoreGivesALargeWorkspaceMoreTimeButNeverMoreThanTwoMinutes`, `builtin.rs:646` is `TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry`, and `core/src/workspace/generations.rs:160`, `:179`, `:190`, `:206`, `:237` are the five `TestGenerations*` rows in `adapters/workspace/generations_test.go`.
+  - [x] A recorded directory with no existing parent follows native nearest_directory (go-5, 12-07; `tmux/workspace_restore.rs:802-813`, `:1245-1257`): `adapters/workspace/restore.go` `restoreDirectory` gives HOME when it is a directory, else `/`, for an empty or relative record (Go returned `.`, the server's own directory), and `parentPath` is Rust's `Path::parent`, so `..` is never resolved. `TestRestoreDirectoryWithoutAnExistingParentUsesHomeThenRoot` covers empty, relative, missing, empty, file and unset HOME.
+  - [ ] Native workspace unit rows still without a Go row (go-5 mapping of all 92, 12-07): `tmux/workspace_restore/tests.rs:549` owned_window_layout_detection_is_fenced_and_precedes_application and `:92` only_selected_created_panes_keep_revival_shell_ownership. Both script tmux in native; Go's restore host has no scripted runner, so each needs a private-server row. Closed in the same mapping: `:512` and `:4` are `TestWorkspaceRestoreCommandQuotesEverySavedWordAsLiteralBytes` (native's own expected bytes), and `adapters/src/workspace/tests.rs:750` needs none: the built-in preview is bounded at 3 s on both sides (native `host/pty.rs:57` BUDGET through `workspace.rs:275`, Go `adapters/workspace/builtin_preview.go:36`).
   - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader and paired with native through a faulted `pane_current_path` read (`TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles`: a late directory completes, a never-settling one refuses after 2 s with the same text).
   - [ ] Open: macOS `fork failed: Device not configured` (ENXIO) from tmux
     on the macos-latest `go test ./...` job. Hits: 47177252108 (its log was
