@@ -3049,8 +3049,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   the shared writer, an external driver right after the retire), then
   close_kept_terminal (`TestAPIRemoveKeptBuiltinMemberMatchesNative`, ended
   and running members; the answer is native's outcome, identityId, name,
-  terminalsLeft, pane, paneReason order). A removed built-in binding that was
-  not active also gets close_removed_member, unpaired.
+  terminalsLeft, pane, paneReason order). The `claude-marker-cleared-ended`
+  row observes removal after the private supervisor's exact marker is cleared.
+  API removal evaluates the verified PTY snapshot (native `host/pty.rs`,
+  `snapshot_from`), so missing marker is a mismatch and runtime proof still
+  applies. Native `remove_entry` returns a removed binding for terminal close
+  only when its evidence was active. The pair requires retirement and an
+  empty binding table while the same markerless supervisor and socket stay
+  reachable, then verifies private fixture teardown.
   A binding that moves to another server is not a divergence. Native
   remove_by_id reads the server for its host (verified_stop/identity.rs
   240-244) and then the entry (core binding/operations.rs 1338-1342);
