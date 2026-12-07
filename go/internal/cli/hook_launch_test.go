@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -485,6 +486,30 @@ func TestHookLaunchClaudeCompositionFailureKeepsTheOriginalCommand(t *testing.T)
 		if err != nil || unavailable == nil || intent == nil || hooks || !slices.Equal(command.Args, args) ||
 			slices.ContainsFunc(command.Env, func(entry string) bool { return strings.HasPrefix(entry, hookLaunchEnv+"=") }) {
 			t.Fatalf("%q: argv=%q hooks=%t intent=%v unavailable=%v err=%v", args, command.Args, hooks, intent, unavailable, err)
+		}
+	}
+}
+
+// Native run.rs:1312-1314: core_executable::selected failing before any
+// driver's prepare_launch_hooks is the same hooks-unavailable diagnostic
+// with the original command, for every driver; the intent still records.
+func TestHookLaunchUnavailableExecutableKeepsTheOriginalCommand(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	for _, provider := range []core.DriverName{core.DriverClaude, core.DriverCodex, "pi", core.DriverGemini} {
+		store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
+		c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
+		input := ports.ProcessSpec{Path: "/fixture/" + string(provider), Args: []string{"--flag"}, Env: []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()}}
+		prep, err := c.prepare(t.Context(), root, core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)},
+			provider, input, core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}, "", true, nil)
+		hookEnv := slices.ContainsFunc(prep.Spec.Env, func(entry string) bool { return strings.HasPrefix(entry, hookLaunchEnv+"=") })
+		wantArgs := input.Args
+		if provider == core.DriverCodex {
+			wantArgs = codex.PrepareManagedLaunch(input, root.Dir, false).Args
+		}
+		if err != nil || prep.HooksUnavailable == nil || prep.Intent == nil || prep.HooksInstalled || hookEnv ||
+			!slices.Equal(prep.Spec.Args, wantArgs) {
+			t.Fatalf("%s: argv=%q hooks=%t hookEnv=%t intent=%v unavailable=%v err=%v",
+				provider, prep.Spec.Args, prep.HooksInstalled, hookEnv, prep.Intent, prep.HooksUnavailable, err)
 		}
 	}
 }
