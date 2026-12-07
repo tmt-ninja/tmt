@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,12 +29,33 @@ import (
 )
 
 func TestResumeForegroundUsesSavedCodexSession(t *testing.T) {
-	t.Run("direct", func(t *testing.T) { testResumeForeground(t, false, false) })
-	t.Run("saved exec wrapper", func(t *testing.T) { testResumeForeground(t, true, false) })
-	t.Run("unrecognized saved child", func(t *testing.T) { testResumeForeground(t, true, true) })
+	t.Run("direct", func(t *testing.T) { testResumeForeground(t, false, false, "") })
+	t.Run("saved exec wrapper", func(t *testing.T) { testResumeForeground(t, true, false, "") })
 }
 
-func testResumeForeground(t *testing.T, replay, refuseNonProvider bool) {
+// A resumed Codex whose saved wrapper stays a shell and never becomes a
+// process named codex. Native decides what the launcher records for that
+// owned child (run.rs:868-900 takes child_evidence from the owned child's
+// own observation; :326 'A resumed wrapper is associated through the
+// admitted session, never its name'): both arms report the row and stderr
+// once the launch is admitted or its ownership warning is printed.
+func TestResumedCodexWrapperThatStaysAShellMatchesNative(t *testing.T) {
+	results := map[string]string{}
+	t.Run("go", func(t *testing.T) { results["go"] = testResumeForeground(t, true, true, "") })
+	t.Logf("go: %s", results["go"])
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		t.Run("native", func(t *testing.T) { results["native"] = testResumeForeground(t, true, true, native) })
+		t.Logf("native: %s", results["native"])
+		if results["native"] != results["go"] {
+			t.Errorf("resumed owned shell\nGo:     %s\nnative: %s", results["go"], results["native"])
+		}
+	}
+}
+
+// testResumeForeground resumes the saved Codex session. With ownedShell the
+// saved wrapper stays a shell; the row and stderr it leaves are returned,
+// from the Go build or from native when that executable is named.
+func testResumeForeground(t *testing.T, replay, refuseNonProvider bool, native string) string {
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -51,8 +73,11 @@ func testResumeForeground(t *testing.T, replay, refuseNonProvider bool) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	for _, spec := range [][2]string{{binary, "../../cmd/tmt-go"}, {fake, "../../test/fixtures/fakeprovider"}} {
-		buildPrivateFixture(t, ctx, spec[0], spec[1])
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	if native != "" {
+		binary = native
+	} else {
+		buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
 	}
 	tmuxExecutable, err := exec.LookPath("tmux")
 	if err != nil {
@@ -119,6 +144,12 @@ func testResumeForeground(t *testing.T, replay, refuseNonProvider bool) {
 	}
 	statusPath := filepath.Join(world, "status")
 	diagnostics := filepath.Join(world, "diagnostic")
+	// Each arm names the root in its own variable only: tmt-go refuses a
+	// root that TMT_HOME also names as the native installation.
+	rootEnv := home.EnvHome
+	if native != "" {
+		rootEnv = "TMT_HOME"
+	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "resume-provider", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `PATH="$5:/usr/bin:/bin"
 HOME="$6"
@@ -138,32 +169,45 @@ done
 "$1" resume -- "$2" 2>"$4"
 printf '%s\n' "$?" > "$3"
 IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnostics, fakeBin, world},
-			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, home.EnvHome+"="+root.Dir, "PATH="+fakeBin+":/usr/bin:/bin",
-				"TMT_EXECUTABLE="+binary))}})
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, rootEnv+"="+root.Dir,
+				"PATH="+fakeBin+":/usr/bin:/bin", "TMT_EXECUTABLE="+binary))}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if refuseNonProvider {
+		// Either outcome ends the launcher's admission: the row is Running,
+		// or the ownership warning was printed.
+		var message []byte
+		var row string
 		waitForPrivateFake(t, ctx, func() (bool, error) {
-			message, err := os.ReadFile(diagnostics)
-			if os.IsNotExist(err) {
-				return false, nil
+			var err error
+			if message, err = os.ReadFile(diagnostics); err != nil && !os.IsNotExist(err) {
+				return false, err
 			}
-			return strings.Contains(string(message), "runtime ownership could not be recorded"), err
+			err = store.Read(ctx, func(tx ports.StoreTx) error {
+				snapshot, err := tx.Bindings().ReadResume(identity)
+				if err != nil || snapshot == nil || snapshot.PriorBinding == nil {
+					return err
+				}
+				state := snapshot.PriorBinding.Session
+				last, kept := "none", "none"
+				if state.LastTransition != nil {
+					last = *state.LastTransition
+				}
+				if state.ProviderSessionID != nil {
+					kept = map[bool]string{true: "resumed", false: "other"}[*state.ProviderSessionID == session]
+				}
+				row = state.RuntimeState + "/" + last + "/runtime=" + strconv.FormatBool(state.Runtime != nil) +
+					"/session=" + kept + "/owner=" + strconv.FormatBool(state.LaunchOwner != nil)
+				return nil
+			})
+			return strings.HasPrefix(row, "running/") || strings.Contains(string(message), "could not be recorded"), err
 		})
-		if err := store.Read(ctx, func(tx ports.StoreTx) error {
-			snapshot, err := tx.Bindings().ReadResume(identity)
-			if err == nil && (snapshot == nil || snapshot.PriorBinding == nil ||
-				snapshot.PriorBinding.Session.RuntimeState == "running") {
-				t.Fatalf("Codex accepted the generic owned shell: %+v", snapshot)
-			}
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
+		private := strings.NewReplacer(binary, "<tmt>", server.Socket, "<socket>", filepath.Base(binary)+":", "<tmt>:")
+		outcome := "row=" + row + " stderr=" + strings.ReplaceAll(private.Replace(strings.TrimSpace(string(message))), "\n", "\\n")
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
 		waitPrivateLaunchSettled(t, statusPath, root)
-		return
+		return outcome
 	}
 	var active core.Binding
 	waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -221,6 +265,7 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 		ended.PriorBinding.ID != active.ID || ended.PriorBinding.Session.RuntimeState != "ended" {
 		t.Fatalf("resume did not preserve session and settle recorded foreground: %+v", ended)
 	}
+	return ""
 }
 
 // Native run_bound calls bind_existing_identity after the resume preflights.

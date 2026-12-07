@@ -220,14 +220,19 @@ func (app application) flushBeforeCheck(ctx context.Context, root home.Root, ide
 	if delay == nil {
 		return nil
 	}
-	if err := app.flushCheckDigest(ctx, root, identity, binding, pane, *delay); err != nil {
+	if err := app.flushIdleDigest(ctx, root, identity, &binding, pane, *delay); err != nil {
 		return bindingFailure("DIGEST_DELIVERY_ERROR", "Could not confirm Digest checklist delivery; inspect the retained checklist before retrying.", 1)
 	}
 	return nil
 }
 
-func (app application) flushCheckDigest(ctx context.Context, root home.Root, identity core.Identity,
-	binding core.Binding, pane ports.PaneRef, delay time.Duration) error {
+// flushIdleDigest is native tmt_adapters::digest::flush_idle, the one owner of
+// the idle flush that check and talk give an identity's backlog. Native
+// flushes by identity: the held count and wake eligibility are read first
+// (digest.rs:965-971), so their errors surface whether or not the identity
+// has a live binding, and only then is a delivery target needed.
+func (app application) flushIdleDigest(ctx context.Context, root home.Root, identity core.Identity,
+	current *core.Binding, pane ports.PaneRef, delay time.Duration) error {
 	store, ok := app.store.(interface {
 		ports.DigestStore
 		ports.DigestWakeStore
@@ -245,6 +250,10 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 	if err != nil || !wakes {
 		return err
 	}
+	if current == nil {
+		return nil
+	}
+	binding := *current
 	input := digest.ClaimInput{IdentityID: id, Opportunity: core.DigestOpportunityIdle, NowMs: now}
 	ordinary, err := app.checkOrdinaryDigestTarget(ctx, identity, binding)
 	if err != nil {

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -53,7 +55,11 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 
 	// Consent time is the only nondeterministic field for this shared fixture.
 	timeField := regexp.MustCompile(`("consentedAtMs":\s*)[0-9]+`)
-	normalizeTime := func(data []byte) []byte { return timeField.ReplaceAll(data, []byte("${1}0")) }
+	// Each runtime names its own state root in a message; nothing else differs.
+	normalizeTime := func(data []byte) []byte {
+		data = bytes.ReplaceAll(bytes.ReplaceAll(data, []byte(nativeRoot), []byte("<root>")), []byte(root), []byte("<root>"))
+		return timeField.ReplaceAll(data, []byte("${1}0"))
+	}
 	run := func(status int, args ...string) {
 		t.Helper()
 		args = append([]string{"extension", "hooks"}, args...)
@@ -80,7 +86,7 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 		}
 		decoded := json.Unmarshal(actual, &actualJSON) == nil && json.Unmarshal(expected, &expectedJSON) == nil
 		if (decoded && !reflect.DeepEqual(actualJSON, expectedJSON)) ||
-			(!decoded && !bytes.Equal(actual, expected)) || !bytes.Equal(diag.Bytes(), result.Stderr) {
+			(!decoded && !bytes.Equal(actual, expected)) || !bytes.Equal(normalizeTime(diag.Bytes()), normalizeTime(result.Stderr)) {
 			t.Fatalf("command %v\nGo: %s%s\nRust: %s%s", args, out.Bytes(), diag.Bytes(), result.Stdout, result.Stderr)
 		}
 	}
@@ -91,6 +97,47 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 		t.Fatalf("read and no-op created the root: %v", err)
 	}
 	run(1, "enable", "missing", "--json")
+
+	// Refusals at enable time, native extension_hooks.rs: verify_ownership
+	// (:292), the probe's protocol and capability answer (:314-348) and its
+	// deadline (:80 Unanswered, #2352: a slow first start is retryable, never
+	// incompatible). The TypeScript case asserts their codes; here the whole
+	// reply is compared. None may create settings or a lock
+	// (tests.rs missing_disable_and_failed_probe_create_no_settings_or_lock).
+	rewrite := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(executable, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode := func(path string, perm os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(path, perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answering := func(capabilities string) string {
+		return "#!/bin/sh\nprintf '" + capabilities + "'\n"
+	}
+	mode(executable, 0770)
+	run(1, "enable", "fixture", "--json")
+	mode(executable, 0700)
+	mode(bin, 0777)
+	run(1, "enable", "fixture", "--json")
+	mode(bin, 0700)
+	rewrite(answering(`TMT-HOOKS/2\nlifecycle_observations_v1\n`))
+	run(1, "enable", "fixture", "--json")
+	rewrite(answering(`TMT-HOOKS/1\nsomething_else_v1\n`))
+	run(1, "enable", "fixture", "--json")
+	rewrite("#!/bin/sh\nexec /bin/sleep 3\n")
+	run(1, "enable", "fixture", "--json")
+	for _, state := range []string{root, nativeRoot} {
+		if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) && (state == root || native != "") {
+			t.Fatalf("a refused enable created %s: %v", state, err)
+		}
+	}
+	rewrite(script)
+
 	run(0, "enable", "fixture", "--json")
 	run(0, "ls")
 	if native != "" {
@@ -106,8 +153,65 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 			t.Fatalf("published consent bytes\nGo: %s\nRust: %s", got, want)
 		}
 	}
+	// Settings the commands must not replace, native extension_hooks.rs:
+	// apply_consent publishes nothing when a disable changes nothing (:200,
+	// tests.rs same_name_mutations_use_current_bytes_and_noops_do_not_publish),
+	// private_consent refuses to mutate a file others can read while reads
+	// still work (:176, mutation_requires_private_mode_without_changing_
+	// read_only_consent), and decode_consents refuses invalid settings
+	// without replacing them (:142, invalid_and_unsafe_settings_are_never_
+	// replaced).
+	states := []string{root}
+	if native != "" {
+		states = append(states, nativeRoot)
+	}
+	consent := func(state string) string { return filepath.Join(state, "extension-hooks.json") }
+	snapshot := func() []string {
+		t.Helper()
+		var seen []string
+		for _, state := range states {
+			body, err := os.ReadFile(consent(state))
+			info, statErr := os.Stat(consent(state))
+			if err != nil || statErr != nil {
+				t.Fatal(err, statErr)
+			}
+			seen = append(seen, fmt.Sprintf("%s %s %d", body, info.Mode().Perm(), info.ModTime().UnixNano()))
+		}
+		return seen
+	}
+	unchanged := func(what string, before []string) {
+		t.Helper()
+		if after := snapshot(); !slices.Equal(after, before) {
+			t.Fatalf("%s rewrote the consent file\nbefore: %q\nafter:  %q", what, before, after)
+		}
+	}
+	// Enabling again renews the consent (a new consent time is published);
+	// the no-op is a disable that names no recorded extension.
+	run(0, "enable", "fixture", "--json")
+	before := snapshot()
+	run(0, "disable", "absent", "--json")
+	unchanged("a disable that names no recorded extension", before)
+	for _, state := range states {
+		mode(consent(state), 0644)
+	}
+	before = snapshot()
+	run(1, "disable", "fixture", "--json")
+	run(0, "ls", "--json")
+	unchanged("a refused mutation or a read", before)
+	for _, state := range states {
+		mode(consent(state), 0600)
+	}
 	run(0, "disable", "fixture")
 	run(0, "ls", "--json")
+	for _, state := range states {
+		if err := os.WriteFile(consent(state), []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before = snapshot()
+	run(1, "enable", "fixture", "--json")
+	run(1, "ls", "--json")
+	unchanged("invalid settings", before)
 	if _, err := os.Stat(filepath.Join(root, flavor.DatabaseName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("hook consent command opened SQLite: %v", err)
 	}

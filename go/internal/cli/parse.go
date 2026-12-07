@@ -193,7 +193,19 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 			if command.name == "focus" && len(scan.operands) == 0 && i+1 < len(args) {
 				scan.focusArgs = append(scan.focusArgs, "target")
 			}
-			scan.addOperands(chain, args[i+1:]...)
+			rest := args[i+1:]
+			// Clap refuses a value past the last operand after -- too.
+			if command.summary != "" && !command.trailing && !command.variadic {
+				for j, value := range rest {
+					if len(scan.operands)+j >= len(command.operands) {
+						scan.addOperands(chain, rest[:j]...)
+						scan.unknownArgument(chain, value, clapValue, nil)
+						rest = nil
+						break
+					}
+				}
+			}
+			scan.addOperands(chain, rest...)
 			i = len(args)
 		case strings.HasPrefix(token, "--"):
 			name, value, supplied := strings.Cut(token[2:], "=")
