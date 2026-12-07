@@ -134,6 +134,11 @@ type herdrLaunch struct {
 	session bool
 	// replies reports each step's .done reply and the binding state after it.
 	replies bool
+	// typed steps and stop are typed into the pane by their base name, and
+	// each step's reply is the file it names (no .done suffix).
+	typed bool
+	// prepare readies provider files in the world before the pane starts.
+	prepare func(t *testing.T, world, executable string)
 }
 
 var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", running: true}
@@ -179,6 +184,57 @@ func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {
 		t.Fatalf("Pi run in herdr\nGo:     %s\nnative: %s", results["go"], native)
+	}
+}
+
+// TestRunCodexInHerdrPaneMatchesNative pins a managed Codex run in an
+// approved herdr pane (CLI-25/27): native run_observed binds the caller's
+// pane and admits the launched Codex with its embedded observers; its
+// callbacks observe the caller through the herdr host (for_verified_caller).
+// The start, one prompt and its Stop are answered on both arms with the
+// binding state after each.
+func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g3-hcx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "codex"), "../../test/fixtures/fakeprovider")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	launch := herdrLaunch{argv: "Member codex", started: "cx/provider-ready", running: true, typed: true, replies: true, session: true,
+		env:   []string{"TMT_GO_CODEX_HOOK_FIXTURE=<world>/cx", "CODEX_HOME=<world>/codex-home"},
+		steps: []string{"cx/start", "cx/turn-start@1", "cx/turn-stop@1"}, stop: "cx/quit",
+		prepare: func(t *testing.T, world, executable string) {
+			home := filepath.Join(world, "codex-home")
+			if err := os.Mkdir(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			installPrivateCodexStop(t, home, executable)
+		}}
+	results := map[string]string{}
+	for _, rt := range runtimes {
+		// --no-channel keeps the launch on the embedded observers, as the
+		// tmux Codex pairs do.
+		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--no-channel", launch, herdrPlainMarker)
+		t.Logf("%s: %s", rt.name, results[rt.name])
+	}
+	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
+		"final=herdr/herdr-1/Member/ended", "session=60000000-0000-4000-8000-000000000001",
+		"start=", "| turn-start@1=", "| turn-stop@1="} {
+		if !strings.Contains(results["go"], part) {
+			t.Fatalf("Go Codex run in herdr = %s; missing %q", results["go"], part)
+		}
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("Codex run in herdr\nGo:     %s\nnative: %s", results["go"], native)
 	}
 }
 
@@ -302,6 +358,9 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 		"HERDR_PANE_ID=", "HERDR_SOCKET_PATH=", "HERDR_ENV=",
 		"TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config"),
 	}))
+	if launch.prepare != nil {
+		launch.prepare(t, world, executable)
+	}
 	driver := filepath.Join(world, "tmt-driver-herdr")
 	if err := os.WriteFile(driver, []byte(herdrFixtureDriver), 0o700); err != nil {
 		t.Fatal(err)
@@ -421,11 +480,21 @@ while [ ! -f done ]; do sleep 0.05; done`
 		markerName = name
 	}
 	var replies []string
+	typeLine := func(line string) {
+		server.Run("send-keys", "-t", pane, "-l", line)
+		server.Run("send-keys", "-t", pane, "Enter")
+	}
 	for _, step := range launch.steps {
-		writeFile(step, "")
-		waitFor(step+" reply", func() bool { return exists(step + ".done") })
+		reply := step + ".done"
+		if launch.typed {
+			reply = step
+			typeLine(filepath.Base(step))
+		} else {
+			writeFile(step, "")
+		}
+		waitFor(step+" reply", func() bool { return exists(reply) })
 		if launch.replies {
-			data, err := os.ReadFile(filepath.Join(world, step+".done"))
+			data, err := os.ReadFile(filepath.Join(world, reply))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -441,7 +510,7 @@ while [ ! -f done ]; do sleep 0.05; done`
 		text := strings.ReplaceAll(strings.Join(replies, " | "), world, "<world>")
 		session += " replies=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).
 			ReplaceAllStringFunc(text, func(id string) string {
-				if id == "11111111-1111-4111-8111-111111111111" {
+				if id == "11111111-1111-4111-8111-111111111111" || strings.HasPrefix(id, "60000000-0000-4000-8000-") {
 					return id
 				}
 				return "<id>"
@@ -459,7 +528,9 @@ while [ ! -f done ]; do sleep 0.05; done`
 		request := regexp.MustCompile(`"panePid":[0-9]+`).ReplaceAllString(strings.ReplaceAll(string(data), world, "<world>"), `"panePid":"<pid>"`)
 		named = " named=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).ReplaceAllString(request, "<id>")
 	}
-	if launch.stop != "" {
+	if launch.stop != "" && launch.typed {
+		typeLine(filepath.Base(launch.stop))
+	} else if launch.stop != "" {
 		writeFile(launch.stop, "")
 	} else if launch.running {
 		server.Run("send-keys", "-t", pane, "-l", "exit")
