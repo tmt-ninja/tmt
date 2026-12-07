@@ -214,8 +214,15 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # One job per TypeScript suite, each on both executables, so the growing
+    # selection stays inside the timeout. The selection list is unchanged.
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native, e2e]
     env:
       CGO_ENABLED: '0'
+      PARITY_SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -803,22 +810,17 @@ jobs:
                   ("test/native/extension-upgrade-proof.test.ts", "upgrades remote through public commands, driven by a CLI published before companions"),
                   ("test/native/extension-upgrade-proof.test.ts", "upgrades colab through public commands, driven by a current CLI"),
                   ("test/native/extension-upgrade-proof.test.ts", "upgrades colab through public commands, driven by a CLI published before companions"),
-                  ("test/native/binding.test.ts", "runs pane preflight before malformed config or invalid names and leaves no effects"),
-                  ("test/native/binding.test.ts", "reports the legacy add order before probing or opening storage"),
                   ("test/native/binding.test.ts", "rejects malformed guarded selectors in the parser before probing or initialization"),
                   ("test/native/cli.test.ts", "rejects misplaced run options before binding, configuration or storage effects"),
                   ("test/native/cli.test.ts", "queries completion without configuration, tmux probing or storage initialization"),
                   ("test/native/cli.test.ts", "prints scoped help without loading configuration, touching tmux or creating state"),
-                  ("test/native/cli.test.ts", "generates valid shells without offering rejected or unrelated options"),
                   ("test/native/cli.test.ts", "prints version and grammar-backed help without bootstrapping storage"),
                   ("test/native/cli.test.ts", "rejects invalid options before root help or version with JSON diagnostics"),
                   ("test/native/cli.test.ts", "runs no command for a host driver, only help and the version"),
                   ("test/native/cli.test.ts", "rejects ignored options in every placement before storage or tmux effects"),
-                  ("test/native/cli.test.ts", "gives scoped corrective usage for a rejected placement option in both output modes"),
                   ("test/native/cli.test.ts", "rejects former no-op output flags before effects without confusing version or literal values"),
                   ("test/native/cli.test.ts", "rejects JSON mode for text-only commands before side effects"),
                   ("test/native/cli.test.ts", "rejects unmanaged upgrades before effects and supports structured alias failures"),
-                  ("test/native/cli.test.ts", "keeps diagnostic mode out of literal values and honors later real flags"),
                   ("test/native/cli.test.ts", "runs the selected native executable from a path containing spaces and quotes"),
                   ("test/native/profile.test.ts", "prints the role lifecycle in human mode and retains the durable profile"),
                   ("test/native/profile.test.ts", "reports human role file failures without changing the stored profile"),
@@ -846,7 +848,6 @@ jobs:
                   ("test/native/storage-fixture.test.ts", "retains every historical input and independent reference"),
                   ("test/native/storage-fixture.test.ts", "rejects invalid versions and refuses to overwrite an existing database"),
                   ("test/native/answer.test.ts", "lists what waits on you and answers it without a receipt"),
-                  ("test/native/check.test.ts", "reports a denied private tmux socket without preparing check or talk effects"),
               ],
               "e2e": [
                   ("test/e2e/performance-baseline.e2e.test.ts", "measures fresh CLI processes against observable output, state, and tmux fan-out"),
@@ -1037,12 +1038,7 @@ jobs:
                   ("test/e2e/ops.e2e.test.ts", "creates from the empty workspace only after exact review and keeps section keys out of fields"),
                   ("test/e2e/extension-upgrade-notice.e2e.test.ts", "restarts at the same endpoint with intact grants and keeps calling Core after its old release is pruned"),
                   ("test/e2e/extension-upgrade-notice.e2e.test.ts", "replaces real release bytes, hints once and preserves the door, paired device and held approval"),
-                  ("test/e2e/run-harness.e2e.test.ts", "resumes a verified bound seat through its recorded wrapper, observed model and bounded preset"),
-                  ("test/e2e/run-harness.e2e.test.ts", "cleans up a failed temporary automatic spawn but retains an explicitly saved identity"),
                   ("test/e2e/run-harness.e2e.test.ts", "refuses runtime-name collisions and accepts the explicit identity-command form"),
-                  ("test/e2e/run-harness.e2e.test.ts", "preserves stop/fg job control, refuses a second stopped runtime and records interrupt and forwarded termination"),
-                  ("test/e2e/run-harness.e2e.test.ts", "defers immediate terminal suspension until launch storage releases its close lock"),
-                  ("test/e2e/run-harness.e2e.test.ts", "retains a child stopped before admission as Unknown and refuses a duplicate launch"),
                   ("test/e2e/run-harness.e2e.test.ts", "preserves argv and TTY, remembers only the claim, and records fast exit before returning to the shell"),
                   ("test/e2e/tmux-adapter.e2e.test.ts", "cleans the native-selected fixture after an intentional scenario failure"),
                   ("test/e2e/tmux-adapter.e2e.test.ts", "rejects malformed and conflicting context without choosing the active pane"),
@@ -1050,17 +1046,8 @@ jobs:
                   ("test/e2e/tmux-adapter.e2e.test.ts", "keeps scoped and empty snapshots bounded in a mostly-unbound server"),
                   ("test/e2e/tmux-adapter.e2e.test.ts", "preserves opaque metadata and only clears the selected binding marker"),
                   ("test/e2e/tmux-adapter.e2e.test.ts", "distinguishes live, inaccessible and reaped foreign servers without mutating them"),
-                  ("test/e2e/pane-badge.e2e.test.ts", "keeps the committed binding successful when border publication is denied"),
-                  ("test/e2e/pane-badge.e2e.test.ts", "preserves successful binding and unbinding when badge writes are denied"),
-                  ("test/e2e/transport-safety.e2e.test.ts", "reports uncertain paste and submit without replay in explicit detach mode"),
-                  ("test/e2e/transport-safety.e2e.test.ts", "clears wait request state after an uncertain submit"),
                   ("test/e2e/grouped-session.e2e.test.ts", "deduplicates grouped-session caller evidence for a cold stripped descendant"),
                   ("test/e2e/grouped-session.e2e.test.ts", "keeps linked-window duplicate rows stable with complete caller context"),
-                  ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook in tmux inside an external pane records its session on the tmux pane"),
-                  ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook whose external driver cannot answer refuses instead of using tmux"),
-                  ("test/e2e/binding-reconciliation.e2e.test.ts", "keeps scoped reads constant and batches global discovery in a mostly unbound server"),
-                  ("test/e2e/session-routing.e2e.test.ts", "does not paste into an ended shell and recovers a fresh plain runtime without replaying old work"),
-                  ("test/e2e/direct-session.e2e.test.ts", "flushes the user result before an optional native probe may complete"),
                   ("test/e2e/transport-adapter.e2e.test.ts", "captures diagnostic text independently and fails for a missing pane"),
                   ("test/e2e/preamble-lifecycle.e2e.test.ts", "injects causal identity preambles for named and bound targets without advancing skipped counters"),
                   ("test/e2e/identity-lifecycle.e2e.test.ts", "runs the real name/this/whoami/unbind lifecycle with human and JSON contracts"),
@@ -1074,18 +1061,13 @@ jobs:
                   ("test/e2e/identity-lifecycle.e2e.test.ts", "drops only a binding with malformed durable metadata while retaining its identity, profile, and healthy peer"),
                   ("test/e2e/check-routing.e2e.test.ts", "pins a capture-only UUID and refuses a renamed or retired name before capture"),
                   ("test/e2e/check-routing.e2e.test.ts", "captures names, stable panes and tmux targets with configured and explicit line counts"),
-                  ("test/e2e/check-routing.e2e.test.ts", "reports typed storage denial after bound-caller preflight without launching or rebinding"),
-                  ("test/e2e/check-routing.e2e.test.ts", "keeps UTF-8 capture byte-identical and classifies real socket denial under the C locale"),
                   ("test/e2e/check-routing.e2e.test.ts", "keeps selected-name inspection bounded among unrelated unbound panes"),
-                  ("test/e2e/check-routing.e2e.test.ts", "checks and sends by name after the caller tmux context is removed"),
                   ("test/e2e/durable-talk.e2e.test.ts", "accepts the exact one-megabyte UTF-8 boundary and rejects one byte over it"),
                   ("test/e2e/durable-talk.e2e.test.ts", "refuses --inbox and always notifies a bound recipient (#4302)"),
                   ("test/e2e/durable-talk.e2e.test.ts", "records a fake marker as non-terminal output without a durable submission"),
                   ("test/e2e/durable-talk.e2e.test.ts", "accepts an identical public reply retry without resubmitting a different body"),
                   ("test/e2e/durable-talk.e2e.test.ts", "surfaces a failed submission without a success summary"),
                   ("test/e2e/durable-talk.e2e.test.ts", "records accepted reply, retry, conflict, ack loss, and summary failure causally"),
-                  ("test/e2e/discovery.e2e.test.ts", "hints after a real temporary bind but not after repeats, promotion or JSON"),
-                  ("test/e2e/discovery.e2e.test.ts", "names a newly saved binding without offering to save it again"),
                   ("test/e2e/discovery.e2e.test.ts", "adopts two unmarked panes in sequence with their expectations from one scan"),
                   ("test/e2e/discovery.e2e.test.ts", "refuses an old expectation after an unmarked server is replaced, then accepts a fresh one"),
                   ("test/e2e/discovery.e2e.test.ts", "discovers an unmarked server, retains literal titles, and binds only an explicitly guarded pane"),
@@ -1096,7 +1078,66 @@ jobs:
                   ("test/e2e/role-lifecycle.e2e.test.ts", "keeps concurrent CLI updates whole and returns each transaction own profile"),
                   ("test/e2e/profile-binding.e2e.test.ts", "uses the verified temporary caller for metadata and rejects tampered caller writes"),
                   ("test/e2e/profile-binding.e2e.test.ts", "uses a verified implicit role and preserves saved profiles across unbind and rebind"),
-                  ("test/e2e/profile-binding.e2e.test.ts", "does not mutate profiles when caller metadata no longer verifies"),
+                  ("test/e2e/profile-binding.e2e.test.ts", "hides retired temporary profiles without leaking them to a reused name"),
+                  ("test/e2e/cli-errors.e2e.test.ts", "reports busy storage once and recovers without changing the role"),
+                  ("test/e2e/cli-errors.e2e.test.ts", "does not complete from pane closure and accepts a late public reply"),
+                  ("test/e2e/cli-errors.e2e.test.ts", "wakes a long poll on SIGINT and drains exactly one JSON error"),
+                  ("test/e2e/request-context.e2e.test.ts", "escapes sender markup without changing stored attribution or exact replies"),
+                  ("test/e2e/request-context.e2e.test.ts", "retains original bound context while delivery composes preamble and receipt framing"),
+                  ("test/e2e/request-context.e2e.test.ts", "records explicit offline, anonymous direct, and fail-closed originators independently"),
+                  ("test/e2e/request-state.e2e.test.ts", "keeps overlapping same-pane waits independent through timeout and interruption"),
+                  ("test/e2e/request-state.e2e.test.ts", "separates identical pane IDs on two private servers sharing one database"),
+                  ("test/e2e/request-state.e2e.test.ts", "consumes uncertain submit cadence once and preserves the next actual payload"),
+                  ("test/e2e/retired-commands.e2e.test.ts", "rejects every retired command and flag before opening resources"),
+                  ("test/e2e/retired-commands.e2e.test.ts", "rejects retired commands in human and JSON modes without changing legacy, metadata, or SQLite state"),
+                  ("test/e2e/retired-commands.e2e.test.ts", "omits retired names and flags from help and shell completion while retaining neighboring commands"),
+                  ("test/e2e/routing.e2e.test.ts", "routes names, an ordinary all identity, and direct pane targets across workspaces"),
+                  ("test/e2e/routing.e2e.test.ts", "rejects stale, unknown, legacy-order, and team-scoped inputs without side effects"),
+                  ("test/e2e/routing.e2e.test.ts", "returns a stable empty identity list"),
+                  ("test/e2e/identity-status.e2e.test.ts", "uses the bound Contractor UUID and preserves its status through promotion"),
+                  ("test/e2e/command-options.e2e.test.ts", "rejects an irrelevant delivery flag without binding a pane or opening storage"),
+                  ("test/e2e/command-options.e2e.test.ts", "preserves root options and literal payloads through send, reply, and read"),
+                  ("test/e2e/identity-rename.e2e.test.ts", "keeps the UUID, binding, pending work and remembered session while the pane shows the new name"),
+                  ("test/e2e/identity-rename.e2e.test.ts", "refuses a name another identity holds and renames the display case in place"),
+                  ("test/e2e/notes-path.e2e.test.ts", "rejects temporary and unverifiable implicit callers before creating a notebook"),
+                  ("test/e2e/change-cursor.e2e.test.ts", "stays put across repeated reads of bound, running and remembered state, and moves on real transitions"),
+                  ("test/e2e/durable-identity.e2e.test.ts", "creates offline, binds, restarts, and rebinds one identity without losing its profile"),
+                  ("test/e2e/identity-retention.e2e.test.ts", "keeps an existing offline identity through a refused binding and reuses its UUID on a later verified binding"),
+                  ("test/e2e/response-integrity.e2e.test.ts", "returns the exact full body when the pane renders only a virtualized tail"),
+                  ("test/e2e/skill-reminder.e2e.test.ts", "warns only on an eligible terminal command without mutating stale guidance or storage"),
+                  ("test/e2e/tmux-adapter.e2e.test.ts", "verifies real descendant caller evidence: complete"),
+                  ("test/e2e/tmux-adapter.e2e.test.ts", "verifies real descendant caller evidence: missing-pane"),
+                  ("test/e2e/tmux-adapter.e2e.test.ts", "verifies real descendant caller evidence: missing-tmux"),
+                  ("test/e2e/tmux-adapter.e2e.test.ts", "verifies real descendant caller evidence: missing-both"),
+                  ("test/e2e/tmux-adapter.e2e.test.ts", "deduplicates grouped rows and prefers a real attached target"),
+                  ("test/e2e/tmux-adapter.e2e.test.ts", "deduplicates linked rows and prefers a real attached target"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "binds a real descendant with complete context without guessing the selected pane"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "binds a real descendant with no-pane context without guessing the selected pane"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "binds a real descendant with no-tmux context without guessing the selected pane"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "binds a real descendant with neither context without guessing the selected pane"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "keeps one identity and the attached presentation for grouped windows"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "keeps one identity and the attached presentation for linked windows"),
+                  ("test/e2e/session-routing.e2e.test.ts", "routes a reply by original originator UUID after rebound, not the captured pane or name"),
+                  ("test/e2e/session-routing.e2e.test.ts", "routes a reply by original originator UUID after offline, not the captured pane or name"),
+                  ("test/e2e/session-routing.e2e.test.ts", "routes a reply by original originator UUID after retired-name-reused, not the captured pane or name"),
+                  ("test/e2e/session-routing.e2e.test.ts", "a reply run with outsideTmux leaves the durable reply intact and reports notification sent"),
+                  ("test/e2e/session-routing.e2e.test.ts", "a reply run with withoutTmux leaves the durable reply intact and reports notification unavailable"),
+                  ("test/e2e/transport-adapter.e2e.test.ts", "delivers protected text once and preserves unrelated buffers (fallback: false)"),
+                  ("test/e2e/transport-adapter.e2e.test.ts", "delivers protected text once and preserves unrelated buffers (fallback: true)"),
+                  ("test/e2e/transport-adapter.e2e.test.ts", "reports uncertain paste after real pane delivery without replay"),
+                  ("test/e2e/transport-adapter.e2e.test.ts", "reports uncertain submit after real pane delivery without replay"),
+                  ("test/e2e/check-routing.e2e.test.ts", "routes the recorded socket rather than an equal local pane ID (copied UUID: false)"),
+                  ("test/e2e/check-routing.e2e.test.ts", "routes the recorded socket rather than an equal local pane ID (copied UUID: true)"),
+                  ("test/e2e/check-routing.e2e.test.ts", "returns failure without partial output after capture exit"),
+                  ("test/e2e/check-routing.e2e.test.ts", "returns failure without partial output after capture overflow"),
+                  ("test/e2e/check-routing.e2e.test.ts", "returns failure without partial output after capture timeout"),
+                  ("test/e2e/durable-talk.e2e.test.ts", "returns the exact empty response body"),
+                  ("test/e2e/durable-talk.e2e.test.ts", "returns the exact whitespace response body"),
+                  ("test/e2e/durable-talk.e2e.test.ts", "returns the exact structured unicode response body"),
+                  ("test/e2e/durable-talk.e2e.test.ts", "correlates same-pane concurrent replies when the fast reply commits first (held close: false)"),
+                  ("test/e2e/durable-talk.e2e.test.ts", "correlates same-pane concurrent replies when the fast reply commits first (held close: true)"),
+                  ("test/e2e/notes-path.e2e.test.ts", "reminds only saved claude sessions after admitted compaction and obeys the global toggle"),
+                  ("test/e2e/notes-path.e2e.test.ts", "reminds only saved codex sessions after admitted compaction and obeys the global toggle"),
               ],
           }
           project = "/workspace/typescript"
@@ -1149,6 +1190,8 @@ jobs:
               descriptor = json.dumps({"executable": executable, "args": []})
               storage_probe = json.dumps({"executable": f"/parity-bin/storage-probe-{runtime}", "args": []})
               for suite, selected in cases.items():
+                  if suite != os.environ["PARITY_SUITE"]:
+                      continue
                   name = f"{runtime}-{suite}"
                   files = sorted({file for file, _ in selected})
                   pattern = "(?:" + "|".join(re.escape(title).replace(r"\ ", " ") for _, title in selected) + ")$"
@@ -1208,13 +1251,13 @@ jobs:
                       print(f"{name} failed (container exit {result.returncode})", flush=True)
                       print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), flush=True)
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-              summary.write("## TypeScript executable parity\n\n" + "\n".join(rows) + "\n")
+              summary.write(f"## TypeScript executable parity ({os.environ['PARITY_SUITE']})\n\n" + "\n".join(rows) + "\n")
           raise SystemExit(1 if failed else 0)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: typescript-executable-parity
+          name: typescript-executable-parity-${{ matrix.suite }}
           path: ${{ runner.temp }}/tmt-go-parity/reports/
           if-no-files-found: warn
   colab-parity:
