@@ -4681,11 +4681,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   admission. Match native `verified_digest_launch` for built-in PTY and
   remaining exact owned/continuation states, reusing CLI-29b caller
   evidence and CLI-29c consented BeforeDigest capture follow-ups.
-- [ ] `CLI-49g`. Remaining exact Digest launch refusal diagnostics.
-  Compare the Claude, Codex and Agy worker and parent probes with native
-  `verified_digest_launch` and `continuation_refusal`. Wire only proved
-  caller/config/host/pane/storage/process, owner and continuation failures
-  into the existing typed report and launch row. Keep claims unchanged.
+- [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
+  Codex and Agy worker and parent probes report proved failures through
+  the existing typed report and launch row, keeping claim authority.
+  Off-tmux Agy launch admission is tracked in CLI-49f. Pi uses per-launch
+  lifecycle hooks, so both runtimes reject it for `__digest-hook` and
+  `__focus-hook`, including worker mode (native `grammar.rs:63-77,165-170`,
+  `descriptor.rs:41-49,149-156`, and `drivers/pi.rs:707-720`;
+  `TestDigestHookGrammarRejectsInvalidSourcesAndBudgets`). Its idle
+  delivery is paired under CLI-20.
   Agy's post-continuation snapshot now names definite binding, session,
   remembered selection and endpoint refusals in native order
   (`provider_hook_command.rs:1244-1278`); unrelated or ambiguous drift
@@ -5062,9 +5066,6 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     (`provider_hook_command.rs:1157-1285,2197-2260`). Fakes pin phase order
     and refusal, with a private Go/Rust pair for continued rows and claim
     (`TestCodexAwaitingDigestContinuationMatchesNative`, hosted gate).
-  Handoff:
-  go-1/next-wip, remaining caller, process and continuation diagnostics
-  still open. Focused checks only.
   - [x] Claude tmux awaiting-session continuation writer and fresh recheck.
     Full Digest verifies the same runtime and exact owner, opens and
     closes the bounded writer, then checks the freshly committed binding,

@@ -348,7 +348,10 @@ func TestDigestHookGrammarRejectsInvalidSourcesAndBudgets(t *testing.T) {
 	reject("__digest-hook", "claude", "--launch", "{}", "--activity-only")
 	reject("__digest-hook", "claude", "--discover-launch", "--activity-only")
 	reject("__digest-hook", "gemini", "--discover-launch")
-	reject("__digest-hook", "pi", "--discover-launch")
+	for _, command := range []string{"__digest-hook", "__focus-hook"} {
+		reject(command, "pi", "--discover-launch")
+		reject(command, "pi", "--discover-launch", "--worker", "--work-budget-ms", "999")
+	}
 	reject("__digest-hook", "codex", "--discover-launch", "--work-budget-ms", "1")
 	for _, budget := range []string{"", "-1", "+1", "1.5", "1s", "2001", "18446744073709551616"} {
 		reject("__digest-hook", "codex", "--discover-launch", "--worker", "--work-budget-ms="+budget)
