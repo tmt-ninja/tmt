@@ -1137,6 +1137,9 @@ jobs:
                   ("test/e2e/discovery.e2e.test.ts", "names a newly saved binding without offering to save it again"),
                   ("test/e2e/binding-reconciliation.e2e.test.ts", "keeps scoped reads constant and batches global discovery in a mostly unbound server"),
                   ("test/e2e/check-routing.e2e.test.ts", "reports typed storage denial after bound-caller preflight without launching or rebinding"),
+                  ("test/e2e/request-context.e2e.test.ts", "retains original bound context while delivery composes preamble and receipt framing"),
+                  ("test/e2e/request-context.e2e.test.ts", "records explicit offline, anonymous direct, and fail-closed originators independently"),
+                  ("test/e2e/routing.e2e.test.ts", "rejects stale, unknown, legacy-order, and team-scoped inputs without side effects"),
               ],
           }
           project = "/workspace/typescript"
