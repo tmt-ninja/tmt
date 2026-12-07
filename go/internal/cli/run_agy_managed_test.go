@@ -4085,7 +4085,43 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 	if working.phase != "working" || working.rows != "[]" {
 		t.Fatalf("tool fixture must start in Working: %+v", working)
 	}
-	if got := run("tool-foreign"); got != working {
+	var evidence strings.Builder
+	if scoped {
+		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+		diagnostic := func() string {
+			t.Helper()
+			var row string
+			if err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail) FROM launch_observations`).Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		captureRows := func() string {
+			t.Helper()
+			var row string
+			if err := db.QueryRowContext(ctx, `SELECT json_array(
+				json((SELECT json_group_array(json_array(id,session_id,closed_ms)) FROM
+					(SELECT id,session_id,closed_ms FROM capture_batches ORDER BY id))),
+				(SELECT count(*) FROM hook_capture_receipts),
+				(SELECT count(*) FROM recent_responses))`).Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		baseline := captureRows()
+		const empty = `["admitted",null,null,null]`
+		const notCurrent = `["admitted","input","not_admitted","stopped:unknown:not_current"]`
+		for _, tc := range []struct{ stage, want string }{
+			{"managed-forged-tool-foreign", empty},
+			{"tool-foreign", notCurrent},
+		} {
+			if got := run(tc.stage); got != working || captureRows() != baseline || diagnostic() != tc.want {
+				t.Fatalf("%s changed the tool/capture state or diagnostic = %s, want %s", tc.stage, diagnostic(), tc.want)
+			}
+			evidence.WriteString(tc.want + "\n")
+		}
+		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+	} else if got := run("tool-foreign"); got != working {
 		t.Fatalf("foreign tool event changed managed state: %+v", got)
 	}
 	if !native && scoped {
@@ -4120,7 +4156,6 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 		!strings.Contains(recovered.rows, "Next question?") || strings.Contains(recovered.rows, "First question?") {
 		t.Fatalf("form recovery changed the waiting period or kept stale form rows: %+v", recovered)
 	}
-	var evidence strings.Builder
 	for _, state := range []toolState{waiting, sent, finished, failed, recovered} {
 		evidence.WriteString(state.phase + "\n" + state.rows + "\n")
 	}

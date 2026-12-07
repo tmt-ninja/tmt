@@ -92,7 +92,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			if managedStop {
 				app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
 			} else {
-				recordAgyPromptNote(ctx, root, *launch, true)
+				recordAgyMainEventNote(ctx, root, *launch, true)
 			}
 		}
 		return hookReport{}
@@ -135,7 +135,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			if managedStop {
 				app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
 			} else {
-				recordAgyPromptNote(ctx, root, *launch, true)
+				recordAgyMainEventNote(ctx, root, *launch, true)
 			}
 		}
 		return hookReport{}
@@ -304,7 +304,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	if isPrompt {
 		if managedAgySessionMismatch(binding.Session, owner, incarnation, prompt.Session) {
-			recordAgyPromptNote(ctx, root, *launch, false)
+			recordAgyMainEventNote(ctx, root, *launch, false)
 			return hookReport{}
 		}
 		if owner != nil && binding.Session.ProviderSessionID == nil {
@@ -333,6 +333,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
 	}
 	if isTool {
+		if tool.Form != nil && managedAgySessionMismatch(binding.Session, owner, incarnation, tool.Session) {
+			recordAgyMainEventNote(ctx, root, *launch, false)
+			return hookReport{}
+		}
 		recordAgyToolActivity(ctx, store, *target, owner, incarnation, tool)
 		return hookReport{}
 	}
@@ -969,8 +973,8 @@ func agyBindingRole(body []byte) bool {
 }
 
 // Native observe_main_event and observe_bound_main_event_with note Unbound or
-// NotCurrent directly. Prompt diagnostics use the ordinary hook wait.
-func recordAgyPromptNote(ctx context.Context, root home.Root, launch hookCoordinates, unbound bool) {
+// NotCurrent directly. Main-event diagnostics use the ordinary hook wait.
+func recordAgyMainEventNote(ctx context.Context, root home.Root, launch hookCoordinates, unbound bool) {
 	if !proveHookLearningOwner(ctx, launch.Owner) {
 		return
 	}

@@ -2831,6 +2831,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     Go proves the live launcher on the callback's ancestry, then rechecks
     the sole Working session, binding, owner and runtime in the direct
     writer transaction. Forged owners and launch or activity drift refuse.
+  - [x] Match managed PreToolUse approval-form NotCurrent. After the exact
+    live endpoint, runtime and owner proof, an approval form for another
+    session records native `stopped:unknown:not_current` directly
+    (`provider_hook_command.rs:2605-2620,2661-2662`). The tmux and PTY tool
+    pairs pin the note, empty provider output, and unchanged activity,
+    forms, batches, receipts and finals. A forged owner writes no note.
   Other prompt refusals, budget expiry and broader supervision remain open.
 - [x] `CLI-29f`. Agy stale pane-start fences (go-3, closed 12-07).
   Independent Stop adoption has a separate recorded divergence pinned by

@@ -305,10 +305,10 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","hookEventName":"Mystery"}`
 		case "tool-post", "managed-forged-tool-post", "tool-post-launch-drift", "tool-post-activity-drift":
 			body = `{"conversationId":"` + session + `","hookEventName":"PostToolUse","toolCall":null}`
-		case "tool-idle", "tool-foreign", "tool-pre", "tool-replay", "tool-form-failure", "tool-recover", "managed-forged-tool":
+		case "tool-idle", "tool-foreign", "tool-pre", "tool-replay", "tool-form-failure", "tool-recover", "managed-forged-tool", "managed-forged-tool-foreign":
 			thread, id, question := session, "tool-one", "First question?"
 			switch kind {
-			case "tool-foreign":
+			case "tool-foreign", "managed-forged-tool-foreign":
 				thread = "foreign-thread"
 			case "tool-replay":
 				question = "Different replay?"
