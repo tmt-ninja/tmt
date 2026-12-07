@@ -2064,11 +2064,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   probe on this path) and answers a confirmed socket denial with
   TMUX_PERMISSION_DENIED (`binding_error.rs` socket_failure), after the
   helper exists.
-  Divergence for the final gap review (Ben decides), wording: for that
-  failed probe native's message is the tmux error's own text
-  (`binding_error.rs` endpoint_failure :35-40), Go's is the fixed "Could
-  not verify the recipient's tmux endpoint." in `check` and talk alike;
-  the code, exit status and suggestion match.
+  The message is native's host error text (`binding_error.rs`
+  endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,
+  "Could not execute tmux operation (tmux exit N | ETIMEDOUT | …)."), in
+  place of Go's fixed sentence; a both-arm pair on the hidden-socket case
+  compares the whole failure document. Separate finding, open, owner go-2
+  to scope: a member whose pane is gone gets RECONCILIATION_FAILED exit 1
+  from Go's `check` (ProbeBinding answers Unknown without an error) where
+  native reconciles the binding as lost and answers NAME_NOT_FOUND exit 3.
   Divergence for the final gap review (Ben decides): native's failed-probe
   arm is probe_death (tmux/mod.rs:640, :653, :675, :835-843), Dead on ESRCH
   for the recorded server PID alone and Unknown otherwise. Go's probe
