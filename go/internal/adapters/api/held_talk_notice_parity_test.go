@@ -1,7 +1,9 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -94,4 +96,75 @@ func TestHeldTalkKeepsAWaiterlessNoticeAndHoldsItsResultLikeNative(t *testing.T)
 		answers[w.rt.name] = d.got
 	})
 	compareDigestPair(t, "held talk notice", answers)
+}
+
+// TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative pairs the
+// idle flush talk gives its recipient's backlog before storing its own
+// request, native cli talk_command/preparation.rs:236-259: the flush's
+// failure is a warning on stderr and never refuses the sender's request. The
+// fixture is digest-delivery.test.ts "diagnoses a target checklist error
+// without rejecting a new talk from its sender": a claimed checklist row the
+// decoder refuses (created_at_ms -1, verbatim SQL). Storage only.
+func TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative(t *testing.T) {
+	answers := map[string][]string{}
+	const checklist, token = "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		// The sender is named so that talk needs no caller pane: this world
+		// refuses every tmux call.
+		target, sender := w.identity("Worker"), w.identity("Sender")
+		d := &digestPairWorld{w: w, names: strings.NewReplacer(target, "<worker>", sender, "<sender>", w.root, "<root>")}
+		// Fault injection is isolated to the target's old checklist decoder;
+		// the pragma and the insert share one connection.
+		db, err := sql.Open("sqlite", w.database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := db.Conn(w.ctx)
+		if err == nil {
+			_, err = conn.ExecContext(w.ctx, "PRAGMA ignore_check_constraints = ON")
+		}
+		if err == nil {
+			_, err = conn.ExecContext(w.ctx, `INSERT INTO focus_checklists
+           (id,identity_id,attempt_token,through_sequence,state,created_at_ms)
+           VALUES(?,?,?,1,'claimed',-1)`, checklist, target, token)
+		}
+		if conn != nil {
+			err = errors.Join(err, conn.Close())
+		}
+		if err = errors.Join(err, db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		before := fmt.Sprint(w.everyTable()["focus_checklists"])
+		talk := w.runCli(nil, "talk", "Worker", "Independent new request", "--identity", "Sender", "--detach", "--json")
+		var queued struct{ RequestID, Status, Notification string }
+		if talk.ExitCode != 0 || json.Unmarshal(talk.Stdout, &queued) != nil || queued.Status != "queued" || queued.Notification != "not_attempted" {
+			t.Fatalf("talk = %d %q %q", talk.ExitCode, talk.Stdout, talk.Stderr)
+		}
+		if !strings.Contains(string(talk.Stderr), "Could not flush Digest checklist for "+target) {
+			t.Fatalf("talk did not diagnose the recipient's checklist: %q", talk.Stderr)
+		}
+		mask := strings.NewReplacer(queued.RequestID, "<request>")
+		// The warning names the checklist's owner; what follows the second
+		// colon is each runtime's own storage error text and is logged, not
+		// compared.
+		warning, detail, _ := strings.Cut(d.mask(string(talk.Stderr)), ">: ")
+		t.Logf("%s flush detail: %s", w.rt.name, strings.TrimSpace(detail))
+		d.got = append(d.got, "stdout -> "+mask.Replace(d.mask(string(talk.Stdout))), "stderr -> "+warning+">: <detail>",
+			fmt.Sprintf("stderr lines -> %d", strings.Count(string(talk.Stderr), "\n")))
+		var stored []string
+		for _, row := range w.everyTable()["request_attempts"] {
+			if row["request_id"] == queued.RequestID {
+				stored = append(stored, fmt.Sprintf("%v %v", row["message_text"], row["status"]))
+			}
+		}
+		d.got = append(d.got, "request -> "+strings.Join(stored, "; "))
+		if len(stored) != 1 || stored[0] != "Independent new request queued" {
+			t.Fatalf("the new request was not queued: %v", stored)
+		}
+		if after := fmt.Sprint(w.everyTable()["focus_checklists"]); after != before {
+			t.Fatalf("talk changed the recipient's checklist: %s to %s", before, after)
+		}
+		answers[w.rt.name] = d.got
+	})
+	compareDigestPair(t, "talk checklist warning", answers)
 }
