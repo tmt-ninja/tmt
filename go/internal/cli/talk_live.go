@@ -591,10 +591,7 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		case channel.SendUncertain:
 			return ports.DeliveryUncertain, nil
 		}
-		code, message := claudeTalkFault(result.Fault)
-		failure := report.observerFailure(code, message, 1)
-		failure.Request.DeliveryState = "not_delivered"
-		return ports.DeliveryNotStarted, failure
+		return ports.DeliveryNotStarted, talkChannelFailure(report, result.Fault, nil)
 	}
 	delivered, handled, err := app.live.tryCodexChannel(sendCtx, plan.root, target, frame)
 	var claudeFault channel.SendFault
@@ -674,21 +671,15 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if target.Binding == nil && !handled && app.live.deliver != nil {
 		return delivered, paneRouteFailure(report, delivered, err)
 	}
-	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
 	var codexRefusal codexChannelRefusal
 	if errors.As(err, &codexRefusal) {
-		// Native talk_command.rs :460-467 with ChannelFault::error_code:
-		// NotReady, Unreachable and Stale name the channel; every other
-		// refusal (archived thread, mismatched or unverifiable record) is
-		// DELIVERY_PREPARATION_FAILED. Native talk has no
-		// DELIVERY_CHANNEL_UNAVAILABLE.
-		code, message := claudeTalkFault(codexRefusal.fault)
-		failure = report.observerFailure(code, message, 1)
+		// Native talk has no DELIVERY_CHANNEL_UNAVAILABLE.
+		return delivered, talkChannelFailure(report, codexRefusal.fault, nil)
 	}
 	if claudeFault != "" {
-		code, message := claudeTalkFault(claudeFault)
-		failure = report.observerFailure(code, message, 1)
+		return delivered, talkChannelFailure(report, claudeFault, nil)
 	}
+	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
 	failure.Request.DeliveryState = "not_delivered"
 	return delivered, failure
 }
@@ -724,14 +715,13 @@ func talkPasteRefusal(report *talkReport, err error) *output.Failure {
 	if !errors.Is(err, delivery.ErrChannelEvidence) {
 		return nil
 	}
-	message := "Nothing was sent and nothing was pasted."
 	var evidence *channel.EvidenceError
-	if errors.As(err, &evidence) {
-		message = evidence.Error() + " " + message
+	if !errors.As(err, &evidence) {
+		// A channel directory that cannot be read is unknown, never "no
+		// enrollment" (native guarded_paste).
+		evidence = &channel.EvidenceError{Fault: channel.ChannelUnverifiable}
 	}
-	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", message, 1)
-	failure.Request.DeliveryState = "not_delivered"
-	return failure
+	return talkChannelFailure(report, evidence.Fault, evidence)
 }
 
 func (app application) afterTalkInput(ctx context.Context, plan talkPlan, prepared core.PreparedRequest, report talkReport,
@@ -752,17 +742,34 @@ func (app application) afterTalkInput(ctx context.Context, plan talkPlan, prepar
 	return app.observeTalk(ctx, plan, prepared, report, deadline)
 }
 
-func claudeTalkFault(fault channel.SendFault) (code, message string) {
-	switch fault {
-	case channel.ChannelNotReady:
-		return "CHANNEL_NOT_READY", "The session opted into a message channel that is not ready. Nothing was sent and nothing was pasted."
-	case channel.ChannelUnreachable:
-		return "CHANNEL_UNREACHABLE", "The session opted into a message channel that is not reachable. Nothing was sent and nothing was pasted."
-	case channel.ChannelStale:
-		return "CHANNEL_ENROLLMENT_ENDED", "The session's message-channel enrollment belongs to a launch that has ended. Nothing was sent and nothing was pasted."
-	default:
-		return "DELIVERY_PREPARATION_FAILED", "The recipient's message channel refused delivery. Nothing was sent and nothing was pasted."
+// talkChannelFailure is native talk's failure when channel evidence or a
+// runtime channel stops a request (one owner for every route):
+//   - pane evidence, or a send fault NotReady, Unreachable or Stale, is
+//     Delivery::ChannelUnavailable (talk_command.rs :460-467, or :349-351 for
+//     a raw pane): fault.error_code(), nothing_pasted(evidence) and "Check
+//     the session…" before the inspection (the raw pane gives the
+//     inspection alone); no delivery state;
+//   - every other send fault is Delivery::Unavailable (delivery.rs
+//     runtime_failure): unverified_delivery (:172-180).
+func talkChannelFailure(report *talkReport, fault channel.SendFault, evidence *channel.EvidenceError) *output.Failure {
+	if evidence == nil {
+		switch fault {
+		case channel.ChannelNotReady, channel.ChannelUnreachable, channel.ChannelStale:
+			evidence = &channel.EvidenceError{Fault: fault}
+		default:
+			failure := report.observerFailure("DELIVERY_PREPARATION_FAILED",
+				"Recipient readiness could not be verified; the request was not delivered live and stays queued.", 1)
+			failure.Request.DeliveryState = "not_delivered"
+			failure.Suggestion = report.recipientRecovery() + " " + report.inspection()
+			return failure
+		}
 	}
+	failure := report.observerFailure(evidence.Fault.ErrorCode(), evidence.Message()+" Nothing was sent and nothing was pasted.", 1)
+	failure.Suggestion = report.inspection()
+	if report.Identity != nil {
+		failure.Suggestion = "Check the session, then retry later; the request stays queued. " + failure.Suggestion
+	}
+	return failure
 }
 
 // sendHostTalkFrame is native delivery.rs send_messages for a binding on the
@@ -829,9 +836,8 @@ func hostTalkRefusal(report *talkReport, identity core.Identity, binding core.Bi
 		failure = report.observerFailure(code, name+" is running a plain program ("+program+"), not an AI agent; a message pasted there would run as a command. Nothing was sent.", 1)
 		retry = "Nothing was pasted; the request stays queued until an AI agent binds there. "
 	default:
-		failure = report.observerFailure("DELIVERY_PREPARATION_FAILED", "Recipient readiness could not be verified; the request was not delivered live and stays queued.", 1)
-		failure.Request.DeliveryState = "not_delivered"
-		return failure
+		// Native Delivery::Unavailable: unverified_delivery.
+		return talkChannelFailure(report, "", nil)
 	}
 	failure.Suggestion = retry + failure.Suggestion
 	return failure

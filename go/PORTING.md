@@ -2374,6 +2374,27 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     oversized external fallback, and independent Claude/Codex prompt expansion.
   - [x] Named non-tmux idle flush permits an absent owner and a live runtime on an ended or legacy unknown/ended row after a complete chain proves pane ancestry, per native `process/runtime.rs:153–196`. The idle claim compares the unchanged saved row, and the separate Stop fence still requires a running row and recorded owner.
   - [x] Named non-tmux idle readiness and its claim fence use decoded, exact remembered activity regardless of usage staleness or resume-pending, following native `digest.rs:625–655`. Token estimates keep usage freshness. The existing tmux reader and Stop fence keep their prior admission.
+- [ ] Talk failure texts outside the channel shapes (next item, core-opus).
+  `talkChannelFailure` (talk_live.go) now gives native's two channel
+  refusals exactly: ChannelUnavailable (fault.error_code(),
+  EvidenceError::message + " Nothing was sent and nothing was pasted.",
+  "Check the session, then retry later; the request stays queued. " +
+  inspection(), no delivery state; a raw pane gets inspection() alone) and
+  unverified_delivery (recipient_recovery() + " " + inspection(),
+  not_delivered), with talkReport.inspection/recipientRecovery ported for
+  the bound/raw-pane form only (talk_command.rs :126-180). Still on
+  observerFailure's "Inspect with '<tmt> result <id> --json'. Do not resend
+  solely because the observer ended." where native uses inspection() or its
+  own suggestion: talk_live.go binding-changed and no-verified-attempt
+  (:382, :503, :507), delivery-state (:524), the readiness refusal passed
+  through at :597, "No message was delivered live." (:602, :634), the
+  uncertain pane (:686), hostTalkRefusal's MEMBER_PAUSED, MEMBER_ENDED,
+  DELIVERY_AWAITING_APPROVAL and RECIPIENT_NOT_AGENT (retry prefix plus
+  Go's inspection), REQUEST_STATE_ERROR sites (talk_live.go :343, :356,
+  :361, :460, :486; talk_passthrough.go :22, :39; talk.go :703),
+  CLEANUP_ERROR (talk.go :688), INTERRUPTED and TIMEOUT (talk.go :716,
+  :723); and inspection()'s unbound and inbox forms. Pair
+  `TestTalkToExternalHostTargetMatchesNative` covers both channel shapes.
 - [x] `CLI-15` Removed with native's Remote relay (#7263, Step 0): `talk --remote`, its
   parse rules and `adapters/remotemsg` are gone; `--remote` is an unexpected argument.
 - [x] `CLI-16` Scope `talk --room` to the selected member and recheck membership in the request writer.
