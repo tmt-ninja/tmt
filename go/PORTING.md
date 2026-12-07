@@ -3360,8 +3360,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `__hook` and `__digest-hook` (clap invalid-value text), paired in
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Codex hook paths name their committed observation's server (2a530ac828,
-  paired by 4227fa1a23). Open: Agy tool activity names none (its storage
-  reports only waitingSince). `__hook --caller-session` is native
+  paired by 4227fa1a23). Agy tool activity (go-5, 12-07) follows native
+  observe_bound_main_event_with (provider_hook_command.rs:2606-2663,
+  2755-2758, 2934-2936): storage `ObserveAgyToolActivity` returns
+  `ports.AgyToolActivityOutcome`, an admitted event names the binding's
+  server whether or not it changed anything, an event that is not current
+  names none without failing, and a write that does not commit or a fence
+  that moved after the target was read (`errAgyActivityFence`) is the
+  hook's Err (`noteAgyToolActivity`,
+  `TestAgyToolActivityNamesItsServerOnlyWhenAdmittedLikeNative`,
+  `TestAgyToolActivityReturnsOnlyExactWaitingPeriod`). Open: the paired
+  worker rows (committed, no-op, not current) are not written yet; and Go
+  checks the fence when it reads, so a no-op event whose fence moved is an
+  error where native writes nothing and returns Ok (:2910), because the
+  target carries only a preferences fingerprint, not the snapshot's driver
+  state. `ObserveAgyPreInvocation` still answers a moved fence with a
+  silent refusal; its native comparison is a separate row.
+  `__hook --caller-session` is native
   caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
   on the tmux, approved external and built-in hosts, and `add`/`name` run
   native complete_binding plus the Bound session completion
