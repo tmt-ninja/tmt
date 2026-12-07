@@ -7325,6 +7325,22 @@ both runtimes after receiving sync was added.
   literal: the binding mutation documents, `x show` detail, `x ack` all,
   `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
   nested order below the top level of the matched ones.
+- [ ] `extension rm` failure and question shapes (go-4; sweep of tmt-cli
+  `extension_install_command.rs`). Three differences, each visible to a
+  user, ported. (1) Native passes a failed command removal and a failed
+  read of the owned skills through `failure()` (:199-221), which appends
+  " Inspect with: tmt extension ls" and exits 130 for an interrupt; Go
+  printed the bare error with exit 1. (2) The remove question lists each
+  skill's targets in turn (`owned_by`, `skill_installation/owned.rs`
+  :946-961, joined at :513-521); Go sorted every target together, which
+  differs once an extension owns several skills in several roots. (3) A
+  default prefix that cannot be found is EXTENSION_INSTALL_FAILED from
+  native's shared `prefix()` (:155-162); Go's rm said
+  EXTENSION_UNINSTALL_FAILED. Unit
+  `TestExtensionRemoveFollowsNativeFailureAndQuestionShapes` on the three
+  pure helpers; the command itself is not run on a seat's host. The
+  existing `TestExtensionRemoveConsentAndOwnedSkills` holds the question
+  for one root, where both orders agree. Open until a run is green.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

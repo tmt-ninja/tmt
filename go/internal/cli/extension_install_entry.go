@@ -403,13 +403,10 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	// does, including the agent skills the extension owns.
 	question := "Remove the " + name + " extension's commands (releases and data are kept)"
 	if flavor.NativeCompatible {
-		prefix = inv.options["prefix"]
-		if !inv.has("prefix") {
-			var err error
-			prefix, err = defaultInstallPrefix()
-			if err != nil {
-				return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
-			}
+		var failure *output.Failure
+		prefix, failure = extensionRemovePrefix(inv, defaultInstallPrefix)
+		if failure != nil {
+			return publish(stdout, stderr, failure, inv.json)
 		}
 	}
 	var root home.Root
@@ -427,7 +424,7 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 		var err error
 		owners, err = skills.ReadOwners(root.Dir)
 		if err != nil {
-			return fail("EXTENSION_SKILLS_FAILED", err.Error())
+			return publish(stdout, stderr, extensionCommandFailure("EXTENSION_SKILLS_FAILED", err), inv.json)
 		}
 	}
 	affects := extensionAffects(prefix, name, "")
@@ -441,7 +438,7 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	}
 	changed, err := install.DeactivateExtension(ctx, name, prefix)
 	if err != nil {
-		return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
+		return publish(stdout, stderr, extensionCommandFailure("EXTENSION_UNINSTALL_FAILED", err), inv.json)
 	}
 	removed := install.OwnedRemoval{Removed: []string{}, Kept: []string{}}
 	if flavor.NativeCompatible {
@@ -455,20 +452,49 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	return publish(stdout, stderr, report, inv.json)
 }
 
+// extensionRemovePrefix is the prefix of native's Uninstall arm. Its shared
+// prefix() helper (extension_install_command.rs :155-162) reports a default
+// prefix that cannot be found as EXTENSION_INSTALL_FAILED for every command.
+func extensionRemovePrefix(inv invocation, defaultPrefix func() (string, error)) (string, *output.Failure) {
+	if inv.has("prefix") {
+		return inv.options["prefix"], nil
+	}
+	prefix, err := defaultPrefix()
+	if err != nil {
+		return "", bindingFailure("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+	}
+	return prefix, nil
+}
+
+// extensionCommandFailure is native failure() (:199-221) for an error that
+// names neither a required CLI nor a repair: the inspection advice is
+// appended and an interrupt exits 130.
+func extensionCommandFailure(code string, err error) *output.Failure {
+	status := 1
+	if errors.Is(err, context.Canceled) {
+		status = 130
+	}
+	return bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
+}
+
+// extensionOwnedSkillsWarning lists each skill's targets in turn, as native
+// joins owned_by's map (owned.rs :946-961: names in order, each name's
+// targets sorted and unique; extension_install_command.rs :513-521).
 func extensionOwnedSkillsWarning(owners map[string]skills.OwnerRecord, owner string) string {
 	var names, targets []string
 	for _, name := range slices.Sorted(maps.Keys(owners)) {
 		record := owners[name]
 		if record.Owner == owner {
 			names = append(names, name)
-			targets = append(targets, record.Targets...)
+			own := slices.Clone(record.Targets)
+			slices.Sort(own)
+			targets = append(targets, slices.Compact(own)...)
 		}
 	}
 	if len(names) == 0 {
 		return ""
 	}
-	slices.Sort(targets)
-	return " and its agent skills " + strings.Join(names, ", ") + " from " + strings.Join(slices.Compact(targets), ", ")
+	return " and its agent skills " + strings.Join(names, ", ") + " from " + strings.Join(targets, ", ")
 }
 
 type extensionRemoveReport struct {
