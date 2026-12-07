@@ -5142,19 +5142,22 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     An exact resume takes only the session driver's file environment.
     `TestRunTakesProviderLaunchDefaultsFromTheFile`,
     `TestExactResumeTakesOnlyTheProviderFileEnvironment`.
-  - Open: the "invalid TOML" location comes from go-toml's decoder position,
-    native's from toml_edit's error span; any malformed row that differs in
-    the pair is listed here as a known difference. Native reads config.json
-    (CHANNEL_DISABLED) before providers.toml; Go checks the channel setting
-    later, so with both refusals Go reports the provider file first. Go
-    refuses a required channel before its channel preflight; native refuses
-    inside it. The resume session probe reads the provider trees the child
+  - [ ] Divergence for the final gap review (Ben decides): the "invalid
+    TOML" location comes from go-toml's decoder position, native's from
+    toml_edit's error span; any malformed row that differs in the pair is
+    listed here.
+  - Refusal order: run and resume follow native run_observed's prelude,
+    the configuration load (its ConfigError), then CHANNEL_DISABLED, then
+    providers.toml (`requireLaunchSettings`); pair
+    `TestLaunchRefusalOrderMatchesNative`. The built-in host refuses an
+    invalid file before its supervisor or storage exists (native
+    `tests/pty_host.rs:1794`), a row of
+    `TestInvalidProviderFileRefusesLaunchMatchesNative`. The resume session probe reads the provider trees the child
     would see (native `with_child_overrides`: HOME when nonempty, PATH, the
     provider directory variables; `providerProbeLookup`,
     `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
     hooks already read the child environment (`AddDigestLaunchHooks` uses
-    `command.Env`), so they see the file's variables. P3 pty pair (native
-    `pty_host.rs` provider_config_show_and_builtin_preflight) follows.
+    `command.Env`), so they see the file's variables.
   - [ ] Divergence for the final gap review (Ben decides), stricter than
     native: when session-only Digest hook preparation fails, native
     `run.rs` prints "session-only Digest hooks unavailable for this launch:
@@ -5163,7 +5166,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     command or environment) and launches without the hooks; Go
     (`run_foreground.go`, `prepareHookLaunchWithResume`) refuses with
     RUN_LAUNCH_FAILED and launches nothing. This predates #7316.
-- [ ] `CLI-55` #7185 `tmt terminal ls|read` and the API's `terminal.read`
+- [x] `CLI-55` #7185 `tmt terminal ls|read` and the API's `terminal.read`
   (go-2, Phase 2; native afc79fafb1).
   - Done: `pty.ReadTerminalScreen` follows native pty/terminal.rs read: an
     id whose socket path exceeds 100 bytes is not found; Hello, one Snapshot,
@@ -5178,11 +5181,13 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     unknown and closed terminals), `TestTerminalCommandRefusalsMatchNative`;
     native unit tests → `TestReadTerminalScreenOnlyHelloSnapshotDetach`
     (frames sent, oversize, exit), `TestTerminalListShowsWhatRunsAndTheReference`.
-  - Open: Go's `terminal.list`
-    rows carry no `name` (a later native field), so `ls` shows "-" until the
-    list op is aligned. Go's dial also requires a private socket entry
-    (0600), which native does not check; an Unavailable text from a Go
-    network error may differ from Rust's io::Error text.
+  - Named terminals: `terminal.list` rows carry `name` and `ls` prints it
+    ("-" only when unnamed), with `terminal.rename`; pair
+    `TestAPITerminalRenameMatchesNativeBytes` (run 47685111771).
+  - [ ] Divergence for the final gap review (Ben decides): Go's dial
+    requires a private socket entry (0600), which native does not check.
+  - [ ] Divergence for the final gap review (Ben decides): an Unavailable
+    text from a Go network error may differ from Rust's io::Error text.
 
 - [ ] `CLI-56` #7302 an agent asks to type a line into another member's
   extra terminal (go-2, Phase 2; native cc5c6ef01b; storage is go-1's
@@ -5196,8 +5201,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     person (`CreateTerminalSend`, native request_text). `terminalSends.list`
     and `terminalSends.answer` follow native: list settles expiry first and
     labels a terminal still under its member; Allow rechecks the owner
-    (`pty.TerminalOwner`, own file; label "Terminal N" until named terminals
-    land) and settles TERMINAL_STALE, TERMINAL_NOT_FOUND or the run refusal
+    (`pty.TerminalOwner`, own file; the terminal's name, else "Terminal N") and settles TERMINAL_STALE, TERMINAL_NOT_FOUND or the run refusal
     as failed. `requests.list|show` carry `terminalSend` (a pending line past
     expiry reads expired). Reply/answer refusal is go-1's storage guard.
     Tests: `TestTerminalSendLineIsOneNonblankLineOfScriptText` (native),
@@ -5208,8 +5212,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     second agent pane's line waits for the configured person, list and
     requests.show carry it, Allow types it (screen) and a second answer is
     not open, Deny settles another; list and show after each answer.
-  - Open: the rate and queue limits are paired only through go-1's storage
-    tests (a live 1 s window is timing-sensitive).
+  - Rate and queue limits: the live pair also sends at once after a stored
+    line (`TERMINAL_SEND_RATE`) and a fourth waiting line
+    (`TERMINAL_SEND_QUEUE_FULL`), each stored line retried outside the window
+    as native `tests/pty_host/terminal_send.rs` does.
 
 ### Native test mappings from merged main
 
