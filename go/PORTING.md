@@ -4229,6 +4229,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
   Reuse CLI-48c's authenticated candidate and receipt verification. Native
   `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
+- [x] Extension `rm` and `upgrade` of a product that is not installed, on an
+  empty prefix with no data root yet (go-4, found by go-2).
+  `TestAbsentExtensionCommandsListWhatTheyCreate` lists everything each arm
+  leaves behind, with modes (run 47846592515, explicit root). `rm` exits 0
+  with the same document on both arms and creates the data root with
+  `skill-install.lock` (0600, empty) and `skill-owners.json` (0600, 25
+  bytes): native does it, so the merged Go build follows. `upgrade` exits 1
+  `EXTENSION_NOT_INSTALLED` and creates nothing on either arm. The isolated
+  flavor creates nothing for either command, also not under the native root.
+  The default-root world before the root move is go-2's row.
+  - Divergence for the final gap review (Ben decides): data root created by
+    extension rm of an absent product: native 0755, Go 0700 (run
+    47846592515). Go is the stricter one; no Go change (lead, 12-08).
 - [x] `CLI-41f`. Whole-plan apply order (go-4). Native
   `upgrade_all/complete.rs::run` against `extension_upgrade_complete.go`.
   Proof and its limit: no TypeScript row drives the whole-plan worker (no

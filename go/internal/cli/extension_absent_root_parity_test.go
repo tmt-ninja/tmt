@@ -21,10 +21,13 @@ import (
 // its mode. Such a command changes no installation, so what it leaves behind,
 // above all a data root it created, is the whole subject.
 //
-// Every arm's list goes to standard output as EXTENSION_ABSENT_ROOT lines,
-// which the pairs job shows. The Go arm is pinned to what it does today in
-// each flavor; the native arm is compared with the same list, so a difference
-// between the arms fails here with both lists.
+// Every arm's list is logged as an EXTENSION_ABSENT_ROOT line (the pairs job
+// prints it: go/test/parity/pair-evidence.txt). Each arm is pinned to what it
+// was observed to do (run 47846592515): native's removal creates the data
+// root with the skill lock and an empty owner ledger, and so does the merged
+// Go build, with one recorded divergence: native makes the root 0755, Go
+// 0700. The upgrade creates nothing on either arm, and the isolated flavor
+// creates nothing at all, also not under the native root.
 func TestAbsentExtensionCommandsListWhatTheyCreate(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("the trial refuses installation commands")
@@ -98,9 +101,12 @@ func TestAbsentExtensionCommandsListWhatTheyCreate(t *testing.T) {
 				}
 				slices.Sort(created)
 				document := strings.TrimSpace(string(result.Stdout))
-				fmt.Fprintf(os.Stdout, "EXTENSION_ABSENT_ROOT arm=%s flavor-root=%s command=%s exit=%d created=%q stdout=%q stderr=%q\n",
+				t.Logf("EXTENSION_ABSENT_ROOT arm=%s flavor-root=%s command=%s exit=%d created=%q stdout=%q stderr=%q",
 					arm.name, root, command, result.ExitCode, created, document, strings.TrimSpace(string(result.Stderr)))
 				want := absentExtensionCommandEffects[root+"/"+command]
+				if arm.name == "Rust" && command == "rm" {
+					want.created = []string{"native drwxr-xr-x", "native/skill-install.lock -rw------- 0 bytes", "native/skill-owners.json -rw------- 25 bytes"}
+				}
 				if result.ExitCode != want.exit || document != want.document || !slices.Equal(created, want.created) {
 					t.Errorf("exit %d, document %q, created %q;\nwant exit %d, document %q, created %q",
 						result.ExitCode, document, created, want.exit, want.document, want.created)
@@ -110,10 +116,8 @@ func TestAbsentExtensionCommandsListWhatTheyCreate(t *testing.T) {
 	}
 }
 
-// What the Go arm does today, per flavor root and command (observed
-// 2026-12-07 on poc/go f6a43f7e7e). The isolated flavor creates nothing, not
-// even its own root. The merged build's removal creates the data root with
-// the skill lock and an empty owner ledger.
+// What the Go arm does, per flavor root and command; native differs only in
+// the mode of the root its removal creates (set where the row runs).
 var absentExtensionCommandEffects = map[string]struct {
 	exit     int
 	document string
