@@ -19,9 +19,8 @@ for (const width of [1440, 390]) {
     const landing = host.locator('.work-landing');
     await expect(landing).toBeVisible();
     await expect(host.locator('[data-team-tree]')).toHaveCount(0);
-    await expect(
-      landing.getByRole('region', { name: 'Pinned', exact: true }).getByRole('listitem'),
-    ).toHaveCount(3);
+    const pinned = landing.getByRole('region', { name: 'Pinned', exact: true });
+    await expect(pinned.getByRole('listitem')).toHaveCount(3);
     const progress = landing.getByRole('region', { name: 'In progress', exact: true });
     const rows = progress.getByRole('listitem');
     await expect(rows.first()).toContainText('A Colab page is the work');
@@ -67,8 +66,11 @@ for (const width of [1440, 390]) {
       expect(workingTime.x).toBe(workingTitle.x);
       expect(workingTime.y).toBeGreaterThan(workingTitle.y + workingTitle.height);
     } else {
-      expect(left.y).toBe(right.y);
-      expect(left.x + left.width).toBeLessThan(right.x);
+      const pinnedBox = (await pinned.boundingBox())!;
+      expect(left.y).toBe(pinnedBox.y);
+      expect(left.x + left.width).toBeLessThan(pinnedBox.x);
+      expect(right.x).toBe(pinnedBox.x);
+      expect(right.y).toBeGreaterThan(pinnedBox.y + pinnedBox.height);
       const count = tracker.getByText('4/9', { exact: true });
       await expect(count).toBeVisible();
       const countBox = (await count.boundingBox())!;
@@ -85,7 +87,16 @@ for (const width of [1440, 390]) {
       const blockedCount = (await blocked.getByText('1/3', { exact: true }).boundingBox())!;
       expect(blockedBar.x).toBe(barBox.x);
       expect(blockedBar.width).toBe(barBox.width);
-      expect(blockedCount.x).toBe(countBox.x);
+      expect(blockedCount.x + blockedCount.width).toBe(countBox.x + countBox.width);
+      for (const state of await rows.locator('.work-landing-state').all()) {
+        const stateBox = (await state.boundingBox())!;
+        expect(stateBox.x + stateBox.width).toBe(badgeBox.x + badgeBox.width);
+      }
+      const workingTitle = (await working.getByRole('link').boundingBox())!;
+      const workingTime = (await working.locator('.work-landing-time').boundingBox())!;
+      expect(workingTitle.x).toBe(titleBox.x);
+      expect(workingTitle.x + workingTitle.width).toBe(countBox.x + countBox.width);
+      expect(workingTitle.x + workingTitle.width).toBeLessThan(workingTime.x);
     }
     const header = host.locator('.work-home-head');
     await expect(header.getByRole('button', { name: 'Search pages', exact: true })).toBeVisible();

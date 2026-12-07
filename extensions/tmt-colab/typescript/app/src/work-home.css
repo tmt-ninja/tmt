@@ -100,12 +100,15 @@
 }
 .work-landing-rows:has(> .work-landing-progress-row) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 112px max-content minmax(0, 86px) max-content;
+  grid-template-columns: minmax(0, 3fr) 112px max-content minmax(0, 2fr) max-content;
   column-gap: var(--tmt-ui-space-s);
 }
 .work-landing-rows > .work-landing-progress-row {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
+}
+.work-landing-progress-row:not(:where([data-tracker])) > .work-landing-title {
+  grid-column: 1 / 4;
 }
 .work-landing-progress-row > .work-landing-time {
   grid-column: 4;
@@ -138,10 +141,8 @@
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-caption-size);
 }
-.work-landing-section {
-  max-inline-size: 10rem;
-}
 .work-landing-count {
+  justify-self: end;
   font-variant-numeric: tabular-nums;
 }
 .work-landing-state {
@@ -191,7 +192,6 @@
   .work-landing-progress-row > .work-landing-time {
     grid-area: detail;
     justify-self: start;
-    max-inline-size: none;
   }
   .work-landing-progress-row[data-tracker] .work-landing-count {
     display: none;
