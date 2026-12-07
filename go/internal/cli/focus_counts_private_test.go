@@ -31,24 +31,31 @@ import (
 // key, which shells out to 'tmt focus <board pane>' (extensions/tmt-ops
 // effects.rs :487-497); Ops itself is not driven here.
 //
-// Native, read from source: the invoker is built from TMUX and TMUX_PANE
-// alone (tmux/focus.rs from_environment :27-44); focus_pane :174-207 reads
-// the target (display-message), the invoker's session (display-message) and
-// the clients (list-clients), then issues one switch-client. A bound member
-// is first resolved by one scoped list-panes (target.rs resolve_identity)
-// and proved present by one more (host/driver.rs focus :346-368, status
-// :232-261).
+// Both lists were observed in run 47839975072 and are pinned as observed.
 //
-// Go, read from adapters/tmux/focus.go and cli/focus.go. Every command
-// beyond native's belongs to a guard:
-//   - linked or ambiguous row: paneSnapshot reads the invoking pane's row
-//     and the target's (Discover, a display-message each);
-//   - client process and second viewer: readClient and verifyUnsharedFocus
-//     each list the clients;
-//   - re-read before the action: checkFocus repeats the invoker's client
-//     and the target's row, and cli/focus.go reads the client twice;
-//   - conditional action: runPaneAction wraps the switch in if-shell;
-//   - exact client after the action: clientAfter lists the clients again.
+// Native (tmux/focus.rs focus_pane :174-207; the invoker is built from TMUX
+// and TMUX_PANE alone, from_environment :27-44, so no command checks the
+// claim): the target is read (display-message), the invoker's session is
+// read (display-message), the clients are listed, and one switch-client
+// follows. Before that a bound member is resolved by one scoped list-panes
+// and proved present by one more (target.rs resolve_identity, host/driver.rs
+// focus :346-368); an unbound pane is resolved by a display-message, the
+// server ID is read (show-options) and the pane's row is listed.
+//
+// Go (adapters/tmux/focus.go, cli/focus.go) issues five more for each row.
+// Its target and session reads stand where native's do; every other
+// command belongs to a guard native does not have:
+//   - linked or ambiguous row, and the claimed server PID: the invoking
+//     pane's own row is listed (paneSnapshot through invokerPane);
+//   - re-read before the action (checkFocus): the session, the invoking
+//     pane's row, the clients and the target's row are read again;
+//   - second viewer (verifyUnsharedFocus): the clients are listed again;
+//   - conditional action (runPaneAction): the switch runs inside if-shell,
+//     in place of native's bare switch-client, no extra command;
+//   - exact client after the action (clientAfter): one more list-clients.
+//
+// The client-process guard reads the kernel, not tmux. Go reads no server
+// ID for a pane target, where native issues show-options.
 func TestFocusTmuxCommandsAgainstNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
@@ -62,24 +69,31 @@ func TestFocusTmuxCommandsAgainstNative(t *testing.T) {
 		want             lists
 	}{{name: "Go", executable: launcher.path, want: lists{
 		member: []string{
-			// The invoking client, before storage (cli/focus.go focusClient).
-			"display-message", "display-message", "list-clients",
-			// The target's row (focusTarget).
-			"display-message",
-			// The invoking client again (focusTmux).
-			"display-message", "display-message", "list-clients",
-			// Re-read before the action (checkFocus): client, then target.
-			"display-message", "display-message", "list-clients", "display-message",
-			// Second viewer, the conditional action, the client after it.
-			"list-clients", "if-shell", "list-clients",
+			"list-panes",      // the target's row
+			"display-message", // the invoker's session
+			"list-panes",      // Go only: the invoking pane's row (linked row, claimed server PID)
+			"list-clients",    // the invoking client
+			"display-message", // Go only: re-read, the session
+			"list-panes",      // Go only: re-read, the invoking pane's row
+			"list-clients",    // Go only: re-read, the client
+			"list-panes",      // re-read, the target's row (native's second list is its presence probe)
+			"list-clients",    // Go only: second viewer
+			"if-shell",        // the action, conditional (native: switch-client)
+			"list-clients",    // Go only: the exact client after
 		},
 		pane: []string{
-			"display-message", "display-message", "list-clients",
-			// The pane target is resolved, then its row is read.
-			"display-message", "display-message",
-			"display-message", "display-message", "list-clients",
-			"display-message", "display-message", "list-clients", "display-message",
-			"list-clients", "if-shell", "list-clients",
+			"display-message", // the pane target is resolved
+			"list-panes",      // the target's row
+			"display-message", // the invoker's session
+			"list-panes",      // Go only: the invoking pane's row
+			"list-clients",    // the invoking client
+			"display-message", // Go only: re-read, the session
+			"list-panes",      // Go only: re-read, the invoking pane's row
+			"list-clients",    // Go only: re-read, the client
+			"list-panes",      // Go only: re-read, the target's row
+			"list-clients",    // Go only: second viewer
+			"if-shell",        // the action, conditional
+			"list-clients",    // Go only: the exact client after
 		},
 	}}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
@@ -87,8 +101,10 @@ func TestFocusTmuxCommandsAgainstNative(t *testing.T) {
 			name, executable string
 			want             lists
 		}{name: "Rust", executable: native, want: lists{
+			// Resolve, presence probe, target, session, clients, action.
 			member: []string{"list-panes", "list-panes", "display-message", "display-message", "list-clients", "switch-client"},
-			pane:   []string{"display-message", "list-panes", "display-message", "display-message", "list-clients", "switch-client"},
+			// Resolve, server ID, the pane's row, target, session, clients, action.
+			pane: []string{"display-message", "show-options", "list-panes", "display-message", "display-message", "list-clients", "switch-client"},
 		}})
 	}
 	for _, arm := range arms {
