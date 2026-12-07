@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -128,25 +129,51 @@ func (c Client) SnapshotPane(ctx context.Context, pane ports.PaneRef) (core.Endp
 // ProbeBindings observes one saved server's selected pane IDs without writing
 // metadata. A live result is a complete inventory only for those IDs.
 func (c Client) ProbeBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string) (core.EndpointProbe, error) {
+	probe, _, err := c.probeBindings(ctx, recorded, paneIDs, false)
+	return probe, err
+}
+
+// ProbeBindingsWithPanes is ProbeBindings whose scoped list-panes also reads
+// each selected pane's display details, like native tmux probe, whose pane
+// observations carry target, cwd and command from its one query. The
+// details are nil when that query did not prove a live server.
+func (c Client) ProbeBindingsWithPanes(ctx context.Context, recorded core.ServerEvidence, paneIDs []string,
+) (core.EndpointProbe, map[string]ports.PaneEvidence, error) {
+	return c.probeBindings(ctx, recorded, paneIDs, true)
+}
+
+func (c Client) probeBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string, withPanes bool,
+) (core.EndpointProbe, map[string]ports.PaneEvidence, error) {
+	probe, details, err := c.probeBindingsOnly(ctx, recorded, paneIDs, withPanes)
+	if err != nil || probe.State != core.EndpointProbeLive {
+		details = nil
+	}
+	return probe, details, err
+}
+
+func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvidence, paneIDs []string, withPanes bool,
+) (probe core.EndpointProbe, details map[string]ports.PaneEvidence, err error) {
 	if recorded.Host != "tmux" || !validSocket(recorded.Socket) || recorded.PID == 0 || recorded.PID > math.MaxInt32 {
-		return core.EndpointProbe{}, nil
+		return core.EndpointProbe{}, details, nil
 	}
 	scope, filter, ok := bindingPaneScope(paneIDs)
 	if !ok {
-		return core.EndpointProbe{}, nil
+		return core.EndpointProbe{}, details, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	var probe core.EndpointProbe
-	var err error
 	if len(scope) != 0 {
 		var text string
-		text, err = c.run(ctx, recorded.Socket, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", bindingFormat)
+		format := bindingFormat
+		if withPanes {
+			format += "\t" + paneDetailFormat
+		}
+		text, err = c.run(ctx, recorded.Socket, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", format)
 		if err == nil && text != "" {
-			probe = parseScopedBindingProbe(text, recorded.Socket, scope)
+			probe, details = parseScopedBindingRows(text, recorded.Socket, scope, withPanes)
 			if probe.State != core.EndpointProbeLive {
-				return absentRecordedServer(ctx, recorded), nil
+				return absentRecordedServer(ctx, recorded), details, nil
 			}
 		}
 	}
@@ -156,11 +183,11 @@ func (c Client) ProbeBindings(ctx context.Context, recorded core.ServerEvidence,
 		if err == nil {
 			row, valid := decodeRow(strings.TrimSuffix(text, "\n"), 4)
 			if !valid || !utf8.ValidString(text) {
-				return absentRecordedServer(ctx, recorded), nil
+				return absentRecordedServer(ctx, recorded), details, nil
 			}
 			server, valid := parseBindingServer(row, recorded.Socket)
 			if !valid {
-				return absentRecordedServer(ctx, recorded), nil
+				return absentRecordedServer(ctx, recorded), details, nil
 			}
 			probe = core.EndpointProbe{State: core.EndpointProbeLive, Server: server}
 		}
@@ -170,18 +197,18 @@ func (c Client) ProbeBindings(ctx context.Context, recorded core.ServerEvidence,
 		// other tmux failures so inaccessible evidence never retires a row.
 		if _, socketErr := os.Lstat(recorded.Socket); errors.Is(socketErr, os.ErrNotExist) {
 			if dead := absentRecordedServer(ctx, recorded); dead.State == core.EndpointProbeDead {
-				return dead, nil
+				return dead, details, nil
 			}
 		}
-		return core.EndpointProbe{}, err
+		return core.EndpointProbe{}, details, err
 	}
 	if err := ctx.Err(); err != nil {
-		return core.EndpointProbe{}, err
+		return core.EndpointProbe{}, details, err
 	}
 	// A different server incarnation is already decisive. A different
 	// server marker on the same incarnation is unknown to EvaluateBinding.
 	if probe.Server != recorded || len(probe.Panes) == 0 {
-		return probe, nil
+		return probe, details, nil
 	}
 	pids := make([]int, len(probe.Panes))
 	for i, pane := range probe.Panes {
@@ -192,21 +219,41 @@ func (c Client) ProbeBindings(ctx context.Context, recorded core.ServerEvidence,
 	for batch := range slices.Chunk(pids, 256) {
 		starts, err := observer.ObserveStarts(ctx, batch)
 		if err != nil {
-			return core.EndpointProbe{}, err
+			return core.EndpointProbe{}, details, err
 		}
 		for i, pid := range batch {
 			found := starts[pid]
 			if !found.Valid() {
-				return core.EndpointProbe{}, nil
+				return core.EndpointProbe{}, details, nil
 			}
 			probe.Panes[offset+i].Incarnation = &found.Start
 		}
 		offset += len(batch)
 	}
 	if err := ctx.Err(); err != nil {
-		return core.EndpointProbe{}, err
+		return core.EndpointProbe{}, details, err
 	}
-	return probe, nil
+	return probe, details, nil
+}
+
+// ProbeFailureIsUnknown is native Tmux::probe's rule for a failed scoped
+// probe (tmux/mod.rs:644-654): only a cleanup failure or a denied socket is
+// an error. Any other failed command (a hidden or unreachable socket, a
+// server that does not answer in time) leaves the recorded server unknown,
+// which preserves its rows; death was already reported as a probe.
+func ProbeFailureIsUnknown(ctx context.Context, socket string, err error) bool {
+	if err == nil || errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return false
+	}
+	// The probe's own command (list-panes) reports a denied socket in the
+	// same diagnostic the pane lookup does; it is confirmed the same way.
+	var exit *commandExit
+	if errors.As(err, &exit) && exit.status > 0 && validSocket(socket) {
+		if path, ok := socketConnectDiagnosticPath(exit.diagnostic); ok && path == socket && confirmSocketPermissionDenied(ctx, path) {
+			return false
+		}
+	}
+	return true
 }
 
 func absentRecordedServer(ctx context.Context, recorded core.ServerEvidence) core.EndpointProbe {
@@ -258,15 +305,91 @@ func appendPaneFilter(filter *strings.Builder, panes []string) {
 	filter.WriteByte('}')
 }
 
+// paneDetailFormat is the display half of ProbeBindingsWithPanes's rows, the
+// fields Panes reads that the binding half does not already carry.
+var paneDetailFormat = fields("session_name", "window_index", "pane_current_command", "pane_current_path",
+	"pane_active", "session_attached", "pane_index")
+
+// parseScopedBindingRows parses a scoped list-panes whose rows are the
+// binding fields, optionally followed by the pane detail fields. Linked
+// appearances of one pane must agree on the binding fields; their details
+// may differ by session and window, and an attached one is preferred as in
+// Panes. Details that are not valid evidence are dropped, never the probe.
+func parseScopedBindingRows(text, socket string, scope map[string]bool, withPanes bool,
+) (core.EndpointProbe, map[string]ports.PaneEvidence) {
+	if !withPanes {
+		return parseScopedBindingProbe(text, socket, scope), nil
+	}
+	if !utf8.ValidString(text) {
+		return core.EndpointProbe{}, nil
+	}
+	var binding [][]string
+	type detail struct {
+		pane     ports.PaneEvidence
+		attached bool
+	}
+	details := make(map[string]detail, len(scope))
+	validDetails := true
+	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
+		row, valid := decodeRow(line, 14)
+		if !valid {
+			return core.EndpointProbe{}, nil
+		}
+		binding = append(binding, row[:7])
+		paneID, pid := row[4], row[5]
+		values := row[7:]
+		paneIndex := values[6]
+		if !decimal(paneIndex) {
+			paneIndex = ""
+		}
+		parsed, err := strconv.ParseInt(pid, 10, 32)
+		if !decimal(values[1]) || !decimal(values[5]) || values[4] != "0" && values[4] != "1" || err != nil || parsed < 1 {
+			validDetails = false
+			continue
+		}
+		pane := ports.PaneEvidence{
+			Pane: ports.PaneRef{Server: socket, PaneID: paneID}, Session: values[0], Window: values[1],
+			PaneIndex: paneIndex, Command: values[2], PID: int(parsed), CurrentDir: values[3], Active: values[4] == "1",
+		}
+		attached := strings.TrimLeft(values[5], "0") != ""
+		if previous, found := details[paneID]; !found || attached && !previous.attached {
+			details[paneID] = detail{pane, attached}
+		}
+	}
+	probe := scopedBindingProbe(binding, socket, scope)
+	if probe.State != core.EndpointProbeLive || !validDetails {
+		return probe, nil
+	}
+	panes := make(map[string]ports.PaneEvidence, len(details))
+	for id, found := range details {
+		panes[id] = found.pane
+	}
+	return probe, panes
+}
+
 func parseScopedBindingProbe(text, socket string, scope map[string]bool) core.EndpointProbe {
 	if !utf8.ValidString(text) {
 		return core.EndpointProbe{}
 	}
-	probe := core.EndpointProbe{State: core.EndpointProbeLive}
-	rows := make(map[string]string, len(scope))
+	var rows [][]string
 	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
 		row, valid := decodeRow(line, 7)
-		if !valid || !scope[row[4]] {
+		if !valid {
+			return core.EndpointProbe{}
+		}
+		rows = append(rows, row)
+	}
+	return scopedBindingProbe(rows, socket, scope)
+}
+
+// scopedBindingProbe is the row-level core of a scoped binding probe: each
+// decoded row is the seven bindingFormat fields; linked appearances of one
+// pane must agree exactly, and every row must be in scope on one server.
+func scopedBindingProbe(rows [][]string, socket string, scope map[string]bool) core.EndpointProbe {
+	probe := core.EndpointProbe{State: core.EndpointProbeLive}
+	seen := make(map[string][]string, len(scope))
+	for _, row := range rows {
+		if len(row) != 7 || !scope[row[4]] {
 			return core.EndpointProbe{}
 		}
 		server, pane, valid := parseBindingRow(row, socket)
@@ -274,13 +397,13 @@ func parseScopedBindingProbe(text, socket string, scope map[string]bool) core.En
 			return core.EndpointProbe{}
 		}
 		probe.Server = server
-		if last, found := rows[pane.ID]; found {
-			if last != line {
+		if last, found := seen[pane.ID]; found {
+			if !slices.Equal(last, row) {
 				return core.EndpointProbe{}
 			}
 			continue
 		}
-		rows[pane.ID] = line
+		seen[pane.ID] = row
 		probe.Panes = append(probe.Panes, pane)
 	}
 	return probe

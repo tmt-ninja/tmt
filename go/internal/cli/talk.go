@@ -618,7 +618,9 @@ func (app application) talkOriginator(ctx context.Context, explicit *string, dir
 	case sender == nil:
 		return originator, "unknown", nil
 	}
-	return originator, sender.CanonicalName, nil
+	// Native talk_command/preparation.rs:145-157 frames the request with
+	// the sender's display name.
+	return originator, string(sender.Name), nil
 }
 
 // talkSender is the confirmed sender, or nil with an unknown originator when

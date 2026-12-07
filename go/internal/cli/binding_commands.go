@@ -20,7 +20,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -33,6 +35,9 @@ type bindingHost interface {
 	SnapshotPane(context.Context, ports.PaneRef) (core.EndpointProbe, error)
 	PaneListed(context.Context, ports.PaneRef) (bool, error)
 	ProbeBindings(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, error)
+	// ProbeBindingsWithPanes is native list_presence's one scoped probe per
+	// server, which also carries each pane's display details.
+	ProbeBindingsWithPanes(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, map[string]ports.PaneEvidence, error)
 	EnsureServerID(context.Context, string) (string, error)
 	PublishBinding(context.Context, core.Binding, core.Identity) (bool, error)
 	LegacyBindingMarker(context.Context, ports.PaneRef) (string, error)
@@ -50,9 +55,15 @@ type bindingCLI struct {
 	host     bindingHost
 	lookup   func(string) (string, bool)
 	discover callerDiscovery
-	process  func(context.Context, int) (runtime.Observation, error)
-	ancestry func(context.Context, int, int, int) (bool, error)
-	here     *tmux.PaneSnapshot
+	// discoverRequired and requiredCaller are native caller_pane_required:
+	// name, whoami, unbind and ls --here cannot do without the caller's
+	// pane, so the check of a supplied TMUX and TMUX_PANE gets
+	// tmux.RequiredCallerTimeout and reports running out of it.
+	discoverRequired callerDiscovery
+	requiredCaller   bool
+	process          func(context.Context, int) (runtime.Observation, error)
+	ancestry         func(context.Context, int, int, int) (bool, error)
+	here             *tmux.PaneSnapshot
 	// hereExternal is ls --here's caller session on an approved external
 	// host: its pane target before ':', empty when the target has none.
 	hereExternal *string
@@ -100,6 +111,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		}
 	}
 	if inv.path[0] == "ls" && inv.has("here") {
+		cli.requiredCaller = true
 		var failure *output.Failure
 		// Native labeled_caller_pane on the caller's host: an approved
 		// external host's verified pane before tmux.
@@ -124,6 +136,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		}
 	}
 	if inv.path[0] == "name" || inv.path[0] == "whoami" {
+		cli.requiredCaller = true
 		// Native binding preflight resolves the caller pane before storage,
 		// so an outside or stale caller leaves no database behind. Its host
 		// is the caller's (binding_command.rs run_with, caller_host with
@@ -192,6 +205,7 @@ func newBindingCLI(store ports.Store, lookup func(string) (string, bool)) bindin
 	if client, err := newTmuxClient(); err == nil {
 		b.host = client
 		b.discover = client.DiscoverCaller
+		b.discoverRequired = client.DiscoverRequiredCaller
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	b.process, b.ancestry = observer.Observe, observer.InProcessTree
@@ -207,7 +221,7 @@ func (b bindingCLI) run(ctx context.Context, inv invocation) output.Report {
 		if failure != nil {
 			return failure
 		}
-		return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
+		return withIdentityStoreError(ctx, b.root, b.store, b.openIdentityFailure, func(store ports.Store) output.Report {
 			b.store = store
 			return b.rename(ctx, inv.operands[0], inv.operands[1], enabled)
 		})
@@ -250,6 +264,13 @@ func bindingUnverified() *output.Failure {
 	return bindingFailure("RECONCILIATION_FAILED", "Could not verify the identity binding. No successful binding change is claimed.", 1)
 }
 
+// callerBudgetFailure is native TmuxError::caller_budget as the binding
+// commands report it (tmux/io_tests.rs:247): the pane was neither found nor
+// ruled out, so this is never PANE_NOT_FOUND.
+func callerBudgetFailure() *output.Failure {
+	return bindingFailure("RECONCILIATION_FAILED", tmux.ErrCallerBudget.Error()+" (ETIMEDOUT).", 1)
+}
+
 func bindingPaneMissing(target string) *output.Failure {
 	return bindingFailure("PANE_NOT_FOUND", fmt.Sprintf("Pane target '%s' was not found.", target), 3)
 }
@@ -268,6 +289,9 @@ type bindingReport struct {
 	bound      *core.Binding
 	completion *bindCompletion
 	complete   func(bindCompletion) any
+	// created names the identity this bind created, for native's outcome
+	// hint (binding_command.rs reminder).
+	created *core.Identity
 }
 
 func (r bindingReport) JSON() any {
@@ -373,6 +397,9 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 	if status == 0 && completion != nil && !asJSON {
 		completion.writeWarning(stderr)
 	}
+	if bound, ok := report.(bindingReport); ok && status == 0 && !asJSON {
+		writeCreatedIdentityHint(stderr, bound.created)
+	}
 	if status != 0 {
 		if listed, ok := report.(bindingListReport); ok && listed.failure != nil && !asJSON {
 			_ = (styledFailure{listed.failure}).Human(stderr)
@@ -449,7 +476,14 @@ func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failu
 		// Native caller.rs resolve checks supplied TMUX and TMUX_PANE with
 		// one display-message on the claimed pane: its ID, socket and server
 		// PID must be the claimed ones (claims_pane).
-		seen, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		discover := b.discover
+		if b.requiredCaller && b.discoverRequired != nil {
+			discover = b.discoverRequired
+		}
+		seen, err := discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		if errors.Is(err, tmux.ErrCallerBudget) {
+			return callerClaim{}, callerBudgetFailure()
+		}
 		if tmux.PaneLookupSocketPermissionDenied(ctx, claim.pane.Server, err) {
 			return callerClaim{}, tmuxSocketPermissionFailure()
 		}
@@ -498,6 +532,9 @@ func (b bindingCLI) resolve(ctx context.Context, socket, target string) (ports.P
 	pane, err := b.host.ResolvePane(ctx, socket, target)
 	switch {
 	case errors.Is(err, tmux.ErrPaneNotFound):
+		return ports.PaneRef{}, bindingPaneMissing(target)
+	case err != nil && tmux.PaneLookupExited(err) && !tmux.PaneLookupSocketPermissionDenied(ctx, socket, err):
+		// Native resolve_target: a completed lookup that exited is no pane.
 		return ports.PaneRef{}, bindingPaneMissing(target)
 	case err != nil:
 		return ports.PaneRef{}, bindingUnverified()
@@ -571,9 +608,15 @@ func (b bindingCLI) recordedProbe(ctx context.Context, recorded core.Binding) co
 type bindingEntry struct {
 	identity *core.Identity
 	binding  *core.Binding
-	// created reports that this bind created the identity (native
-	// bound.created), as opposed to resolving an existing one.
-	created bool
+	// ownsCreation: this bind passed the preflight, so a failure after it
+	// must settle what native's creation left (settleCreation). It is true
+	// for a repeated bind too, so it is NOT native BindResult.created; that
+	// is identityCreated.
+	ownsCreation bool
+	// identityCreated is native BindResult.created: this bind inserted the
+	// identity row (reserveBinding). The outcome hint and a failed automatic
+	// launch's retirement (run.rs:832) read it.
+	identityCreated bool
 }
 
 func readBindingEntry(tx ports.StoreTx, selector string, targets core.HostTargets) (bindingEntry, error) {
@@ -620,4 +663,29 @@ func (b bindingCLI) clearMarker(ctx context.Context, binding core.Binding, ident
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	return b.host.ClearBinding(cleanup, binding, identity)
+}
+
+// writeCreatedIdentityHint is native skill_reminder::present for a bind that
+// created its identity (Outcome::TemporaryIdentityCreated and
+// SavedIdentityCreated): one optional hint, never in JSON or with
+// TMT_HINTS=off, and a failed write is ignored.
+func writeCreatedIdentityHint(stderr io.Writer, created *core.Identity) {
+	if created == nil || strings.EqualFold(os.Getenv("TMT_HINTS"), "off") {
+		return
+	}
+	name := core.CommandWord(string(created.Name))
+	hint := "receive work for this saved identity with " + flavor.Binary + " x listen --identity=" + name
+	if created.Lifetime == core.LifetimeTemporary {
+		hint = "this temporary identity ends with its pane; keep it with " + flavor.Binary + " identity create -- " + name +
+			"; use -s when binding"
+	}
+	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), hint)
+}
+
+// openIdentityFailure is native binding_command.rs open_storage: a storage
+// directory that cannot be written is STORAGE_NOT_WRITABLE naming it, any
+// other open failure IDENTITY_ERROR.
+func (b bindingCLI) openIdentityFailure(err error) *output.Failure {
+	return storageAccessFailure(b.root, err, "No identity was changed.",
+		bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1))
 }
