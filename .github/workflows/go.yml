@@ -971,6 +971,7 @@ jobs:
                   ("test/native/storage-fixture.test.ts", "preserves reference-6 bytes and SQL evidence"),
                   ("test/native/storage-fixture.test.ts", "preserves reference-7 bytes and SQL evidence"),
                   ("test/native/storage-fixture.test.ts", "preserves reference-8 bytes and SQL evidence"),
+                  ("test/native/herdr.test.ts", "lists an existing identity that holds the name without running Herdr"),
               ],
               "e2e": [
                   ("test/e2e/performance-baseline.e2e.test.ts", "measures fresh CLI processes against observable output, state, and tmux fan-out"),
