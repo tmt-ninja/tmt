@@ -1,0 +1,69 @@
+package	test	reason
+github.com/tmt-ninja/tmt/go/internal/adapters/host	TestFirstPartyRenewalRegistryMatchesNative	driver_approval_test.go:428: merged flavor and native oracle required
+github.com/tmt-ninja/tmt/go/internal/adapters/host	TestShippedHerdrCommandAdmissionMatchesNative	driver_approval_test.go:514: merged flavor and native oracle required
+github.com/tmt-ninja/tmt/go/internal/adapters/install	TestDeactivateExtensionMatchesNative	extension_remove_test.go:194: no explicit native tmt parity executable
+github.com/tmt-ninja/tmt/go/internal/adapters/install	TestNativePRParentRefusesNonGoBeforeRunner	native_pr_handoff_parent_test.go:211: merged parent only
+github.com/tmt-ninja/tmt/go/internal/adapters/install	TestTrialReleaseSkillPublicationRefusesBeforeReadingThePrefix	owned_skills_test.go:131: trial-only publication restriction
+github.com/tmt-ninja/tmt/go/internal/adapters/storage	TestTrialRehearsalOnNativeRootMatchesNative	trial_rehearsal_test.go:29: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt
+github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen	TestStockVFSProcess	open_test.go:222: subprocess helper
+github.com/tmt-ninja/tmt/go/internal/adapters/tick	TestTickTimerPreviewMatchesNative	timer_test.go:207: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt
+github.com/tmt-ninja/tmt/go/internal/adapters/tmux	TestCommandDirectoryWireMatchesNative	command_directory_test.go:80: the paired probe shares a native root
+github.com/tmt-ninja/tmt/go/internal/adapters/workspace	TestWorkspaceBuiltinPublicationMatchesMainRust	builtin_oracle_test.go:30: set TMT_GO_PARITY_NATIVE to the main-derived Rust binary
+github.com/tmt-ninja/tmt/go/internal/cli	TestActivatedUpgradeWorkersUseCapturedEnvironment	upgrade_entry_test.go:1318: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestAgySetupKeepsItsNativeSettingsLink	setup_status_test.go:276: provider file setup requires the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestClaudeAwaitingDigestContinuationMatchesNative	hook_digest_private_test.go:369: nativecompat and configured native oracle required
+github.com/tmt-ninja/tmt/go/internal/cli	TestClaudeSetupPublishesOnlyOwnedAllowance	setup_status_test.go:280: provider file setup requires the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestCodexAwaitingDigestContinuationMatchesNative	hook_codex_private_test.go:214: merged nativecompat and configured native oracle required
+github.com/tmt-ninja/tmt/go/internal/cli	TestCodexSetupWritesOnlyConsentedNativeSettings	setup_status_test.go:272: provider file setup requires the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestCompleteExtensionWorkerAppliesInNativeOrder	extension_upgrade_complete_test.go:1047: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestCompleteExtensionWorkerPlanReadFallback	extension_upgrade_complete_test.go:1155: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestCompletedUpgradeChecksPrivateClaudePicker	upgrade_entry_test.go:163: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestDefaultRootCutoverMatchesNative	default_root_cutover_parity_test.go:29: the native default root exists only in the merged build
+github.com/tmt-ninja/tmt/go/internal/cli	TestDriverInventoryUsesOnlyRecordedApproval	listings_test.go:119: requires the native oracle and nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionExplicitSkillsUsesOwnedPublisher	extension_install_entry_test.go:1290: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionLifecycleHumanMatchesNative	extension_human_parity_test.go:32: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionRemoveConsentAndOwnedSkills	extension_install_entry_test.go:1029: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget	extension_upgrade_plan_test.go:433: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionUpgradePlanMatchesNativeWithoutDiscovery	extension_upgrade_plan_test.go:217: native replacement only
+github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionUpgradePlanUsesVerifiedPrefixAndBoundedDiscovery	extension_upgrade_plan_test.go:97: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionUpgradeRefreshesOnlyOwnedSkills	extension_install_entry_test.go:1493: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionUpgradeWorkerRefreshesExactOwnedSkills	extension_upgrade_plan_test.go:618: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestExternalCallerContextMatchesNative	whoami_context_test.go:368: merged nativecompat and configured native oracle required
+github.com/tmt-ninja/tmt/go/internal/cli	TestGeneratedCompletionMatchesNativeShellCandidates	completion_test.go:369: requires nativecompat and TMT_GO_PARITY_NATIVE
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerConvertsRecordedFormerSkill	guidance_refresh_entry_test.go:323: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr	guidance_refresh_entry_test.go:172: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerMatchesNativeOnPrivateHomes	guidance_refresh_entry_test.go:25: native compatibility flavor only
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerRefusesLinkedProviderPaths	guidance_refresh_entry_test.go:133: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidedExtensionWriterMatchesNativeInstalledRows	setup_guided_extension_apply_test.go:27: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidedSetupAppliedMatchesNative	setup_guided_applied_parity_test.go:36: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidedSetupCurrentJSONMatchesNative	setup_guided_json_test.go:132: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallAllRetainsProviderOrderForSharedTargets	install_guidance_test.go:171: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallClaudePickerHintUsesOnlyBoundedLocalList	install_guidance_test.go:591: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallDetectsConfigAndPATHWithoutTreatingSharedRootAsProvider	install_guidance_test.go:243: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink	install_herdr_test.go:22: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget	install_guidance_test.go:447: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallPiExtensionConsentAndNativeManagedBytes	install_guidance_test.go:664: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallProviderMatrixMatchesNative	install_matrix_parity_test.go:36: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots	install_guidance_test.go:345: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestLaunchRowsConfirmAcrossRuntimes	resume_fingerprint_private_test.go:321: needs the nativecompat flavor and TMT_GO_PARITY_NATIVE
+github.com/tmt-ninja/tmt/go/internal/cli	TestLearnMatchesNativeBundledGuidance	learn_test.go:64: requires nativecompat and TMT_GO_PARITY_NATIVE
+github.com/tmt-ninja/tmt/go/internal/cli	TestListDetectedMatchesNativeOnApprovedExternalHost	discovery_test.go:78: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt
+github.com/tmt-ninja/tmt/go/internal/cli	TestMissingExtensionOfferPrivateRoute	extension_missing_offer_test.go:252: the consented path is available only in merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestNativeRenameDatabaseMatchesMainOnPrivateRoots	storage_test.go:313: replacement flavor only
+github.com/tmt-ninja/tmt/go/internal/cli	TestPTYCallerContextMatchesNative	run_pty_test.go:977: merged nativecompat and configured native oracle required
+github.com/tmt-ninja/tmt/go/internal/cli	TestPinnedUpgradeRetiredSquadHintMatchesNative	upgrade_entry_test.go:67: requires the merged-compatible installation layout
+github.com/tmt-ninja/tmt/go/internal/cli	TestPublicUpgradeComposesCompletePlan	upgrade_entry_test.go:890: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestRetiredSquadIsNotASelectableExtension	extension_install_entry_test.go:47: main Rust executable not configured
+github.com/tmt-ninja/tmt/go/internal/cli	TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink	upgrade_entry_test.go:613: trial flavor only
+github.com/tmt-ninja/tmt/go/internal/cli	TestUninstallEmptyPrivatePrefixMatchesMainJSON	uninstall_entry_test.go:18: main Rust executable not configured
+github.com/tmt-ninja/tmt/go/internal/cli	TestUninstallInstalledGuidanceMatchesNative	uninstall_guidance_parity_test.go:91: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestUpgradeRunsRenameCompactionAndIntegrationsInOrder	upgrade_entry_test.go:578: replacement flavor only
+github.com/tmt-ninja/tmt/go/internal/cli	TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests	upgrade_entry_test.go:418: main Rust executable not configured
+github.com/tmt-ninja/tmt/go/internal/cli	TestZshCompletionOffersScopedOptions	completion_test.go:332: zsh is unavailable
+github.com/tmt-ninja/tmt/go/internal/sys	TestNativeProcessStartsReadRootOwnedProcessesAndPIDOne	process_starts_test.go:63: macOS non-root only: kinfo_proc answers another user's process there
+github.com/tmt-ninja/tmt/go/internal/sys	TestProcessArgvDeniesAnotherUsersProcess	process_argv_test.go:120: macOS non-root only
+github.com/tmt-ninja/tmt/go/test/e2e	TestRustDigestCompanionIsolation	companion_test.go:26: requires the Rust tmt-digest binary
+github.com/tmt-ninja/tmt/go/test/e2e	TestWorkspaceCodecRoundTripsMainRustPublication	workspace_codec_test.go:29: set TMT_GO_PARITY_NATIVE to the main-derived Rust binary
+github.com/tmt-ninja/tmt/go/test/parity	TestFreshSchemaMatchesNative	schema_test.go:87: parity not run: set TMT_GO_PARITY_NATIVE to an absolute native tmt executable
+github.com/tmt-ninja/tmt/go/test/parity	TestHelpMatchesNative	help_test.go:19: parity not run: set TMT_GO_PARITY_NATIVE to an absolute native tmt executable
+github.com/tmt-ninja/tmt/go/test/parity	TestHumanOutputMatchesNative	human_test.go:23: parity not run: set TMT_GO_PARITY_NATIVE to an absolute native tmt executable

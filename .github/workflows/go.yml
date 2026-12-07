@@ -138,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, other, workspace]
+        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace]
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'

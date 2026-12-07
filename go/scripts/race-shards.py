@@ -1,5 +1,6 @@
 """Run one race shard or verify their complete top-level test inventory."""
 
+import csv
 import json
 import math
 import os
@@ -10,13 +11,20 @@ import tempfile
 import time
 from pathlib import Path
 
-CLI_SHARDS = ("cli-0", "cli-1", "cli-2", "cli-3")
-SHARDS = (*CLI_SHARDS, "other", "workspace")
-CLI = "./internal/cli"
+CLI = "internal/cli"
+API = "internal/adapters/api"
+STORAGE = "internal/adapters/storage"
+PACKAGE_SHARDS = {
+    CLI: ("cli-0", "cli-1", "cli-2", "cli-3"),
+    API: ("api-0", "api-1"),
+    STORAGE: ("storage",),
+}
+SHARDS = (*PACKAGE_SHARDS[CLI], *PACKAGE_SHARDS[API], *PACKAGE_SHARDS[STORAGE], "remainder", "workspace")
 GO_RACE = ["go", "test", "-race", "-json"]
 TERMINAL = {"pass", "skip", "fail"}
 EXPECTED_SKIPS = Path(__file__).with_name("race-expected-skips.json")
-
+SKIP_REASONS = Path(__file__).with_name("race-skip-reasons.tsv")
+DURATION_WEIGHTS = Path(__file__).with_name("race-duration-weights.json")
 
 def budget_pattern():
     pattern = os.environ["WORKSPACE_BUDGET_TESTS"]
@@ -27,15 +35,37 @@ def budget_pattern():
     return re.compile(pattern)
 
 
-def select(inventory, shard, cli_package):
+def duration_weights():
+    return {
+        package: {name: max(10, round(elapsed_seconds(seconds) * 100)) for name, seconds in weights.items()}
+        for package, weights in json.loads(DURATION_WEIGHTS.read_text()).items()
+    }
+
+
+def select(inventory, shard, module, weights):
     budget = budget_pattern()
     if shard == "workspace":
         return {key for key in inventory if budget.fullmatch(key[1])}
-    if shard == "other":
-        return {key for key in inventory if key[0] != cli_package and not budget.fullmatch(key[1])}
-    cli = sorted(key for key in inventory if key[0] == cli_package and not budget.fullmatch(key[1]))
-    return set(cli[CLI_SHARDS.index(shard)::len(CLI_SHARDS)])
+    ordinary = {key for key in inventory if not budget.fullmatch(key[1])}
+    if shard == "remainder":
+        excluded = {f"{module}/{package}" for package in PACKAGE_SHARDS}
+        return {key for key in ordinary if key[0] not in excluded}
 
+    package, shards = next((pkg, group) for pkg, group in PACKAGE_SHARDS.items() if shard in group)
+    candidates = {key for key in ordinary if key[0] == f"{module}/{package}"}
+    if len(shards) == 1:
+        return candidates
+    # Largest measured test first. Give unmeasured tests one second and
+    # measured zero-duration tests a 0.10s floor. Weights affect placement
+    # only: live discovery is always the source of membership.
+    costs = {key: weights[package].get(key[1], 100) for key in candidates}
+    buckets = [set() for _ in shards]
+    loads = [0 for _ in shards]
+    for key in sorted(candidates, key=lambda item: (-costs[item], item)):
+        i = min(range(len(shards)), key=lambda index: (loads[index], len(buckets[index]), index))
+        buckets[i].add(key)
+        loads[i] += costs[key]
+    return buckets[shards.index(shard)]
 
 def list_tests(packages):
     listed = subprocess.check_output([*GO_RACE, "-list", ".", *packages], text=True)
@@ -92,31 +122,40 @@ def report(line):
 
 def run(shard, output):
     budget_pattern()
-    cli_package = subprocess.check_output(["go", "list", "-race", CLI], text=True).strip()
+    module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
+    weights = duration_weights()
     budget = os.environ["WORKSPACE_BUDGET_TESTS"]
-    if shard == "other":
+    if shard == "remainder":
         packages = subprocess.check_output(["go", "list", "-race", "./..."], text=True).splitlines()
-        if packages.count(cli_package) != 1:
-            raise ValueError("CLI package missing or duplicated in the original race package list")
+        excluded = {f"{module}/{package}" for package in PACKAGE_SHARDS}
+        if any(packages.count(package) != 1 for package in excluded):
+            raise ValueError("split package missing or duplicated in the original race package list")
         with tempfile.TemporaryDirectory(prefix="go-race-cli-") as tmp:
             start = time.monotonic()
-            subprocess.run(["go", "test", "-race", "-c", "-o", str(Path(tmp) / "cli.test"), CLI], check=True)
-            report(f"Race other CLI test compile for independent inventory: {time.monotonic() - start:.2f}s.")
+            subprocess.run(["go", "test", "-race", "-c", "-o", str(Path(tmp) / "cli.test"), f"./{CLI}"], check=True)
+            report(f"Race remainder CLI test compile for independent inventory: {time.monotonic() - start:.2f}s.")
         start = time.monotonic()
         inventory = list_tests(["./..."])
-        args = ["-skip", budget, *[p for p in packages if p != cli_package]]
+        args = ["-skip", budget, *[p for p in packages if p not in excluded]]
     elif shard == "workspace":
         packages = os.environ["WORKSPACE_BUDGET_PACKAGES"].split()
         start = time.monotonic()
         inventory = list_tests(packages)
         args = ["-p", "1", "-run", budget, *packages]
-    else:
+    elif shard == "storage":
         start = time.monotonic()
-        inventory = list_tests([CLI])
-        names = sorted(name for _, name in select(inventory, shard, cli_package))
-        args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", CLI]
+        inventory = list_tests([f"./{STORAGE}"])
+        args = ["-skip", budget, f"./{STORAGE}"]
+    else:
+        package = CLI if shard in PACKAGE_SHARDS[CLI] else API
+        start = time.monotonic()
+        inventory = list_tests([f"./{package}"])
+        names = sorted(name for _, name in select(inventory, shard, module, weights))
+        if not names:
+            raise ValueError(f"empty race shard: {shard}")
+        args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", f"./{package}"]
     report(f"Race {shard} discovery, including any remaining test compilation: {time.monotonic() - start:.2f}s.")
-    expected = select(inventory, shard, cli_package)
+    expected = select(inventory, shard, module, weights)
     if not expected:
         raise ValueError(f"empty race shard: {shard}")
     if shard == "workspace" and len(expected) != int(os.environ["WORKSPACE_BUDGET_COUNT"]):
@@ -125,8 +164,8 @@ def run(shard, output):
     status, runs, finished = record_tests(args)
     report(f"Race {shard} test command: {time.monotonic() - start:.2f}s.")
     output.write_text(json.dumps({
-        "cli_package": cli_package,
-        "inventory": sorted(inventory) if shard == "other" else None,
+        "module": module,
+        "inventory": sorted(inventory) if shard == "remainder" else None,
         "assigned": sorted(expected),
         "started": sorted(runs),
         "finished": sorted((*key, state, seconds) for key, (state, seconds) in finished.items()),
@@ -151,17 +190,18 @@ def verify(directory, expected_skips=EXPECTED_SKIPS):
         shard: json.loads((directory / f"race-{shard}.json").read_text())
         for shard in SHARDS
     }
-    original = manifest["other"]["inventory"]
+    original = manifest["remainder"]["inventory"]
     inventory = set(map(tuple, original))
     if not inventory or len(inventory) != len(original):
         raise ValueError("empty or duplicated original race inventory")
-    cli_package = manifest["other"]["cli_package"]
+    module = manifest["remainder"]["module"]
+    weights = duration_weights()
     union = set()
     skips, failures = set(), set()
     for shard, record in manifest.items():
-        if record["cli_package"] != cli_package:
-            raise ValueError(f"{shard} identified a different CLI package")
-        expected = select(inventory, shard, cli_package)
+        if record["module"] != module:
+            raise ValueError(f"{shard} identified a different module")
+        expected = select(inventory, shard, module, weights)
         assigned = set(map(tuple, record["assigned"]))
         results = {}
         for package, name, status, seconds in record["finished"]:
@@ -198,6 +238,14 @@ def verify(directory, expected_skips=EXPECTED_SKIPS):
     expected = set(map(tuple, rows))
     if len(expected) != len(rows):
         raise ValueError("duplicate identity in race runtime skip baseline")
+    with SKIP_REASONS.open(newline="") as ledger:
+        reasons = {}
+        for row in csv.DictReader(ledger, delimiter="\t"):
+            key = (row["package"], row["test"])
+            if key in reasons or not row["reason"]:
+                raise ValueError(f"missing or duplicate reason for expected skip: {key}")
+            reasons[key] = row["reason"]
+    exact(expected, set(reasons), "checked-in race skip reasons")
     exact(expected, skips, "race runtime skip baseline")
     return int(bool(failures))
 
