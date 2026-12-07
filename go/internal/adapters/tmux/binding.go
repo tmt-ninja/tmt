@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -232,6 +233,26 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 		return core.EndpointProbe{}, details, err
 	}
 	return probe, details, nil
+}
+
+// ProbeFailureIsUnknown is native Tmux::probe's rule for a failed scoped
+// probe (tmux/mod.rs:644-654): only a cleanup failure or a denied socket is
+// an error. Any other failed command (a hidden or unreachable socket, a
+// server that does not answer in time) leaves the recorded server unknown,
+// which preserves its rows; death was already reported as a probe.
+func ProbeFailureIsUnknown(ctx context.Context, socket string, err error) bool {
+	if err == nil || errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return false
+	}
+	// The probe's own command (list-panes) reports a denied socket in the
+	// same diagnostic the pane lookup does; it is confirmed the same way.
+	var exit *commandExit
+	if errors.As(err, &exit) && exit.status > 0 && validSocket(socket) {
+		if path, ok := socketConnectDiagnosticPath(exit.diagnostic); ok && path == socket && confirmSocketPermissionDenied(ctx, path) {
+			return false
+		}
+	}
+	return true
 }
 
 func absentRecordedServer(ctx context.Context, recorded core.ServerEvidence) core.EndpointProbe {

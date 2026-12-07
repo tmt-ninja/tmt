@@ -2039,6 +2039,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   presents drift after `extension install|upgrade|rm` (ExtensionInstall
   reaches the normal postamble), but Go dispatches those before root
   resolution in execute, so they print no drift warning yet.
+- Listing with an unreachable recorded server: native `Tmux::probe`
+  (tmux/mod.rs:644-654) turns a failed scoped probe into an error only for
+  a cleanup failure or a denied socket; otherwise the recorded server is
+  dead (ESRCH) or unknown, and `list_presence` keeps its rows. Go failed
+  the whole `ls` with RECONCILIATION_FAILED. `tmux.ProbeFailureIsUnknown`
+  applies native's rule on the listing path only (`listRows`); the other
+  `ProbeBindings` callers keep their error.
+  `TestFailedScopedProbeIsUnknownUnlessCleanupFailed` pins the rule; the
+  `multi-server.e2e` 'fails closed with bounded probing…' cases are the
+  native pair. Open: native reports death on ESRCH alone, while Go's probe
+  also wants the socket gone.
 - Reservation conflict on the target pane: native `binding/operations.rs`
   reserve (:519-543) reports a reservation of the pane that appeared since
   the observation, or whose publisher is alive, as PaneAlreadyBound

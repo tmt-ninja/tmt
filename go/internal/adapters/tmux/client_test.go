@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -75,5 +76,25 @@ func TestRequiredCallerCheckReportsItsBudget(t *testing.T) {
 	if RequiredCallerTimeout != 5*time.Second || operationTimeout != time.Second ||
 		ErrCallerBudget.Error() != "tmux did not answer within 5 s while checking the caller pane" {
 		t.Fatalf("native bounds or text changed: %v %v %q", RequiredCallerTimeout, operationTimeout, ErrCallerBudget)
+	}
+}
+
+// Native Tmux::probe (tmux/mod.rs:644-654): a failed scoped probe is an
+// error only for a cleanup failure (or a denied socket, pinned with the
+// socket dial tests); a spent bound, a failed run and a tmux exit leave the
+// recorded server unknown.
+func TestFailedScopedProbeIsUnknownUnlessCleanupFailed(t *testing.T) {
+	const socket = "/tmp/private-test/absent/s"
+	exit := &commandExit{op: "list-panes", diagnostic: "no server running on " + socket, status: 1}
+	for _, err := range []error{exit, &commandFailure{context.DeadlineExceeded},
+		&commandFailure{errors.New("tmux list-panes: connection refused")}} {
+		if !ProbeFailureIsUnknown(context.Background(), socket, err) {
+			t.Errorf("%v fails the listing", err)
+		}
+	}
+	for _, err := range []error{nil, &commandFailure{fmt.Errorf("%w: wait", process.ErrChildCleanupUnconfirmed)}} {
+		if ProbeFailureIsUnknown(context.Background(), socket, err) {
+			t.Errorf("%v is treated as unknown", err)
+		}
 	}
 }

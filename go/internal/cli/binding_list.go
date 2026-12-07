@@ -742,6 +742,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			}
 			// One scoped list-panes per server, like native list_presence.
 			probe, details, err := b.host.ProbeBindingsWithPanes(ctx, server, ids)
+			if tmux.ProbeFailureIsUnknown(ctx, server.Socket, err) {
+				// Native list_presence: an unknown observation preserves
+				// its rows; it never fails the listing.
+				return core.EndpointProbe{}, nil
+			}
 			if err == nil && probe.State == core.EndpointProbeLive && probe.Server == server {
 				panes[server] = details
 			}
