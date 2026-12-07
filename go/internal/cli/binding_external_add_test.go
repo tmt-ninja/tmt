@@ -117,16 +117,39 @@ esac
 		t.Fatal(err)
 	}
 
+	// CLI-29b1: a driver without conditionalPublish. Native publish_if sends
+	// it no expected binding and publishes unconditionally (session.rs:675).
+	legacyDriver := filepath.Join(world, "fixture-legacy-driver")
+	legacyScript := strings.Replace(script, `,"conditionalPublish":true`, ``, 1)
+	legacyScript = strings.Replace(legacyScript, `  case "$request" in
+  *'"expectedBindingId":"'*) ;;
+  *) printf '%s\n' '{"error":{"code":"refused","message":"fixture publishes only conditionally"}}'; exit 0 ;;
+  esac
+`, `  case "$request" in
+  *'"expectedBindingId"'*) printf '%s\n' '{"error":{"code":"invalid_request","message":"legacy fixture got an expected binding"}}'; exit 0 ;;
+  esac
+  printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p' > "$state/marker"
+  printf '%s\n' '{"ok":{}}'; exit 0
+`, 1)
+	if legacyScript == script || !strings.Contains(legacyScript, "legacy fixture got an expected binding") {
+		t.Fatal("legacy fixture script did not change")
+	}
+	if err := os.WriteFile(legacyDriver, []byte(legacyScript), 0700); err != nil {
+		t.Fatal(err)
+	}
+
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	results := map[string]string{}
 	for _, tc := range []struct {
 		flavor, executable, rootKey string
-		naming                      bool
+		naming, legacy              bool
 	}{
-		{"go", launcher, flavor.EnvHome, false},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", false},
-		{"go", launcher, flavor.EnvHome, true},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", true},
+		{"go", launcher, flavor.EnvHome, false, false},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", false, false},
+		{"go", launcher, flavor.EnvHome, true, false},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", true, false},
+		{"go", launcher, flavor.EnvHome, false, true},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", false, true},
 	} {
 		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
 			continue
@@ -136,6 +159,10 @@ esac
 		if tc.naming {
 			private += "-naming"
 			install = namingDriver
+		}
+		if tc.legacy {
+			private += "-legacy"
+			install = legacyDriver
 		}
 		home, state := filepath.Join(private, "home"), filepath.Join(private, "driver-state")
 		for _, dir := range []string{home, state} {
@@ -195,6 +222,22 @@ esac
 			continue
 		}
 
+		if tc.legacy {
+			// A guarded add, its listing, an occupied pane, then the same
+			// name again (the bound identity's ordinary rebind).
+			var legacy []string
+			for _, args := range [][]string{{"add", "fx2", "Fresh", "--json"}, {"ls", "fx2", "--json"},
+				{"add", "fx2", "Other", "--json"}, {"add", "fx2", "Fresh", "--json"}} {
+				legacy = append(legacy, strings.Join(args[:len(args)-1], " ")+": "+run(args...))
+			}
+			marker, _ := os.ReadFile(filepath.Join(state, "marker"))
+			legacy = append(legacy, "marker names Fresh: "+fmt.Sprint(strings.Contains(string(marker), `"name":"Fresh"`)))
+			results[tc.flavor+"-legacy"] = strings.Join(legacy, "\n")
+			if tc.flavor == "go" && !strings.HasPrefix(legacy[0], "add fx2 Fresh: status=0 ") {
+				t.Fatalf("Go refused a legacy driver's guarded add:\n%s", results["go-legacy"])
+			}
+			continue
+		}
 		var lines []string
 		for _, step := range []struct{ label, target, name string }{
 			{"add fresh", "fx2", "Fresh"}, {"ls", "fx2", ""}, {"add other", "fx2", "Other"},
@@ -332,6 +375,10 @@ esac
 	// retired them; both arms keep those retired rows.
 	if native, ok := results["native"]; ok && native != got {
 		t.Fatalf("add external target\nGo:\n%s\nnative:\n%s", got, native)
+	}
+	t.Logf("go legacy\n%s", results["go-legacy"])
+	if native, ok := results["native-legacy"]; ok && native != results["go-legacy"] {
+		t.Fatalf("add through a driver without conditionalPublish\nGo:\n%s\nnative:\n%s", results["go-legacy"], native)
 	}
 }
 

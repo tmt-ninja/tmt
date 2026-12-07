@@ -839,3 +839,28 @@ func TestNoHardCodedProviderPaths(t *testing.T) {
 		}
 	}
 }
+
+// TestDefaultRootWorldHasOneCaller keeps clitest's default-root opt-in, the
+// one exception to explicit Core roots, to its single sanctioned pair.
+func TestDefaultRootWorldHasOneCaller(t *testing.T) {
+	const helperPackage = module + "/test/clitest"
+	const allowed = "internal/cli/default_root_cutover_parity_test.go"
+	for _, f := range load(t) {
+		if !slices.Contains(f.imports, helperPackage) {
+			continue
+		}
+		fset := token.NewFileSet()
+		tree, err := parser.ParseFile(fset, f.path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		helper := importAliases(tree)[helperPackage]
+		ast.Inspect(tree, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && helper != "" && identifier(sel.X) == helper &&
+				sel.Sel.Name == "NewDefaultRootWorld" && !strings.HasSuffix(filepath.ToSlash(f.path), allowed) {
+				t.Errorf("%s: clitest.NewDefaultRootWorld is reserved for %s", fset.Position(sel.Pos()), allowed)
+			}
+			return true
+		})
+	}
+}

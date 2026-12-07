@@ -18,8 +18,9 @@ type wallClock struct{}
 
 func (wallClock) NowMs() int64 { return time.Now().UnixMilli() }
 
-func (app application) runRequest(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) (report output.Report) {
+func (app application) runRequest(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer) (report output.Report) {
 	app.requestDiagnostics = stderr
+	var root home.Root
 	var selected identitySelection
 	var body string
 	var failure *output.Failure
@@ -33,6 +34,9 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
 		defer stop()
+		if root, failure = source.discover(); failure != nil {
+			return failure
+		}
 		talk, failure = prepareTalk(root, inv)
 		if failure != nil {
 			return failure
@@ -44,6 +48,9 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 		defer stop()
 		selected, failure = app.caller.selectIdentity(ctx, inv)
 		if failure != nil {
+			return failure
+		}
+		if root, failure = source.discover(); failure != nil {
 			return failure
 		}
 		settings, err := loadSettings(root)
@@ -84,6 +91,12 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 		body, failure = responseBody(app.stdin, inv, answerOperands(inv).text)
 	}
 	if failure != nil {
+		return failure
+	}
+	// The discovery point of the identity, receipt and body checks above
+	// (native exchange_command.rs, answer_command.rs:117-142 and
+	// response_command.rs:187).
+	if root, failure = source.discover(); failure != nil {
 		return failure
 	}
 

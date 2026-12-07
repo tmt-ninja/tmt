@@ -21,7 +21,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-1 (core, storage)
 
-- [ ] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
+- [x] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
   - Go embeds the exact native DDL and migration names. The 101-to-103 fixture
     preserves legacy capture defaults and checks the new constraints, cursor
     changes, terminal indexes, and request cascades. The trial opener remains
@@ -34,8 +34,21 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     verified idle Digest start a capture after the fresh launch proof for
     the exact paste, limited to one replyable request and five notes.
     `TestManagedAgyIdleDigestCaptureMatchesNative` pairs the typed text,
-    captured final, and next held request. Individual request delivery routes
-    still need to invoke the capture start method.
+    captured final, and next held request. Talk, API dispatch wake and
+    send-now share cli releasedRequestText (native delivery.rs
+    deliver_released :221-243, talk_command.rs :405-412, dispatch/wake.rs
+    :54-82): a recipient whose verified activity driver captures replies
+    (RequestService.ReplyCapturingDriver, core CapturesReplies: agy) gets the
+    captured frame, its capture starts on that exact text before input, and a
+    false start types nothing; dispatch leaves an unknown answer claimed.
+    Talk reads the capturing driver before storing the request
+    (preparation.rs reply_capture): a storage error is native's
+    REQUEST_STATE_ERROR through storage_access, and an agy without its
+    turn-end hook refuses with REPLY_CAPTURE_UNAVAILABLE, nothing stored.
+    A capture storage error after a claim keeps the claim on every route.
+    `TestManagedAgyCapturedRequestRoutesMatchNative` pairs the three routes,
+    an answered request's refused final and the unhooked talk.
+    Terminal-send leftovers are tracked under CLI-56.
   - Schema 103 stores terminal sends with their request, applies the native
     rate and pending limits, and records the first final on Deny, expiry or
     typing result. Ordinary replies cannot settle terminal sends. go-2 owns
@@ -59,13 +72,22 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestTrialFailedBackupRefusesEveryCoreWriter`,
     `TestTrialHookQueueGetsItsOwnPrewriteBackup`, and
     `TestTrialDailyBackupAcrossIndependentProcesses` pin the storage contract.
-    For a paired private check, build Go with `-tags nativecompat,trial`,
-    use a private `TMT_HOME` to create one identity with native, list it with
-    Go, then create a second identity with Go. Stock SQLite read-only must
-    open the daily backup as schema 101 and see only the native-seeded row.
-    To rehearse restore, use SQLite's backup API from that daily image into
-    an independent private database, set WAL mode, and confirm the trial
-    binary lists exactly the pre-write rows from the restored root.
+    Trial gate rehearsal, automated as `TestTrialRehearsalOnNativeRootMatchesNative`
+    (native-pairs, private roots only):
+    1. Build Go with `-tags nativecompat,trial`.
+    2. In a private `TMT_HOME`, native creates identity Alpha.
+    3. The trial binary lists exactly Alpha, then creates Beta.
+    4. Native lists Alpha and Beta (native reads the trial's write).
+    5. Exactly one `tmt.db.pre-go-YYYY-MM-DD.sqlite` exists, mode 0600; stock
+       SQLite read-only opens it at the native schema (`_migrations` max =
+       `SchemaVersion`) with only Alpha.
+    6. Restore: SQLite's backup API copies that image into an independent
+       private root's `tmt.db`, which is set to WAL; the trial binary lists
+       exactly Alpha there.
+    CI runs the trial build's own tests in the native-pairs `trial build
+    tests` step (`-tags nativecompat,trial`). `TestTrialSchemaPinsMatchNativeSources`
+    fails with 'trial needs a migration port' when native's migration list or
+    hook-queue version moves past Go's (Ben's alpha.765 and main: 103 and 3).
     Trial-tag hook-flusher tests use fixture copies of both already-migrated
     databases, so the tests exercise trial admission without provisioning.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.
@@ -438,9 +460,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `liveSubmitPlan` checks presence and the recorded runtime only, so a blank
     or approval-prompt Claude screen still receives the talk (paired
     `talk-blank`/`talk-approval` modes in `TestResumeMoveMatchesNative`,
-    opt-in fakeclaude TMT_FAKE_CLAUDE_SCREEN). `liveDriver`, used only by
-    the Go orch job advisory wake, still classifies the screen; that wake
-    has no native counterpart. Native pastes into a visible Claude approval
+    opt-in fakeclaude TMT_FAKE_CLAUDE_SCREEN). The screen-classifying
+    `liveDriver` and its job-style advisory wake are removed (go-3, 12-07):
+    no native counterpart. Native pastes into a visible Claude approval
     prompt on tmux; parity kept; candidate upstream safety fix.
     - [x] Flake fixed (go-3, 12-03): TestWorkspaceBuiltinRevivesPrivateSavedMember/go/tmux-saved
       failed twice in 12-02 full runs with WORKSPACE_RESTORE_UNAVAILABLE "database is
@@ -513,9 +535,11 @@ state that did not follow an end (not produced by Codex hooks today) is now
 a transition instead of a refusal.
 
 A job run wakes its owner through the API dispatch wake, as native job
-execution calls dispatch::wake_direct (e925ef772f). mcp_direct still uses
-the job-style advisory wake in orch_job_wake.go; decide whether to keep it
-(lead final gap review).
+execution calls dispatch::wake_direct (e925ef772f). MCP tmt_send does too
+(go-3, 12-07, lead decision): native mcp_command.rs:66-72 runs it as
+api::Request::Dispatch, whose wake is dispatch::wake_direct
+(api/dispatch.rs:119), so mcp_direct uses the API dispatch wake and the
+job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox
     --limit 0` and `201`: both runtimes refuse with the same text, and Go's
     parser keeps unset and 0 apart): an option value that starts with `-`,
@@ -637,9 +661,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
       locator is ambiguous. Native refreshes no external marker after a
       hook (provider_hook_command.rs refresh_pane_badge). Pair:
       TestClaudeCallbacksInHerdrPaneMatchNative (startup context, then a
-      nameless resume of the recorded session). Open: no Codex or Pi pair
-      in an external pane.
-    - [ ] A run with no --host in a herdr pane follows native
+      nameless resume of the recorded session). Codex, Pi and Agy are paired through
+      their herdr runs (go-3, 12-07: TestRunCodexInHerdrPaneMatchesNative,
+      TestRunPiInHerdrPaneMatchesNative, TestRunAgyInHerdrPaneMatchesNative;
+      start, prompt and stop callbacks compared, green in 47753615689).
+    - [x] A run with no --host in a herdr pane follows native
       Host::for_caller: prepareAgentRun asks the herdr caller once and
       launches as the explicit herdr run (TestRunInHerdrPaneMatchesNative
       'elected' outcome, CI-only). Native run_command/agent_name.rs naming
@@ -648,8 +674,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
       only on no_agent/not_ready, ended by a stop, a named agent, a lost
       binding or a dead owner or child; finish within 3 s reports only a
       cleanup failure). The TestAgentNaming* rows port native
-      agent_name/tests.rs. Open: the caller workspace event (CLI-34), and a
-      live pair on a herdr fixture that declares name-agent.
+      agent_name/tests.rs. Open: the caller workspace event (CLI-34). The
+      live naming pair is TestRunInHerdrPaneMatchesNative 'named' (go-3,
+      12-07: no host, a fixture declaring name-agent with no agent name;
+      the one name-agent request is compared as sent), green in
+      47753615689.
     - [x] `tmt run --host tmux NAME AGENT` inside a herdr pane: native
       run_command run_observed refuses an explicit host other than the
       caller's elected host ("The caller is not in the requested tmux host;
@@ -2050,7 +2079,22 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `TestListDetectedMatchesNativeOnApprovedExternalHost` pairs explicit
   host/socket, explicit host with caller socket, and implicit approved
   caller with native, ignoring only the observation time.
-- [ ] `CLI-13` Bounded `whoami --context` is wired for verified tmux callers.
+- [x] `CLI-13` Bounded `whoami --context` is wired for verified tmux callers.
+  Shared runtime hosts: native `caller_context.rs` `require_independent_host`
+  is `requireIndependentHost` over `runtime.IdentifyCaller` (one snapshot;
+  codex, pi and cursor-agent classifiers in descriptor order with their
+  session-marker rules and Conflict). A shared host refuses with
+  CALLER_IDENTITY_AMBIGUOUS and the driver's `output.RuntimeRefusal`
+  (codex-shared-server, pi-shared-rpc; none for cursor-agent) at
+  `whoami --context` (unavailable), whoami, name, `ls --here`, unbind, run,
+  unnamed resume and implicit identity selection; talk stays anonymous only
+  without a refusal. STORAGE_NOT_WRITABLE carries the codex-sandbox refusal.
+  `runtime-caller.e2e.test.ts` :122 is selected; units
+  `TestIdentifyCallerMatchesNativeClassifiers` and
+  `TestRequireIndependentHostMatchesNativeAllowHost`. The API's
+  not-writable fault (`api/protocol.go` storageNotWritable) carries it as
+  reason and fix. Human failures have one layout owner, `output.Failure.Render`;
+  cli `styledFailure` only colours its labels.
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.
@@ -2077,8 +2121,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   external-only path returns unavailable before probing, while native
   calls the driver then finds no resolved server. The probe in run
   47465132326 found native creates empty WAL and SHM sidecars on its first
-  bound read; database bytes are unchanged. Provider startup/prompt
-  context remains open.
+  bound read; database bytes are unchanged. Provider startup and prompt
+  context publish consented extension contributions (fd95a51ee9:
+  hook_context.go, native context_command.rs render_verified and
+  render_prompt); TestManagedProviderPromptContextMatchesNative pairs it.
+  Empty locators and the shared 1 s selection deadline landed in
+  dcd62f3146.
   Ordinary selection drops empty caller values before driver selection,
   matching host.rs::CallerEnvironment::declared. The paired empty locator
   leaves the verified tmux output and does not call the external driver.
@@ -2159,9 +2207,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   - Fresh Claude opt-in qualifies before binding, enrolls the hook-prepared command without claiming a session, and records the exact owned foreground before admission. Unacknowledged delivery settles uncertainty and observes the same durable request without paste or retry. The unchanged Claude receipt/durable reply and never-ready/no-paste cases passed on main Rust and nativecompat Go.
   - Exact Codex reaping accepts session changes from the admitted lifecycle writer, including Unknown/Ended, under the original owner and runtime fence. `TestReapedCodexSettlesExactLifecycleChanges` pins the refresh and refuses a superseding binding or incarnation.
   Handoff. Fresh Claude and Codex enrollment plus remembered Codex choice are wired. GO1-17 (11331ea458, 615e8e4b40) ported resume_mode, remember_channel, explicit `--channel`/`--no-channel` resume overrides and the remembered Claude resume preflight (`TestResumeChannelPolicyMatchesNative`). Fresh `run --channel` through the npm Codex launcher (native `codex/launch_process.rs` observe_selected, `codex_launcher.rs` layout with a node-named fake) is paired in `TestNpmCodexOptInChannelMatchesNative`. The remembered Claude channel resume pair (TypeScript parity `resumes a saved bound Claude identity with remembered channel=%s`) passes with the Claude start-model port (CLI-23 claude-model, db584807be).
-- [ ] `CLI-24` Channel inspect and recover support exact binding IDs, named identities, and tmux and built-in pane targets. `TestChannelExactAbsentSelectorsDoNotCreateState` and `TestChannelInspectAndRecoverExactAbandonedGeneration` pin absent output, read-only inspection, generation refusal, exact removal, and repeat recovery.
+- [x] `CLI-24` Channel inspect and recover support exact binding IDs, named identities, and tmux and built-in pane targets. `TestChannelExactAbsentSelectorsDoNotCreateState` and `TestChannelInspectAndRecoverExactAbandonedGeneration` pin absent output, read-only inspection, generation refusal, exact removal, and repeat recovery.
   Handoff. Eleven private channel reports match Rust. The unchanged Claude acceptance is tracked in CLI-53. A name bound on an approved external host resolves through its driver like native target.rs resolve_identity, and an unavailable or unapproved driver gets native recipient_failure. Text in an approved host's target syntax resolves like native target.rs resolve's pane branch: `server`, `resolve-target`, then pane presence keyed by the host_servers record of the observed server. `TestChannelInspectExternalHostTargetMatchesNative` pairs these with native on the fixture driver (no tmux), including a pane ID that stays a name. A caller inside the external host takes the same path, since native Host::for_target carries no caller. A driver's error answer reads as native endpoint_failure (`Host driver <name>: <message>`), with the restore-access suggestion only for a named recipient. A drifted approved driver keeps its recorded syntax; a target in it reads native `Host driver <name> is not installed.` tmux and external targets reconcile like native reconcile_observed (touch when active, retire a lost temporary member, detach a lost or mismatched binding), with the paired test reading the rows back. A built-in member reconciles against its supervisor snapshot (see CLI-14). A driver's process and decode failures read as native HostError::Driver Display through `host.DriverFailure` (the one driver-failure type, refusals included): `Driver <d>: External command failed: Exit { code: Some(n), signal: None }` (also Timeout, OutputLimit, Spawn, Io, cleanup) and `Driver <d>: <DecodeError>`, paired as fx5/fx6. CallError::Untrusted is ported: an executable that changes after the driver opened makes externalDriver.run return a DriverFailure of kind DriverUntrusted (native driver_protocol/process.rs:208-214, Display 'Driver <d> is not trusted until it is approved again: the executable changed or is no longer private'), counted as nothing ran; TestExternalDiscoveryRefusesForeignAnswersAndExecutableDrift 'changed executable' pins it (native host/external/tests.rs a_changed_executable_is_not_run_until_approved_again; the row previously expected ErrDriverUnavailable). A change before open stays native's Unavailable. A driver killed by a signal reads as native CommandFailure::Exit { code: None, signal: Some(N) } (ports.Bounded.Signal from sys.WaitChildResult); the fx7 channel row and the fx4 check row pair a SIGTERM exit. A failed host_servers record is HostError::ServerIds 'Could not record the host server: <error>' through endpoint_failure (recordExternalServer, TestRecordExternalServerFailureIsNativeServerIdsDisplay). HostError::Process is not on these paths: native raises it only in host/nested.rs:29 (caller ancestry) and host/pty.rs:785, and external discovery maps process failures to HostError::Driver. Divergence for the final gap review (Ben decides): the ServerIds inner text is Go storage's error, not native StorageError Display; a driver answer that is not JSON reads with Go's encoding/json reason text, not serde's. HostError::Evidence for a server that is no longer the resolved one (native external/session.rs snapshot) reads 'Host driver <d>: the server is no longer the one this command resolved.' through DriverFailure kind DriverEvidence (TestExternalSnapshotOfAnotherServerIsEvidence); channel and check render it with the other driver failures (Go's encoding/json reason text is not serde's).
-- [ ] `CLI-25` Explicit built-in PTY launches compose confirmed member readiness
+- [x] `CLI-25` Explicit built-in PTY launches compose confirmed member readiness
   and exact saved-session or fresh re-entry. Native `run_command/pty.rs` argv,
   known startup exits, and committed readiness map to
   `TestPTYLaunchArgumentsMatchNativeReentry`,
@@ -2208,9 +2256,36 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   overlays the data root (cli/hook_launch.go, Codex channel
   run_foreground.go) so an isolated member's hooks stay on TMT_GO_HOME.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
-- [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
-  Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only).
+- [x] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
+  Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only); go-3 added it as `TestRunBarePiMatchesNative` (12-07), green on both arms since 47737122898.
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+  Open (go-3, in progress 12-07): native admit_foreground observes the
+  unreaped owned child once and admits Live (admit_launched),
+  UnreapedZombie (client_exit, ended) or Stopped (record_stopped_launch)
+  for every claimed driver, lease or not (admission.rs:61-62, :168-176,
+  :279-290). Go's launchForeground starts Wait at the spawn and polls for
+  Alive: an exited launch is recorded only for a fresh plain-direct
+  Claude/Codex/Agy (settleFreshReapedLaunch) and a resume (SettleResumeLaunch
+  BeforeAdmission, da1841c034); 17b52e9fe8 only drops the false warning.
+  Still open: a launch stopped before admission, and an exit before
+  admission on a channel launch (lease session), a fresh Pi, an npm
+  launcher or an Agy resume. Port: observe once before Wait and dispatch
+  the three states, with pairs for a fast-exit channel launch and a
+  Ctrl-Z-at-start managed launch. The Ctrl-Z-at-start pair is the Go proof
+  for typescript/test/e2e/run-harness.e2e.test.ts:1138 ('retains a child
+  stopped before admission as Unknown and refuses a duplicate launch'),
+  whose LD_PRELOAD sqlite-close-gate never loads in the CGO-free Go binary
+  (go-2's test-technique note).
+  Launch-pair audit (go-3, 12-07; driver x host, private pairs against
+  native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
+  (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in
+  host: Claude and Codex callbacks (hook_builtin_*), Pi and Codex
+  (run_pty_test), Agy (run_agy_managed --host pty) and plain/basic
+  (run_pty_plain). herdr: only Claude launches and callbacks are paired (run_external:
+  run, plain program, resume, naming; TestClaudeCallbacksInHerdrPaneMatchNative).
+  Codex, Pi and Agy launches and callbacks are paired in herdr since
+  47753615689 (TestRun{Codex,Pi,Agy}InHerdrPaneMatchesNative); CLI-25 is
+  ticked. CLI-27 stays open only for the observe-before-wait port above.
   Plain programs and basic drivers landed on tmux (go-2, 12-02) and in a
   built-in member (go-2, 12-03); see the run checklist above.
   CLI stop checks the remembered session in the bound identity snapshot
@@ -2524,10 +2599,16 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   their preservation on refresh. The binding/preference and rollback
   tests cover both tmux and PTY. Keep Digest in CLI-49f and consented
   transcript/usage in CLI-29c.
-- [ ] `CLI-29b1`. External remembered rebind with legacy drivers.
+- [x] `CLI-29b1`. External remembered rebind with legacy drivers (runs 47730450002, 47732821698).
   Native `host/external/session.rs::publish_if` publishes unconditionally
-  for drivers without `conditionalPublish`. Go refuses before publication
-  until this path is ported. This is a stricter-than-native parity gap.
+  for drivers without `conditionalPublish`. Ported (12-07): every external
+  adoption (`openExternalAdoption`) admits a driver without it; publish
+  sends the expected binding, and reads Refused as not published, only for a
+  conditional driver (:675, :692). The legacy variant of
+  `TestAddExternalHostTargetMatchesNative` pairs guarded add, listing, an
+  occupied pane and the same name again. The legacy variant of
+  `TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative` pairs the
+  remembered rebind itself in a herdr pane.
 - [x] `CLI-29b2`. Agy remembered rebind uses native
   `binding/operations.rs::reconcile_before_bind` before reservation.
   It reuses the binding presence writer to touch an active attachment or
@@ -2578,11 +2659,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `TestResumeUsesExactSnapshotThroughPrivateBinding` pins binding and
   preference drift. `TestPTYServeReentryConfirmsCommittedRuntime/resume_detached`
   requires the exact prior binding to be detached before reservation.
-- [ ] `CLI-29b2` follow-up: `resume --driver` and `--move` (`--new` landed
+- [x] `CLI-29b2` follow-up: `resume --driver` and `--move` (run 47732821698; `--new` landed
   with 5c) only where
   native falls through to `bind_existing_identity` after selection and any
   stop. A completed native move uses its own operation. Kept PTY relaunch
   also retains its separate binding path. Coordinate with GO1-15.
+  Both fall-through cases share the reconciling bind:
+  `TestResumeMoveMatchesNative` modes `move-unbound` (no binding,
+  move_session.rs:114-115) and `move-driver-same` (same-pane --driver
+  switch, :127-140) equal native.
 - [x] `CLI-29b2` follow-up: explicitly named fresh `run` of an existing
   saved identity on tmux and PTY (`run_bound` →
   `bind_runtime_identity_with_creation`). After command and destination
@@ -2629,7 +2714,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   leaving the replacement unbound and a free pane binding the replacement.
   Go's exact vacancy fence refuses a concurrent reuse of the name where
   native `create_or_resolve` can resolve the intervening identity.
-- [ ] `CLI-29b2` final gap review: after a lost temporary name without
+- [x] `CLI-29b2` final gap review (superseded by GO1-03 `settleCreation`,
+  82b8680c10, paired with equality): after a lost temporary name without
   `--save`, an occupied pane refuses with the same status in both runtimes.
   Native commits and retires a second temporary UUID
   (`binding/operations.rs:217-256,1022-1058`); Go never creates it before
@@ -3049,8 +3135,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   the shared writer, an external driver right after the retire), then
   close_kept_terminal (`TestAPIRemoveKeptBuiltinMemberMatchesNative`, ended
   and running members; the answer is native's outcome, identityId, name,
-  terminalsLeft, pane, paneReason order). A removed built-in binding that was
-  not active also gets close_removed_member, unpaired.
+  terminalsLeft, pane, paneReason order). The `claude-marker-cleared-ended`
+  row observes removal after the private supervisor's exact marker is cleared.
+  API removal evaluates the verified PTY snapshot (native `host/pty.rs`,
+  `snapshot_from`), so missing marker is a mismatch and runtime proof still
+  applies. Native `remove_entry` returns a removed binding for terminal close
+  only when its evidence was active. The pair requires retirement and an
+  empty binding table while the same markerless supervisor and socket stay
+  reachable, then verifies private fixture teardown.
   A binding that moves to another server is not a divergence. Native
   remove_by_id reads the server for its host (verified_stop/identity.rs
   240-244) and then the entry (core binding/operations.rs 1338-1342);
@@ -3231,7 +3323,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   talks resume), TestOrchJobsAndReadsMatchNative (the job lifecycle, the
   overview, plan, preview, why, routes and talks reads) and
   TestOrchJobSendMatchesNative (an unbound owner, queued only); they share
-  runOrchParitySteps. `orch job import|import-receipt` left with native's
+  runOrchParitySteps. The populated `orch why` pair mirrors native
+  `why_reads_actual_transactional_events_and_preserves_uncertainty`: both
+  arms page four seeded facts through the real CLI, retain the uncertain
+  outcome, and leave the change cursor untouched.
+  `orch job import|import-receipt` left with native's
   legacy jobs-file import (#7097, Step 0): CLI, adapter, storage, port and
   core types are gone; both are unrecognized subcommands. A live 'orch job send' into
   a member whose pane runs cat is TestOrchJobSendLiveMatchesNativeBytes
@@ -3513,9 +3609,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   a test-only release seam. That is Core's decision.
   Run 47699948402 passes all 11 selected `native-installation.test.ts`
   cases on both executables (refresh, cutover, pin/unpin, candidate
-  handoff, tampered-receipt refusal, help/completion). The row stays open
-  until its Go pairs are confirmed green.
-- [ ] `CLI-39` Compose `uninstall` with go-4.
+  handoff, tampered-receipt refusal, help/completion). Run 47705773579
+  confirms the Go pairs ran and passed (none of their trial or oracle skip
+  guards holds in native-pairs), and passes the 8 `extension-upgrade-proof`
+  cases on both executables. Only the release-seam item above remains open
+  (Core's decision).
+- [x] `CLI-39` Compose `uninstall` with go-4.
   Uninstall plans and removes, in native's order, TMT's provider hooks
   (native setup::removal: the recorded and each hook driver's settings file,
   remove/forget/keep, a hooks-only file deleted, the Claude allowance mod,
@@ -3537,7 +3636,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   owns a skill; its purge world has the keeps: an edited Codex hook, an
   unparsable Agy file, a recorded hook for an unknown driver and a foreign
   Pi extension. A guard refuses any HOME, XDG, data, provider, settings or
-  prefix path outside the test's world.
+  prefix path outside the test's world. Closed on run 47705773579: both
+  pairs ran in native-pairs (nativecompat, `TMT_GO_PARITY_NATIVE` set, so
+  neither skip guard holds) and passed, and all 7 `uninstall.test.ts`
+  cases pass on both executables.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`
@@ -3755,7 +3857,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   install, upgrade and rm refusals byte for byte. Bulk upgrade excludes
   Squad from discovery and product rows. Its surviving advisory is covered
   by CLI-48h.
-- [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
+- [x] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
   and `driver_protocol/registry.rs::state` map to
@@ -3803,6 +3905,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   and publish the sorted replacement. Go also requires the checked
   declaration's stored JSON bytes to match, so a concurrent
   formatting-only rewrite can refuse a renewal native would accept.
+  - [ ] Divergence for the final gap review (Ben decides): that byte match
+    is stricter than native's typed comparison.
   `TestCommitFirstPartyRenewalKeepsExactApprovalUnderLock` pins removal,
   replacement and contention without a registry write.
   `TestFirstPartyRenewalRegistryMatchesNative` compares the typed durable
@@ -3819,7 +3923,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   a compatible candidate (`registry.rs:401-409`). `register_approved`
   then probes again and adopts it through `host/external.rs:67-84` and
   `registry.rs:676-707`. Go also probes once for a widened `driver ls`
-  row where native registration and listing can each probe. Go keeps
+  row where native registration and listing can each probe.
+  - [ ] Divergence for the final gap review (Ben decides): Go probes the
+    shipped Herdr companion once where native probes twice. Registry bytes,
+    output and status are the same, with one fewer driver process, and only
+    on a drifted declaration.
+  Go keeps
   detected listings, workspace recovery, explicit driver management and
   paths that bypass ordinary dispatch on their existing approval policy.
   Approved host grammars are registered once per process like native
@@ -4300,9 +4409,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   go-1/cli48b-wip, pending hosted native-pair verification. The current-layout
   predecessor check goes to the final gap review with the CLI-48d archive fence.
   Run 47699948402 passes the TS frozen-protocol and versioned-handoff
-  cases in `native-installation.test.ts` on both executables; the row stays
-  open until `TestLegacyNativeHandoffSameLayoutMatchesNative` is confirmed
-  green.
+  cases in `native-installation.test.ts` on both executables, and
+  `TestLegacyNativeHandoffSameLayoutMatchesNative` ran and passed in
+  47705773579 (nativecompat && !trial, oracle set). Only the final gap
+  review item above remains open.
 - [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
@@ -4504,7 +4614,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   retains its silent acquisition path. `TestGuidedSetupProgressSettlesBeforeProductRows`
   pins event order, warning and failure settlement, dependency skips,
   interruption, and quiet JSON. Handoff: go-1/cli41b-wip, hosted gate pending.
-- [ ] `CLI-48e late occupancy`. Native guided setup passes
+- [x] `CLI-48e late occupancy`. Matches native (12-07): nothing to port.
+  Native guided setup passes
   `selected=None` in `extension_install_command/setup.rs::apply_at`.
   An installation appearing before the ordinary installer's own
   observation may be upgraded. The Go guided writer uses ordinary
@@ -4614,7 +4725,33 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   carried in the moved directory. The subprocess guard requires explicit
   roots, so default-root native pairing still needs a sanctioned fixture.
   Ordinary discovery and former-basename fallback remain separate.
-  Hosted gate pending.
+  Every ordinary command runs the managed discovery at the CLI entry
+  (f8b6a2f937, core-codex). A refusal renders as each native family's own
+  discover() site does (`rootDiscoveryFailure`, the families' existing
+  helpers): identity, exchange and listen, exchange flow, inbox and answer,
+  reply and result, notes, role and preamble, tick, orch, room (dispatch
+  passes it through), storage and mcp. Every other command passes through
+  native's INTERNAL_ERROR text. `__allowance` (status 0) and
+  `__consumption-sample` discover at native's points: allowance after the
+  provider lookup (usage_consented, setup/mod.rs:179-182), the sample after
+  its request validates (:112-122, aborting its group); both silent. go-3's
+  `clitest.NewDefaultRootWorld` (archtest-limited) runs
+  `TestDefaultRootCutoverMatchesNative` over five default-root worlds and
+  one refused world per family.
+  - `tmt api` and `api --session` discover lazily like native
+    api_command.rs:59-89 (`Server.Discover`): an invalid envelope keeps its
+    fault and the constant capabilities answer without discovery; each
+    request that needs paths discovers until one succeeds, and a failure
+    (plain resolution included) answers API_UNAVAILABLE. Like native
+    main.rs:173 register_approved, one discovery runs before serving and
+    its failure is ignored, so a managed move happens at startup. `TestLazyDiscoveryFollowsNativeOrder` pins the resolver calls;
+    the pair has the three refused-world rows.
+  - Families that check before discovery receive a `commandRoot` that holds
+    only the refusal (`runRefusedRoot`): x, inbox, answer, reply and result
+    (identity, receipt and body first), notes (identity first), role and
+    preamble (set's input, then a role's identity). Every other family is
+    refused in execute. `TestRefusedRootReachesEachFamilysDiscoveryPoint`
+    pins each order; the pair adds the --identity and role set rows.
 - [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
   (Colab 4a0ea428 questions), in the merged build only. Native
   `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the
@@ -5177,7 +5314,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   replacement and recovery case passed on both main-derived Rust and
   nativecompat Go in private fixtures and is in the parity manifest.
 
-- [ ] `CLI-54` #7316 global provider launch overrides (go-2, Phase 2). Native
+- [x] `CLI-54` #7316 global provider launch overrides (go-2, Phase 2). Native
   `runtime/provider_config.rs` and `provider_config_command.rs` (main
   8d5217e5ff).
   - Done: `adapters/runtime/providerconfig` reads `providers.toml` (64 KiB,
@@ -5205,19 +5342,23 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     An exact resume takes only the session driver's file environment.
     `TestRunTakesProviderLaunchDefaultsFromTheFile`,
     `TestExactResumeTakesOnlyTheProviderFileEnvironment`.
-  - Open: the "invalid TOML" location comes from go-toml's decoder position,
-    native's from toml_edit's error span; any malformed row that differs in
-    the pair is listed here as a known difference. Native reads config.json
-    (CHANNEL_DISABLED) before providers.toml; Go checks the channel setting
-    later, so with both refusals Go reports the provider file first. Go
-    refuses a required channel before its channel preflight; native refuses
-    inside it. The resume session probe reads the provider trees the child
+  - [ ] Divergence for the final gap review (Ben decides): the "invalid
+    TOML" location comes from go-toml's decoder position, native's from
+    toml_edit's error span; any malformed row that differs in the pair is
+    listed here.
+  - Refusal order: run and resume follow native run_observed's prelude,
+    the configuration load (its ConfigError), then CHANNEL_DISABLED, then
+    providers.toml (`requireLaunchSettings`); pair
+    `TestLaunchRefusalOrderMatchesNative`. The built-in host refuses an
+    invalid file before its supervisor or storage exists (native
+    `tests/pty_host.rs:1794`), a row of
+    `TestInvalidProviderFileRefusesLaunchMatchesNative`. Both pass on run
+    47721112069. The resume session probe reads the provider trees the child
     would see (native `with_child_overrides`: HOME when nonempty, PATH, the
     provider directory variables; `providerProbeLookup`,
     `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
     hooks already read the child environment (`AddDigestLaunchHooks` uses
-    `command.Env`), so they see the file's variables. P3 pty pair (native
-    `pty_host.rs` provider_config_show_and_builtin_preflight) follows.
+    `command.Env`), so they see the file's variables.
   - [ ] Divergence for the final gap review (Ben decides), stricter than
     native: when session-only Digest hook preparation fails, native
     `run.rs` prints "session-only Digest hooks unavailable for this launch:
@@ -5226,7 +5367,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     command or environment) and launches without the hooks; Go
     (`run_foreground.go`, `prepareHookLaunchWithResume`) refuses with
     RUN_LAUNCH_FAILED and launches nothing. This predates #7316.
-- [ ] `CLI-55` #7185 `tmt terminal ls|read` and the API's `terminal.read`
+- [x] `CLI-55` #7185 `tmt terminal ls|read` and the API's `terminal.read`
   (go-2, Phase 2; native afc79fafb1).
   - Done: `pty.ReadTerminalScreen` follows native pty/terminal.rs read: an
     id whose socket path exceeds 100 bytes is not found; Hello, one Snapshot,
@@ -5241,13 +5382,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     unknown and closed terminals), `TestTerminalCommandRefusalsMatchNative`;
     native unit tests → `TestReadTerminalScreenOnlyHelloSnapshotDetach`
     (frames sent, oversize, exit), `TestTerminalListShowsWhatRunsAndTheReference`.
-  - Open: Go's `terminal.list`
-    rows carry no `name` (a later native field), so `ls` shows "-" until the
-    list op is aligned. Go's dial also requires a private socket entry
-    (0600), which native does not check; an Unavailable text from a Go
-    network error may differ from Rust's io::Error text.
+  - Named terminals: `terminal.list` rows carry `name` and `ls` prints it
+    ("-" only when unnamed), with `terminal.rename`; pair
+    `TestAPITerminalRenameMatchesNativeBytes` (run 47685111771).
+  - [ ] Divergence for the final gap review (Ben decides): Go's dial
+    requires a private socket entry (0600), which native does not check.
+  - [ ] Divergence for the final gap review (Ben decides): an Unavailable
+    text from a Go network error may differ from Rust's io::Error text.
 
-- [ ] `CLI-56` #7302 an agent asks to type a line into another member's
+- [x] `CLI-56` #7302 an agent asks to type a line into another member's
   extra terminal (go-2, Phase 2; native cc5c6ef01b; storage is go-1's
   `ports.TerminalSendStore`).
   - Done: `tmt terminal send` checks the reference and native's line rule
@@ -5259,8 +5402,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     person (`CreateTerminalSend`, native request_text). `terminalSends.list`
     and `terminalSends.answer` follow native: list settles expiry first and
     labels a terminal still under its member; Allow rechecks the owner
-    (`pty.TerminalOwner`, own file; label "Terminal N" until named terminals
-    land) and settles TERMINAL_STALE, TERMINAL_NOT_FOUND or the run refusal
+    (`pty.TerminalOwner`, own file; the terminal's name, else "Terminal N") and settles TERMINAL_STALE, TERMINAL_NOT_FOUND or the run refusal
     as failed. `requests.list|show` carry `terminalSend` (a pending line past
     expiry reads expired). Reply/answer refusal is go-1's storage guard.
     Tests: `TestTerminalSendLineIsOneNonblankLineOfScriptText` (native),
@@ -5271,8 +5413,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     second agent pane's line waits for the configured person, list and
     requests.show carry it, Allow types it (screen) and a second answer is
     not open, Deny settles another; list and show after each answer.
-  - Open: the rate and queue limits are paired only through go-1's storage
-    tests (a live 1 s window is timing-sensitive).
+  - Rate and queue limits: the live pair also sends at once after a stored
+    line (`TERMINAL_SEND_RATE`) and a fourth waiting line
+    (`TERMINAL_SEND_QUEUE_FULL`), each stored line retried outside the window
+    as native `tests/pty_host/terminal_send.rs` does. Passes on run
+    47721112069. Closed.
 
 ### Native test mappings from merged main
 
@@ -5346,26 +5491,31 @@ both runtimes after receiving sync was added.
     one SharedClosingGuidance follows the last replyable item after a
     blank line, and the fitting budget counts that line. A single live
     delivery keeps output.ClosingGuidance.
-  - [ ] digest.checklist.flush. Storage-only rows are paired by
+  - [x] digest.checklist.flush. Storage-only rows are paired by
     `TestAPIChecklistFlushOfflineMatchesNativeBytes`: a null and an omitted
     whenBusy, an unknown identity, and false and true before and after the
     due mark on an unbound member. The live row is
     `TestAPIChecklistFlushLiveMatchesNativeBytes` (whenBusy false then true
     for the live member Peer, whose pane runs cat; it compares each answer
-    and what reached the pane). It has run only in hosted CI, not yet
-    green. The unmanaged tmux branch takes one guarded full checklist for
+    and what reached the pane). Green on both arms in hosted CI
+    (native-pairs, runs 47730705439 and 47736578170). Flush loads delivery
+    settings before storage opens like native api.rs:816-834
+    (`TestAPIChecklistFlushBrokenConfigMatchesNativeBytes`: CONFIG_ERROR, no
+    database) and waits the uncapped configured paste-enter delay before
+    each submit (`TestAPIChecklistFlushLivePasteDelayMatchesNative`). The unmanaged tmux branch takes one guarded full checklist for
     an exact current binding with no runtime or provider evidence, following
     native `api/digest.rs:375–395` and `digest.rs:969–987`. The live pair pins
     first delivery and no repeat; the offline and recorded-runtime controls
     keep the claim gate closed.
-  - [ ] digest.wake.step. Storage-only rows are paired by
+  - [x] digest.wake.step. Storage-only rows are paired by
     `TestAPIWakeStepOfflineMatchesNativeBytes`: the budget and limit
     bounds, a fractional budget and an unknown field, an empty world, and a
     due held request for an unbound member. The live row is
     `TestAPIWakeStepLiveMatchesNativeBytes` (two steps with a held, due
     request for the live member Peer, whose pane runs cat; it compares each
-    answer and what reached the pane). It has run only in hosted CI, not yet
-    green.
+    answer and what reached the pane). Green on both arms in hosted CI
+    (native-pairs, runs 47730705439 and 47736578170). Like claim, it runs
+    with no paste-enter delay, as native loads no settings for it.
   TypeScript parity audit (go-3, 2026-12-05). typescript-parity runs 132
   allowlisted cases on both runtimes. Matching the allowlist against the
   it()/test() titles of typescript/test/native and test/e2e (772 titles;
@@ -5586,9 +5736,9 @@ both runtimes after receiving sync was added.
   history evidence, and preserves cursor order. `TestConsumptionChangesMatchesNativeCursorAndResumeProjection`
   pairs main Rust on deltas, display values and resets. The admission fixture
   pins the 0–3 window, max bucket and worst-case 32-identity response bounds.
-- [ ] Complete live Digest claim, flush and wake parity, and pass the
+- [x] Complete live Digest claim, flush and wake parity, and pass the
   configured paste-enter delay through CLI composition.
-  **Handoff — Digest delivery:** Claims, receiving and wake exist under `api/digest*.go`. Next compare live flush and wire configured paste-enter timing.
+  **Handoff — Digest delivery:** Claims, receiving and wake exist under `api/digest*.go`. Live flush and wake.step are paired green; the configured paste-enter delay reaches API flush (only flush, as native).
   The shared thread-root frame is measured before sealing, with
   the native whole-first-item Stop bound. The retained and ID-only lines and
   one-receipt assertion map to `storage/digest_hook.rs` in the Rust adapter.
@@ -5607,8 +5757,15 @@ both runtimes after receiving sync was added.
   `TestTickCompetingClockLeavesHolderAndCoreDatabaseUntouched` and
   `TestClockAdmitsScheduledSlotAndReleasesOnCancellation`. Digest uses the
   scoped companion invocation.
-  Workspace capture stays `not_started` until the binary advertises
-  `workspace.capture`.
+  Evidence (core-opus, 12-07): live flush and wake.step pairs green on both
+  arms (runs 47730705439, 47736578170, 47742486722); live claim is the
+  provider-hook pairs (Claude, Codex and Agy Digest continuation,
+  TestDigestWakePromptExpandsVerifiedChecklistMatchesNative,
+  TestDigestClosingAndQueuedWakeBoundaryMatchesNative, the held built-in
+  check) plus TestAPIChecklistClaimMatchesNativeBytes; every native
+  paste_enter_delay_ms read is matched (uncapped: check, talk, CLI
+  send-now, API flush; 500 ms cap: dispatch wake, API send-now, MCP direct,
+  job send).
 - [x] Port the native finite user timer preview, status, install and remove.
   `TestTickTimerPreviewMatchesNative` compares generated manifests and units
   against the guarded native preview. Private managers pin the exact launchd
@@ -5628,7 +5785,7 @@ both runtimes after receiving sync was added.
     response, read the committed room, and receive one typed `room.created`
     event. Its output must not leak into the API streams. The native-pair
     check is hosted.
-  **Handoff — lifecycle hooks:** `adapters/exthooks/consent.go` reads bounded native consent without creating state and checks owned executable fingerprints. `adapters/exthooks/probe.go` negotiates the bounded native `extension_hooks::probe` protocol and pins observed executable bytes. `TestCapabilitiesAreAVersionedTokenSet` mirrors Rust `capabilities_are_a_versioned_token_set` 1:1. Enable/disable use native `Document::update` directory-identity lock under `document-locks`, reserved staging and 0600 consent. CLI `extension hooks enable/disable/ls` matches main Rust with private fake hooks (`TestExtensionHooksConsentMatchesNativeWithPrivateExecutable` compares replies and consent bytes, excluding the real-time timestamp). Observer transport in `adapters/exthooks/observers.go` re-verifies the executable and skips inherited markers. Native `process::communicate` applies independent 1024-byte probe caps per stream; `deliver_pending` caps each stream by the remaining 4096-byte batch budget, then charges completed bytes from both streams. CLI `main::run` and API `api_command::serve_session` order now deliver committed batches after output. `TestExtensionHookDeliverySeesCommittedWriteAndSuppressesNestedWrite` pairs Go and main Rust on a private hook, verifying committed visibility, nested write suppression, and unchanged stdout, stderr, and status. Bounded context contributions now reach verified `whoami --context` through the same consent and executable owners. Provider startup and prompt context remain tracked under CLI-13.
+  **Handoff — lifecycle hooks:** `adapters/exthooks/consent.go` reads bounded native consent without creating state and checks owned executable fingerprints. `adapters/exthooks/probe.go` negotiates the bounded native `extension_hooks::probe` protocol and pins observed executable bytes. `TestCapabilitiesAreAVersionedTokenSet` mirrors Rust `capabilities_are_a_versioned_token_set` 1:1. Enable/disable use native `Document::update` directory-identity lock under `document-locks`, reserved staging and 0600 consent. CLI `extension hooks enable/disable/ls` matches main Rust with private fake hooks (`TestExtensionHooksConsentMatchesNativeWithPrivateExecutable` compares replies and consent bytes, excluding the real-time timestamp). Observer transport in `adapters/exthooks/observers.go` re-verifies the executable and skips inherited markers. Native `process::communicate` applies independent 1024-byte probe caps per stream; `deliver_pending` caps each stream by the remaining 4096-byte batch budget, then charges completed bytes from both streams. CLI `main::run` and API `api_command::serve_session` order now deliver committed batches after output. `TestExtensionHookDeliverySeesCommittedWriteAndSuppressesNestedWrite` pairs Go and main Rust on a private hook, verifying committed visibility, nested write suppression, and unchanged stdout, stderr, and status. Bounded context contributions now reach verified `whoami --context` through the same consent and executable owners. Provider startup and prompt context landed under CLI-13 (fd95a51ee9).
 - [x] Port `orch talks resume` and the `talks.resume` orchestration write.
   Native `orchestration/write.rs::resume_preview` and `request/service/lifecycle.rs::resume_pair` map to
   `TestTalkResumePreviewApplyMatchesNative` and `TestTalkResumeMatchesNativeHeldSetAndRollsBack`.
@@ -5851,9 +6008,12 @@ both runtimes after receiving sync was added.
   and reversible insertions. Fake-only native writes verify Claude, Codex and
   AGY add/remove bytes. The staged `setup::publication::apply` fixtures pin
   the byte CAS, AGY link ownership and native recoverable backups.
-- [ ] Complete setup, owned skill
+- [x] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
+  Superseded (12-07): guided extension selection and the installation plan
+  are CLI-48e, and the owned skill registry is CLI-48e's owned extension skill
+  preview with CLI-41d.
   **Handoff — setup and skills:** Explicit Codex and Agy setup and removal
   use native consent, durable usage choice, exact settings backups and
   nonblocking setup-record publication. Paired fake-home fixtures compare
@@ -5873,7 +6033,11 @@ both runtimes after receiving sync was added.
   pins refusal before settings writes for an unmarked or linked module.
   The fixture also pins preservation of a neighboring skill. Next port
   guided setup's extension selection and installation plan.
-- [ ] Native production upgrade and consented Go uninstall. Release preview maps
+- [x] Native production upgrade and consented Go uninstall. Superseded
+  (12-07): refresh from the activated binary is CLI-48, verified retention
+  CLI-41c, former native prefixes CLI-48j, and owned integration cleanup on
+  uninstall CLI-39. PR and schema-ahead acquisition stay open in CLI-48c and
+  CLI-41a. Release preview maps
   `native_install::release::{discover_latest,upgrade_metadata}` with bounded
   HTTPS, official URL migration, record, manifest and archive digest bindings.
   Loopback-only fixtures check exact/latest selection and tamper boundaries.

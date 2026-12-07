@@ -108,6 +108,11 @@ func (s callerSelector) selectIdentity(ctx context.Context, inv invocation) (ide
 	if name, present := inv.options["identity"]; present {
 		return identitySelection{explicit: &name}, nil
 	}
+	// Native identity_context.rs select (:117-137): a shared runtime host's
+	// pane must not become the caller's identity.
+	if failure := requireIndependentHost(ctx, ""); failure != nil {
+		return identitySelection{}, failure
+	}
 	claim, probe, failure := s.observe(ctx)
 	return identitySelection{claim: claim, probe: probe}, failure
 }

@@ -130,12 +130,15 @@ func checkAgyPreInvocationFences(t *testing.T, host string) {
 	if host == "fixture" {
 		editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fixture-owner'")
 		read()
+		// A managed external prompt is fenced like tmux: only its exact launch
+		// owner may observe it (TestManagedAgyStartupStagesAndFencesExactForeground
+		// external rows admit the exact owner).
 		owned := event
-		owned.Target, owned.Owner = *target, target.Binding.Session.LaunchOwner
+		owned.Target, owned.Owner = *target, &core.ProcessIncarnation{PID: 98, StartIdentity: "other-owner"}
 		ownedBefore := agyStartupRows(t, store)
 		observe(owned, false)
 		if agyStartupRows(t, store) != ownedBefore {
-			t.Fatal("owned external prompt changed storage")
+			t.Fatal("a foreign-owner external prompt changed storage")
 		}
 		editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL")
 		editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1")

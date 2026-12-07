@@ -43,6 +43,11 @@ type RequestService interface {
 	ClaimReleasedWake(context.Context, core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error)
 	ReadClaimedWake(context.Context, core.ReleasedWakeProof) (*core.ReleasedWakePayload, error)
 	SettleReleasedWake(context.Context, core.ReleasedWakeSettlement) error
+	// A recipient whose driver captures replies (#7126) gets a released
+	// request with no reply command; its capture starts before that exact
+	// text is typed, and a false start types nothing.
+	ReplyCapturingDriver(context.Context, core.IdentityID) (core.DriverName, error)
+	StartReplyCapture(context.Context, core.RequestID, string) (bool, error)
 
 	SubmitResponse(context.Context, core.SubmitResponse) (core.FinalResponse, error)
 	Answer(context.Context, core.AnswerRequest) (core.AnswerResult, error)

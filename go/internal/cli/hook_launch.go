@@ -46,7 +46,8 @@ func (app application) prepareHookLaunch(ctx context.Context, root home.Root, bi
 func (app application) prepareHookLaunchWithResume(ctx context.Context, root home.Root, binding core.Binding, provider string,
 	command ports.ProcessSpec, startupInput bool, expectation *core.ResumeExpectation,
 ) (ports.ProcessSpec, *hookLaunchIntent, bool, error) {
-	executable, err := os.Executable()
+	// Native run.rs prepare_launch_hooks: core_executable::selected.
+	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return ports.ProcessSpec{}, nil, false, err
 	}
@@ -160,11 +161,13 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		hooksInstalled = true
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverAgy:
-		if (binding.Server.Host != "tmux" && binding.Server.Host != "pty") ||
-			expectation != nil && (binding.Server.Host != "tmux" || expectation.IdentityID != binding.IdentityID ||
-				expectation.Driver != provider || !drivers.ExactSession(expectation.ProviderSession) ||
-				expectation.PendingAtMs != nil || expectation.AdmissionFence != nil ||
-				expectation.Channel != nil && *expectation.Channel) {
+		// Native AgyLifecycle::prepare_launch (drivers/agy.rs:518-560) and
+		// run.rs prepare_launch_hooks have no host gate: a fresh launch on any
+		// approved host (an external herdr pane too) is prepared the same.
+		if expectation != nil && (binding.Server.Host != "tmux" || expectation.IdentityID != binding.IdentityID ||
+			expectation.Driver != provider || !drivers.ExactSession(expectation.ProviderSession) ||
+			expectation.PendingAtMs != nil || expectation.AdmissionFence != nil ||
+			expectation.Channel != nil && *expectation.Channel) {
 			return ports.ProcessSpec{}, nil, false, errors.New("unsupported Antigravity launch coordinates")
 		}
 		hooksInstalled = expectation != nil && agy.HasSetupStartObserver()

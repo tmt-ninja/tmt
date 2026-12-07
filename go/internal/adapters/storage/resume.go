@@ -606,7 +606,14 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 	confirmed := false
 	session := binding.Session
 	if exit.BeforeAdmission {
-		if !matchBinding(binding, &intent.Expected, false) || session.RuntimeState == "running" ||
+		// The exact row the launch claimed: a Running key there belongs to
+		// the prior process, which the CLI's can_admit proved gone before a
+		// resume launches (check_process, run_command/resume.rs:66-89; Go's
+		// foregroundLaunchAdmissionWith refuses a resume not proved gone,
+		// cli/launch_admission.go), so
+		// native admits the exited child over it (admit_foreground,
+		// client_exit). A key already on this child was admitted.
+		if !matchBinding(binding, &intent.Expected, false) ||
 			session.Runtime != nil && *session.Runtime == exit.Runtime {
 			return false, nil
 		}
@@ -682,12 +689,18 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 // native's admitted_key carries.
 func (r bindingRows) recordResumeExit(exit ports.ResumeLaunchExit, binding core.Binding, stored storedLaunchIntent) error {
 	intent := exit.Intent
+	var priorPID *uint64
+	var priorStart *string
+	if prior := binding.Session.Runtime; prior != nil {
+		priorPID, priorStart = &prior.PID, &prior.StartIdentity
+	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = 'ended', last_transition = ?,
 		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
 		launch_owner_pid = ?, launch_owner_start_identity = ?, plain_program = NULL
-		WHERE id = ? AND identity_id = ? AND runtime_state IS NOT 'running'`, launchTransitionEnded,
-		exit.Runtime.PID, exit.Runtime.StartIdentity, intent.Resume.ProviderSession,
-		intent.Owner.PID, intent.Owner.StartIdentity, binding.ID, binding.IdentityID))
+		WHERE id = ? AND identity_id = ? AND runtime_state = ? AND runtime_pid IS ? AND runtime_start_identity IS ?`,
+		launchTransitionEnded, exit.Runtime.PID, exit.Runtime.StartIdentity, intent.Resume.ProviderSession,
+		intent.Owner.PID, intent.Owner.StartIdentity, binding.ID, binding.IdentityID,
+		binding.Session.RuntimeState, priorPID, priorStart))
 	if err := requiredMutation(changed, err, "binding changed during resume exit"); err != nil {
 		return err
 	}

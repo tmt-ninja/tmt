@@ -44,6 +44,13 @@ func (app application) runAllowance(ctx context.Context, provider string) int {
 	if err != nil {
 		return 0
 	}
+	// Native allowance_command.rs:24-25: usage_consented discovers the root
+	// (setup/mod.rs:179-182, rename included) right after the provider
+	// lookup and before any input; a refusal is silent.
+	root, failure := app.callbackRoot(root)
+	if failure != nil {
+		return 0
+	}
 	_ = claude.ReceiveAllowance(root, userHome, invoke.Getenv("CLAUDE_CONFIG_DIR"), func() ([]byte, error) {
 		return process.ReadInputStdinFor(app.stdin, 4096, time.Until(deadline))
 	}, func() uint64 {
@@ -158,7 +165,13 @@ func (app application) runUsageSample(ctx context.Context, stdout io.Writer) int
 		json.Unmarshal(raw, &request, json.RejectUnknownMembers(true)) != nil || !request.valid() {
 		return abortUsageSample()
 	}
+	// Native consumption_sample_command.rs:112-122: the request and its
+	// owner are validated first, then the root is discovered (rename
+	// included); a refusal aborts the owned group like any failure (:105-107).
 	root, failure := adapterRoot()
+	if failure == nil {
+		root, failure = app.callbackRoot(root)
+	}
 	if failure != nil {
 		return abortUsageSample()
 	}

@@ -32,6 +32,13 @@ import (
 )
 
 func (app application) runResume(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	// Native resume_command.rs prepare (:85-87): an unnamed resume, show or
+	// forget refuses a shared runtime host before anything else.
+	if len(inv.operands) == 0 {
+		if failure := requireIndependentHost(ctx, ""); failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
+	}
 	// Native dispatches --forget only with an explicit name. The nameless
 	// form follows ordinary caller selection and exact resume.
 	switch {
@@ -41,8 +48,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
-	// Native run_observed requires channel opt-in before resolving the launch host.
-	if failure := requireLaunchChannel(root, inv); failure != nil {
+	// Native run_observed loads the settings and requires channel opt-in
+	// before providers.toml and the launch host.
+	if failure := requireLaunchSettings(root, inv); failure != nil {
 		return fail(failure)
 	}
 	providers, failure := readLaunchProviders(root)
