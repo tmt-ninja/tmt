@@ -801,7 +801,7 @@ func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
 		}
 	}
 	run(t, filepath.Join(t.TempDir(), "absent"), "This executable is not a managed native installation.", warning)
-	if !flavor.NativeCompatible || flavor.Trial {
+	if flavor.Trial {
 		return
 	}
 	prefix, err := filepath.EvalSymlinks(t.TempDir())
