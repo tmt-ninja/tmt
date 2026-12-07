@@ -1172,6 +1172,34 @@ done
 	if state, _ := core.EvaluateBinding(stored.Identity, &stored.Binding, probe); state != core.BindingActive {
 		t.Fatalf("fixture caller binding is %v, want active", state)
 	}
+	// AwaitMemberLaunch returns on the published binding, but the launcher is
+	// not finished (#7400): it still admits its foreground, associates the
+	// launch preset (its last write) and then closes the launch store before
+	// waiting on the member (launchPlainForeground, native run.rs:954-965).
+	// That close checkpoints and truncates the WAL, so a byte snapshot taken
+	// earlier is compared across the launcher's own checkpoint. The launch
+	// store stays open from the bind to that close, so its writes keep the
+	// WAL non-empty until then: an empty WAL together with the admitted
+	// foreground is the state the launcher's last close produces. The WAL is
+	// read with stat alone until it is empty, so this wait is never the
+	// reader that makes that zero-wait checkpoint give up.
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		if info, err := os.Stat(root.Database + "-wal"); err == nil && info.Size() != 0 {
+			return false, nil
+		} else if err != nil && !os.IsNotExist(err) {
+			return false, err
+		}
+		settled, err := storage.ReadCallerContext(ctx, root, endpoint, hookNowMs())
+		if err != nil || settled == nil {
+			return false, err
+		}
+		session := settled.Binding.Session
+		if session.RuntimeState != "running" || session.Runtime == nil {
+			return false, nil
+		}
+		stored = settled
+		return true, nil
+	})
 
 	for _, scenario := range []string{"marked", "stale", "tmux-only", "competing", "competing-stale", "unmarked"} {
 		t.Run(scenario, func(t *testing.T) {
