@@ -52,6 +52,10 @@ type callerContextDocument struct {
 }
 
 func (app application) whoamiContext(ctx context.Context, root home.Root, inv invocation) output.Report {
+	// Native context_command.rs:45: a shared runtime host is unavailable.
+	if requireIndependentHost(ctx, "") != nil {
+		return unavailableCallerContext()
+	}
 	if app.caller.lookup == nil || app.tmux == nil {
 		return unavailableCallerContext()
 	}

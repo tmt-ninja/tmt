@@ -2,8 +2,10 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -67,6 +70,33 @@ func registerPublicHelpTopics(root *commandSpec) {
 			command = child
 		}
 	}
+}
+
+// writeStartHere projects the same local inventory as extension ls. Like
+// native install_guidance::read, it never checks or acquires releases.
+func writeStartHere(ctx context.Context, w io.Writer) error {
+	userHome, err := invoke.UserHomeDir()
+	var actions []extensionAction
+	if err == nil {
+		searchPath := os.Getenv("PATH")
+		report := readExtensionListing(ctx, filepath.Join(userHome, ".local"), "", searchPath,
+			install.DetectedGuidanceAgent(searchPath), nil, nil)
+		actions = report.Guidance.Actions
+	} else {
+		actions = extensionListActions(nil, nil, "", "")
+	}
+	if len(actions) != 0 {
+		if _, err := fmt.Fprintln(w, outputTerminal(w).Paint(clistyle.TokenTitle, "Start here:")); err != nil {
+			return err
+		}
+		for _, action := range actions {
+			if _, err := fmt.Fprintln(w, "  "+clistyle.Escape(extensionCommand(action.Args)+"  — "+action.Description)); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = fmt.Fprintln(w)
+	return err
 }
 
 func renderHelp(w io.Writer, path []string) error {

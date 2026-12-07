@@ -224,7 +224,13 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 				results[rt.name] = append(results[rt.name], "published")
 				continue
 			}
-			status, out := run(step...)
+			var status int
+			var out string
+			if step[0] == "<read populated why>" {
+				out = readPopulatedOrchWhy(t, ctx, root.Database, ids["Alice"], run)
+			} else {
+				status, out = run(step...)
+			}
 			text := strings.ReplaceAll(strings.TrimSpace(out), filepath.Base(rt.executable)+" ", "<tmt> ")
 			for id, name := range names {
 				text = strings.ReplaceAll(text, id, "<"+name+">")

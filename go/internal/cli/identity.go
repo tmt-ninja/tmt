@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -42,6 +44,13 @@ func withIdentityStoreError(ctx context.Context, root home.Root, store ports.Sto
 }
 
 func identityStorageNotWritable(root home.Root, effect string) *output.Failure {
+	// Native Failure::storage_access: a runtime's storage refusal (Codex's
+	// sandbox) explains the unwritable directory.
+	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv); refused {
+		failure := (&output.Failure{Code: "STORAGE_NOT_WRITABLE", Status: 1}).WithRuntimeRefusal(refusal)
+		failure.Message += fmt.Sprintf("\nTMT data directory: %s. %s", root.Dir, effect)
+		return failure
+	}
 	return bindingFailure("STORAGE_NOT_WRITABLE", fmt.Sprintf(
 		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", root.Dir, effect), 1)
 }

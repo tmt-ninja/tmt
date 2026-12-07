@@ -276,15 +276,16 @@ func preparePlainRun(root home.Root, name core.ValidatedName, executable string,
 	return plan, nil
 }
 
-func requireLaunchChannel(root home.Root, inv invocation) *output.Failure {
-	if !inv.has("channel") {
-		return nil
-	}
+// requireLaunchSettings is native run_command.rs run_observed's prelude for
+// every run and resume: the configuration loads (an invalid file refuses as
+// its ConfigError), then a required channel needs experimental.channel,
+// both before providers.toml is read.
+func requireLaunchSettings(root home.Root, inv invocation) *output.Failure {
 	settings, err := loadSettings(root)
 	if err != nil {
-		return talkConfigFailure()
+		return configFileFailure(err)
 	}
-	if settings["experimental.channel"].value != true {
+	if inv.has("channel") && settings["experimental.channel"].value != true {
 		return bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
 	}
 	return nil
@@ -294,9 +295,6 @@ func requireLaunchChannel(root home.Root, inv invocation) *output.Failure {
 // a herdr pane (native Host::for_caller); nil means it is not.
 func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts runCallerHosts,
 	providers providerconfig.Config) (prepared runPlan, refused *output.Failure) {
-	if failure := requireLaunchChannel(root, inv); failure != nil {
-		return runPlan{}, failure
-	}
 	if len(inv.operands) < 2 {
 		// selectRunCommand always names the command a run launches.
 		return runPlan{}, runCommandRequired()
@@ -439,6 +437,16 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 func (app application) runProvider(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
+	}
+	// Native run_command.rs run_observed (:245) fences the implicit caller
+	// before anything can bind or execute the supplied child.
+	if len(inv.operands) > 0 {
+		if failure := requireIndependentHost(ctx, inv.operands[0]); failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
+	}
+	if failure := requireLaunchSettings(root, inv); failure != nil {
+		return publish(stdout, stderr, failure, false)
 	}
 	providers, failure := readLaunchProviders(root)
 	if failure != nil {

@@ -57,9 +57,11 @@ func (app application) prepareHookLaunch(ctx context.Context, root home.Root, bi
 func (app application) prepareHookLaunchWithResume(ctx context.Context, root home.Root, binding core.Binding, provider string,
 	command ports.ProcessSpec, startupInput bool, expectation *core.ResumeExpectation,
 ) (hookLaunchPrep, error) {
-	executable, selectErr := os.Executable()
+	// Native run.rs prepare_launch_hooks: core_executable::selected; its
+	// failure makes the hooks unavailable, not the launch.
+	executable, selectErr := invoke.CoreExecutable()
 	if selectErr != nil {
-		executable = "" // native core_executable::selected: hooks unavailable
+		executable = ""
 	}
 	// Fatal: the launch owner is the intent's fence (native begin_launch_observation), not a hook input.
 	observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, os.Getpid())

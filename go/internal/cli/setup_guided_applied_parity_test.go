@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -51,7 +53,7 @@ func TestGuidedSetupAppliedMatchesNative(t *testing.T) {
 	}
 	type invoker func(args ...string) (int, string, string)
 	type arm func(t *testing.T, world string, env map[string]string) invoker
-	sequence := func(t *testing.T, json bool, run arm, executable string) []string {
+	sequence := func(t *testing.T, asJSON bool, run arm, executable string) []string {
 		t.Helper()
 		root, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
@@ -107,7 +109,7 @@ func TestGuidedSetupAppliedMatchesNative(t *testing.T) {
 				mask.Replace(stdout), mask.Replace(stderr), mask.Replace(tree)))
 		}
 		form := func(args ...string) []string {
-			if json {
+			if asJSON {
 				return append(args, "--json")
 			}
 			return args
@@ -120,6 +122,62 @@ func TestGuidedSetupAppliedMatchesNative(t *testing.T) {
 		}
 		step(form("setup", "--yes")...)
 		step("setup", "--json")
+		if asJSON {
+			agyLink := filepath.Join(env["HOME"], ".gemini", "config", "hooks.json")
+			agyTarget := filepath.Join(root, "shared-settings.json")
+			uninstallWorldGuard(t, root, realHome, env, prefix, agyLink, agyTarget)
+			if err := os.MkdirAll(filepath.Dir(agyLink), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(agyTarget, agyLink); err != nil {
+				t.Fatal(err)
+			}
+			const fakeAgy = "#!/bin/sh\n: > \"$HOME/ran-agy\"\nexit 97\n"
+			if err := os.WriteFile(filepath.Join(env["PATH"], "agy"), []byte(fakeAgy), 0700); err != nil {
+				t.Fatal(err)
+			}
+			status, stdout, stderr := invoke("setup", "--yes", "--json")
+			var dangling struct {
+				Kept []struct{ Path, Reason string }
+			}
+			if err := json.Unmarshal([]byte(stdout), &dangling); err != nil || status != 0 ||
+				len(dangling.Kept) != 1 || dangling.Kept[0].Path != agyLink || !strings.Contains(dangling.Kept[0].Reason, "symlink") {
+				t.Fatalf("dangling Agy target: exit=%d stdout=%q stderr=%q (%v)", status, stdout, stderr, err)
+			}
+			if _, err := os.Stat(agyTarget); !os.IsNotExist(err) {
+				t.Fatalf("dangling setup created the target: %v", err)
+			}
+			const original = `{"hooks":{"BeforeTool":[{"name":"g","command":"true"}]}}` + "\n"
+			if err := os.WriteFile(agyTarget, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			uninstallWorldGuard(t, root, realHome, env, prefix, agyLink, agyTarget)
+			before := snapshotInstallFixture(t, root)
+			status, stdout, stderr = invoke("setup")
+			if status != 1 || !strings.Contains(stdout, "~/.gemini/config/hooks.json -> "+agyTarget) ||
+				!strings.Contains(stderr, "pass --yes to apply the plan") {
+				t.Fatalf("linked Agy preview: exit=%d stdout=%q stderr=%q", status, stdout, stderr)
+			}
+			if after := snapshotInstallFixture(t, root); !reflect.DeepEqual(before, after) {
+				t.Fatal("linked Agy preview changed the private namespace")
+			}
+			status, stdout, stderr = invoke("setup", "--yes", "--json")
+			var applied struct{ Applied bool }
+			if err := json.Unmarshal([]byte(stdout), &applied); err != nil || status != 0 || !applied.Applied {
+				t.Fatalf("linked Agy apply: exit=%d stdout=%q stderr=%q (%v)", status, stdout, stderr, err)
+			}
+			if target, err := os.Readlink(agyLink); err != nil || target != agyTarget {
+				t.Fatalf("setup replaced the provider link: %q (%v)", target, err)
+			}
+			body, err := os.ReadFile(agyTarget)
+			if err != nil || !bytes.Contains(body, []byte("__hook agy")) || !bytes.Contains(body, []byte(`"g"`)) {
+				t.Fatalf("linked Agy target did not retain the user hook and gain TMT hooks: %q (%v)", body, err)
+			}
+			if _, err := os.Stat(filepath.Join(env["HOME"], "ran-agy")); !os.IsNotExist(err) {
+				t.Fatalf("setup executed the fake Agy provider: %v", err)
+			}
+			rows = append(rows, "linked Agy target: "+mask.Replace(string(body)))
+		}
 		return rows
 	}
 	goArm := func(t *testing.T, world string, env map[string]string) invoker {

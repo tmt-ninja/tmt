@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -330,8 +331,20 @@ func (app application) checkOrdinaryDigestTarget(ctx context.Context, identity c
 		current, err = tx.Bindings().ReadResume(identity.ID)
 		return err
 	})
-	return err == nil && current != nil && current.Identity == identity && reflect.DeepEqual(current.PriorBinding, &binding) &&
-		current.Selected == nil && current.PreferredDriver == nil, err
+	if err != nil || current == nil || current.Identity != identity || !reflect.DeepEqual(current.PriorBinding, &binding) ||
+		current.Selected != nil {
+		return false, err
+	}
+	if current.PreferredDriver == nil {
+		return true, nil
+	}
+	if binding.Server.Host != "tmux" {
+		return false, nil
+	}
+	// Native can_report_idle: a keyless pane receives an ordinary wake when
+	// its preferred driver has no hooks or cannot load hooks without an owner.
+	hooks, known := drivers.NativeDriverHooks(string(*current.PreferredDriver))
+	return known && (hooks == drivers.NoHooks || hooks == drivers.PerLaunchHooks), nil
 }
 
 func checkIdentityFailure(err error) *output.Failure {

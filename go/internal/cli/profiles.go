@@ -12,7 +12,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -110,7 +109,7 @@ func (r preambleListReport) Human(w io.Writer) error {
 	return nil
 }
 
-func (app application) runProfile(ctx context.Context, root home.Root, inv invocation) output.Report {
+func (app application) runProfile(ctx context.Context, source commandRoot, inv invocation) output.Report {
 	kind := core.ProfileKind(inv.path[0])
 	action := "show"
 	// A role without a subcommand is refused by the parser (clap
@@ -119,11 +118,19 @@ func (app application) runProfile(ctx context.Context, root home.Root, inv invoc
 		action = inv.path[1]
 	}
 	unavailable := bindingFailure(strings.ToUpper(string(kind))+"_ERROR", "Could not access profile storage.", 1)
-	openFailure := func(err error) *output.Failure {
-		return storageAccessFailure(root, err, "No profile was changed.", unavailable)
+	// Native profile_command.rs:103-143 reads set's input and requires a
+	// role's identity before it discovers; open is that discovery point.
+	open := func(run func(ports.Store) output.Report) output.Report {
+		root, failure := source.discover()
+		if failure != nil {
+			return failure
+		}
+		return withIdentityStoreError(ctx, root, app.store, func(err error) *output.Failure {
+			return storageAccessFailure(root, err, "No profile was changed.", unavailable)
+		}, run)
 	}
 	if kind == core.ProfilePreamble && action == "show" && len(inv.operands) == 0 {
-		return withIdentityStoreError(ctx, root, app.store, openFailure, func(store ports.Store) output.Report {
+		return open(func(store ports.Store) output.Report {
 			return listPreambles(ctx, store, unavailable)
 		})
 	}
@@ -147,7 +154,7 @@ func (app application) runProfile(ctx context.Context, root home.Root, inv invoc
 			return failure
 		}
 	}
-	return withIdentityStoreError(ctx, root, app.store, openFailure, func(store ports.Store) output.Report {
+	return open(func(store ports.Store) output.Report {
 		var report profileReport
 		report.kind = kind
 		transact := store.Read

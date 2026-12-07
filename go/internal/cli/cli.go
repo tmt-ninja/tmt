@@ -50,6 +50,9 @@ func runMain(args []string, stdout, stderr io.Writer, processEntry bool) int {
 	app := systemApplication()
 	app.processEntry = processEntry
 	if executable, err := os.Executable(); err == nil {
+		// Native main.rs declare_core: choose the companions' callback once,
+		// before any command can change the active release.
+		invoke.DeclareCore(install.CallbackExecutable(executable))
 		app.hookFlusherExecutable = executable
 		app.launch = app.launchForeground
 	}
@@ -132,7 +135,12 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	var err error
 	switch {
 	case invocation.help:
-		err = renderHelp(stdout, invocation.path)
+		if len(args) == 0 {
+			err = writeStartHere(ctx, stdout)
+		}
+		if err == nil {
+			err = renderHelp(stdout, invocation.path)
+		}
 	case invocation.version:
 		// Native main.rs Invocation::Version: the version alone.
 		_, err = fmt.Fprintf(stdout, "%s\n", Version)
@@ -264,12 +272,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		var failure *output.Failure
 		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 		if failure != nil {
-			// Native identity_command.rs:153 wraps discovery failures in the
-			// same bounded error as storage. Rename is a binding command.
-			if invocation.path[0] == "identity" && invocation.path[1] != "mv" {
-				failure = identityOperationFailure()
+			refused := rootDiscoveryFailure(invocation.path, failure)
+			if report, deferred := app.runRefusedRoot(ctx, invocation, refused, stderr); deferred {
+				return publish(stdout, stderr, report, invocation.json)
 			}
-			return publish(stdout, stderr, failure, invocation.json)
+			return publish(stdout, stderr, refused, invocation.json)
 		}
 	} else {
 		root, err = home.Resolve(invoke.LookupEnv, userHome)
@@ -385,11 +392,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "identity":
 		return app.presentIdentity(ctx, root, stdout, stderr, invocation)
 	case "notes":
-		return publish(stdout, stderr, app.runNotes(ctx, root, invocation), invocation.json)
+		return publish(stdout, stderr, app.runNotes(ctx, resolvedRoot(root), invocation), invocation.json)
 	case "role", "preamble":
-		return publish(stdout, stderr, app.runProfile(ctx, root, invocation), invocation.json)
+		return publish(stdout, stderr, app.runProfile(ctx, resolvedRoot(root), invocation), invocation.json)
 	case "reply", "result", "inbox", "answer", "x", "talk", "send-now":
-		return publish(stdout, stderr, app.runRequest(ctx, root, invocation, stderr), invocation.json)
+		return publish(stdout, stderr, app.runRequest(ctx, resolvedRoot(root), invocation, stderr), invocation.json)
 	case "check":
 		return publish(stdout, stderr, app.check(ctx, root, invocation), invocation.json)
 	case "channel":

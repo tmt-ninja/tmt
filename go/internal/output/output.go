@@ -61,6 +61,28 @@ type Failure struct {
 	Request         *RequestFailure
 	Target          *TargetFailure
 	MetadataCurrent map[string]*string
+	// Refusal is native Failure's runtime_refusal (command-output lib.rs
+	// :106-112): set only through WithRuntimeRefusal.
+	Refusal *RuntimeRefusal
+}
+
+// RuntimeRefusal is native runtime/lifecycle.rs RuntimeRefusal: a
+// runtime-owned explanation and recovery action, presentation only.
+type RuntimeRefusal struct {
+	Reason      string
+	Why         string
+	Consequence string
+	Fix         string
+	Instruction string
+}
+
+// WithRuntimeRefusal is native with_runtime_refusal: the message becomes the
+// refusal's why and consequence, and its fix replaces any suggestion.
+func (f *Failure) WithRuntimeRefusal(refusal RuntimeRefusal) *Failure {
+	f.Message = refusal.Why + "\n" + refusal.Consequence
+	f.Suggestion = ""
+	f.Refusal = &refusal
+	return f
 }
 
 func (f *Failure) Error() string { return f.Message }
@@ -73,6 +95,7 @@ type errorFields struct {
 	Code       string             `json:"code"`
 	Message    string             `json:"message"`
 	Reason     string             `json:"reason,omitempty"`
+	Fix        string             `json:"fix,omitempty"`
 	Stage      string             `json:"stage,omitempty"`
 	Suggestion string             `json:"suggestion,omitempty"`
 	Current    map[string]*string `json:"current,omitempty"`
@@ -85,6 +108,15 @@ type failureDocument struct {
 }
 
 func (f *Failure) JSON() any {
+	if f.Refusal != nil {
+		// Native document(): a refusal's reason and fix replace the plain reason.
+		return failureDocument{
+			Error: errorFields{Code: f.Code, Message: f.Message, Reason: f.Refusal.Reason, Fix: f.Refusal.Fix,
+				Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent},
+			RequestFailure: f.Request,
+			TargetFailure:  f.Target,
+		}
+	}
 	return failureDocument{
 		Error: errorFields{
 			Code: f.Code, Message: f.Message, Reason: f.Reason,
@@ -96,20 +128,31 @@ func (f *Failure) JSON() any {
 }
 
 func (f *Failure) Human(w io.Writer) error {
+	return f.Render(w, func(label string) string { return label })
+}
+
+// Render is the single human failure layout (native Failure::publish): the
+// error line, any further message lines, a runtime refusal's fix, then the
+// hint. label presents each "error:", "fix:" or "hint:" label, so a styled
+// caller only supplies colour.
+func (f *Failure) Render(w io.Writer, label func(string) string) error {
 	lines := strings.SplitSeq(strings.TrimSuffix(strings.ReplaceAll(f.Message, "\r\n", "\n"), "\n"), "\n")
 	var rendered strings.Builder
 	first := true
 	for line := range lines {
 		if first {
-			fmt.Fprintln(&rendered, "error: "+escape(messageLine(strings.TrimPrefix(line, "error: "))))
+			fmt.Fprintln(&rendered, label("error:")+" "+escape(messageLine(strings.TrimPrefix(line, "error: "))))
 			first = false
 		} else {
 			fmt.Fprintln(&rendered, escape(line))
 		}
 	}
+	if f.Refusal != nil {
+		fmt.Fprintln(&rendered, label("fix:")+" "+escape(messageLine(f.Refusal.Instruction)))
+	}
 	if f.Suggestion != "" {
 		hint := strings.TrimPrefix(strings.TrimPrefix(f.Suggestion, "Hint: "), "hint: ")
-		fmt.Fprintln(&rendered, "hint: "+escape(messageLine(hint)))
+		fmt.Fprintln(&rendered, label("hint:")+" "+escape(messageLine(hint)))
 	}
 	_, err := io.WriteString(w, rendered.String())
 	return err

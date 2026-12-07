@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -72,7 +73,8 @@ func (app application) runChannelServer(ctx context.Context, root home.Root, inv
 func enrollCodexLaunch(ctx context.Context, runner ports.Process, root home.Root, entry bindingEntry,
 	probe core.EndpointProbe, intent *hookLaunchIntent, plan channel.QualifiedCodexPlan,
 ) (*channel.CodexLaunchLease, error) {
-	executable, err := os.Executable()
+	// Native run.rs run_bound: the channel server calls core_executable::selected.
+	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return nil, err
 	}

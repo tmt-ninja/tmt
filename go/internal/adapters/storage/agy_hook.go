@@ -114,7 +114,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		session == (core.BindingSessionState{RuntimeState: "unknown"})
 	replacement := event.IncumbentEvidence != ports.RuntimeIncumbentUnproved
 	ptyStartup := expected.Server.Host == "pty" &&
-		(!replacement && (event.Owner != nil || emptyPTYStart || ptySameStart) ||
+		(!replacement && (event.Owner != nil || emptyPTYStart || ptySameStart || samePlain) ||
 			replacement && !event.FirstPreInvocation && expected.PaneIncarnation != nil)
 	externalStartup := externalAgyBinding(expected) && event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation
 	// A managed launch in an approved external pane is fenced like tmux:

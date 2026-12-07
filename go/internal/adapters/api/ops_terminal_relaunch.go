@@ -13,12 +13,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
@@ -153,15 +153,14 @@ func opsRelaunchProgram(id core.IdentityID, kind ptyprotocol.RelaunchKind) ([]st
 }
 
 func opsTerminalExecutable() (string, error) {
-	executable, err := os.Executable()
+	// Native api/terminal.rs open, open_saved_shell and relaunch_program:
+	// core_executable::selected.
+	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return "", err
 	}
 	if !utf8.ValidString(executable) {
 		return "", os.ErrInvalid
-	}
-	if managed, err := install.ReadNativeInstallation(executable); err == nil {
-		executable = managed.Launcher()
 	}
 	return executable, nil
 }

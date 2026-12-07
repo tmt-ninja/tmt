@@ -232,6 +232,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			session.StartRefusal = nil
 			empty := session == (core.BindingSessionState{RuntimeState: "unknown"})
 			if !empty && (session.Runtime == nil || *session.Runtime == incarnation &&
+				!binding.MatchesSessionlessPlainRuntime(incarnation) &&
 				(session.LaunchOwner != nil || session.PlainProgram != nil || session.ProviderSessionID == nil)) {
 				return hookReport{}
 			}

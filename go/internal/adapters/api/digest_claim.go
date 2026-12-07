@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"reflect"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
@@ -69,7 +70,9 @@ func (s *requestSession) claimChecklist(ctx context.Context, in claimInput, now 
 	}, nil
 }
 
-func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now uint64) (any, error) {
+// flushChecklist is native digest::flush: every paste waits the configured
+// paste-enter delay before its submit.
+func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now uint64, delay time.Duration) (any, error) {
 	doc := map[string]any{"identityId": in.IdentityID, "state": "nothing_due"}
 	stats, err := s.store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{in.IdentityID}, NowMs: now})
 	if err != nil {
@@ -91,19 +94,19 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 		return doc, nil
 	}
 	input := digest.ClaimInput{IdentityID: in.IdentityID, Opportunity: core.DigestOpportunityIdle, NowMs: now}
-	send, err := s.prepareOrdinaryTmuxFlush(ctx, in.IdentityID)
+	send, err := s.prepareOrdinaryTmuxFlush(ctx, in.IdentityID, delay)
 	if err != nil {
 		return nil, err
 	}
 	var target *digest.PreparedDelivery
 	if send == nil {
-		target, err = s.prepareIdle(ctx, in.IdentityID)
+		target, err = s.prepareIdleWith(ctx, in.IdentityID, delay)
 		if err != nil {
 			return nil, err
 		}
 		input.AllowSummary = target != nil
 		if target == nil {
-			target, err = s.prepareLive(ctx, in)
+			target, err = s.prepareLive(ctx, in, delay)
 			if err != nil || target == nil {
 				return doc, err
 			}
@@ -133,7 +136,7 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 
 // Native digest::flush permits a full checklist for a ready recipient that
 // cannot report idle. On this path there is no managed launch fence to claim.
-func (s *requestSession) prepareOrdinaryTmuxFlush(ctx context.Context, id core.IdentityID) (digest.SendIdle, error) {
+func (s *requestSession) prepareOrdinaryTmuxFlush(ctx context.Context, id core.IdentityID, delay time.Duration) (digest.SendIdle, error) {
 	snapshot, err := s.readFlushTarget(ctx, id)
 	if err != nil || !unmanagedTmuxDigestTarget(snapshot) {
 		return nil, err
@@ -160,7 +163,7 @@ func (s *requestSession) prepareOrdinaryTmuxFlush(ctx context.Context, id core.I
 		}
 		outcome, _, err := delivery.GuardedPaste(ctx, *client, client.Process, s.root,
 			delivery.PasteTarget{Identity: snapshot.Identity, Binding: binding, Pane: pane},
-			ports.DeliveryInput{Text: text, Submit: drivers.Enter()})
+			ports.DeliveryInput{Text: text, Submit: drivers.Enter(), BeforeSubmit: delay})
 		return outcome, false, err
 	}, nil
 }
@@ -185,15 +188,20 @@ func (s *requestSession) readFlushTarget(ctx context.Context, id core.IdentityID
 	return snapshot, err
 }
 
+// prepareIdle serves claim and wake.step, which native runs with no delay.
 func (s *requestSession) prepareIdle(ctx context.Context, id core.IdentityID) (*digest.PreparedDelivery, error) {
+	return s.prepareIdleWith(ctx, id, 0)
+}
+
+func (s *requestSession) prepareIdleWith(ctx context.Context, id core.IdentityID, delay time.Duration) (*digest.PreparedDelivery, error) {
 	client, err := digestTmuxClient()
 	if err != nil || client == nil {
 		return nil, err
 	}
-	return digest.TmuxLaunchGuard(s.root, *client, s.store.DigestIdleBinding, 0).Prepare(ctx, id)
+	return digest.TmuxLaunchGuard(s.root, *client, s.store.DigestIdleBinding, delay).Prepare(ctx, id)
 }
 
-func (s *requestSession) prepareLive(ctx context.Context, in flushInput) (*digest.PreparedDelivery, error) {
+func (s *requestSession) prepareLive(ctx context.Context, in flushInput, delay time.Duration) (*digest.PreparedDelivery, error) {
 	client, err := digestTmuxClient()
 	if err != nil || client == nil {
 		return nil, err
@@ -221,7 +229,7 @@ func (s *requestSession) prepareLive(ctx context.Context, in flushInput) (*diges
 		}
 		return &core.DigestLaunchFence{Expected: *snapshot.PriorBinding, Driver: remembered.Driver, ProviderSession: remembered.ProviderSession}, nil
 	}
-	return digest.TmuxLaunchGuard(s.root, *client, read, 0).Prepare(ctx, in.IdentityID)
+	return digest.TmuxLaunchGuard(s.root, *client, read, delay).Prepare(ctx, in.IdentityID)
 }
 
 func digestTmuxClient() (*tmux.Client, error) {
