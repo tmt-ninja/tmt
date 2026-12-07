@@ -34,6 +34,11 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(env["PATH"], "herdr"), []byte(keyTool), 0700); err != nil {
 			t.Fatal(err)
 		}
+		// Native detect_launcher takes the first executable tmt on PATH, so both
+		// runtimes must name this one and the block is compared as written.
+		if err := os.WriteFile(filepath.Join(env["PATH"], "tmt"), []byte("#!/bin/sh\nexit 95\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
 		real := filepath.Join(world, "dotfiles", "herdr.toml")
 		if err := os.Mkdir(filepath.Dir(real), 0700); err != nil {
 			t.Fatal(err)
@@ -122,16 +127,10 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		for i := range reports {
 			keys := &reports[i].Keys
 			keys.Path = "<herdr-config>"
-			lines := strings.Split(keys.Block, "\n")
-			for i, line := range lines {
-				if strings.HasPrefix(line, "command = ") {
-					if !strings.HasSuffix(line, "' ops squad back\"") {
-						t.Fatalf("unexpected Herdr command: %s", line)
-					}
-					lines[i] = "command = <launcher> ops squad back"
-				}
+			keys.Block = strings.ReplaceAll(keys.Block, f.world, "<world>")
+			if !strings.Contains(keys.Block, "\ncommand = \"'<world>/fake-bin/tmt' ops squad back\"\n") {
+				t.Fatalf("the Herdr command does not name the PATH launcher: %s", keys.Block)
 			}
-			keys.Block = strings.Join(lines, "\n")
 		}
 		return reports
 	}
