@@ -617,6 +617,24 @@ func settleForeground(ctx context.Context, store ports.Store, binding core.Bindi
 				}
 			}
 		}
+		if session.PlainProgram != nil {
+			// A start hook replaced the admitted plain program in this same
+			// process and owner (native refused_start keeps both), so finish
+			// ends that agent's exact binding (run.rs finish, record_launched_exit).
+			current, err := repo.FindByIdentity(binding.IdentityID)
+			if err != nil {
+				return err
+			}
+			if current != nil && current.Session.PlainProgram == nil && current.Session.RuntimeState == "running" &&
+				current.Session.ProviderSessionID != nil && current.Session.Runtime != nil && *current.Session.Runtime == *session.Runtime &&
+				current.Session.LaunchOwner != nil && *current.Session.LaunchOwner == *session.LaunchOwner {
+				claimed := binding
+				claimed.Session = current.Session
+				if reflect.DeepEqual(claimed, *current) {
+					expected = claimed
+				}
+			}
+		}
 		_, err := repo.EndLaunch(ports.LaunchEnd{
 			Expected: expected, Owner: *session.LaunchOwner, Runtime: *session.Runtime,
 			ObservedAtMs: uint64(wallClock{}.NowMs()),
