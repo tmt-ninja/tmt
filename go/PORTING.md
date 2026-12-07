@@ -7094,6 +7094,14 @@ both runtimes after receiving sync was added.
   verifier. The paired probes compare resolved paths on both sides so macOS
   /var and /private/var aliases denote the same directory. The separate
   multi-directory layout fixture checks cwd selection.
+- [x] The isolated `setup --status` note for a provider with collection
+  off (go-4). It suggested `tmt-go setup <provider> --usage`, which the
+  isolated flavor refuses (ISOLATED_INSTALLATION_REFUSED). It now reads
+  "<provider>: consumption collection is off; the isolated tmt-go build
+  does not change provider settings, so it cannot be enabled here"
+  (`install/setup_status.go` `setupStatusUsageOff`; unit
+  `TestSetupStatusUsageOffSuggestsOnlyAnAcceptedCommand`). Go-only; the
+  merged build's note is native's, unchanged.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
