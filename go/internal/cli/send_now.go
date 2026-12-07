@@ -185,7 +185,7 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 			if app.live.deliver == nil {
 				return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
 			}
-			delivered, err = app.live.deliver(sendCtx, root, target,
+			delivered, err = app.live.deliverOutcome(sendCtx, root, target,
 				ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: submit})
 		case "pty":
 			delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay)

@@ -76,9 +76,9 @@ func verifyClaimedChannelFallback(t *testing.T, provider string) {
 		}
 		host := liveTalkHost{
 			claudeSend: other, codexSend: other,
-			deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+			deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
 				pastes++
-				return ports.DeliveryDelivered, nil
+				return talkPaste{Outcome: ports.DeliveryDelivered}, nil
 			},
 		}
 		if provider == "claude" {
@@ -90,7 +90,7 @@ func verifyClaimedChannelFallback(t *testing.T, provider string) {
 		target := delivery.PasteTarget{Binding: &core.Binding{Session: core.BindingSessionState{ProviderSessionID: &thread}}}
 		got, handled, err := host.sendNowTmuxChannel(t.Context(), home.Root{}, target, provider, "exact frame")
 		if !handled {
-			got, err = host.deliver(t.Context(), home.Root{}, target, ports.DeliveryInput{Text: "exact frame"})
+			got, err = host.deliverOutcome(t.Context(), home.Root{}, target, ports.DeliveryInput{Text: "exact frame"})
 		}
 		if got != tc.result || sends != 1 || pastes != tc.paste || errors.Is(err, delivery.ErrChannelEvidence) != tc.denied {
 			t.Errorf("channel %v: got %v, %v; sends=%d pastes=%d", tc.channel, got, err, sends, pastes)

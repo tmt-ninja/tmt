@@ -61,7 +61,7 @@ func (app application) deliverJobAdvisoryWake(ctx context.Context, root home.Roo
 
 	notice := jobWakeNotice(item, wake)
 	target := delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient}
-	outcome, err := app.live.deliver(ctx, root, target,
+	outcome, err := app.live.deliverOutcome(ctx, root, target,
 		ports.DeliveryInput{Text: notice, BeforeSubmit: delay, Submit: driver.SubmitPlan(notice)})
 	switch {
 	case outcome == ports.DeliveryDelivered && err == nil:

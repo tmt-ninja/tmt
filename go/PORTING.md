@@ -2078,6 +2078,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `TestImplicitExternalCallerAttributesSenderMatchesNative` (unmarked pane
   anonymous; bound pane attributes whoami and talk); `check-routing.e2e.test.ts`
   :381 is selected.
+  Talk to a raw tmux pane reconciles its binding first (native target.rs
+  resolve :95-113 through pane_presence), through reconcileCallerPane: a
+  marker-mismatched binding is detached and the pane routes unbound; an
+  opted-in pane is still refused by its channel evidence
+  (claude-channel.e2e :2429). Talk names each channel record no driver can
+  attribute (native talk_command.rs warn_unattributed_record, both paste
+  sites) from the guarded paste's result `talkPaste.Unattributed`; other
+  deliver users ignore it, as native's other send callers do
+  (claude-channel.e2e :2773).
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.

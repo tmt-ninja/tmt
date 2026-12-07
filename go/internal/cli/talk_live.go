@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -34,7 +36,7 @@ type liveTalkHost struct {
 	driver      func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
 	capture     func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
 	checkPaste  func(context.Context, home.Root, delivery.PasteTarget) error
-	deliver     func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	deliver     func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error)
 	codexSend   func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 	claudeSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
@@ -148,15 +150,40 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			_, err = delivery.CheckPasteTarget(ctx, snapshotPasteHost{client}, client.Process, root, target)
 			return err
 		},
-		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (talkPaste, error) {
 			client, err := acquire()
 			if err != nil {
-				return ports.DeliveryNotStarted, err
+				return talkPaste{Outcome: ports.DeliveryNotStarted}, err
 			}
-			outcome, _, err := delivery.GuardedPaste(ctx, snapshotPasteHost{client}, client.Process, root, target, input)
-			return outcome, err
+			outcome, skipped, err := delivery.GuardedPaste(ctx, snapshotPasteHost{client}, client.Process, root, target, input)
+			return talkPaste{Outcome: outcome, Unattributed: skipped}, err
 		},
 	}
+}
+
+// talkPaste is one guarded paste's result: its outcome and the channel
+// records no driver could attribute to any pane (native delivery.rs
+// guarded_paste's unattributed), which only talk names.
+type talkPaste struct {
+	Outcome      ports.DeliveryOutcome
+	Unattributed []string
+}
+
+// deliverOutcome is a paste whose unattributed records are not reported:
+// every deliver user but talk, as native's other send callers.
+func (h liveTalkHost) deliverOutcome(ctx context.Context, root home.Root, target delivery.PasteTarget,
+	input ports.DeliveryInput,
+) (ports.DeliveryOutcome, error) {
+	pasted, err := h.deliver(ctx, root, target, input)
+	return pasted.Outcome, err
+}
+
+// warnUnattributedRecord is native talk_command.rs warn_unattributed_record:
+// a channel record that names no pane protects and blocks nothing.
+func warnUnattributedRecord(record string) {
+	_ = clistyle.WriteWarning(os.Stderr, outputTerminal(os.Stderr),
+		"Skipped channel record "+record+": it names no pane, so it cannot protect or block this one.",
+		"delete it if its session is gone")
 }
 
 // snapshotPasteHost is talk's paste boundary: native host::driver::send
@@ -566,8 +593,14 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 			return ports.DeliveryNotStarted, failure
 		}
 		sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
-		delivered, err = app.live.deliver(sendCtx, plan.root, target, input)
+		var pasted talkPaste
+		pasted, err = app.live.deliver(sendCtx, plan.root, target, input)
 		stop()
+		delivered = pasted.Outcome
+		// Native talk names them at both paste sites (talk_command.rs:342, :441).
+		for _, record := range pasted.Unattributed {
+			warnUnattributedRecord(record)
+		}
 	}
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
