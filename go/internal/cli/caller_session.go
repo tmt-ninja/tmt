@@ -42,8 +42,20 @@ func callerSessionEligible(inv invocation) bool {
 	}
 	switch inv.path[0] {
 	case "help", "version", "__hook", "__digest-hook", "__flush", "__reply-notice-worker", "__request-observer",
-		"mcp", "api":
+		"mcp", "api", "providers", "discover":
+		// providers show and discover return early (main.rs:127-138).
 		return false
+	case "add":
+		// The guarded add returns early too (main.rs:139-142).
+		return !inv.has("expect")
+	case "workspace":
+		// workspace_snapshot_command.rs:18-27 eligible (main.rs:132-135).
+		if len(inv.path) > 1 {
+			switch inv.path[1] {
+			case "show", "restore", "save", "ls", "rm":
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -249,16 +261,24 @@ func (app application) verifiedClaudeSession(ctx context.Context, root home.Root
 		return "storage"
 	}
 	if current == nil {
-		return "binding"
+		// verified_lifecycle_caller found no bound caller (Unobserved or
+		// Unbound): not Caller::Bound is native-admission.
+		return "native-admission"
 	}
+	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), "claude")
+	// provider_hook_command.rs verified_caller (independent host): no
+	// provider beneath the pane, or one other than CLAUDE_PID, is
+	// CallerProbeFailure::Process, which verified_observation reports as
+	// native-admission. Its later observe_main_caller re-reads the same main
+	// process, so main-provider is not reached here.
+	if err != nil || !main.Valid() || marker.Coordinates.RuntimePID == nil || main.PID != int(*marker.Coordinates.RuntimePID) {
+		return "native-admission"
+	}
+	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
+	// verified_observation then requires the bound caller's binding Active.
 	if state, _ := core.EvaluateBinding(current.Identity, current.PriorBinding, probe); state != core.BindingActive {
 		return "binding"
 	}
-	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), "claude")
-	if err != nil || !main.Valid() || marker.Coordinates.RuntimePID == nil || main.PID != int(*marker.Coordinates.RuntimePID) {
-		return "main-provider"
-	}
-	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
 	if canAdmitInitialHookKey(current) {
 		current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverClaude, marker.Coordinates.Session, read)
 		if current == nil {

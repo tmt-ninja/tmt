@@ -17,6 +17,10 @@ func TestCallerSessionSchedulingMatchesNative(t *testing.T) {
 		"__hook claude":      false,
 		"__flush 1":          false,
 		"mcp --identity A":   false,
+		"providers show":     false,
+		"discover":           false,
+		"workspace ls":       false,
+		"add %1 Peer":        true,
 	} {
 		inv, failure := parse(strings.Fields(args))
 		if failure != nil {
