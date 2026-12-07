@@ -110,6 +110,12 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 			}
 			return hookReport{context: encodeHookContext(text)}
 		}
+		if starting {
+			if report, handled := app.independentTurnover(ctx, root, store, current, probe, incarnation,
+				core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model); handled {
+				return report
+			}
+		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != incarnation ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 			return hookReport{}

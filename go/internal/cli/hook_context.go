@@ -480,6 +480,47 @@ func commitBoundStart(ctx context.Context, store ports.Store, current *core.Resu
 	return current
 }
 
+// independentTurnover admits an ordinary start after the exact ownerless
+// process ended its previous session, as in the Claude and Codex proposals.
+// The same transaction fences that binding and its remembered selection.
+func (app application) independentTurnover(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation,
+	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string,
+) (output.Report, bool) {
+	binding := *current.PriorBinding
+	state, selected := binding.Session, current.Selected
+	if state.LaunchOwner != nil || state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
+		state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionEnded) ||
+		state.ProviderSessionID == nil || current.PreferredDriver == nil || *current.PreferredDriver != driver ||
+		selected == nil || selected.Driver != driver || selected.Mode != mode ||
+		selected.ProviderSession != *state.ProviderSessionID {
+		return nil, false
+	}
+	next, ok := state.Admit(runtime, &session, core.LaunchTransitionStarted)
+	if !ok {
+		return app.hookFailed(string(driver), nil, false), true
+	}
+	var committed bool
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		committed, err = tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+			Expected: binding, Fence: current.Fence, Next: next, Driver: driver, Mode: mode,
+			ProviderSession: session, Model: model, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
+	if err != nil || !committed {
+		return app.hookFailed(string(driver), nil, false), true
+	}
+	text, available := hookStartContextTextWithSession(ctx, root, binding, session, probe, false, &next)
+	app.refreshHookPaneBadge(ctx, root, binding)
+	noteHookWorkspace(ctx, binding.Server)
+	if !available {
+		return hookReport{}, true
+	}
+	return hookReport{context: encodeHookContext(text)}, true
+}
+
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
 	lifecycle claude.Lifecycle, model *string,
 ) (output.Report, bool) {
@@ -507,6 +548,12 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && state.PlainProgram != nil &&
 			state.Runtime != nil && *state.Runtime == runtime {
 			return app.replacePlainWithClaude(ctx, root, store, current, probe, runtime, lifecycle, model, body)
+		}
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted {
+			if report, handled := app.independentTurnover(ctx, root, store, current, probe, runtime,
+				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model); handled {
+				return report
+			}
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != lifecycle.Session {
