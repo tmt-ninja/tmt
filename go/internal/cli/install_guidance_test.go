@@ -752,7 +752,17 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		}
 		// Only the world root is masked: the launcher line is compared as written.
 		masked := strings.ReplaceAll(string(body), f.world, "<world>")
-		if !strings.Contains(masked, fmt.Sprintf("const HOOK_BIN = %q;\n", "<world>/"+launcher)) ||
+		want := "<world>/" + launcher
+		if flavor.Trial {
+			// The trial keeps the same-file rule: another build on PATH is
+			// never written, so it names the running executable.
+			running, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = running
+		}
+		if !strings.Contains(masked, fmt.Sprintf("const HOOK_BIN = %q;\n", want)) ||
 			!bytes.Contains(body, []byte(fmt.Sprintf("const STARTUP_READY = %t;", ready))) {
 			t.Fatalf("wrong Pi extension launcher or startup evidence for %s, want %s ready=%t", entry, launcher, ready)
 		}

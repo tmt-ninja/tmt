@@ -3639,9 +3639,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - The hook launcher (`drivers/pi/user_extension.rs::detect_launcher`) is
     the first executable `tmt` on PATH, unresolved, else the running
     executable; an empty PATH is the working directory. Merged build only:
-    the standalone flavor installs beside a native `tmt` and keeps its
-    same-file rule, so it never writes another build into a provider's
-    hooks. The Pi and Herdr pairs compare the launcher as written.
+    the standalone flavor installs beside a native `tmt`, and the trial runs
+    on the real root before the merge, so both keep the same-file rule and
+    never write another build into Pi's extension or Herdr's keys. Native
+    does not validate the detected path and neither does the merged build
+    (Pi validates what it renders). The Pi and Herdr pairs compare the
+    launcher as written; under the trial their Go rows expect the running
+    executable.
   - Pi's version is asked of the `pi` a spawn by name would run, and more
     than 1024 bytes of output fails the check (`drivers/pi.rs::check_version`).
   - An occupied skill target is published over like native
@@ -3652,7 +3656,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     bundle is the conflict). Owner decision 2026-12-05, merged build only:
     the standalone flavor keeps its guard, and trial keeps
     preserve-and-report until the merge (lead 12-07, from Ben 12-05
-    merged-build-only). One seam, `install/guidance.go`
+    merged-build-only). In the merged build this removes a guard: an
+    executable file or a user's directory at a recorded skill path is
+    replaced without a backup, as native does. One seam, `install/guidance.go`
     `replacesOccupiedSkillTargets`, pinned per flavor by
     `TestOccupiedSkillTargetSeamByFlavor`.
     `TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative` pairs

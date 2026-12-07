@@ -128,8 +128,18 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 			keys := &reports[i].Keys
 			keys.Path = "<herdr-config>"
 			keys.Block = strings.ReplaceAll(keys.Block, f.world, "<world>")
-			if !strings.Contains(keys.Block, "\ncommand = \"'<world>/fake-bin/tmt' ops squad back\"\n") {
-				t.Fatalf("the Herdr command does not name the PATH launcher: %s", keys.Block)
+			// The trial keeps the same-file rule: another build on PATH is
+			// never written, so it names the running executable.
+			want := "'<world>/fake-bin/tmt'"
+			if flavor.Trial && executable == "" {
+				running, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = "'" + running + "'"
+			}
+			if !strings.Contains(keys.Block, "\ncommand = \""+want+" ops squad back\"\n") {
+				t.Fatalf("the Herdr command does not name the launcher %s: %s", want, keys.Block)
 			}
 		}
 		return reports

@@ -55,11 +55,13 @@ func validLauncher(path string) bool {
 
 // installLauncher is native drivers/pi/user_extension.rs detect_launcher in
 // the merged build: the first executable regular file named tmt on PATH,
-// unresolved, else the running executable. The standalone flavor installs
-// beside a native tmt and must never write another build into a provider's
-// hooks, so there the PATH entry also has to be the running executable.
+// unresolved and unchecked like native (Pi validates what it renders), else
+// the running executable. The standalone flavor installs beside a native tmt,
+// and the trial runs on the real root before the merge: neither may write
+// another build into Pi's extension or Herdr's keys, so there the PATH entry
+// also has to be the running executable.
 func installLauncher(cwd string, path []string) (string, error) {
-	if flavor.NativeCompatible {
+	if flavor.NativeCompatible && !flavor.Trial {
 		if candidate := findExecutable(cwd, path, flavor.Binary); candidate != "" {
 			return candidate, nil
 		}
