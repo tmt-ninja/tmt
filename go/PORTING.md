@@ -2211,10 +2211,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `tmux/focus.rs` focus_pane :174-189), so a missing target is
     PANE_NOT_FOUND while no client is attached. Pair
     TestFocusFromOutsideThePaneMatchesNative.
-  - Rows it is expected to unblock, not selected until it lands:
+  - Measured on this branch, which selects the rows:
     `typescript/test/e2e/focus.e2e.test.ts` (8 tests) and
-    `typescript/test/native/ops.test.ts` :5090 (Ops shells out to `tmt
-    focus <board pane>`, `extensions/tmt-ops` effects.rs :487-497).
+    `typescript/test/native/ops.test.ts` "uses the installed tmux return
+    command to select the live board for the caller squad" (Ops shells
+    out to `tmt focus <board pane>`, `extensions/tmt-ops` effects.rs
+    :487-497) pass on both arms (runs 47811715246 and 47820588565), and
+    the pair passes in test, race and native-pairs (47820588565). No
+    other Go-only check on the path stops any of the nine.
+  - State: the branch head is NOT dispatched. Run 47820588565 was red in
+    typescript-parity (e2e) only because the cross-server focus row was
+    selected twice after the merge of poc/go 323d189624; the duplicate is
+    removed in the following commit, which has had no run. The lead holds
+    the next run until Ben confirms: rebase on the then-current poc/go,
+    one run, then land.
   - [ ] Divergence for the final gap review (Ben decides), stricter than
     native and unchanged here, same path: the invoking pane's row must be
     unique and not linked or truncated (paneSnapshot); the chosen client's
