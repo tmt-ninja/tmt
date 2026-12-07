@@ -3108,6 +3108,28 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Independent keyless Started with a different remembered thread of the same
   harness still needs native's unreported-model carry
   (`binding/session.rs:150-178`).
+- [ ] `CLI-29` Written, proof owed in hosted CI (go-3, 12-08): independent
+  provider hooks on a pure external host. The entry of every independent
+  Claude and Codex hook now serves a caller with no tmux locator when its
+  variables name exactly one approved external host unambiguously
+  (`cli/hook_context.go` `independentCallerHasHost`; the proof is the existing
+  `observeVerifiedHookCaller`), and six storage writers take a tmux pane or an
+  external host's pane (`storage/agy_hook.go` `independentHookHost`); half a
+  tmux locator, an unapproved host and an ambiguous one stay not handled, and
+  the built-in PTY host keeps its launched paths. Native's writers have no
+  host condition (`provider_hook_command.rs` `commit_session` :2384-2470,
+  `commit_main_event_turn_with` :2804-2960, `storage/responses/capture.rs`
+  `capture_turn_end` :60-260). No pane badge on an external host needed no
+  change: native `refresh_pane_badge` returns for `HostKind::External`
+  (`provider_hook_command.rs:2228`), and Go's hook refresh already returns
+  for any host but tmux (`refreshRuntimePaneBadge` called with external
+  false, `cli/binding_commands.go:425-430`). Not lifted, unread on native:
+  compaction (`independent_session.go`, `hook_callback.go`
+  `runIndependentCompaction`) and the remembered-bind refusal proof. Owed:
+  the two reselected `external/<provider>: refuses a live replacement, then
+  adopts an ended session and records its next turn` rows green on both
+  arms, with the twelve `completes its own session before any hook` external
+  rows and the nested-host rows unchanged.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
