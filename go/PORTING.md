@@ -5281,26 +5281,31 @@ both runtimes after receiving sync was added.
     one SharedClosingGuidance follows the last replyable item after a
     blank line, and the fitting budget counts that line. A single live
     delivery keeps output.ClosingGuidance.
-  - [ ] digest.checklist.flush. Storage-only rows are paired by
+  - [x] digest.checklist.flush. Storage-only rows are paired by
     `TestAPIChecklistFlushOfflineMatchesNativeBytes`: a null and an omitted
     whenBusy, an unknown identity, and false and true before and after the
     due mark on an unbound member. The live row is
     `TestAPIChecklistFlushLiveMatchesNativeBytes` (whenBusy false then true
     for the live member Peer, whose pane runs cat; it compares each answer
-    and what reached the pane). It has run only in hosted CI, not yet
-    green. The unmanaged tmux branch takes one guarded full checklist for
+    and what reached the pane). Green on both arms in hosted CI
+    (native-pairs, runs 47730705439 and 47736578170). Flush loads delivery
+    settings before storage opens like native api.rs:816-834
+    (`TestAPIChecklistFlushBrokenConfigMatchesNativeBytes`: CONFIG_ERROR, no
+    database) and waits the uncapped configured paste-enter delay before
+    each submit (`TestAPIChecklistFlushLivePasteDelayMatchesNative`). The unmanaged tmux branch takes one guarded full checklist for
     an exact current binding with no runtime or provider evidence, following
     native `api/digest.rs:375–395` and `digest.rs:969–987`. The live pair pins
     first delivery and no repeat; the offline and recorded-runtime controls
     keep the claim gate closed.
-  - [ ] digest.wake.step. Storage-only rows are paired by
+  - [x] digest.wake.step. Storage-only rows are paired by
     `TestAPIWakeStepOfflineMatchesNativeBytes`: the budget and limit
     bounds, a fractional budget and an unknown field, an empty world, and a
     due held request for an unbound member. The live row is
     `TestAPIWakeStepLiveMatchesNativeBytes` (two steps with a held, due
     request for the live member Peer, whose pane runs cat; it compares each
-    answer and what reached the pane). It has run only in hosted CI, not yet
-    green.
+    answer and what reached the pane). Green on both arms in hosted CI
+    (native-pairs, runs 47730705439 and 47736578170). Like claim, it runs
+    with no paste-enter delay, as native loads no settings for it.
   TypeScript parity audit (go-3, 2026-12-05). typescript-parity runs 132
   allowlisted cases on both runtimes. Matching the allowlist against the
   it()/test() titles of typescript/test/native and test/e2e (772 titles;
@@ -5523,7 +5528,7 @@ both runtimes after receiving sync was added.
   pins the 0–3 window, max bucket and worst-case 32-identity response bounds.
 - [ ] Complete live Digest claim, flush and wake parity, and pass the
   configured paste-enter delay through CLI composition.
-  **Handoff — Digest delivery:** Claims, receiving and wake exist under `api/digest*.go`. Next compare live flush and wire configured paste-enter timing.
+  **Handoff — Digest delivery:** Claims, receiving and wake exist under `api/digest*.go`. Live flush and wake.step are paired green; the configured paste-enter delay reaches API flush (only flush, as native).
   The shared thread-root frame is measured before sealing, with
   the native whole-first-item Stop bound. The retained and ID-only lines and
   one-receipt assertion map to `storage/digest_hook.rs` in the Rust adapter.

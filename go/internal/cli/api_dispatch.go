@@ -24,9 +24,10 @@ func (app application) apiDispatchDelivery(root home.Root) api.DispatchDelivery 
 				return api.DispatchSettings{}, err
 			}
 			return api.DispatchSettings{
-				RetentionDays: settings["exchange.retentionDays"].value.(uint64),
-				PasteDelay:    time.Duration(min(settings["pasteEnterDelayMs"].value.(float64), 500) * float64(time.Millisecond)),
-				UserName:      settings["user.name"].value.(string),
+				RetentionDays:   settings["exchange.retentionDays"].value.(uint64),
+				PasteDelay:      time.Duration(min(settings["pasteEnterDelayMs"].value.(float64), 500) * float64(time.Millisecond)),
+				PasteEnterDelay: time.Duration(settings["pasteEnterDelayMs"].value.(float64) * float64(time.Millisecond)),
+				UserName:        settings["user.name"].value.(string),
 			}, nil
 		},
 		Wake: func(ctx context.Context, store *storage.Storage, service *storage.RequestService, item core.DispatchItem,

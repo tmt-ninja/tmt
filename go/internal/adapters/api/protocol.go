@@ -603,10 +603,20 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		if !ok {
 			return encodeFault(invalid())
 		}
+		// Native api.rs:816-834: Flush alone among Digest operations loads
+		// delivery settings, before storage opens.
+		var delay time.Duration
+		if s.dispatchDelivery.Settings != nil {
+			settings, err := s.dispatchDelivery.Settings()
+			if err != nil {
+				return encodeFault(&Fault{Code: "CONFIG_ERROR", Message: "Could not load delivery settings."})
+			}
+			delay = settings.PasteEnterDelay
+		}
 		if fault := s.open(ctx); fault != nil {
 			return encodeFault(fault)
 		}
-		result, err := s.flushChecklist(ctx, input, now)
+		result, err := s.flushChecklist(ctx, input, now, delay)
 		if err != nil {
 			return encodeFault(operationFault(err))
 		}

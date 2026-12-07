@@ -20,7 +20,10 @@ const dispatchCreate = "dispatch.create"
 type DispatchSettings struct {
 	RetentionDays uint64
 	PasteDelay    time.Duration
-	UserName      string
+	// PasteEnterDelay is the configured delay with no cap: native api.rs
+	// hands it to Digest flush as paste_enter_delay_ms / 1000 (:947-955).
+	PasteEnterDelay time.Duration
+	UserName        string
 }
 
 type DispatchDelivery struct {
