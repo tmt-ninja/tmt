@@ -251,9 +251,13 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 		initialErr, replacementErr   error
 		stale, wantWrite, wantQueued bool
 	}{
-		{name: "gone", initial: runtime.Gone, wantWrite: true, wantQueued: true},
-		{name: "lookup failure after exact loss", initial: runtime.Gone, replacementErr: errors.New("lookup failed"),
+		{name: "gone", initial: runtime.Gone, fresh: runtime.Gone, wantWrite: true, wantQueued: true},
+		{name: "lookup failure after exact loss", initial: runtime.Gone, fresh: runtime.Gone, replacementErr: errors.New("lookup failed"),
 			wantWrite: true, wantQueued: true},
+		// The loss was written and its key kept, but native samples the
+		// runtime again at the second status read of a present pane
+		// (host/driver.rs :242-260): a fresh Unknown is not Offline.
+		{name: "gone and written, then unknown", initial: runtime.Gone, fresh: runtime.Unknown, wantWrite: true},
 		{name: "inconclusive then gone", initial: runtime.Unknown, fresh: runtime.Gone, wantQueued: true},
 		{name: "probe error then unknown", initial: runtime.Gone, initialErr: errors.New("probe failed"), fresh: runtime.Unknown},
 		{name: "CAS miss then gone", initial: runtime.Gone, stale: true, fresh: runtime.Gone, wantWrite: true, wantQueued: true},
@@ -378,12 +382,10 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 			} else if failure, ok := report.(*output.Failure); !ok || failure.Code != "DELIVERY_PREPARATION_FAILED" || !enqueued || !settled || !released {
 				t.Fatalf("unproved loss bypassed the live readiness fence: %+v", report)
 			}
-			wantSamples := 2
-			if tc.wantWrite && !tc.stale {
-				wantSamples = 1
-			}
-			if samples != wantSamples || write != tc.wantWrite {
-				t.Fatalf("samples = %d, loss write = %t; want %d, %t", samples, write, wantSamples, tc.wantWrite)
+			// One sample for recovery and a fresh one after the second
+			// status read, also after a committed loss.
+			if samples != 2 || write != tc.wantWrite {
+				t.Fatalf("samples = %d, loss write = %t; want 2, %t", samples, write, tc.wantWrite)
 			}
 			wantListings := 3
 			if tc.wantQueued {

@@ -2656,8 +2656,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `talkRecipientAvailability` is now native delivery::status (:339-392):
   one status read; Gone is Offline and nothing else is read; anything but
   Present decides nothing; for a present pane recovery runs from that
-  observation without listing again, and a second status read after it
-  alone decides Offline and NotAgent (the first sample is never the final
+  observation without listing again, and a second status read after it,
+  with a fresh sample of the recorded runtime also when recovery wrote
+  the loss, alone decides Offline and NotAgent (the first sample is never the final
   answer; a pane lost between the two is undecided, as native's
   Unavailable). `resolveTalkRecipient` makes its own read, as target.rs
   does. The window between the status observation and recovery's

@@ -78,20 +78,22 @@ func (app application) talkRecipientAvailability(ctx context.Context, root home.
 	// Recovery works from that observation and lists nothing itself, as
 	// native recover (:274-334). The window between the observation and
 	// its compare-and-set write is native's.
-	binding, ended, err := app.recoverTalkRuntime(ctx, root, identity, binding)
+	binding, _, err := app.recoverTalkRuntime(ctx, root, identity, binding)
 	if err != nil {
 		return nil, found, err
 	}
 	// The second status read, after recovery, alone decides: the first
 	// sample is never the final answer. Not Present here is Unavailable,
-	// also when the pane was lost in between.
+	// also when the pane was lost in between. For a present pane native
+	// samples the recorded runtime again (host/driver.rs :242-260), also
+	// after recovery wrote the loss, which keeps the key: only a fresh
+	// Gone is Offline.
 	if present, _ = app.talkBindingStatus(ctx, identity, binding); !present {
 		return binding, found, nil
 	}
-	if !ended {
-		if ended, err = app.observeTalkRuntimeOffline(ctx, identity, binding); err != nil {
-			return nil, found, err
-		}
+	ended, err := app.observeTalkRuntimeOffline(ctx, identity, binding)
+	if err != nil {
+		return nil, found, err
 	}
 	switch {
 	case ended:
@@ -260,6 +262,5 @@ func (app application) observeTalkRuntimeOffline(ctx context.Context, identity c
 }
 
 func (app application) canObserveTalkRuntime(binding *core.Binding) bool {
-	return binding.Server.Host == "tmux" && binding.PaneIncarnation != nil &&
-		app.caller.probe != nil && app.live.runtimeLiveness != nil
+	return binding.Server.Host == "tmux" && binding.PaneIncarnation != nil && app.live.runtimeLiveness != nil
 }
