@@ -694,7 +694,9 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 		// so Colab's archive is fetched before its Remote check refuses it.
 		{name: "colab requires remote", offers: colab, first: "failed", message: "Remote is not ready; Colab needs Remote.", acquisitions: 1},
 		{name: "already interrupted", offers: ops + "," + digest, first: "failed", message: "Upgrade interrupted; no later item was changed.", second: "failed"},
-		{name: "interrupted in acquisition", offers: ops + "," + digest, first: "failed", second: "failed", acquisitions: 1},
+		// Both selected installs download at once (complete.rs:596-611); the
+		// fake lets both start before the interrupt, so exactly two are asked.
+		{name: "interrupted in acquisition", offers: ops + "," + digest, first: "failed", second: "failed", acquisitions: 2},
 		{name: "skill only", offers: skillsOps, first: "unchanged"},
 		{name: "skill drift", offers: strings.Replace(skillsOps, previous, selected, 1), first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
 		{name: "pinned skill release", offers: skillsOps, first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
@@ -747,9 +749,16 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 			}
 			before := snapshotInstallFixture(t, world)
 			var acquiring sync.Mutex
+			var started sync.WaitGroup
+			started.Add(2)
 			app := application{extensionAcquire: func(ctx context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
 				observe func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
-				// Downloads run at once, each on its own goroutine.
+				if tc.name == "interrupted in acquisition" {
+					// Each download runs on its own goroutine: hold both until
+					// both have started, so the interrupt finds exactly two.
+					started.Done()
+					started.Wait()
+				}
 				acquiring.Lock()
 				defer acquiring.Unlock()
 				acquisitions++
@@ -783,15 +792,13 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 				return
 			}
 			wantInterrupted := tc.name == "already interrupted" || tc.name == "interrupted in acquisition"
-			// Two downloads start at once; the interrupt of the first may or
-			// may not come before the second asks the source.
-			acquired := acquisitions == tc.acquisitions || tc.name == "interrupted in acquisition" && acquisitions == 2
-			if err != nil || len(rows) == 0 || rows[0].get("status") != tc.first || !acquired ||
+			if err != nil || len(rows) == 0 || rows[0].get("status") != tc.first || acquisitions != tc.acquisitions ||
 				interrupted != wantInterrupted || tc.message != "" && rows[0].get("message") != tc.message {
 				t.Fatalf("apply %v, interrupted=%t acquisitions=%d error=%v", rows, interrupted, acquisitions, err)
 			}
 			// An interrupt during the download ahead of the activation stops
-			// the item before its installer runs (complete.rs Run::install).
+			// the item before its installer runs: complete.rs Run::install
+			// :759-762 (`self.interrupted |= (self.checkpoint)()`, then skipped).
 			if tc.name == "interrupted in acquisition" && rows[0].get("message") != "Upgrade interrupted; no later item was changed." {
 				t.Fatalf("interrupted acquisition row: %v", rows[0])
 			}
@@ -1112,15 +1119,28 @@ func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 			defer input.Close()
 			var acquired []string
 			var acquiring sync.Mutex
+			var started sync.WaitGroup
+			started.Add(2)
 			ctx, interrupt := context.WithCancel(t.Context())
 			defer interrupt()
 			app := application{hookFlusherExecutable: launcher, stdin: input,
 				extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, target string,
 					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
-					// Both downloads run at once (complete.rs run), each on its own goroutine.
+					// Native's rule in place of the old "Digest is acquired only
+					// after Ops is activated": every item downloads at once
+					// (complete.rs run :596-611; complete/tests.rs:544-597, every
+					// row Selected before the first Downloaded), so both downloads
+					// have started before either product is activated. The fake
+					// holds both until both started, then checks nothing changed.
+					started.Done()
+					started.Wait()
 					acquiring.Lock()
 					defer acquiring.Unlock()
 					acquired = append(acquired, product)
+					if current := install.ReadExtensionInstallation(prefix, "ops", Version); current.Version == nil || *current.Version != previous ||
+						!install.ReadExtensionInstallation(prefix, "digest", Version).Missing {
+						t.Errorf("%s was downloaded after an activation: ops %+v", product, current)
+					}
 					record, err := usage.ReadSetupRecord(root)
 					if err != nil || len(record.Hooks) != 1 || record.Hooks[0].Driver != "codex" {
 						t.Errorf("provider apply did not precede product acquisition: %+v (%v)", record, err)
@@ -1156,9 +1176,12 @@ func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 			}
 			if canceled {
 				current := install.ReadExtensionInstallation(prefix, "ops", Version)
-				// Neither item reaches its activation: both are stopped rows.
+				// Neither item reaches its activation: both are stopped rows
+				// (complete.rs Run::apply :693-695 for the upgrade item,
+				// Run::install :759-762 for the install).
 				const stopped = "Upgrade interrupted; no later item was changed."
-				if status != 130 || len(acquired) == 0 || current.Version == nil || *current.Version != previous ||
+				if slices.Sort(acquired); status != 130 || !reflect.DeepEqual(acquired, []string{"digest", "ops"}) ||
+					current.Version == nil || *current.Version != previous ||
 					result.Products[0].Message != stopped || result.Products[1].Message != stopped ||
 					!install.ReadExtensionInstallation(prefix, "digest", Version).Missing {
 					t.Fatalf("interruption: status=%d acquired=%v result=%s", status, acquired, &stdout)
