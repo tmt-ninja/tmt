@@ -529,7 +529,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 			req.PreambleEvery = plan.preambleEvery
 		}
 	}
-	app.flushTalkRecipient(ctx, plan, *recipient, binding)
+	app.flushTalkRecipient(ctx, plan, *recipient, talkFlushBinding(binding, offline))
 	var prepared core.PreparedRequest
 	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil {
 		prepared, err = notices.EnqueueWithNotifications(ctx, req, talkNoticePolicy(ctx, plan.timeout, req.Wait))
@@ -588,6 +588,18 @@ func (app application) flushTalkRecipient(ctx context.Context, plan talkPlan, re
 	if err := app.flushIdleDigest(ctx, plan.root, recipient, binding, pane, plan.pasteDelay); err != nil && app.requestDiagnostics != nil {
 		_ = warn(app.requestDiagnostics, fmt.Sprintf("Could not flush Digest checklist for %s: %s.", recipient.ID, err))
 	}
+}
+
+// talkFlushBinding is the delivery target the idle flush may use. A recipient
+// talk already judged offline has none: native digest.rs:972-987 proves
+// availability before it claims, so the flush still does its identity-level
+// reads (and reports their errors) but must not claim a checklist against a
+// binding that is known to be lost.
+func talkFlushBinding(binding *core.Binding, offline bool) *core.Binding {
+	if offline {
+		return nil
+	}
+	return binding
 }
 
 // warnTalkOverlap matches the native human warning after preparation and before delivery.

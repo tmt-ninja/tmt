@@ -164,6 +164,15 @@ func TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative(t *testing
 		if after := fmt.Sprint(w.everyTable()["focus_checklists"]); after != before {
 			t.Fatalf("talk changed the recipient's checklist: %s to %s", before, after)
 		}
+		// A passthrough its gate refuses never reaches the flush (native
+		// preparation.rs:210-212 comes before :236-259): Sender is not a
+		// person, so there is a refusal and no checklist warning.
+		refused := w.runCli(nil, "talk", "Worker", "typed by a person", "--passthrough", "--identity", "Sender", "--json")
+		if refused.ExitCode == 0 || strings.Contains(string(refused.Stderr), "Could not flush Digest checklist") {
+			t.Fatalf("refused passthrough = %d %q %q", refused.ExitCode, refused.Stdout, refused.Stderr)
+		}
+		uuidless := digestPairUUID.ReplaceAllString(d.names.Replace(string(refused.Stdout)), "<id>")
+		d.got = append(d.got, fmt.Sprintf("refused passthrough -> %d %s|%s", refused.ExitCode, uuidless, refused.Stderr))
 		answers[w.rt.name] = d.got
 	})
 	compareDigestPair(t, "talk checklist warning", answers)
