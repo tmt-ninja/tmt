@@ -93,6 +93,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.
 - [x] GO1-02: Match native final-sigma context across unbounded case-ignorable runs. Both name-folding fixes use Rust-derived fixtures and leave stored names and keys untouched.
 - [ ] GO1-03: Registered external host target grammars.
+  `name X -s` promotion order (checked 2026-12-07 against native): native
+  binding_command.rs:583-593 tries name_auto_identity (its own snapshot and
+  target_pane, no creation) and then bind_with_origin, whose preflight
+  (current_snapshot, target_pane, refuse_automatic_legacy,
+  operations.rs:207-214) and reconcile_before_bind run before
+  create_or_resolve promotes (:226-233). So a vanished pane or a changed
+  target refuses with X still temporary on both. Go's early refusals in bind
+  (binding_mutation.go: pane missing, probe mismatch, legacy marker) are
+  that preflight, and the promotion (reconcileTemporaryNameBinding via
+  reconcileNamedBeforeBind) follows, as in native. A refusal from
+  observe_for_binding or reserve_binding (such as PANE_ALREADY_BOUND) comes
+  after the promotion and keeps X saved on both. No gap to port.
   - Handoff. Core grammar lookup is ready. Wire CLI-42 to pass the verified invocation-local set through name and target selection. This depends on driver registry composition.
   - Core has an invocation-local set of already-admitted target grammars.
     Native `tmt-core/tests/external_hosts.rs` maps to
@@ -2079,21 +2091,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   host/socket, explicit host with caller socket, and implicit approved
   caller with native, ignoring only the observation time.
 - [x] `CLI-13` Bounded `whoami --context` is wired for verified tmux callers.
-  Shared runtime hosts: native `caller_context.rs` `require_independent_host`
-  is `requireIndependentHost` over `runtime.IdentifyCaller` (one snapshot;
-  codex, pi and cursor-agent classifiers in descriptor order with their
-  session-marker rules and Conflict). A shared host refuses with
-  CALLER_IDENTITY_AMBIGUOUS and the driver's `output.RuntimeRefusal`
-  (codex-shared-server, pi-shared-rpc; none for cursor-agent) at
-  `whoami --context` (unavailable), whoami, name, `ls --here`, unbind, run,
-  unnamed resume and implicit identity selection; talk stays anonymous only
-  without a refusal. STORAGE_NOT_WRITABLE carries the codex-sandbox refusal.
-  `runtime-caller.e2e.test.ts` :122 is selected; units
-  `TestIdentifyCallerMatchesNativeClassifiers` and
-  `TestRequireIndependentHostMatchesNativeAllowHost`. The API's
-  not-writable fault (`api/protocol.go` storageNotWritable) carries it as
-  reason and fix. Human failures have one layout owner, `output.Failure.Render`;
-  cli `styledFailure` only colours its labels.
   Implicit caller reconciliation (native binding::pane_presence, tmt-core
   binding/observation.rs:217-257): `reconcileCallerPane` commits the
   reconcile of the caller pane's binding (touch active; detach lost or
@@ -2112,6 +2109,39 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   talks pairs, terminal member, every --identity form), which native
   resolves by name without a pane. `profile-binding.e2e.test.ts` :139 is
   selected; unit `TestImplicitCallerReconcilesItsPaneBeforeTheCommand`.
+  Implicit external caller (native caller_context::host, Host::for_caller
+  with the approved drivers): `observeImplicitCaller` serves
+  callerSelector.observe (identity selection, talk sender, terminal
+  sender). With an approved host's locator, the nearest verified pane wins
+  and is observed through that host; doubt or a nearer tmux pane keeps
+  tmux; a cleanup failure is an error. Pair
+  `TestImplicitExternalCallerAttributesSenderMatchesNative` (unmarked pane
+  anonymous; bound pane attributes whoami and talk); `check-routing.e2e.test.ts`
+  :381 is selected.
+  Talk to a raw tmux pane reconciles its binding first (native target.rs
+  resolve :95-113 through pane_presence), through reconcileCallerPane: a
+  marker-mismatched binding is detached and the pane routes unbound; an
+  opted-in pane is still refused by its channel evidence
+  (claude-channel.e2e :2429). Talk names each channel record no driver can
+  attribute (native talk_command.rs warn_unattributed_record, both paste
+  sites) from the guarded paste's result `talkPaste.Unattributed`; other
+  deliver users ignore it, as native's other send callers do
+  (claude-channel.e2e :2773).
+  Shared runtime hosts: native `caller_context.rs` `require_independent_host`
+  is `requireIndependentHost` over `runtime.IdentifyCaller` (one snapshot;
+  codex, pi and cursor-agent classifiers in descriptor order with their
+  session-marker rules and Conflict). A shared host refuses with
+  CALLER_IDENTITY_AMBIGUOUS and the driver's `output.RuntimeRefusal`
+  (codex-shared-server, pi-shared-rpc; none for cursor-agent) at
+  `whoami --context` (unavailable), whoami, name, `ls --here`, unbind, run,
+  unnamed resume and implicit identity selection; talk stays anonymous only
+  without a refusal. STORAGE_NOT_WRITABLE carries the codex-sandbox refusal.
+  `runtime-caller.e2e.test.ts` :122 is selected; units
+  `TestIdentifyCallerMatchesNativeClassifiers` and
+  `TestRequireIndependentHostMatchesNativeAllowHost`. The API's
+  not-writable fault (`api/protocol.go` storageNotWritable) carries it as
+  reason and fix. Human failures have one layout owner, `output.Failure.Render`;
+  cli `styledFailure` only colours its labels.
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.
@@ -5466,8 +5496,103 @@ both runtimes after receiving sync was added.
   acceptance, replay, conflict and restart recovery. The incoming resource
   and identity-race assertions map to native `tests/mcp.rs` read, answer, ack,
   rename and retirement coverage. `dispatch.show` shares the receipt projection.
-- [ ] Finish local API v1 operation admission, response parity,
+- [x] Finish local API v1 operation admission, response parity,
   and remaining CLI composition.
+  Closed 2026-12-07 (core-opus, tmt-go-lead agreed): native
+  tmt-adapters/src/api.rs:45 OPS has 81 operations; Go dispatches all. 79
+  are called by a Go test with a native arm; skills.install and
+  skills.remove are paired through TS. Admission bytes for every operation:
+  TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation.
+  typescript/test/native/api.test.ts: 25 of 25 cases on the go.yml
+  allowlist. CLI composition: native main.rs:243-249 Invocation::Api and
+  ApiSession (api_command.rs:106 execute, :158 execute_session) are Go
+  runAPI (cli/api_entry.go) with --session, --help and --json. CLI-30's
+  #7163 divergence stays open there (Ben). Operation to one pairing test
+  (more exist; a full sweep can start here): `capabilities`
+  TestDefaultRootCutoverMatchesNative; `changes.cursor`
+  TestAPIReportsOneChangeCursorThatWritesAdvanceAndReadsLeaveAlone;
+  `consumption.changes` TestAPIConsumptionChangesMatchNativeBytes;
+  `consumption.history` TestAPIConsumptionRollupMatchesNativeBytes;
+  `consumption.limits`
+  TestConsumptionLimitsMatchesNativeWithoutOpeningStorage;
+  `consumption.retired` TestAPIValidInputAnswersMatchNativeBytes;
+  `digest.checklist.claim` TestAPIChecklistClaimMatchesNativeBytes;
+  `digest.checklist.dueNow` TestAPIChecklistClaimMatchesNativeBytes;
+  `digest.checklist.flush` TestAPIChecklistFlushLiveMatchesNativeBytes;
+  `digest.checklist.history`
+  TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative;
+  `digest.checklist.read` TestAPIValidInputAnswersMatchNativeBytes;
+  `digest.checklist.settle`
+  TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor;
+  `digest.policy.clear` TestAPIValidInputAnswersMatchNativeBytes;
+  `digest.policy.set` TestAPIChecklistClaimMatchesNativeBytes;
+  `digest.policy.show` TestAPIValidInputAnswersMatchNativeBytes;
+  `digest.receiving.sync` TestAPIWakeStepLiveMatchesNativeBytes;
+  `digest.stats.show` TestAPIValidInputAnswersMatchNativeBytes;
+  `digest.wake.step` TestAPIWakeStepLiveMatchesNativeBytes;
+  `digest.wakeTurns` TestAPIWakeTurnsMatchNativeBytes; `dispatch.create`
+  TestAPIRequestAnswersMatchNativeBytes; `dispatch.show`
+  TestMCPCLIDirectDispatchMatchesMainRustAndRecoversOneAcceptance;
+  `drivers.models` TestAPIValidInputAnswersMatchNativeBytes;
+  `extensions.uses` TestAPIValidInputAnswersMatchNativeBytes; `forms.answer`
+  TestAPIValidInputAnswersMatchNativeBytes; `forms.list`
+  TestPrivateAgyStartupMatchesNative; `identities.status`
+  TestAPIIdentitiesStatusMatchesNativeBytes; `identity.meta.apply`
+  TestAPIValidInputAnswersMatchNativeBytes; `identity.remove`
+  TestAPIRemoveKeptBuiltinMemberMatchesNative; `identity.rename`
+  TestAPIValidInputAnswersMatchNativeBytes; `identity.stop`
+  TestAPIMemberShellAndStopMatchNativeBytes; `identityHooks.ack`
+  TestAPIValidInputAnswersMatchNativeBytes; `identityHooks.attempt`
+  TestAPIValidInputAnswersMatchNativeBytes; `identityHooks.pending`
+  TestAPIValidInputAnswersMatchNativeBytes; `identityHooks.register`
+  TestAPIValidInputAnswersMatchNativeBytes; `keptReplies.add`
+  TestAPIKeptReplyAddMatchesNativeBytes; `keptReplies.list`
+  TestAPIKeptRepliesMatchNativeBytes; `keptReplies.remove`
+  TestAPIKeptRepliesMatchNativeBytes; `keptReplies.show`
+  TestAPIKeptRepliesMatchNativeBytes; `notes.read`
+  TestAPIReadsOnlySavedIdentityNotebooksWithoutCreatingMissingFiles;
+  `orchestration.job.run` TestAPIJobRunMatchesNativeBytes;
+  `orchestration.read` TestAPIOrchestrationConfigWritesMatchNativeBytes;
+  `orchestration.write` TestTalkResumePreviewApplyMatchesNative;
+  `pane.screen`
+  TestAPINamesAMissingIdentityOrPaneForPaneScreenAndChangesNothing;
+  `references.resolve` TestArrayInputIsRefusedForEveryOperation;
+  `requests.ack` TestAPIValidInputAnswersMatchNativeBytes; `requests.list`
+  TestAPIRequestAnswersMatchNativeBytes; `requests.sendNow`
+  TestAPIValidInputAnswersMatchNativeBytes; `requests.show`
+  TestAPIRequestAnswersMatchNativeBytes; `responses.recent`
+  TestAPIRepliedRequestAnswersMatchNativeBytes; `responses.timeline`
+  TestAPITimelineEntriesMatchNativeBytes; `rooms.retire`
+  TestAPIRetainedRoomAnswersMatchNativeBytes; `rooms.roster`
+  TestAPIRetainedRoomAnswersMatchNativeBytes; `rooms.write`
+  TestAPIRetainedRoomAnswersMatchNativeBytes; `shell.run`
+  TestCommandDirectoryWireMatchesNative; `skills.install` TS api.test.ts
+  :637-638; `skills.list` TestAPIValidInputAnswersMatchNativeBytes;
+  `skills.remove` TS api.test.ts :639; `storage.root`
+  TestAdapterCommandEntry; `terminal.close`
+  TestAPITerminalReadMatchesNativeBytes; `terminal.command.keep`
+  TestAPISavedTerminalCommandsMatchNativeBytes; `terminal.command.run`
+  TestAPISavedTerminalCommandsMatchNativeBytes; `terminal.command.target`
+  TestCommandDirectoryWireMatchesNative; `terminal.list`
+  TestAPIMemberTerminalsMatchNativeBytes; `terminal.open`
+  TestAPITerminalReadMatchesNativeBytes; `terminal.read`
+  TestAPITerminalReadMatchesNativeBytes; `terminal.relaunch`
+  TestAPIOfflineRelaunchMatchesNativeBytes; `terminal.rename`
+  TestAPITerminalRenameMatchesNativeBytes; `terminal.resume`
+  TestAPIMemberTerminalCommandsMatchNativeBytes; `terminal.run`
+  TestAPITerminalReadMatchesNativeBytes; `terminal.saved.get`
+  TestAPISavedTerminalCommandsMatchNativeBytes; `terminal.saved.list`
+  TestArrayInputIsRefusedForEveryOperation; `terminal.saved.move`
+  TestAPISavedTerminalCommandsMatchNativeBytes; `terminal.saved.openShell`
+  TestAPISavedTerminalCommandsMatchNativeBytes; `terminal.saved.remove`
+  TestAPISavedTerminalCommandsMatchNativeBytes; `terminal.stream`
+  TestAPIMemberTerminalsMatchNativeBytes; `terminalSends.answer`
+  TestTerminalSendTypedAndPendingMatchNativeBytes; `terminalSends.list`
+  TestTerminalSendTypedAndPendingMatchNativeBytes; `tick.status`
+  TestNonObjectInputAnswersMatchNativeBytes; `user.identity`
+  TestAPIKeptRepliesMatchNativeBytes; `user.person`
+  TestAPIValidInputAnswersMatchNativeBytes; `workspace.capture`
+  TestWorkspaceCodecRoundTripsMainRustPublication.
   Native-pair audit (go-3, 2026-12-05). Method: native api.rs lists 75
   operations. An operation counts as paired when a Go test with a native
   arm (TMT_GO_PARITY_NATIVE, forEachAPIRuntime or forEachLiveAPIRuntime)

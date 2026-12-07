@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 func (app application) externalFocusSelection(ctx context.Context, root home.Root) (host.ExternalFocusSelection, *output.Failure) {
@@ -166,5 +167,52 @@ func externalFocusFailure(err error) *output.Failure {
 		return focusHostUnsupported(false)
 	default:
 		return focusChanged()
+	}
+}
+
+// observeImplicitCaller is native caller_context::host (Host::for_caller
+// with the approved drivers, host.rs for_caller_with_drivers and
+// nested.rs nearest_nested_external) for identity_context's implicit
+// caller: when an approved external host's locator is set, the nearest
+// verified pane wins and is observed through that host, as whoami does;
+// doubt, or a nearer tmux pane, keeps tmux (handled false). A selection
+// read that fails to clean up is an error.
+func (app application) observeImplicitCaller(root home.Root) func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+	return func(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+		if app.caller.lookup == nil {
+			return callerClaim{}, core.EndpointProbe{}, nil, false
+		}
+		approvals := host.ReadExternalApprovals(root)
+		if !approvals.NamesExternalCaller(app.caller.lookup) {
+			return callerClaim{}, core.EndpointProbe{}, nil, false
+		}
+		selection, failure := app.selectExternalFocus(ctx, approvals)
+		if failure != nil {
+			return callerClaim{}, core.EndpointProbe{}, failure, true
+		}
+		if selection.Caller == nil {
+			return callerClaim{}, core.EndpointProbe{}, nil, false
+		}
+		// Native selected(Selector::Pane): resolve_servers, then
+		// pane_presence through the host's scoped snapshot. An unresolved
+		// server or an unobservable pane has no identity (anonymous for an
+		// optional selection); only an unconfirmed cleanup is an error.
+		server := selection.Caller.Server
+		page, err := storage.ReadExternalDiscovery(ctx, root, server)
+		if err != nil {
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
+		}
+		if page.ServerID != nil {
+			server.ID = *page.ServerID
+		}
+		claim := callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: selection.Caller.PaneID}}
+		probe, _, err := host.ProbeExternalServer(ctx, root, process.Runner{}, server, []string{selection.Caller.PaneID})
+		if err != nil {
+			return callerClaim{}, core.EndpointProbe{}, externalFocusFailure(err), true
+		}
+		if server.ID == "" {
+			probe = core.EndpointProbe{}
+		}
+		return claim, probe, nil, true
 	}
 }

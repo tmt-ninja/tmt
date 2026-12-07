@@ -173,12 +173,12 @@ func TestNamedTalkRecoversClaudeBeforeEnqueueAndDelivery(t *testing.T) {
 						}
 						return claude.Driver{}, nil
 					},
-					deliver: func(_ context.Context, _ home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+					deliver: func(_ context.Context, _ home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (talkPaste, error) {
 						if refused || delivered || !reflect.DeepEqual(target.Binding, &expected) || !strings.HasPrefix(input.Text, "hello\n") {
 							t.Fatalf("unexpected input or target: %+v %+v", target, input)
 						}
 						delivered = true
-						return ports.DeliveryDelivered, nil
+						return talkPaste{Outcome: ports.DeliveryDelivered}, nil
 					},
 				},
 				requests: liveRequestFake{
@@ -446,7 +446,7 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 				capture: func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error) {
 					return ports.Screen{Pane: pane, Text: "› Ask Codex to do anything\n← for agents · ? for shortcuts\n"}, nil
 				},
-				deliver: func(_ context.Context, root home.Root, target delivery.PasteTarget, in ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+				deliver: func(_ context.Context, root home.Root, target delivery.PasteTarget, in ports.DeliveryInput) (talkPaste, error) {
 					actions = append(actions, "deliver")
 					if root.Dir != "/fixture" || target.Pane != pane || target.Identity.ID != recipient.ID ||
 						!reflect.DeepEqual(target.Binding, &binding) || !strings.HasPrefix(in.Text, message+"\n\n") ||
@@ -455,9 +455,9 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 						t.Fatalf("unexpected delivery frame or target: %+v, %+v", target, in)
 					}
 					if tc.pasteUncertain {
-						return ports.DeliveryUncertain, errors.New("private transport detail")
+						return talkPaste{Outcome: ports.DeliveryUncertain}, errors.New("private transport detail")
 					}
-					return ports.DeliveryDelivered, nil
+					return talkPaste{Outcome: ports.DeliveryDelivered}, nil
 				},
 			},
 			requests: liveRequestFake{
@@ -583,9 +583,9 @@ func TestTalkPreservesBothPaneRecoveryRefusals(t *testing.T) {
 				checks++
 				return fenced
 			},
-			deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+			deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
 				finalFences++
-				return ports.DeliveryNotStarted, fenced
+				return talkPaste{Outcome: ports.DeliveryNotStarted}, fenced
 			},
 		}}
 		target := delivery.PasteTarget{Pane: ports.PaneRef{PaneID: "%1"}}
@@ -621,6 +621,15 @@ func (s plainClaudeInputStore) ReadResume(core.IdentityID) (*core.ResumeSnapshot
 }
 
 func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
+	for _, preferred := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		t.Run(string(preferred), func(t *testing.T) { testPlainLaunchInput(t, preferred) })
+	}
+}
+
+// testPlainLaunchInput: native host/driver.rs send verifies the recorded
+// runtime, not its process name, for a plain Claude and a plain Codex alike
+// (codex-channel.e2e :589 after an exec renamed the launched child).
+func testPlainLaunchInput(t *testing.T, preferred core.DriverName) {
 	identity := core.Identity{ID: "identity", Name: "Fixture", CanonicalName: "fixture"}
 	server := core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/test/private", PID: 9, StartTime: "1700000000"}
 	pane := ports.PaneRef{Server: server.Socket, PaneID: "%1"}
@@ -634,7 +643,9 @@ func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
 	for _, tc := range []struct {
 		name, screen, code                      string
 		channel, verified, changed, passthrough bool
+		noChannel                               bool
 	}{
+		{name: "no channel preference", verified: true, noChannel: true, code: map[core.DriverName]string{core.DriverClaude: "DELIVERY_PREPARATION_FAILED"}[preferred]},
 		{name: "verified plain child accepts host input", verified: true},
 		// Native tmux host send reads no screen (host/driver.rs:293-325): a
 		// visible approval prompt still receives input. Only an external
@@ -653,7 +664,7 @@ func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
 			}
 			app := application{
 				store: plainClaudeInputStore{snapshot: core.ResumeSnapshot{Identity: identity, PriorBinding: &current,
-					PreferredDriver: new(core.DriverClaude), PreferredChannel: &tc.channel}},
+					PreferredDriver: &preferred, PreferredChannel: map[bool]*bool{false: &tc.channel, true: nil}[tc.noChannel]}},
 				caller: callerSelector{probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return probe, nil }},
 				live: liveTalkHost{
 					launchChild: func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error) {
@@ -665,9 +676,9 @@ func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
 					capture: func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error) {
 						return ports.Screen{Pane: pane, Text: tc.screen}, nil
 					},
-					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
 						t.Fatal("proof must not submit input")
-						return ports.DeliveryNotStarted, nil
+						return talkPaste{Outcome: ports.DeliveryNotStarted}, nil
 					},
 				},
 			}
