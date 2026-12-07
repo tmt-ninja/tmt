@@ -110,19 +110,36 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 	}
 	client.Process = runner
 	app.caller.probe = client.ProbeBinding
+	var capture func() error
 	if codex.HasSetupStopObserver() {
-		err := app.captureCodexBeforeDigest(ctx, root, event, func(apply func(ports.Store, codexHookEvidence) error) error {
-			return app.withCodexHookEvidence(ctx, root, nil, codex.LifecycleHook{Session: event.Session}, false, runner, apply)
-		})
-		if err != nil {
+		capture = func() error {
+			return app.captureCodexBeforeDigest(ctx, root, event, func(apply func(ports.Store, codexHookEvidence) error) error {
+				return app.withCodexHookEvidence(ctx, root, nil, codex.LifecycleHook{Session: event.Session}, false, runner, apply)
+			})
+		}
+	}
+	return prepareCodexDigestWorker(
+		capture,
+		func() (hookDigestStore, func() error, error) { return app.openDigestStore(ctx, root) },
+		func() (runtime.CodexDigestHostEvidence, error) { return observeCodexDigestHost(ctx, runner) },
+		func(store hookDigestStore, closeStore func() error, host runtime.CodexDigestHostEvidence) error {
+			return app.claimCodexDigestHandoff(ctx, root, out, event, scope, runner, store, closeStore, host)
+		},
+	)
+}
+
+func prepareCodexDigestWorker(
+	capture func() error,
+	open func() (hookDigestStore, func() error, error),
+	observeHost func() (runtime.CodexDigestHostEvidence, error),
+	claim func(hookDigestStore, func() error, runtime.CodexDigestHostEvidence) error,
+) error {
+	if capture != nil {
+		if err := capture(); err != nil {
 			return err
 		}
 	}
-	host, err := observeCodexDigestHost(ctx, runner)
-	if err != nil {
-		return err
-	}
-	store, closeStore, err := app.openDigestStore(ctx, root)
+	store, closeStore, err := open()
 	if err != nil {
 		return digestWorkerStageFailure("open", err)
 	}
@@ -130,6 +147,17 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 		return nil
 	}
 	defer closeStore()
+	host, err := observeHost()
+	if err != nil {
+		return err
+	}
+	return claim(store, closeStore, host)
+}
+
+func (app application) claimCodexDigestHandoff(ctx context.Context, root home.Root, out *os.File,
+	event codex.ActivityHook, scope *core.HookCaptureLaunch, runner ports.Process,
+	store hookDigestStore, closeStore func() error, host runtime.CodexDigestHostEvidence,
+) error {
 	app.store = store
 	return app.withCodexDigestHostLaunch(ctx, root, event.Session, scope, runner, host,
 		func(launch core.HookCaptureLaunch, evidence codexHookEvidence) error {
