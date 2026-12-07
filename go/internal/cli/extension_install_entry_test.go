@@ -184,7 +184,8 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 		return release.NativeReleaseEvidence{}, nil
 	}
 	applied, _, upgradeErr := probe.applyInstalledExtensionUpgrade(t.Context(), prefix,
-		extensionUpgradePlanPending{Product: "ops", Version: version, Selected: "9.9.9"}, prefetchedExtensionUpgrade{}, false, nil, nil)
+		extensionUpgradePlanPending{Product: "ops", Version: version, Selected: "9.9.9"}, prefetchedExtensionUpgrade{}, false,
+		&extensionProgressSender{}, false, nil)
 	for name, failure := range map[string]*extensionUpgradePlanError{
 		"upgrade row": applied.Error, "offer row": new(completeProductApplyError(upgradeErr, false)),
 	} {
@@ -1919,7 +1920,14 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 					if gotProduct != product || tc == "pinned" || pinned || stale || gotTarget != target || channel != release.NativeAlpha || exact != expected {
 						t.Fatalf("unexpected acquisition %s %s %q %s", gotProduct, channel, exact, gotTarget)
 					}
-					if (wantReplacement || drift) && !slices.Equal(commands, []string{"status"}) {
+					// A whole plan downloads ahead of the step that observes the
+					// predecessor (complete.rs run, then list_upgrade.rs capture):
+					// there the status precedes the activation, not the download.
+					if tc == "frozen whole plan" {
+						if len(commands) != 0 {
+							t.Errorf("the download did not run ahead of the Remote step: %v", commands)
+						}
+					} else if (wantReplacement || drift) && !slices.Equal(commands, []string{"status"}) {
 						t.Fatalf("status did not precede acquisition: %v", commands)
 					}
 					if drift {

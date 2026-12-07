@@ -3842,7 +3842,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
   Reuse CLI-48c's authenticated candidate and receipt verification. Native
   `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
-- [ ] `CLI-41f`. Whole-plan apply order (go-4). Native
+- [x] `CLI-41f`. Whole-plan apply order (go-4). Native
   `upgrade_all/complete.rs::run` against `extension_upgrade_complete.go`.
   Proof and its limit: no TypeScript row drives the whole-plan worker (no
   test passes `--complete`) and no native arm can complete an activation
@@ -3867,9 +3867,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [x] A release that fails verification is EXTENSION_REPAIR_REQUIRED with
     its one repair command in a plan's rows too (native `failure()`), from
     both row mappers.
-  - [ ] Every item that can download does so at once, missing installs and a
-    single item included, and each activates when its own download is ready
-    (tests.rs:544-597).
+  - [x] Every item that can download does so at once, missing installs and a
+    single item included (`Item::prefetch`), and each activates on the
+    worker's own goroutine when its own download is ready, subject to the
+    hold; a download shown while it ran is not replayed at activation, and
+    a block left open closes as stopped.
+    `TestCompleteApplyActivatesEachItemWhenItsDownloadIsReady` fixes the
+    readiness order with channels as native's Staggered steps do
+    (tests.rs:362-509, :544-597). Behaviour changes that follow: an
+    interrupt during a download stops the item as "Upgrade interrupted; no
+    later item was changed." before its installer runs, Colab's archive is
+    fetched before its Remote check refuses it, and in a whole plan the
+    Remote status probe precedes the activation, not the download. The older
+    worker keeps its ordered prefetch of two or more installed products.
 - [x] `CLI-41b`. Standalone extension admission and presentation.
   Slice 1 resolves the prefix before install and upgrade consent using the
   existing prefix owner. Upgrade mirrors native `installed` with lstat of
