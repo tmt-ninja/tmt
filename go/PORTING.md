@@ -3129,6 +3129,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   activity-only Stop and interrupt. Native's learning-only receipt when an
   installed observer owns Stop is pinned separately with the deferred
   hook-supervision diagnostics.
+- [ ] `CLI-29` Open (12-08, table first by go-3, then code split with go-1): independent provider hooks
+  on a pure external host (lifecycle, turn capture, activity). A provider
+  running on an approved external host with no tmux around it gets no
+  independent hook at all on Go: every entry starts with a gate that returns
+  "not handled" without `TMUX` and `TMUX_PANE` (`cli/hook_context.go`
+  `withIndependentHostHook`, `cli/hook_codex_activity.go`
+  `withIndependentCodex`; the approved-host branch there is the nested case
+  of 6fd13e9ada only). Native `observe_bound_lifecycle_event_with` serves any
+  verified bound caller. Past the gate the tmux-only condition repeats, each
+  site still to be read against native before it is lifted or kept: storage
+  `claude_lifecycle.go` `ObserveIndependentClaudeStart`, `codex_hook.go` (two
+  writers), `hook_capture.go` and `hook_capture_prepare.go` (the turn
+  capture's definition of an independent binding), `digest_idle.go`
+  `ownerMatches`, `independent_session.go` (compaction); cli
+  `hook_context.go` (the direct branch), `hook_callback.go` (two),
+  `hook_codex.go`, `hook_codex_digest.go`. Seen as: the two
+  `external/<provider>: refuses a live replacement, then adopts an ended
+  session and records its next turn` rows of hand-resume.e2e fail at :170 on
+  the Go arm (seat run 47888976914), where the tmux rows pass; they stay
+  unselected until this lands.
 - [ ] `CLI-29` Open (go-1) pending hosted parity: ordinary ownerless Codex app-server lifecycle.
   The unscoped Resume and Compact route attributes the shared host and resolves
   the exact thread before pane lookup (`provider_hook_command.rs:926-1000`).
