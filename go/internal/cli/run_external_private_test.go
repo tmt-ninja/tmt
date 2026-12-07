@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -563,29 +562,16 @@ while [ ! -f done ]; do sleep 0.05; done`
 	}
 	named := ""
 	if mode == herdrNamingMarker {
-		// The driver protocol request is a JSON object whose key order is
-		// not part of the contract: Go's encoder and native serde order the
-		// same keys differently (run 47731792466), so compare it with sorted
-		// keys and the run's private socket, binding and pane process
+		// The request bytes as sent (native serde order, deadlineMs first);
+		// only the run's private socket, binding and pane process are
 		// normalized.
 		waitFor("agent naming", func() bool { return exists("name-agent.request") })
 		data, err := os.ReadFile(filepath.Join(world, "name-agent.request"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var request map[string]any
-		if err := json.Unmarshal(data, &request); err != nil {
-			t.Fatalf("name-agent request %q: %v", data, err)
-		}
-		if _, ok := request["panePid"]; ok {
-			request["panePid"] = "<pid>"
-		}
-		sorted, err := json.Marshal(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		named = " named=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).
-			ReplaceAllString(strings.ReplaceAll(string(sorted), world, "<world>"), "<id>")
+		request := regexp.MustCompile(`"panePid":[0-9]+`).ReplaceAllString(strings.ReplaceAll(string(data), world, "<world>"), `"panePid":"<pid>"`)
+		named = " named=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).ReplaceAllString(request, "<id>")
 	}
 	if launch.stop != "" && launch.typed {
 		typeLine(filepath.Base(launch.stop))
