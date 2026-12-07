@@ -548,6 +548,37 @@ func (app application) admitIndependentStart(ctx context.Context, root home.Root
 	return hookReport{context: encodeHookContext(text)}
 }
 
+// refuseIndependentStart is native refused_start with record_start_refusal
+// (provider_hook_command.rs:1783-1806, :2089-2112) for a start on an
+// ownerless binding: it runs on the stored state before any admission, and a
+// refused start records its reason under the binding and preference fence.
+// Another recorded driver is driver_mismatch, the pane's own process is
+// pane_process, and a new process while the previous one is not known gone
+// is previous_session_unknown or previous_session_live.
+func refuseIndependentStart(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	driver core.DriverName, runtime core.ProcessIncarnation, session string,
+) bool {
+	binding := *current.PriorBinding
+	previous := livenessUnknown
+	if stored := binding.Session.Runtime; stored != nil && *stored == runtime {
+		previous = livenessAlive
+	} else if stored != nil {
+		previous = observeRuntimeLiveness(ctx, *stored)
+	}
+	reason, refused := callerStartRefusal(ctx, current, driver, runtime, previous)
+	if !refused {
+		return false
+	}
+	_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+			Expected: binding, Fence: current.Fence, Driver: driver, ProviderSession: session,
+			Refusal: &reason, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
+	return true
+}
+
 // independentResumedFirstKey is native's proposal for a start on a binding
 // with no key (ClaudeObservation::propose, drivers/claude.rs:60-139; the
 // Codex proposal, drivers/codex.rs:200-242): with nothing to compare it
@@ -556,29 +587,17 @@ func (app application) admitIndependentStart(ctx context.Context, root home.Root
 // commit_session remembers it (provider_hook_command.rs:2360-2430). Any
 // binding that already has a key sets declined and is left to its own path.
 func (app application) independentResumedFirstKey(ctx context.Context, root home.Root, driver core.DriverName,
-	mode core.ResumeRuntimeMode, session string, model *string, declined *bool,
+	mode core.ResumeRuntimeMode, session string, model *string, declined *bool, failed output.Report,
 ) independentHookUse {
 	return func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		if refuseIndependentStart(ctx, store, current, driver, runtime, session) {
+			return failed
+		}
 		if !unadmittedHookKey(current) {
 			*declined = true
 			return hookReport{}
-		}
-		// Native refused_start runs on the stored state before the admission
-		// (provider_hook_command.rs:1783-1806, :2089-2102): another recorded
-		// driver, or the pane's own process, is refused and the reason is
-		// recorded under the same fence. No key means no previous process.
-		if reason, refused := callerStartRefusal(ctx, current, driver, runtime, livenessUnknown); refused {
-			binding := *current.PriorBinding
-			_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
-				_, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
-					Expected: binding, Fence: current.Fence, Driver: driver, ProviderSession: session,
-					Refusal: &reason, ObservedAtMs: hookNowMs(),
-				})
-				return err
-			})
-			return app.hookFailed(string(driver), nil, false)
 		}
 		return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
 			core.LaunchTransitionResumed)
@@ -599,6 +618,9 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 	return func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, runtime core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		if lifecycle.Starting && refuseIndependentStart(ctx, store, current, core.DriverClaude, runtime, lifecycle.Session) {
+			return app.hookFailed("claude", body, false)
+		}
 		// Native provider_hook_command.rs:299–334 admits the first proved
 		// key before running the normal independent startup observation.
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && unadmittedHookKey(current) {

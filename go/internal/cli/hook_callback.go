@@ -300,7 +300,8 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			report, handled := app.withIndependentHostHook(ctx, root, "claude", nil,
 				func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) },
 				app.independentResumedFirstKey(ctx, root, core.DriverClaude, core.ResumeRuntimeDefault,
-					lifecycle.Session, claude.StartupModel(body), &declined), app.hookFailed("claude", body, false))
+					lifecycle.Session, claude.StartupModel(body), &declined, app.hookFailed("claude", body, false)),
+				app.hookFailed("claude", body, false))
 			if handled && !declined {
 				return report
 			}
