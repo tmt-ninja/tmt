@@ -3652,6 +3652,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   guards holds in native-pairs), and passes the 8 `extension-upgrade-proof`
   cases on both executables. Only the release-seam item above remains open
   (Core's decision).
+  Aligned with native on 12-07 (go-4/cli-38-upgrade):
+  - An unmanaged executable is refused as such for every selection:
+    `prepare_upgrade` (`native_install/upgrade/preview.rs`) inspects first,
+    after the schema-ahead warning on stderr. Both unmanaged pairs add
+    `--channel pr5`, `--allow-schema-ahead`, `--channel stable|alpha`, `--to`
+    (valid and invalid), `--unpin`, `--yes` and `update --unpin`. A managed
+    PR upgrade still stops at Go's dormant guard (CLI-48c).
+  - The Core progress block follows native `show_progress`: the selected
+    version differs or the selection was explicit. A same-version move to
+    the current layout draws none (`TestUpgradeProgressFollowsNativeShowProgress`;
+    no native pair, it needs a managed upgrade).
+  - The rename, compaction and integration workers run whenever the upgrade
+    has not failed, also when an interrupt arrives during them
+    (`native_upgrade_command.rs::finish`); the extension phase reports it.
+  - [ ] Line-by-line read of `preview.rs`, `summary.rs`, `complete.rs`,
+    `integrations.rs`, `rename.rs`, `compaction.rs` and `database.rs` against
+    the Go files, one report per module (go-4).
 - [x] `CLI-39` Compose `uninstall` with go-4.
   Uninstall plans and removes, in native's order, TMT's provider hooks
   (native setup::removal: the recorded and each hook driver's settings file,

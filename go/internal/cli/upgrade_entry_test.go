@@ -592,10 +592,13 @@ func TestUpgradeRunsRenameCompactionAndIntegrationsInOrder(t *testing.T) {
 	root := home.Root{Dir: t.TempDir()}
 	active := filepath.Join(root.Dir, "active")
 	calls := 0
-	worker := upgradeCompactionWorker(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	worker := upgradeCompactionWorker(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 		calls++
 		if spec.Path != active || !slices.Contains(spec.Env, "TMT_HOME="+root.Dir) || len(spec.Args) != 2 || spec.Args[1] != "--json" {
 			t.Fatalf("post-upgrade worker spec = %+v", spec)
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("post-upgrade worker %q ran under a cancelled context", spec.Args[0])
 		}
 		switch {
 		case calls == 1 && spec.Args[0] == "__native-rename-database" && spec.Timeout == 60*time.Second && spec.MaxOut == 16<<10:
@@ -609,14 +612,38 @@ func TestUpgradeRunsRenameCompactionAndIntegrationsInOrder(t *testing.T) {
 			return ports.Bounded{}, nil
 		}
 	})
-	report := upgradeReport{}
-	report.observePostUpgradeWorkers(t.Context(), worker, root, "running", active, home.CompanionEnv(os.Environ(), root))
-	doc := report.JSON().(upgradeReportDocument)
-	rename := report.databaseRename
-	if calls != 3 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
-		report.databaseCompaction.Status != "current" || doc.DatabaseRename != rename ||
-		report.integrations == nil || report.integrations.Integrations == nil || report.ExitStatus() != 0 {
-		t.Fatalf("upgrade report = %+v, %v", report, doc)
+	// Native runs all three whenever the upgrade has not failed: an interrupt
+	// that arrives during them neither cuts one short nor skips the integrations.
+	interrupted, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, ctx := range []context.Context{t.Context(), interrupted} {
+		calls = 0
+		report := upgradeReport{}
+		report.observePostUpgradeWorkers(ctx, worker, root, "running", active, home.CompanionEnv(os.Environ(), root))
+		doc := report.JSON().(upgradeReportDocument)
+		rename := report.databaseRename
+		if calls != 3 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
+			report.databaseCompaction.Status != "current" || doc.DatabaseRename != rename ||
+			report.integrations == nil || report.integrations.Integrations == nil || report.ExitStatus() != 0 {
+			t.Fatalf("upgrade report = %+v, %v", report, doc)
+		}
+	}
+}
+
+// Native show_progress: the selected version differs or the selection was
+// explicit. Moving a same-version installation to the current layout is not one.
+func TestUpgradeProgressFollowsNativeShowProgress(t *testing.T) {
+	for _, row := range []struct {
+		current, selected string
+		explicit, want    bool
+	}{
+		{"1.2.3", "1.2.4", false, true},
+		{"1.2.3", "1.2.3", true, true},
+		{"1.2.3", "1.2.3", false, false},
+	} {
+		if got := showUpgradeProgress(row.current, row.selected, row.explicit); got != row.want {
+			t.Fatalf("showUpgradeProgress(%q, %q, %t) = %t", row.current, row.selected, row.explicit, got)
+		}
 	}
 }
 

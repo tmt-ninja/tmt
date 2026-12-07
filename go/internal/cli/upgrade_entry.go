@@ -130,7 +130,6 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
-	changed := next != current.State() || current.RequiresLayoutMove() && next.Version == metadata.Version
 	complete, failure := app.preparePublicCompleteUpgrade(ctx, current.Prefix(), false)
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)
@@ -172,7 +171,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	}
 
 	var progress *upgradeProgress
-	if changed || explicit {
+	if showUpgradeProgress(current.State().Version, next.Version, explicit) {
 		progress = newUpgradeProgress(stdout, invocation.json)
 		defer progress.close()
 	}
@@ -201,6 +200,14 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return publish(stdout, stderr, report, invocation.json)
 	}
 	return finish(progress, activation.ActiveExecutable)
+}
+
+// showUpgradeProgress is native execute_with_schema_consent's show_progress:
+// the Core block is drawn when the selected version differs from the installed
+// one or the selection was explicit. A same-version activation that only moves
+// the installation to the current layout draws none.
+func showUpgradeProgress(current, selected string, explicit bool) bool {
+	return selected != current || explicit
 }
 
 // The former installation is reported from directory entries alone. Its files,
@@ -323,14 +330,17 @@ func (r *upgradeReport) observePostUpgrade(ctx context.Context, runner ports.Pro
 }
 
 func (r *upgradeReport) observePostUpgradeWorkers(ctx context.Context, runner ports.Process, root home.Root, running, active string, env []string) {
+	// Native runs the three bounded workers whenever the upgrade has not
+	// failed (native_upgrade_command.rs execute_with_schema_consent and
+	// finish): an interrupt arriving here is reported by the extension phase
+	// and never cuts a worker short or skips the integrations.
+	ctx = context.WithoutCancel(ctx)
 	if flavor.NativeCompatible {
 		r.databaseRename = runUpgradeRename(ctx, runner, root, active, env)
 	}
 	r.databaseCompaction = runUpgradeCompaction(ctx, runner, root, running, active, env)
-	if ctx.Err() == nil {
-		report := runUpgradeIntegrations(ctx, runner, root, active, env)
-		r.integrations = &report
-	}
+	report := runUpgradeIntegrations(ctx, runner, root, active, env)
+	r.integrations = &report
 }
 
 func runUpgradeRename(ctx context.Context, runner ports.Process, root home.Root, active string, env []string) *upgradeRenameReport {
