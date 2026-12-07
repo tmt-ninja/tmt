@@ -6068,16 +6068,22 @@ paired row or a port closes it.
   hint at most once a day for each place. Neither `hints.json` nor
   `herdr-driver` occurs in `go/`, and `skill-reminder.e2e.test.ts` has no case
   on Go.
-- [ ] JavaScript number rules for editable JSON (go-5). Native
+- [ ] JavaScript number rules for editable JSON, read side (go-5). Native
   `adapters/src/json_document.rs:6` `parse` normalises every number the way
   `JSON.parse` and `JSON.stringify` do (whole values become integers,
-  non-finite values become null) for the config document
-  (`config/document.rs:151`, `:321`, `:411`), workspace generations and wire
-  (`workspace/generations.rs:62`, `workspace/wire.rs:99`, `:137`, `:243`,
-  `workspace/capture.rs:67`) and tmux metadata and discovery. Go uses plain
-  `json.Unmarshal` (`adapters/config/files.go:346`). First step: a paired row
-  with large, exponent, overflow and non-finite numbers through a config and a
-  workspace document; the native arm decides whether the bytes differ.
+  non-finite values become null). The config half is already ported:
+  `adapters/config/document.go:113-160` `writeEditableValue`, pinned by
+  `adapters/config/files_test.go:180` and the unchanged
+  `config.test.ts:505` case. Open is the read side, where native runs it
+  before the typed decode of the workspace generations index
+  (`workspace/generations.rs:62`), snapshot and built-in snapshot
+  (`workspace/wire.rs:137`, `:243`), external command marker (`wire.rs:99`),
+  capture stamp (`workspace/capture.rs:67`) and tmux pane metadata
+  (`tmux/binding.rs:85`, `:163`, `:370`, `discovery.rs:145`,
+  `metadata.rs:5`), so a field written `1.0` or `1e3` reads as an integer;
+  Go decodes those fields straight into unsigned integers and refuses the
+  document. Decided (lead, 12-07): port it with one shared owner of the
+  number rule and paired rows.
 - [ ] Driver address colour (go-5). Native `cli/src/driver_style.rs:7` `token`
   maps a driver descriptor's hue to a style role (magenta review, cyan link,
   amber waiting, green working, neutral dimmed) for human output. No hue to
