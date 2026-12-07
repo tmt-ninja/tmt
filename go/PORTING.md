@@ -6561,6 +6561,41 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
     hooks already read the child environment (`AddDigestLaunchHooks` uses
     `command.Env`), so they see the file's variables.
+  - [x] The reason in "session-only Digest hooks unavailable for this
+    launch: <reason>; continuing with the original command." is native's
+    sentence at each refusal (go-2, 12-08; no behaviour change: the launch
+    goes on with the original command as before). Claude
+    (`drivers/claude/digest.rs` prepare :18-136, `setup/mod.rs` PlanError
+    :112-121, `setup/publication.rs` :117-119): "Invalid hook launcher.",
+    "Invalid hook launch coordinates.", "The provider launch explicitly
+    disables hooks.", "--setting-sources requires a UTF-8 value.",
+    "Ambiguous or unknown --setting-sources selection.", "--settings
+    requires UTF-8 settings.", "Multiple --settings values cannot be
+    composed safely.", "The explicit settings file does not exist.",
+    "Provider settings must be UTF-8 JSON.", "Launch settings exceed 1
+    MiB.", and composition's "Provider settings must be valid JSON with
+    unambiguous hook objects and arrays.", "A TMT hook was edited or
+    duplicated; …", "Provider settings exceed the 1 MiB setup limit.",
+    "This provider does not support lifecycle setup." (a switch that is on;
+    one that is not a boolean is invalid settings). Go said "Claude launch
+    settings cannot be composed safely" for nearly all. The order of the
+    checks is native's too: an option's value is the next argument whatever
+    it is, the user's settings are read before anything is validated, both
+    documents' switches before the hooks, every handler and entry read
+    before owned ones are counted (`TestDigestLaunchRefusalsSayNativesReason`).
+    Codex (`drivers/codex/digest.rs` :52, :56): an owned-hook check that
+    fails says setup's invalid-settings or edited-hook sentence; every other
+    Codex refusal already was native's one sentence. Open: (a) a settings
+    file that cannot be opened or read, is a symlink ("Provider settings
+    <path> is a symlink to <target>; TMT will not follow or replace i…",
+    `publication.rs` :104-110) or is over the limit still says Go's
+    sentence; native prints the OS error or its bounded reader's text,
+    not read; (b) Go only, own words: a callback that is not this build's
+    executable, a credential file name as the settings path, a HOME that is
+    not absolute; (c) Codex reads all of a source's handlers in one pass,
+    so an edited hook before an unreadable handler says edited where native
+    says invalid; a Codex source whose root is not an object says the Codex
+    sentence (native's `sources` not read).
   - [ ] Divergence for the final gap review (Ben decides), stricter than
     native: when session-only Digest hook preparation fails, native
     `run.rs` prints "session-only Digest hooks unavailable for this launch:
