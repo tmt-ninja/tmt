@@ -5905,8 +5905,24 @@ both runtimes after receiving sync was added.
   and systemd call order, consent refusal, no-follow ownership, lock contention,
   and preservation after manager failure or an edit during stop.
   The isolated Go flavor sets `TMT_GO_HOME` in generated units.
-- [ ] Port lifecycle-hook enable, disable and delivery with executable verification
+- [x] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
+  - Enable and settings refusals are paired in
+    `TestExtensionHooksConsentMatchesNativeWithPrivateExecutable` (native
+    `adapters/src/extension_hooks.rs`): a group-writable executable and a
+    world-writable directory (`:292`), a wrong protocol line and an unknown
+    capability set (`:314-348`), a probe past its one-second deadline (`:80`,
+    #2352: retryable, never incompatible), a disable that changes nothing
+    (`:200`), a consent file others can read (`:176`) and invalid settings
+    (`:142`). Run 47787825359 passed these rows on both arms; its only reds
+    were the `TestIndependentClaudeStopMatchesNative` baseline and a trace
+    mask in an unrelated history test (fixed, 93ca82fd99). Staying Go-only
+    units: lock contention and concurrent enable/disable
+    (`TestConsentUpdateUsesNativeLockAndWithdrawsOnlyTheNamedHook`), unsafe
+    lock or staging entries
+    (`TestConsentUpdateRefusesWrongModeAndForeignStaging`), the capability
+    grammar (`TestCapabilitiesAreAVersionedTokenSet`) and summary bounds
+    (`TestExtensionContextSummaryStrictShapeAndScalarLimit`).
   - Go storage mirrors native `extension_hooks.rs::CAPTURE_SQL`
     and `collect` on the pinned write connection. The opted-in sink runs
     after commit and connection release. `TestLifecycleCaptureEmitsOnlyCommittedTypedEvidence`
@@ -6314,6 +6330,15 @@ paired row or a port closes it.
     rejecting a new talk from its sender"). The warning's detail after the
     id is each runtime's storage error text and is not compared yet. The
     passthrough call has no pair of its own.
+  - [ ] Open: map Go's warning detail to native's. For the fixture's
+    refused checklist row Go prints its raw driver text (`sql: Scan error on
+    column index 5, name "created_at_ms": converting driver.Value type int64
+    ("-1") to a uint64: invalid syntax`), which is not acceptable as the
+    final user-facing text. Native's text is not known yet: it needs one
+    verbose run of
+    `TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative` with
+    the native arm, or a read of `storage/requests/rows.rs` `checked_u64`
+    via `storage/requests/digest.rs:197` and `:293`.
   - [x] Digest API. The first reading ("no pair found") was wrong: the
     accepted path of `digest.policy.set`, `clear`, `show` and
     `digest.stats.show` is in `TestAPIValidInputAnswersMatchNativeBytes`,
