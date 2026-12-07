@@ -2215,16 +2215,37 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     an absent product (go-4, run 47846592515: parity; native's directory
     is 0755, Go's 0700). `extension upgrade` of an absent product creates
     nothing on either arm.
-  - [ ] Open, read not observed (go-4's note): three more places in
-    `cli/extension_install_entry.go` resolve the root with `adapterRoot`,
-    with no default-root discovery before their first write.
-    `runExtensionInstall` with `--skills` (:85) then creates the root
-    (`EnsureSkillPublicationRoots`); `refreshExtensionSkills` (:232),
-    after a completed install or upgrade, publishes skills under it;
-    `remoteUpgradeHooks` `ResolveRoot` (:45) hands it to the Remote
-    upgrade hooks. Native discovers its paths in the skills helper
-    (`extension_install_command/skills.rs` :19, :166, :206). No row
-    covers the default root awaiting its move for these; none is changed.
+  - [ ] The three other places in `cli/extension_install_entry.go` that
+    took the root with `adapterRoot` (go-4). Rows in the same world
+    (implicit default root, former `tmux-team` root with a database, no
+    current root, unmanaged executable), one fresh world per command and
+    arm, from a private archive: `TestExtensionInstallPathsBeforeTheDefaultRootCutover`
+    (listed in `test/parity/pair-evidence.txt`). Open until its native arm
+    is green.
+    `extension install <product> --skills`: Go exited 0, created the
+    current root (`skill-assets/`, `skill-install.lock`,
+    `skill-owners.json`) and published the skill, after which discovery
+    refuses to initialize the root. It now discovers first, as native
+    (`extension_install_command.rs` :339 `refuse_split_roots`, `skills.rs`
+    `global_dir` :18-22): from an unmanaged executable it refuses, exit 1,
+    with the same "Refusing to move Core data directory …" and creates
+    nothing, not even the prefix; from a managed release the root moves
+    first.
+    An upgrade's skill refresh (`refreshExtensionSkills`) takes the same
+    discovery (`skills.rs` `settle_publication` :166); a refusal is the
+    publication's warning, not the upgrade's failure. Thin: an upgrade
+    needs a published release, so no both-arm row reaches it; by reading.
+    `extension install` without `--skills` never takes the root on either
+    arm and wrote nothing outside the prefix before or after.
+    Remote replaced by a newer Remote: native probes the replaced release
+    with `/usr/bin/env TMT_EXECUTABLE=<core>` and the caller's own
+    environment and discovers nothing (`native_install/post_upgrade.rs`
+    `invoke`). Go computed the root without writing, but handed the child
+    `TMT_HOME=<default root>` even when the caller had none, which names
+    the not yet moved destination as an explicit root. The merged build
+    now leaves `TMT_HOME` to the caller for that probe and its restart
+    (`install/extension_remote_status.go` `remoteUpgradeEnvironment`); the
+    row records what the child received. The isolated flavor is unchanged.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child

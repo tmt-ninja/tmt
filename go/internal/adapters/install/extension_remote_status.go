@@ -8,6 +8,8 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"os"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -189,9 +191,15 @@ func remoteUpgradeEnvironment(root home.Root) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Native post_upgrade.rs invoke runs the release through
+	// "/usr/bin/env TMT_EXECUTABLE=<core>" with the caller's own environment
+	// and discovers no root. A caller without TMT_HOME must not hand the
+	// child one: while the default root waits for its managed move, an
+	// explicit TMT_HOME naming the destination would let the child create it.
+	_, explicit := os.LookupEnv("TMT_HOME")
 	return slices.DeleteFunc(environment, func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return key == "GH_TOKEN" || key == "GITHUB_TOKEN"
+		return key == "GH_TOKEN" || key == "GITHUB_TOKEN" || flavor.NativeCompatible && !explicit && key == "TMT_HOME"
 	}), nil
 }
 
