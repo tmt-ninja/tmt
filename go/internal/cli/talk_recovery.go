@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -67,12 +68,18 @@ func (app application) talkRecipientAvailability(ctx context.Context, root home.
 	if err != nil {
 		return nil, found, err
 	}
+	if offline {
+		// Already proved by recovery or its fresh sample: native's status
+		// answers Offline there and nothing else is read.
+		found.offline = true
+		return binding, found, nil
+	}
 	found.probe, found.endpoint = app.talkBindingProbe(ctx, *binding)
 	state, pane := core.BindingUnknown, (*core.PaneObservation)(nil)
 	if found.endpoint == nil {
 		state, pane = core.EvaluateBinding(identity, binding, found.probe)
 	}
-	found.offline = offline || state == core.BindingEndpointLost
+	found.offline = state == core.BindingEndpointLost
 	if found.offline || binding.Session.PlainProgram == nil {
 		return binding, found, nil
 	}
@@ -108,7 +115,7 @@ func (app application) talkBindingPresent(ctx context.Context, root home.Root, i
 // failed is recipient_failure (:171-197). A live pane is reconciled in the
 // same step, which touches an active binding. A listing that answered
 // without proving either is left to the send-time checks, as before.
-func (app application) resolveTalkRecipient(ctx context.Context, identity core.Identity, binding *core.Binding,
+func (app application) resolveTalkRecipient(ctx context.Context, target string, identity core.Identity, binding *core.Binding,
 	availability talkAvailability,
 ) (*core.Binding, *output.Failure) {
 	if availability.endpoint != nil {
@@ -124,7 +131,19 @@ func (app application) resolveTalkRecipient(ctx context.Context, identity core.I
 	if reconciled.state == core.BindingActive && reconciled.entry.binding != nil {
 		return reconciled.entry.binding, nil
 	}
-	return binding, nil
+	// The write re-read the row and no longer finds the observed target
+	// active: it was removed or rebound since the listing. Native refuses
+	// from the committed state (target.rs :148-167), with talk's hint for
+	// a saved identity (preparation.rs :82-95).
+	if reconciled.entry.identity == nil {
+		return nil, identityMissing(target)
+	}
+	failure := inactiveCheckTarget(target)
+	if reconciled.entry.identity.Lifetime == core.LifetimeSaved {
+		failure.Suggestion = "A saved identity without an active pane receives plain `" + flavor.Binary +
+			" talk <identity> <message>` through its inbox; run the command again."
+	}
+	return nil, failure
 }
 
 // talkNotAgent is native talk_command/preparation.rs not_agent (:468-479):
