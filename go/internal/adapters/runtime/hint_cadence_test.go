@@ -3,6 +3,7 @@ package runtime
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -169,6 +170,26 @@ func TestHintCadenceBehaviours(t *testing.T) {
 		}
 		if info, err := os.Lstat(filepath.Join(global, HintsFile)); err != nil || !info.Mode().IsRegular() {
 			t.Fatalf("the link was not replaced: %v %v", info, err)
+		}
+		// Anything but a regular file is refused before it is read (native
+		// bounded_file.rs): a FIFO with no writer is not waited on and is
+		// replaced; a directory cannot be replaced, so the hint shows again.
+		global = t.TempDir()
+		if out, err := exec.CommandContext(t.Context(), "/usr/bin/mkfifo", "-m", "600", filepath.Join(global, HintsFile)).CombinedOutput(); err != nil {
+			t.Fatalf("mkfifo: %v %s", err, out)
+		}
+		if !HintDueToday(global, "h", "a", 9) || HintDueToday(global, "h", "a", 9) {
+			t.Fatal("a FIFO is unreadable state, replaced by the record")
+		}
+		if got := read(t, global); got != `{"h":{"a":9}}` {
+			t.Fatalf("record over the FIFO = %s", got)
+		}
+		global = t.TempDir()
+		if err := os.Mkdir(filepath.Join(global, HintsFile), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if !HintDueToday(global, "h", "a", 9) || !HintDueToday(global, "h", "a", 9) {
+			t.Fatal("a directory in the record's place still shows the hint")
 		}
 	})
 	t.Run("past 256 places the hint shows unrecorded", func(t *testing.T) {

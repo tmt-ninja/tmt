@@ -26,9 +26,17 @@ func driverHintEligible(inv invocation) bool {
 		return false
 	}
 	switch inv.path[0] {
-	case "extension", "api", "mcp", "help", "version", "completion", "__completion-script", "__complete", "driver",
+	case "extension":
+		// The built-in 'extension ls' and 'extension hooks' are native
+		// ExtensionInstall(List) and ExtensionHooks (parser.rs:693-699,
+		// :735-737), which works_with_hosts does not exclude; only the
+		// external Extension dispatch is (:104). Open: install, upgrade and
+		// rm are ExtensionInstall too, but Go dispatches them before root
+		// resolution (the drift line's gap).
+		return len(inv.path) > 1 && (inv.path[1] == "hooks" || len(inv.path) == 2 && inv.path[1] == "ls")
+	case "api", "mcp", "help", "version", "completion", "__completion-script", "__complete", "driver",
 		"__flush", "__hook", "__digest-hook", "__reply-notice-worker", "__request-observer":
-		// Extension, Api and ApiSession, Mcp, Help, Version, Completion,
+		// Api and ApiSession, Mcp, Help, Version, Completion,
 		// CompletionScript, Complete, Driver, HookFlush, ProviderHook,
 		// DigestHook, ReplyNoticeWorker, RequestObserver (:104-118). Other
 		// hidden commands are not in native's list.

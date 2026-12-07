@@ -65,6 +65,11 @@ func readShownHints(path string) map[string]map[string]uint64 {
 		return empty
 	}
 	defer file.Close()
+	// Native bounded_file::read_no_follow refuses anything but a regular
+	// file before reading it.
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return empty
+	}
 	data, err := io.ReadAll(io.LimitReader(file, hintReadLimit+1))
 	if err != nil || len(data) > hintReadLimit {
 		return empty

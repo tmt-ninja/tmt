@@ -47,8 +47,9 @@ func TestHerdrDriverHintCadenceIsSharedWithNative(t *testing.T) {
 	}
 	got := results["go->go"]
 	hint := "hint: Herdr panes need the Herdr driver: <tmt> driver install herdr"
-	for _, want := range []string{"first=" + hint, "repeat=silent", "json=silent", "off=silent", "driver=silent",
-		"reader-same=silent unchanged=true", "reader-other=" + hint} {
+	for _, want := range []string{"first=" + hint + " (last, status ", "repeat=silent", "json=silent", "off=silent",
+		"driver=silent (status 0)", "success=" + hint + " (last, status 0)", "extension=" + hint + " (last, status 0)",
+		"reader-same=silent", " unchanged=true", "reader-other=" + hint} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("Go writer and reader lacks %q:\n%s", want, got)
 		}
@@ -76,7 +77,8 @@ func herdrDriverHintOutcome(t *testing.T, ctx context.Context, writer, reader st
 	if flavor.NativeCompatible {
 		base = append(base, "TMT_HOME="+root.Dir)
 	}
-	// The hint line of one command, or "silent".
+	// One command's status and its hint line with where it stands in the
+	// output ("last": after the command's own result), or "silent".
 	run := func(executable, pane string, extra []string, args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, executable, args...)
@@ -87,12 +89,22 @@ func herdrDriverHintOutcome(t *testing.T, ctx context.Context, writer, reader st
 		if err != nil && !errors.As(err, &exit) {
 			t.Fatal(err)
 		}
-		for _, line := range strings.Split(string(out), "\n") {
+		status := 0
+		if exit != nil {
+			status = exit.ExitCode()
+		}
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		for i, line := range lines {
 			if strings.Contains(line, "Herdr panes need") {
-				return strings.ReplaceAll(strings.TrimSpace(line), filepath.Base(executable)+" driver", "<tmt> driver")
+				position := "last"
+				if i != len(lines)-1 || len(lines) < 2 {
+					position = "line " + strconv.Itoa(i+1) + " of " + strconv.Itoa(len(lines))
+				}
+				return strings.ReplaceAll(strings.TrimSpace(line), filepath.Base(executable)+" driver", "<tmt> driver") +
+					" (" + position + ", status " + strconv.Itoa(status) + ")"
 			}
 		}
-		return "silent"
+		return "silent (status " + strconv.Itoa(status) + ")"
 	}
 	record := func() string {
 		data, err := os.ReadFile(hints)
@@ -108,6 +120,9 @@ func herdrDriverHintOutcome(t *testing.T, ctx context.Context, writer, reader st
 	add("json", run(writer, "w1:p2", nil, "whoami", "--json"))
 	add("off", run(writer, "w1:p2", []string{"TMT_HINTS=off"}, "whoami"))
 	add("driver", run(writer, "w1:p2", nil, "driver", "ls"))
+	// A command that succeeds and one that fails both end with the hint.
+	add("success", run(writer, "w1:p4", nil, "ls"))
+	add("extension", run(writer, "w1:p5", nil, "extension", "ls"))
 	before := record()
 	add("writer-record", before)
 	same := run(reader, "w1:p1", nil, "whoami")
