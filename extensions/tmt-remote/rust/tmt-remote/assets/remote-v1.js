@@ -3314,6 +3314,107 @@ function createPageSubheader(options) {
 	return root;
 }
 //#endregion
+//#region src/registry-catalog.ts
+var RemoteRegistryError = class extends Error {
+	code;
+	constructor(code, message) {
+		super(message);
+		this.code = code;
+	}
+};
+var LIMIT = 8192;
+var encoder$2 = new TextEncoder();
+function valid$2(condition, message = "The remote name or link is invalid") {
+	if (!condition) throw new RemoteRegistryError("REMOTE_SELECTOR_INVALID", message);
+}
+function fields(value, keys) {
+	valid$2(typeof value === "object" && value !== null && !Array.isArray(value));
+	const object = value;
+	valid$2(Object.keys(object).sort().join(",") === [...keys].sort().join(","));
+	return object;
+}
+function name(value) {
+	valid$2(typeof value === "string" && /^[a-z0-9-]{1,63}$/.test(value) && value !== "local");
+}
+function target(entry) {
+	return new URL(entry.url).href;
+}
+async function reference(alias, address) {
+	name(alias);
+	valid$2(typeof address === "string" && address.length <= 8192);
+	let url;
+	try {
+		url = new URL(address);
+	} catch {
+		valid$2(false);
+	}
+	valid$2(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
+	return {
+		name: alias,
+		kind: "local",
+		url: address,
+		project: null
+	};
+}
+async function parseCatalog(value) {
+	const row = fields(value, ["version", "entries"]);
+	valid$2(row.version === 1 && Array.isArray(row.entries));
+	valid$2(row.entries.length <= 16, "This browser can store at most 16 remotes. Remove one before adding another.");
+	const entries = [];
+	for (const raw of row.entries) {
+		const r = fields(raw, [
+			"name",
+			"kind",
+			"url",
+			"project"
+		]);
+		const entry = await reference(r.name, r.url);
+		valid$2(entry.kind === r.kind && entry.project === r.project);
+		valid$2(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
+		entries.push(Object.freeze(entry));
+	}
+	const catalog = {
+		version: 1,
+		entries: Object.freeze(entries)
+	};
+	valid$2(encoder$2.encode(json(catalog)).length <= LIMIT, "The remote list is too large to store in this browser. Remove one before adding another.");
+	return Object.freeze(catalog);
+}
+function json(catalog) {
+	return JSON.stringify(catalog);
+}
+/** The catalog a stored registry value holds; `undefined` (nothing saved) is the empty catalog. */
+async function storedCatalog(raw) {
+	valid$2(raw === void 0 || typeof raw === "string" && raw.length <= 8192 && encoder$2.encode(raw).length <= 8192);
+	if (raw === void 0) return {
+		version: 1,
+		entries: []
+	};
+	const saved = fields(JSON.parse(raw), ["version", "entries"]);
+	valid$2(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
+	const entries = saved.entries.filter((entry) => {
+		return fields(entry, [
+			"name",
+			"kind",
+			"url",
+			"project"
+		]).kind !== "firestore";
+	});
+	valid$2(raw === JSON.stringify({
+		version: 1,
+		entries: saved.entries
+	}));
+	const catalog = await parseCatalog({
+		version: 1,
+		entries
+	});
+	valid$2(JSON.stringify({
+		version: 1,
+		entries
+	}) === json(catalog));
+	return catalog;
+}
+//#endregion
 //#region src/canonical-bytes.ts
 var encoder$1 = new TextEncoder();
 var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -3323,7 +3424,7 @@ var BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function requireValue$1(condition, label) {
 	if (!condition) throw new Error(`Invalid ${label}.`);
 }
-function text$1(value) {
+function text$2(value) {
 	requireValue$1(typeof value === "string", "text");
 	for (let index = 0; index < value.length; index++) {
 		const unit = value.charCodeAt(index);
@@ -3354,7 +3455,7 @@ function concat(parts) {
 function lp(value) {
 	return concat([count$1(value.length), value]);
 }
-var lpText = (value) => lp(text$1(value));
+var lpText = (value) => lp(text$2(value));
 function uuid(value) {
 	requireValue$1(value.length === 36 && UUID$3.test(value), "UUIDv4");
 }
@@ -3368,7 +3469,7 @@ function doorOrigin(value) {
 	return port !== void 0 && Number(port) <= 65535;
 }
 function origin(value) {
-	requireValue$1(text$1(value).length <= 128 && (value === "cli" || addonOrigin(value) || doorOrigin(value)), "origin");
+	requireValue$1(text$2(value).length <= 128 && (value === "cli" || addonOrigin(value) || doorOrigin(value)), "origin");
 }
 /** Hash the exact supplied payload bytes, without parsing or reserializing them. */
 async function envelopeSigningBytes(value) {
@@ -3401,7 +3502,7 @@ async function envelopeSigningBytes(value) {
 	}
 	requireValue$1(Number.isSafeInteger(value.timestampMs) && value.timestampMs >= 0, "timestampMs");
 	origin(value.origin);
-	requireValue$1(text$1(value.operation).length > 0, "operation");
+	requireValue$1(text$2(value.operation).length > 0, "operation");
 	requireValue$1(value.payload instanceof Uint8Array, "payload bytes");
 	const payload = new Uint8Array(value.payload);
 	const fields = [
@@ -3433,7 +3534,7 @@ function enrollmentSigningBytes(value) {
 	]) uuid(id);
 	origin(value.origin);
 	requireValue$1(value.kind === "addon" && addonOrigin(value.origin) || value.kind === "browser" && doorOrigin(value.origin) || value.kind === "cli" && value.origin === "cli", "kind/origin");
-	const name = text$1(value.name);
+	const name = text$2(value.name);
 	requireValue$1(name.length >= 1 && name.length <= 64 && value.name.trim().length > 0 && !Array.from(value.name).some((character) => {
 		const point = character.codePointAt(0);
 		return point <= 31 || point >= 127 && point <= 159;
@@ -3596,79 +3697,8 @@ function registryView(catalog, observed) {
 		address: observed.address
 	};
 }
-var RemoteRegistryError = class extends Error {
-	code;
-	constructor(code, message) {
-		super(message);
-		this.code = code;
-	}
-};
-var LIMIT = 8192;
 var encoder = new TextEncoder();
 var decoder = new TextDecoder("utf-8", { fatal: true });
-var empty = {
-	version: 1,
-	entries: []
-};
-function valid$2(condition, message = "The remote name or link is invalid") {
-	if (!condition) throw new RemoteRegistryError("REMOTE_SELECTOR_INVALID", message);
-}
-function fields(value, keys) {
-	valid$2(typeof value === "object" && value !== null && !Array.isArray(value));
-	const object = value;
-	valid$2(Object.keys(object).sort().join(",") === [...keys].sort().join(","));
-	return object;
-}
-function name(value) {
-	valid$2(typeof value === "string" && /^[a-z0-9-]{1,63}$/.test(value) && value !== "local");
-}
-function target(entry) {
-	return new URL(entry.url).href;
-}
-async function reference(alias, address) {
-	name(alias);
-	valid$2(typeof address === "string" && address.length <= LIMIT);
-	let url;
-	try {
-		url = new URL(address);
-	} catch {
-		valid$2(false);
-	}
-	valid$2(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
-	return {
-		name: alias,
-		kind: "local",
-		url: address,
-		project: null
-	};
-}
-async function parseCatalog(value) {
-	const row = fields(value, ["version", "entries"]);
-	valid$2(row.version === 1 && Array.isArray(row.entries));
-	valid$2(row.entries.length <= 16, "This browser can store at most 16 remotes. Remove one before adding another.");
-	const entries = [];
-	for (const raw of row.entries) {
-		const r = fields(raw, [
-			"name",
-			"kind",
-			"url",
-			"project"
-		]);
-		const entry = await reference(r.name, r.url);
-		valid$2(entry.kind === r.kind && entry.project === r.project);
-		valid$2(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
-		entries.push(Object.freeze(entry));
-	}
-	const catalog = {
-		version: 1,
-		entries: Object.freeze(entries)
-	};
-	valid$2(encoder.encode(json(catalog)).length <= LIMIT, "The remote list is too large to store in this browser. Remove one before adding another.");
-	return Object.freeze(catalog);
-}
-function json(catalog) {
-	return JSON.stringify(catalog);
-}
 function decode$1(value) {
 	valid$2(/^[A-Za-z0-9_-]+$/.test(value));
 	try {
@@ -3689,7 +3719,7 @@ function hint(value) {
 	};
 }
 async function parseHandoff(fragment) {
-	valid$2(fragment.startsWith("#") && encoder.encode(fragment).length <= LIMIT);
+	valid$2(fragment.startsWith("#") && encoder.encode(fragment).length <= 8192);
 	const params = new URLSearchParams(fragment.slice(1));
 	const keys = [...params.keys()];
 	valid$2(keys.length === new Set(keys).size && keys.every((key) => ["tmt-remotes", "tmt-page"].includes(key)));
@@ -3770,36 +3800,9 @@ async function mergeImport(plan, choices) {
 async function snapshot() {
 	try {
 		const raw = await readRegistry();
-		valid$2(raw === void 0 || typeof raw === "string" && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT);
-		if (raw === void 0) return {
-			raw,
-			catalog: empty
-		};
-		const saved = fields(JSON.parse(raw), ["version", "entries"]);
-		valid$2(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
-		const entries = saved.entries.filter((entry) => {
-			return fields(entry, [
-				"name",
-				"kind",
-				"url",
-				"project"
-			]).kind !== "firestore";
-		});
-		valid$2(raw === JSON.stringify({
-			version: 1,
-			entries: saved.entries
-		}));
-		const catalog = await parseCatalog({
-			version: 1,
-			entries
-		});
-		valid$2(JSON.stringify({
-			version: 1,
-			entries
-		}) === json(catalog));
 		return {
 			raw,
-			catalog
+			catalog: await storedCatalog(raw)
 		};
 	} catch {
 		throw new RemoteRegistryError("REMOTE_SELECTOR_UNAVAILABLE", "The remotes could not be read");
@@ -5649,16 +5652,29 @@ function whileVisible(intervalMs, signal, tick) {
 * What the Digest web view (`/digest/`) reads: the usage report the terminal Digest shows. The
 * types follow the public document of `tmt digest usage report --json` (digest `usage-v1.md`) and
 * the exchange flow of `tmt x flow --json`, and what Digest saved is `tmt digest decisions
-* --report --json` (digest `digest-v1.md`); the page depends only on `DigestSource`. The product
-* source reads the owner's browser reads (`x/-/digest/<range>`, `x/-/digest/savings/<range>` and
-* `x/-/limits`, contracts/remote-channel-v1.md); the seeded sample lives in `digest-mock.ts` for
-* tests, the gallery and dev only.
+* --report --recompute <interval> --json` (digest `digest-v1.md`); the page depends only on
+* `DigestSource`. The product source reads the owner's browser reads (`x/-/digest/<range>`,
+* `x/-/digest/savings/<range>/<interval>` and `x/-/limits`, contracts/remote-channel-v1.md); the
+* seeded sample lives in `digest-mock.ts` for tests, the gallery and dev only.
 */
 var USAGE_RANGES = [
 	"24h",
 	"7d",
 	"30d"
 ];
+/** The intervals the simulation read admits (#7347); the page starts on 5m. */
+var SIMULATION_INTERVALS = [
+	"2m",
+	"5m",
+	"10m",
+	"15m"
+];
+var INTERVAL_MS = {
+	"2m": 12e4,
+	"5m": 3e5,
+	"10m": 6e5,
+	"15m": 9e5
+};
 var PRICING_BASIS = "standard-list";
 var isPriceDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 function pricingVersion(pricing) {
@@ -5817,13 +5833,13 @@ function reportFromAnswers(range, digest, allowance) {
 function createDigestSource() {
 	let weekly;
 	let allowance;
-	return { async report(range, signal = new AbortController().signal, refreshAllowance = false) {
+	return { async report(range, signal = new AbortController().signal, refreshAllowance = false, interval = "5m") {
 		if (refreshAllowance) {
 			weekly = void 0;
 			allowance = void 0;
 		}
 		const selected = range === "7d" && weekly ? weekly : ownerRead(`digest/${range}`, signal);
-		const savings = readSavings(range, signal);
+		const savings = readSavings(range, interval, signal);
 		if (!allowance) {
 			weekly = range === "7d" ? selected : ownerRead("digest/7d", signal);
 			allowance = Promise.all([weekly, ownerRead("limits", signal)]).then(([weekly, limits]) => allowanceFromAnswers(weekly, limits));
@@ -5845,29 +5861,37 @@ var count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
 /** `measuredSaved` may be negative (Digest added wake-ups), so it is any safe whole number. */
 var whole = (value) => Number.isSafeInteger(value) ? value : null;
 var record$1 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
-function savingsFigures(row) {
-	const actual = record$1(row.actual);
-	const delay = record$1(actual.delayMs);
+var text$1 = (value) => typeof value === "string" ? value : null;
+function delayOf(value) {
+	const delay = record$1(value);
 	const median = count(delay.median);
 	const p90 = count(delay.p90);
 	const max = count(delay.max);
+	return median !== null && p90 !== null && max !== null ? {
+		median,
+		p90,
+		max
+	} : null;
+}
+function savingsFigures(row) {
+	const actual = record$1(row.actual);
+	const recomputed = row.recomputed == null ? null : record$1(row.recomputed);
 	const cost = record$1(row.avoidedCost);
-	const text = (value) => typeof value === "string" ? value : null;
 	const rows = (value) => Array.isArray(value) ? value.map(record$1).filter((entry) => typeof entry.id === "string") : null;
 	return {
 		messages: count(row.messages),
 		deliveries: count(actual.deliveries),
 		turnsSaved: whole(row.turnsSaved),
 		measuredSaved: whole(row.measuredSaved),
-		delay: median !== null && p90 !== null && max !== null ? {
-			median,
-			p90,
-			max
-		} : null,
+		delay: delayOf(actual.delayMs),
+		recomputed: recomputed && {
+			deliveries: count(recomputed.deliveries),
+			delay: delayOf(recomputed.delayMs)
+		},
 		avoidedCost: {
 			usdMicros: whole(cost.usdMicros),
 			lowerBound: typeof cost.lowerBound === "boolean" ? cost.lowerBound : null,
-			reason: text(cost.reason),
+			reason: text$1(cost.reason),
 			covered: rows(cost.covered)?.map((entry) => ({
 				id: entry.id,
 				measuredSaved: whole(entry.measuredSaved),
@@ -5878,9 +5902,65 @@ function savingsFigures(row) {
 				id: entry.id,
 				measuredSaved: whole(entry.measuredSaved),
 				models: Array.isArray(entry.models) ? entry.models.filter((model) => typeof model === "string") : [],
-				reason: text(entry.reason)
+				reason: text$1(entry.reason)
 			})) ?? null
 		}
+	};
+}
+function wakeUpsOf(value) {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const wake = value;
+	const cost = record$1(wake.costPerWake);
+	return {
+		delivered: count(wake.delivered),
+		measured: count(wake.measured),
+		partial: count(wake.partial),
+		tokensMedian: count(record$1(record$1(wake.tokensPerWake).measured).median),
+		cost: {
+			usdMicros: count(cost.medianUsdMicros),
+			lowerBound: cost.lowerBound === true,
+			reason: text$1(cost.reason)
+		}
+	};
+}
+function arrivalsOf(value) {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const arrivals = value;
+	return {
+		idle: count(arrivals.idle),
+		working: count(arrivals.working),
+		waiting: count(arrivals.waiting),
+		unknown: count(arrivals.unknown)
+	};
+}
+function settingOf(value) {
+	const setting = record$1(value);
+	if (typeof setting.mode !== "string" || typeof setting.inherited !== "boolean") return null;
+	return {
+		mode: setting.mode,
+		inherited: setting.inherited,
+		maxWaitMs: count(setting.maxWaitMs),
+		maxCount: count(setting.maxCount)
+	};
+}
+/** A Digest setting command as the report writes it: `tmt digest`, a shell-safe member and a
+* mode with its caps. Anything else is not offered for copying into a terminal. */
+var COMMAND = /^tmt digest [A-Za-z0-9._][A-Za-z0-9._-]* [a-z0-9]+(?: --max-(?:wait|count) [a-z0-9]+)*$/;
+/** The member a Digest command names, as Digest writes it: a shell-safe name, else the ID. */
+function commandMember(id, name) {
+	return name !== null && /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(name) ? name : id;
+}
+/** This row's own pair only: both name its member, and `set` tries the interval this read
+* simulated. Anything else offers no command (#7347). */
+function commandsOf(value, member, interval) {
+	const commands = record$1(value);
+	const restore = text$1(commands.restore);
+	const set = text$1(commands.set);
+	const own = `tmt digest ${member} `;
+	if (restore === null || !COMMAND.test(restore) || !restore.startsWith(own) || set !== `${own}${interval}`) return null;
+	return {
+		set,
+		restore
 	};
 }
 var SAVINGS_REASONS = {
@@ -5894,31 +5974,43 @@ var SAVINGS_REASONS = {
 	"no-session": "This browser has no owner session for your machine. Pair it from Remote to see what Digest saved.",
 	unreachable: "Your machine did not answer. This page tries again shortly."
 };
-/** What `x/-/digest/savings/<range>` answers, read to the figures the page shows (#6751 D). */
-function savingsFromAnswer(range, answer) {
+/**
+* What `x/-/digest/savings/<range>/<interval>` answers, read to the figures the page shows
+* (#6751 D, #7347): the delivery report with its recomputed batches, for that range and interval.
+*/
+function savingsFromAnswer(range, interval, answer) {
 	if (answer.state !== "ok") return {
 		range,
+		interval,
 		unavailable: SAVINGS_REASONS[answer.state === "unavailable" ? answer.reason : answer.state] ?? SAVINGS_REASONS.unknown
 	};
 	const report = record$1(answer.payload.report);
-	if (answer.payload.since !== range || report.since !== range || !Array.isArray(report.members)) return {
+	const recompute = record$1(report.recompute);
+	if (answer.payload.since !== range || report.since !== range || answer.payload.interval !== interval || recompute.intervalMs !== INTERVAL_MS[interval] || !Array.isArray(report.members)) return {
 		range,
+		interval,
 		unavailable: SAVINGS_REASONS.unknown
 	};
 	const pricing = record$1(record$1(report.wakeMethod).pricing);
 	return {
 		range,
+		interval,
 		document: {
 			since: range,
 			members: report.members.flatMap((entry) => {
 				const row = record$1(entry);
 				if (typeof row.id !== "string") return [];
 				const coverage = row.coverage === null ? null : record$1(row.coverage);
+				const name = typeof row.name === "string" ? row.name : null;
 				return [{
 					id: row.id,
-					name: typeof row.name === "string" ? row.name : null,
+					name,
 					complete: coverage && typeof coverage.complete === "boolean" ? coverage.complete : null,
-					...savingsFigures(row)
+					...savingsFigures(row),
+					wakeUps: wakeUpsOf(row.wakeUps),
+					arrivals: arrivalsOf(row.arrivals),
+					setting: settingOf(row.setting),
+					commands: commandsOf(row.commands, commandMember(row.id, name), interval)
 				}];
 			}),
 			total: savingsFigures(record$1(report.total)),
@@ -5926,13 +6018,44 @@ function savingsFromAnswer(range, answer) {
 				version: pricing.version,
 				asOf: pricing.asOf,
 				origin: pricing.origin
-			} : null
+			} : null,
+			interval,
+			notes: Array.isArray(recompute.notes) ? recompute.notes.filter((note) => typeof note === "string") : []
 		}
 	};
 }
-/** One read of what Digest saved over `range`; the page's refresh owns the cadence. */
-async function readSavings(range, signal) {
-	return savingsFromAnswer(range, await ownerRead(`digest/savings/${range}`, signal));
+/** One read of what Digest saved over `range`, recomputed at `interval`; the page's refresh owns
+* the cadence. */
+async function readSavings(range, interval, signal) {
+	return savingsFromAnswer(range, interval, await ownerRead(`digest/savings/${range}/${interval}`, signal));
+}
+//#endregion
+//#region src/command-copy.ts
+/** A terminal reference with best-effort Copy and inline status; it never executes the command. */
+function commandCopy(text) {
+	const command = document.createElement("div");
+	command.className = browserUiClasses.command;
+	const code = document.createElement("code");
+	code.className = browserUiClasses.commandText;
+	code.textContent = text;
+	const copy = document.createElement("button");
+	copy.className = browserUiClasses.commandCopy;
+	copy.type = "button";
+	copy.setAttribute("aria-label", `Copy ${text}`);
+	copy.append(createIcon("copy"), "Copy");
+	const feedback = document.createElement("span");
+	feedback.className = browserUiClasses.commandFeedback;
+	feedback.setAttribute("role", "status");
+	copy.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(text);
+			feedback.textContent = "Copied.";
+		} catch {
+			feedback.textContent = "Copy failed. Select the command and copy it manually.";
+		}
+	});
+	command.append(code, copy, feedback);
+	return command;
 }
 //#endregion
 //#region src/digest-view.ts
@@ -6541,6 +6664,8 @@ var COST_REASONS = {
 	no_known_arrivals: "no message is known to have arrived while its member was idle"
 };
 var figure = (value) => value === null ? UNKNOWN : value.toLocaleString("en-US");
+/** A figure that may be below zero, with a true minus sign. */
+var signed = (value) => value !== null && value < 0 ? `−${(-value).toLocaleString("en-US")}` : figure(value);
 var reasonWords = (reason) => reason ? COST_REASONS[reason] ?? reason : "no estimate was reported";
 /**
 * The avoided cost exactly as the report gives it (#6794): the sum over the members whose own
@@ -6577,8 +6702,9 @@ function avoidedCost(doc) {
 /** #6751 D: what the delivered digests saved, measured first; a null is Unknown, never 0. */
 function savingsView(doc) {
 	const total = doc.total;
-	const partial = doc.members.filter((member) => member.complete === false).length;
-	const none = doc.members.filter((member) => member.complete === null).length;
+	const held = doc.members.filter((member) => member.messages !== 0);
+	const partial = held.filter((member) => member.complete === false).length;
+	const none = held.filter((member) => member.complete === null).length;
 	const parts = [];
 	if (partial) parts.push(`${partial} ${partial === 1 ? "member covers" : "members cover"} only part of this range`);
 	if (none) parts.push(`${none} ${none === 1 ? "member has" : "members have"} no coverage record`);
@@ -6589,7 +6715,7 @@ function savingsView(doc) {
 		tiles: [
 			{
 				label: "Wake-ups saved (measured)",
-				value: figure(total.measuredSaved)
+				value: signed(total.measuredSaved)
 			},
 			{
 				label: "Upper bound",
@@ -6605,17 +6731,101 @@ function savingsView(doc) {
 			}
 		],
 		costNote: cost.note,
-		rows: [...doc.members].sort(byMessages).map((member) => [
+		rows: [...held].sort(byMessages).map((member) => [
 			member.name ?? member.id.slice(0, 8),
 			figure(member.messages),
 			figure(member.deliveries),
-			figure(member.measuredSaved),
+			signed(member.measuredSaved),
 			figure(member.turnsSaved),
 			member.delay ? durationText(member.delay.median) : UNKNOWN,
 			member.complete === null ? "No record" : member.complete ? "Whole range" : "Partial"
 		]),
 		coverageNote: parts.length ? `${parts.join("; ")}. Figures are lower bounds.` : null,
-		pricing: doc.pricing ? `Estimate at list price, price table ${doc.pricing.version} (${doc.pricing.origin}).` : null
+		pricing: doc.pricing ? `Estimate at list price, price table ${doc.pricing.version} (${doc.pricing.origin}).` : null,
+		addedNote: (total.measuredSaved ?? 0) < 0 ? "Below zero, Digest added wake-ups: it delivered more digests than there were idle arrivals to merge." : null
+	};
+}
+var blank = (value) => value === null || value === void 0 ? "" : value.toLocaleString("en-US");
+/** The idle-arrival share as `digest-v1.md` defines it: no share without a denominator. */
+function idleShare(arrivals) {
+	if (!arrivals) return null;
+	const { idle, working, waiting } = arrivals;
+	if (idle === null || working === null || waiting === null) return null;
+	const known = idle + working + waiting;
+	return known ? idle / known : null;
+}
+/** Why a wake-up has no priced median, in plain words; an unknown reason as is. */
+var WAKE_COST_REASONS = {
+	no_price: "A model has no list price.",
+	class_price_missing: "A token type has no list price.",
+	unattributed: "Some tokens name no model.",
+	no_measured_turn: "No complete sample."
+};
+function samplesText(member) {
+	const wake = member.wakeUps;
+	if (!wake || wake.measured === null) return "";
+	const parts = [wake.measured ? `${blank(wake.measured)} complete` : "No complete sample"];
+	if (wake.partial) parts.push(`${blank(wake.partial)} partial`);
+	return parts.join(" · ");
+}
+/** Ranked by wake-ups, most first; a member whose count is unknown comes last. */
+function wakeRows(doc) {
+	const name = (member) => member.name ?? member.id.slice(0, 8);
+	return [...doc.members].sort((a, b) => (b.wakeUps?.delivered ?? -1) - (a.wakeUps?.delivered ?? -1) || name(a).localeCompare(name(b))).map((member) => {
+		const wake = member.wakeUps;
+		const share = idleShare(member.arrivals);
+		const arrivals = member.arrivals;
+		const cost = wake?.cost;
+		const priced = cost && cost.usdMicros !== null ? usdText(cost.usdMicros) : "";
+		return {
+			id: member.id,
+			name: name(member),
+			wakeUps: blank(wake?.delivered),
+			samples: samplesText(member),
+			idle: share === null ? "" : `${Math.round(share * 100)}%`,
+			waitingUnknown: arrivals && arrivals.waiting !== null && arrivals.unknown !== null ? `${blank(arrivals.waiting)} · ${blank(arrivals.unknown)}` : "",
+			tokens: blank(wake?.tokensMedian),
+			cost: priced && cost.lowerBound ? `≥ ${priced}` : priced,
+			costWhy: priced || !cost?.reason ? null : WAKE_COST_REASONS[cost.reason] ?? cost.reason
+		};
+	});
+}
+function settingText(setting) {
+	if (!setting) return UNKNOWN;
+	const mode = setting.mode === "auto" ? "Auto" : setting.mode === "off" ? "Off" : setting.mode;
+	return setting.inherited ? `${mode}, the global default` : `${mode}, its own`;
+}
+function autoText(member, name) {
+	const setting = member.setting;
+	if (setting?.mode !== "auto") return null;
+	const caps = [...setting.maxWaitMs !== null ? [durationText(setting.maxWaitMs)] : [], ...setting.maxCount !== null ? [`${setting.maxCount} ${setting.maxCount === 1 ? "message" : "messages"}`] : []];
+	return `Auto delivers at once while ${name} is idle and holds messages while it is busy, ${caps.length ? `up to ${caps.join(" or ")}` : "within the global caps"}. Its caps cannot be simulated from history; only a fixed interval can.`;
+}
+var delayWords = (ms, floor = false) => ms === void 0 ? "" : `${floor ? "≥ " : ""}${durationText(ms)}`;
+function compareView(doc, member) {
+	const name = member.name ?? member.id.slice(0, 8);
+	const simulated = member.recomputed;
+	const commands = member.commands;
+	return {
+		name,
+		setting: settingText(member.setting),
+		rows: [[
+			"Actual",
+			blank(member.deliveries),
+			delayWords(member.delay?.median),
+			delayWords(member.delay?.p90)
+		], [
+			`Simulated · ${doc.interval}`,
+			blank(simulated?.deliveries),
+			delayWords(simulated?.delay?.median, true),
+			delayWords(simulated?.delay?.p90, true)
+		]],
+		empty: member.messages === 0 ? `Digest held no message for ${name} in this range, so there is nothing to simulate.` : null,
+		auto: autoText(member, name),
+		commands: member.setting?.mode === doc.interval ? `${name} already uses ${doc.interval}.` : !commands ? `Digest on your machine gave no setting command for ${name}, so none is offered.` : {
+			set: commands.set,
+			restore: commands.restore
+		}
 	};
 }
 //#endregion
@@ -6734,6 +6944,10 @@ function table(head, rows) {
 	}
 	node.append(body);
 	return node;
+}
+/** A column of words in a table of figures: the body font from the start, header included. */
+function textColumn(grid, column) {
+	for (const row of grid.rows) row.cells[column].dataset.text = "";
 }
 /** The leaf's boxed tabs as a two-way choice for one panel; `aria-selected` marks the active one. */
 function tabChoice(label, controls, options, initial, change) {
@@ -7451,6 +7665,7 @@ function savingsCard(report) {
 	const tiles = view.tiles.map((figure) => tile(figure.label, figure.value));
 	if (view.costNote) tiles.at(-1).append(el("dd", "usage-note digest-cost-note", view.costNote));
 	body.push(bareTiles(...tiles));
+	if (view.addedNote) body.push(el("p", "usage-note digest-savings-added", view.addedNote));
 	if (!view.rows.length) body.push(el("p", "usage-note", "No member held messages for a digest in this range."));
 	else {
 		const grid = table([
@@ -7477,6 +7692,7 @@ function savingsCard(report) {
 			];
 		}));
 		grid.dataset.roomy = "";
+		textColumn(grid, 6);
 		for (const row of grid.rows) for (const cell of [
 			1,
 			2,
@@ -7493,6 +7709,148 @@ function savingsCard(report) {
 	}
 	body.push(el("p", "usage-note", `Measured counts only messages that arrived while their member was idle; the upper bound counts every held message as its own wake-up. Unknown is never counted as zero.${view.pricing ? ` ${view.pricing}` : ""}`));
 	return card$1(id, title, body, { subtitle });
+}
+/** #7347: one member's actual deliveries beside the same arrivals at a fixed interval, with the
+* commands to try it and to put the setting back. A failed interval says why under the tabs. */
+function comparison(doc, member, chooseInterval, failure) {
+	const view = compareView(doc, member);
+	const nodes = [el("h3", "digest-compare-title", `Compare intervals · ${view.name}`), el("p", "usage-note", `Current setting: ${view.setting}.`)];
+	if (view.empty && !failure) return [...nodes, el("p", "usage-note", view.empty)];
+	const why = el("p", "usage-note digest-compare-why");
+	why.id = "digest-compare-why";
+	if (failure) notAvailable(why, failure.reason);
+	const tabs = (controls) => tabChoice("Simulated interval", controls, SIMULATION_INTERVALS.map((value) => ({
+		value,
+		text: value
+	})), failure?.selected ?? doc.interval, chooseInterval);
+	if (failure && !failure.table) return [
+		...nodes,
+		tabs(why.id),
+		why
+	];
+	if (view.empty) return [
+		...nodes,
+		...failure ? [tabs(why.id), why] : [],
+		el("p", "usage-note", view.empty)
+	];
+	const grid = table([
+		"Policy",
+		"Deliveries",
+		"Median delay",
+		"Delay p90"
+	], view.rows);
+	grid.id = "digest-compare-table";
+	grid.tBodies[0].rows[1].cells[0].replaceChildren("Simulated", el("span", "digest-compare-sep", " · "), el("span", "digest-compare-interval", doc.interval));
+	grid.setAttribute("aria-label", `${view.name}: actual and simulated deliveries`);
+	const scroll = el("div", browserUiClasses.tableScroll);
+	scroll.append(grid);
+	nodes.push(tabs(grid.id), ...failure ? [why] : [], scroll, ...doc.notes.map((note) => el("p", "usage-note", note)));
+	if (view.auto) nodes.push(el("p", "usage-note", view.auto));
+	if (typeof view.commands === "string") nodes.push(el("p", "usage-note", view.commands));
+	else {
+		const command = (label, text) => {
+			const line = el("div", "digest-compare-command");
+			line.append(el("p", "usage-note", label), commandCopy(text));
+			return line;
+		};
+		nodes.push(command(`Try ${doc.interval}:`, view.commands.set), command("Put it back:", view.commands.restore), el("p", "usage-note", "Copy runs nothing: paste a command in a terminal. Put it back restores the setting this report read."));
+	}
+	return nodes;
+}
+/** #7347: who Digest wakes most in the range, and what a fixed interval would change for one. */
+function wakeCard(report, state, chooseInterval, failure) {
+	const savings = report.savings;
+	if (!savings) return void 0;
+	const id = "digest-wakes";
+	const title = "Wake-ups by member";
+	const subtitle = "Who Digest wakes most in this range, and what a fixed interval would change.";
+	if (!savings.document) {
+		const why = el("p", "usage-note");
+		why.id = "digest-wakes-why";
+		notAvailable(why, savings.unavailable ?? "Wake-ups are not available.");
+		return card$1(id, title, savings.interval === "5m" ? [why] : [tabChoice("Simulated interval", why.id, SIMULATION_INTERVALS.map((value) => ({
+			value,
+			text: value
+		})), savings.interval, chooseInterval), why], { subtitle });
+	}
+	const doc = savings.document;
+	const rows = wakeRows(doc);
+	if (!rows.length) return card$1(id, title, [el("p", "usage-note", "No member was woken or held messages in this range.")], { subtitle });
+	const members = new Map(doc.members.map((member) => [member.id, member]));
+	const compare = el("div", "digest-compare");
+	compare.id = "digest-compare";
+	const grid = table([
+		"Member",
+		"Wake-ups",
+		"Samples",
+		"Idle arrivals",
+		"Waiting · unknown",
+		"Tokens per wake",
+		"Cost per wake"
+	], rows.map((row) => {
+		const label = el("span");
+		const button = el("button", browserUiClasses.tableSelect);
+		button.type = "button";
+		button.title = row.name;
+		button.dataset.member = row.id;
+		button.setAttribute("aria-controls", compare.id);
+		button.append(el("span", "digest-seat", row.name));
+		const meta = [
+			row.samples,
+			row.idle && `Idle ${row.idle}`,
+			row.tokens && `${row.tokens} tokens`
+		];
+		label.append(button, el("span", browserUiClasses.tableCompactMeta, meta.filter(Boolean).join(" · ")));
+		const cost = el("span", void 0, row.cost);
+		if (row.costWhy) {
+			cost.title = row.costWhy;
+			cost.append(el("span", browserUiClasses.visuallyHidden, row.costWhy));
+		}
+		return [
+			label,
+			row.wakeUps,
+			row.samples,
+			row.idle,
+			row.waitingUnknown,
+			row.tokens,
+			cost
+		];
+	}));
+	grid.dataset.roomy = "";
+	textColumn(grid, 2);
+	const lines = [...grid.tBodies[0].rows];
+	for (const row of grid.rows) for (const cell of [
+		2,
+		3,
+		4,
+		5
+	]) row.cells[cell].dataset.compactHide = "";
+	const select = (member) => {
+		state.member = member;
+		for (const line of lines) {
+			const button = line.querySelector("button[data-member]");
+			const current = button.dataset.member === member;
+			button.setAttribute("aria-current", String(current));
+			if (current) line.dataset.selected = "";
+			else delete line.dataset.selected;
+		}
+		compare.replaceChildren(...comparison(doc, members.get(member), chooseInterval, failure));
+	};
+	for (const line of lines) {
+		const button = line.querySelector("button[data-member]");
+		button.addEventListener("click", () => select(button.dataset.member));
+	}
+	select(state.member && members.has(state.member) ? state.member : rows[0].id);
+	const scroll = el("div", `${browserUiClasses.tableScroll} digest-wakes-scroll`);
+	scroll.tabIndex = 0;
+	scroll.setAttribute("role", "region");
+	scroll.setAttribute("aria-label", "Wake-ups by member");
+	scroll.append(grid);
+	return card$1(id, title, [
+		scroll,
+		el("p", "usage-note", "Ranked by wake-ups in this range. Idle arrivals is the share of messages that arrived while the member was idle, of those whose state is known. A blank figure was not measured; it is never zero."),
+		compare
+	], { subtitle });
 }
 /** The sources the usage read does not carry yet, one line each, with the method below. */
 function coverageCard() {
@@ -7583,11 +7941,29 @@ function digestPage(source = createDigestSource(), signal) {
 	let generation = 0;
 	let shown = "";
 	let good;
+	let lastWakes;
+	/** The wake-ups card. An interval whose wake-ups the machine could not read keeps the last
+	* ranking and member, with that interval chosen and its reason under the tabs. */
+	function wakesOf(report) {
+		const savings = report.savings;
+		if (savings?.document) {
+			lastWakes = report;
+			return wakeCard(report, state, chooseInterval);
+		}
+		const kept = lastWakes?.savings;
+		if (savings && kept?.document && kept.interval !== savings.interval) return wakeCard(lastWakes, state, chooseInterval, {
+			selected: savings.interval,
+			reason: `${savings.interval} could not be read. ${savings.unavailable ?? "Wake-ups are not available."}`,
+			table: false
+		});
+		return wakeCard(report, state, chooseInterval);
+	}
 	const state = {
 		share: false,
 		allSeats: false,
 		lines: false,
 		order: readSeatOrder(),
+		interval: "5m",
 		dispose: []
 	};
 	signal?.addEventListener("abort", () => {
@@ -7656,9 +8032,10 @@ function digestPage(source = createDigestSource(), signal) {
 		const doc = report.document;
 		state.dispose.splice(0).forEach((dispose) => dispose());
 		const covered = coverageNotice(doc);
+		const wakes = wakesOf(report);
 		const saved = savingsCard(report);
 		const allowanceGroups = providerGroups(report.allowance);
-		panel.replaceChildren(summaryCards(report, allowanceGroups), ...covered ? [covered] : [], allowanceRow(report, state, allowanceGroups), providerUsageCard(doc), tokensCard(doc, state, seatsHead), sharesCard(doc), trendCard(doc), exchangeCard(doc, state), ...saved ? [saved] : [], coverageCard());
+		panel.replaceChildren(summaryCards(report, allowanceGroups), ...covered ? [covered] : [], allowanceRow(report, state, allowanceGroups), providerUsageCard(doc), tokensCard(doc, state, seatsHead), sharesCard(doc), trendCard(doc), exchangeCard(doc, state), ...wakes ? [wakes] : [], ...saved ? [saved] : [], coverageCard());
 		for (const detail of panel.querySelectorAll("details[id]")) detail.open = disclosures.get(detail.id) ?? false;
 		const scroll = document.getElementById("digest-exchange-scroll");
 		if (scroll) scroll.scrollLeft = matrixLeft;
@@ -7703,11 +8080,34 @@ function digestPage(source = createDigestSource(), signal) {
 			button.tabIndex = selected ? 0 : -1;
 		}
 		rememberView();
+		lastWakes = void 0;
 		state.dispose.splice(0).forEach((dispose) => dispose());
 		panel.replaceChildren(seatsHead, pageLoading());
-		const report = await source.report(range, signal);
+		const report = await source.report(range, signal, false, state.interval);
 		if (mine !== generation || signal?.aborted) return;
 		paint(report);
+	}
+	/** #7347: another interval is another read; the page keeps the last report until it answers. */
+	async function chooseInterval(interval) {
+		const previous = state.interval;
+		state.interval = interval;
+		const range = current;
+		const mine = ++generation;
+		document.getElementById("digest-wakes")?.setAttribute("aria-busy", "true");
+		const report = await source.report(range, signal, false, interval);
+		if (mine !== generation || signal?.aborted) return;
+		const kept = (report.unavailable || !report.document) && good;
+		refreshed(report);
+		if (kept) {
+			state.interval = previous;
+			const wakes = wakeCard(kept, state, chooseInterval, {
+				selected: previous,
+				reason: `${interval} could not be read. ${report.unavailable ?? "Usage is not available."} Showing ${previous}.`,
+				table: true
+			});
+			if (wakes) document.getElementById("digest-wakes")?.replaceWith(wakes);
+		}
+		document.getElementById("digest-wakes")?.removeAttribute("aria-busy");
 	}
 	show(current);
 	let first = true;
@@ -7718,7 +8118,7 @@ function digestPage(source = createDigestSource(), signal) {
 		}
 		const range = current;
 		const mine = generation;
-		const report = await source.report(range, signal, true);
+		const report = await source.report(range, signal, true, state.interval);
 		if (signal.aborted || range !== current || mine !== generation) return true;
 		refreshed(report);
 		return !report.unavailable;
@@ -9136,34 +9536,6 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	}
 	window.addEventListener("popstate", () => void show().catch(() => {}), { signal: shell.signal });
 	await show();
-}
-//#endregion
-//#region src/command-copy.ts
-/** A terminal reference with best-effort Copy and inline status; it never executes the command. */
-function commandCopy(text) {
-	const command = document.createElement("div");
-	command.className = browserUiClasses.command;
-	const code = document.createElement("code");
-	code.className = browserUiClasses.commandText;
-	code.textContent = text;
-	const copy = document.createElement("button");
-	copy.className = browserUiClasses.commandCopy;
-	copy.type = "button";
-	copy.setAttribute("aria-label", `Copy ${text}`);
-	copy.append(createIcon("copy"), "Copy");
-	const feedback = document.createElement("span");
-	feedback.className = browserUiClasses.commandFeedback;
-	feedback.setAttribute("role", "status");
-	copy.addEventListener("click", async () => {
-		try {
-			await navigator.clipboard.writeText(text);
-			feedback.textContent = "Copied.";
-		} catch {
-			feedback.textContent = "Copy failed. Select the command and copy it manually.";
-		}
-	});
-	command.append(code, copy, feedback);
-	return command;
 }
 //#endregion
 //#region src/tmt-settings-copy.ts

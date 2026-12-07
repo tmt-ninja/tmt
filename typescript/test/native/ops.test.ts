@@ -7032,7 +7032,12 @@ describe('close and delete through Core', () => {
             expect(bound.status, bound.stderr + bound.stdout).toBe(0);
           }
           const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+          // Exit-phase timing (#7388): a pid that outlives q is reported with the last
+          // board-exit step the trace recorded.
+          const exitTrace = path.join(sandbox.root, 'ops-timing.jsonl');
           const command = [
+            'env',
+            `TMT_OPS_TIMING_TRACE=${exitTrace}`,
             sandbox.cli.executable,
             ...sandbox.cli.args,
             'ops',
@@ -7107,11 +7112,34 @@ describe('close and delete through Core', () => {
             previous = owned.size;
             for (const [pid, parent] of rows) if (owned.has(parent!)) owned.add(pid!);
           }
+          // Names a pid that outlived q, with the board's last recorded exit steps.
+          const survivor = (pid: number) => {
+            const ps = spawnSync('ps', ['-o', 'pid=,ppid=,etime=,args=', '-p', String(pid)], {
+              encoding: 'utf8',
+              timeout: 1000,
+            });
+            const steps = existsSync(exitTrace)
+              ? readFileSync(exitTrace, 'utf8')
+                  .split('\n')
+                  .filter((line) => line.includes('"exit.'))
+                  .slice(-3)
+                  .join('\n')
+              : 'no exit trace';
+            return `still running after q: ${ps.stdout.trim() || pid}\nlast exit steps:\n${steps}`;
+          };
           tmux(['send-keys', '-t', pane, 'q']);
           await vi.waitFor(
             () => {
               expect(tmux(['display-message', '-p', '-t', pane, '#{alternate_on}'])).toBe('0');
-              for (const pid of owned) expect(() => process.kill(pid, 0)).toThrow();
+              for (const pid of owned) {
+                let running = true;
+                try {
+                  process.kill(pid, 0);
+                } catch {
+                  running = false;
+                }
+                expect(() => process.kill(pid, 0), running ? survivor(pid) : undefined).toThrow();
+              }
             },
             { timeout: 30_000, interval: 50 }
           );

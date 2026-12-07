@@ -54,6 +54,8 @@ import {
   type ThreadStatusOutcome,
 } from './thread-status-presentation.js';
 
+const answerTooltipPlacement = { side: 'start' } as const;
+
 /**
  * Host-owned echoes, in send order. A landed echo stays, and its verified record stays hidden,
  * until a mark that has shown has had its hold (`busyMarkHoldMs`); then the record takes its place.
@@ -274,6 +276,7 @@ export function DiscussionComment({
   const messageMenu = menu.length > 0 && !comment.deleted && !editing && (
     <BrowserMenu
       label="Message actions"
+      triggerTooltipPlacement={answerText === undefined ? undefined : answerTooltipPlacement}
       items={menu}
       onSelect={(key) => {
         if (key === 'edit') {
@@ -379,7 +382,7 @@ export function DiscussionComment({
             <>
               {answerText !== undefined ? (
                 <div className="question-answer">
-                  <p>{answerText}</p>
+                  <MarkdownText value={answerText} />
                   {attachments && (
                     <MessageAttachments comment={comment} binding={binding?.attachments} />
                   )}
@@ -901,6 +904,7 @@ export function ThreadPanel({
   numbers: suppliedNumbers,
   creationRecipient,
   hideHeader = false,
+  blockPage = false,
   threads,
   resolved,
   anchorsChecked,
@@ -930,6 +934,7 @@ export function ThreadPanel({
 }: {
   creationRecipient?: CreatorTarget;
   hideHeader?: boolean;
+  blockPage?: boolean;
   threads: readonly ThreadView[];
   numbers?: ReadonlyMap<string, number>;
   resolved: readonly string[];
@@ -976,7 +981,9 @@ export function ThreadPanel({
       <h3>{threads.length ? text.commentsEmptyTitle : text.commentsEmptyNone}</h3>
       <p>
         {!threads.length
-          ? text.commentsEmptyNoneHint
+          ? blockPage
+            ? text.commentsEmptyBlocksHint
+            : text.commentsEmptyNoneHint
           : threads.some((thread) => !thread.deleted && !isOpenThread(thread))
             ? text.commentsResolvedHint
             : text.commentsEmptyCaughtUp}

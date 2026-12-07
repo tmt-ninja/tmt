@@ -83,6 +83,22 @@ export interface CommentRecord extends DiscussionRecordScope {
   /** Lamport position in the thread (#2442). Absent on a comment from before the field. */
   sequence?: string;
   attachments?: attachment.AttachmentDescriptor[];
+  /** The page, and block, a Work page's Chat turn was said on (#7314); never the record's own. */
+  fromPage?: FromPage;
+}
+/** Where a turn in a Work page's Chat was said (#7314). */
+export interface FromPage {
+  pageId: string;
+  blockId?: string;
+}
+/** A Chat turn's origin: another page of the space, and optionally one of its blocks. */
+export function validateFromPage(value: unknown, ownPage: string): asserts value is FromPage {
+  requireValue(value !== null && typeof value === 'object' && !Array.isArray(value));
+  const from = value as Record<string, unknown>;
+  exactKeys(from, ['pageId', ...(Object.hasOwn(from, 'blockId') ? ['blockId'] : [])]);
+  generatedId(from.pageId as string);
+  requireValue(from.pageId !== ownPage);
+  if (Object.hasOwn(from, 'blockId')) generatedId(from.blockId as string);
 }
 export type DiscussionRecord =
   | ThreadRecord
@@ -175,6 +191,7 @@ export function validateDiscussionRecord(
       ...(Object.hasOwn(r, 'sequence') ? ['sequence'] : []),
       ...(Object.hasOwn(r, 'questionId') ? ['questionId'] : []),
       ...(Object.hasOwn(r, 'attachments') ? ['attachments'] : []),
+      ...(Object.hasOwn(r, 'fromPage') ? ['fromPage'] : []),
     ]);
     requireValue(root === 'messages' && r.kind === 'comment');
     generatedId(r.messageId as string);
@@ -182,6 +199,7 @@ export function validateDiscussionRecord(
     if (Object.hasOwn(r, 'sequence')) validateSequence(r.sequence);
     if (Object.hasOwn(r, 'questionId'))
       requireValue(typeof r.questionId === 'string' && validQuestionId(r.questionId));
+    if (Object.hasOwn(r, 'fromPage')) validateFromPage(r.fromPage, r.pageId as string);
     requireValue(typeof r.body === 'string' && text(r.body).length <= COMMENT_BYTES);
     const attachments = Object.hasOwn(r, 'attachments')
       ? attachment.attachmentList(

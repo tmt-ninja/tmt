@@ -131,16 +131,22 @@ for (const width of [1440, 390])
       await editor.focus();
       await page.screenshot({ path: `${captures}/annotation-new-${width}-${theme}.png` });
       if (width === 390) {
-        // On a phone the window is in the panel's sheet along the window's bottom (#7026).
-        const sheet = (await page.locator('#ask-page-fixture .tmt-side-panel').boundingBox())!;
-        expect(sheet.y + sheet.height).toBeCloseTo(900, 0);
+        // On a phone the annotation sheet leaves the page tools available for switching.
+        const sheet = (await page
+          .locator('#ask-page-fixture .tmt-side-panel[aria-label="Page panel"]')
+          .boundingBox())!;
+        const rail = (await page.locator('#ask-page-fixture .tmt-side-rail').boundingBox())!;
+        expect(sheet.y + sheet.height).toBe(900 - 72);
+        expect(sheet.y + sheet.height).toBeLessThanOrEqual(rail.y);
       }
       // Escape in the field puts the new thread away; the next one closes the panel, whose Comments
       // tab otherwise keeps a thread's passage selected.
       await page.keyboard.press('Escape');
       await expect(window).toBeHidden();
       await page.keyboard.press('Escape');
-      await expect(page.locator('#ask-page-fixture .tmt-side-panel')).toBeHidden();
+      await expect(
+        page.locator('#ask-page-fixture .tmt-side-panel[aria-label="Page panel"]'),
+      ).toBeHidden();
       // Collapse the browser selection too, so its Annotate control does not float over the sheet the
       // marker opens below.
       await range.evaluate((node) => node.ownerDocument.getSelection()!.removeAllRanges());
@@ -439,7 +445,9 @@ for (const width of [1440, 1024, 390])
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('annotation-window')).toBeHidden();
       await page.keyboard.press('Escape');
-      await expect(page.locator('#ask-page-fixture .tmt-side-panel')).toBeHidden();
+      await expect(
+        page.locator('#ask-page-fixture .tmt-side-panel[aria-label="Page panel"]'),
+      ).toBeHidden();
       await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
       // A marker opens the thread's Discussion view; its number circle and agent byline are shared.
       const marker = frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ });

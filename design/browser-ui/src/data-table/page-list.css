@@ -207,30 +207,150 @@
   font-size: var(--tmt-ui-ref-size-3);
 }
 
-/* An empty project cell stays visually quiet until its desktop row is active. */
-.tmt-page-list-project-picker[data-empty] {
-  opacity: 0;
+/* An empty project cell shows the column's "—", like Progress and Needs you, until its desktop row
+   is active; then the "+" that adds a project takes its place. */
+.tmt-page-list-project-none {
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-page-list-project-picker[data-empty] > svg {
+  display: none;
 }
 @media (min-width: 761px) {
-  [data-table-row]:hover .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *),
-  [data-table-row]:focus-within
-    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *) {
-    opacity: 1;
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *)
+    > svg {
+    display: block;
+  }
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *)
+    > .tmt-page-list-project-none {
+    display: none;
   }
 }
 @container tmt-ds-scope (min-width: 761px) {
-  [data-table-row]:hover .tmt-page-list-project-picker[data-empty],
-  [data-table-row]:focus-within .tmt-page-list-project-picker[data-empty] {
-    opacity: 1;
+  [data-table-row]:is(:hover, :focus-within) .tmt-page-list-project-picker[data-empty] > svg {
+    display: block;
+  }
+  [data-table-row]:is(:hover, :focus-within)
+    .tmt-page-list-project-picker[data-empty]
+    > .tmt-page-list-project-none {
+    display: none;
   }
 }
+/* On a phone card an empty project leaves the meta line: unseen and inert. */
 @media (max-width: 760px) {
   .tmt-page-list-project-picker[data-empty]:not([data-tmt-ds-scope] *) {
+    opacity: 0;
     pointer-events: none;
   }
 }
 @container tmt-ds-scope (max-width: 760px) {
   .tmt-page-list-project-picker[data-empty] {
+    opacity: 0;
     pointer-events: none;
+  }
+}
+
+/* Needs you (#7113): how many of the page's questions wait on the reader, as a filled count. */
+.tmt-page-list-waiting {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+  font-size: var(--tmt-ui-ref-size-1);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+/* Its spoken word is clipped inside the cell, so it never sizes the page outside the list. */
+.tmt-page-list-none {
+  position: relative;
+  color: var(--tmt-ui-color-secondary);
+}
+
+/* A row's checkbox takes its page icon's place (#7113): the select cell has no width, so the Page
+   column starts at the card's padding, and the checkbox sits over the icon slot. It shows where
+   the pointer or keyboard is, and on every row once one is chosen; the icon steps aside while it
+   shows, so nothing moves. The header's select-all sits in the same slot, before the Page label. */
+.tmt-page-list-table {
+  --tmt-data-table-select: 0px;
+  --tmt-page-list-text-start: calc(
+    var(--tmt-data-table-pad) + var(--tmt-data-table-lead) + var(--tmt-data-table-line-gap)
+  );
+}
+.tmt-page-list-table .tmt-data-table-row > [data-role='select'] {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+  padding: 0;
+}
+.tmt-page-list-table .tmt-data-table-row > [data-role='select'] > [data-slot='checkbox'] {
+  position: absolute;
+  inset-inline-start: calc(var(--tmt-data-table-pad) + (var(--tmt-data-table-lead) - 1em) / 2);
+}
+.tmt-page-list-table [data-head]:not([data-bulk]) > [data-role='primary'],
+.tmt-page-list-table [data-bulk] > .tmt-data-table-bulk {
+  padding-inline-start: var(--tmt-page-list-text-start);
+}
+.tmt-page-list-table
+  .tmt-data-table-row:has(> [data-role='select'] > [data-slot='checkbox'])
+  .tmt-data-table-lead {
+  visibility: hidden;
+}
+@media (hover: hover) {
+  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+    .tmt-data-table-row:not(:hover, :focus-within)
+    > [data-role='select']
+    > [data-slot='checkbox'] {
+    opacity: 0;
+  }
+  .tmt-page-list-table:not(:has([data-selected], [data-bulk]))
+    .tmt-data-table-row:not(:hover, :focus-within)
+    .tmt-data-table-lead {
+    visibility: visible;
+  }
+}
+/* The phone card: the title keeps the card's padding, the later lines start under the icon, and a
+   value with nothing to report leaves the meta line, so every line starts at the same place. */
+@container tmt-data-table (max-width: 759px) {
+  .tmt-page-list-table .tmt-data-table-cell[data-role='primary'] {
+    padding-inline-start: var(--tmt-data-table-pad);
+  }
+  .tmt-page-list-table.tmt-data-table[data-selectable] .tmt-data-table-body > .tmt-data-table-row {
+    --tmt-data-table-indent: var(--tmt-data-table-pad);
+  }
+  /* The empty select cell gives back the card's column gap, so the checkbox meets the icon. */
+  .tmt-page-list-table .tmt-data-table-body > .tmt-data-table-row > [data-role='select'] {
+    margin-inline-end: calc(var(--tmt-foundation-spacing-unit) * -2);
+  }
+  .tmt-page-list-table
+    .tmt-data-table-body
+    > .tmt-data-table-row
+    > .tmt-data-table-cell[data-phone='meta']:has(> .tmt-page-list-none:only-child) {
+    display: none;
+  }
+  /* The empty project picker is inert and unseen here but stays in the row, named for screen
+     readers; its cell leaves the line's flow, so it holds no place and no gap, and sits where the
+     row's content starts, inside its row so it never extends the page. */
+  .tmt-page-list-table .tmt-data-table-body > .tmt-data-table-row {
+    position: relative;
+  }
+  .tmt-page-list-table
+    .tmt-data-table-body
+    > .tmt-data-table-row
+    > .tmt-data-table-cell[data-phone='meta']:has(.tmt-page-list-project-picker[data-empty]) {
+    position: absolute;
+  }
+  /* A meta line with no chip or count is a line of text, its own height: it sits as close under
+     the title as a chip line's boxes do, rather than centred in a chip's height. */
+  .tmt-page-list-table
+    .tmt-data-table-body
+    > .tmt-data-table-row:not(:has(.tmt-page-list-project, .tmt-page-list-waiting))
+    > .tmt-data-table-cell[data-phone='meta'] {
+    height: auto;
   }
 }

@@ -223,8 +223,8 @@ test('files attached in Chat reach a second paired device, preview and download 
         if (file === picture) {
           await row(file.name).getByRole('button').click();
           await second
-            .locator('.attachment-viewer')
-            .getByRole('button', { name: text.attachmentDownload })
+            .locator('.tmt-block-image-viewer')
+            .getByRole('button', { name: `Download ${picture.name}`, exact: true })
             .click();
         } else
           await rows
@@ -512,14 +512,14 @@ test('files added to the page reach another device and a read-only link byte-ide
         row('clip.mp4').getByRole('button', { name: text.attachmentPreview }),
       ).toHaveCount(0);
       await row('dot.png').getByRole('button', { name: text.attachmentPreview }).click();
-      await expect(page.getByTestId('file-preview').locator('img')).toHaveAttribute(
+      await expect(page.locator('.tmt-block-image-viewer img')).toHaveAttribute(
         'src',
         /^data:image\/png;base64,/,
       );
       await expect(page.locator('video, audio, object, embed')).toHaveCount(0);
       // The viewer is a modal dialog over the rows; close it before their controls are used.
       const viewer = page.getByRole('dialog', { name: picture.name, exact: true });
-      await viewer.getByRole('button', { name: text.filesClose, exact: true }).click();
+      await viewer.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(viewer).toBeHidden();
       for (const file of all) {
         const download = page.waitForEvent('download');
@@ -567,13 +567,13 @@ test('files added to the page reach another device and a read-only link byte-ide
     await (await pageAction(reader.page, 'Files')).click();
     // Removing a reference ended the earlier display lifetime. Read the remaining picture
     // under the new reference before testing that ending the link disposes its preview.
-    await expect(reader.page.getByTestId('file-preview')).toHaveCount(0);
+    await expect(reader.page.locator('.tmt-block-image-viewer')).toHaveCount(0);
     await reader.page
       .getByTestId('file-row')
       .filter({ hasText: 'dot.png' })
       .getByRole('button', { name: text.attachmentPreview })
       .click();
-    await expect(reader.page.getByTestId('file-preview').locator('img')).toBeVisible();
+    await expect(reader.page.locator('.tmt-block-image-viewer img')).toBeVisible();
     colab(['share', 'link', 'reset', created.pageId, added.linkId as string, '--yes']);
     await expect(reader.page.getByRole('heading', { name: 'Access ended', level: 2 })).toBeVisible({
       timeout: 60_000,

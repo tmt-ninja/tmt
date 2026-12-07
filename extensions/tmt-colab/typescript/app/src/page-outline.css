@@ -196,8 +196,21 @@
    heading, the section being read marked beside it. A pointer over it floats the whole list; the
    panel's pin keeps it open (#6997). */
 .page-outline[data-strip] {
+  --page-outline-tick-overhang: 0px;
+  --page-outline-float-gap: var(--tmt-ui-space-s);
   align-items: flex-start;
   overflow: visible;
+}
+.page-outline[data-strip]:has(.page-outline-topic) {
+  --page-outline-tick-overhang: 13px;
+}
+/* Preserve hover while crossing the visible gap from the strip to its menu. */
+.page-outline[data-strip]:has(> .page-outline-float)::before {
+  position: absolute;
+  inset-block: var(--tmt-ui-space-l);
+  inset-inline-start: calc(100% + var(--page-outline-tick-overhang));
+  inline-size: var(--page-outline-float-gap);
+  content: '';
 }
 .page-outline-strip {
   display: flex;
@@ -228,7 +241,7 @@
    ticks: with one, the box reaches 13px past the strip's end, so the group and its long tick show
    whole (#7330). The reading track keeps 40px between the strip and the page's text. */
 .page-outline-strip-ticks:has(> .page-outline-topic) {
-  width: calc(100% + 13px);
+  width: calc(100% + var(--page-outline-tick-overhang));
 }
 .page-outline-strip-ticks::-webkit-scrollbar {
   display: none;
@@ -351,7 +364,9 @@
 .page-outline-float {
   position: absolute;
   top: var(--tmt-ui-space-l);
-  inset-inline-start: 100%;
+  inset-inline-start: calc(
+    100% + var(--page-outline-tick-overhang) + var(--page-outline-float-gap)
+  );
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

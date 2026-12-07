@@ -8,10 +8,12 @@ import { remoteShell } from './remote-shell.js';
 import type { Session } from './device.js';
 
 export type OwnerReadRange = '24h' | '7d' | '30d';
+/** The simulation read's closed interval set. */
+export type OwnerReadInterval = '2m' | '5m' | '10m' | '15m';
 export type OwnerReadName =
   | 'limits'
   | `digest/${OwnerReadRange}`
-  | `digest/savings/${OwnerReadRange}`;
+  | `digest/savings/${OwnerReadRange}/${OwnerReadInterval}`;
 
 /** The reasons the contract names; a client reads any other reason as `unknown`. */
 export const OWNER_READ_REASONS = [

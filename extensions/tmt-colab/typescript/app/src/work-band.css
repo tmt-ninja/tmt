@@ -422,12 +422,7 @@ a.work-row-title:hover {
   color: var(--tmt-ui-color-text);
   font-weight: 500;
 }
-/* The status, count and labels are items of the meta line itself, so the line wraps between them
-   (#7305): a wrapped line breaks before an item's dot, never after one, and the labels button moves
-   to the next line as one unit. */
-.page-meta-summary {
-  display: contents;
-}
+/* Wrap between items (#7305), keeping each item's dot with it. */
 .page-meta-item {
   display: inline-flex;
   min-inline-size: 0;
@@ -451,6 +446,10 @@ button.page-meta-labels {
   cursor: pointer;
 }
 button.page-meta-state {
+  /* Match the avatar row before the attribution has arrived. */
+  block-size: 24px;
+  text-align: start;
+  white-space: nowrap;
   padding: 0;
   border: 0;
   border-radius: var(--tmt-ui-radius-field);

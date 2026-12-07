@@ -111,13 +111,28 @@ pub(crate) fn valid_icon(value: &serde_json::Value) -> bool {
     }
 }
 
-/// The four optional work fields are signed content, not an authorization grant.
-pub(crate) const WORK_FIELDS: [&str; 4] = ["owner", "priority", "next", "blocked"];
+/// The optional work fields are signed content, not an authorization grant. `team` names the
+/// squad whose Work page this is (#7314); the owner admits one page per team.
+pub(crate) const WORK_FIELDS: [&str; 5] = ["owner", "priority", "next", "blocked", "team"];
+
+/// A team name: 1 to 64 lowercase letters, digits and hyphens, starting and ending with a letter
+/// or digit (`contracts/vectors/team-name-v1.json`).
+pub(crate) fn valid_team(value: &serde_json::Value) -> bool {
+    value.as_str().is_some_and(|name| {
+        let bytes = name.as_bytes();
+        let edge = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+        (1..=64).contains(&bytes.len())
+            && bytes.first().is_some_and(edge)
+            && bytes.last().is_some_and(edge)
+            && bytes.iter().all(|byte| edge(byte) || *byte == b'-')
+    })
+}
 
 pub(crate) fn valid_work_field(key: &str, value: &serde_json::Value) -> bool {
     match key {
         "owner" => crate::question_registry::validate_agent(value).is_ok(),
         "priority" => matches!(value.as_str(), Some("high" | "normal" | "low")),
+        "team" => valid_team(value),
         "next" | "blocked" => value.as_str().is_some_and(|value| {
             !value.is_empty()
                 && value.chars().count() <= 200
@@ -219,6 +234,24 @@ mod tests {
         assert!(validate_icon("page.icon", &serde_json::json!({"icon": "ab"})).is_err());
         assert!(validate_icon("page.icon", &serde_json::json!({})).is_err());
         assert!(validate_icon("page.icon", &serde_json::json!({"icon": "🚀", "x": 1})).is_err());
+    }
+
+    #[test]
+    fn a_team_name_follows_the_shared_vectors() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../../contracts/vectors/team-name-v1.json"))
+                .unwrap();
+        for case in vectors["cases"].as_array().unwrap() {
+            assert_eq!(
+                valid_work_field("team", &case["team"]),
+                case["valid"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+        // Null clears it, as for every work field.
+        assert!(validate_work_edit(&serde_json::json!({"team": null})).is_ok());
+        assert!(validate_work_edit(&serde_json::json!({"team": "Tmt"})).is_err());
     }
 
     #[test]

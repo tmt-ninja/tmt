@@ -1,55 +1,89 @@
-/* A comment or Chat body as Markdown: the plain-text look (wrapped text, newlines kept) with a little
-   structure. No new colours; code uses the page's text and sheet roles. */
+/* A comment or Chat body as Markdown, in the page's block parts (#7113): the blocks bring their own
+   type, colour, code box, table and link; this sheet only spaces them in a message and keeps the
+   plain-text behaviour (wrapped text, newlines kept). Every word is the primary text colour. */
 .markdown-body {
   white-space: normal;
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
+  color: var(--tmt-ui-color-text);
 }
-.markdown-body :where(p, ul, ol, blockquote, pre) {
+.markdown-body :where(ul, ol) {
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.markdown-body > * + *,
-.markdown-body li > * + *,
-.markdown-body blockquote > * + * {
-  margin-top: 8px;
+:is(.markdown-body, .markdown-body .tmt-block-list-text, .markdown-body .tmt-block-quote) > * + * {
+  margin-block-start: var(--tmt-ui-space-s);
 }
-.markdown-body li + li {
-  margin-top: 4px;
+.markdown-body .tmt-block-list + .tmt-block-list {
+  margin-block-start: var(--tmt-ui-space-xs);
 }
-.markdown-body p {
+/* The parent item's text column supplies the indent, even for decimal markers. */
+.markdown-body .tmt-block-list {
+  grid-template-columns: minmax(20px, max-content) minmax(0, 1fr);
+  padding-inline-start: 0;
+}
+/* The page's bullet rules also match markers inside a descendant list. The ordered item
+   supplies its own marker, even when an ancestor is a bullet. */
+.markdown-body .tmt-block-list[data-marker='number'] > .tmt-block-list-marker {
+  display: block;
+  white-space: nowrap;
+}
+.markdown-body .tmt-block-list[data-marker='number'] > .tmt-block-list-marker::before {
+  display: none;
+}
+.markdown-body .tmt-block-text {
   white-space: pre-wrap;
 }
-.markdown-body ul,
-.markdown-body ol {
-  padding-inline-start: 24px;
-}
-.markdown-body blockquote {
-  padding-inline-start: 12px;
-  border-inline-start: 2px solid var(--tmt-ui-color-edge);
-  color: var(--tmt-ui-color-secondary);
-}
-.markdown-body code {
-  padding: 0 4px;
+/* A table or a code box in a message sits on the sheet surface with a rule round it (the approved
+   mockup), so each reads as one object in the turn. A cell keeps the sheet's inset, the box's rule
+   ends the last row, and the header's words are the primary text colour, as every word here is. */
+.markdown-body .tmt-block-table {
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
-  font-family: var(--f-mono, monospace);
-  font-size: 0.92em;
 }
-.markdown-body pre.markdown-code {
-  padding: 8px 12px;
-  overflow-x: auto;
+.markdown-body .tmt-block-table :is(th, td) {
+  padding-inline: var(--tmt-ui-space-m);
+}
+.markdown-body .tmt-block-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.markdown-body .tmt-block-table thead th {
+  color: var(--tmt-ui-color-text);
+}
+.markdown-body .tmt-block-code {
+  position: relative;
+}
+.markdown-body .tmt-block-code-body {
   background: var(--tmt-ui-surface-sheet);
-  border: 1px solid var(--tmt-ui-color-edge);
-  white-space: pre;
-  overflow-wrap: normal;
 }
-.markdown-body pre.markdown-code code {
-  padding: 0;
-  background: transparent;
-  font-size: 0.92em;
+.markdown-body .tmt-block-code-body > code {
+  display: block;
+  inline-size: max-content;
 }
-.markdown-link {
-  color: var(--tmt-ui-color-link);
-  text-decoration: underline;
+/* A long line scrolls under the box's inset, not up to its rule: the inline inset is a border in the
+   body's own colour, outside the part that scrolls, so a line is cut a clear space inside the box. */
+.markdown-body .tmt-block-code-body[data-wrap='false'] {
+  padding-inline: 0;
+  border-inline: var(--tmt-ui-space-m) solid transparent;
+}
+/* Fade only the cut edge; this stays visible even when the system hides scrollbars. */
+.markdown-body .tmt-block-code[data-edge-start]::before,
+.markdown-body .tmt-block-code[data-edge-end]::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inline-size: var(--tmt-ui-space-l);
+  pointer-events: none;
+}
+.markdown-body .tmt-block-code[data-edge-start]::before {
+  inset-inline-start: var(--tmt-ui-space-m);
+  background-image: linear-gradient(to right, var(--tmt-ui-surface-sheet), transparent);
+}
+.markdown-body .tmt-block-code[data-edge-end]::after {
+  inset-inline-end: var(--tmt-ui-space-m);
+  background-image: linear-gradient(to left, var(--tmt-ui-surface-sheet), transparent);
 }
 
 .reply-block-references {
@@ -78,14 +112,39 @@
   inline-size: 1em;
   block-size: 1em;
 }
+/* A page chip is a link: it keeps the chip's look, not a link's underline (#7354). */
+.reply-page-reference {
+  text-decoration: none;
+}
+/* A chip is one line: a long label ends in an ellipsis, its whole text in its tip and its name.
+   Hover underlines the label alone, never a page's emoji icon. */
+.reply-block-reference {
+  min-inline-size: 0;
+}
+.reply-reference-label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tmt-chat-bubble-references > .reply-block-reference:hover {
+  text-decoration: none;
+}
+.tmt-chat-bubble-references > .reply-block-reference:hover > .reply-reference-label {
+  text-decoration: underline;
+}
 .reply-block-reference[data-state='deleted'] {
   cursor: default;
   color: var(--tmt-ui-color-secondary);
 }
 
-.message-block-citation {
-  display: inline-flex;
-  max-inline-size: 100%;
-  align-items: center;
-  vertical-align: middle;
+/* An outside link is a button that asks the page's link bar (#4083); it reads as the block link. */
+.markdown-body button.markdown-outside-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
 }

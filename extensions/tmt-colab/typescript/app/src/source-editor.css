@@ -7,7 +7,7 @@
 }
 .source-explanation {
   margin: 0;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   font: 12px/1.65 var(--tmt-ui-font-body);
 }
 /* The footer: what the draft is on the left, what the source is on the right, in the page's own
@@ -69,14 +69,14 @@
   width: 100%;
   max-width: 100%;
   min-height: calc(100dvh - 260px);
-  border: 1px solid var(--c-rule);
+  border: 1px solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
   resize: vertical;
   overflow: auto;
   padding: 18px;
   background: var(--tmt-ui-surface-paper);
-  color: var(--c-text);
-  font: 11px/1.9 var(--f-mono);
+  color: var(--tmt-ui-color-text);
+  font: 11px/1.9 var(--tmt-ui-font-mono);
   tab-size: 2;
   white-space: pre;
 }

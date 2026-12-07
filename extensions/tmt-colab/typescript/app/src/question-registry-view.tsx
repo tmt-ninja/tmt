@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { MarkdownText } from './components/markdown-text.js';
 import { inspectQuestions } from './questions.js';
 import { verifiedQuestionStates, type QuestionState } from './question-registry.js';
 import type { PageView } from './transport.js';
@@ -42,7 +43,7 @@ export function QuestionRegistryView({
               </div>
               <p>{assignee ? t.assignedTo(assignee) : t.onPage}</p>
               {!sourceIds.has(question.id) && <p>{t.removed}</p>}
-              {question.answer !== undefined && <p>{question.answer}</p>}
+              {question.answer !== undefined && <MarkdownText value={question.answer} />}
               {renderAction && (
                 <div className="metadata-question-action">{renderAction(question)}</div>
               )}

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { ChevronDown, Ellipsis } from 'lucide-react';
 import { BrowserIconAction } from './icon-action.js';
+import type { IconActionTooltipPlacement } from './icon-action-tooltip.js';
 import { createMenuController, menuGroups, type MenuEntry } from './menu-controller.js';
 import { browserUiClasses as c, countText } from './static.js';
 import type { BrowserCountTone } from './static.js';
@@ -35,6 +36,8 @@ export interface BrowserMenuProps<Key extends string = string> {
   onSelect(key: Key, event: MouseEvent<HTMLButtonElement>): void;
   disabled?: boolean;
   icon?: ReactNode;
+  /** Placement for the icon trigger’s label. */
+  triggerTooltipPlacement?: IconActionTooltipPlacement;
   /** A field's selected value; omitting it uses the icon action trigger. */
   valueLabel?: string;
   /** Without a value: a text trigger (the text and a chevron) in place of the icon action; the
@@ -66,6 +69,7 @@ export function BrowserMenu<Key extends string>({
   onSelect,
   disabled = false,
   icon,
+  triggerTooltipPlacement,
   valueLabel,
   triggerText,
   variant = 'field',
@@ -218,6 +222,7 @@ export function BrowserMenu<Key extends string>({
           variant="text"
           label={label}
           icon={icon ?? <Ellipsis />}
+          tooltipPlacement={triggerTooltipPlacement}
           hasPopup="menu"
           expanded={open}
           controls={open ? id : undefined}

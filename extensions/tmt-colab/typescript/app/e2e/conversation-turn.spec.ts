@@ -699,14 +699,15 @@ for (const width of [1440, 390])
       expect(resized.history.height).toBeLessThan(long.history.height);
       expect(resized.historyOverflow).toBeGreaterThan(0);
       if (width === 390) {
-        // With room for only the stationary controls, history yields all its height.
-        // The phone's panel is a sheet of 85% of the window (#7026): the window that leaves it just
-        // its tab row and composer.
+        // At the original minimum, the sheet still fits the stationary controls and history yields.
         await page.setViewportSize({
           width,
           height: Math.ceil((resized.drawer.height - resized.history.height) / 0.85),
         });
         const minimum = await chatGeometry(window);
+        const rail = (await page.locator('#ask-page-fixture .tmt-side-rail').boundingBox())!;
+        expect(rail.y + rail.height).toBe(minimum.viewport.height);
+        expect(minimum.drawer.bottom).toBeLessThanOrEqual(rail.y);
         visibleChatComposer(minimum);
         expect(minimum.composer.height).toBeCloseTo(long.composer.height, 1);
         expect(minimum.history.height).toBeLessThanOrEqual(1);
@@ -1291,7 +1292,9 @@ for (const [width, theme] of [
     await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
     const panel = page.getByTestId('chat-panel');
     await expect(
-      page.locator('.tmt-side-panel').getByRole('button', { name: 'Close (Esc)', exact: true }),
+      page
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
+        .getByRole('button', { name: 'Close (Esc)', exact: true }),
     ).toBeVisible();
     await expect(panel.locator('.chat-empty h3')).toHaveText(text.chatEmpty);
     await expect(panel.locator('.chat-empty p')).toHaveText(text.chatEmptyHint);
@@ -2282,3 +2285,34 @@ for (const width of [390, 1440])
     await (await pageAction(host, 'Chat')).click();
     await expect(host.locator('.chat-panel .conversation-history')).toBeVisible({ timeout: 1000 });
   });
+
+test('a long Chat mounts its newest turns, and older ones as the reader scrolls up, keeping what they read in place', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, 'chat');
+  const window = page.getByTestId('chat-panel');
+  await run(page, 'scrollHistory', 450);
+  const entries = window.getByTestId('comment-entry');
+  const history = window.locator('.conversation-messages');
+  // Opening mounts the newest 200 and reads at the end.
+  await expect(entries).toHaveCount(200);
+  await expect(entries.first()).toContainText('History turn 251.');
+  await expect(entries.last()).toContainText('History turn 450.');
+  await expect
+    .poll(() => history.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThanOrEqual(1);
+  // At the top the next 200 mount above, and the turn that was first stays where the reader is.
+  await history.evaluate((node) => (node.scrollTop = 0));
+  await expect(entries).toHaveCount(400);
+  await expect(entries.first()).toContainText('History turn 51.');
+  const read = entries.filter({ hasText: 'History turn 251.' });
+  const [view, turn] = await Promise.all([history.boundingBox(), read.boundingBox()]);
+  expect(turn!.y).toBeGreaterThanOrEqual(view!.y);
+  expect(turn!.y).toBeLessThan(view!.y + 80);
+  // The last batch mounts the rest; then there is nothing left to mount.
+  await history.evaluate((node) => (node.scrollTop = 0));
+  await expect(entries).toHaveCount(450);
+  await expect(entries.first()).toContainText('History turn 1.');
+  await expect(window.locator('.conversation-earlier')).toHaveCount(0);
+});

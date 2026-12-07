@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, vi } from 'vite-plus/test';
 import * as browserStore from '../src/browser-store.js';
+import { parseCatalog, reference } from '../src/registry-catalog.js';
 import {
-  parseCatalog,
   parseHandoff,
   buildHandoff,
   planImport,
   mergeImport,
-  reference,
   registryView,
   remoteRegistry,
 } from '../src/remote-registry.js';

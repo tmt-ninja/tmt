@@ -9,7 +9,7 @@ import {
 } from '../../typescript/scripts/colab-acceptance-shards.mjs';
 
 const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
-export const acceptanceCasesPerShard = [39, 124, 46, 48];
+export const acceptanceCasesPerShard = [43, 123, 47, 46];
 const declaredSkip = JSON.stringify([
   'acceptance/ask.spec.ts',
   '',

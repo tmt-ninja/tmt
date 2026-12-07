@@ -1048,6 +1048,8 @@ async function wire(
 }
 
 /** Back to the list as the width offers it (the bar has no module crumb to click). */
+// A mounted owner's bare address opens Home (#7113), so a case that reads the list opens it
+// from the rail after loading the mount.
 const backToList = backToPageList;
 
 async function recoverySdk(context: BrowserContext) {
@@ -1087,6 +1089,7 @@ test('paired guidance reopens once, reloads into the owner app and clears its re
     owner ? route.continue() : route.fulfill({ contentType: 'text/html', body: privateGuidance }),
   );
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   await expect(
@@ -1109,6 +1112,7 @@ test('authenticated tail past write limits opens and renders exact source', asyn
   expect(f.entries).toHaveLength(206);
   expect(f.tailBytes).toBeGreaterThan(256 * 1024);
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   await expect(
@@ -1162,6 +1166,7 @@ test('a disconnected active tab replaces its session on its own, with no click a
     return route.fulfill({ json: {} });
   });
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
@@ -1274,6 +1279,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
     }
   });
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
@@ -1414,7 +1420,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   expect(f.entries).toHaveLength(6);
   // The anchored composer shares draft editing but cannot publish Ask or Post.
   await page
-    .locator('.tmt-side-panel')
+    .locator('.tmt-side-panel[aria-label="Page panel"]')
     .getByRole('button', { name: 'Close (Esc)', exact: true })
     .click();
   async function annotate() {
@@ -1659,6 +1665,7 @@ for (const width of [1440, 390])
         await page.setViewportSize({ width, height: 900 });
         const f = await draftRecoveryWire(context, true);
         await page.goto(mount);
+        await backToList(page);
         await showAllPages(page);
         await page.locator(`[data-page-id="${v.page}"] a`).click();
         const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
@@ -1819,7 +1826,7 @@ for (const width of [1440, 390])
         await expect(page.getByTestId('ask-reply')).toHaveText('Draft recovery reply');
         if (surface === 'Chat')
           await page
-            .locator('.tmt-side-panel')
+            .locator('.tmt-side-panel[aria-label="Page panel"]')
             .getByRole('button', { name: 'Close (Esc)', exact: true })
             .click();
         await backToList(page);
@@ -1850,6 +1857,7 @@ for (const surface of ['Chat', 'annotation'] as const) {
   }, testInfo) => {
     const f = await draftRecoveryWire(context);
     await page.goto(mount);
+    await backToList(page);
     await showAllPages(page);
     await page.locator(`[data-page-id="${v.page}"] a`).click();
     const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
@@ -1967,6 +1975,7 @@ test('a tab refused at the session limit names the limit and opens on reload onc
     }
   f.free();
   await card.getByRole('button', { name: copy.reload, exact: true }).click();
+  await backToList(page);
   await showAllPages(page);
   await expect(page.locator(`[data-page-id="${v.page}"] a`)).toBeVisible();
 });
@@ -1979,6 +1988,7 @@ for (const surface of ['Chat', 'annotation'] as const)
     await page.setViewportSize({ width: 1440, height: 900 });
     const f = await draftRecoveryWire(context);
     await page.goto(mount);
+    await backToList(page);
     await showAllPages(page);
     await page.locator(`[data-page-id="${v.page}"] a`).click();
     const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
@@ -2109,6 +2119,7 @@ test('an upgraded server shows the update row in the shell bar without covering 
       (route) => route.fulfill({ contentType: 'text/javascript', body: "import '/src/main.tsx';" }),
     );
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
@@ -2161,7 +2172,7 @@ test('an upgraded server shows the update row in the shell bar without covering 
       await page.screenshot({ path: testInfo.outputPath(`update-chat-${theme}-${width}.png`) });
     }
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     // The annotate window opens in Comments, beside the row as well.
@@ -2197,6 +2208,7 @@ test('same-device tabs stay connected and exchange source edits without reopenin
     tab.evaluate(() => Number(sessionStorage.getItem('test:reopens') ?? 0));
   for (const tab of [page, other]) {
     await tab.goto(mount);
+    await backToList(tab);
     await showAllPages(tab);
     await tab.locator(`[data-page-id="${v.page}"] a`).click();
     await expect(
@@ -2240,6 +2252,7 @@ test('chunked epoch baseline stays live in two tabs through an edit and reload',
   const other = await context.newPage();
   for (const tab of [page, other]) {
     await tab.goto(mount);
+    await backToList(tab);
     await showAllPages(tab);
     await tab.locator(`[data-page-id="${v.page}"] a`).click();
     await expect(
@@ -2279,6 +2292,7 @@ async function twoSourceTabs(page: Page, context: BrowserContext, source: string
   const other = await context.newPage();
   for (const tab of [page, other]) {
     await tab.goto(mount);
+    await backToList(tab);
     await showAllPages(tab);
     await tab.locator(`[data-page-id="${v.page}"] a`).click();
     await expect(
@@ -2409,6 +2423,7 @@ for (const invalid of ['commitment', 'source', 'descriptor', 'oldEpoch'] as cons
   }) => {
     await wire(context, { source: '<h1>Never publish</h1>', invalid });
     await page.goto(mount);
+    await backToList(page);
     await showAllPages(page);
     await page.locator(`[data-page-id="${v.page}"] a`).click();
     // A rejected open is the plain "could not open" card (#4012), never a partial page.
@@ -2433,6 +2448,7 @@ test('paired checkpoints precede an authenticated interleaved tail, preserve edi
 }) => {
   const f = await wire(context, undefined, {});
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   // The chapter's panel header repeats the title: read the page header's.
@@ -2507,6 +2523,7 @@ for (const invalid of ['prefix', 'n', 'namespace', 'body', 'gap', 'ownBody', 'ow
   }) => {
     await wire(context, undefined, { invalid });
     await page.goto(mount);
+    await backToList(page);
     await showAllPages(page);
     await page.locator(`[data-page-id="${v.page}"] a`).click();
     // A rejected open is the plain "could not open" card (#4012), never a partial page.
@@ -2539,6 +2556,7 @@ test('baseline finishes before a signed large statement; exact owner log survive
   const source = '<h1>Statement fixture</h1>' + 'x'.repeat(40_000),
     f = await wire(context, { source }, undefined, 'valid');
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   await expect(
@@ -2566,6 +2584,7 @@ test('a signed statement whose chunks take over two seconds in all still opens t
     source = '<h1>Slow statement</h1>' + 'x'.repeat(40_000),
     f = await wire(context, { source }, undefined, 'valid', undefined, false, { ms: delay });
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   await expect(
@@ -2587,6 +2606,7 @@ test('a page whose catchup takes over ten seconds in all still opens', async ({
     source = '<h1>Slow catchup</h1>' + 'x'.repeat(150_000),
     f = await wire(context, { source });
   await page.goto(mount);
+  await backToList(page);
   // The home list reads the page's title first; only the page's own catchup is slowed.
   await showAllPages(page);
   await expect(page.locator(`[data-page-id="${v.page}"] a`)).toBeVisible();
@@ -2606,6 +2626,7 @@ test('tampered statement reference blocks home metadata and preserves the verifi
 }) => {
   const f = await wire(context, undefined, undefined, 'hash');
   await page.goto(mount);
+  // The refusal replaces the whole app, Home and list alike, so no row can show.
   await expect(page.locator(`[data-page-id="${v.page}"] a`)).toHaveCount(0);
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.locator('iframe')).toHaveCount(0);
@@ -2680,6 +2701,7 @@ test('parent export downloads exact frozen baseline files, ignores drafts and re
   let requested = 0;
   page.on('download', () => requested++);
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   await expect(
@@ -2811,6 +2833,7 @@ test('failed export preparation requests no files and closing clears pending pre
 }) => {
   await wire(context);
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
   // Inside the shell the page's title heading sits in the shell bar, outside section.page; the
@@ -2871,6 +2894,7 @@ test('accepted fold titles persist as encrypted display hints for home, dialog a
   const title = '<img src=x onerror="window.titleInjected=true"> Personal notes';
   await wire(context, undefined, undefined, undefined, title);
   await page.goto(mount);
+  await backToList(page);
   await showAllPages(page);
   const row = () => page.locator(`[data-page-id="${v.page}"]`);
   await expect(row().locator('.tmt-ui-list-title')).toHaveText(title);
@@ -2886,7 +2910,7 @@ test('accepted fold titles persist as encrypted display hints for home, dialog a
   await expect(dialog.getByText(`Page ID: ${v.page}`, { exact: true })).toBeHidden();
   await dialog.getByText('Details', { exact: true }).click();
   await expect(dialog.getByText(`Page ID: ${v.page}`, { exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: `Close ${title}`, exact: true }).click();
   await backToList(page);
   await showAllPages(page);
   await expect(row().locator('.tmt-ui-list-title')).toHaveText(title);

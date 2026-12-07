@@ -269,7 +269,7 @@ for (const [width, theme] of [
       await input.fill('An unsent served draft');
       await input.evaluate((node) => node.setAttribute('data-editor-lifetime', 'retained'));
       await page
-        .locator('.tmt-side-panel')
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
         .getByRole('button', { name: 'Close (Esc)', exact: true })
         .focus();
       await page.keyboard.press('Shift+@');
@@ -403,7 +403,7 @@ test('a selection at the right end of a wide line opens its thread in Comments w
       await page.keyboard.press('Escape');
       await expect(window).toBeHidden();
       await page.keyboard.press('Escape');
-      await expect(page.locator('.tmt-side-panel')).toBeHidden();
+      await expect(page.locator('.tmt-side-panel[aria-label="Page panel"]')).toBeHidden();
       await clearSelection(page);
     }
   });

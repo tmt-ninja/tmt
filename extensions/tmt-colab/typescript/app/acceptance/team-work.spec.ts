@@ -1,0 +1,211 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { pairBrowser, startDoor } from './harness/browser.js';
+import { composeChat, openChat, openPage, run, sendChat } from './harness/ask.js';
+import { pageAction } from '../test/page-actions.js';
+import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import type { AcceptanceWorld } from './harness/world.js';
+
+test.afterEach(disposeActiveWorlds);
+
+/** The real CLI's JSON answer. */
+const colabJson = (world: AcceptanceWorld, args: string[]) =>
+  JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+
+/** A lead's Work page, a sub-lead's Work page under it and a plain page under that (#7314). */
+function teamPages(world: AcceptanceWorld) {
+  world.linkExtensions();
+  const colab = (args: string[]) => colabJson(world, args);
+  const lead = colab(['page', 'create', '--title', 'GUI squad', '--no-open']);
+  colab(['page', 'set', lead.pageId, '--team', 'tmt-gui']);
+  const sub = colab(['subpage', 'create', lead.pageId, '--title', 'Side panel and Chat']);
+  const subId = (sub.childPage?.pageId ?? sub.childPage ?? sub.pageId) as string;
+  colab(['page', 'set', subId, '--team', 'gui-4']);
+  const note = colab(['subpage', 'create', subId, '--title', 'Composer notes']);
+  const noteId = (note.childPage?.pageId ?? note.childPage ?? note.pageId) as string;
+  colab(['block', 'insert', lead.pageId, '--type', 'todo', '--text', 'Review the team tree']);
+  // A second Work page for the same team is refused by name.
+  expect(() => colab(['page', 'set', noteId, '--team', 'gui-4'])).toThrow(/COLAB_TEAM_TAKEN/);
+  return { lead, subId, noteId };
+}
+
+/** The same page address with another page's ID. */
+const pageAt = (page: Page, from: string, to: string) => page.url().replaceAll(from, to);
+
+test("a team's Work page lists My team, and a sub-lead's page leads back up (#7314 Ⓐ Ⓒ)", async () => {
+  await withWorld(async (world) => {
+    const captures = process.env.COLAB_7314_CAPTURE_DIR ?? path.join(world.root, 'captures');
+    fs.mkdirSync(captures, { recursive: true });
+    const { lead, subId } = teamPages(world);
+    const prompt = 'Should the team capture both themes?';
+    colabJson(world, [
+      'block',
+      'insert',
+      lead.pageId,
+      '--type',
+      'question',
+      '--text',
+      prompt,
+      '--props',
+      '{"kind":"short","state":"waiting"}',
+    ]);
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'team-owner');
+    const page = await openPage(door, browser, lead);
+    const mine = page.locator('[data-my-team]');
+    await expect(mine).toBeVisible();
+    await expect(mine.getByRole('heading')).toContainText('My team');
+    await expect(mine.locator('.team-work-name > a')).toHaveText(['gui-4']);
+    await expect(mine.locator('.team-work-up')).toHaveCount(0);
+    const pending = page.getByRole('button', { name: 'Needs you: 1', exact: true });
+    await expect(pending).toBeVisible();
+    await pending.click();
+    const waiting = page.getByRole('menuitem').filter({ hasText: prompt });
+    await expect(waiting).toHaveAttribute('href', /anchor=block-[0-9a-f-]+$/);
+    await waiting.click();
+    const form = page.getByRole('group', { name: prompt, exact: true });
+    await expect(form).toBeInViewport();
+    await expect(form.getByRole('textbox', { name: 'Your answer' })).toBeFocused();
+    for (const width of [1440, 390])
+      for (const theme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await mine.scrollIntoViewIfNeeded();
+        const memberStart = await mine.locator('.team-work-row').evaluate((row, width) => {
+          const leading = row.querySelector(width === 390 ? '.team-work-name' : '.team-work-mark')!;
+          const rect = row.getBoundingClientRect();
+          const style = getComputedStyle(row);
+          return {
+            actual: leading.getBoundingClientRect().left,
+            expected: rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+          };
+        }, width);
+        expect(memberStart.actual, 'flat My team starts at the row padding').toBe(
+          memberStart.expected,
+        );
+        // My team keeps the blocks' column: the same start and end as the page's to-do.
+        const team = (await mine.boundingBox())!;
+        // A block's content box: its edges less its padding, as the page layout spec reads it.
+        const block = await page
+          .locator('[data-block-id]')
+          .first()
+          .evaluate((node) => {
+            const rect = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            const x = rect.left + parseFloat(style.paddingLeft);
+            return { x, width: rect.right - parseFloat(style.paddingRight) - x };
+          });
+        expect(Math.abs(team.x - block.x), `${width}px My team start`).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(team.x + team.width - (block.x + block.width)),
+          `${width}px My team end`,
+        ).toBeLessThanOrEqual(1);
+        await page.screenshot({
+          path: path.join(captures, `7314-a-my-team-${width}-${theme}.png`),
+        });
+      }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Its sub-lead's row opens the sub-lead's Work page, which leads back up.
+    await mine.getByRole('link', { name: /gui-4/ }).click();
+    await expect(page).toHaveURL(new RegExp(subId));
+    const up = page.locator('[data-my-team] .team-work-up');
+    await expect(up).toContainText("tmt-gui's Work page");
+    await expect(page.locator('[data-my-team]')).toContainText('Nobody has a to-do here yet.');
+    for (const width of [1440, 390])
+      for (const theme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await page.screenshot({ path: path.join(captures, `7314-c-up-${width}-${theme}.png`) });
+      }
+    await up.getByRole('link').click();
+    await expect(page).toHaveURL(pageAt(page, subId, lead.pageId));
+    await expect(page.locator('[data-my-team] .team-work-name > a')).toHaveText(['gui-4']);
+    // The team tree follows the shared Work header: 24 px below the pill on desktop
+    // and flush with the bottom of the bar on a phone.
+    await page.goto(new URL('/colab/work', page.url()).href);
+    const tree = page.locator('[data-team-tree]');
+    await expect(tree.locator('.team-work-name > a')).toHaveText(['tmt-gui']);
+    for (const width of [1440, 390])
+      for (const theme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await tree
+          .getByRole('button', { name: /Show tmt-gui's team|Hide tmt-gui's team/ })
+          .waitFor();
+        const pill = (await page
+          .locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open')
+          .boundingBox())!;
+        const bar = (await page.locator('.tmt-ui-shell-bar:visible').boundingBox())!;
+        const head = (await page.locator('.work-home-head:visible').boundingBox())!;
+        if (width === 1440) {
+          expect(head.y - (pill.y + pill.height), 'desktop gap below the pill').toBe(24);
+        } else {
+          expect(head.y, 'phone Work head').toBe(bar.y + bar.height);
+        }
+        await page.screenshot({ path: path.join(captures, `7314-b-tree-${width}-${theme}.png`) });
+      }
+  });
+});
+
+test("a page under a team's Work page talks in that page's Chat, says where, and counts unread once (#7314)", async () => {
+  await withWorld(async (world) => {
+    const captures = process.env.COLAB_7314_CAPTURE_DIR ?? path.join(world.root, 'captures');
+    fs.mkdirSync(captures, { recursive: true });
+    const { lead, subId, noteId } = teamPages(world);
+    const door = await startDoor(world);
+    const agent = await world.startAgent('team-agent', { gated: true });
+    const browser = await pairBrowser(world, 'team-owner', { talk: true });
+    const first = await openPage(door, browser, lead);
+    await expect(first.locator('[data-my-team]')).toBeVisible();
+    const noteUrl = pageAt(first, lead.pageId, noteId);
+    const workUrl = pageAt(first, lead.pageId, subId);
+    await first.close();
+    // The note opens directly in a fresh tab: its Chat finds the nearest Work page above it.
+    const note = await browser.context.newPage();
+    await note.goto(noteUrl);
+    await openChat(note);
+    await expect(note.locator('[data-team-chat]')).toHaveText(
+      "This is gui-4's Chat, on Side panel and Chat. Everyone who can see that page sees it, and each turn says it was said here.",
+    );
+    const composed = await composeChat(note, agent, 'Is the composer note right?');
+    await sendChat(note, composed);
+    await expect.poll(() => agent.received().length).toBe(1);
+    // The agent is told the Work page and where the turn was said.
+    expect(composed.delivered()).toContain('Page: Side panel and Chat');
+    expect(composed.delivered()).toContain(`Said on: page ${noteId}`);
+    for (const theme of ['light', 'dark'] as const) {
+      await note.emulateMedia({ colorScheme: theme });
+      await note.screenshot({ path: path.join(captures, `7314-chat-note-1440-${theme}.png`) });
+    }
+    // The note leaves its Chat for Comments; the Work page opens in another tab before the answer.
+    await (await pageAction(note, 'Comments')).click();
+    await expect(note.getByTestId('chat-panel')).toBeHidden();
+    const work = await browser.context.newPage();
+    await work.goto(workUrl);
+    const chat = (tab: typeof work) =>
+      tab.locator('.tmt-side-rail').getByRole('button', { name: /^Chat(?: · Unread)?$/ });
+    await expect(chat(work)).toHaveAccessibleName('Chat');
+    fs.writeFileSync(`${agent.gate}/${agent.received()[0].requestId}.release`, '');
+    // The answer is unread on the Work page, whose Chat it is, and not on the note as well.
+    await expect(chat(work)).toHaveAccessibleName('Chat · Unread');
+    await expect(chat(note)).toHaveAccessibleName('Chat');
+    // The Work page's own Chat names no team notice and shows where the turn was said.
+    await openChat(work);
+    const panel = work.getByTestId('chat-panel');
+    await expect(panel.locator(`[data-said-on="${noteId}"]`)).toHaveText('Said on Composer notes');
+    await expect(work.locator('[data-team-chat]')).toHaveCount(0);
+    for (const width of [1440, 390])
+      for (const theme of ['light', 'dark'] as const) {
+        await work.setViewportSize({ width, height: 900 });
+        await work.emulateMedia({ colorScheme: theme });
+        await work.screenshot({
+          path: path.join(captures, `7314-chat-work-${width}-${theme}.png`),
+        });
+      }
+  });
+});

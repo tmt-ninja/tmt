@@ -1,4 +1,4 @@
-import type { RemoteReference } from './remote-registry.js';
+import type { RemoteReference } from './registry-catalog.js';
 
 export type ViewerRole = 'owner' | 'user';
 export interface RemoteConnectionView {

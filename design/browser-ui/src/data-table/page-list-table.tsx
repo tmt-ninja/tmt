@@ -13,7 +13,12 @@ export interface PageListRow {
   onProjectFilter?: (name: string) => void;
   activeProjects?: readonly string[];
   stage?: { id: string; label: string };
+  /** The Progress cell, such as the page's to-do bar; without it the cell shows a dash. */
   progress?: ReactNode;
+  /** A second line under the title, such as work fields, that never moves the other cells. */
+  details?: ReactNode;
+  /** How many of the page's questions wait on the reader; none shows a dash. */
+  waiting?: number;
   subpages?: { done: number; total: number };
   updated: string;
   updatedDateTime?: string;
@@ -27,11 +32,23 @@ export interface PageListRow {
   needsYou?: boolean;
 }
 
+/** A cell with nothing to report: a dash people see, and a word a screen reader says. */
+function NoValue({ label }: { label: string }) {
+  return (
+    <span className="tmt-page-list-none">
+      <span aria-hidden="true">—</span>
+      <span className="tmt-data-table-hidden">{label}</span>
+    </span>
+  );
+}
+
 // The title takes every width the other columns' content leaves (#6665): each of them is `fit`.
+// Page, Project, Progress, Needs you and Updated are compared down the list; Stage, Author and
+// Access are looked up for one page, so they are facts in its row menu (#7113).
 const columns: DataTableColumn<PageListRow>[] = [
   {
     id: 'title',
-    header: 'Title',
+    header: 'Page',
     role: 'primary',
     min: 140,
     // The work number and about 24 characters of the title before another column grows (#6646).
@@ -40,7 +57,7 @@ const columns: DataTableColumn<PageListRow>[] = [
     text: (page) => page.name,
     cell: (page) => page.title,
     lead: (page) => (page.pinned ? <Pin aria-label="Pinned" /> : <FileText aria-hidden="true" />),
-    sub: (page) => page.progress,
+    sub: (page) => page.details,
   },
   {
     id: 'project',
@@ -73,22 +90,40 @@ const columns: DataTableColumn<PageListRow>[] = [
       })),
   },
   {
-    id: 'stage',
-    header: 'Stage',
+    id: 'progress',
+    header: 'Progress',
+    role: 'text',
+    min: 88,
+    // A bar and its count with the kind, "12/20 sub-pages", whole at desktop widths (#7113).
+    max: 184,
+    fit: true,
+    phone: 'meta',
+    cell: (page) => page.progress ?? <NoValue label="No to-dos" />,
+  },
+  {
+    id: 'waiting',
+    header: 'Needs you',
     role: 'status',
-    min: 100,
-    max: 140,
+    min: 64,
+    max: 96,
     fit: true,
     phone: 'meta',
     cell: (page) =>
-      page.stage ? <PageListStageChip stage={page.stage.id} label={page.stage.label} /> : null,
+      page.waiting ? (
+        <span className="tmt-page-list-waiting" aria-label={`${page.waiting} waiting on you`}>
+          {page.waiting}
+        </span>
+      ) : (
+        <NoValue label="Nothing waiting on you" />
+      ),
   },
   {
     id: 'updated',
     header: 'Updated',
     role: 'time',
     min: 88,
-    max: 104,
+    // Wide enough for its longest value on one line, "16 minutes ago" or "Update time unknown".
+    max: 160,
     fit: true,
     phone: 'meta',
     sortable: true,
@@ -103,24 +138,25 @@ const columns: DataTableColumn<PageListRow>[] = [
       ),
   },
   {
+    id: 'stage',
+    header: 'Stage',
+    role: 'status',
+    menuOnly: true,
+    cell: (page) =>
+      page.stage ? <PageListStageChip stage={page.stage.id} label={page.stage.label} /> : '—',
+  },
+  {
     id: 'author',
     header: 'Author',
     role: 'person',
-    min: 72,
-    max: 120,
-    fit: true,
-    phone: 'menu',
-    text: (page) => page.author,
+    menuOnly: true,
+    text: (page) => page.author || '—',
   },
   {
     id: 'access',
     header: 'Access',
     role: 'access',
-    min: 70,
-    // Wide enough for its icon and the longest label, "Read-only", at desktop widths (#6015).
-    max: 116,
-    fit: true,
-    phone: 'menu',
+    menuOnly: true,
     text: (page) => page.access,
     cell: (page) => (
       <>
@@ -237,6 +273,7 @@ export function PageListTable({
       actions={actions ? (page) => (page.readOnly ? [] : actions(page)) : undefined}
       rowData={(page) => ({ 'page-id': page.id, unread: page.unread ? '' : undefined })}
       {...props}
+      className={[!pageView && 'tmt-page-list-table', props.className].filter(Boolean).join(' ')}
     />
   );
 }

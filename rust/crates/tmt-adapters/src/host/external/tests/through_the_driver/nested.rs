@@ -506,7 +506,8 @@ fn a_nested_caller_reads_one_pinned_chain_and_one_tmux_pane() {
         .iter()
         .filter(|call| call.contains("ppid=") && call.contains("lstart="))
         .collect();
-    let chain = [CALLER, 20, 30, 40, 50, 60, 70, 1];
+    // PID 1 is the chain's anchor and is never read (#7368).
+    let chain = [CALLER, 20, 30, 40, 50, 60, 70];
     assert_eq!(links.len(), chain.len(), "{calls:?}");
     for (call, pid) in links.iter().zip(chain) {
         assert!(call.contains(&format!("-p {pid} ")), "{call}");
@@ -729,7 +730,7 @@ fn an_ordinary_command_orders_both_panes_on_one_pinned_ancestry() {
         .iter()
         .filter(|call| call.contains("ppid=") && call.contains("lstart="))
         .count();
-    assert_eq!(links, 8, "{calls:?}");
+    assert_eq!(links, 7, "{calls:?}");
     assert!(
         !calls.iter().any(|call| call.starts_with("ps ")),
         "{calls:?}"

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -470,7 +470,7 @@ test('the sample report paints every card once, in the reference order, with the
   page,
 }) => {
   const errors = await open(page);
-  await expect(page.locator('#digest-sections .digest-card')).toHaveCount(8);
+  await expect(page.locator('#digest-sections .digest-card')).toHaveCount(9);
   const head = page.locator('.digest-head');
   await expect(head.getByRole('heading', { name: 'Digest', level: 2 })).toBeVisible();
   await expect(head.getByRole('tablist', { name: 'Range' })).toBeVisible();
@@ -492,6 +492,7 @@ test('the sample report paints every card once, in the reference order, with the
     'Usage share',
     'Trend',
     'Messages between seats',
+    'Wake-ups by member',
     'What Digest saved',
     'Data coverage',
   ]);
@@ -950,6 +951,8 @@ for (const [label, query] of [
   ['savings-unpriced', '?savings=unpriced'],
   ['savings-older', '?savings=older'],
   ['savings-floor', '?savings=floor'],
+  ['savings-added', '?savings=added'],
+  ['wakes-empty', '?savings=empty'],
 ] as const)
   for (const scheme of ['light', 'dark'] as const)
     for (const width of [1440, 390])
@@ -972,17 +975,49 @@ for (const [label, query] of [
           path: path.join(dir!, `digest-${label}-${scheme}-${width}.png`),
           fullPage: true,
         });
-        for (const card of ['allowance', 'shares', 'trend', 'savings'])
+        for (const card of ['allowance', 'shares', 'trend', 'wakes', 'savings'])
           await page.locator(`#digest-${card}`).screenshot({
             path: path.join(dir!, `digest-${label}-${card}-${scheme}-${width}.png`),
+            // The fixed bar would sit over a card scrolled under it.
+            style: '.tmt-ui-topbar { visibility: hidden !important; }',
           });
         expect(errors).toEqual([]);
       });
 
+// An interval the machine could not read (#7347): the reason beside the interval choice, and a
+// whole report kept from before with its tabs on the interval it shows.
+for (const scheme of ['light', 'dark'] as const)
+  for (const width of [1440, 390])
+    test(`capture interval failures ${scheme} ${width}`, async ({ page }) => {
+      const dir = process.env.DIGEST_CAPTURE_DIR;
+      test.skip(!dir, 'captures only when DIGEST_CAPTURE_DIR is set');
+      await page.emulateMedia({ colorScheme: scheme });
+      const size = { width, height: 900 };
+      for (const [label, query] of [
+        ['interval-fails', '?interval-fails=10m'],
+        ['report-fails', '?report-fails=10m'],
+      ] as const) {
+        const errors = await openShell(page, size, query);
+        const card = page.locator('#digest-wakes');
+        await card.getByRole('tab', { name: '10m', exact: true }).click();
+        await expect(card).not.toHaveAttribute('aria-busy');
+        await page.waitForTimeout(300);
+        await card.screenshot({
+          path: path.join(dir!, `digest-${label}-${scheme}-${width}.png`),
+          style: '.tmt-ui-topbar { visibility: hidden !important; }',
+        });
+        if (label === 'report-fails')
+          await page.screenshot({
+            path: path.join(dir!, `digest-${label}-page-${scheme}-${width}.png`),
+          });
+        expect(errors).toEqual([]);
+      }
+    });
+
 for (const width of [320, 390, 768, 1440]) {
   test(`one scroll at ${width}px: nothing makes the page scroll sideways`, async ({ page }) => {
     await open(page, '', { width, height: 900 });
-    await expect(page.locator('#digest-sections .digest-card')).toHaveCount(8);
+    await expect(page.locator('#digest-sections .digest-card')).toHaveCount(9);
     await page.waitForTimeout(200);
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -1366,6 +1401,203 @@ test('an unreadable savings read says why in its own card and leaves the usage r
   await expect(card.locator('table, .tmt-ui-status-tile')).toHaveCount(0);
   await expect(page.locator('#digest-tokens')).toBeVisible();
   await expect(page.locator('#usage-note')).not.toContainText('Digest saved');
+});
+
+test('at 390 the selected member sits inside its frame and the labels keep one line (#7347)', async ({
+  page,
+}) => {
+  const errors = await open(page, '', { width: 390, height: 900 });
+  const card = page.locator('#digest-wakes');
+  const selected = card.locator('.digest-wakes-scroll tbody tr[data-selected]');
+  const [row, name] = await Promise.all([
+    selected.boundingBox(),
+    selected.locator('th button').boundingBox(),
+  ]);
+  expect(name!.x - row!.x).toBeGreaterThanOrEqual(6);
+  const lines = (cell: Locator) =>
+    cell.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    });
+  expect(await lines(card.locator('.digest-wakes-scroll thead th').nth(1))).toBe(1);
+  // The simulated policy stacks its interval under its name, with no line starting "·"; the
+  // comparison fits the card, and a figure is one value on one line.
+  const policy = card.locator('#digest-compare tbody tr').nth(1).locator('th');
+  await expect(policy).toHaveText('Simulated · 5m');
+  await expect(policy.locator('.digest-compare-sep')).toBeHidden();
+  expect(await lines(policy.locator('.digest-compare-interval'))).toBe(1);
+  const scroller = card.locator('#digest-compare-table').locator('..');
+  expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  for (const cell of await card.locator('#digest-compare tbody td').all())
+    expect(await lines(cell)).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('at 390 a long member name ends in an ellipsis and the ranking fits the card (#7347)', async ({
+  page,
+}) => {
+  const errors = await open(page, '?savings=long', { width: 390, height: 900 });
+  const ranking = page.locator('#digest-wakes .digest-wakes-scroll');
+  await expect(ranking.locator('tbody tr')).not.toHaveCount(0);
+  expect(await ranking.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  const name = ranking.locator('tbody th .digest-seat').first();
+  expect(await name.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect(ranking.locator('tbody th button').first()).toHaveAttribute(
+    'title',
+    /^[a-z0-9-]+-reviewer-for-the-weekly-release-train-[0-9]+$/,
+  );
+  // Both commands name the selected member by its whole name, and the comparison still fits.
+  const member = await ranking.locator('tbody tr[data-selected] th button').getAttribute('title');
+  const commands = page.locator('#digest-compare .digest-compare-command');
+  await expect(commands).toHaveCount(2);
+  for (const command of await commands.all())
+    await expect(command).toContainText(`tmt digest ${member} `);
+  expect(errors).toEqual([]);
+});
+
+test('ranks members by wake-ups and compares one at a fixed interval, with both commands to copy (#7347)', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  const errors = await open(page);
+  const card = page.locator('#digest-wakes');
+  const ranking = card.locator('.digest-wakes-scroll tbody tr');
+  await expect(ranking.locator('th button')).toHaveText([
+    'feat-1',
+    'remote-1',
+    'core-1',
+    'ux-1',
+    'tmt-lead',
+    'night-1',
+  ]);
+  // A member with no complete sample says so, and its cost is blank with the reason beside it.
+  const feat = ranking.first().locator('td');
+  await expect(feat.nth(1)).toHaveText('No complete sample · 1 partial');
+  await expect(feat.last().locator('[title]')).toHaveAttribute('title', 'No complete sample.');
+  await expect(feat.last().locator('[title]')).not.toContainText('$');
+  await expect(ranking.nth(1).locator('td').nth(2)).toHaveText('78%');
+  // Words read as text beside the figures: the --tmt-ui-font-body family, from the start, header
+  // included; the figures keep the numeric face.
+  const look = (cell: Locator) =>
+    cell.evaluate((node) => {
+      const probe = document.createElement('span');
+      probe.style.fontFamily = 'var(--tmt-ui-font-body)';
+      node.append(probe);
+      const body = getComputedStyle(probe).fontFamily;
+      probe.remove();
+      const style = getComputedStyle(node);
+      return { font: style.fontFamily, body, align: style.textAlign };
+    });
+  const figure = await look(feat.first());
+  expect(figure.font).not.toBe(figure.body);
+  expect(figure.align).toBe('right');
+  for (const words of [
+    feat.nth(1),
+    card.locator('thead th').nth(2),
+    page.locator('#digest-savings tbody tr').first().locator('td').last(),
+    page.locator('#digest-savings thead th').last(),
+  ]) {
+    const { font, body, align } = await look(words);
+    expect(font).toBe(body);
+    expect(align).toBe('left');
+  }
+  await expect(ranking.nth(1).locator('td').nth(3)).toHaveText('1 · 1');
+  // The busiest member is compared first.
+  const compare = card.locator('#digest-compare');
+  await expect(compare.locator('h3')).toHaveText('Compare intervals · feat-1');
+  await ranking.nth(4).getByRole('button', { name: 'tmt-lead' }).click();
+  await expect(ranking.nth(4)).toHaveAttribute('data-selected', '');
+  await expect(ranking.nth(4).locator('td').last()).toHaveText('≥ $0.26');
+  await expect(compare.locator('h3')).toHaveText('Compare intervals · tmt-lead');
+  await expect(compare).toContainText('Current setting: Auto, its own.');
+  const simulated = compare.locator('tbody tr').nth(1).locator('th, td');
+  await expect(simulated).toHaveText(['Simulated · 5m', '4', '≥ 3m', '≥ 5m']);
+  await expect(compare).toContainText('up to 1m 30s or 3 messages');
+  const commands = compare.locator('.tmt-ui-command-text');
+  await expect(commands).toHaveText([
+    'tmt digest tmt-lead 5m',
+    'tmt digest tmt-lead auto --max-wait 90s --max-count 3',
+  ]);
+  for (const text of await commands.allTextContents()) {
+    await compare.getByRole('button', { name: `Copy ${text}` }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  }
+  // Another interval reads again; the member and the focus stay.
+  await compare.getByRole('tab', { name: '10m' }).click();
+  await expect(simulated).toHaveText(['Simulated · 10m', '3', '≥ 6m', '≥ 10m']);
+  await expect(compare.locator('h3')).toHaveText('Compare intervals · tmt-lead');
+  await expect(commands.first()).toHaveText('tmt digest tmt-lead 10m');
+  await expect(compare.getByRole('tab', { name: '10m' })).toBeFocused();
+  await expect(card).not.toHaveAttribute('aria-busy');
+  // Woken only by hand-overs: ranked, and nothing to simulate.
+  await ranking.last().getByRole('button', { name: 'night-1' }).click();
+  await expect(compare).toContainText(
+    'Digest held no message for night-1 in this range, so there is nothing to simulate.',
+  );
+  await expect(compare.locator('table, .tmt-ui-command')).toHaveCount(0);
+  // Below zero, what Digest saved says it added wake-ups.
+  await open(page, '?savings=added');
+  const saved = page.locator('#digest-savings');
+  await expect(saved.locator('.tmt-ui-status-tile-value').first()).toHaveText('−497');
+  await expect(saved.locator('.digest-savings-added')).toHaveText(
+    'Below zero, Digest added wake-ups: it delivered more digests than there were idle arrivals to merge.',
+  );
+  expect(errors).toEqual([]);
+});
+
+test('an interval the machine cannot read keeps a way back, and the tabs show the interval the table does (#7347)', async ({
+  page,
+}) => {
+  const errors = await open(page, '?interval-fails=10m');
+  const card = page.locator('#digest-wakes');
+  await card.locator('#digest-compare').getByRole('tab', { name: '10m', exact: true }).click();
+  // The ranking and the member's heading and setting stay; the reason sits under the tabs, and no
+  // figures for another interval show beside the failed one.
+  await expect(card.locator('#digest-compare-why')).toHaveText(
+    '10m could not be read. Your machine could not read what Digest saved. Run tmt digest decisions --report in a terminal to see it.',
+  );
+  await expect(card.locator('.digest-wakes-scroll tbody tr')).toHaveCount(6);
+  await expect(card.locator('.digest-compare-title')).toHaveText('Compare intervals · feat-1');
+  await expect(card.locator('#digest-compare')).toContainText('Current setting:');
+  await expect(card.locator('#digest-compare table')).toHaveCount(0);
+  const tabsBox = (await card.locator('#digest-compare [role="tablist"]').boundingBox())!;
+  const whyBox = (await card.locator('#digest-compare-why').boundingBox())!;
+  expect(whyBox.y).toBeGreaterThanOrEqual(tabsBox.y + tabsBox.height - 1);
+  // The failed interval stays chosen beside its reason, and another one reads again.
+  await expect(card.getByRole('tab', { name: '10m', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await card.getByRole('tab', { name: '5m', exact: true }).click();
+  const simulated = card.locator('#digest-compare tbody tr').nth(1).locator('th');
+  await expect(simulated).toHaveText('Simulated · 5m');
+  await expect(card.getByRole('tab', { name: '5m', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  // A whole report the machine could not answer keeps the last one, read at 5m: so do the tabs.
+  errors.push(...(await open(page, '?report-fails=10m')));
+  const compare = page.locator('#digest-compare');
+  await compare.getByRole('tab', { name: '10m', exact: true }).click();
+  await expect(page.locator('#usage-note')).toContainText('Showing the last report, read at');
+  // The card says why too, under the tabs, and keeps the report it shows.
+  await expect(compare.locator('#digest-compare-why')).toHaveText(
+    '10m could not be read. Your machine did not answer. This page tries again shortly. Showing 5m.',
+  );
+  await expect(compare.locator('table')).toHaveCount(1);
+  await expect(compare.getByRole('tab', { name: '5m', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(compare.getByRole('tab', { name: '10m', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'false',
+  );
+  await expect(compare.locator('tbody tr').nth(1).locator('th')).toHaveText('Simulated · 5m');
+  await expect(page.locator('#digest-wakes')).not.toHaveAttribute('aria-busy');
+  expect(errors).toEqual([]);
 });
 
 test('range keyboard focus follows the selection immediately and late reports cannot move it back', async ({

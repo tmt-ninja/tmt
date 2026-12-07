@@ -975,7 +975,7 @@ impl Mounts {
                 .context(request.cookie.as_deref())
                 .is_some_and(|current| same_live_device(admitted, &current))
     }
-    /// `x/-/limits`, `x/-/digest/<range>` or `x/-/digest/savings/<range>`, only when
+    /// `x/-/limits`, `x/-/digest/<range>` or `x/-/digest/savings/<range>/<interval>`, only when
     /// reads are configured.
     fn read_route(&self, path: &str) -> Option<Target> {
         self.reads.as_ref()?;

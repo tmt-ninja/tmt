@@ -158,6 +158,35 @@ impl Config {
         }
     }
 
+    /// `[terminal] scrollback`: how many lines a built-in terminal keeps once they scroll off its
+    /// top, from 0 (none) to [`MAX_TERMINAL_SCROLLBACK`]; [`DEFAULT_TERMINAL_SCROLLBACK`] unset.
+    pub fn terminal_scrollback(&self) -> Result<(usize, String), SquadError> {
+        let Some(item) = self.document.get("terminal") else {
+            return Ok((DEFAULT_TERMINAL_SCROLLBACK, "default:10000".into()));
+        };
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| invalid("`terminal` must be a table."))?;
+        if let Some((key, _)) = table.iter().find(|(key, _)| *key != "scrollback") {
+            return Err(invalid(format!(
+                "`terminal.{key}` is not a terminal setting."
+            )));
+        }
+        let Some(value) = table.get("scrollback") else {
+            return Ok((DEFAULT_TERMINAL_SCROLLBACK, "default:10000".into()));
+        };
+        value
+            .as_integer()
+            .and_then(|lines| usize::try_from(lines).ok())
+            .filter(|lines| *lines <= MAX_TERMINAL_SCROLLBACK)
+            .map(|lines| (lines, "terminal.scrollback".to_owned()))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "`terminal.scrollback` must be a whole number of lines from 0 to {MAX_TERMINAL_SCROLLBACK}."
+                ))
+            })
+    }
+
     pub(super) fn notes_setting(&self, squad: &str) -> Result<(NotesRender, String), SquadError> {
         let place = format!("squad.{squad}.notes");
         let Some(item) = self

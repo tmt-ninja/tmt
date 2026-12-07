@@ -37,14 +37,24 @@ export function onRememberedPages(listener: () => void): () => void {
  * A list this transport and space already loaded elsewhere (the space home), so a switcher opened
  * before it ever read one still shows it at once. The opened pages stay what a switcher last read,
  * or none yet. Design-system pages belong to the Design tab (#5866): the remembered list, and so
- * the menu's counts and every watcher, never holds them.
+ * the menu's counts and every watcher, never holds them. After a write the owner lists the
+ * written page without a summary until it has refolded it (`stateError: 'page-unavailable'`); the
+ * list keeps that page's last summary meanwhile, so its team, parent and progress never blink out.
  */
 export function rememberPages(
   transport: PageTransport,
   space: string | undefined,
   listed: readonly PageSummary[],
 ) {
-  const pages = listed.filter((page) => !isDesignSystemPage(page));
+  const last = new Map(
+    (cache.get(transport)?.get(space)?.pages ?? []).map((page) => [page.id, page.summary]),
+  );
+  const pages = listed
+    .filter((page) => !isDesignSystemPage(page))
+    .map((page) => {
+      const kept = !page.summary && page.stateError === 'page-unavailable' && last.get(page.id);
+      return kept ? { ...page, summary: kept } : page;
+    });
   let spaces = cache.get(transport);
   if (!spaces) cache.set(transport, (spaces = new Map()));
   spaces.set(space, { state: 'ready', pages, opened: spaces.get(space)?.opened ?? NO_OPENED });

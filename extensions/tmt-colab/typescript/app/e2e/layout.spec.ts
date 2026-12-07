@@ -10,14 +10,16 @@ import { headerHeight } from './tokens.js';
 type Box = { x: number; y: number; width: number; height: number };
 
 /** The side panel's placement (#7026): from 1280px it pushes the page, so the page's frame ends where
- * the panel starts; on a phone it is a sheet over the page, which keeps its frame. */
+ * the panel starts; on a phone it is a sheet above the rail, and the page keeps its frame. */
 async function expectSidePanel(page: Page, frame: Locator, before: Box) {
   const { width, height } = page.viewportSize()!;
   const side = (await page.locator('.tmt-side-panel:not([hidden])').boundingBox())!;
   const after = (await frame.boundingBox())!;
   if (width <= 760) {
     expect(side).toMatchObject({ x: 0, width });
-    expect(side.y + side.height).toBeCloseTo(height, 0);
+    const rail = (await page.locator('.tmt-side-rail:visible').boundingBox())!;
+    expect(side.y + side.height).toBe(height - 72);
+    expect(side.y + side.height).toBeLessThanOrEqual(rail.y);
     expect(after.width).toBe(before.width);
     expect(after.height).toBe(before.height);
   } else {
@@ -186,7 +188,7 @@ for (const width of [1440, 390])
       const asks = page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]');
       await expect(asks.getByTestId('chat-panel')).toBeVisible();
       await page
-        .locator('.tmt-side-panel')
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
         .getByRole('button', { name: 'Close (Esc)', exact: true })
         .focus();
       await page.keyboard.press('Escape');

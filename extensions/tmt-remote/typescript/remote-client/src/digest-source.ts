@@ -2,15 +2,26 @@
  * What the Digest web view (`/digest/`) reads: the usage report the terminal Digest shows. The
  * types follow the public document of `tmt digest usage report --json` (digest `usage-v1.md`) and
  * the exchange flow of `tmt x flow --json`, and what Digest saved is `tmt digest decisions
- * --report --json` (digest `digest-v1.md`); the page depends only on `DigestSource`. The product
- * source reads the owner's browser reads (`x/-/digest/<range>`, `x/-/digest/savings/<range>` and
- * `x/-/limits`, contracts/remote-channel-v1.md); the seeded sample lives in `digest-mock.ts` for
- * tests, the gallery and dev only.
+ * --report --recompute <interval> --json` (digest `digest-v1.md`); the page depends only on
+ * `DigestSource`. The product source reads the owner's browser reads (`x/-/digest/<range>`,
+ * `x/-/digest/savings/<range>/<interval>` and `x/-/limits`, contracts/remote-channel-v1.md); the
+ * seeded sample lives in `digest-mock.ts` for tests, the gallery and dev only.
  */
 import { ownerRead, type OwnerReadAnswer, type OwnerReadReason } from './owner-reads.js';
 
 export const USAGE_RANGES = ['24h', '7d', '30d'] as const;
 export type UsageRange = (typeof USAGE_RANGES)[number];
+
+/** The intervals the simulation read admits (#7347); the page starts on 5m. */
+export const SIMULATION_INTERVALS = ['2m', '5m', '10m', '15m'] as const;
+export type SimulationInterval = (typeof SIMULATION_INTERVALS)[number];
+export const DEFAULT_INTERVAL: SimulationInterval = '5m';
+const INTERVAL_MS: Record<SimulationInterval, number> = {
+  '2m': 120_000,
+  '5m': 300_000,
+  '10m': 600_000,
+  '15m': 900_000,
+};
 
 export interface UsageTotals {
   input: number;
@@ -325,7 +336,10 @@ export interface DigestReport extends AllowanceReport {
   /** Why the source cannot report; the page then shows only this. */
   unavailable?: string;
   document?: UsageDocument;
-  /** What the delivered digests saved over the same range (#6751 D), read with the report. */
+  /**
+   * What the delivered digests saved over the same range (#6751 D) and its wake-ups recomputed at
+   * one interval (#7347): one read, so the ranking and the simulation share their arrivals.
+   */
   savings?: SavingsReport;
 }
 
@@ -335,6 +349,7 @@ export interface DigestSource {
     range: UsageRange,
     signal?: AbortSignal,
     refreshAllowance?: boolean,
+    interval?: SimulationInterval,
   ): Promise<DigestReport>;
 }
 
@@ -445,15 +460,21 @@ export function createDigestSource(): DigestSource {
   let weekly: Promise<OwnerReadAnswer<DigestPayload>> | undefined;
   let allowance: Promise<AllowanceReport> | undefined;
   return {
-    async report(range, signal = new AbortController().signal, refreshAllowance = false) {
+    async report(
+      range,
+      signal = new AbortController().signal,
+      refreshAllowance = false,
+      interval = DEFAULT_INTERVAL,
+    ) {
       if (refreshAllowance) {
         weekly = undefined;
         allowance = undefined;
       }
       const selected =
         range === '7d' && weekly ? weekly : ownerRead<DigestPayload>(`digest/${range}`, signal);
-      // What Digest saved follows the selected range: every switch and refresh reads it again.
-      const savings = readSavings(range, signal);
+      // What Digest saved follows the selected range and interval: every switch and refresh reads
+      // it again.
+      const savings = readSavings(range, interval, signal);
       if (!allowance) {
         weekly = range === '7d' ? selected : ownerRead<DigestPayload>('digest/7d', signal);
         allowance = Promise.all([weekly, ownerRead<LimitsPayload>('limits', signal)]).then(
@@ -477,6 +498,7 @@ const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+const text = (value: unknown) => (typeof value === 'string' ? value : null);
 
 /** One row of `digest decisions --report` (digest `digest-v1.md`, Delivery report), as read. */
 export interface SavingsFigures {
@@ -490,6 +512,43 @@ export interface SavingsFigures {
   delay: { median: number; p90: number; max: number } | null;
   /** An estimate; `usdMicros` null with the report's reason when nothing could be priced. */
   avoidedCost: SavingsCost;
+  /** The same arrivals batched at the read's interval; an estimate whose delays are lower bounds. */
+  recomputed: { deliveries: number | null; delay: SavingsDelay | null } | null;
+}
+
+export interface SavingsDelay {
+  median: number;
+  p90: number;
+  max: number;
+}
+
+/** Core's wake-up turns that ended in the range (#7347). */
+export interface WakeUps {
+  delivered: number | null;
+  /** Complete samples. */
+  measured: number | null;
+  /** Turns with some tokens but not both boundary reads. */
+  partial: number | null;
+  /** Median input plus output tokens over the complete samples. */
+  tokensMedian: number | null;
+  /** Median priced cost of a complete wake-up; null with its reason when none could be priced. */
+  cost: { usdMicros: number | null; lowerBound: boolean; reason: string | null };
+}
+
+/** Delivered messages by what their member was doing when each arrived. */
+export interface Arrivals {
+  idle: number | null;
+  working: number | null;
+  waiting: number | null;
+  unknown: number | null;
+}
+
+/** The member's stored setting when the report was read; caps only on its own auto setting. */
+export interface MemberSetting {
+  mode: string;
+  inherited: boolean;
+  maxWaitMs: number | null;
+  maxCount: number | null;
 }
 
 /**
@@ -521,6 +580,13 @@ export interface SavingsMember extends SavingsFigures {
   name: string | null;
   /** The member's evidence covers the whole range; null without a coverage row. */
   complete: boolean | null;
+  /** Null when Core could not answer its wake-up turns. */
+  wakeUps: WakeUps | null;
+  arrivals: Arrivals | null;
+  /** Null when the settings could not be read. */
+  setting: MemberSetting | null;
+  /** Text the owner copies: try the interval, and put the setting back. */
+  commands: { set: string; restore: string } | null;
 }
 
 export interface SavingsDocument {
@@ -529,23 +595,31 @@ export interface SavingsDocument {
   total: SavingsFigures;
   /** The price table the estimate used; null when the report names none. */
   pricing: { version: string; asOf: string; origin: string } | null;
+  interval: SimulationInterval;
+  /** What the report says about its own estimate, as it says it. */
+  notes: string[];
 }
 
 export interface SavingsReport {
   range: UsageRange;
+  interval: SimulationInterval;
   document?: SavingsDocument;
   /** Why it cannot be shown, in words the person can act on. */
   unavailable?: string;
 }
 
-function savingsFigures(row: Record<string, unknown>): SavingsFigures {
-  const actual = record(row.actual);
-  const delay = record(actual.delayMs);
+function delayOf(value: unknown): SavingsDelay | null {
+  const delay = record(value);
   const median = count(delay.median);
   const p90 = count(delay.p90);
   const max = count(delay.max);
+  return median !== null && p90 !== null && max !== null ? { median, p90, max } : null;
+}
+
+function savingsFigures(row: Record<string, unknown>): SavingsFigures {
+  const actual = record(row.actual);
+  const recomputed = row.recomputed == null ? null : record(row.recomputed);
   const cost = record(row.avoidedCost);
-  const text = (value: unknown) => (typeof value === 'string' ? value : null);
   const rows = (value: unknown) =>
     Array.isArray(value)
       ? value
@@ -560,7 +634,11 @@ function savingsFigures(row: Record<string, unknown>): SavingsFigures {
     deliveries: count(actual.deliveries),
     turnsSaved: whole(row.turnsSaved),
     measuredSaved: whole(row.measuredSaved),
-    delay: median !== null && p90 !== null && max !== null ? { median, p90, max } : null,
+    delay: delayOf(actual.delayMs),
+    recomputed: recomputed && {
+      deliveries: count(recomputed.deliveries),
+      delay: delayOf(recomputed.delayMs),
+    },
     avoidedCost: {
       usdMicros: whole(cost.usdMicros),
       lowerBound: typeof cost.lowerBound === 'boolean' ? cost.lowerBound : null,
@@ -585,6 +663,76 @@ function savingsFigures(row: Record<string, unknown>): SavingsFigures {
   };
 }
 
+function wakeUpsOf(value: unknown): WakeUps | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const wake = value as Record<string, unknown>;
+  const cost = record(wake.costPerWake);
+  return {
+    delivered: count(wake.delivered),
+    measured: count(wake.measured),
+    partial: count(wake.partial),
+    tokensMedian: count(record(record(wake.tokensPerWake).measured).median),
+    cost: {
+      usdMicros: count(cost.medianUsdMicros),
+      lowerBound: cost.lowerBound === true,
+      reason: text(cost.reason),
+    },
+  };
+}
+
+function arrivalsOf(value: unknown): Arrivals | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const arrivals = value as Record<string, unknown>;
+  return {
+    idle: count(arrivals.idle),
+    working: count(arrivals.working),
+    waiting: count(arrivals.waiting),
+    unknown: count(arrivals.unknown),
+  };
+}
+
+function settingOf(value: unknown): MemberSetting | null {
+  const setting = record(value);
+  if (typeof setting.mode !== 'string' || typeof setting.inherited !== 'boolean') return null;
+  return {
+    mode: setting.mode,
+    inherited: setting.inherited,
+    maxWaitMs: count(setting.maxWaitMs),
+    maxCount: count(setting.maxCount),
+  };
+}
+
+/** A Digest setting command as the report writes it: `tmt digest`, a shell-safe member and a
+ * mode with its caps. Anything else is not offered for copying into a terminal. */
+const COMMAND =
+  /^tmt digest [A-Za-z0-9._][A-Za-z0-9._-]* [a-z0-9]+(?: --max-(?:wait|count) [a-z0-9]+)*$/;
+
+/** The member a Digest command names, as Digest writes it: a shell-safe name, else the ID. */
+function commandMember(id: string, name: string | null): string {
+  return name !== null && /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(name) ? name : id;
+}
+
+/** This row's own pair only: both name its member, and `set` tries the interval this read
+ * simulated. Anything else offers no command (#7347). */
+function commandsOf(
+  value: unknown,
+  member: string,
+  interval: SimulationInterval,
+): SavingsMember['commands'] {
+  const commands = record(value);
+  const restore = text(commands.restore);
+  const set = text(commands.set);
+  const own = `tmt digest ${member} `;
+  if (
+    restore === null ||
+    !COMMAND.test(restore) ||
+    !restore.startsWith(own) ||
+    set !== `${own}${interval}`
+  )
+    return null;
+  return { set, restore };
+}
+
 const SAVINGS_REASONS: Record<OwnerReadReason | 'no-session' | 'unreachable', string> = {
   not_installed:
     'Digest is not installed on your machine. Run `tmt extension install digest`, then reload this page.',
@@ -603,33 +751,50 @@ const SAVINGS_REASONS: Record<OwnerReadReason | 'no-session' | 'unreachable', st
   unreachable: 'Your machine did not answer. This page tries again shortly.',
 };
 
-/** What `x/-/digest/savings/<range>` answers, read to the figures the page shows (#6751 D). */
+/**
+ * What `x/-/digest/savings/<range>/<interval>` answers, read to the figures the page shows
+ * (#6751 D, #7347): the delivery report with its recomputed batches, for that range and interval.
+ */
 export function savingsFromAnswer(
   range: UsageRange,
-  answer: OwnerReadAnswer<{ since?: unknown; report?: unknown }>,
+  interval: SimulationInterval,
+  answer: OwnerReadAnswer<{ since?: unknown; interval?: unknown; report?: unknown }>,
 ): SavingsReport {
   if (answer.state !== 'ok') {
     const reason = answer.state === 'unavailable' ? answer.reason : answer.state;
-    return { range, unavailable: SAVINGS_REASONS[reason] ?? SAVINGS_REASONS.unknown };
+    return { range, interval, unavailable: SAVINGS_REASONS[reason] ?? SAVINGS_REASONS.unknown };
   }
   const report = record(answer.payload.report);
-  if (answer.payload.since !== range || report.since !== range || !Array.isArray(report.members))
-    return { range, unavailable: SAVINGS_REASONS.unknown };
+  const recompute = record(report.recompute);
+  if (
+    answer.payload.since !== range ||
+    report.since !== range ||
+    answer.payload.interval !== interval ||
+    recompute.intervalMs !== INTERVAL_MS[interval] ||
+    !Array.isArray(report.members)
+  )
+    return { range, interval, unavailable: SAVINGS_REASONS.unknown };
   const pricing = record(record(report.wakeMethod).pricing);
   return {
     range,
+    interval,
     document: {
       since: range,
       members: report.members.flatMap((entry: unknown) => {
         const row = record(entry);
         if (typeof row.id !== 'string') return [];
         const coverage = row.coverage === null ? null : record(row.coverage);
+        const name = typeof row.name === 'string' ? row.name : null;
         return [
           {
             id: row.id,
-            name: typeof row.name === 'string' ? row.name : null,
+            name,
             complete: coverage && typeof coverage.complete === 'boolean' ? coverage.complete : null,
             ...savingsFigures(row),
+            wakeUps: wakeUpsOf(row.wakeUps),
+            arrivals: arrivalsOf(row.arrivals),
+            setting: settingOf(row.setting),
+            commands: commandsOf(row.commands, commandMember(row.id, name), interval),
           },
         ];
       }),
@@ -641,11 +806,24 @@ export function savingsFromAnswer(
         typeof pricing.origin === 'string'
           ? { version: pricing.version, asOf: pricing.asOf, origin: pricing.origin }
           : null,
+      interval,
+      notes: Array.isArray(recompute.notes)
+        ? recompute.notes.filter((note): note is string => typeof note === 'string')
+        : [],
     },
   };
 }
 
-/** One read of what Digest saved over `range`; the page's refresh owns the cadence. */
-export async function readSavings(range: UsageRange, signal: AbortSignal): Promise<SavingsReport> {
-  return savingsFromAnswer(range, await ownerRead(`digest/savings/${range}`, signal));
+/** One read of what Digest saved over `range`, recomputed at `interval`; the page's refresh owns
+ * the cadence. */
+export async function readSavings(
+  range: UsageRange,
+  interval: SimulationInterval,
+  signal: AbortSignal,
+): Promise<SavingsReport> {
+  return savingsFromAnswer(
+    range,
+    interval,
+    await ownerRead(`digest/savings/${range}/${interval}`, signal),
+  );
 }

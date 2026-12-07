@@ -9,6 +9,7 @@ import { NoticeCard } from './notice-card.js';
 import { SessionLimitError } from './session-limit-error.js';
 import { SessionLimitBody } from './session-limit.js';
 import { UpdateNotice } from './update-notice.js';
+import { ShellUpdateNotice } from './shell-notices.js';
 
 /** A standalone tab (outside the TMT web app) owns its paired Colab until this unmounts. */
 export function MountedApp() {
@@ -27,14 +28,19 @@ export function MountedView({ runtime }: { runtime: MountedRuntime }) {
   return (
     <>
       {snapshot.state === 'ready' ? (
-        <RouterProvider router={snapshot.router} />
+        // The shell's routes place the update notice in Colab's notices row (shell-notices.tsx).
+        <ShellUpdateNotice value={<UpdateNotice />}>
+          <RouterProvider router={snapshot.router} />
+        </ShellUpdateNotice>
       ) : (
-        <MountedNotice
-          state={snapshot.state}
-          limit={snapshot.state === 'failed' ? snapshot.limit : undefined}
-        />
+        <>
+          <MountedNotice
+            state={snapshot.state}
+            limit={snapshot.state === 'failed' ? snapshot.limit : undefined}
+          />
+          <UpdateNotice />
+        </>
       )}
-      <UpdateNotice />
     </>
   );
 }

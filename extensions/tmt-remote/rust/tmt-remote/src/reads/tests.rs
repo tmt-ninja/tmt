@@ -75,10 +75,8 @@ fn routes_accept_exactly_the_named_reads_and_no_query_or_other_path() {
             Target::route(&format!("digest/{segment}")),
             Some(Target::Digest(range))
         );
-        assert_eq!(
-            Target::route(&format!("digest/savings/{segment}")),
-            Some(Target::Savings(range))
-        );
+        // The measured-only savings route is retired: the simulation read carries its figures.
+        assert_eq!(Target::route(&format!("digest/savings/{segment}")), None);
         for interval in Interval::ALL {
             assert_eq!(
                 Target::route(&format!("digest/savings/{segment}/{}", interval.text())),
@@ -150,58 +148,58 @@ fn digest_forwards_the_usage_document_unchanged_under_report() {
     assert_eq!(fake.calls(), [DIGEST]);
 }
 
-const SAVINGS: &str = "digest decisions --report --since 24h --json";
+const SIMULATION: &str = "digest decisions --report --since 24h --recompute 5m --json";
 
-/// The smallest report the savings read accepts.
-fn savings_report(since: &str) -> Value {
-    json!({"version": 1, "since": since, "members": [], "total": {}})
+/// The smallest report the simulation read accepts: recomputed at 5m.
+fn simulation_report(since: &str) -> Value {
+    json!({"version": 1, "since": since, "members": [], "total": {},
+        "recompute": {"intervalMs": 300_000, "estimate": true}})
 }
 
 #[test]
-fn savings_forwards_the_delivery_report_unchanged_under_report() {
+fn a_simulation_forwards_the_delivery_report_unchanged_under_report() {
     let fake = Fake::new();
     let report = json!({"version": 1, "since": "24h", "fromMs": 1, "throughMs": 2,
         "members": [{"id": "00000000-0000-4000-8000-000000000001", "name": "worker", "messages": 3,
             "measuredSaved": null, "turnsSaved": 2, "avoidedCost": {"usdMicros": null,
             "reason": "no_price", "estimate": true}}],
-        "total": {"messages": 3, "turnsSaved": 2}, "wakeMethod": {"pricing": {"origin": "built-in"}}});
-    fake.answer(SAVINGS, &report.to_string());
-    let document = body(&fake.reads(), Target::Savings(Range::Day));
+        "total": {"messages": 3, "turnsSaved": 2}, "wakeMethod": {"pricing": {"origin": "built-in"}},
+        "recompute": {"intervalMs": 300_000, "estimate": true}});
+    fake.answer(SIMULATION, &report.to_string());
+    let document = body(
+        &fake.reads(),
+        Target::Simulation(Range::Day, Interval::Five),
+    );
     assert_eq!(document["state"], "ok");
     assert_eq!(document["since"], "24h");
+    assert_eq!(document["interval"], "5m");
     assert_eq!(document["report"], report);
-    // One fixed argv: never --recompute or --flush-count.
-    assert_eq!(fake.calls(), [SAVINGS]);
+    // One fixed argv: never --flush-count.
+    assert_eq!(fake.calls(), [SIMULATION]);
 }
 
 #[test]
-fn savings_refuses_a_report_for_another_range_version_or_shape() {
-    for (since, report) in [
-        (
-            "7d",
-            json!({"version": 1, "since": "24h", "members": [], "total": {}}),
-        ),
-        (
-            "7d",
-            json!({"version": 2, "since": "7d", "members": [], "total": {}}),
-        ),
-        (
-            "7d",
-            json!({"version": 1, "since": "7d", "members": {}, "total": {}}),
-        ),
-        ("7d", json!({"version": 1, "since": "7d", "total": {}})),
-        (
-            "7d",
-            json!({"version": 1, "since": "7d", "members": [], "total": []}),
-        ),
-        ("7d", json!({"version": 1, "since": "7d", "members": []})),
+fn a_simulation_refuses_a_report_for_another_range_version_or_shape() {
+    let recompute = json!({"intervalMs": 300_000, "estimate": true});
+    for report in [
+        json!({"version": 1, "since": "24h", "members": [], "total": {}}),
+        json!({"version": 2, "since": "7d", "members": [], "total": {}}),
+        json!({"version": 1, "since": "7d", "members": {}, "total": {}}),
+        json!({"version": 1, "since": "7d", "total": {}}),
+        json!({"version": 1, "since": "7d", "members": [], "total": []}),
+        json!({"version": 1, "since": "7d", "members": []}),
     ] {
+        let mut report = report;
+        report["recompute"] = recompute.clone();
         let fake = Fake::new();
         fake.answer(
-            &format!("digest decisions --report --since {since} --json"),
+            "digest decisions --report --since 7d --recompute 5m --json",
             &report.to_string(),
         );
-        let document = body(&fake.reads(), Target::Savings(Range::Week));
+        let document = body(
+            &fake.reads(),
+            Target::Simulation(Range::Week, Interval::Five),
+        );
         assert_eq!(document["state"], "unavailable", "{report}");
         assert_eq!(document["reason"], "read_failed", "{report}");
         assert!(document.get("report").is_none());
@@ -209,19 +207,16 @@ fn savings_refuses_a_report_for_another_range_version_or_shape() {
 }
 
 #[test]
-fn usage_and_savings_of_one_range_never_share_an_answer() {
+fn usage_and_a_simulation_of_one_range_never_share_an_answer() {
     let fake = Fake::new();
     fake.answer(DIGEST, &json!({"version": 1, "since": "24h"}).to_string());
-    fake.answer(
-        SAVINGS,
-        &json!({"version": 1, "since": "24h", "members": [], "total": {}}).to_string(),
-    );
+    fake.answer(SIMULATION, &simulation_report("24h").to_string());
     let reads = fake.reads();
     let usage = body(&reads, Target::Digest(Range::Day));
-    let savings = body(&reads, Target::Savings(Range::Day));
+    let simulation = body(&reads, Target::Simulation(Range::Day, Interval::Five));
     assert!(usage["report"].get("members").is_none());
-    assert_eq!(savings["report"]["members"], json!([]));
-    assert_eq!(fake.calls(), [DIGEST, SAVINGS]);
+    assert_eq!(simulation["report"]["members"], json!([]));
+    assert_eq!(fake.calls(), [DIGEST, SIMULATION]);
 }
 
 #[test]
@@ -285,10 +280,11 @@ fn a_slow_read_is_cut_at_the_deadline_and_a_missing_executable_is_core_unavailab
     let fake = Fake::new();
     fake.answer(DIGEST, &json!({"version": 1, "since": "24h"}).to_string());
     fake.set(DIGEST, "sleep", "30");
-    fake.answer(SAVINGS, &savings_report("24h").to_string());
-    fake.set(SAVINGS, "sleep", "30");
+    fake.answer(SIMULATION, &simulation_report("24h").to_string());
+    fake.set(SIMULATION, "sleep", "30");
     let reads = fake.reads().with_wait(Duration::from_millis(600));
-    for target in [Target::Digest(Range::Day), Target::Savings(Range::Day)] {
+    let simulation = Target::Simulation(Range::Day, Interval::Five);
+    for target in [Target::Digest(Range::Day), simulation] {
         let began = Instant::now();
         assert_eq!(body(&reads, target)["reason"], "timeout", "{target:?}");
         assert!(
@@ -301,7 +297,7 @@ fn a_slow_read_is_cut_at_the_deadline_and_a_missing_executable_is_core_unavailab
         PathBuf::from("/tmp/tmt-4325-does-not-exist"),
         Arc::new(AtomicBool::new(false)),
     );
-    for target in [Target::Digest(Range::Day), Target::Savings(Range::Day)] {
+    for target in [Target::Digest(Range::Day), simulation] {
         assert_eq!(
             body(&missing, target)["reason"],
             "core_unavailable",
@@ -325,11 +321,14 @@ fn an_oversized_output_is_too_large_not_truncated() {
     fake.answer("digest usage report --since 7d --json", &huge.to_string());
     let document = body(&fake.reads(), Target::Digest(Range::Week));
     assert_eq!(document["reason"], "too_large");
-    // The savings read shares the Digest cap: a well-formed report over it is too large too.
-    let mut report = savings_report("24h");
+    // The simulation read shares the Digest cap: a well-formed report over it is too large too.
+    let mut report = simulation_report("24h");
     report["pad"] = json!("x".repeat(limits::READ_DIGEST_BYTES + 1));
-    fake.answer(SAVINGS, &report.to_string());
-    let document = body(&fake.reads(), Target::Savings(Range::Day));
+    fake.answer(SIMULATION, &report.to_string());
+    let document = body(
+        &fake.reads(),
+        Target::Simulation(Range::Day, Interval::Five),
+    );
     assert_eq!(document["state"], "unavailable");
     assert_eq!(document["reason"], "too_large");
     assert!(document.get("report").is_none());
@@ -506,19 +505,15 @@ fn the_vector_bounds_are_the_door_bounds() {
     assert_eq!(bounds["limitsBytes"], limits::READ_LIMITS_BYTES);
 }
 
-/// The simulation read runs one fixed argv per route, with the configured flush count, and keeps
-/// its own slot: the measured savings read of the same range is a separate read (#7347).
+/// The simulation read runs one fixed argv per route, with the configured flush count, and each
+/// interval keeps its own slot (#7347).
 #[test]
-fn a_simulation_recomputes_only_its_named_interval_beside_the_measured_savings() {
+fn a_simulation_recomputes_only_its_named_interval() {
     let fake = Fake::new();
     let report = |interval_ms: u64| {
         json!({"version": 1, "since": "24h", "members": [], "total": {},
             "recompute": {"intervalMs": interval_ms, "estimate": true}})
     };
-    fake.answer(
-        "digest decisions --report --since 24h --json",
-        &json!({"version": 1, "since": "24h", "members": [], "total": {}}).to_string(),
-    );
     for interval in Interval::ALL {
         fake.answer(
             &format!(
@@ -529,9 +524,6 @@ fn a_simulation_recomputes_only_its_named_interval_beside_the_measured_savings()
         );
     }
     let reads = fake.reads();
-    let measured = body(&reads, Target::Savings(Range::Day));
-    assert_eq!(measured["state"], "ok");
-    assert!(measured.get("interval").is_none());
     for interval in Interval::ALL {
         let simulated = body(&reads, Target::Simulation(Range::Day, interval));
         assert_eq!(simulated["state"], "ok", "{simulated}");
@@ -542,12 +534,12 @@ fn a_simulation_recomputes_only_its_named_interval_beside_the_measured_savings()
         );
     }
     let calls = fake.calls();
-    assert_eq!(calls.len(), 1 + Interval::ALL.len(), "{calls:?}");
+    assert_eq!(calls.len(), Interval::ALL.len(), "{calls:?}");
     assert!(
         calls.iter().all(|call| !call.contains("--flush-count")),
         "{calls:?}"
     );
     // A finished answer is reused for its own route only.
     body(&reads, Target::Simulation(Range::Day, Interval::Five));
-    assert_eq!(fake.calls().len(), 1 + Interval::ALL.len());
+    assert_eq!(fake.calls().len(), Interval::ALL.len());
 }
