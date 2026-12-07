@@ -296,6 +296,14 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 						}
 						return nil, nil
 					},
+					// Native's status answers Offline for a proved loss and
+					// reads nothing more: no listing follows it.
+					listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+						if tc.wantQueued {
+							t.Fatal("a proved loss was followed by a listing")
+						}
+						return core.EndpointProbe{}, nil
+					},
 					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
 						t.Fatal("unavailable runtime received input")
 						return talkPaste{Outcome: ports.DeliveryNotStarted}, nil
@@ -1289,7 +1297,7 @@ func TestTalkResolutionTouchesOnlyAnActiveBinding(t *testing.T) {
 			var writes []string
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
 			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}}}
-			resolved, failure := app.resolveTalkRecipient(t.Context(), *recipient, &binding, talkAvailability{probe: tc.probe})
+			resolved, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, &binding, talkAvailability{probe: tc.probe})
 			if failure != nil || resolved == nil || resolved.ID != binding.ID {
 				t.Fatalf("resolved %+v, failure %+v", resolved, failure)
 			}
@@ -1299,6 +1307,50 @@ func TestTalkResolutionTouchesOnlyAnActiveBinding(t *testing.T) {
 			}
 			if !reflect.DeepEqual(writes, want) {
 				t.Fatalf("writes = %v, want %v", writes, want)
+			}
+		})
+	}
+}
+
+// The listing showed the pane active, but the write re-reads the row: a
+// recipient removed or rebound in between is refused from the committed
+// state before the delay and the store (native target.rs :148-167, with
+// talk's hint for a saved identity, preparation.rs :82-95).
+func TestTalkResolutionRefusesATargetLostSinceTheListing(t *testing.T) {
+	records, recipient, _ := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	marker := binding.Marker(*recipient)
+	listed := talkAvailability{probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}}
+	rebound := binding
+	rebound.ID, rebound.PaneID = "newer-binding", "%9"
+	for _, tc := range []struct {
+		name       string
+		identities ports.IdentityRepo
+		row        core.Binding
+		want       *output.Failure
+	}{
+		{"rebound", records.records, rebound, &output.Failure{Code: "NAME_NOT_FOUND", Status: 3,
+			Message: "Identity 'Worker' is not active.",
+			Suggestion: "A saved identity without an active pane receives plain `" + flavor.Binary +
+				" talk <identity> <message>` through its inbox; run the command again."}},
+		{"removed", identityRepoFake{byID: map[core.IdentityID]*core.Identity{}}, binding,
+			&output.Failure{Code: "NAME_NOT_FOUND", Status: 3, Message: "Identity 'Worker' was not found."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes []string
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: tc.row, writes: &writes}}
+			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: tc.identities, bindings: repo}}}
+			resolved, failure := app.resolveTalkRecipient(t.Context(), "Worker", *recipient, &binding, listed)
+			if resolved != nil || !reflect.DeepEqual(failure, tc.want) {
+				t.Fatalf("resolved %+v, failure %+v, want %+v", resolved, failure, tc.want)
+			}
+			if len(writes) != 0 {
+				t.Fatalf("a newer row was written for an older observation: %v", writes)
 			}
 		})
 	}

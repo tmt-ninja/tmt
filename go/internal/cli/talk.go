@@ -570,7 +570,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		}
 		if !availability.offline {
 			var failure *output.Failure
-			if binding, failure = app.resolveTalkRecipient(ctx, *recipient, binding, availability); failure != nil {
+			if binding, failure = app.resolveTalkRecipient(ctx, plan.target, *recipient, binding, availability); failure != nil {
 				return failure
 			}
 		}
