@@ -2234,6 +2234,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     reachable panes). To do when `tmuxtest.TraceWrapper` is on poc/go: the
     four cases in TestCheckOfAGonePaneMatchesNative with each arm's own
     list asserted and any excess or shortfall labelled.
+  - [ ] Open, owner go-2 (go-1's read of e60e1c7512): for a dead server
+    `ProbeBindings` returns Dead and drops the tmux command error
+    (`adapters/tmux/binding.go` :195-203, missing socket and ESRCH), so
+    `check` cannot render native's classified tmux failure there from the
+    error alone. To settle with the diagnostic commit that follows
+    `recipientEndpointFailure`.
 
 ## go-3 (cli, output)
 
