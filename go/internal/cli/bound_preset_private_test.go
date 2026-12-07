@@ -73,7 +73,7 @@ func TestBoundSeatPresetMatchesNative(t *testing.T) {
 const fakeClaudeSession = "55555555-5555-4555-8555-555555555555"
 
 type boundSeatPreset struct {
-	Run, Preset, Resume, ResumeArgs, ResumeEnv string
+	Run, Preset, State, Resume, ResumeArgs, ResumeEnv string
 }
 
 // presetCoordinates matches the per-run values a launch preset records.
@@ -104,7 +104,7 @@ func boundSeatPresetOutcome(t *testing.T, ctx context.Context, executable, rootK
 		t.Fatal(err)
 	}
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
-		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE_MODEL=sonnet",
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE_MODEL=sonnet", "TMT_FAKE_CLAUDE_WRAPPED=1",
 		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
 	panePath, err := providerblock.Guard(fakes + ":" + bin + ":" + clitest.ToolPath)
 	if err != nil {
@@ -175,7 +175,18 @@ IFS= read -r keep
 	var document sql.NullString
 	_ = db.QueryRowContext(ctx, `SELECT m.value FROM identity_metadata m JOIN identities i ON i.id = m.identity_id
 		WHERE i.canonical_name = 'preset' AND m.key = 'resume.launch'`).Scan(&document)
+	// The binding and remembered session the preset associates with, as
+	// run-harness.e2e.test.ts:507-531 dumps them on failure.
+	var state, transition, observed, remembered, harness sql.NullString
+	var owned bool
+	_ = db.QueryRowContext(ctx, `SELECT b.runtime_state, b.last_transition, b.observed_provider_session_id,
+		b.launch_owner_pid IS NOT NULL FROM bindings b JOIN identities i ON i.id = b.identity_id
+		WHERE i.canonical_name = 'preset'`).Scan(&state, &transition, &observed, &owned)
+	_ = db.QueryRowContext(ctx, `SELECT p.remembered_harness, p.provider_session_id FROM identity_session_preferences p
+		JOIN identities i ON i.id = p.identity_id WHERE i.canonical_name = 'preset'`).Scan(&harness, &remembered)
 	_ = db.Close()
+	outcome.State = "state=" + state.String + " last=" + transition.String + " observed=" + observed.String +
+		" owner=" + map[bool]string{true: "set", false: "none"}[owned] + " remembered=" + harness.String + "/" + remembered.String
 	outcome.Preset = document.String
 	if document.Valid {
 		// The stored document is native serde's compact JSON.

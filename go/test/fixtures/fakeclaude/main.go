@@ -37,7 +37,9 @@ func run() error {
 		return errors.New("Claude callback fixture requires a pinned test executable and private roots")
 	}
 	launch := digestLaunch(os.Args[1:], binary)
-	if launch == "" {
+	// Opt in with TMT_FAKE_CLAUDE_WRAPPED when an exec wrapper launches this
+	// fake: such a launch has no Digest hooks, so the Digest steps are unused.
+	if launch == "" && os.Getenv("TMT_FAKE_CLAUDE_WRAPPED") == "" {
 		return errors.New("missing exact Digest launch argument")
 	}
 	// Opt in with TMT_FAKE_CLAUDE_HOOK_EXECUTABLE to run the hooks through
