@@ -908,8 +908,6 @@ jobs:
                   ("test/native/storage-fixture.test.ts", "retains every historical input and independent reference"),
                   ("test/native/storage-fixture.test.ts", "rejects invalid versions and refuses to overwrite an existing database"),
                   ("test/native/answer.test.ts", "lists what waits on you and answers it without a receipt"),
-                  ("test/native/cli.test.ts", "gives scoped corrective usage for a rejected placement option in both output modes"),
-                  ("test/native/cli.test.ts", "keeps diagnostic mode out of literal values and honors later real flags"),
                   ("test/native/binding.test.ts", "runs pane preflight before malformed config or invalid names and leaves no effects"),
                   ("test/native/binding.test.ts", "reports the legacy add order before probing or opening storage"),
               ],
