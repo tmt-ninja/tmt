@@ -65,6 +65,7 @@ jobs:
           # The trial binary Ben runs against his native root before merge.
           go vet -tags nativecompat,trial ./...
           sh scripts/check-schema-copy.sh
+          node --test scripts/colab-parity-identities.test.mjs
           echo "check: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: tmux
         run: |
@@ -280,29 +281,32 @@ jobs:
           path: go/dist/
           retention-days: 14
 
-  typescript-parity:
+  typescript-parity-leg:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # One job per TypeScript suite, each on both executables, so the growing
-    # selection stays inside the timeout. The selection list is unchanged.
+    # Each leg builds the pinned local image and runs one unchanged suite/arm pair.
     strategy:
       fail-fast: false
       matrix:
         suite: [native, e2e]
+        arm: [native, go]
     env:
       CGO_ENABLED: '0'
       PARITY_SUITE: ${{ matrix.suite }}
+      PARITY_ARM: ${{ matrix.arm }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-go@v5
+        if: matrix.arm == 'go'
         with:
           go-version-file: go/go.mod
           cache: false
       - *parity-workspace-version
       - name: Build the replacement CLI
+        if: matrix.arm == 'go'
         run: |
           start=$(date +%s)
           trap 'echo "compile (Go CLI and storage probe): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
@@ -318,8 +322,12 @@ jobs:
           start=$(date +%s)
           trap 'echo "compile and fixture (native E2E image): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
           docker build --tag "$image" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+          docker build --target native-tests --tag "$image-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+          docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$image" "$image-native" >> "$GITHUB_STEP_SUMMARY"
       - name: Give the Go arm the native Ops companion
+        if: matrix.arm == 'go'
         working-directory: .
         run: |
           start=$(date +%s)
@@ -333,6 +341,7 @@ jobs:
           docker rm "$container" >/dev/null
           test -x "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
       - name: Verify mixed Go and native SQLite
+        if: matrix.arm == 'go'
         working-directory: .
         shell: bash
         run: |
@@ -345,8 +354,6 @@ jobs:
           peer_source="$GITHUB_WORKSPACE/go/internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs"
           mkdir -p "$peer_dir"
 
-          # Reuse the native-tests stage of the image built immediately above.
-          docker build --target native-tests --tag "$image" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
           python3 - "$image" "$peer_source" "$peer_dir" <<'PY'
           import json
           import subprocess
@@ -410,6 +417,7 @@ jobs:
               raise SystemExit(f"Mixed SQLite test must run and pass exactly once; got {terminal}")
           PY
       - name: Build the native storage probe
+        if: matrix.arm == 'native'
         working-directory: .
         run: |
           start=$(date +%s)
@@ -444,21 +452,27 @@ jobs:
           # The suites run as root in the container and the driver trust rule
           # (owned by the caller, not writable by others) reads this copy through
           # /parity-bin, so it is installed root-owned like the native arm's.
-          sudo install -o 0 -g 0 -m 0755 "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
+          if [ "$PARITY_ARM" = go ]; then
+            sudo install -o 0 -g 0 -m 0755 "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
+          fi
       - uses: actions/setup-node@v4
+        if: matrix.suite == 'native'
         with:
           node-version: 26.14.0
       - name: Prepare the pinned fixture toolchain
+        if: matrix.suite == 'native'
         working-directory: .
         run: |
           set -euo pipefail
           rustup toolchain install 1.97.0 --profile minimal
           printf 'RUSTUP_TOOLCHAIN=1.97.0\n' >> "$GITHUB_ENV"
       - name: Inject the synthetic alpha installation fixture
+        if: matrix.suite == 'native'
         uses: ./.github/actions/inject-release-version
         with:
           product: cli
       - name: Build the synthetic alpha CLI in the native test image
+        if: matrix.suite == 'native'
         working-directory: .
         run: |
           start=$(date +%s)
@@ -477,11 +491,13 @@ jobs:
               cp target/debug/tmt /fixtures/
             ' fixture "$expected"
       - name: Verify the synthetic alpha fixture source gate
+        if: matrix.suite == 'native'
         uses: ./.github/actions/inject-release-version
         with:
           product: cli
           phase: verify
       - name: Restore development sources and expose offline Cargo metadata inputs
+        if: matrix.suite == 'native'
         working-directory: .
         run: |
           set -euo pipefail
@@ -490,12 +506,13 @@ jobs:
           cargo_path=$(rustup which cargo)
           printf 'PARITY_RUST_TOOLCHAIN=%s\n' "$(dirname "$(dirname "$cargo_path")")" >> "$GITHUB_ENV"
           printf 'PARITY_CARGO_REGISTRY=%s\n' "${CARGO_HOME:-$HOME/.cargo}/registry" >> "$GITHUB_ENV"
-      - name: Run unchanged TypeScript cases on both executables
+      - name: Run unchanged TypeScript cases on the selected executable
         working-directory: .
         run: |
           start=$(date +%s)
-          trap 'echo "test (TypeScript both arms): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "test (TypeScript selected arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           python3 - <<'PY'
+          import hashlib
           import json
           import os
           import re
@@ -1477,90 +1494,115 @@ jobs:
           reports = root / "reports"
           image = f"tmt-go-parity:{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
           runtimes = {"native": "/workspace/rust/target/debug/tmt", "go": "/parity-bin/tmt"}
-          # The image's own PATH, with the mounted cargo in front of it.
-          image_env = subprocess.check_output(
-              ["docker", "image", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", image], text=True)
-          image_path = next(line[5:] for line in image_env.splitlines() if line.startswith("PATH="))
-          rows = ["| Runtime | Suite | Passed | Selected |", "| --- | --- | ---: | ---: |"]
-          failed = False
-          for runtime, executable in runtimes.items():
-              descriptor = json.dumps({"executable": executable, "args": []})
-              storage_probe = json.dumps({"executable": f"/parity-bin/storage-probe-{runtime}", "args": []})
-              for suite, selected in cases.items():
-                  if suite != os.environ["PARITY_SUITE"]:
-                      continue
-                  name = f"{runtime}-{suite}"
-                  files = sorted({file for file, _ in selected})
-                  pattern = "(?:" + "|".join(re.escape(title).replace(r"\ ", " ") for _, title in selected) + ")$"
-                  log = reports / f"{name}.log"
-                  report_file = reports / f"{name}.json"
-                  print(f"Running {name}: {len(selected)} selected cases", flush=True)
-                  native_options = []
-                  command = ["pnpm"]
-                  if suite == "native":
-                      # The runner owns the bind mount. Give the container
-                      # write access to this report file via the runner's group.
-                      report_file.touch(exist_ok=False)
-                      report_file.chmod(0o660)
-                      # Root owns the disposable fixture trees, but must obey
-                      # their chmod denials. Installation also reads the
-                      # reviewed workspace version through Cargo metadata.
-                      native_options = [
-                          "--cap-drop", "DAC_OVERRIDE", "--cap-drop", "DAC_READ_SEARCH",
-                          "--group-add", str(report_file.stat().st_gid),
-                          "--mount", f"type=bind,source={os.environ['PARITY_RUST_TOOLCHAIN']},target=/parity-rust,readonly",
-                          "--mount", f"type=bind,source={os.environ['PARITY_CARGO_REGISTRY']},target=/parity-cargo/registry,readonly",
-                          "--env", "CARGO_HOME=/parity-cargo",
-                          "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture'},target=/workspace/rust/target/debug/native-release-fixture,readonly",
-                          "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-digest'},target=/workspace/rust/target/debug/tmt-digest,readonly",
-                      ]
-                      command = ["sh", "-eu", "-c", 'export PATH="/parity-rust/bin:$PATH"; exec pnpm "$@"', "parity"]
-                  with log.open("w") as stream:
-                      result = subprocess.run([
-                          "docker", "run", "--rm", "--init", "--network", "none",
-                          *native_options,
-                          "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
-                          "--mount", f"type=bind,source={reports},target=/parity-reports",
-                          "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
-                          # The native arm's CLI release companion (createArtifact reads it beside
-                          # target/debug/tmt) and extension-upgrade-proof's recording delegate.
-                          "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture' / 'tmt-driver-herdr'},target=/workspace/rust/target/debug/tmt-driver-herdr,readonly",
-                          "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/rust/target/debug/examples/recording-cli-fixture,readonly",
-                          "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
-                          # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
-                          "--env", "TMT_PERFORMANCE_BASELINE=1",
-                          "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",
-                          "--workdir", project, image, "env", "-u", "TMUX", "-u", "TMUX_PANE",
-                          *command, "exec", "vp", "test", "run", "--config", f"test/{suite}/vitest.config.ts",
-                          *files, "-t", pattern, "--reporter=json", f"--outputFile=/parity-reports/{name}.json",
-                      ], stdout=stream, stderr=subprocess.STDOUT)
-                  try:
-                      report = json.loads(report_file.read_text())
-                      counts, ok = measure(report, selected)
-                      (reports / f"{name}-selected.json").write_text(json.dumps(counts, indent=2) + "\n")
-                      passed = counts["numPassedTests"]
-                  except (OSError, ValueError, KeyError, TypeError) as error:
-                      print(f"{name} report unavailable: {error}", flush=True)
-                      passed, ok = "unavailable", False
-                  rows.append(f"| {runtime} | {suite} | {passed} | {len(selected)} |")
-                  if result.returncode != 0 or not ok:
-                      failed = True
-                      print(f"{name} failed (container exit {result.returncode})", flush=True)
-                      print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), flush=True)
+          runtime = os.environ["PARITY_ARM"]
+          suite = os.environ["PARITY_SUITE"]
+          executable = runtimes[runtime]
+          selected = cases[suite]
+          if not selected:
+              raise SystemExit("Empty TypeScript selection")
+          descriptor = json.dumps({"executable": executable, "args": []})
+          storage_probe = json.dumps({"executable": f"/parity-bin/storage-probe-{runtime}", "args": []})
+          name = f"{runtime}-{suite}"
+          files = sorted({file for file, _ in selected})
+          pattern = "(?:" + "|".join(re.escape(title).replace(r"\ ", " ") for _, title in selected) + ")$"
+          log = reports / f"{name}.log"
+          report_file = reports / f"{name}.json"
+          print(f"Running {name}: {len(selected)} selected cases", flush=True)
+          native_options = []
+          command = ["pnpm"]
+          if suite == "native":
+              # The runner owns the bind mount. Give the container
+              # write access to this report file via the runner's group.
+              report_file.touch(exist_ok=False)
+              report_file.chmod(0o660)
+              # Root owns the disposable fixture trees, but must obey
+              # their chmod denials. Installation also reads the
+              # reviewed workspace version through Cargo metadata.
+              native_options = [
+                  "--cap-drop", "DAC_OVERRIDE", "--cap-drop", "DAC_READ_SEARCH",
+                  "--group-add", str(report_file.stat().st_gid),
+                  "--mount", f"type=bind,source={os.environ['PARITY_RUST_TOOLCHAIN']},target=/parity-rust,readonly",
+                  "--mount", f"type=bind,source={os.environ['PARITY_CARGO_REGISTRY']},target=/parity-cargo/registry,readonly",
+                  "--env", "CARGO_HOME=/parity-cargo",
+                  "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture'},target=/workspace/rust/target/debug/native-release-fixture,readonly",
+                  "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-digest'},target=/workspace/rust/target/debug/tmt-digest,readonly",
+              ]
+              command = ["sh", "-eu", "-c", 'export PATH="/parity-rust/bin:$PATH"; exec pnpm "$@"', "parity"]
+          with log.open("w") as stream:
+              result = subprocess.run([
+                  "docker", "run", "--rm", "--init", "--network", "none",
+                  *native_options,
+                  "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
+                  "--mount", f"type=bind,source={reports},target=/parity-reports",
+                  "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
+                  # The native arm's CLI release companion (createArtifact reads it beside
+                  # target/debug/tmt) and extension-upgrade-proof's recording delegate.
+                  "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture' / 'tmt-driver-herdr'},target=/workspace/rust/target/debug/tmt-driver-herdr,readonly",
+                  "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/rust/target/debug/examples/recording-cli-fixture,readonly",
+                  "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
+                  # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
+                  "--env", "TMT_PERFORMANCE_BASELINE=1",
+                  "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",
+                  "--workdir", project, image, "env", "-u", "TMUX", "-u", "TMUX_PANE",
+                  *command, "exec", "vp", "test", "run", "--config", f"test/{suite}/vitest.config.ts",
+                  *files, "-t", pattern, "--reporter=json", f"--outputFile=/parity-reports/{name}.json",
+              ], stdout=stream, stderr=subprocess.STDOUT)
+          try:
+              report = json.loads(report_file.read_text())
+              counts, ok = measure(report, selected)
+              (reports / f"{name}-selected.json").write_text(json.dumps(counts, indent=2) + "\n")
+              passed = counts["numPassedTests"]
+          except (OSError, ValueError, KeyError, TypeError) as error:
+              print(f"{name} report unavailable: {error}", flush=True)
+              passed, ok = "unavailable", False
+          if result.returncode != 0 or not ok:
+              print(f"{name} failed (container exit {result.returncode})", flush=True)
+              print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), flush=True)
+              raise SystemExit(1)
+          proof = {
+              "sha": os.environ["GITHUB_SHA"], "runId": os.environ["GITHUB_RUN_ID"],
+              "suite": suite, "arm": runtime, "exitCode": result.returncode,
+              "manifestSha256": hashlib.sha256(json.dumps(sorted(selected)).encode()).hexdigest(),
+              "selected": len(selected), "passed": passed,
+          }
+          (reports / "typescript-proof.json").write_text(json.dumps(proof) + "\n")
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-              summary.write(f"## TypeScript executable parity ({os.environ['PARITY_SUITE']})\n\n" + "\n".join(rows) + "\n")
-          raise SystemExit(1 if failed else 0)
+              print(f"TypeScript {name}: {passed}/{len(selected)} exact cases passed.", file=summary)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: typescript-executable-parity-${{ matrix.suite }}
+          name: typescript-executable-parity-${{ matrix.suite }}-${{ matrix.arm }}
+          overwrite: true
           path: ${{ runner.temp }}/tmt-go-parity/reports/
           if-no-files-found: warn
-  colab-parity:
+
+  typescript-parity:
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    needs: typescript-parity-leg
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require every typescript matrix leg to pass
+        env:
+          LEG_RESULT: ${{ needs.typescript-parity-leg.result }}
+        run: test "$LEG_RESULT" = success
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: typescript-executable-parity-*
+          path: ${{ runner.temp }}/parity-proofs
+      - name: Verify all typescript parity evidence
+        if: always()
+        run: node scripts/verify-parity-legs.mjs typescript "$RUNNER_TEMP/parity-proofs"
+
+  colab-parity-leg:
     # Colab through tmt-go (Phase 2, GUI). The native Colab real-binary acceptance runs on
-    # both arms: the native bin dir, and a dir holding the Go tmt beside the same native
-    # tmt-remote, tmt-colab and provider fixture. tmt-colab and tmt-remote reach Core only
+    # both arms, using companions from the same Cargo package selection. Only the
+    # selected Core executable is available to the harness. tmt-colab and tmt-remote reach Core only
     # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
     # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
     # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
@@ -1571,16 +1613,20 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
+        arm: [native, go]
     env:
       CGO_ENABLED: '0'
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_INCREMENTAL: 0
+      PARITY_ARM: ${{ matrix.arm }}
+      PARITY_SHARD: ${{ matrix.shard }}
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-go@v5
+        if: matrix.arm == 'go'
         with:
           go-version-file: go/go.mod
           cache: false
@@ -1610,15 +1656,16 @@ jobs:
           workspaces: rust
           shared-key: native-rust
           save-if: false
-      - name: Build the native executables and provider fixture
+      - name: Build the same native package set on both arms
         working-directory: .
         run: |
           start=$(date +%s)
-          trap 'echo "compile and fixture (Colab native arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "compile and fixture (Colab native packages): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
       - *parity-workspace-version
-      - name: Assemble the Go arm beside the same native companions
+      - name: Assemble the Go arm and remove the native CLI
+        if: matrix.arm == 'go'
         shell: bash
         run: |
           start=$(date +%s)
@@ -1631,15 +1678,31 @@ jobs:
           test "$("$arm/tmt" --version)" = "$PARITY_CLI_VERSION"
           cp "$native/tmt-remote" "$native/tmt-colab" "$arm/"
           cp "$native/examples/provider-script-fixture" "$arm/examples/"
-          sha256sum "$native/tmt" "$arm/tmt" "$arm/tmt-remote" "$arm/tmt-colab" "$arm/examples/provider-script-fixture" | tee "$RUNNER_TEMP/colab-parity/reports/binaries.sha256"
-      - name: Run this Colab acceptance shard on both arms
+          # The Rust cache restore and Cargo builds are already finished.
+          rm -f "$native/tmt"
+      - name: Verify the selected Colab executable set
+        run: |
+          base="$RUNNER_TEMP/colab-parity"
+          native="$GITHUB_WORKSPACE/rust/target/debug"
+          if [ "$PARITY_ARM" = native ]; then
+            dir="$native"
+          else
+            if [ -e "$native/tmt" ] || [ -L "$native/tmt" ]; then
+              echo "Native CLI is still present on the Go Colab arm." >&2
+              exit 1
+            fi
+            dir="$base/go-bin"
+          fi
+          test "$("$dir/tmt" --version)" = "$PARITY_CLI_VERSION"
+          mkdir -p "$base/reports"
+          (cd "$dir" && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$base/reports/binaries.sha256"
+      - name: Run this Colab acceptance shard on the selected arm
         working-directory: typescript
         shell: bash
         run: |
           start=$(date +%s)
-          trap 'echo "test (Colab both arms): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          # Actions runs bash with -e: a failing arm must not end the step before
-          # its evidence lines and the other arm run, so the arm's status is captured.
+          trap 'echo "test (Colab selected arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          # Record the selected child's status before rendering any report.
           set -uo pipefail
           read -r -a specs <<< "$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"
           if [ "${#specs[@]}" -eq 0 ]; then
@@ -1647,44 +1710,90 @@ jobs:
             exit 1
           fi
           base="$RUNNER_TEMP/colab-parity"
+          evidence="$GITHUB_WORKSPACE/go/scripts/colab-parity-identities.mjs"
+          mkdir -p "$base"
+          discovery_start=$(date +%s)
+          if ! PLAYWRIGHT_JSON_OUTPUT_FILE="$base/discovery.json" \
+            env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
+            --list --forbid-only --reporter=json > "$base/discovery.log" 2>&1 ||
+            ! node "$evidence" plan "$base/discovery.json" ${{ matrix.shard }} > "$base/identity-plan.json"; then
+            echo "Could not establish the exact Colab acceptance inventory." >&2
+            exit 1
+          fi
+          echo "Colab discovery and plan: $(( $(date +%s) - discovery_start ))s" >> "$GITHUB_STEP_SUMMARY"
           rows="| Arm | Passed | Failed | Flaky | Skipped |"$'\n'"| --- | ---: | ---: | ---: | ---: |"
           failed=0
-          for arm in native go; do
-            if [ "$arm" = native ]; then dir="$GITHUB_WORKSPACE/rust/target/debug"; else dir="$base/go-bin"; fi
-            # Raw Playwright output stays private, as in colab-browser.yml; only the
-            # report script's outcome rows are published.
-            private="$base/$arm/colab-acceptance-private"
-            mkdir -p "$private"
-            echo "Running the $arm arm from $dir"
-            # Browser stderr (DEBUG=pw:browser) can carry capability URLs, so it
-            # stays in the private file; the public log gets the other URL-free stderr lines
-            # and only URL-free crash signatures (#7402).
-            TMT_ACCEPTANCE_BIN_DIR="$dir" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" DEBUG=pw:browser \
-              env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
-              --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}" 2> "$private/stderr.log" \
-              && status=0 || status=$?
-            grep -v -e 'pw:browser' -e '://' "$private/stderr.log" >&2 || true
-            grep -i -E 'received signal|out of memory|oom|target crashed|renderer.*(gone|crash)|page crashed' "$private/stderr.log" \
-              | sed -E 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]]*#<url>#g' | head -20 | sed "s/^/#7402 $arm browser: /" || true
-            row="$(node -e 'const s=require(process.argv[1]).stats;console.log(`${s.expected} | ${s.unexpected} | ${s.flaky} | ${s.skipped}`)' "$private/results.json" 2>/dev/null || echo "unavailable | - | - | -")"
-            rows+=$'\n'"| $arm | $row |"
-            (cd "$GITHUB_WORKSPACE" && RUNNER_TEMP="$base/$arm" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" \
-              node typescript/scripts/colab-acceptance-report.mjs) || echo "$arm report unavailable"
-            if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
-            # #7402 memory evidence per arm: this job's cgroup limit and running
-            # peak, host memory, and any kernel OOM kill (no page content).
-            cg="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
-            echo "#7402 $arm arm: memory.max=$(cat "$cg/memory.max" 2>/dev/null || echo n/a) memory.peak=$(cat "$cg/memory.peak" 2>/dev/null || echo n/a) cgroup=$cg"
-            free -m | sed "s/^/#7402 $arm free: /"
-            sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -5 | sed "s/^/#7402 $arm kernel: /" || true
-          done
+          arm="$PARITY_ARM"
+          if [ "$arm" = native ]; then dir="$GITHUB_WORKSPACE/rust/target/debug"; else dir="$base/go-bin"; fi
+          # Raw Playwright output stays private, as in colab-browser.yml; only the
+          # report script's outcome rows are published.
+          private="$base/$arm/colab-acceptance-private"
+          mkdir -p "$private"
+          echo "Running the $arm arm from $dir"
+          rm -f "$private/results.json" || exit 1
+          printf '{"state":"running"}\n' > "$private/execution.json" || exit 1
+          # Browser stderr (DEBUG=pw:browser) can carry capability URLs, so it
+          # stays in the private file; the public log gets the other URL-free stderr lines
+          # and only URL-free crash signatures (#7402).
+          TMT_ACCEPTANCE_BIN_DIR="$dir" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" DEBUG=pw:browser \
+            env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
+            --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}" 2> "$private/stderr.log" \
+            && status=0 || status=$?
+          if ! printf '{"state":"completed","exitCode":%s}\n' "$status" > "$private/execution.tmp" ||
+            ! mv "$private/execution.tmp" "$private/execution.json"; then
+            echo "$arm arm could not record its terminal status." >&2
+            failed=1
+          fi
+          grep -v -e 'pw:browser' -e '://' "$private/stderr.log" >&2 || true
+          grep -i -E 'received signal|out of memory|oom|target crashed|renderer.*(gone|crash)|page crashed' "$private/stderr.log" \
+            | sed -E 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]]*#<url>#g' | head -20 | sed "s/^/#7402 $arm browser: /" || true
+          row="$(node -e 'const s=require(process.argv[1]).stats;console.log(`${s.expected} | ${s.unexpected} | ${s.flaky} | ${s.skipped}`)' "$private/results.json" 2>/dev/null || echo "unavailable | - | - | -")"
+          rows+=$'\n'"| $arm | $row |"
+          (cd "$GITHUB_WORKSPACE" && RUNNER_TEMP="$base/$arm" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" \
+            node typescript/scripts/colab-acceptance-report.mjs) || echo "$arm report unavailable"
+          proof="$base/reports/$arm-identity-proof.json"
+          if node "$evidence" verify "$base/identity-plan.json" "$private/results.json" "$private/execution.json" > "$proof.tmp"; then
+            mv "$proof.tmp" "$proof" || failed=1
+          else
+            failed=1
+          fi
+          if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
+          # #7402 memory evidence per arm: this job's cgroup limit and running
+          # peak, host memory, and any kernel OOM kill (no page content).
+          cg="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
+          echo "#7402 $arm arm: memory.max=$(cat "$cg/memory.max" 2>/dev/null || echo n/a) memory.peak=$(cat "$cg/memory.peak" 2>/dev/null || echo n/a) cgroup=$cg"
+          free -m | sed "s/^/#7402 $arm free: /"
+          sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -5 | sed "s/^/#7402 $arm kernel: /" || true
           printf '## Colab acceptance parity, shard ${{ matrix.shard }}/4\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: colab-parity-${{ matrix.shard }}
+          name: colab-parity-proof-${{ matrix.shard }}-${{ matrix.arm }}
+          overwrite: true
           path: |
             ${{ runner.temp }}/colab-parity/reports/
             ${{ runner.temp }}/colab-parity/*/colab-acceptance-results/
           if-no-files-found: warn
+
+  colab-parity:
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    needs: colab-parity-leg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require every colab matrix leg to pass
+        env:
+          LEG_RESULT: ${{ needs.colab-parity-leg.result }}
+        run: test "$LEG_RESULT" = success
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: colab-parity-proof-*
+          path: ${{ runner.temp }}/parity-proofs
+      - name: Verify all colab parity evidence
+        if: always()
+        run: node scripts/verify-parity-legs.mjs colab "$RUNNER_TEMP/parity-proofs"

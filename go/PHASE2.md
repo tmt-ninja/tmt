@@ -262,6 +262,9 @@ Done condition:
 Never loosen a bound or an assertion to meet a time, and never count a
 skipped test as coverage.
 
+When main changes Colab acceptance cases, inspect Playwright discovery before updating
+the pinned counts in `go/scripts/colab-parity-identities.mjs`.
+
 Current practices reviewed **2026-12-07**:
 
 | Practice | Decision and reason | Source |
