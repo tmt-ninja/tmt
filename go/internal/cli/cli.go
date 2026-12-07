@@ -257,6 +257,13 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		var failure *output.Failure
 		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 		if failure != nil {
+			if identityBeforeDiscovery(invocation.path) {
+				// Native identity_context::required runs before
+				// ConfigPaths::discover for these families.
+				if _, required := app.caller.selectIdentity(ctx, invocation); required != nil {
+					return publish(stdout, stderr, required, invocation.json)
+				}
+			}
 			return publish(stdout, stderr, rootDiscoveryFailure(invocation.path, failure), invocation.json)
 		}
 	} else {

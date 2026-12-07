@@ -75,6 +75,12 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 		{"result", "11111111-1111-4111-8111-111111111111", "--json"},
 		{"notes", "path", "--json"},
 		{"role", "show", "--json"},
+		// An explicit identity passes identity_context::required, so these
+		// reach each family's own discovery failure.
+		{"x", "ls", "--identity", "Someone", "--json"},
+		{"inbox", "--identity", "Someone", "--json"},
+		{"notes", "path", "--identity", "Someone", "--json"},
+		{"role", "show", "--identity", "Someone", "--json"},
 		{"preamble", "show", "--json"},
 		{"tick", "status", "--json"},
 		{"orch", "--json"},

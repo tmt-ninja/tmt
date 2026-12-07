@@ -63,3 +63,25 @@ func rootDiscoveryFailure(path []string, failure *output.Failure) *output.Failur
 	}
 	return failure
 }
+
+// identityBeforeDiscovery names the families whose native command requires an
+// identity (identity_context::required: --identity or a verified caller pane)
+// before it discovers the root: exchange_command.rs run and listen.rs:149,
+// answer_command.rs:120 (inbox, answer), notes_command.rs:36 and
+// profile_command.rs:137 (role show and clear; role set reads its input
+// first, so it keeps the discovery failure).
+func identityBeforeDiscovery(path []string) bool {
+	sub := ""
+	if len(path) > 1 {
+		sub = path[1]
+	}
+	switch path[0] {
+	case "x":
+		return sub != "flow"
+	case "inbox", "answer", "notes":
+		return true
+	case "role":
+		return sub != "set"
+	}
+	return false
+}
