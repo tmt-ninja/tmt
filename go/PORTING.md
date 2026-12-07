@@ -2199,8 +2199,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   run_foreground.go) so an isolated member's hooks stay on TMT_GO_HOME.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
-  Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only).
+  Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only); go-3 added it as `TestRunBarePiMatchesNative` (12-07), to tick once green on both arms.
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+  Launch-pair audit (go-3, 12-07; driver x host, private pairs against
+  native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
+  (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in
+  host: Claude and Codex callbacks (hook_builtin_*), Pi and Codex
+  (run_pty_test), Agy (run_agy_managed --host pty) and plain/basic
+  (run_pty_plain). herdr: only Claude launches are paired (run_external:
+  run, plain program, resume); Codex, Pi and Agy callbacks are paired but
+  their `tmt run` launch in a herdr pane is not. Those three herdr launch
+  pairs are what remains before ticking CLI-25 and CLI-27, with the
+  no-host herdr name-agent pair (CLI-25's open run box).
   Plain programs and basic drivers landed on tmux (go-2, 12-02) and in a
   built-in member (go-2, 12-03); see the run checklist above.
   CLI stop checks the remembered session in the bound identity snapshot
