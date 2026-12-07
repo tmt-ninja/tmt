@@ -7,3 +7,4 @@
 ./internal/cli TestTalkRecoversAnIndependentPiReplacementMatchesNative
 ./internal/cli TestAbsentExtensionCommandsListWhatTheyCreate
 ./internal/cli TestListPaintsDriverAddressesLikeNative
+./internal/cli TestConfigReadNumberFormsOnBothArms
