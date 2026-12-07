@@ -196,7 +196,8 @@ func remoteUpgradeEnvironment(root home.Root) ([]string, error) {
 	// and discovers no root. A caller without TMT_HOME must not hand the
 	// child one: while the default root waits for its managed move, an
 	// explicit TMT_HOME naming the destination would let the child create it.
-	_, explicit := os.LookupEnv("TMT_HOME")
+	// An empty TMT_HOME is no explicit root (home/native_cutover.go).
+	explicit := os.Getenv("TMT_HOME") != ""
 	return slices.DeleteFunc(environment, func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		return key == "GH_TOKEN" || key == "GITHUB_TOKEN" || flavor.NativeCompatible && !explicit && key == "TMT_HOME"
