@@ -1040,12 +1040,22 @@ func TestAnswerSelectionMatchesNative(t *testing.T) {
 					}
 				}
 			}
-			human := run(args...)
-			if human.ExitCode != status || len(human.Stdout) != 0 || !strings.Contains(string(human.Stderr), text) ||
-				(suggestion != "" && !strings.Contains(string(human.Stderr), suggestion)) {
-				t.Fatalf("%s human = %d %q %q", label, human.ExitCode, human.Stdout, human.Stderr)
+			// answer_command.rs:61-89 supplies the message, request lines and hint.
+			// tmt-cli-style/src/message.rs removes the first line's final period.
+			wantHuman := "error: " + strings.TrimSuffix(text, ".") + "\n"
+			if code == "ANSWER_AMBIGUOUS" {
+				wantHuman += "  <first>  First question\n  <second>  Second question\n"
 			}
-			got[label] = refusalOutput{mask.Replace(string(machine.Stdout)), mask.Replace(string(human.Stderr))}
+			if suggestion != "" {
+				wantHuman += "hint: " + suggestion + "\n"
+			}
+			human := run(args...)
+			humanText := mask.Replace(string(human.Stderr))
+			if human.ExitCode != status || len(human.Stdout) != 0 || humanText != wantHuman {
+				t.Fatalf("%s human = %d %q %q, want exit %d, empty stdout and %q",
+					label, human.ExitCode, human.Stdout, humanText, status, wantHuman)
+			}
+			got[label] = refusalOutput{mask.Replace(string(machine.Stdout)), humanText}
 		}
 
 		refuse("ambiguous", "ANSWER_AMBIGUOUS", 1, "ada is waiting on you for 2 requests; nothing was sent.",
