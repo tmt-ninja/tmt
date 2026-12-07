@@ -173,13 +173,25 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			// (prepare_launch_hooks) before CodexLifecycle::prepare_launch
 			// splices the state-root grant after 'resume' (codex.rs:505-513):
 			// 'resume --add-dir <root> -c hooks=... <thread>'.
-			command = codex.RegisterEmbeddedObservers(command, executable)
+			composed, err := codex.ComposeEmbeddedObservers(command, executable)
+			if err != nil {
+				// Native run.rs prepare_launch_hooks (codex.rs:690): the
+				// original command, still with CodexLifecycle::prepare_launch.
+				unavailable = err
+				overlay = overlay[:1]
+			}
+			command = composed
 			hooksInstalled = !slices.Equal(before, command.Args)
 			command = codex.PrepareManagedLaunch(command, root.Dir, true)
 		} else {
 			command = codex.PrepareManagedLaunch(command, root.Dir, false)
 			before = command.Args
-			command = codex.RegisterEmbeddedObservers(command, executable)
+			composed, err := codex.ComposeEmbeddedObservers(command, executable)
+			if err != nil {
+				unavailable = err
+				overlay = overlay[:1]
+			}
+			command = composed
 			hooksInstalled = !slices.Equal(before, command.Args)
 		}
 	case "pi":

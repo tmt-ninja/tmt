@@ -513,3 +513,27 @@ func TestHookLaunchUnavailableExecutableKeepsTheOriginalCommand(t *testing.T) {
 		}
 	}
 }
+
+// codex-channel.e2e.test.ts:1194-1223: native codex/digest.rs prepare
+// refuses unsafe hook sources; run launches the original command (with
+// only the state-root grant) behind the hooks-unavailable diagnostic.
+func TestHookLaunchCodexRefusedCompositionKeepsTheOriginalCommand(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	executable := filepath.Join(root.Dir, flavor.Binary)
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--no-daemon", "--disable", "hooks"}, {"--no-daemon", "-c", "allow_managed_hooks_only=true"}} {
+		codexHome := t.TempDir()
+		store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
+		c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
+		input := ports.ProcessSpec{Path: "/fixture/codex", Dir: codexHome, Args: args, Env: []string{"CODEX_HOME=" + codexHome}}
+		prep, err := c.prepare(t.Context(), root, core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)},
+			core.DriverCodex, input, core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}, executable, true, nil)
+		hookEnv := slices.ContainsFunc(prep.Spec.Env, func(entry string) bool { return strings.HasPrefix(entry, hookLaunchEnv+"=") })
+		if err != nil || prep.HooksUnavailable == nil || prep.Intent == nil || prep.HooksInstalled || hookEnv ||
+			!slices.Equal(prep.Spec.Args, codex.PrepareManagedLaunch(input, root.Dir, false).Args) {
+			t.Fatalf("%q: argv=%q hooks=%t hookEnv=%t unavailable=%v err=%v", args, prep.Spec.Args, prep.HooksInstalled, hookEnv, prep.HooksUnavailable, err)
+		}
+	}
+}
