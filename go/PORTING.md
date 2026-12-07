@@ -2277,11 +2277,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   claude-channel.e2e.test.ts:1904-1927 never reached running).
   Exited before admission: fresh plain Claude/Codex/Agy, a fresh Pi
   (recordPiExit) and a fresh Codex lease that proved its thread
-  (TestCodexChannelExitBeforeAdmissionMatchesNative) are recorded. Open: a
-  Codex lease that proved no thread (native ends the row without a session
-  and remembers the enrolled channel; storage cannot tell that admission
-  from a plain one without lease evidence), the npm launcher and an Agy
-  resume.
+  (TestCodexChannelExitBeforeAdmissionMatchesNative) are recorded. A Codex
+  lease whose foreground proof fails is still admitted like native
+  (run.rs:900-918; evidence: run 47768850015's native arm): its two notes,
+  no lease session, the enrolled channel remembered, Running or Ended.
+  Open: the npm launcher and an Agy resume.
   Launch-pair audit (go-3, 12-07; driver x host, private pairs against
   native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
   (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in

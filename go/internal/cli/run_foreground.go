@@ -254,8 +254,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		thread, err := lease.ForegroundExited(ctx, ownedForeground)
 		if err != nil {
 			thread = ""
-			_ = warn(stderr, flavor.Binary+": could not record the command's process in its channel enrollment "+
-				"(The channel enrollment could not be recorded.); the enrollment stays unconfirmed.")
+			_ = warn(stderr, flavor.Binary+": "+codexEnrollmentUnconfirmed)
 		}
 		if admitted, err = admitObservedChild(ctx, store, *intent, ownedForeground, child.Process.Pid,
 			ports.LaunchExited, plan.channelChoice, thread); err != nil {
@@ -321,8 +320,13 @@ observeLaunch:
 				admitCtx = ctx
 				thread, err = lease.ForegroundStarted(ctx, main)
 				if err != nil || thread == "" {
-					_ = warn(stderr, "could not prove the Codex message-channel thread; automatic delivery is not established")
-					break
+					// Native run.rs:900-918: a lease that cannot record the
+					// foreground reports it and the launch is still admitted,
+					// without a lease session; a resume proves its exact thread.
+					_ = warn(stderr, flavor.Binary+": "+codexEnrollmentUnconfirmed)
+					if thread = ""; intent.Resume != nil {
+						break
+					}
 				}
 			}
 			if claudeLease != nil {
@@ -400,7 +404,11 @@ observeLaunch:
 			var fresh core.EndpointProbe
 			fresh, err = probeBinding(ready, pane)
 			if err == nil {
-				err = lease.ForegroundAdmitted(ready, *entry.identity, *admitted, fresh)
+				if err = lease.ForegroundAdmitted(ready, *entry.identity, *admitted, fresh); err != nil {
+					// Native run.rs:966-971 foreground_admitted's own note.
+					_ = warn(stderr, flavor.Binary+": "+codexReadinessUnpublished)
+					err = nil
+				}
 			}
 			stop()
 		}
@@ -506,6 +514,15 @@ func exactResumeWaitStatus(state *os.ProcessState, waited error) (uint32, bool) 
 	}
 	return 0, false
 }
+
+// Native run_command/channel.rs foreground_started and foreground_admitted
+// notes, with ChannelError::Enrollment's text (runtime/channel.rs:374-376).
+const (
+	codexEnrollmentUnconfirmed = "could not record the command's process in its channel enrollment " +
+		"(The channel enrollment could not be recorded.); the enrollment stays unconfirmed."
+	codexReadinessUnpublished = "command admitted, but channel readiness could not be published " +
+		"(The channel enrollment could not be recorded.); its enrollment stays unready and the command keeps running."
+)
 
 // ownedChildIsForeground is native run.rs:868-900 for a launch without a
 // channel lease: child_evidence is the owned child's own observation unless

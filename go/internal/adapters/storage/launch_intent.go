@@ -375,11 +375,17 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 		if lease == "" && admission.Channel != nil && !*admission.Channel {
 			return true
 		}
-		// A fresh Codex lease keyed on the thread it proved, with the channel
-		// it enrolled (remember_channel.then(enrolled), run.rs:918). A lease
-		// that proved no thread is not told apart from a plain launch here and
-		// stays refused (go/PORTING.md CLI-27).
-		return driver == core.DriverCodex && (admission.Channel == nil || *admission.Channel) &&
+		// A fresh Codex lease, with the channel it enrolled
+		// (remember_channel.then(enrolled), run.rs:918): keyed on the thread it
+		// proved, or, when its proof failed, without a lease session but with
+		// that enrolled channel (run.rs:900-918 still admits it).
+		if driver != core.DriverCodex {
+			return false
+		}
+		if lease == "" {
+			return admission.Channel != nil && *admission.Channel
+		}
+		return (admission.Channel == nil || *admission.Channel) &&
 			core.ValidUUID(lease) && lease != "00000000-0000-0000-0000-000000000000"
 	}
 	if resume := admission.Intent.Resume; resume != nil && resume.PendingAtMs != nil && resume.Channel != nil {
@@ -400,9 +406,12 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	if admission.Intent.Driver == core.DriverClaude {
 		return lease == ""
 	}
+	// A fresh Codex lease whose proof failed is still admitted with the
+	// channel it enrolled and no lease session (run.rs:900-918); a resume
+	// proves its lease on the exact resumed thread above.
 	return admission.Intent.Driver == core.DriverCodex &&
 		(lease == "" || core.ValidUUID(lease) && lease != "00000000-0000-0000-0000-000000000000") &&
-		(admission.Channel == nil || !*admission.Channel || lease != "")
+		(admission.Channel == nil || !*admission.Channel || lease != "" || admission.Intent.Resume == nil)
 }
 
 // Like native SessionPreferences::launched and set_launch_preferences, select

@@ -44,6 +44,32 @@ func TestNpmCodexOptInChannelMatchesNative(t *testing.T) {
 // (test/fixtures/fakeprovider/codex_channel.go threadID).
 const threadFixtureSession = "60000000-0000-4000-8000-000000000001"
 
+// A fresh `run --channel` Codex foreground that exits at once, before its
+// admission (admission.rs:168-174, run.rs:868-918): native records the exact
+// child through the lease (foreground_started, the lease session it proves
+// or none, reporting a failed proof) and still admits and finishes it,
+// remembering the channel. Whether the one observation sees the child live
+// or already exited, the row the finished launch leaves is the same; the
+// exit status and that row must match.
+func TestCodexChannelExitBeforeAdmissionMatchesNative(t *testing.T) {
+	var goRow string
+	t.Run("go", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{exited: &goRow}) })
+	t.Logf("go: %s", goRow)
+	if !strings.Contains(goRow, " exited=ended/ended/runtime=true/") || !strings.Contains(goRow, "/owner=true/") {
+		t.Errorf("Go channel fast exit = %s, want an ended row with its owner", goRow)
+	}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		var nativeRow string
+		t.Run("native", func(t *testing.T) {
+			verifyPrivateCodexChannelReply(t, codexChannelCase{native: native, exited: &nativeRow})
+		})
+		t.Logf("native: %s", nativeRow)
+		if nativeRow != goRow {
+			t.Errorf("channel fast exit\nGo:     %s\nnative: %s", goRow, nativeRow)
+		}
+	}
+}
+
 // codexChannelCase selects the launch: sendNow delivers with send-now, npm
 // launches through the private npm layout, and native names the native
 // runtime instead of the private Go build.
@@ -162,8 +188,11 @@ IFS= read -r keep
 		// socket and world.
 		private := strings.NewReplacer(executable, "<tmt>", world, "<world>", server.Socket, "<socket>",
 			filepath.Base(executable)+":", "<tmt>:")
-		*c.exited = "status=" + strings.TrimSpace(string(code)) + " pane=" +
-			strings.Join(strings.Fields(private.Replace(screen.Text)), " ") +
+		// The pane's notes depend on whether the one observation saw the
+		// child live or already exited (the readiness note follows only a
+		// Running admission), so they are logged, not compared.
+		t.Logf("pane: %s", strings.Join(strings.Fields(private.Replace(screen.Text)), " "))
+		*c.exited = "status=" + strings.TrimSpace(string(code)) +
 			" exited=" + exitedLaunchRowOf(t, ctx, root, "worker", threadFixtureSession)
 		return
 	}

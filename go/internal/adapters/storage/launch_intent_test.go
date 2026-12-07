@@ -202,7 +202,9 @@ func TestLaunchAdmissionCodexLeaseAndChannelAreAtomic(t *testing.T) {
 		repo := tx.Bindings()
 		ok, err := repo.CreateLaunchIntent(attempt.Intent)
 		requireBindingChange(t, ok, err, true)
-		for _, lease := range []string{"", "arn", "00000000-0000-0000-0000-000000000000"} {
+		// An empty lease is the failed-proof admission native still makes
+		// (TestCodexLeaseProofFailureStillAdmitsWithItsChannel).
+		for _, lease := range []string{"arn", "00000000-0000-0000-0000-000000000000"} {
 			refused := attempt
 			refused.LeaseSession = lease
 			if got, err := repo.AdmitLaunch(refused); err != nil || got != nil {
@@ -564,7 +566,14 @@ func TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession(t *testing
 				for _, modify := range []func(*ports.LaunchAdmission){
 					func(a *ports.LaunchAdmission) { a.LeaseSession = savedResumeSession },
 					func(a *ports.LaunchAdmission) { a.Intent.Resume = &core.ResumeExpectation{} },
-					func(a *ports.LaunchAdmission) { a.Channel = &enrolled },
+					func(a *ports.LaunchAdmission) {
+						// Codex with its enrolled channel and no lease session is
+						// the failed-proof admission native makes
+						// (TestCodexLeaseProofFailureStillAdmitsWithItsChannel).
+						if a.Channel = &enrolled; driver == core.DriverCodex {
+							a.Channel = nil
+						}
+					},
 					func(a *ports.LaunchAdmission) { a.Channel = nil },
 					func(a *ports.LaunchAdmission) { a.Intent.Owner.StartIdentity = "replaced-owner" },
 					func(a *ports.LaunchAdmission) { a.Intent.Expected.PanePID++ },
@@ -858,6 +867,68 @@ func TestCodexLeaseExitKeysTheProvedThread(t *testing.T) {
 			if err := store.db.QueryRowContext(t.Context(), `SELECT closed_ms FROM capture_batches WHERE id='prior'`).
 				Scan(&closed); err != nil || closed == nil {
 				t.Fatalf("earlier capture batch closed_ms = %v, %v", closed, err)
+			}
+		})
+	}
+}
+
+// Native run.rs:900-918 with a Codex lease whose foreground proof failed
+// (evidence: run 47768850015's native arm): the launcher reports the
+// unconfirmed enrollment and still admits the owned child without a lease
+// session, remembering the enrolled channel: Running for a live child
+// (admit_launched), Ended for one that already exited (client_exit, the
+// unlearned observation Settled LaunchEnded). A resume proves its lease on
+// the exact resumed thread and stays refused without one.
+func TestCodexLeaseProofFailureStillAdmitsWithItsChannel(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name          string
+		observed      ports.LaunchObserved
+		state, status string
+	}{
+		{"live", ports.LaunchLive, "running", "admitted"},
+		{"exited", ports.LaunchExited, "ended", "settled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			intent := ports.LaunchIntent{Expected: binding, Driver: core.DriverCodex, CreatedAtMs: 2500,
+				ExpiresAtMs: 3000, Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().CreateLaunchIntent(intent)
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			child := core.ProcessIncarnation{PID: 602, StartIdentity: "lease-child"}
+			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
+				Observed: tc.observed, Channel: new(true)}
+			resumed := attempt
+			resumed.Intent.Resume = &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: core.DriverCodex,
+				ProviderSession: savedResumeSession}
+			var got *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				refused, err := tx.Bindings().AdmitLaunch(resumed)
+				if err != nil || refused != nil {
+					t.Fatalf("leaseless channel resume admitted %+v, %v", refused, err)
+				}
+				got, err = tx.Bindings().AdmitLaunch(attempt)
+				return err
+			})
+			if got == nil {
+				t.Fatal("failed-proof channel admission refused")
+			}
+			s := got.Session
+			if s.RuntimeState != tc.state || s.Runtime == nil || *s.Runtime != child || s.ProviderSessionID != nil ||
+				s.LaunchOwner == nil || *s.LaunchOwner != intent.Owner {
+				t.Fatalf("failed-proof channel admission = %+v", s)
+			}
+			var status, preferred string
+			var channel *bool
+			if err := store.db.QueryRowContext(t.Context(), `SELECT (SELECT status FROM launch_observations),
+				preferred_harness, channel FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).
+				Scan(&status, &preferred, &channel); err != nil || status != tc.status ||
+				preferred != string(core.DriverCodex) || channel == nil || !*channel {
+				t.Fatalf("failed-proof observation %s, preferred %s, channel %v, %v", status, preferred, channel, err)
 			}
 		})
 	}
