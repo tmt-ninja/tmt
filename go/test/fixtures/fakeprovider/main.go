@@ -198,7 +198,11 @@ func runAgyDigestFixture(dir, executable string) error {
 			stage = "captured-request-prompt"
 		}
 		binary := executable
-		kind, native := strings.CutPrefix(stage, "native-")
+		// "worker-<stage>" runs that stage's callback as `__hook agy --worker`
+		// and reports its exit status and stdout, failed or not, as the fake
+		// Codex "worker:<stage>" does.
+		base, worker := strings.CutPrefix(stage, "worker-")
+		kind, native := strings.CutPrefix(base, "native-")
 		if native {
 			binary = os.Getenv("TMT_GO_AGY_NATIVE_ORACLE")
 			if !privateReplyExecutable(binary) {
@@ -379,6 +383,9 @@ func runAgyDigestFixture(dir, executable string) error {
 		default:
 			return fmt.Errorf("unknown fake Antigravity stage %q", stage)
 		}
+		if worker {
+			args = append(args, "--worker")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		command := exec.CommandContext(ctx, binary, args...)
 		if strings.HasPrefix(kind, "managed-forged") {
@@ -498,7 +505,15 @@ func runAgyDigestFixture(dir, executable string) error {
 		var err error
 		var diagnostic bytes.Buffer
 		splitOutput := os.Getenv("TMT_GO_AGY_SPLIT_HOOK_OUTPUT") == "1"
-		if splitOutput {
+		if worker {
+			output, err = command.Output()
+			var exit *exec.ExitError
+			status := 0
+			if errors.As(err, &exit) {
+				status, err = exit.ExitCode(), nil
+			}
+			output = append([]byte(fmt.Sprintf("status=%d\n", status)), output...)
+		} else if splitOutput {
 			command.Stderr = &diagnostic
 			output, err = command.Output()
 		} else if strings.HasPrefix(kind, "bind-") || strings.HasPrefix(kind, "adopt-") || kind == "managed-forged" || os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" {
@@ -511,7 +526,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			return fmt.Errorf("fake Antigravity callback: %w: %s", err, output)
 		}
 		path := filepath.Join(dir, stage)
-		if splitOutput {
+		if splitOutput && !worker {
 			if err := os.WriteFile(path+"-stderr", diagnostic.Bytes(), 0600); err != nil {
 				return err
 			}
