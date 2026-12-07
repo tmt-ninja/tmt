@@ -120,7 +120,7 @@ func TestWorkspaceRestoreReadsTheLiveLayoutThroughItsFenceBeforeApplyingIt(t *te
 			t.Fatalf("%s: %v", test.session, err)
 		}
 		runner := &restoreFenceRunner{path: path, match: detection}
-		var window, layoutAfterBreak string
+		var window, pane, layoutAfterBreak string
 		if test.breakFence != nil {
 			runner.before = func() {
 				created := lines("list-panes", "-s", "-t", "="+test.session, "-F", "#{window_id} #{pane_id} #{pane_pid}")
@@ -128,7 +128,7 @@ func TestWorkspaceRestoreReadsTheLiveLayoutThroughItsFenceBeforeApplyingIt(t *te
 				if len(created) != 2 || len(first) != 3 {
 					t.Fatalf("%s: panes before detection = %q", test.session, created)
 				}
-				window = first[0]
+				window, pane = first[0], first[1]
 				if got := lines("show-options", "-wqv", "-t", window, "window-size")[0]; got != "manual" {
 					t.Fatalf("%s: window-size before detection = %q, want manual", test.session, got)
 				}
@@ -167,6 +167,15 @@ func TestWorkspaceRestoreReadsTheLiveLayoutThroughItsFenceBeforeApplyingIt(t *te
 		}
 		if len(result.Failures) != 1 || len(result.Sessions) != 1 || result.Sessions[0].Action != "partial" {
 			t.Fatalf("%s: restore after a refused detection = %+v", test.session, result)
+		}
+		// Native state_changed (tmux/workspace_restore.rs:405, :1212-1217): a
+		// refusal that tmux itself gave names what no longer matched. The
+		// respawned pane is refused before tmux is asked (Go's own process
+		// check), so only the moved pane carries tmux's refusal.
+		if changed := "tmux no longer matched " + pane + " while restoring, so the restore stopped before touching it. " +
+			"Something else changed that session, window or pane; leave it alone and restore again"; test.session == "fence-moved" &&
+			!strings.Contains(result.Failures[0], changed) {
+			t.Fatalf("%s: failure = %q, want it to say %q", test.session, result.Failures[0], changed)
 		}
 		if applied >= 0 {
 			t.Fatalf("%s: select-layout sent after a refused detection: %s", test.session, runner.calls[applied])
