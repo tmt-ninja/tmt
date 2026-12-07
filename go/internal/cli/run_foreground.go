@@ -202,12 +202,8 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	freshPlain := intent.Resume == nil && lease == nil && claudeLease == nil &&
 		(intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex || intent.Driver == core.DriverAgy)
 	plainDirect := freshPlain && npmLauncher == nil && inspectionErr == nil
-	// Native's default lifecycle retains the directly owned Claude or Agy
-	// child, including an exec-style launcher with a different process name.
-	agyResumeDirect := intent.Driver == core.DriverAgy && intent.Resume != nil &&
-		intent.Expected.Server.Host == "tmux" && lease == nil && claudeLease == nil && piLease == nil &&
-		npmLauncher == nil && inspectionErr == nil
-	plainOwned := plainDirect && (intent.Driver == core.DriverClaude || intent.Driver == core.DriverAgy) || agyResumeDirect
+	plainOwned := ownedChildIsForeground(*intent, lease != nil || claudeLease != nil || piLease != nil,
+		npmLauncher != nil || inspectionErr != nil)
 	// Native Pi retains the incarnation of its directly owned foreground, fresh
 	// or resumed (admission.rs admit_foreground is the same for both).
 	// The hook adapter verifies startup separately, including the scope and version.
@@ -478,6 +474,27 @@ func exactResumeWaitStatus(state *os.ProcessState, waited error) (uint32, bool) 
 		}
 	}
 	return 0, false
+}
+
+// ownedChildIsForeground is native run.rs:868-900 for a launch without a
+// channel lease: child_evidence is the owned child's own observation unless
+// an npm launcher owner proves a foreground behind it, so a Claude, Codex or
+// Agy foreground is admitted as the owned child, never identified by its
+// process name (an exec-style wrapper keeps another name). A resumed Agy is
+// owned this way on tmux only.
+func ownedChildIsForeground(intent hookLaunchIntent, leased, npm bool) bool {
+	if leased || npm {
+		return false
+	}
+	switch intent.Driver {
+	case core.DriverClaude:
+		return intent.Resume == nil
+	case core.DriverCodex:
+		return true
+	case core.DriverAgy:
+		return intent.Resume == nil || intent.Expected.Server.Host == "tmux"
+	}
+	return false
 }
 
 func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hookLaunchIntent,
