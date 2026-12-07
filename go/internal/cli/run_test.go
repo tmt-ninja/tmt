@@ -588,3 +588,32 @@ func TestWorkspaceRefreshFollowsNativeCommandEligibility(t *testing.T) {
 		}
 	}
 }
+
+// run.rs:868-900: without a lease or an npm launcher owner the owned child
+// is the foreground, for a fresh or resumed Claude or Codex and for Agy.
+func TestOwnedChildIsForegroundWithoutLeaseOrNpmOwner(t *testing.T) {
+	tmux := core.Binding{Server: core.ServerEvidence{Host: "tmux"}}
+	pty := core.Binding{Server: core.ServerEvidence{Host: "pty"}}
+	resume := &core.ResumeExpectation{}
+	for _, tc := range []struct {
+		intent      hookLaunchIntent
+		leased, npm bool
+		want        bool
+	}{
+		{hookLaunchIntent{Driver: core.DriverCodex}, false, false, true},
+		{hookLaunchIntent{Driver: core.DriverCodex, Resume: resume}, false, false, true},
+		{hookLaunchIntent{Driver: core.DriverCodex}, true, false, false},
+		{hookLaunchIntent{Driver: core.DriverCodex}, false, true, false},
+		{hookLaunchIntent{Driver: core.DriverClaude}, false, false, true},
+		{hookLaunchIntent{Driver: core.DriverClaude, Resume: resume}, false, false, true},
+		{hookLaunchIntent{Driver: core.DriverClaude, Resume: resume}, true, false, false},
+		{hookLaunchIntent{Driver: core.DriverAgy, Expected: tmux, Resume: resume}, false, false, true},
+		{hookLaunchIntent{Driver: core.DriverAgy, Expected: pty, Resume: resume}, false, false, false},
+		{hookLaunchIntent{Driver: "pi"}, false, false, false},
+	} {
+		if got := ownedChildIsForeground(tc.intent, tc.leased, tc.npm); got != tc.want {
+			t.Errorf("ownedChildIsForeground(%s resume=%t leased=%t npm=%t) = %t", tc.intent.Driver,
+				tc.intent.Resume != nil, tc.leased, tc.npm, got)
+		}
+	}
+}

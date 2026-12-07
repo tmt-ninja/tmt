@@ -25,6 +25,12 @@ import (
 func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
 	t.Run("talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{}) })
 	t.Run("send-now", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{sendNow: true}) })
+	// The control for every pair on this plain wrapper layout (bin/codex
+	// execs the provider): native must enroll, prove its lease and deliver
+	// here exactly as it does through the npm launcher below.
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		t.Run("native talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{native: native}) })
+	}
 }
 
 // CLI-23: fresh opt-in `run --channel` through the npm Codex launcher, laid
@@ -40,12 +46,19 @@ func TestNpmCodexOptInChannelMatchesNative(t *testing.T) {
 	}
 }
 
+// threadFixtureSession is the one fresh thread the fake app-server supplies
+// (test/fixtures/fakeprovider/codex_channel.go threadID).
+const threadFixtureSession = "60000000-0000-4000-8000-000000000001"
+
 // codexChannelCase selects the launch: sendNow delivers with send-now, npm
 // launches through the private npm layout, and native names the native
 // runtime instead of the private Go build.
 type codexChannelCase struct {
 	sendNow, npm bool
 	native       string
+	// exited makes the channel foreground exit at once, before admission;
+	// the outcome (status, stderr, finished row) is written to *exited.
+	exited *string
 }
 
 func verifyPrivateCodexChannelReply(t *testing.T, c codexChannelCase) {
@@ -130,7 +143,8 @@ printf '%s\n' "$?" > "$1/run-exit.tmp" && /bin/mv "$1/run-exit.tmp" "$1/run-exit
 IFS= read -r keep
 `, "fixture", world, executable, fake},
 			Env: clitest.RequireEnvironment(t, append(append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+caseHome, "CODEX_HOME="+filepath.Join(world, "codex-home"),
-				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world, "TMT_EXECUTABLE="+executable), launcherEnv...))}})
+				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world, "TMT_EXECUTABLE="+executable,
+				"TMT_GO_CODEX_FOREGROUND_EXIT="+map[bool]string{true: "1"}[c.exited != nil]), launcherEnv...))}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +154,28 @@ IFS= read -r keep
 			t.Logf("private pane: %s", screen.Text)
 		}
 	})
+	if c.exited != nil {
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			_, err := os.Stat(filepath.Join(world, "run-exit"))
+			return err == nil, nil
+		})
+		code, _ := os.ReadFile(filepath.Join(world, "run-exit"))
+		screen, err := host.Capture(ctx, endpoint, ports.CaptureOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The pane shows the run's stderr; mask the per-arm executable,
+		// socket and world.
+		private := strings.NewReplacer(executable, "<tmt>", world, "<world>", server.Socket, "<socket>",
+			filepath.Base(executable)+":", "<tmt>:")
+		// The pane's notes depend on whether the one observation saw the
+		// child live or already exited (the readiness note follows only a
+		// Running admission), so they are logged, not compared.
+		t.Logf("pane: %s", strings.Join(strings.Fields(private.Replace(screen.Text)), " "))
+		*c.exited = "status=" + strings.TrimSpace(string(code)) +
+			" exited=" + exitedLaunchRowOf(t, ctx, root, "worker", threadFixtureSession)
+		return
+	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)

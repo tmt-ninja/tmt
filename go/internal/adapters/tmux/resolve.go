@@ -46,10 +46,14 @@ func (c Client) ResolvePane(ctx context.Context, socket, target string) (ports.P
 	return ports.PaneRef{Server: row[0], PaneID: row[1]}, nil
 }
 
-// PaneLookupSocketPermissionDenied recognizes the exact socket in a
-// completed display-message diagnostic and requires kernel confirmation.
+// PaneLookupSocketPermissionDenied confirms the socket in a completed
+// display-message connect diagnostic. An explicit lookup must name its
+// selected socket. For a default lookup, tmux supplies the socket path.
 func PaneLookupSocketPermissionDenied(ctx context.Context, socket string, err error) bool {
 	return paneLookupSocketDenied(socket, err, func(path string) bool {
+		if socket == "" && invoke.CheckTmuxTestObservedSocket(path, os.Environ()) != nil {
+			return false
+		}
 		return confirmSocketPermissionDenied(ctx, path)
 	})
 }
@@ -88,11 +92,11 @@ func confirmSocketPermissionDeniedWithDial(ctx context.Context, path string,
 
 func paneLookupSocketDenied(socket string, err error, confirm func(string) bool) bool {
 	var exit *commandExit
-	if !validSocket(socket) || !errors.As(err, &exit) || exit.op != "display-message" || exit.status <= 0 {
+	if !errors.As(err, &exit) || exit.op != "display-message" || exit.status <= 0 {
 		return false
 	}
 	path, ok := socketConnectDiagnosticPath(exit.diagnostic)
-	return ok && path == socket && confirm(path)
+	return ok && validSocket(path) && utf8.ValidString(path) && (socket == "" || path == socket) && confirm(path)
 }
 
 func socketConnectDiagnosticPath(diagnostic string) (string, bool) {

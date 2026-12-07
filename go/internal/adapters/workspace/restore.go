@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 type LayoutRestoreResult struct {
@@ -76,7 +77,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 		revival = prepareRevival(snapshot, records, executable)
 	}
-	budget := min(20*time.Second+time.Duration(len(snapshot.Panes))*500*time.Millisecond, 2*time.Minute)
+	budget := layoutBudget(len(snapshot.Panes))
 	callerCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -324,10 +325,9 @@ func (r *restoreApplication) applyWindow(ctx context.Context, window restoreWind
 		return err
 	}
 	defer func() {
-		// Even after a timed-out layout, release only this exact pane's size option.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		resultErr = errors.Join(resultErr, r.host.ReleaseWindowSize(cleanup, first))
+		resultErr = releaseHeldWindowSize(ctx, resultErr, func(cleanup context.Context) error {
+			return r.host.ReleaseWindowSize(cleanup, first)
+		})
 	}()
 	if err := r.host.SetWindowSize(ctx, first, window.window.Width, window.window.Height); err != nil {
 		return err
@@ -567,6 +567,36 @@ func sameDirectory(actual, expected string) bool {
 	return actual != "" && observedErr == nil && expectedErr == nil && observed == resolved
 }
 
+// layoutBudget is native layout_deadline (cli workspace_restore_command.rs:24-27):
+// 20 s plus half a second a pane, never more than two minutes.
+func layoutBudget(panes int) time.Duration {
+	return min(20*time.Second+time.Duration(panes)*500*time.Millisecond, 2*time.Minute)
+}
+
+// releaseGrace is native RELEASE_GRACE (tmux/workspace_restore.rs:36).
+const releaseGrace = 2 * time.Second
+
+// releaseHeldWindowSize is native release_window_size and the `laid_out.and(released)`
+// that follows it (tmux/workspace_restore.rs:860-864, 983-998). `window-size manual`
+// holds the saved geometry only while the window is built, so the override is
+// released on every exit path once it was attempted, even after the restore's own
+// deadline or cancellation, under the later of that deadline and now plus the grace.
+// The build's own failure is the one reported; a release that fails alone fails
+// the restore.
+func releaseHeldWindowSize(ctx context.Context, built error, release func(context.Context) error) error {
+	deadline := time.Now().Add(releaseGrace)
+	if restore, ok := ctx.Deadline(); ok && restore.After(deadline) {
+		deadline = restore
+	}
+	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancel()
+	released := release(cleanup)
+	if built != nil {
+		return built
+	}
+	return released
+}
+
 func directoryMismatch(actual, cwd string) error {
 	return fmt.Errorf("A restored pane opened in %s instead of %s, so the restore stopped. Check that the directory is reachable and is not a link that moved, then restore again", actual, cwd)
 }
@@ -579,17 +609,52 @@ func (r *restoreApplication) chooseDirectory(pane SnapshotPane) string {
 	return cwd
 }
 
+// restoreDirectory is native choose_cwd and nearest_directory
+// (tmux/workspace_restore.rs:802-813, 1245-1257): a recorded directory that
+// exists is kept; otherwise the nearest existing parent, and when the path has
+// none (an empty or relative record, as a hand-edited or old file may hold),
+// HOME if it is a directory, else `/`.
 func restoreDirectory(cwd string) string {
-	for {
-		if info, err := os.Stat(cwd); err == nil && info.IsDir() {
-			return cwd
-		}
-		parent := filepath.Dir(cwd)
-		if parent == cwd {
-			return "/"
-		}
-		cwd = parent
+	if isDirectory(cwd) {
+		return cwd
 	}
+	for path := cwd; ; {
+		parent, ok := parentPath(path)
+		if !ok {
+			break
+		}
+		if parent != "" && isDirectory(parent) {
+			return parent
+		}
+		path = parent
+	}
+	if home, ok := invoke.LookupEnv("HOME"); ok && isDirectory(home) {
+		return home
+	}
+	return "/"
+}
+
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// parentPath is Rust's Path::parent for the paths a snapshot records: the root
+// and the empty path have none, and a single relative name has the empty one.
+// Unlike filepath.Dir it never resolves `..` or invents `.`.
+func parentPath(path string) (string, bool) {
+	trimmed := strings.TrimRight(path, "/")
+	if trimmed == "" {
+		return "", false
+	}
+	index := strings.LastIndexByte(trimmed, '/')
+	if index < 0 {
+		return "", true
+	}
+	if parent := strings.TrimRight(trimmed[:index], "/"); parent != "" {
+		return parent, true
+	}
+	return "/", true
 }
 
 // WriteRestoreReport replaces the private last report with complete staged

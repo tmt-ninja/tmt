@@ -73,6 +73,12 @@ func (c Client) runPaneRead(ctx context.Context, socket string, limit int, args 
 }
 
 func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix, args []string) (string, error) {
+	return c.runCommandWithin(ctx, operationTimeout, limit, input, prefix, args)
+}
+
+// runCommandWithin is runCommand with its own bound, for the one command
+// native gives more than operationTimeout (the required caller check).
+func (c Client) runCommandWithin(ctx context.Context, timeout time.Duration, limit int, input []byte, prefix, args []string) (string, error) {
 	if c.Process == nil || !filepath.IsAbs(c.Path) {
 		return "", errors.New("tmux client requires a process runner and an absolute executable path")
 	}
@@ -91,7 +97,7 @@ func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix,
 	}
 	result, err := c.Process.Run(ctx, ports.ProcessSpec{
 		Path: c.Path, Args: command, Env: env,
-		Stdin: input, Timeout: operationTimeout, MaxOut: limit,
+		Stdin: input, Timeout: timeout, MaxOut: limit,
 	})
 	if err != nil {
 		return "", &commandFailure{fmt.Errorf("tmux %s: %w", args[0], err)}
