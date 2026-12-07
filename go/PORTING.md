@@ -2190,9 +2190,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     with an explicit `TMT_HOME` and also with the implicit default while
     a former `tmux-team` root with a database waits for its move, which
     is the state `guardNativeCutoverDatabase` then refuses to initialize.
-    `extension upgrade` of an absent product does the same with an
-    explicit `TMT_HOME`. Seen with and without the postamble; whether
-    native creates its root there is not observed.
+    `extension upgrade` of an absent product creates nothing. Seen with
+    and without the postamble; whether native creates its root there is
+    not observed.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child

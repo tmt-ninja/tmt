@@ -77,13 +77,14 @@ func TestHerdrDriverHintCadenceIsSharedWithNative(t *testing.T) {
 	}
 	// Outside a Herdr pane the postamble writes nothing: no hints.json in
 	// either root. Whether the command itself creates its root is its own
-	// behaviour, not the hint's (on f6a43f7e7e the merged Go build already
-	// creates TMT_HOME for rm and upgrade without this postamble); it is
-	// printed for each arm, not asserted here.
+	// behaviour, not the hint's (on f6a43f7e7e the merged Go build's rm
+	// already creates TMT_HOME without this postamble); it is printed for
+	// each arm, not asserted here. Each command gets its own world, so a
+	// root one command created is not counted for the next.
 	for name, executable := range executables {
-		world := t.TempDir()
-		nativeRoot, goRoot := filepath.Join(world, "absent-native"), filepath.Join(world, "absent-go")
 		for _, args := range [][]string{{"extension", "rm", "ops"}, {"extension", "upgrade", "ops"}} {
+			world := t.TempDir()
+			nativeRoot, goRoot := filepath.Join(world, "absent-native"), filepath.Join(world, "absent-go")
 			cmd := exec.CommandContext(ctx, executable, append(args, "--prefix", filepath.Join(world, "prefix"), "--yes")...)
 			cmd.Env = clitest.RequireEnvironment(t, []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
 				"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot, "PATH=" + clitest.ToolPath})
