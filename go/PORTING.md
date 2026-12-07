@@ -7395,6 +7395,22 @@ both runtimes after receiving sync was added.
   (`install/setup_plan.go` :184); "Provider settings changed after
   planning; run uninstall again." (`install/native_uninstall_hooks.go`
   :164). They become unit rows later.
+- [ ] An extension hook executable is verified before its directory
+  (go-4; sweep of tmt-adapters `extension_hooks.rs`), ported:
+  `executable_trust.rs::verify_ownership` (:45-66) checks the file, then
+  its owner and write bits, then the directory, so a file wrong in itself
+  says so; Go asked the directory first. Unit
+  `TestExecutableIsVerifiedBeforeItsDirectoryAsNative`. Open until a run
+  is green.
+  - LABELS, Go only, for the final gap review: `Consent.Verified` also
+    requires protocol "1" (native `verified` :370-379 does not look at it);
+    the executable is fingerprinted again around the probe and before the
+    consent is published ("The extension executable changed during
+    verification."); a consent file owned by another user is refused, where
+    native's `private_consent` (:176-197) only checks the mode of a file it
+    owns.
+  - OPEN, not compared: `tmt_extension_state::Document` (the lock and
+    publication of the consent file) against `exthooks/update.go`.
 - [ ] Lock shapes (go-4; sweep of tmt-adapters `setup/publication.rs` with
   `file_lock.rs`). Open until a run is green.
   - A lock another process holds is refused in native's words with the
