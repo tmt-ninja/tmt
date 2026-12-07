@@ -7300,6 +7300,20 @@ paired row or a port closes it.
   :907-915). `externalBoundDocument` now orders by where the first warning
   came from. Unit rows in `TestOrderedDocumentsFollowNativeSource`; no
   pair: no external fixture gives a pane that cannot record a session.
+- [ ] `extension ls --json` rows (go-4). Go's row had no `onPath` member
+  (it was computed, in an unexported field, and only when an update was
+  checked) and stood in struct order. It is now written as native builds
+  it (`setup.rs` `Entry::facts`, `list_upgrade.rs` :272-343): the facts,
+  channel, pinned, commands, onPath, shadowedBy, update when checked, a
+  partial removal's status and hint, then cli and uses, and last an
+  issue's status, path, detail and hint; onPath is computed for every row.
+  Native's `frozen` member is not written: no listed product is frozen
+  (`INSTALLABLE_EXTENSIONS` is the whole product list). Unit
+  `TestExtensionListRowFollowsNativeMemberOrder`; pair
+  `TestExtensionListJSONBytesMatchNative` (whole document as text on a
+  private prefix: nothing installed, ops installed, its link removed, a
+  foreign command), open until green. Thin: an issue row with cli and uses,
+  and `--check`, are in the unit only.
 - [ ] Ordered documents pinned to native's source by a Go unit only
   (`TestOrderedDocumentsFollowNativeSource`), no both-arm row: `channel
   inspect` with an enrollment, a compacted or refused compaction, `host ls`
