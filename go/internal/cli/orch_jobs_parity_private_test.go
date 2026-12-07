@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -109,11 +110,11 @@ func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 	})
 	compareOrchParity(t, reads, results)
 
-	// Give the selector cases their own world: the preview sequence above
-	// intentionally ends with a future schema.
-	selectors := [][]string{{"<publish digest>"}, {"<check plan selectors>"}}
-	results = runOrchParitySteps(t, ctx, runtimes, selectors, false, nil)
-	compareOrchParity(t, selectors, results)
+	// Give the selector and timed route cases a current database: the
+	// preview sequence above intentionally ends with a future schema.
+	selectionReads := [][]string{{"<publish digest>"}, {"<check plan selectors>"}, {"<check timed routes>"}}
+	results = runOrchParitySteps(t, ctx, runtimes, selectionReads, false, nil)
+	compareOrchParity(t, selectionReads, results)
 }
 
 // readPopulatedOrchWhy mirrors native
@@ -289,6 +290,80 @@ func checkOrchPlanSelectors(t *testing.T, ctx context.Context, dbPath string, ru
 		t.Fatalf("plan reads advanced the change cursor from %d to %d", before, after)
 	}
 	return strings.Join([]string{strings.TrimSpace(overview), strings.TrimSpace(exact), notFound}, "\n")
+}
+
+// checkOrchTimedRoutes mirrors native routes_at_a_chosen_time_follow_that_time_s_rule_and_grants
+// and checks the grant's exact, directional expiry while the plan is paused.
+func checkOrchTimedRoutes(t *testing.T, ctx context.Context, dbPath, alice, bob string, run func(...string) (int, string)) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	const plan = "77777777-7777-4777-8777-777777777777"
+	const start, until, end int64 = 1700000000000, 1700001800000, 1700003600000
+	schedule := fmt.Sprintf(`{"kind":"once","startMs":%d,"endMs":%d}`, start, end)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO orchestration_plans(id,name,revision,priority,enabled,schedule,fields)
+		VALUES(?,'Pause',1,5,1,?,'{"sending":"paused"}')`, plan, schedule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO orchestration_plan_targets VALUES(?,0,'{"kind":"all"}')`, plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO orchestration_route_grants(from_id,to_id,until_ms) VALUES(?,?,?)`,
+		alice, bob, until); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	before := orchParityChangeCursor(t, ctx, db)
+	var answers []string
+	for _, row := range []struct {
+		at            int64
+		forward, back string
+		granted       bool
+	}{
+		{start - 1, "allowed", "allowed", false},
+		{until - 1, "allowed", "blocked", true},
+		{until, "blocked", "blocked", false},
+	} {
+		at := time.UnixMilli(row.at).UTC().Format(time.RFC3339Nano)
+		status, body := run("orch", "routes", "--at", at, "--json")
+		var view struct {
+			AtMs   int64 `json:"atMs"`
+			Routes []struct {
+				From, To, Verdict string
+				Source            struct {
+					Kind         string
+					GrantUntilMs int64
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &view); status != 0 || err != nil || view.AtMs != row.at || len(view.Routes) != 2 {
+			t.Fatalf("routes at %s: exit %d, decode %v, body %s", at, status, err, body)
+		}
+		forward, back := view.Routes[0], view.Routes[1]
+		if forward.From != alice || forward.To != bob || forward.Verdict != row.forward ||
+			back.From != bob || back.To != alice || back.Verdict != row.back ||
+			(forward.Source.Kind == "grant") != row.granted || back.Source.Kind == "grant" ||
+			row.granted && forward.Source.GrantUntilMs != until {
+			t.Fatalf("routes at %s: want Alice→Bob %s and Bob→Alice %s, with grant=%t; got %s",
+				at, row.forward, row.back, row.granted, body)
+		}
+		if after := orchParityChangeCursor(t, ctx, db); after != before {
+			t.Fatalf("routes at %s advanced the change cursor from %d to %d", at, before, after)
+		}
+		answers = append(answers, strings.TrimSpace(body))
+	}
+	return strings.Join(answers, "\n")
 }
 
 func requireOrchReadRefusal(t *testing.T, run func(...string) (int, string), wantStatus int, code string, args ...string) string {

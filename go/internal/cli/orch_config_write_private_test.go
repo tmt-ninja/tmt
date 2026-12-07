@@ -233,6 +233,8 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 				out = checkOrchPreviewFences(t, ctx, root.Database, run)
 			case "<check plan selectors>":
 				out = checkOrchPlanSelectors(t, ctx, root.Database, run)
+			case "<check timed routes>":
+				out = checkOrchTimedRoutes(t, ctx, root.Database, ids["Alice"], ids["Bob"], run)
 			default:
 				status, out = run(step...)
 			}
