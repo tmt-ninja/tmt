@@ -6592,9 +6592,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     sentence; native prints the OS error or its bounded reader's text,
     not read; (b) Go only, own words: a callback that is not this build's
     executable, a credential file name as the settings path, a HOME that is
-    not absolute; (c) Codex reads all of a source's handlers in one pass,
-    so an edited hook before an unreadable handler says edited where native
-    says invalid; a Codex source whose root is not an object says the Codex
+    not absolute; (c) a Codex source whose root is not an object says the Codex
     sentence (native's `sources` not read).
   - [ ] Divergence for the final gap review (Ben decides), stricter than
     native: when session-only Digest hook preparation fails, native

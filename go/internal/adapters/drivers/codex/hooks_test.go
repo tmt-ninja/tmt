@@ -73,6 +73,9 @@ func TestNativeCodexLaunchRefusesUnsupportedHookSources(t *testing.T) {
 		{"hooks.json", `{"hooks":{"Stop":[7]}}`, invalid},
 		{"hooks.json", `{"hooks":{"Stop":[{}]}}`, invalid},
 		{"hooks.json", `{"hooks":{"Stop":[{"hooks":[{"command":7}]}]}}`, invalid},
+		// Every handler of an entry is read before a candidate is judged
+		// (setup/document.rs owned :171-190).
+		{"hooks.json", `{"hooks":{"Stop":[{"hooks":[{"command":"'/old/tmt' __hook codex x"},{"command":7}]}]}}`, invalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths := providerPaths{home: t.TempDir(), system: t.TempDir(), cwd: t.TempDir()}

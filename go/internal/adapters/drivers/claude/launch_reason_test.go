@@ -109,6 +109,26 @@ func TestDigestLaunchRefusalsSayNativesReason(t *testing.T) {
 	}
 }
 
+// Native reads an option's value from the next argument whatever it is
+// (drivers/claude/digest.rs :69-74) and replaces both words (:137-141), so
+// "--settings" directly before "--" names a file called "--"; when one
+// exists the separator leaves the command. Parity, pinned so that neither
+// side is changed alone.
+func TestDigestLaunchTakesTheSeparatorAsTheSettingsValue(t *testing.T) {
+	command, launcher, launch := claudeDigestLaunchFixture(t, "", "--settings", "--", "prompt")
+	if _, err := AddDigestLaunchHooks(command, launcher, launch); err == nil || err.Error() != "The explicit settings file does not exist." {
+		t.Fatalf("no such file: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(command.Dir, "--"), []byte(`{"note":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := AddDigestLaunchHooks(command, launcher, launch)
+	if err != nil || len(prepared.Args) != 3 || prepared.Args[0] != "--settings" ||
+		!strings.Contains(prepared.Args[1], `"note":1`) || prepared.Args[2] != "prompt" {
+		t.Fatalf("composed = %q (%v)", prepared.Args, err)
+	}
+}
+
 // The composed settings over the limit: setup/document.rs :117-119,
 // PlanError::TooLarge.
 func TestDigestLaunchRefusesComposedSettingsOverTheLimit(t *testing.T) {

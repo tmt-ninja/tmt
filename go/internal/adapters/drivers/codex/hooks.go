@@ -79,6 +79,13 @@ func ownedHookCount(doc hookDocument, event string) (int, error) {
 		if json.Unmarshal(entry["hooks"], &handlers) != nil || handlers == nil {
 			return 0, errInvalidHookSettings
 		}
+		// Native owned (:171-190) reads every handler of the entry before
+		// it judges a candidate, so what cannot be read comes first.
+		type candidate struct {
+			fields  hookDocument
+			command string
+		}
+		var candidates []candidate
 		for _, handler := range handlers {
 			fields, err := decodeHookDocument(handler)
 			if err != nil {
@@ -91,9 +98,12 @@ func ownedHookCount(doc hookDocument, event string) (int, error) {
 			if bytes.Equal(fields["command"], []byte("null")) || json.Unmarshal(fields["command"], &command) != nil {
 				return 0, errInvalidHookSettings
 			}
-			if !strings.Contains(command, "__hook codex") {
-				continue
+			if strings.Contains(command, "__hook codex") {
+				candidates = append(candidates, candidate{fields, command})
 			}
+		}
+		for _, found := range candidates {
+			fields, command := found.fields, found.command
 			quoted, suffix := strings.CutSuffix(command, " __hook codex")
 			inner, prefix := strings.CutPrefix(quoted, "'")
 			inner, trailing := strings.CutSuffix(inner, "'")
