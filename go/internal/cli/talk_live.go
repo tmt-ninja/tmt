@@ -545,6 +545,9 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 		// The request is no longer a claimed, unanswered one: not eligible.
 		return ports.DeliveryNotStarted, talkChannelFailure(report, "", nil), false
 	}
+	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
+		return ports.DeliveryNotStarted, failure, false
+	}
 	frame := payload.Message
 	if !plan.passthrough {
 		if prepared.InjectPreamble {
