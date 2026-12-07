@@ -90,13 +90,13 @@ func staleReservationOutcome(t *testing.T, ctx context.Context, bin, executable,
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "bind", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
 PATH="$3"; export PATH
-"$1" name Warm -s > "$2.warm" 2>&1; printf '%s\n' "$?" > "$2.warm.status"
+"$1" name Warm -s > "$2.warm" 2>&1; printf '%s\n' "$?" > "$2.warm.status.tmp"; mv "$2.warm.status.tmp" "$2.warm.status"
 until [ -e "$2.unbind.go" ]; do sleep 0.05; done
-"$1" unbind > "$2.unbind" 2>&1; printf '%s\n' "$?" > "$2.unbind.status"
-/bin/sh -c 'printf "%s\n" "$$"' > "$2.dead"
+"$1" unbind > "$2.unbind" 2>&1; printf '%s\n' "$?" > "$2.unbind.status.tmp"; mv "$2.unbind.status.tmp" "$2.unbind.status"
+/bin/sh -c 'printf "%s\n" "$$"' > "$2.dead.tmp"; mv "$2.dead.tmp" "$2.dead"
 : > "$2.unbound"
 until [ -e "$2.bind.go" ]; do sleep 0.05; done
-"$1" name "$4" --json > "$2.bind.out" 2> "$2.bind.err"; printf '%s\n' "$?" > "$2.bind.status"
+"$1" name "$4" --json > "$2.bind.out" 2> "$2.bind.err"; printf '%s\n' "$?" > "$2.bind.status.tmp"; mv "$2.bind.status.tmp" "$2.bind.status"
 IFS= read -r keep
 `, "fixture", executable, steps, panePath, contender},
 			Env: clitest.RequireEnvironment(t, env)}})
