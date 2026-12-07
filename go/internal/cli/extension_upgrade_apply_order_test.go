@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
@@ -273,8 +274,13 @@ func TestCompleteApplyActivatesEachItemWhenItsDownloadIsReady(t *testing.T) {
 				shown.Wait()
 				<-turn[position]
 				if position+1 == len(order) {
-					for range len(order) - 1 {
-						<-activated
+					for seen := range len(order) - 1 {
+						select {
+						case <-activated:
+						case <-time.After(30 * time.Second):
+							// Fail with a message, not at the package timeout.
+							t.Errorf("only %d items activated before the last download ended", seen)
+						}
 					}
 				}
 				observe(index, release.NativeProgress{Kind: "downloaded"})
