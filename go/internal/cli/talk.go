@@ -599,7 +599,7 @@ func (app application) talkSender(ctx context.Context, explicit *string, directP
 
 	var sender *core.Identity
 	kind := core.OriginatorVerified
-	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+	err := reconciled(app.store, selected).Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if explicit == nil {
 			sender, err = verifiedCaller(tx, selected.claim, selected.probe)

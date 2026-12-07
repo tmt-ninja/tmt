@@ -95,9 +95,9 @@ func (app application) runMetadata(ctx context.Context, root home.Root, inv invo
 	}
 
 	return withIdentityStore(ctx, root, app.store, identityOperationFailure(), func(store ports.Store) output.Report {
-		transact := store.Read
+		transact := reconciled(store, selected).Read
 		if len(changes) > 0 {
-			transact = store.Write
+			transact = reconciled(store, selected).Write
 		}
 		err := transact(ctx, func(tx ports.StoreTx) error {
 			repo := tx.Identities()

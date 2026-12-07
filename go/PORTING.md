@@ -2039,6 +2039,24 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   host/socket, explicit host with caller socket, and implicit approved
   caller with native, ignoring only the observation time.
 - [ ] `CLI-13` Bounded `whoami --context` is wired for verified tmux callers.
+  Implicit caller reconciliation (native binding::pane_presence, tmt-core
+  binding/observation.rs:217-257): `reconcileCallerPane` commits the
+  reconcile of the caller pane's binding (touch active; detach lost or
+  marker-mismatched; retire temporary) in its own transaction before the
+  command's, through `reconciled(store, selection)`. Map of the 17
+  `verifiedCaller`/`resolveSelectedIdentity` sites (go -> native):
+  reconciled: identity status, identity show (identity_command
+  identity_context), incoming requestIdentities (exchange/listen
+  identity_context), metadata (identity_command), profile role/preamble
+  (profile_command), room join/leave (room_command), room dispatch sender
+  (room_command/dispatch), talk sender (talk_command/preparation), terminal
+  sender (terminal_command), nameless resume readResumeSnapshot
+  (resume_command optional), whoami (binding_command:615 pane_presence),
+  pane-id target listing (target.rs:55/113 pane_presence).
+  Read-only, as native: explicit-name selections (orch config write, orch
+  talks pairs, terminal member, every --identity form), which native
+  resolves by name without a pane. `profile-binding.e2e.test.ts` :139 is
+  selected; unit `TestImplicitCallerReconcilesItsPaneBeforeTheCommand`.
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.
