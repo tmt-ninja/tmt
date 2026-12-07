@@ -355,8 +355,10 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 		return lease == "" && admission.Channel != nil && !*admission.Channel
 	}
 	if admission.Intent.Driver == piDriver {
-		// A Pi channel enrolls through its extension; it never holds a lease session.
-		return admission.Observed == ports.LaunchLive && lease == ""
+		// A Pi channel enrolls through its extension; it never holds a lease
+		// session. A fresh Pi child may have exited before admission.
+		return lease == "" && (admission.Observed == ports.LaunchLive ||
+			admission.Observed == ports.LaunchExited && admission.Intent.Resume == nil)
 	}
 	if admission.Observed == ports.LaunchExited {
 		driver := admission.Intent.Driver

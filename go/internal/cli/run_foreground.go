@@ -426,7 +426,10 @@ observeLaunch:
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
 	// Native admit_foreground returns before any child admission or exit
 	// record when can_admit is false (admission.rs:108-129).
-	if plainDirect && admitted == nil && verified && !plan.admissionOff {
+	// A fresh Pi without a channel is admitted the same way
+	// (admission.rs:168-174; storage recordPiExit).
+	freshPi := piDirect && piLease == nil && intent.Resume == nil
+	if (plainDirect || freshPi) && admitted == nil && verified && !plan.admissionOff {
 		if err := settleFreshReapedLaunch(ctx, store, *intent, ownedForeground, child.Process.Pid); err != nil {
 			_ = warn(stderr, "could not record the reaped launch; inspect identity status before retrying")
 		}
