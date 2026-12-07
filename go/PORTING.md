@@ -2039,6 +2039,19 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   host/socket, explicit host with caller socket, and implicit approved
   caller with native, ignoring only the observation time.
 - [ ] `CLI-13` Bounded `whoami --context` is wired for verified tmux callers.
+  Shared runtime hosts: native `caller_context.rs` `require_independent_host`
+  is `requireIndependentHost` over `runtime.IdentifyCaller` (one snapshot;
+  codex, pi and cursor-agent classifiers in descriptor order with their
+  session-marker rules and Conflict). A shared host refuses with
+  CALLER_IDENTITY_AMBIGUOUS and the driver's `output.RuntimeRefusal`
+  (codex-shared-server, pi-shared-rpc; none for cursor-agent) at
+  `whoami --context` (unavailable), whoami, name, `ls --here`, unbind, run,
+  unnamed resume and implicit identity selection; talk stays anonymous only
+  without a refusal. STORAGE_NOT_WRITABLE carries the codex-sandbox refusal.
+  `runtime-caller.e2e.test.ts` :122 is selected; units
+  `TestIdentifyCallerMatchesNativeClassifiers` and
+  `TestRequireIndependentHostMatchesNativeAllowHost`. The API's own
+  not-writable text (`api/protocol.go`) does not carry the refusal yet.
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.

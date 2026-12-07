@@ -5,55 +5,67 @@ import (
 	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// observeCodexCallerHost is the codex identify_caller observation over the
-// caller's ancestry (native drivers/codex/caller.rs observe_snapshot with
-// direct = false), replaceable in tests.
-var observeCodexCallerHost = func(ctx context.Context) (runtime.CodexDigestHostEvidence, error) {
-	return (runtime.Observer{Process: process.Runner{}}).ObserveCodexDigestHost(ctx, os.Getpid())
+// identifyCaller is native Registry::builtin().identify_caller over this
+// process's ancestry, replaceable in tests.
+var identifyCaller = func(ctx context.Context) (runtime.RecognizedCaller, bool, error) {
+	return (runtime.Observer{Process: process.Runner{}}).IdentifyCaller(ctx, os.Getpid(), callerMarkers(invoke.LookupEnv))
+}
+
+// callerMarkers are the session variables native classifiers read: codex
+// CODEX_THREAD_ID when set, and pi has_marker.
+func callerMarkers(lookup func(string) (string, bool)) runtime.CallerMarkers {
+	_, thread := lookup("CODEX_THREAD_ID")
+	session, _ := lookup("PI_SESSION_ID")
+	agent, _ := lookup("PI_CODING_AGENT")
+	ai, _ := lookup("AI_AGENT")
+	return runtime.CallerMarkers{CodexThread: thread, PiMarker: session != "" || agent != "" || ai == "pi"}
 }
 
 // requireIndependentHost is native caller_context.rs
-// require_independent_host_for (:79-127) over Registry::identify_caller
-// (drivers.rs:279-318). Only codex recognizes a caller in this port. A
-// recognized runtime on a shared host, or two recognized runtimes, refuses:
-// the inherited host pane must not authorize a sender or a binding. name is
-// the operand a fix should start, or "".
+// require_independent_host_for (:79-127): a recognized runtime on a shared
+// host, two recognized runtimes, or a failed observation refuses, so the
+// inherited host pane never authorizes a sender or a binding. name is the
+// operand a fix should start, or "".
 func requireIndependentHost(ctx context.Context, name string) *output.Failure {
-	return requireIndependentHostWith(ctx, name, observeCodexCallerHost, os.Getenv("CODEX_THREAD_ID") != "")
+	caller, recognized, err := identifyCaller(ctx)
+	return independentHostFailure(caller, recognized, err, name)
 }
 
-func requireIndependentHostWith(ctx context.Context, name string,
-	observe func(context.Context) (runtime.CodexDigestHostEvidence, error), threadSet bool,
-) *output.Failure {
-	host, err := observe(ctx)
+func independentHostFailure(caller runtime.RecognizedCaller, recognized bool, err error, name string) *output.Failure {
 	switch {
-	case err != nil && threadSet:
-		// codex classify: an ancestry error with CODEX_THREAD_ID set is
-		// Failed; without it the driver did not recognize a caller.
+	case err != nil:
 		failure := callerIdentityAmbiguous()
 		failure.Message += " " + err.Error()
 		return failure
-	case err != nil, host.PID == 0:
+	case !recognized:
 		return nil
-	}
-	attribution := core.HostAmbiguous
-	if host.Kind == runtime.CodexDigestHostIndependent {
-		attribution = core.HostIndependent
-	}
-	if attribution.PermitsHostFallback() {
+	case caller.Conflict:
+		return callerIdentityAmbiguous()
+	case caller.Host.PermitsHostFallback():
 		return nil
 	}
 	quoted := ""
 	if name != "" {
 		quoted = core.CommandWord(name)
 	}
-	return callerIdentityAmbiguous().WithRuntimeRefusal(codex.CallerRefusal(quoted))
+	failure := callerIdentityAmbiguous()
+	// Native Registry::caller_refusal: the recognized driver owns its
+	// explanation; cursor-agent has none.
+	switch caller.Driver {
+	case core.DriverCodex:
+		return failure.WithRuntimeRefusal(codex.CallerRefusal(quoted))
+	case "pi":
+		return failure.WithRuntimeRefusal(pi.CallerRefusal(quoted))
+	}
+	return failure
 }
 
 func callerIdentityAmbiguous() *output.Failure {

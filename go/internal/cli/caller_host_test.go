@@ -1,60 +1,63 @@
 package cli
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// Native caller_context.rs require_independent_host_for over codex
-// identify_caller: only a recognized shared host refuses (with the codex
-// runtime refusal), an ancestry error refuses only with CODEX_THREAD_ID, and
-// an independent or unrecognized caller falls back to its pane.
-func TestRequireIndependentHostMatchesNativeCodexClassification(t *testing.T) {
-	observed := func(kind runtime.CodexDigestHostKind, pid int, err error) func(context.Context) (runtime.CodexDigestHostEvidence, error) {
-		return func(context.Context) (runtime.CodexDigestHostEvidence, error) {
-			return runtime.CodexDigestHostEvidence{Kind: kind, PID: pid}, err
-		}
+// Native caller_context.rs allow_host_for: an unrecognized or independent
+// caller falls back to its pane; a conflict or failed observation refuses
+// without a refusal; a shared host carries its driver's refusal (none for
+// cursor-agent).
+func TestRequireIndependentHostMatchesNativeAllowHost(t *testing.T) {
+	const ambiguous = "The runtime host does not establish which agent invoked this command."
+	single := func(driver core.DriverName, host core.HostAttribution) runtime.RecognizedCaller {
+		return runtime.RecognizedCaller{Driver: driver, Host: host}
 	}
-	unreadable := errors.New("ancestry unavailable")
 	for _, tc := range []struct {
-		name      string
-		observe   func(context.Context) (runtime.CodexDigestHostEvidence, error)
-		thread    bool
-		refused   bool
-		refusal   bool
-		operand   string
-		wantFix   string
-		wantHuman string
+		name       string
+		caller     runtime.RecognizedCaller
+		recognized bool
+		err        error
+		operand    string
+		refused    bool
+		message    string
+		document   string
+		human      string
 	}{
-		{name: "no codex", observe: observed(runtime.CodexDigestHostUnsupported, 0, nil)},
-		{name: "independent", observe: observed(runtime.CodexDigestHostIndependent, 40, nil)},
-		{name: "error without thread", observe: observed(0, 0, unreadable)},
-		{name: "error with thread", observe: observed(0, 0, unreadable), thread: true, refused: true},
-		{name: "shared", observe: observed(runtime.CodexDigestHostShared, 40, nil), refused: true, refusal: true,
-			wantFix: flavor.Binary + " run <name> codex"},
-		{name: "shared named", observe: observed(runtime.CodexDigestHostShared, 40, nil), refused: true, refusal: true,
-			operand: "My Agent", wantFix: flavor.Binary + " run 'My Agent' codex"},
+		{name: "unrecognized"},
+		{name: "independent", caller: single(core.DriverCodex, core.HostIndependent), recognized: true},
+		{name: "failed", err: runtime.ErrCallerAncestryUnavailable, refused: true,
+			message: ambiguous + " The process ancestry was incomplete or invalid."},
+		{name: "conflict", caller: runtime.RecognizedCaller{Conflict: true}, recognized: true, refused: true, message: ambiguous},
+		{name: "cursor shared", caller: single("cursor-agent", core.HostAmbiguous), recognized: true, refused: true, message: ambiguous},
+		{name: "codex shared", caller: single(core.DriverCodex, core.HostAmbiguous), recognized: true, refused: true,
+			document: `{"error":{"code":"CALLER_IDENTITY_AMBIGUOUS","message":"This Codex runs commands through Codex's shared background server, so TMT cannot tell which pane they come from.\nThis agent can still receive messages, but it cannot name itself, send as itself, or reply; anyone waiting on it will time out.","reason":"codex-shared-server","fix":"` + flavor.Binary + ` run <name> codex"}}`,
+			human:    "fix: Exit this Codex, then start it with:  " + flavor.Binary + " run <name> codex\n"},
+		{name: "pi shared named", caller: single("pi", core.HostAmbiguous), recognized: true, operand: "My Agent", refused: true,
+			document: `{"error":{"code":"CALLER_IDENTITY_AMBIGUOUS","message":"This Pi process runs without a dedicated terminal pane (` + "`pi-rpc` / `--mode rpc`" + `), so TMT cannot tell which pane commands come from.\nThis agent can still receive messages, but it cannot name itself, send as itself, or reply; anyone waiting on it will time out.","reason":"pi-shared-rpc","fix":"` + flavor.Binary + ` run 'My Agent' pi"}}`,
+			human:    "fix: Exit this Pi, then start it with:  " + flavor.Binary + " run 'My Agent' pi\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			failure := requireIndependentHostWith(t.Context(), tc.operand, tc.observe, tc.thread)
+			failure := independentHostFailure(tc.caller, tc.recognized, tc.err, tc.operand)
 			if (failure != nil) != tc.refused {
 				t.Fatalf("refused = %+v, want %v", failure, tc.refused)
 			}
 			if !tc.refused {
 				return
 			}
-			if failure.Code != "CALLER_IDENTITY_AMBIGUOUS" || failure.Status != 1 || (failure.Refusal != nil) != tc.refusal {
+			if failure.Code != "CALLER_IDENTITY_AMBIGUOUS" || failure.Status != 1 {
 				t.Fatalf("failure = %+v", failure)
 			}
-			if !tc.refusal {
-				if !strings.HasSuffix(failure.Message, " ancestry unavailable") || failure.Suggestion == "" {
-					t.Fatalf("failed observation = %+v", failure)
+			if tc.message != "" {
+				if failure.Message != tc.message || failure.Refusal != nil || !strings.HasPrefix(failure.Suggestion, "Use --identity <name>") {
+					t.Fatalf("plain refusal = %+v", failure)
 				}
 				return
 			}
@@ -62,19 +65,28 @@ func TestRequireIndependentHostMatchesNativeCodexClassification(t *testing.T) {
 			if status := output.Publish(&stdout, &stderr, failure, true); status != 1 || stderr.Len() != 0 {
 				t.Fatalf("publish status %d, stderr %q", status, stderr.String())
 			}
-			document := strings.TrimSuffix(stdout.String(), "\n")
-			want := `{"error":{"code":"CALLER_IDENTITY_AMBIGUOUS","message":"This Codex runs commands through Codex's shared background server, so TMT cannot tell which pane they come from.\nThis agent can still receive messages, but it cannot name itself, send as itself, or reply; anyone waiting on it will time out.","reason":"codex-shared-server","fix":"` + tc.wantFix + `"}}`
-			if document != want {
-				t.Fatalf("JSON = %s\nwant  %s", document, want)
+			if got := strings.TrimSuffix(stdout.String(), "\n"); got != tc.document {
+				t.Fatalf("JSON = %s\nwant  %s", got, tc.document)
 			}
 			var human strings.Builder
 			if err := failure.Human(&human); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasSuffix(human.String(), "\nfix: Exit this Codex, then start it with:  "+tc.wantFix+"\n") ||
-				strings.Contains(human.String(), "hint:") {
+			if !strings.HasSuffix(human.String(), "\n"+tc.human) || strings.Contains(human.String(), "hint:") {
 				t.Fatalf("human = %q", human.String())
 			}
 		})
+	}
+}
+
+// Native Failure::storage_access with Codex's sandbox refusal.
+func TestStorageNotWritableCarriesTheCodexSandboxRefusal(t *testing.T) {
+	t.Setenv("CODEX_SANDBOX", "seatbelt")
+	failure := identityStorageNotWritable(home.Root{Dir: t.TempDir()}, "Nothing was changed.")
+	if failure.Code != "STORAGE_NOT_WRITABLE" || failure.Refusal == nil || failure.Refusal.Reason != "codex-sandbox" ||
+		failure.Refusal.Fix != flavor.Binary+" run <name> codex" ||
+		!strings.HasPrefix(failure.Message, "This Codex runs commands in its sandbox, which blocks writes to TMT storage.\nThis agent can still receive") ||
+		!strings.Contains(failure.Message, "\nTMT data directory: ") || !strings.HasSuffix(failure.Message, ". Nothing was changed.") {
+		t.Fatalf("failure = %+v", failure)
 	}
 }

@@ -15,6 +15,17 @@ func CallerRefusal(quotedName string) output.RuntimeRefusal {
 		quotedName)
 }
 
+// StorageRefusal is native codex.rs storage_refusal through sandbox_refusal
+// (:320-330): a Codex whose sandbox is set (CODEX_SANDBOX present) blocks
+// writes to TMT storage.
+func StorageRefusal(lookup func(string) (string, bool)) (output.RuntimeRefusal, bool) {
+	if _, sandboxed := lookup("CODEX_SANDBOX"); !sandboxed {
+		return output.RuntimeRefusal{}, false
+	}
+	return runtimeRefusal("codex-sandbox",
+		"This Codex runs commands in its sandbox, which blocks writes to TMT storage.", ""), true
+}
+
 func runtimeRefusal(reason, why, quotedName string) output.RuntimeRefusal {
 	if quotedName == "" {
 		quotedName = "<name>"
