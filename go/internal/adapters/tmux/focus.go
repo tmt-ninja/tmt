@@ -5,7 +5,6 @@ package tmux
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -79,10 +78,10 @@ func (c Client) invokerPane(ctx context.Context, claim TmuxCaller) (PaneSnapshot
 	if err != nil || pane.Server.PID != claim.ServerPID {
 		return PaneSnapshot{}, ErrInvokerClient
 	}
-	observer := runtime.Observer{Process: c.Process}
-	if inside, err := observer.InProcessTree(ctx, os.Getpid(), int(pane.Process.PID), int(pane.Server.PID)); err != nil || !inside {
-		return PaneSnapshot{}, ErrInvokerClient
-	}
+	// Native believes a complete TMUX and TMUX_PANE claim once the pane is
+	// on that server (tmux/caller.rs resolve :106-131, tmux/focus.rs
+	// invoker_client :114-169): it does not ask whether this process runs
+	// inside the pane, so a key-binding job or a hook can focus for it.
 	return pane, nil
 }
 

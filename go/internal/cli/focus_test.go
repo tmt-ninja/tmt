@@ -532,6 +532,9 @@ func TestFocusRefusesStaleOrUnattachedAsNative(t *testing.T) {
 	w.add(worker, member, "member")
 	focusError(t, w.call(worker, focusCall{Args: []string{"focus", "member"}}), "HOST_UNSUPPORTED")
 	focusError(t, w.call(worker, focusCall{Args: []string{"focus", "--client"}}), "HOST_UNSUPPORTED")
+	// Native resolves the target before the invoking client: a pane that
+	// does not exist is reported as such while no client is attached.
+	focusError(t, w.call(worker, focusCall{Args: []string{"focus", "%9999"}}), "PANE_NOT_FOUND")
 	w.attach("t")
 	before := w.views()
 	focusError(t, w.call(worker, focusCall{Args: []string{"focus", "%9999"}}), "PANE_NOT_FOUND")
