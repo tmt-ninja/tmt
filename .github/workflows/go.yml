@@ -1140,6 +1140,9 @@ jobs:
                   ("test/e2e/request-context.e2e.test.ts", "retains original bound context while delivery composes preamble and receipt framing"),
                   ("test/e2e/request-context.e2e.test.ts", "records explicit offline, anonymous direct, and fail-closed originators independently"),
                   ("test/e2e/routing.e2e.test.ts", "rejects stale, unknown, legacy-order, and team-scoped inputs without side effects"),
+                  ("test/e2e/request-state.e2e.test.ts", "consumes uncertain submit cadence once and preserves the next actual payload"),
+                  ("test/e2e/transport-safety.e2e.test.ts", "reports uncertain paste and submit without replay in explicit detach mode"),
+                  ("test/e2e/transport-safety.e2e.test.ts", "clears wait request state after an uncertain submit"),
               ],
           }
           project = "/workspace/typescript"

@@ -3847,8 +3847,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   - [ ] Divergence for the final gap review (Ben decides): the unchanged
     `cli.test.ts` case 'generates valid shells without offering rejected or
     unrelated options' reads the script text for option names (`--save`,
-    `marked`), which only native's static tree contains; it is Go-red in run
-    47738571212 and stays unselected. Candidates are paired by
+    `marked`), which only native's static tree contains, and
+    `retired-commands.e2e.test.ts` 'omits retired names and flags from help
+    and shell completion while retaining neighbors' parses the bash script's
+    `opts="..."` line; both are Go-red in run 47738571212 and stay unselected. Candidates are paired by
     `TestGeneratedCompletionMatchesNativeShellCandidates`.
   `TestGeneratedCompletionMatchesNativeShellCandidates` sources both scripts
   in private Bash and Zsh and compares ordered Core and extension root words,
