@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -150,6 +152,8 @@ type herdrLaunch struct {
 	typed bool
 	// prepare readies provider files in the world before the pane starts.
 	prepare func(t *testing.T, world, executable string)
+	// afterSteps tests the live binding before the provider is told to quit.
+	afterSteps func(t *testing.T, root home.Root, world string, callback func(string) string) string
 }
 
 var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", running: true}
@@ -291,6 +295,119 @@ func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
 	if native, ok := results["native"]; ok && native != results["go"] {
 		t.Fatalf("Antigravity run in herdr\nGo:     %s\nnative: %s", results["go"], native)
 	}
+}
+
+func TestAgyBeforeDigestInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "agy"), "../../test/fixtures/fakeprovider")
+	launch := herdrLaunch{argv: "Member agy", started: "ag/provider-ready", running: true, typed: true, session: true,
+		env: []string{"TMT_GO_AGY_DIGEST_FIXTURE=<world>/ag", "TMT_GO_AGY_MANAGED_SCOPE=" + hookLaunchEnv,
+			"ANTIGRAVITY_APP_DATA_DIR=<world>/agy-home"},
+		prepare: func(t *testing.T, world, executable string) { installManagedAgyStopObserver(t, world, executable) },
+		steps:   []string{"ag/startup", "ag/managed-first"},
+		stop:    "ag/quit",
+		afterSteps: func(t *testing.T, root home.Root, world string, callback func(string) string) string {
+			return assertAgyExternalBeforeDigest(t, ctx, root, world, callback)
+		},
+	}
+	goRows := herdrRunOutcome(t, ctx, launcher, flavor.EnvHome, bin, "--no-channel", launch, herdrPlainMarker)
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		rows := herdrRunOutcome(t, ctx, native, "TMT_HOME", bin, "--no-channel", launch, herdrPlainMarker)
+		if goRows != rows {
+			t.Fatalf("Agy BeforeDigest in herdr differs\nGo: %s\nRust: %s", goRows, rows)
+		}
+	}
+}
+
+func assertAgyExternalBeforeDigest(t *testing.T, ctx context.Context, root home.Root, world string, callback func(string) string) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	worker := core.IdentityID(herdrDigestRow(t, ctx, db, "SELECT identity_id FROM bindings"))
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	seedPrivateDigestItem(t, ctx, store, db, worker)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	row := func(query string) string { return herdrDigestRow(t, ctx, db, query) }
+	binding := func() string {
+		return row(`SELECT json_array(runtime_state,last_transition,observed_provider_session_id,
+			runtime_pid,runtime_start_identity,launch_owner_pid,launch_owner_start_identity)
+			FROM bindings`)
+	}
+	const capture = `SELECT json_array(
+		(SELECT json_group_array(text) FROM recent_responses),
+		(SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'),
+		(SELECT count(*) FROM focus_checklists),
+		(SELECT count(*) FROM focus_items WHERE checklist_id IS NULL),
+		(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL))`
+	before := binding()
+	const ready = `[[],0,0,1,1]`
+	if got := row(capture); got != ready {
+		t.Fatalf("external Digest seed = %s, want %s", got, ready)
+	}
+	check := func(stage, expected string) string {
+		t.Helper()
+		out := callback(stage)
+		waitPrivateHookCaptures(t, ctx, root)
+		got := row(capture)
+		if out != "{}" || binding() != before || got != expected {
+			t.Fatalf("external BeforeDigest %s: output=%q, binding=%s (before %s), capture=%s (want %s)",
+				stage, out, binding(), before, got, expected)
+		}
+		return got
+	}
+	check("digest-external-wrong-session", ready)
+	const exact = "digest-continue-discovered"
+	registry := filepath.Join(root.Dir, "drivers.json")
+	if err := os.Rename(registry, registry+".private"); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer func() {
+			if err := os.Rename(registry+".private", registry); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		check(exact, ready)
+	}()
+	marker := filepath.Join(world, "marker")
+	saved, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer func() {
+			if err := os.WriteFile(marker, saved, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		if err := os.WriteFile(marker, []byte("null"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(exact, ready)
+	}()
+	return " beforeDigest=" + check(exact, `[["digest final evidence"],1,0,1,1]`)
+}
+
+func herdrDigestRow(t *testing.T, ctx context.Context, db *sql.DB, query string) string {
+	t.Helper()
+	var row string
+	if err := db.QueryRowContext(ctx, query).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	return row
 }
 
 // TestRunPlainProgramInHerdrPaneMatchesNative pins native run_observed for a
@@ -556,6 +673,23 @@ while [ ! -f done ]; do sleep 0.05; done`
 			replies = append(replies, filepath.Base(step)+"="+strings.TrimSpace(string(data))+"@"+herdrBindingRow(t, ctx, root))
 		}
 	}
+	var extra string
+	if launch.afterSteps != nil {
+		extra = launch.afterSteps(t, root, world, func(stage string) string {
+			t.Helper()
+			reply := filepath.Join(world, filepath.Dir(launch.started), stage)
+			if err := os.Remove(reply); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			typeLine(stage)
+			waitFor(stage+" reply", func() bool { _, err := os.Stat(reply); return err == nil })
+			data, err := os.ReadFile(reply)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		})
+	}
 	session := ""
 	if launch.session {
 		session = " session=" + herdrObservedSession(t, ctx, root)
@@ -594,7 +728,7 @@ while [ ! -f done ]; do sleep 0.05; done`
 	}
 	waitFor("run exit", func() bool { return exists("status") })
 	status, _ := os.ReadFile(filepath.Join(world, "status"))
-	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root) + session + named
+	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root) + session + named + extra
 }
 
 // herdrObservedSession is the binding's observed provider session.

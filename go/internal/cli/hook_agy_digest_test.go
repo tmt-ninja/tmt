@@ -1306,9 +1306,12 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		update func(*agyDigestLaunchEvidence, *agy.StopCapture)
+		host   string
 		want   bool
 	}{
-		{name: "exact", want: true},
+		{name: "exact tmux", host: "tmux", want: true},
+		{name: "exact PTY", host: "pty", want: true},
+		{name: "external keeps owner only in expected binding", host: "herdr", want: true},
 		{name: "continued", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Continuation = true }, want: true},
 		{name: "interrupted drops final", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Interrupted = true }, want: true},
 		{name: "missing selection", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.selection = "" }},
@@ -1320,6 +1323,10 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			evidence, decoded := proved, stop
+			evidence.binding.Server.Host = "tmux"
+			if tc.host != "" {
+				evidence.binding.Server.Host = tc.host
+			}
 			if tc.update != nil {
 				tc.update(&evidence, &decoded)
 			}
@@ -1332,10 +1339,13 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 				}
 				return
 			}
-			want := ports.HookCapturePreparation{Expected: binding, Owner: owner, Runtime: main, Driver: "agy",
+			want := ports.HookCapturePreparation{Expected: evidence.binding, Owner: owner, Runtime: main, Driver: "agy",
 				CaptureSelectionFingerprint: "exact-selection",
 				ProviderSession:             session, Final: stop.Final, ObservedAtMs: observedAt,
 				Interrupted: decoded.Interrupted, Continuation: decoded.Continuation}
+			if tc.host == "herdr" {
+				want.Owner = core.ProcessIncarnation{}
+			}
 			if decoded.Interrupted {
 				want.Final = nil
 			}

@@ -4819,8 +4819,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   member and recorded marker for an already-running exact Agy binding.
   Capture leaves the pending checklist unclaimed. The legacy parent uses
   that verified PTY caller for its one-shot notice and exact awaiting
-  continuation. The approved external capture gate follows managed-external
-  admission.
+  continuation. BeforeDigest also uses the approved external caller and
+  recorded pane, reusing the unscoped Stop capture with the exact runtime,
+  session and retained owner fenced in the binding. External legacy parent
+  launch admission remains open.
 - [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
   Codex and Agy worker and parent probes report proved failures through
   the existing typed report and launch row, keeping claim authority.
