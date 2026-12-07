@@ -11,10 +11,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -284,17 +285,20 @@ IFS= read -r keep
 		observed, _, pid := row()
 		facts = "first=observed:" + observed
 		if pid > 1 {
-			if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGCONT) })
+			// Stopped and continued from the test's own private tmux server.
+			server.Run("run-shell", "/bin/kill -STOP "+strconv.Itoa(pid))
+			t.Cleanup(func() { server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid)) })
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+				return err == nil && observed.State == runtime.Suspended, nil
+			})
 		}
 		step(second, start(probeNewSession, "resume"))
 		facts += " listed=" + ls(second)
 		_, refusal, _ := row()
 		facts += " refusal=" + refusal
 		if pid > 1 {
-			_ = syscall.Kill(pid, syscall.SIGCONT)
+			server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid))
 		}
 	case "E-other-driver":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
