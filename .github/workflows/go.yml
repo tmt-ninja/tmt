@@ -1579,6 +1579,8 @@ jobs:
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
                   ("test/e2e/usage-hooks.e2e.test.ts", "records claude usage only for the remembered conversation"),
                   ("test/e2e/usage-hooks.e2e.test.ts", "records codex usage only for the remembered conversation"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "persists claude model changes and cache-write separately through the CLI"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "persists codex model changes and cache-write separately through the CLI"),
               ],
           }
           project = "/workspace/typescript"
