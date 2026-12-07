@@ -250,10 +250,15 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
-      - name: tmux
-        # No zsh yet: the zsh half of the completion pair hangs in its driver
-        # (PORTING, shell completion) and is listed in pair-skip-allow.txt.
-        run: sudo apt-get install -y tmux >/dev/null
+      - name: tmux and zsh
+        # zsh: the zsh half of the completion pair runs /bin/zsh and skips
+        # without it. compaudit lists the completion directories compinit
+        # calls insecure on this runner: with any, a plain compinit stops to
+        # ask, which is why the pair's fixture runs compinit -u.
+        run: |
+          sudo apt-get install -y tmux zsh >/dev/null
+          echo "zsh insecure completion directories:"
+          zsh -fc 'autoload -Uz compaudit; compaudit' || :
       - name: native oracle
         working-directory: rust
         run: |

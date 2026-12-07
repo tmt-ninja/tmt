@@ -7,5 +7,3 @@
 #
 # Only a skip the environment forces belongs here. A missing oracle or tool is
 # not one: build or install it in go.yml.
-
-./internal/cli TestGeneratedCompletionMatchesNativeShellCandidates/zsh  # the runner has no /bin/zsh on purpose: with zsh installed (run 47914940039) the test's zsh driver hangs for its 8 s bound on the native arm, before the Go arm runs; compinit suspected, not verified. Tracked as an open line in PORTING (shell completion). Remove with the driver fix, which installs zsh.
