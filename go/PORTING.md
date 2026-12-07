@@ -2699,34 +2699,29 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   one listing that resolution reuses.
   `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
-- [ ] Named talk recipient reads differ from native by one (core-opus,
-  open; with core-codex; code waits for the pair-evidence step). From
-  the trace of run 47811977815 split by server, for a member bound with
-  `add`. It is the trace of an older head (before the order port and the
-  whoami warm-up) and is unverified on the current one; the first
-  evidence run confirms or refutes it.
-
-  | Row | Recipient's server, native | Recipient's server, Go |
-  | --- | --- | --- |
-  | ready | 3 filtered list-panes | 2 filtered list-panes |
-  | pane gone | 1 filtered list-panes, 1 display-message | 2 filtered list-panes, 1 display-message |
-  | unreachable | 2 filtered list-panes | 2 filtered list-panes |
-
-  The display-message is the probe's own server identity read when the
-  filtered listing comes back empty (native tmux/mod.rs :657-662, Go
-  binding.go `ProbeBindings`), not a separate step. On the caller's
-  server both arms issued the same reads, and both end every row with
-  one unfiltered `list-panes -a` carrying window and layout fields: the
-  workspace capture of the server the command runs in (native
-  tmux/workspace.rs), which is why per-talk totals looked one higher
-  than the source count. In the unreachable row native never read the
-  caller (it refused first) and Go did; the order port removes that, so
-  that row is expected to equal native's three commands. Left to do:
-  one more recipient listing when ready (native: status, status after
-  recover, resolve's snapshot), one fewer when the pane is gone (native
-  stops at the first probe that proves the loss). core-codex: the first
-  verified observation may be passed into recovery; it is never the
-  final offline decision after a CAS miss or an inconclusive sample.
+- [x] Named talk reads the recipient's server as native does (core-opus;
+  recovery functions with core-codex). Observed on both arms in the
+  evidence step of run 47856044190, by server: ready, native three
+  filtered list-panes where Go made two; pane gone, native one and the
+  probe's own server identity read where Go listed twice; unreachable two
+  on both. Every row ends with one unfiltered `list-panes -a` on the
+  caller's server, the workspace capture, on both arms.
+  `talkRecipientAvailability` is now native delivery::status (:339-392):
+  one status read; Gone is Offline and nothing else is read; anything but
+  Present decides nothing; for a present pane recovery runs from that
+  observation without listing again, and a second status read after it,
+  with a fresh sample of the recorded runtime also when recovery wrote
+  the loss, alone decides Offline and NotAgent (the first sample is never the final
+  answer; a pane lost between the two is undecided, as native's
+  Unavailable). `resolveTalkRecipient` makes its own read, as target.rs
+  does. The window between the status observation and recovery's
+  compare-and-set write is native's: recover lists nothing (:274-334).
+  `TestNamedTalkPreparationMatchesNative` holds both arms to native's
+  reads per row and server, including a member with a recorded live
+  runtime; `TestNamedTalkReadsTheRecipientAsNativeDoes` counts them per
+  case. The dead server's row keeps its own lists (absent recorded
+  server, open). Not changed: recipients on other hosts make the reads
+  they made (one presence read for a plain program).
 - [ ] check.go direct-pane tmux error text through
   `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
   commit of its own. Goes into the next core-opus commit that touches

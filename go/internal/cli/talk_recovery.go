@@ -27,16 +27,11 @@ type talkAvailability struct {
 	// notAgent names the plain program a present binding runs; a request
 	// typed there would run as a command, so talk refuses before storing.
 	notAgent *string
-	// probe and endpoint are the one scoped listing of a tmux member's
-	// server and the error of its tmux command. Native's status turns that
-	// failure into Unavailable and goes on (tmux/mod.rs probe :617-679);
-	// resolution then reports it (resolveTalkRecipient).
-	probe    core.EndpointProbe
-	endpoint error
 }
 
-// talkRecipientAvailability decides it from the reads talk already makes.
-// It returns the binding recovery may have committed.
+// talkRecipientAvailability decides it with native's status reads: one,
+// and for a present pane one more after recovery. It returns the binding
+// recovery may have committed.
 //
 // Talk asks only for a named recipient that is not passthrough. Native
 // reads status for a name and never for a pane target (preparation.rs
@@ -52,8 +47,10 @@ type talkAvailability struct {
 // refusals (hostTalkRefusal), and Offline for other hosts is still open in
 // PORTING.
 //
-// tmux commands, which native's counts bind (PORTING, talk preparation
-// status): this function adds none to the three reads named above.
+// tmux commands, which native's counts bind: each status read is one
+// filtered list-panes (and the probe's server identity read when the
+// listing is empty); TestNamedTalkPreparationMatchesNative holds both arms
+// to native's list per row.
 func (app application) talkRecipientAvailability(ctx context.Context, root home.Root, identity core.Identity,
 	binding *core.Binding,
 ) (*core.Binding, talkAvailability, error) {
@@ -61,36 +58,63 @@ func (app application) talkRecipientAvailability(ctx context.Context, root home.
 	if binding == nil {
 		return binding, found, nil
 	}
-	binding, offline, err := app.recoverTalkRuntime(ctx, root, identity, binding)
-	if err == nil && !offline {
-		offline, err = app.observeTalkRuntimeOffline(ctx, identity, binding)
+	if binding.Server.Host != "tmux" {
+		if binding.Session.PlainProgram != nil && app.talkBindingPresent(ctx, root, identity, *binding) {
+			found.notAgent = binding.Session.PlainProgram
+		}
+		return binding, found, nil
 	}
-	if err != nil {
-		return nil, found, err
-	}
-	if offline {
-		// Already proved by recovery or its fresh sample: native's status
-		// answers Offline there and nothing else is read.
+	// Native delivery::status (:339-392): the first status read. Gone is
+	// Offline and ends it; anything but Present is Unavailable, which
+	// decides nothing here and leaves the answer to resolution's own read.
+	present, lost := app.talkBindingStatus(ctx, identity, binding)
+	if lost {
 		found.offline = true
 		return binding, found, nil
 	}
-	found.probe, found.endpoint = app.talkBindingProbe(ctx, *binding)
-	state, pane := core.BindingUnknown, (*core.PaneObservation)(nil)
-	if found.endpoint == nil {
-		state, pane = core.EvaluateBinding(identity, binding, found.probe)
-	}
-	found.offline = state == core.BindingEndpointLost
-	if found.offline || binding.Session.PlainProgram == nil {
+	if !present {
 		return binding, found, nil
 	}
-	present := state == core.BindingActive && pane != nil && pane.Incarnation != nil
-	if binding.Server.Host != "tmux" {
-		present = app.talkBindingPresent(ctx, root, identity, *binding)
+	// Recovery works from that observation and lists nothing itself, as
+	// native recover (:274-334). The window between the observation and
+	// its compare-and-set write is native's.
+	binding, _, err := app.recoverTalkRuntime(ctx, root, identity, binding)
+	if err != nil {
+		return nil, found, err
 	}
-	if present {
+	// The second status read, after recovery, alone decides: the first
+	// sample is never the final answer. Not Present here is Unavailable,
+	// also when the pane was lost in between. For a present pane native
+	// samples the recorded runtime again (host/driver.rs :242-260), also
+	// after recovery wrote the loss, which keeps the key: only a fresh
+	// Gone is Offline.
+	if present, _ = app.talkBindingStatus(ctx, identity, binding); !present {
+		return binding, found, nil
+	}
+	ended, err := app.observeTalkRuntimeOffline(ctx, identity, binding)
+	if err != nil {
+		return nil, found, err
+	}
+	switch {
+	case ended:
+		found.offline = true
+	case binding.Session.PlainProgram != nil:
 		found.notAgent = binding.Session.PlainProgram
 	}
 	return binding, found, nil
+}
+
+// talkBindingStatus is one status read of a tmux member: one scoped listing
+// of its recorded server. present is the bound pane observed alive; lost is
+// the proof that queues for the inbox. A tmux command that failed is
+// neither, as native's probe turns it into Unknown (tmux/mod.rs :617-679).
+func (app application) talkBindingStatus(ctx context.Context, identity core.Identity, binding *core.Binding) (present, lost bool) {
+	probe, err := app.talkBindingProbe(ctx, *binding)
+	if err != nil {
+		return false, false
+	}
+	state, pane := core.EvaluateBinding(identity, binding, probe)
+	return state == core.BindingActive && pane != nil && pane.Incarnation != nil, state == core.BindingEndpointLost
 }
 
 // talkBindingPresent is the presence half of native's status for a binding
@@ -116,15 +140,17 @@ func (app application) talkBindingPresent(ctx context.Context, root home.Root, i
 // same step, which touches an active binding. A listing that answered
 // without proving either is left to the send-time checks, as before.
 func (app application) resolveTalkRecipient(ctx context.Context, target string, identity core.Identity, binding *core.Binding,
-	availability talkAvailability,
 ) (*core.Binding, *output.Failure) {
-	if availability.endpoint != nil {
-		return nil, recipientEndpointFailure(ctx, binding.Server, availability.endpoint)
+	// Resolution's own read (native target.rs current_snapshot): it never
+	// reuses a status read.
+	probe, err := app.talkBindingProbe(ctx, *binding)
+	if err != nil {
+		return nil, recipientEndpointFailure(ctx, binding.Server, err)
 	}
-	if state, pane := core.EvaluateBinding(identity, binding, availability.probe); state != core.BindingActive || pane == nil {
+	if state, pane := core.EvaluateBinding(identity, binding, probe); state != core.BindingActive || pane == nil {
 		return binding, nil
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: binding}, availability.probe)
+	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: binding}, probe)
 	if err != nil {
 		return nil, bindingFailure("RECONCILIATION_FAILED", "Could not update identity state.", 1)
 	}
@@ -165,10 +191,6 @@ func (app application) recoverTalkRuntime(ctx context.Context, root home.Root, i
 
 	observation, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	if !app.observeTalkPane(observation, identity, binding) {
-		return binding, false, nil
-	}
-
 	recorded := binding.Session.Runtime
 	if recorded != nil {
 		state, err := app.live.runtimeLiveness(observation, *recorded)
@@ -197,7 +219,7 @@ func (app application) recoverTalkRuntime(ctx context.Context, root home.Root, i
 		return binding, false, nil
 	}
 	offline := replacement.PID == 0
-	if !offline && (!app.observeTalkPane(observation, identity, binding) || observation.Err() != nil) {
+	if !offline && observation.Err() != nil {
 		return binding, false, nil
 	}
 	var committed *core.Binding
@@ -231,9 +253,6 @@ func (app application) observeTalkRuntimeOffline(ctx context.Context, identity c
 	}
 	observation, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	if !app.observeTalkPane(observation, identity, binding) {
-		return false, nil
-	}
 	state, err := app.live.runtimeLiveness(observation, *binding.Session.Runtime)
 	if err != nil || observation.Err() != nil || state != runtime.Gone {
 		return false, nil
@@ -243,16 +262,5 @@ func (app application) observeTalkRuntimeOffline(ctx context.Context, identity c
 }
 
 func (app application) canObserveTalkRuntime(binding *core.Binding) bool {
-	return binding.Server.Host == "tmux" && binding.PaneIncarnation != nil &&
-		app.caller.probe != nil && app.live.runtimeLiveness != nil
-}
-
-func (app application) observeTalkPane(ctx context.Context, identity core.Identity, binding *core.Binding) bool {
-	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
-	probe, err := app.caller.probe(ctx, pane)
-	if err != nil {
-		return false
-	}
-	state, observed := core.EvaluateBinding(identity, binding, probe)
-	return state == core.BindingActive && observed.Incarnation != nil
+	return binding.Server.Host == "tmux" && binding.PaneIncarnation != nil && app.live.runtimeLiveness != nil
 }
