@@ -77,18 +77,19 @@ func restoreFenceDocument(socket, session, cwd string, capturedAtMs uint64) Docu
 // refused read applies nothing. The intact case is the positive control on
 // the same server: the layout is applied and the size override released.
 //
-// Divergence for the final gap review (Ben decides): after a refused read
-// native still releases the window, because release_window_size fences on
-// the server alone (tmux/workspace_restore.rs:983-998, `&[]`). Go fences the
-// release on the created pane as well (its live process, pane_id, pane_pid
-// and window_id, tmux guardAt), so once that pane's process was replaced or
-// the pane was moved to another window the release is refused too. The
-// user-visible effect: the window stays pinned to the saved size
-// (window-size manual) until someone unsets it. Both triggers end the same
-// way, so they are one divergence. The row can assert the release in the
-// intact case only because this restore set manual itself: Go releases only
-// while the window is still manual (go-5's condition), never native's
-// unconditional unset.
+// Decided (Ben, 2026-12-07, Colab question): per native, a failed restore
+// always releases window-size. Native window() releases on every exit path
+// once manual was attempted (tmux/workspace_restore.rs:846-848, :862), with
+// one command fenced on the server alone (release_window_size, :983-998,
+// `&[]`), so the window follows its clients again after a refused read
+// (tests.rs:549: the release is the last call). Both breaks end released.
+//
+// Divergence for the final gap review (Ben decides), on the READ only: native
+// fences the layout read on the server and window_id (tests.rs:568-570), Go
+// also on the created pane (pane_id, pane_pid, its live process). So with a
+// respawned pane native reads the layout, applies it and the restore
+// succeeds, while Go refuses the read and the restore fails; the moved pane
+// is refused by both.
 func TestWorkspaceRestoreReadsTheLiveLayoutThroughItsFenceBeforeApplyingIt(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("ENV", "")
@@ -173,9 +174,8 @@ func TestWorkspaceRestoreReadsTheLiveLayoutThroughItsFenceBeforeApplyingIt(t *te
 		if got := lines("display-message", "-p", "-t", window, "#{window_layout}")[0]; got != layoutAfterBreak {
 			t.Fatalf("%s: layout changed from %q to %q", test.session, layoutAfterBreak, got)
 		}
-		// The divergence: native has released this window by now.
-		if got := lines("show-options", "-wqv", "-t", window, "window-size")[0]; got != "manual" {
-			t.Fatalf("%s: window-size after the refused restore = %q; Go keeps manual here (labelled divergence)", test.session, got)
+		if got := lines("show-options", "-wqv", "-t", window, "window-size")[0]; got != "" {
+			t.Fatalf("%s: window-size after the refused restore = %q, want released as native does", test.session, got)
 		}
 	}
 }
