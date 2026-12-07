@@ -21,6 +21,23 @@ import (
 
 var ErrWorkspaceRestoreChanged = errors.New("The tmux server or restore target changed while the workspace was being restored.")
 
+// restoreStateChanged is native state_changed
+// (tmux/workspace_restore.rs:1212-1217): tmux itself refused a fenced command,
+// so the error names what no longer matched, the command's target or the
+// server. It is still ErrWorkspaceRestoreChanged to errors.Is.
+type restoreStateChanged struct{ target string }
+
+func (e restoreStateChanged) Error() string {
+	target := e.target
+	if target == "" {
+		target = "the server"
+	}
+	return "tmux no longer matched " + target + " while restoring, so the restore stopped before touching it. " +
+		"Something else changed that session, window or pane; leave it alone and restore again"
+}
+
+func (restoreStateChanged) Is(target error) bool { return target == ErrWorkspaceRestoreChanged }
+
 // ErrWorkspaceSessionListUnexpected is native unexpected("the session list")
 // (tmux/workspace_restore.rs:1218-1221): tmux's own answer could not be read,
 // which is not a change of server or target.
@@ -153,7 +170,7 @@ func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarg
 		return "", err
 	}
 	if strings.TrimSpace(body) == restoreRefused {
-		return "", ErrWorkspaceRestoreChanged
+		return "", restoreStateChanged{target: at}
 	}
 	return body, nil
 }
@@ -323,7 +340,7 @@ func (h *WorkspaceRestoreHost) ReleaseWindowSize(ctx context.Context, target Res
 	}
 	_, refused, err := h.serverGuarded(ctx, target.Pane, nil, "set-option", "-wu", "-t", target.Window, "window-size")
 	if err == nil && refused {
-		return ErrWorkspaceRestoreChanged
+		return restoreStateChanged{target: target.Pane}
 	}
 	return err
 }
