@@ -160,7 +160,10 @@ IFS= read -r keep
 	status := wait(steps+".bind.status", "the contending bind")
 	read := func(path string) string {
 		data, _ := os.ReadFile(path)
-		text := strings.ReplaceAll(strings.TrimSpace(string(data)), filepath.Base(executable)+" ", "<tmt> ")
+		// Each arm has its own private tmux server; its socket path, which
+		// the pane-border hint names, is the one test-chosen value masked.
+		text := strings.ReplaceAll(strings.TrimSpace(string(data)), server.Socket, "<socket>")
+		text = strings.ReplaceAll(text, filepath.Base(executable)+" ", "<tmt> ")
 		return strings.ReplaceAll(text, "\n", "\\n")
 	}
 	var bindings, reservations int
