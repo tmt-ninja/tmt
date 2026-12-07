@@ -427,6 +427,7 @@ export async function mountPageList(
     /** Work home (#6474): the spec mockup's items, with owners, statuses and done times. */
     | 'owner-activity'
     | 'work-home'
+    | 'work-landing'
     | 'work-order'
     /** Team Work pages (#7314): a lead, a sub-lead under it, another squad, a loose page. */
     | 'team'
@@ -437,11 +438,6 @@ export async function mountPageList(
      * page is in eight projects (#6665).
      */
     | 'titles'
-    /**
-     * Home's longest rows (#7113): two pages that need you, with long Latin and wide titles, long
-     * project names and a long author, and a long title among the recent pages.
-     */
-    | 'home-long'
     /** Two thousand pages over the stages and forty projects, for the list measurements. */
     | 'scale' = 'few',
   hash = '/work/list',
@@ -538,7 +534,7 @@ export async function mountPageList(
           ]
         : size === 'team'
           ? teamPages()
-          : size === 'work-home' || size === 'work-order'
+          : size === 'work-home' || size === 'work-order' || size === 'work-landing'
             ? workHomePages(size === 'work-order')
             : size === 'titles'
               ? Array.from({ length: 60 }, (_, n) =>
@@ -718,24 +714,9 @@ export async function mountPageList(
                               page(5, 'Archived spec', ['design'], { archived: true }),
                             ],
   };
-  if (size === 'home-long')
-    state.pages = [
-      page(
-        1,
-        'Review the unresolved comments on the pairing plan before the beta release train leaves on Friday',
-        ['W'.repeat(32)],
-        { summary: { comments: 2, waiting: true, needsYou: 1, author: 'W'.repeat(60) } },
-      ),
-      page(2, '漢'.repeat(48), ['漢'.repeat(32), 'design'], {
-        summary: { comments: 1, waiting: false, needsYou: 1, author: 'Ada', status: 'blocked' },
-      }),
-      page(
-        3,
-        'Draft the release notes for every door, extension and provider that changed this week',
-        ['docs'],
-        { summary: { comments: 0, waiting: false, needsYou: 0, author: 'W'.repeat(60) } },
-      ),
-    ];
+  if (size === 'work-landing') {
+    state.pages = state.pages.map((row, index) => (index < 3 ? { ...row, pinned: true } : row));
+  }
   window.__reportTasks = () => {
     state.pages = state.pages.map((p, index) =>
       p.summary

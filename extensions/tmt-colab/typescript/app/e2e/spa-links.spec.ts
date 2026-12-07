@@ -185,15 +185,20 @@ test('a short link with a thread keeps the thread fragment on the page route', a
   expect(await page.evaluate(() => location.hash)).toBe(`#t=${reading}`);
 });
 
-test('the printed home link and a bare mount land on the Colab home', async ({ page }) => {
+test('the printed space link and a bare mount land on Work', async ({ page }) => {
   for (const start of ['/colab/', `/colab/#space=${space}`]) {
     await open(page, start);
     await expect.poll(() => here(page)).toBe('/colab/');
-    await expect(page.getByText('Original proposal')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Work', exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByRole('region', { name: 'Recently updated', exact: true })
+        .getByRole('link', { name: 'Original proposal', exact: true }),
+    ).toBeVisible();
   }
 });
 
-test('an owner link to the old list lands on the home and keeps no stale route', async ({
+test('an owner link to the old list lands on All pages without retaining the alias', async ({
   page,
 }) => {
   await open(page, `/colab/#space=${space}&path=%2Fall`);
@@ -508,12 +513,14 @@ test.describe('the door serving the TMT app', () => {
       await expect(page.locator('.colab-route')).toBeVisible();
     });
 
-    test('a page on the claimed Home opens in the same document', async ({ page }) => {
+    test('a page on the Work landing opens in the same document', async ({ page }) => {
       const id = await door!.createPage('Work fixture page', '<h1>Work fixture content</h1>');
       await door!.pair(page);
-      // Colab's Home overview takes the shell's Home (#7113).
-      const home = page.locator('[data-home]');
-      const card = home.getByRole('link', { name: 'Work fixture page', exact: true });
+      // The shell's Home launcher opens Colab's Work landing.
+      const home = page.locator('[data-work-home] .work-landing');
+      const card = home
+        .getByRole('region', { name: 'Recently updated', exact: true })
+        .getByRole('link', { name: 'Work fixture page', exact: true });
       // Colab claims the shell's Home. Re-read it until the owner has folded the new page summary.
       await expect(async () => {
         await page.goto(`${door!.origin}/`);
@@ -870,7 +877,7 @@ test.describe('the door serving the TMT app', () => {
       await door!.pair(page);
       await page.goto(`${door!.origin}/digest/`);
       await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
-      // The rail opens Colab's Home (#7113); its menu's All pages row opens the list.
+      // The rail opens Work; its menu's All pages row opens the list.
       await backToPageList(page);
       await showAllPages(page);
       await page.locator(`[data-page-id="${id}"] a`).click();
@@ -952,7 +959,7 @@ test.describe('the door serving the TMT app', () => {
       const url = `${door!.origin}/colab/pages/${id}`;
       await page.goto(`${door!.origin}/`);
       await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
-      // The rail opens Colab's Home (#7113); its menu's All pages row opens the list.
+      // The rail opens Work; its menu's All pages row opens the list.
       await backToPageList(page);
       await showAllPages(page);
       await page.locator(`[data-page-id="${id}"] a`).click();

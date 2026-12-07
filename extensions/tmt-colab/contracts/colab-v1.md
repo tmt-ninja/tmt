@@ -5620,7 +5620,7 @@ page ID and prints rows of words (`title`, `link`, `pair`, `page`,
 `sharing`, `history`, `retention`, `membership`, `members`, `links`; `–` for none), never an
 embedded JSON object. `page create` keeps `url`'s role under the name `link`.
 
-`tmt colab open [PAGE]` explicitly opens the existing space home, or a page selected
+`tmt colab open [PAGE]` explicitly opens Work in the existing space, or a page selected
 through the same verified catalog and UUID-prefix resolver as `show`. It requires
 running Colab and Remote services and never starts another service, pairs a browser,
 changes access or writes content. Explicit opening ignores the automatic-open setting
@@ -5684,7 +5684,7 @@ still running, closes the dialog and closes the transport, once however often it
 tab's `pagehide` closes the transport too, and a page restored from the back-forward cache opens a
 new one on its next `open`. It returns `{ open(opener), dispose() }` like `mountSearch`.
 
-Inside the app Colab's locations are paths: `/colab/` (home), `/colab/pages/<pageId>`,
+Inside the app Colab's locations are paths: `/colab/` (Work), `/colab/pages/<pageId>`,
 `/colab/settings` and `/colab/p/<shortId>` (the printed short link, resolved like `/p/<shortId>`
 below). Every older link form keeps working and lands on the same route, its display hint carried
 as a search key, before anything else reads the location:
@@ -5751,7 +5751,7 @@ Reader capabilities retain their fragment and are never interpreted as owner ali
 New Ask Link values use short owner URLs; already captured Ask bytes are not rewritten.
 
 `serve` (once the door is ready, attached or started) opens the page when the space
-has exactly one, else the space home. `page create` opens its committed page using
+has exactly one, else Work. `page create` opens its committed page using
 the short link, including when an agent has no terminal or requests `--json`.
 Automatic opening is skipped with `--no-open`, the setting `open` off, `CI`, an SSH
 session without a display, Linux without `DISPLAY` or `WAYLAND_DISPLAY` (WSL
@@ -6083,7 +6083,7 @@ the page stops qualifying (an epoch or writer change). A page that does not qual
 without an owner list, shows the fixed unavailable state, whose height depends only on the view's
 authored attributes. The subscription ends with the frame and follows the owner list's refreshes.
 A work bundle reads at most 20 distinct referenced pages per frame mount; each opens that page
-through the viewer's transport and reads the space home once.
+through the viewer's transport and reads the space catalog once.
 A page with design-system tags is never updated in place: an edit to it remounts the frame, so its
 page views and work bundles are always bound from the source the frame shows.
 
@@ -6431,41 +6431,46 @@ successful comparison is retained per PR, merge and candidate tag; a positive re
 retained and never polled again for that filter. The reader requests only the checks rollup state.
 No GitHub output is added to page HTML, and share readers receive none of these observations.
 
-Work has Home (`/colab/work`) and List (`/colab/work/list`). The sidebar All pages entry
-opens List. The page-header Work link returns to the last Work tab opened on this device,
-including direct visits, and defaults to Home without a usable preference. The project link
-keeps its project when returning. Only an active Work route updates the preference.
-The bare `/colab/` route renders Home (n3, #7113): a greeting with how many pages need the
-reader, the pages that need the reader (waiting ones first) with an Open action, and the three most
-recently updated active pages. It reads only the page list, and draws no crumb or band of its own
-above the content. On the public mount `?work=home` opens Work Home and `?work=list` opens List. The explicit
-`/colab/all` alias redirects to List with its validated search intact. The Colab submenu
-is available on List, including saved shortcuts and Manage shortcuts. The shell Work
-home records its view in the query string. `project`
-selects a project, `period` selects today or month (omitting it selects week), and
-`status` selects an overview count. `day` identifies a chart cell by its start in Unix
-milliseconds. `more` lists expanded project sections, with an empty name for unassigned
-projects. `order=true` opens the selected project's order editor. The page list uses `q` for submitted text, `project` for project names, `by`
-for authors, `state` for page states, `stage` for the tab, `needs` for work needing the
-viewer, `archived` and `includeArchived` for archive filters, `sort` for ordering and
-`shortcut` for the saved shortcut. Applying a filter adds a history entry. A remembered
-Work home project fills an unspecified choice by replacing the current entry.
+Work is the landing at `/colab/`. The former `/colab/work` index replaces its history entry
+with `/colab/` and carries its search. All pages keeps `/colab/work/list`, including the public
+`?work=list` form. The explicit `/colab/all` alias replaces its entry with List and forwards validated
+list search. The Colab menu opens Work, All pages and saved shortcuts.
 
-Work home (`/work`, #6474) and the page list may POST `{owners}` to `/api/work-activity`: at most 256 owner ids,
-when the view opens, the tab becomes visible, or another caller re-reads the list. Neither view polls.
+At desktop width, Work places In progress on the left and Pinned and Recently updated on the
+right. The columns stack at phone width. Empty sections are absent. Recently updated shows the
+five latest active non-dashboard pages by catalog time, with their title and age, and links to
+All pages. Pinned uses the same admitted non-archived pins as the catalog. In progress includes
+pages with counted sections and pages with a working state. A row with a section that needs the
+reader sorts ahead of the other rows, then by newest activity. A tracker shows its section count,
+progress, stuck or current section and state. A working page without sections shows its state and
+last activity.
+
+The Work menu's Team, To-dos only and Pages only links use `view=team`, `view=todos` and `view=pages`
+on the Work address. A bare address always opens the landing. `project` selects a project in the
+filtered views, `period` selects today or month (omitting it selects week), and `status` selects an
+overview count. `day` identifies a chart cell by its start in Unix milliseconds. `more` lists
+expanded project sections, with an empty name for unassigned projects. `order=true` opens the
+selected project's order editor. Team uses `open` for its expanded page IDs. The page list uses
+`q` for submitted text, `project` for project names, `by` for authors, `state` for page states,
+`stage` for the tab, `needs` for work needing the viewer, `archived` and `includeArchived` for archive
+filters, `sort` for ordering and `shortcut` for the saved shortcut. Applying a filter adds a history
+entry. A remembered project fills an unspecified choice in the filtered views by replacing the
+current entry.
+
+Work and the page list may POST `{owners}` to `/api/work-activity`: at most 256 owner ids, when the
+view opens, the tab becomes visible, or another caller re-reads the list. Neither view polls.
 The serve answers only for ids some page with a fresh fold names as its owner, after one
 `changes.cursor` read and one `identities.status` read for the owners whose cursor changed:
 `{owners:{<id>:{state,lastActivityMs,observedAtMs}}}`. An owner the read cannot report keeps its
-earlier observation; the list answer never waits for this read, and the calling view reads the list again
-when an owner's activity state changed (a newer activity time alone does not). The activity read serves display only and fetches no GitHub facts.
-Work Home defaults to Pages only. Its rows, project counts, overview, Done chart and Recently Done
-use active pages with a fresh summary. Page progress uses counted sections when available, then
-direct sub-page progress. The To-dos only view uses open numbered to-dos that name an assignee or have
+earlier observation. The list answer never waits for this read. The view reads the list again when
+an owner's activity state changed. The activity read serves display only and fetches no GitHub facts.
+
+Pages only uses active pages with a fresh summary. Its progress uses counted sections when available,
+then direct sub-page progress. To-dos only uses open numbered to-dos that name an assignee or have
 an open Ask awaiting the owner, with those awaiting the owner first. Each links to its stable block
-in the parent page. The browser remembers the Home view on that origin. The project order editor
-opens separately and includes all open numbered to-dos in its project, so unassigned to-dos can
-still be ranked and assigned there (#6688). When Remote's describe request names the `home` feature,
-Colab's description claims Home with `homePage: "/"`, its Home page; Work keeps `/work`.
+in the parent page. The project order editor includes all open numbered to-dos in its project,
+so unassigned to-dos can still be ranked and assigned there (#6688). When Remote's describe request
+names the `home` feature, Colab claims the shell Home launcher with `homePage: "/"`, opening Work.
 
 The owner browser may POST `{pageId}` to `/api/work-facts` only while its owner sync connection
 for that page is open. The reply is `{pageId,known,pulls,state,ownState?,activity,asOfMs,sections}`: `pulls` holds

@@ -3,18 +3,18 @@ import { expect, type Locator, type Page } from '@playwright/test';
 /** The home list, once the app has loaded the space. */
 export const homeList = (page: Page) => page.locator('section.home');
 
-/** Home (#7113), which a bare address opens. */
-export const homeOverview = (page: Page) => page.locator('[data-home]');
+/** The Work landing, which a bare address opens. */
+export const workLanding = (page: Page) => page.locator('[data-work-home] .work-landing');
 
-/** The page list's own address in the preview (#7113): a bare address opens Home. */
+/** The page list's own address in the preview (#7113): a bare address opens Work. */
 export const listUrl = (base: string) => `${base}#/work/list`;
 /** The list's public address on a mount (#7113), which a mounted owner's address becomes. */
 export const LIST_ADDRESS = /\/colab\/\?work=list$/;
-/** A mounted owner enters through Home and uses the admitted catalog on the shell’s List route. */
+/** A mounted owner enters through Work and uses the admitted catalog on the shell’s List route. */
 export async function openMountedList(page: Page, mount: string, listPath = '/colab/?work=list') {
   await page.goto(mount);
   const admittedMount = new URL(mount, page.url());
-  await expect(homeOverview(page)).toBeVisible();
+  await expect(workLanding(page)).toBeVisible();
   const [catalog] = await Promise.all([
     page.waitForResponse(
       (response) =>
@@ -58,4 +58,12 @@ export async function openModuleNavigation(page: Page, scope: Locator = page.loc
 export async function backToPageList(page: Page) {
   const menu = await openModuleNavigation(page);
   await menu.locator('a[data-id="all"]').click();
+}
+
+/** Switch among Work's secondary views through the same menu as a reader. */
+export async function showWorkView(page: Page, view: 'team' | 'todos' | 'pages') {
+  const menu = await openModuleNavigation(page);
+  const reveal = menu.getByRole('button', { name: 'Show Work', exact: true });
+  if (await reveal.isVisible()) await reveal.click();
+  await menu.locator(`a[data-id="work:${view}"]`).click();
 }

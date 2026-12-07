@@ -54,7 +54,11 @@ export type OverviewStatus = (typeof OVERVIEW)[number];
  * sections are narrowed to, the done-chart cell (its start time) and the expanded sections (`''`
  * names the section of work in no project). A value it cannot read is dropped: the default view.
  */
+export const WORK_VIEWS = ['team', 'todos', 'pages'] as const;
+export type WorkView = (typeof WORK_VIEWS)[number];
+
 export interface WorkSearch {
+  view?: WorkView;
   project?: string;
   period?: 'today' | 'month';
   status?: OverviewStatus;
@@ -69,6 +73,7 @@ const projectName = (name: unknown): name is string =>
 /** Every key is named, so one it cannot read replaces the raw value rather than reaching the page. */
 export function validateWorkSearch(search: Record<string, unknown>): WorkSearch {
   const out: WorkSearch = {
+    view: WORK_VIEWS.find((view) => view === search.view),
     project: undefined,
     period: undefined,
     status: undefined,
@@ -189,6 +194,15 @@ export function workItems(
     }
   }
   return items;
+}
+
+/** The landing shows trackers and other active work, with a section awaiting the reader first. */
+export function inProgress(items: readonly WorkItem[]): WorkItem[] {
+  const needsYou = (item: WorkItem) =>
+    item.sections?.some((section) => section.state === 'needs-you') ?? false;
+  return items
+    .filter((item) => item.sections?.length || item.status === 'working')
+    .sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || (b.lastMs ?? 0) - (a.lastMs ?? 0));
 }
 
 /** An open to-do's status from its Ask (#6474 follow-up): a sent Ask is in progress, an answer

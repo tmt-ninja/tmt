@@ -1048,7 +1048,7 @@ async function wire(
 }
 
 /** Back to the list as the width offers it (the bar has no module crumb to click). */
-// A mounted owner's bare address opens Home (#7113), so a case that reads the list opens it
+// A mounted owner's bare address opens Work, so a case that reads the list opens it
 // from the rail after loading the mount.
 const backToList = backToPageList;
 

@@ -12,12 +12,13 @@ import { getTheme, subscribeTheme } from './theme.js';
 import { getRouteApi, Link, useLocation, useRouter } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useOwnerActivity } from './use-owner-activity.js';
-import { HomePinnedPages } from './home-titles.js';
+import { HomePinnedPages, HomeTitleLink, type HomeTitleHints } from './home-titles.js';
+import { WORK_LIST_PATH } from './list-history.js';
 import { AppHeader } from './app-header.js';
 import { useHomeSpace, useSpaceTitle } from './home-space.js';
 import { NewPageDialog } from './new-page-dialog.js';
 import { text } from './strings.js';
-import type { PageTransport } from './transport.js';
+import type { PageSummary, PageTransport } from './transport.js';
 import type { WorkFactView } from './reading-details.js';
 import { StatusDetailsBody } from './work-band-live.js';
 import type { SectionSummary } from './bootstrap.js';
@@ -27,6 +28,7 @@ import {
   doneChart,
   byTodoAttention,
   inProject,
+  inProgress,
   overview,
   overviewStatus,
   projectSections,
@@ -41,12 +43,9 @@ import {
 type WorkEntry = { workView?: true };
 
 const rootRoute = getRouteApi('__root__');
-const workRoute = getRouteApi('/work/');
+const workRoute = getRouteApi('/');
 const t = text.workHome;
 const PROJECT_KEY = 'tmt-colab-work-project';
-// The team tree (#7314) is what Work home opens on; the key changed so an older choice does not
-// hide it.
-const VIEW_KEY = 'tmt-colab-work-home-view-2';
 const SHOWN = 5;
 const pageCountLabels = {
   working: t.inProgressPages,
@@ -89,25 +88,6 @@ function storeProject(project: string | undefined) {
     else localStorage.setItem(PROJECT_KEY, project);
   } catch {
     // A browser without storage keeps the choice in the URL only.
-  }
-}
-
-type HomeView = 'team' | 'todos' | 'pages';
-
-function storedView(): HomeView {
-  try {
-    const stored = localStorage.getItem(VIEW_KEY);
-    return stored === 'todos' || stored === 'pages' ? stored : 'team';
-  } catch {
-    return 'team';
-  }
-}
-
-function storeView(view: HomeView) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // The active view still works when browser storage is unavailable.
   }
 }
 
@@ -325,6 +305,110 @@ function TodoRow({ item, now }: { item: WorkItem; now: number }) {
   );
 }
 
+function WorkLanding({
+  pages,
+  items,
+  now,
+  hints,
+  management,
+}: {
+  pages: readonly PageSummary[];
+  items: readonly WorkItem[];
+  now: number;
+  hints?: HomeTitleHints;
+  management?: PageTransport['management'];
+}) {
+  const pinned = management ? pages.filter((page) => page.pinned && !page.archived) : [];
+  const recent = pages
+    .filter((page) => !page.archived && page.pageType !== 'shell')
+    .sort((a, b) => (b.lastUpdateAtMs ?? 0) - (a.lastUpdateAtMs ?? 0))
+    .slice(0, 5);
+  const progress = inProgress(items);
+
+  return (
+    <div className="work-landing">
+      <div className="work-landing-column">
+        {/* The Needs you section precedes progress once its rows are defined. */}
+        {progress.length > 0 && (
+          <section className="work-landing-card" aria-labelledby="work-landing-progress">
+            <h2 id="work-landing-progress">{t.progressHeading}</h2>
+            <ul className="work-landing-rows">
+              {progress.map((item) => {
+                const sections = item.sections;
+                const section =
+                  sections &&
+                  (stuckSection(sections) ?? sections.find(({ state }) => state !== 'done'));
+                const status = overviewStatus(item.status);
+                return (
+                  <li
+                    key={item.key}
+                    className="work-landing-progress-row"
+                    data-tracker={sections ? '' : undefined}
+                  >
+                    <Link
+                      className="work-landing-title"
+                      to="/pages/$pageId"
+                      params={{ pageId: item.pageId }}
+                      title={item.title}
+                    >
+                      {item.title}
+                    </Link>
+                    {sections ? (
+                      <>
+                        <PageProgress item={item} />
+                        <span className="work-landing-section" title={section?.title}>
+                          {section?.title}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="work-landing-time">{age(item.lastMs, now)}</span>
+                    )}
+                    <span className="work-landing-state" data-state={item.status}>
+                      {status ? t.status[status] : t.done}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
+      <div className="work-landing-column">
+        {pinned.length > 0 && (
+          <section className="work-landing-card" aria-labelledby="work-landing-pinned">
+            <h2 id="work-landing-pinned">{t.pinnedHeading}</h2>
+            <ul className="work-landing-rows">
+              {pinned.map((page) => (
+                <li key={page.id} className="work-landing-page-row">
+                  <HomeTitleLink page={page} hints={hints} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {recent.length > 0 && (
+          <section className="work-landing-card" aria-labelledby="work-landing-updated">
+            <h2 id="work-landing-updated">{t.updatedHeading}</h2>
+            <ul className="work-landing-rows">
+              {recent.map((page) => (
+                <li key={page.id} className="work-landing-page-row">
+                  <HomeTitleLink page={page} hints={hints} />
+                  <span className="work-landing-time">
+                    {age(page.lastUpdateAtMs ?? undefined, now)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <Link className="work-landing-all" to={WORK_LIST_PATH}>
+          {text.pageList.allPages}
+        </Link>
+      </div>
+    </div>
+  );
+}
+
 /** The page and to-do views share project scope. Project order has its own URL entry. */
 export function WorkHome() {
   const space = workRoute.useLoaderData();
@@ -335,6 +419,7 @@ export function WorkHome() {
   // The view is the URL (#6612): each change is a history entry, so Back and Forward restore it.
   const search = workRoute.useSearch();
   const navigate = workRoute.useNavigate();
+  const view = search.view ?? (search.order ? 'pages' : undefined);
   const entry = useLocation({ select: (location) => (location.state as WorkEntry).workView });
   const go = (patch: Partial<WorkSearch>, replace = false) => {
     const same = (Object.keys(patch) as (keyof WorkSearch)[]).every(
@@ -350,21 +435,22 @@ export function WorkHome() {
   };
   // The remembered project applies only to an entry whose URL names none and that no choice here
   // made: an entry reached by Back after choosing All stays All.
-  const remembered = !entry && search.project === undefined ? storedProject() : undefined;
+  const hasProjectFilter = view === 'pages' || view === 'todos';
+  const remembered =
+    hasProjectFilter && !entry && search.project === undefined ? storedProject() : undefined;
   useEffect(() => {
-    if (!entry) go({ project: search.project ?? remembered }, true);
-    // Initialize the entry on mount. Leaving Work home also changes the location state.
+    if (!entry && hasProjectFilter) go({ project: search.project ?? remembered }, true);
+    // Initialize each explicit project view, including navigation from the landing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [entry, hasProjectFilter, remembered, search.project]);
   const project = search.project ?? remembered;
   const period: Period = search.period ?? 'week';
   const only = search.status;
   const expanded = new Set(search.more);
   const [newPage, setNewPage] = useState(false);
-  const [view, setView] = useState(storedView);
   useSpaceTitle(t.title, 'Colab');
   const all = useMemo(() => workItems(pages), [pages]);
-  const tree = useMemo(() => teamTree(pages), [pages]);
+  const tree = useMemo(() => (view === 'team' ? teamTree(pages) : undefined), [pages, view]);
   const opened = new Set(search.open);
   const toggleOpen = (pageId: string) => {
     const next = new Set(opened);
@@ -385,7 +471,7 @@ export function WorkHome() {
   }, [space.projects, all]);
   // A remembered project that no page names any more falls back to every project.
   const scope = project !== undefined && projectNames.includes(project) ? project : undefined;
-  const items = all.filter((item) => inProject(item, scope));
+  const items = view === 'pages' ? all.filter((item) => inProject(item, scope)) : [];
   const todoItems = useMemo(
     () => (view === 'todos' ? workItems(pages, 'todos') : []),
     [pages, view],
@@ -451,7 +537,7 @@ export function WorkHome() {
         <div className="work-home-head" data-shell-head-row>
           <h1 className="colab-catalog-title work-home-title">{t.title}</h1>
           {/* The team tree spans every project (#7314): its view has no project filter. */}
-          {view !== 'team' && (
+          {hasProjectFilter && (
             <div className="work-home-projects" role="group" aria-label={t.projectFilter}>
               {[
                 undefined,
@@ -490,7 +576,15 @@ export function WorkHome() {
           )}
         </div>
 
-        {editingOrder ? (
+        {!view ? (
+          <WorkLanding
+            pages={pages}
+            items={all}
+            now={now}
+            hints={titleHints}
+            management={transport.management}
+          />
+        ) : editingOrder ? (
           <WorkOrderView
             key={editingOrder}
             project={editingOrder}
@@ -532,35 +626,14 @@ export function WorkHome() {
                 </li>
               </ul>
             )}
-            <div className="work-home-view-bar">
-              <div className="work-home-view" role="group" aria-label={t.view}>
-                {(['team', 'todos', 'pages'] as const).map((choice) => (
-                  <button
-                    key={choice}
-                    type="button"
-                    aria-pressed={view === choice}
-                    onClick={() => {
-                      setView(choice);
-                      storeView(choice);
-                    }}
-                  >
-                    {choice === 'team'
-                      ? text.teamWork.view
-                      : choice === 'pages'
-                        ? t.pagesOnly
-                        : t.todosOnly}
-                  </button>
-                ))}
-              </div>
-              {view !== 'team' && (
-                <span>
-                  {view === 'pages'
-                    ? t.byAttention
-                    : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
-                </span>
-              )}
-            </div>
-            {view === 'team' ? (
+            {view !== 'team' && (
+              <p className="work-home-view-bar">
+                {view === 'pages'
+                  ? t.byAttention
+                  : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
+              </p>
+            )}
+            {tree ? (
               <TeamTreeView
                 tree={tree}
                 open={opened}

@@ -540,10 +540,7 @@ test('Work List keeps the page list and applies an old /all link’s search', as
   await mount(page);
   await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
   await expect(app(page).locator('.colab-catalog-title')).toHaveText('All pages');
-  await expect(app(page).getByRole('navigation', { name: 'Home views' })).toHaveCount(0);
-  await expect(
-    app(page).getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ }),
-  ).toHaveCount(0);
+  await expect(app(page).locator('.work-landing')).toHaveCount(0);
   await mount(page, 'few', `/all?project=${encodeURIComponent(JSON.stringify(['design']))}`);
   await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
   const hash = new URL(page.url()).hash;
