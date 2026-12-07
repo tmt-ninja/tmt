@@ -7292,6 +7292,14 @@ paired row or a port closes it.
   `talk --json` wrote '<', '>' and '&' in a member (a reply body) as
   \u003c, \u003e and \u0026; with the one helper it writes them as they
   are, as serde_json does. By reading; no pair.
+- [x] `name` on an external host pane (go-4): when the agent-name step gave
+  a member and only the session added a warning, Go wrote agentName,
+  warnings, session; native writes agentName, session, warnings, because
+  the session's warning starts the array after session
+  (`binding_command.rs` :953-972, `presentation.rs` `add_agent_name`
+  :907-915). `externalBoundDocument` now orders by where the first warning
+  came from. Unit rows in `TestOrderedDocumentsFollowNativeSource`; no
+  pair: no external fixture gives a pane that cannot record a session.
 - [ ] Ordered documents pinned to native's source by a Go unit only
   (`TestOrderedDocumentsFollowNativeSource`), no both-arm row: `channel
   inspect` with an enrollment, a compacted or refused compaction, `host ls`
