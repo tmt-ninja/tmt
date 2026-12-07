@@ -142,10 +142,11 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 			return report
 		}
 	}
-	if launch == nil && event.Transition == codex.HookResumed {
+	if launch == nil && event.Transition == codex.HookResumed && attributed != nil &&
+		attributed.Kind == runtime.CodexDigestHostIndependent {
 		var declined bool
-		report, handled := app.withIndependentCodex(ctx, root, nil, app.independentResumedFirstKey(ctx, root,
-			core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model, &declined))
+		report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, app.independentResumedFirstKey(ctx, root,
+			core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model, &declined, codexHookReport{}))
 		if handled && !declined {
 			return report
 		}
