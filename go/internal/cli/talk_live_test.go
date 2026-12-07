@@ -1362,3 +1362,85 @@ func TestTalkResolutionRefusesATargetLostSinceTheListing(t *testing.T) {
 		})
 	}
 }
+
+// Native settles the recipient before it looks at the caller or rechecks a
+// handoff (preparation.rs :53-97, then :99-143 and :144-157). When two
+// things are wrong at once the recipient's refusal is the one reported, and
+// a caller refused afterwards has already had the recipient reconciled.
+func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
+	records, recipient, _ := requestIdentitiesFixture()
+	const socket = "/private/tmp/go-talk-fixture.sock"
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: socket, ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	marker := binding.Marker(*recipient)
+	live := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
+	client := tmux.Client{Path: "/usr/bin/false", Process: checkPaneLookupRunner(
+		func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			return ports.Bounded{ExitCode: 1}, nil
+		})}
+	_, unreachable := client.ProbeBinding(t.Context(), ports.PaneRef{Server: socket, PaneID: binding.PaneID})
+	if unreachable == nil {
+		t.Fatal("the probe answered")
+	}
+	endpoint := &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+		Message:    "Could not execute tmux operation (tmux exit 1).",
+		Suggestion: "Restore access to the tmux server at '" + socket + "' and retry this command."}
+	stranger, other := "Nobody", binding
+	other.ID = "another-binding"
+	for _, tc := range []struct {
+		name     string
+		probe    core.EndpointProbe
+		probeErr error
+		sender   *string
+		expected *core.Binding
+		want     *output.Failure
+		writes   []string
+	}{
+		{name: "unknown sender and unreachable recipient", probeErr: unreachable, sender: &stranger, want: endpoint},
+		{name: "changed handoff and unreachable recipient", probeErr: unreachable, sender: &stranger, expected: &other, want: endpoint},
+		// The caller is refused after the recipient was reconciled: the
+		// touch is written, and nothing is stored for the request.
+		{name: "unknown sender and healthy recipient", probe: live, sender: &stranger, writes: []string{"touch"},
+			want: &output.Failure{Code: "NAME_NOT_FOUND", Status: 3, Message: "Identity 'Nobody' was not found."}},
+		// Native resolves nothing for an offline recipient (preparation.rs
+		// :79, observed stays None), so its recheck (:122-128) finds no
+		// observed binding and refuses even an unchanged attachment.
+		{name: "unchanged handoff and offline recipient", probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server},
+			sender: &stranger, expected: &binding,
+			want: &output.Failure{Code: "IDENTITY_CONFLICT", Status: 5,
+				Message: "The handoff attachment changed or its time budget ended; nothing was sent."}},
+		{name: "changed handoff and healthy recipient", probe: live, sender: &stranger, expected: &other, writes: []string{"touch"},
+			want: &output.Failure{Code: "IDENTITY_CONFLICT", Status: 5,
+				Message: "The handoff attachment changed or its time budget ended; nothing was sent."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes []string
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
+			app := application{
+				store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
+				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+					return tc.probe, tc.probeErr
+				}},
+				requests: liveRequestFake{talkWaitFake: talkWaitFake{
+					RequestService: heldTalkRequests{accept: func(core.PrepareRequest, bool) (core.PreparedRequest, error) {
+						t.Fatal("a refused talk was stored")
+						return core.PreparedRequest{}, nil
+					}}}},
+			}
+			report := app.talk(t.Context(), talkPlan{
+				root: home.Root{Dir: t.TempDir()}, sender: tc.sender, target: string(recipient.Name),
+				message: "hello", timeout: time.Second, detach: true, delay: time.Hour, expectedBinding: tc.expected,
+			})
+			if !reflect.DeepEqual(report, tc.want) {
+				t.Fatalf("refusal = %+v, want %+v", report, tc.want)
+			}
+			if !reflect.DeepEqual(writes, tc.writes) {
+				t.Fatalf("writes = %v, want %v", writes, tc.writes)
+			}
+		})
+	}
+}
