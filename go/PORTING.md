@@ -6627,14 +6627,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
     hooks already read the child environment (`AddDigestLaunchHooks` uses
     `command.Env`), so they see the file's variables.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
-    native: when session-only Digest hook preparation fails, native
-    `run.rs` prints "session-only Digest hooks unavailable for this launch:
-    <reason>; continuing with the original command." (reason masked as
-    "provider launch preparation failed" when providers.toml supplied the
-    command or environment) and launches without the hooks; Go
-    (`run_foreground.go`, `prepareHookLaunchWithResume`) refuses with
-    RUN_LAUNCH_FAILED and launches nothing. This predates #7316.
+  - [ ] Open, text only (corrected 12-08; this line used to say Go refuses
+    with RUN_LAUNCH_FAILED, which is no longer true): when session-only
+    Digest hook preparation fails, Go now does what native `run.rs`
+    :643-655 does (`run_foreground.go` :94-101): it prints "session-only
+    Digest hooks unavailable for this launch: <reason>; continuing with the
+    original command." (reason masked as "provider launch preparation
+    failed" when providers.toml supplied the command or environment) and
+    launches the original command without the hooks. What still differs is
+    the <reason>: native prints the sentence of the failed rule (about
+    fourteen for Claude in `drivers/claude/digest.rs` and the setup
+    PlanErrors, two PlanError sentences for Codex), Go prints one sentence
+    per provider. Port in progress (go-2). No TypeScript row compares the
+    reason.
 - [x] `CLI-55` #7185 `tmt terminal ls|read` and the API's `terminal.read`
   (go-2, Phase 2; native afc79fafb1).
   - Done: `pty.ReadTerminalScreen` follows native pty/terminal.rs read: an
