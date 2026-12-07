@@ -2191,18 +2191,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   single observation. Test-technique
   note for the final review (lead 12-07), not a behavior divergence.
 
-- [ ] GO2-12 focus, the caller-descendant guard: REMOVAL PREPARED, NOT
-  LANDED (go-2, branch go-2/focus-native-order). PM relayed Ben's
-  delegation of the decision on 12-07 and the lead decided native
-  behaviour; it lands only on Ben's own confirmation.
-  - What the guard is: `adapters/tmux/focus.go` invokerPane required this
+- [x] GO2-12 focus, the caller-descendant guard. Decided (Ben, 2026-12-07,
+  Colab question): per native, guard removed (go-2, branch
+  go-2/focus-native-order). Nothing else is removed under this decision.
+  - What the guard was: `adapters/tmux/focus.go` invokerPane required this
     process to run inside the process tree of the pane that TMUX_PANE
     names (`runtime.Observer.InProcessTree`), for every focus, `focus
     --client` and swap whose caller names a pane.
-  - What it protects today: a process that only carries another pane's
+  - What it protected: a process that only carries another pane's
     TMUX and TMUX_PANE in its environment (a key-binding job, a hook, a
-    script started elsewhere) cannot move that pane's client or swap panes
-    around it. Without it the claim is believed once the pane is on the
+    script started elsewhere) could not move that pane's client or swap
+    panes around it. Now the claim is believed once the pane is on the
     named server, as native believes it (`tmux/caller.rs` resolve :106-131,
     `tmux/focus.rs` invoker_client :114-169, which read no process
     ancestry when both variables are set).
@@ -2219,19 +2218,25 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     :487-497) pass on both arms (runs 47811715246 and 47820588565), and
     the pair passes in test, race and native-pairs (47820588565). No
     other Go-only check on the path stops any of the nine.
-  - State: the branch head is NOT dispatched. Run 47820588565 was red in
-    typescript-parity (e2e) only because the cross-server focus row was
-    selected twice after the merge of poc/go 323d189624; the duplicate is
-    removed in the following commit, which has had no run. The lead holds
-    the next run until Ben confirms: rebase on the then-current poc/go,
-    one run, then land.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
-    native and unchanged here, same path: the invoking pane's row must be
-    unique and not linked or truncated (paneSnapshot); the chosen client's
-    process is observed and a control client with another PID or a client
-    without a tty is refused (readClient); a second viewer in either
-    affected session refuses the focus (verifyUnsharedFocus). Native picks
-    the most recently active client of the session and has none of these.
+  - [ ] Divergence for the final gap review (Ben decides): the focus
+    guards that stay Go-only, unchanged by the decision above, all in
+    `adapters/tmux/focus.go`. Native picks the most recently active client
+    of the session and has none of the first three:
+    - linked or ambiguous row (paneSnapshot): the invoking pane's row, and
+      the target's, must be the only row, not linked to another session,
+      not truncated and without a refusal reason.
+    - client process (readClient): the chosen client's process is
+      observed alive; a control client must be named from its own PID and
+      any other client must have an absolute tty.
+    - second viewer (verifyUnsharedFocus): another client attached to
+      either affected session refuses the focus.
+    - Not yet compared with native, listed so none is missed: the claimed
+      server PID must equal the pane's server PID (invokerPane); the
+      client and the target are read again and must be unchanged before
+      the action (checkFocus), the exact client after it (clientAfter);
+      and the action runs inside an if-shell that compares the pane, its
+      PID, the server and its start, the session and the window
+      (runPaneAction).
 
 ## go-3 (cli, output)
 
