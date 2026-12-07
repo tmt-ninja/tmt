@@ -4680,9 +4680,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
 - [ ] `CLI-49f`. Antigravity off-tmux and remaining launch-scoped Digest
   admission. BeforeDigest capture now reuses the verified built-in PTY
   member and recorded marker for an already-running exact Agy binding.
-  Capture leaves the pending checklist unclaimed. The legacy parent
-  still needs off-tmux notice proof. The approved external capture gate
-  follows managed-external admission.
+  Capture leaves the pending checklist unclaimed. The legacy parent uses
+  that verified PTY caller for its one-shot notice and exact awaiting
+  continuation. The approved external capture gate follows managed-external
+  admission.
 - [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
   Codex and Agy worker and parent probes report proved failures through
   the existing typed report and launch row, keeping claim authority.

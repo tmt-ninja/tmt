@@ -49,14 +49,69 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 	if !legacy || report.refusal != "" || report.handoff != nil {
 		return 0, false
 	}
-	store, closeStore, err := app.openDigestStore(ctx, root)
-	if err != nil || store == nil {
-		return 0, false
-	}
-	defer closeStore()
-	evidence, err := app.observeAgyDigestLaunch(ctx, store, session, scope, nil, true, runner)
+	evidence, err := app.observeAgyLegacyDigestLaunch(ctx, root, session, scope, runner)
 	learning, attempted = publishLegacyDigestNotice(ctx, root, out, core.DriverAgy, session, evidence != nil, err, learning)
 	return 0, attempted
+}
+
+func (app application) observeAgyLegacyDigestLaunch(ctx context.Context, root home.Root, session string,
+	scope *core.HookCaptureLaunch, runner ports.Process,
+) (*agyDigestLaunchEvidence, error) {
+	var endpoint core.EndpointKey
+	var probe core.EndpointProbe
+	if app.hasAgyDigestPTYLocator() {
+		if scope != nil && !validDigestHookLaunch(*scope) {
+			return nil, digestLaunchArgument
+		}
+		var err error
+		endpoint, probe, err = app.observeAgyDigestPTY(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+	}
+	store, closeStore, err := app.openDigestStore(ctx, root)
+	if err != nil || store == nil {
+		if endpoint.Host == "pty" {
+			if err != nil {
+				return nil, digestCallerStorageRefusal(ctx, err)
+			}
+			if ctx.Err() == context.DeadlineExceeded {
+				return nil, hookDigestRefusal("launch:deadline")
+			}
+			return nil, hookDigestRefusal("launch:caller")
+		}
+		return nil, nil
+	}
+	defer closeStore()
+	if endpoint.Host == "pty" {
+		return proveAgyDigestLaunch(ctx, store, endpoint, probe, session, scope, nil, true, runner)
+	}
+	return app.observeAgyDigestLaunch(ctx, store, session, scope, nil, true, runner)
+}
+
+func (app application) hasAgyDigestPTYLocator() bool {
+	if app.caller.lookup == nil {
+		return false
+	}
+	_, paneSet := app.caller.lookup("TMT_PTY_PANE")
+	_, socketSet := app.caller.lookup("TMT_PTY_SOCKET")
+	return paneSet || socketSet
+}
+
+func (app application) observeAgyDigestPTY(ctx context.Context, root home.Root) (core.EndpointKey, core.EndpointProbe, error) {
+	if ctx.Err() == context.DeadlineExceeded {
+		return core.EndpointKey{}, core.EndpointProbe{}, hookDigestRefusal("launch:deadline")
+	}
+	caller, probe, failure := app.observeAgyCaller(ctx, root, false, false, true)
+	if ctx.Err() == context.DeadlineExceeded {
+		return core.EndpointKey{}, core.EndpointProbe{}, hookDigestRefusal("launch:deadline")
+	}
+	if failure != nil || caller.member == nil || probe.Server.Host != "pty" {
+		// Native resolves the verified member and recorded server in for_verified_caller.
+		return core.EndpointKey{}, core.EndpointProbe{}, hookDigestRefusal("launch:caller:host")
+	}
+	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: caller.pane.PaneID}
+	return endpoint, probe, nil
 }
 
 // Native stops after capture for Agy (#7128). Its pending checklist is
@@ -71,12 +126,7 @@ func (app application) prepareAgyDigestCapture(ctx context.Context, root home.Ro
 	}
 	// A built-in caller has its own verified member socket. Keep it off
 	// the tmux path, including when a PTY locator is only partially set.
-	var ptyCaller bool
-	if app.caller.lookup != nil {
-		_, paneSet := app.caller.lookup("TMT_PTY_PANE")
-		_, socketSet := app.caller.lookup("TMT_PTY_SOCKET")
-		ptyCaller = paneSet || socketSet
-	}
+	ptyCaller := app.hasAgyDigestPTYLocator()
 	if !ptyCaller {
 		if app.tmux == nil {
 			return nil
@@ -102,11 +152,10 @@ func (app application) prepareAgyDigestCapture(ctx context.Context, root home.Ro
 	// BeforeDigest capture does not use the supplied launch or record launch learning.
 	var capture *agyDigestLaunchEvidence
 	if ptyCaller {
-		caller, probe, failure := app.observeAgyCaller(ctx, root, false, false, true)
-		if failure != nil || caller.member == nil || probe.Server.Host != "pty" {
+		endpoint, probe, err := app.observeAgyDigestPTY(ctx, root)
+		if err != nil {
 			return nil
 		}
-		endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: caller.pane.PaneID}
 		capture, _ = proveAgyDigestLaunch(ctx, store, endpoint, probe, stop.Session, nil, nil, false, runner)
 	} else {
 		capture, _ = app.observeAgyDigestLaunch(ctx, store, stop.Session, nil, nil, false, runner)
@@ -363,7 +412,7 @@ func agyDigestBindingRefusal(ctx context.Context, identity core.Identity, bindin
 func agyDigestPaneCallerRefusal(ctx context.Context, endpoint core.EndpointKey, probe core.EndpointProbe,
 	runner ports.Process, expected *core.ProcessIncarnation, refusal hookDigestRefusal,
 ) error {
-	if probe.State != core.EndpointProbeLive || endpoint.Host != "tmux" || probe.Server.Host != endpoint.Host ||
+	if probe.State != core.EndpointProbeLive || (endpoint.Host != "tmux" && endpoint.Host != "pty") || probe.Server.Host != endpoint.Host ||
 		endpoint.ServerID == "" || probe.Server.ID != endpoint.ServerID || probe.Server.PID == 0 ||
 		probe.Server.Socket == "" || probe.Server.StartTime == "" || len(probe.Panes) != 1 {
 		return nil
