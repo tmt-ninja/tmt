@@ -386,6 +386,7 @@ jobs:
       PARITY_IMAGE: tmt-go-parity:${{ github.run_id }}
     steps:
       - name: Require the same-run image producer
+        working-directory: ${{ runner.temp }}
         env:
           IMAGE_RESULT: ${{ needs.typescript-parity-image.result }}
         run: |
