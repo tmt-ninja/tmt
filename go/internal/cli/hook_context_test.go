@@ -768,9 +768,11 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 
 // independentHookEffect reads what a hook left in the store, for a failure
 // message only: the activity state of each remembered session and how many
-// capture batches are open. A read error is part of the answer.
+// capture batches are open. A read error is part of the answer. It relies on
+// the store's WAL mode: a read-only reader then never holds up the flusher.
 func independentHookEffect(ctx context.Context, database string) string {
-	db, err := sql.Open("sqlite", "file:"+database+"?mode=ro&_pragma=busy_timeout(100)")
+	dsn := url.URL{Scheme: "file", Path: database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return "store=" + err.Error()
 	}
@@ -778,8 +780,8 @@ func independentHookEffect(ctx context.Context, database string) string {
 	var activity string
 	var open int
 	if err := db.QueryRowContext(ctx, `SELECT
-		COALESCE((SELECT group_concat(COALESCE(json_extract(driver_state,'$.activity.state'),'none'))
-			FROM identity_session_preferences),'no-session'),
+		COALESCE((SELECT group_concat(state) FROM (SELECT COALESCE(json_extract(driver_state,'$.activity.state'),'none') AS state
+			FROM identity_session_preferences ORDER BY identity_id)),'no-session'),
 		(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL)`).Scan(&activity, &open); err != nil {
 		return "store=" + err.Error()
 	}
@@ -886,9 +888,11 @@ IFS= read -r keep
 		// a silent answer's cause apart: the extension never started, ran and
 		// was dropped, or the prompt itself was not committed.
 		ran, _ := os.ReadFile(trace)
-		_, inputErr := os.Stat(filepath.Join(world, "ctxfix-input"))
-		note(fmt.Sprintf("%s %d input=%t %s %dms", stage, strings.Count(string(ran), "\n"), inputErr == nil,
-			independentHookEffect(ctx, root.Database), elapsed))
+		// The input file is rewritten by every run: only one written since
+		// this event was published speaks for this hook.
+		input, inputErr := os.Stat(filepath.Join(world, "ctxfix-input"))
+		note(fmt.Sprintf("%s %d input=%t %s %dms", stage, strings.Count(string(ran), "\n"),
+			inputErr == nil && !input.ModTime().Before(published), independentHookEffect(ctx, root.Database), elapsed))
 		if stderr != "" {
 			t.Fatalf("%s diagnostic = %q", stage, stderr)
 		}
