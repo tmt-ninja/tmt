@@ -90,13 +90,13 @@ func TestNoticeFinalDigestFoldAndChannelOutcomes(t *testing.T) {
 						}
 						return channel.SendResult{Outcome: tc.outcome}
 					},
-					deliver: func(_ context.Context, _ home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+					deliver: func(_ context.Context, _ home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (talkPaste, error) {
 						steps = append(steps, "paste")
 						if target.Pane.PaneID != binding.PaneID || input.Text != wantText ||
 							strings.Contains(input.Text, "tmt-reply") || input.BeforeSubmit != 500*time.Millisecond {
 							t.Fatalf("unexpected guarded input %+v", input)
 						}
-						return ports.DeliveryDelivered, nil
+						return talkPaste{Outcome: ports.DeliveryDelivered}, nil
 					},
 				},
 			}

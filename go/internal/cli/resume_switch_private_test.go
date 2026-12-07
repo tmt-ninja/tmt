@@ -50,7 +50,7 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"restore", "alive", "fresh", "channel", "foreign"}
+	modes := []string{"restore", "alive", "fresh", "provider-file", "channel", "foreign"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -76,6 +76,9 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 	}
 	// resume.rs:261-271: no remembered Claude record relaunches bare Claude,
 	// with no preset warning, the handoff, and Claude preferred.
+	if got := results["go"]["provider-file"]; !strings.HasPrefix(got, "status=0 resumed=none handoff=true preferred=claude retained=codex options=--settings handoffText=Continue identity Worker (UUID <id>).") {
+		t.Fatalf("Go unrecorded resume --driver with provider file = %s", got)
+	}
 	if got := results["go"]["fresh"]; got != "status=0 resumed=none handoff=true preferred=claude retained=codex options=--settings" {
 		t.Fatalf("Go fresh resume --driver claude = %s", got)
 	}
@@ -142,7 +145,7 @@ steps="$4"
 # Inside a function $1.. are its own arguments; the step prefix is a variable.
 gate() { until [ -e "$steps.go-$1" ]; do /bin/sleep 0.02; done; }
 save=--save
-if [ "$6" != fresh ]; then
+if [ "$6" != fresh ] && [ "$6" != provider-file ]; then
 	"$1" run --save Worker "$2"; printf '%s\n' "$?" > "$4.claude.tmp" && /bin/mv "$4.claude.tmp" "$4.claude"
 	save=
 fi
@@ -198,7 +201,7 @@ IFS= read -r keep
 		return func() bool { return rememberedDriverSession(t, ctx, root, driver) }
 	}
 	// Claude first: admitted, started, exited, its session remembered.
-	if mode != "fresh" {
+	if mode != "fresh" && mode != "provider-file" {
 		poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
 		poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
 		send("startup")
@@ -253,6 +256,9 @@ IFS= read -r keep
 		}
 	}
 	// The switch back to Claude.
+	if mode == "provider-file" {
+		installResumeProviderDecoy(t, root.Dir, world)
+	}
 	release("switch")
 	poll("switch ready or exit", func() bool {
 		return exists(filepath.Join(claudeDir, "ready"))() || exists(steps+".final")()
@@ -282,6 +288,12 @@ IFS= read -r keep
 			}
 		}
 		words = " options=" + strings.Join(options, ",")
+	}
+	if mode == "provider-file" {
+		assertResumeProviderFileApplied(t, world, claudeDir, args)
+		if handoff {
+			words += " handoffText=" + strings.ReplaceAll(args[len(args)-1], switchWorkerID(t, ctx, root), "<id>")
+		}
 	}
 	preferred, retained := resumeDriverRows(t, ctx, root)
 	var refusal string

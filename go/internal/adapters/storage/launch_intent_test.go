@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -524,7 +525,7 @@ func TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession(t *testing
 				Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "fast-exit-owner"}}
 			attempt := ports.LaunchAdmission{Intent: intent,
 				Runtime:      core.ProcessIncarnation{PID: 602, StartIdentity: "fast-exit-child"},
-				ObservedAtMs: 2700, Channel: &plain, AlreadyExited: true}
+				ObservedAtMs: 2700, Channel: &plain, Observed: ports.LaunchExited}
 			observe := func(repo ports.BindingRepo, expected core.Binding) (bool, error) {
 				if driver == core.DriverClaude {
 					return repo.ObserveLaunchActivity(ports.LaunchActivityObservation{Expected: expected,
@@ -624,7 +625,7 @@ func TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow(t *testing.T) {
 		repo := tx.Bindings()
 		ok, err := repo.CreateLaunchIntent(intent)
 		requireBindingChange(t, ok, err, true)
-		got, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, AlreadyExited: true, Channel: new(false),
+		got, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, Observed: ports.LaunchExited, Channel: new(false),
 			Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "child"}, ObservedAtMs: 2600})
 		if err != nil || got == nil || got.Session.RuntimeState != "ended" || got.Session.ProviderSessionID != nil {
 			t.Fatalf("unconfirmed fresh exit = %+v, %v", got, err)
@@ -636,4 +637,141 @@ func TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow(t *testing.T) {
 		WHERE identity_id=? AND preferred_harness='claude' AND channel=0`, savedResumeSession, bindingOwnerID)
 	updated, err := affectedOne(res, err)
 	requireBindingChange(t, updated, err, true)
+}
+
+// Native record_stopped_launch (binding/session.rs:329-358, oracle
+// stopped_launch_retains_exact_ownership_without_live_admission) for a child
+// observed Stopped before admission (admission.rs:147-186): the exact child
+// and owner are kept as Unknown, Started or Resumed, without live delivery.
+// The launch observation is Admitted when the key carries a session (a
+// resume), else Settled as a storage conflict (admission.rs:272-293); a
+// staged session naming another thread settles the conflict unadmitted. A
+// fresh launch remembers its driver (remember_driver). The preset is not
+// associated inside the admission, so a failing preset write (a metadata
+// fault) cannot roll the key back. A replay of the same child changes
+// nothing.
+func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
+	parallelStorageFixture(t)
+	child := core.ProcessIncarnation{PID: 602, StartIdentity: "stopped-child"}
+	const otherSession = "6f1c2d4e-8a9b-4c3d-9e2f-1a2b3c4d5e6f"
+	for _, tc := range []struct {
+		name       string
+		resume     bool
+		staged     string
+		transition string
+		status     string
+		reason     *string
+		refused    bool
+		// retained seeds Codex preferred and remembered (channel on) with a
+		// retained Claude record whose channel is off: launched promotes it.
+		retained bool
+		// channel is the channel left on the launched Claude driver.
+		channel *bool
+	}{
+		{name: "fresh", transition: "started", status: "settled", reason: new("conflict")},
+		{name: "fresh promotes retained", retained: true, transition: "started", status: "settled",
+			reason: new("conflict"), channel: new(false)},
+		{name: "resume", resume: true, transition: "resumed", status: "admitted"},
+		{name: "resume staged same", resume: true, staged: savedResumeSession, transition: "resumed", status: "admitted"},
+		{name: "resume staged other", resume: true, staged: otherSession, status: "settled", reason: new("conflict"), refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			var intent ports.LaunchIntent
+			if tc.resume {
+				seedResumeFixture(t, store)
+				publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+				intent = pendingResumeFixture(t, store, 601, 2500)
+			} else {
+				if tc.retained {
+					editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+						(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+						VALUES (?,'codex','codex','shared',?,1)`, bindingOwnerID, savedResumeSession)
+					editResumeFixture(t, store, `INSERT INTO identity_resume_records
+						(identity_id,harness,runtime_mode,provider_session_id,channel) VALUES (?,'claude','default',?,0)`,
+						bindingOwnerID, otherSession)
+				}
+				binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+				intent = ports.LaunchIntent{Expected: binding, Driver: core.DriverClaude, CreatedAtMs: 2500,
+					ExpiresAtMs: 3000, Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().CreateLaunchIntent(intent)
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+			}
+			if tc.staged != "" {
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().ObserveLaunchActivity(ports.LaunchActivityObservation{Expected: intent.Expected,
+						Owner: intent.Owner, Runtime: child, ProviderSession: tc.staged,
+						Transition: core.LaunchTransitionResumed, ObservedAtMs: 2550})
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+			}
+			// A preset this owner recorded for the binding, then a metadata
+			// fault: an in-admission association would abort the admission.
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				_, err := tx.Bindings().RecordLaunchPreset(bindingOwnerID, &ports.LaunchPresetCapture{
+					Executable: "claude", Binding: bindingID1, Owner: intent.Owner}, false)
+				return err
+			})
+			for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+				editResumeFixture(t, store, `CREATE TRIGGER preset_fault_`+strings.ToLower(op)+` BEFORE `+op+
+					` ON identity_metadata BEGIN SELECT RAISE(ABORT, 'preset fault'); END`)
+			}
+			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
+				Observed: ports.LaunchStopped}
+			var got *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				var err error
+				got, err = tx.Bindings().AdmitLaunch(attempt)
+				return err
+			})
+			var status string
+			var reason *string
+			if err := store.db.QueryRowContext(t.Context(), `SELECT status, reason FROM launch_observations
+				WHERE binding_id=?`, bindingID1).Scan(&status, &reason); err != nil ||
+				status != tc.status || !sameOptionalString(reason, tc.reason) {
+				t.Fatalf("stopped launch observation = %s %v, %v", status, reason, err)
+			}
+			if tc.refused {
+				if got != nil {
+					t.Fatalf("conflicting staged session admitted %+v", got.Session)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("stopped launch refused")
+			}
+			s := got.Session
+			var wantSession *string
+			if tc.resume {
+				wantSession = &intent.Resume.ProviderSession
+			}
+			if s.RuntimeState != "unknown" || s.LastTransition == nil || *s.LastTransition != tc.transition ||
+				s.Runtime == nil || *s.Runtime != child || s.LaunchOwner == nil || *s.LaunchOwner != intent.Owner ||
+				!sameOptionalString(s.ProviderSessionID, wantSession) || s.PlainProgram != nil {
+				t.Fatalf("stopped launch = %+v", s)
+			}
+			// remember_driver selects Claude (from Codex for the resume and
+			// retained rows) and leaves launched's channel.
+			var preferred, remembered string
+			var channel *bool
+			if err := store.db.QueryRowContext(t.Context(), `SELECT preferred_harness, COALESCE(remembered_harness,''),
+				channel FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).
+				Scan(&preferred, &remembered, &channel); err != nil || preferred != string(core.DriverClaude) ||
+				(tc.resume || tc.retained) && remembered != string(core.DriverClaude) ||
+				(channel == nil) != (tc.channel == nil) || channel != nil && *channel != *tc.channel {
+				t.Fatalf("stopped launch preferences = %q %q %v, %v", preferred, remembered, channel, err)
+			}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				replay, err := tx.Bindings().AdmitLaunch(attempt)
+				if err != nil || replay != nil {
+					t.Fatalf("stopped replay = %+v, %v", replay, err)
+				}
+				return nil
+			})
+		})
+	}
 }

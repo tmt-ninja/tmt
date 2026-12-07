@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -226,9 +227,18 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 			}
 			var status int
 			var out string
-			if step[0] == "<read populated why>" {
+			switch step[0] {
+			case "<read populated why>":
 				out = readPopulatedOrchWhy(t, ctx, root.Database, ids["Alice"], run)
-			} else {
+			case "<check preview fences>":
+				out = checkOrchPreviewFences(t, ctx, root.Database, run)
+			case "<check plan selectors>":
+				out = checkOrchPlanSelectors(t, ctx, root.Database, run)
+			case "<check retained talks>":
+				out = checkOrchRetainedTalks(t, ctx, root, core.IdentityID(ids["Alice"]), core.IdentityID(ids["Bob"]), run)
+			case "<check timed routes>":
+				out = checkOrchTimedRoutes(t, ctx, root.Database, ids["Alice"], ids["Bob"], run)
+			default:
 				status, out = run(step...)
 			}
 			text := strings.ReplaceAll(strings.TrimSpace(out), filepath.Base(rt.executable)+" ", "<tmt> ")

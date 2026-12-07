@@ -416,7 +416,10 @@ jobs:
             '
           # createArtifact copies the CLI release's Herdr companion from the
           # selected CLI's directory, so the Go arm gets it beside /parity-bin/tmt.
-          cp "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
+          # The suites run as root in the container and the driver trust rule
+          # (owned by the caller, not writable by others) reads this copy through
+          # /parity-bin, so it is installed root-owned like the native arm's.
+          sudo install -o 0 -g 0 -m 0755 "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
@@ -948,6 +951,11 @@ jobs:
                   ("test/e2e/claude-channel.e2e.test.ts", "a launch that never published its foreground is unknown and blocks only its own pane, at both paste sites, until its named recovery is run"),
                   ("test/e2e/claude-channel.e2e.test.ts", "resumes a saved bound Claude identity with remembered channel=true and persists explicit overrides"),
                   ("test/e2e/claude-channel.e2e.test.ts", "resumes a saved bound Claude identity with remembered channel=false and persists explicit overrides"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=true nativeParent=true dueNow=false flush=false fences checklist delivery at a verified idle check"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=true nativeParent=false dueNow=false flush=false fences checklist delivery at a verified idle check"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=true nativeParent=true dueNow=true flush=false fences checklist delivery at a verified idle check"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=true nativeParent=true dueNow=true flush=true fences checklist delivery at a verified idle check"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=true nativeParent=false dueNow=false flush=true fences checklist delivery at a verified idle check"),
                   ("test/e2e/run-harness.e2e.test.ts", "resumes only the exact remembered session, never starts fresh and marks only trustworthy failures stale"),
                   ("test/e2e/caller-context.e2e.test.ts", "discovers the originating pane from a real tmux child process with missing TMUX_PANE"),
                   ("test/e2e/caller-context.e2e.test.ts", "discovers the originating pane from a real tmux child process with missing TMUX and TMUX_PANE"),
@@ -959,6 +967,64 @@ jobs:
                   ("test/e2e/identity-context.e2e.test.ts", "returns an existing saved notebook path without reading or rewriting its content"),
                   ("test/e2e/identity-context-requests.e2e.test.ts", "counts unacknowledged X items without consuming attention or exposing message content"),
                   ("test/e2e/codex-channel.e2e.test.ts", "explicit opt-in enrolls on a qualified build and cleans the owned endpoint on Ctrl-C"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "settles a channel=true foreground before cleanup after a scenario failure"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "settles a channel=false foreground before cleanup after a scenario failure"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "does not consume a partial Digest command and executes its atomic publication once"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest launch hooks channel=true setup=false resume=false legacy=false quietNotice=false deliver one Stop continuation"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest launch hooks channel=false setup=false resume=true legacy=false quietNotice=false deliver one Stop continuation"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest launch hooks channel=true setup=true resume=true legacy=false quietNotice=false deliver one Stop continuation"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest launch hooks channel=false setup=true resume=false legacy=false quietNotice=false deliver one Stop continuation"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest launch hooks channel=false setup=false resume=false legacy=true quietNotice=false deliver one Stop continuation"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest launch hooks channel=false setup=false resume=false legacy=true quietNotice=true deliver one Stop continuation"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "keeps a real partial Stop handoff sealed and never replays it or absorbs later arrivals"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "stores and shows the finals of a Digest-continued turn and of a turn that never replies"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=false nativeParent=true dueNow=false flush=false fences checklist delivery at a verified idle check"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=false nativeParent=true dueNow=true flush=false fences checklist delivery at a verified idle check"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=false nativeParent=true dueNow=true flush=true fences checklist delivery at a verified idle check"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "the cap flush offers a held backlog to a live Claude that is still busy, and a plain flush does not"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "admits a resumed channel session while whoami is observing its pane"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "waits for a mock-owned lifecycle hook before the foreground returns"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "names an automatic identity without changing the live channel enrollment"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a send racing the handshake waits for readiness and uses the channel, never paste"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a ready channel whose server died is unreachable and is never pasted to"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a record that does not match the stored runtime denies without any paste"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "an enrollment stays authoritative in a reconstructed pre-admission state (no launch on the binding, no preferred harness)"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "rebinding the pane of a live opted-in session does not make a name send paste to it"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a crashed opted-in launch does not block its pane, a new plain launch pastes normally and the next enrollment prunes the leftovers"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "an orphaned foreground keeps its pane protected after its launcher is killed, and the pane is ordinary once the foreground is gone too"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "relaunching in the pane an unknown enrollment names replaces it and delivers through the new channel"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "current enrollment delivers a reply notification through its channel and never by paste"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "timeout and answer notifications reach an opted-in originator through its channel only"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "an originator that is not ready or unreachable gets no paste, its notification settles as unavailable once and an identical reply retry does not attempt it again, and the durable reply is accepted"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a direct dispatch to an opted-in session uses the channel, or reports it unavailable, never paste"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a session that never opted in keeps paste and has no enrollment"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "refuses to enroll a provider build outside the accepted range: 2.1.284 (Claude Code)"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "refuses to enroll a provider build outside the accepted range: 2.0.999 (Claude Code)"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "refuses to enroll a provider build outside the accepted range: 3.0.0 (Claude Code)"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a newer provider build is accepted with an advisory, and its handshake decides"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "an eager fresh SessionStart waits for admission and remembers the exact foreground"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "first opt-in channel hook remembers its session and model without replacing foreground admission"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "exact resume mode=default uses the remembered thread without substitution"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "exact resume mode=true uses the remembered thread without substitution"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "exact resume mode=default refused without substitution"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "exact resume mode=default mismatch without substitution"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "exact resume mode=true refused without substitution"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "exact resume mode=true mismatch without substitution"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "explicit opt-in channel hooks preserve the foreground and remembered model through exact resume"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "Digest Codex channel=false setup=false legacy=false fresh/resume hands one Stop checklist without double observations"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "Digest Codex channel=false setup=true legacy=false fresh/resume hands one Stop checklist without double observations"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "Digest Codex channel=false setup=false legacy=true fresh/resume hands one Stop checklist without double observations"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "Digest Codex channel=true setup=false legacy=false fresh/resume hands one Stop checklist without double observations"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "Digest Codex channel=true setup=true legacy=false fresh/resume hands one Stop checklist without double observations"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "Digest Codex channel=true setup=false legacy=true fresh/resume hands one Stop checklist without double observations"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "untrusted Digest hooks remain skipped without claiming or approving trust"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "publishes a Digest step only after its private preparation is complete"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "queue receipt is delivery only; durable reply completes and name/raw sends never paste"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "internal receipt is terminal with one queue frame and no fallback"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "lost receipt is terminal with one queue frame and no fallback"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "binding retirement cannot permit paste to the surviving opted-in foreground after launcher kill"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "an unavailable native originator never gets pasted a reply; duplicate durable reply does not redeliver the hint"),
+                  ("test/e2e/codex-channel.e2e.test.ts", "an Unknown attributed record protects the unbound raw pane after all recorded processes ended"),
                   ("test/e2e/notes-path.e2e.test.ts", "uses the verified saved identity implicitly and remains available explicitly offline"),
                   ("test/e2e/cli-errors.e2e.test.ts", "preserves missing target and binding conflict exits without extra output"),
                   ("test/e2e/marked-binding.e2e.test.ts", "fails clearly for no mark, invalid names, and inaccessible selected servers without fallback"),
@@ -996,6 +1062,7 @@ jobs:
                   ("test/e2e/session-routing.e2e.test.ts", "a detached request starts no timeout observer and its reply callback still fires once"),
                   ("test/e2e/session-routing.e2e.test.ts", "losing the offline timeout observer does not resend or suppress the later reply callback"),
                   ("test/e2e/session-routing.e2e.test.ts", "queues an offline recipient, emits a bounded timeout hint and never re-wakes after binding"),
+                  ("test/e2e/session-routing.e2e.test.ts", "does not paste into an ended shell and recovers a fresh plain runtime without replaying old work"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "starts exact resume and literal board argv, leaves missing/stale/changed identities as shells and skips existing sessions on rerun"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "restores the four-pane producer layout on the live encoding with each pane's geometry and cwd"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "restores the reversed-index producer layout on the live encoding with each pane's geometry and cwd"),
@@ -1090,6 +1157,11 @@ jobs:
                   ("test/e2e/driver-switch.e2e.test.ts", "retains codex's exact session across a claude switch in a caller pane"),
                   ("test/e2e/run-harness.e2e.test.ts", "moves an exact session only after its old agent ends and keeps both panes"),
                   ("test/e2e/run-harness.e2e.test.ts", "auto-names a launch, names the same live identity, and resumes its hook-recorded session"),
+                  ("test/e2e/profile-binding.e2e.test.ts", "does not mutate profiles when caller metadata no longer verifies"),
+                  ("test/e2e/check-routing.e2e.test.ts", "checks and sends by name after the caller tmux context is removed"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a record that names no pane is reported by name and blocks nothing, at both paste sites (a name, then the unbound raw pane)"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "losing the pane marker never makes the pane of a live opted-in session a paste target"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "an enrolled live channel retains delivery when provider bookkeeping is Unknown"),
                   ("test/e2e/runtime-caller.e2e.test.ts", "explains the shared runtime refusal without anonymous delivery and honors explicit identity"),
                   ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook in tmux inside an external pane records its session on the tmux pane"),
                   ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook whose external driver cannot answer refuses instead of using tmux"),
@@ -1404,6 +1476,8 @@ jobs:
         working-directory: typescript
         shell: bash
         run: |
+          # Actions runs bash with -e: a failing arm must not end the step before
+          # its evidence lines and the other arm run, so the arm's status is captured.
           set -uo pipefail
           read -r -a specs <<< "$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"
           if [ "${#specs[@]}" -eq 0 ]; then
@@ -1425,8 +1499,8 @@ jobs:
             # and only URL-free crash signatures (#7402).
             TMT_ACCEPTANCE_BIN_DIR="$dir" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" DEBUG=pw:browser \
               env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
-              --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}" 2> "$private/stderr.log"
-            status=$?
+              --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}" 2> "$private/stderr.log" \
+              && status=0 || status=$?
             grep -v -e 'pw:browser' -e '://' "$private/stderr.log" >&2 || true
             grep -i -E 'received signal|out of memory|oom|target crashed|renderer.*(gone|crash)|page crashed' "$private/stderr.log" \
               | sed -E 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]]*#<url>#g' | head -20 | sed "s/^/#7402 $arm browser: /" || true

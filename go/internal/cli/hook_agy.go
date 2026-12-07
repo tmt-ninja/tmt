@@ -357,11 +357,15 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if !admitted || owner != nil && binding.Session.RuntimeState != "running" {
 		return hookReport{}
 	}
-	if owner == nil && binding.MatchesSessionlessPlainRuntime(incarnation) {
+	replacedPlain := owner == nil && binding.MatchesSessionlessPlainRuntime(incarnation)
+	if replacedPlain {
 		owner = binding.Session.LaunchOwner
 	}
 	expected := core.BindingSessionState{RuntimeState: "running", Runtime: &incarnation, LaunchOwner: owner,
 		ProviderSessionID: &startup.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
+	if replacedPlain && associateStartedPreset(ctx, store, binding, expected) != nil {
+		return app.hookFailed("agy", body, false)
+	}
 	text, ok := hookStartContextTextWithSession(ctx, root, binding, startup.Session, probe, false, &expected)
 	if !ok {
 		return hookReport{}
