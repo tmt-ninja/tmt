@@ -267,6 +267,33 @@ func (app application) withIndependentTmuxHook(ctx context.Context, root home.Ro
 	return app.withIndependentHostHook(ctx, root, provider, selection, matchesPID, use, nil)
 }
 
+// independentCallerHasHost reports whether an independent hook's caller names
+// a host that can prove its pane: a tmux pane (both locators), or, with no
+// tmux locator at all, exactly one approved external host named
+// unambiguously by its caller variables. Native for_verified_caller serves
+// any verified bound caller; an unapproved or ambiguous host, or half a tmux
+// locator, stays not handled.
+func (app application) independentCallerHasHost(root home.Root) bool {
+	tmuxEnv, _ := app.caller.lookup("TMUX")
+	paneEnv, _ := app.caller.lookup("TMUX_PANE")
+	return independentHostAdmitted(tmuxEnv, paneEnv, func() (string, bool) {
+		return host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup)
+	})
+}
+
+// independentHostAdmitted is the rule itself; approved reads the one approved
+// external host the caller's variables name, and whether that is unambiguous.
+func independentHostAdmitted(tmuxEnv, paneEnv string, approved func() (string, bool)) bool {
+	if tmuxEnv != "" && paneEnv != "" {
+		return true
+	}
+	if tmuxEnv != "" || paneEnv != "" {
+		return false
+	}
+	name, unique := approved()
+	return unique && name != ""
+}
+
 // withIndependentHostHook is withIndependentTmuxHook whose tmux caller may
 // also carry an approved external host's locator: native
 // for_verified_caller then admits only the owner one pinned ancestry proves
@@ -276,11 +303,9 @@ func (app application) withIndependentTmuxHook(ctx context.Context, root home.Ro
 func (app application) withIndependentHostHook(ctx context.Context, root home.Root, provider string, selection *string,
 	matchesPID func(int) bool, use independentHookUse, refused output.Report,
 ) (output.Report, bool) {
-	tmuxEnv, _ := app.caller.lookup("TMUX")
-	paneEnv, _ := app.caller.lookup("TMUX_PANE")
 	ptyPane, _ := app.caller.lookup("TMT_PTY_PANE")
 	ptySocket, _ := app.caller.lookup("TMT_PTY_SOCKET")
-	if tmuxEnv == "" || paneEnv == "" || ptyPane != "" || ptySocket != "" {
+	if !app.independentCallerHasHost(root) || ptyPane != "" || ptySocket != "" {
 		return hookReport{}, false
 	}
 	if name, unique := host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup); !unique || name != "" {

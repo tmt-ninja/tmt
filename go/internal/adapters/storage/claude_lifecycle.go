@@ -10,7 +10,7 @@ import (
 func (r bindingRows) ObserveIndependentClaudeStart(event ports.IndependentClaudeStart) (bool, error) {
 	expected, runtime, session := event.Expected, event.Runtime, event.ProviderSession
 	state := expected.Session
-	if expected.Server.Host != "tmux" || state.LaunchOwner != nil || state.PlainProgram != nil ||
+	if !independentHookHost(&expected) || state.LaunchOwner != nil || state.PlainProgram != nil ||
 		state.RuntimeState != "running" || state.Runtime == nil || *state.Runtime != runtime ||
 		state.ProviderSessionID == nil || *state.ProviderSessionID != session || !validStart(session) ||
 		runtime.PID == 0 || !safeTime(runtime.PID) || !validStart(runtime.StartIdentity) || !safeTime(event.ObservedAtMs) {

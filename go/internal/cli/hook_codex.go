@@ -208,9 +208,7 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 func (app application) withAttributedIndependentCodex(ctx context.Context, root home.Root, selection *string,
 	pid int, use independentHookUse,
 ) (output.Report, bool) {
-	tmuxSocket, _ := app.caller.lookup("TMUX")
-	pane, _ := app.caller.lookup("TMUX_PANE")
-	if pid <= 1 || tmuxSocket == "" || pane == "" || !independentCodexLocatorsAbsent(app.caller.lookup) {
+	if pid <= 1 || !app.independentCallerHasHost(root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
 		return hookReport{}, false
 	}
 	return app.withIndependentTmuxHook(ctx, root, "codex", selection, func(caller int) bool { return caller == pid }, use)

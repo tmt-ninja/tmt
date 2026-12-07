@@ -372,3 +372,34 @@ func TestContextIgnoresAnEmptyExternalCallerLocator(t *testing.T) {
 		t.Fatalf("empty locator = %v, %v", wins, err)
 	}
 }
+
+// HookCallerName is the approved-host half of the independent hook gate: it
+// names an approved host only when one of that host's caller variables is set
+// and not empty; no variable, an empty one, and no approval at all name none.
+func TestHookCallerNameNamesOnlyAnApprovedHostWhoseLocatorIsSet(t *testing.T) {
+	root, _ := fixtureDriverApproval(t)
+	set := func(values map[string]string) func(string) (string, bool) {
+		return func(key string) (string, bool) {
+			value, ok := values[key]
+			return value, ok
+		}
+	}
+	for _, row := range []struct {
+		name string
+		root home.Root
+		env  map[string]string
+		want string
+	}{
+		{"approved host, locator set", root, map[string]string{"FIXTURE_PANE": "fixture_1"}, "fixture"},
+		{"approved host, locator empty", root, map[string]string{"FIXTURE_PANE": ""}, ""},
+		{"approved host, another host's variable", root, map[string]string{"OTHER_PANE": "x"}, ""},
+		{"no approval, locator set", home.Root{Dir: t.TempDir()}, map[string]string{"FIXTURE_PANE": "fixture_1"}, ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			name, unambiguous := ReadExternalApprovals(row.root).HookCallerName(set(row.env))
+			if name != row.want || !unambiguous {
+				t.Fatalf("HookCallerName = %q, %t; want %q, true", name, unambiguous, row.want)
+			}
+		})
+	}
+}

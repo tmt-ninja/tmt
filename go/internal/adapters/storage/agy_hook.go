@@ -276,6 +276,16 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	return settled, requiredMutation(settled, err, "Antigravity intent changed during plain startup")
 }
 
+// independentHookHost is the host of an independent Claude or Codex hook:
+// a tmux pane or an approved external host's pane. Native's writers for these
+// hooks carry no host condition at all (provider_hook_command.rs
+// commit_session :2384-2470, commit_main_event_turn_with :2804-2960,
+// storage/responses/capture.rs capture_turn_end :60-260); the built-in PTY
+// host keeps its own launched paths here.
+func independentHookHost(binding *core.Binding) bool {
+	return binding.Server.Host == "tmux" || externalAgyBinding(binding)
+}
+
 func externalAgyBinding(binding *core.Binding) bool {
 	host := binding.Server.Host
 	return host != "" && host != "tmux" && host != "pty" && binding.PaneIncarnation != nil

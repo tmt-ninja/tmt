@@ -200,7 +200,7 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bool) (*core.HookPendingCapture, error) {
 	pi, agy := p.Driver == piDriver, p.Driver == agyDriver
 	unowned := p.Owner == (core.ProcessIncarnation{})
-	independent := (p.Driver == core.DriverClaude || p.Driver == core.DriverCodex) && unowned && p.Expected.Server.Host == "tmux"
+	independent := (p.Driver == core.DriverClaude || p.Driver == core.DriverCodex) && unowned && independentHookHost(&p.Expected)
 	fenced := pi || agy || independent
 	codex := independent && p.Driver == core.DriverCodex
 	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != codex) ||
