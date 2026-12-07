@@ -3365,6 +3365,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   2755-2758, 2934-2936): storage `ObserveAgyToolActivity` returns
   `ports.AgyToolActivityOutcome`, an admitted event names the binding's
   server whether or not it changed anything, an event that is not current
+  or a finished tool with nothing waiting (Stop::NotWaiting, :2459-2483)
   names none without failing, and a write that does not commit or a fence
   that moved after the target was read (`errAgyActivityFence`) is the
   hook's Err (`noteAgyToolActivity`,

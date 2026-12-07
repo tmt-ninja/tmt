@@ -699,7 +699,8 @@ func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
 	}
 	// admitted: the event is for the current session and runtime (native names
 	// the server), with the waiting period only a current approval prompt has.
-	// notCurrent: another session or runtime, no error (native Stop::NotCurrent).
+	// notCurrent: another session or runtime (native Stop::NotCurrent) or a
+	// finished tool with nothing waiting (Stop::NotWaiting): no server, no error.
 	// moved: the fence changed after the target was read, native's failed CAS.
 	const admitted, notCurrent, moved = "admitted", "not current", "fence moved"
 	observe := func(event ports.AgyToolActivityObservation, class string, want uint64) {
@@ -745,7 +746,7 @@ func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
 	observe(event, admitted, 0)
 	event.Target = read()
 	before = noticeChanges(t, store)
-	observe(event, admitted, 0) // Already working: admitted, nothing written.
+	observe(event, notCurrent, 0) // A finished tool with nothing waiting: native Stop::NotWaiting, no server named.
 	requireNoNoticeWrites(t, store, before)
 	event.Kind = ports.AgyApprovalPrompt
 	event.ObservedAtMs++

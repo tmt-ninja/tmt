@@ -530,12 +530,13 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 // commit_main_event_turn_with for an Agy tool event
 // (provider_hook_command.rs:2606-2663, 2778-2958). An event that is not for
 // the current session and runtime is not admitted and not an error (native
-// Stop::NotCurrent). An admitted event is reported as such whether it commits
-// a transition or changes nothing (native writes nothing and returns Ok,
-// :2910). A write that loses its fence is an error, as native's uncommitted
-// compare-and-set. Go checks the fence when it reads, before it knows whether
-// the event is a no-op, so a no-op with a moved fence is an error here where
-// native returns Ok: PORTING CLI-34.
+// Stop::NotCurrent), and neither is a finished tool with no waiting period
+// (Stop::NotWaiting, :2459-2483). Any other admitted event is reported as such
+// whether it commits a transition or changes nothing (native writes nothing
+// and returns Ok, :2910). A write that loses its fence is an error, as
+// native's uncommitted compare-and-set. Go checks the fence when it reads,
+// before it knows whether the event is a no-op, so a no-op with a moved fence
+// is an error here where native returns Ok: PORTING CLI-34.
 func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (ports.AgyToolActivityOutcome, error) {
 	binding := event.Target.Binding
 	paneActivity := event.Owner == nil && (binding.Server.Host == "pty" || externalAgyBinding(&binding))
@@ -546,6 +547,12 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
 	if err != nil || state == nil {
 		return ports.AgyToolActivityOutcome{}, err
+	}
+	// Native observe_activity_event (provider_hook_command.rs:2459-2483): a
+	// finished tool with no waiting period recorded for the session is a quiet
+	// no-op that names no server (Stop::NotWaiting), before any admission.
+	if event.Kind == ports.AgyToolFinished && (state.previous == nil || state.previous.State != "waiting") {
+		return ports.AgyToolActivityOutcome{}, nil
 	}
 	admitted := ports.AgyToolActivityOutcome{Admitted: true}
 	if state.previous == nil || state.previous.Turn != nil {
@@ -564,8 +571,6 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 			return admitted, nil
 		}
 		phase = "waiting"
-	} else if previous.State != "waiting" {
-		return admitted, nil
 	}
 	if now < previous.LastActivityMs {
 		return admitted, nil
