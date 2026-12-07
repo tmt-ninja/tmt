@@ -668,10 +668,15 @@ func TestDirectCheckReportsPermissionDeniedOnPrivateSocket(t *testing.T) {
 
 	const target = "%4"
 	lookups := 0
+	defaultLookup := false
 	client := tmux.Client{Path: filepath.Join(dir, "fake-tmux"),
 		Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 			lookups++
-			want := []string{"-u", "-S", socket, "display-message", "-p", "-t", target}
+			want := []string{"-u"}
+			if !defaultLookup {
+				want = append(want, "-S", socket)
+			}
+			want = append(want, "display-message", "-p", "-t", target)
 			if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) {
 				t.Fatalf("unexpected pane lookup: %+v", spec)
 			}
@@ -706,6 +711,46 @@ func TestDirectCheckReportsPermissionDeniedOnPrivateSocket(t *testing.T) {
 	if status := publish(&stdout, &stderr, report, false); status != 1 ||
 		stderr.String() != "error: "+message+"\n" || stdout.Len() != 0 || lookups != 1 {
 		t.Fatalf("human: status=%d stdout=%q stderr=%q lookups=%d", status, &stdout, &stderr, lookups)
+	}
+	assertDenial := func(report output.Report) {
+		t.Helper()
+		out, ok := report.(*output.Failure)
+		if !ok || out == nil || out.Code != "TMUX_PERMISSION_DENIED" || out.Status != 1 {
+			t.Fatalf("socket denial = %+v", report)
+		}
+	}
+	nameCaller := bindingCLI{lookup: app.caller.lookup, discover: client.DiscoverCaller}
+	_, failure := nameCaller.callerClaim(t.Context())
+	assertDenial(failure)
+	defaultLookup = true
+	app.caller.lookup = func(string) (string, bool) { return "", false }
+	assertDenial(app.checkDirect(t.Context(), home.Root{}, target, 2, nil))
+	if lookups != 3 {
+		t.Fatalf("explicit check, caller claim and default check ran %d pane lookups, want 3", lookups)
+	}
+	if nativeWorkerCutover {
+		// Native name checks its caller before inspecting the data root.
+		// The complete CLI must prefer the denied socket to the blocked root.
+		config := filepath.Join(dir, "config")
+		if err := os.WriteFile(config, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\nprintf 'error connecting to %s (Permission denied)\\n' \"$3\" >&2\nexit 1\n"
+		if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir)
+		t.Setenv("HOME", dir)
+		t.Setenv("XDG_CONFIG_HOME", config)
+		t.Setenv(flavor.EnvHome, "")
+		t.Setenv("TMUX", socket+",42,0")
+		t.Setenv("TMUX_PANE", target)
+		stdout.Reset()
+		stderr.Reset()
+		if status := systemApplication().run(t.Context(), []string{"name", "DeniedSocket", "--json"}, &stdout, &stderr); status != 1 ||
+			!strings.Contains(stdout.String(), "\"code\":\"TMUX_PERMISSION_DENIED\"") || stderr.Len() != 0 {
+			t.Fatalf("name before root inspection: status=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+		}
 	}
 	if after, err := os.Lstat(socket); err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
 		t.Fatalf("private socket changed: %+v (%v)", after, err)

@@ -461,6 +461,10 @@ func plainNativeRoot(path []string) bool {
 		return true
 	}
 	switch path[0] {
+	case "name":
+		// Native binding_command.rs resolves the caller before ConfigPaths
+		// discovery. runBinding activates this root after preflight.
+		return true
 	case "completion":
 		// Native completion_command::run only inspects the selected shell startup file.
 		return true

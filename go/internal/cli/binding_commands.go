@@ -84,7 +84,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
 	switch inv.path[0] {
-	case "add", "name", "mv", "rm":
+	case "add", "mv", "rm":
 		cli.targets = host.ReadExternalApprovals(root).Targets()
 	}
 	if inv.path[0] == "ls" && inv.has("here") {
@@ -137,6 +137,16 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 			}
 			cli.caller = &claim
 		}
+	}
+	if inv.path[0] == "name" {
+		if nativeWorkerCutover {
+			var failure *output.Failure
+			cli.root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
+			if failure != nil {
+				return failure
+			}
+		}
+		cli.targets = host.ReadExternalApprovals(cli.root).Targets()
 	}
 	// Bind and rename own the storage open so configuration can fail after
 	// host preflight and before migration or any binding mutation.
@@ -202,6 +212,10 @@ func (b bindingCLI) run(ctx context.Context, inv invocation) output.Report {
 
 func bindingFailure(code, message string, status int) *output.Failure {
 	return &output.Failure{Code: code, Message: message, Status: status}
+}
+
+func tmuxSocketPermissionFailure() *output.Failure {
+	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
 }
 
 func bindingRejected(err error) *output.Failure {
@@ -424,6 +438,9 @@ func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failu
 		// one display-message on the claimed pane: its ID, socket and server
 		// PID must be the claimed ones (claims_pane).
 		seen, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		if tmux.PaneLookupSocketPermissionDenied(ctx, claim.pane.Server, err) {
+			return callerClaim{}, tmuxSocketPermissionFailure()
+		}
 		if err != nil || seen.Pane != claim.pane || seen.Server.PID != claim.serverPID {
 			failure = callerPaneMissing()
 		}
