@@ -148,7 +148,10 @@ export interface PrivateTmuxOptions {
   /** The directory the test owns; the socket lives in it as `<name>.sock`. */
   root: string;
   name: string;
-  /** Environment for the command; read on every call, TMUX and TMUX_PANE removed. */
+  /**
+   * Environment for the command; read on every call, TMUX and TMUX_PANE removed, and
+   * HISTFILE=/dev/null unless it names one.
+   */
   env: NodeJS.ProcessEnv;
   executable?: string;
   /** A tmux configuration file; none (/dev/null) by default. */
@@ -174,7 +177,11 @@ export function privateTmux(options: PrivateTmuxOptions): PrivateTmux {
         throw new PrivateTmuxRefused(`tmux option ${arg} is not allowed before the command`);
     }
     assertPrivateSocket(socket, options.root, ambient);
-    const env = { ...options.env };
+    // The server takes its panes' environment from the command that starts it. A shell left
+    // in a pane writes its history file when the server hangs it up, after `stop()` has
+    // returned and while the test removes its directory (#7425); it keeps none here unless
+    // the caller names a file.
+    const env: NodeJS.ProcessEnv = { HISTFILE: '/dev/null', ...options.env };
     delete env.TMUX;
     delete env.TMUX_PANE;
     return spawnSync(executable, ['-f', config, '-S', socket, ...args], {

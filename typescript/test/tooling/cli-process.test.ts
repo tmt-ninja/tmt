@@ -1931,3 +1931,70 @@ it.each(['unknown', 'live'])(
     expect(elapsed).toBe(2_000);
   }
 );
+
+// #7425: a process the resident check cannot see may still write into the sandbox while it
+// is removed. The removal's own failure is injected at `rmSync`, so each case is the policy
+// alone: which error is retried, for how long, and what a sandbox that stays reports.
+it.each([
+  { name: 'a sandbox that empties within the bound is removed', failures: 3, code: 'ENOTEMPTY' },
+  {
+    name: 'a sandbox that stays written to fails with what is left',
+    failures: Infinity,
+    code: 'ENOTEMPTY',
+  },
+  { name: 'another removal error is not retried', failures: Infinity, code: 'EACCES' },
+])('sandbox removal: $name', async ({ failures, code }) => {
+  const remove = fs.rmSync.bind(fs);
+  let root = '';
+  let attempts = 0;
+  fs.rmSync = ((target: fs.PathLike, options?: fs.RmOptions) => {
+    if (target !== root) return remove(target, options);
+    attempts += 1;
+    if (attempts > failures) return remove(target, options);
+    throw Object.assign(new Error(`${code}: simulated removal failure, '${root}'`), { code });
+  }) as typeof fs.rmSync;
+  syncBuiltinESMExports();
+  const started = performance.now();
+  try {
+    const result = withSandbox(async (sandbox) => {
+      root = sandbox.root;
+      roots.push(root);
+      fs.writeFileSync(path.join(sandbox.home, '.bash_history'), 'written after cleanup settled\n');
+      for (let index = 0; index < 20; index += 1)
+        fs.writeFileSync(path.join(sandbox.home, `late-${String(index).padStart(2, '0')}`), '');
+      return 'callback completed';
+    });
+    if (failures === 3) {
+      await expect(result).resolves.toBe('callback completed');
+      expect(attempts).toBe(4);
+      expect(fs.existsSync(root)).toBe(false);
+    } else if (code === 'ENOTEMPTY') {
+      const error = (await result.then(
+        () => undefined,
+        (reason: unknown) => reason
+      )) as AggregateError;
+      // The listing is bounded: the first twenty entries by name, then a count.
+      const left = fs.readdirSync(root, { recursive: true, encoding: 'utf8' }).sort();
+      expect(left.length).toBeGreaterThan(20);
+      expect(error.message).toBe(
+        `CLI sandbox cleanup failed; retained fixture at ${root}. ` +
+          `It was still written to after 1000ms; remaining: ${left.slice(0, 20).join(', ')}, ` +
+          `and ${left.length - 20} more`
+      );
+      expect(error.message).toContain('home/.bash_history');
+      expect(error.errors).toHaveLength(1);
+      expect((error.errors[0] as Error).cause).toMatchObject({ code: 'ENOTEMPTY' });
+      expect(performance.now() - started).toBeGreaterThanOrEqual(1000);
+      expect(attempts).toBeGreaterThan(10);
+      expect(fs.existsSync(root)).toBe(true);
+    } else {
+      await expect(result).rejects.toMatchObject({ errors: [{ code: 'EACCES' }] });
+      expect(attempts).toBe(1);
+      expect(performance.now() - started).toBeLessThan(1000);
+      expect(fs.existsSync(root)).toBe(true);
+    }
+  } finally {
+    fs.rmSync = remove;
+    syncBuiltinESMExports();
+  }
+});
