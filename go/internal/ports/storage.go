@@ -169,8 +169,10 @@ type IndependentSessionCommit struct {
 	Driver          core.DriverName
 	Mode            core.ResumeRuntimeMode
 	ProviderSession string
-	Refusal         *StartRefusalReason
-	ObservedAtMs    uint64
+	// Model is the model the start reported, kept in the driver state.
+	Model        *string
+	Refusal      *StartRefusalReason
+	ObservedAtMs uint64
 }
 
 type IndependentCodexLifecycle struct {

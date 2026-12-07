@@ -480,6 +480,10 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		}
 		binding := *current.PriorBinding
 		state := binding.Session
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && state.PlainProgram != nil &&
+			state.Runtime != nil && *state.Runtime == runtime {
+			return app.replacePlainWithClaude(ctx, root, store, current, probe, runtime, lifecycle, model, body)
+		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != lifecycle.Session {
 			return hookReport{}
@@ -526,6 +530,55 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		noteHookWorkspace(ctx, binding.Server)
 		return hookReport{context: context}
 	}
+}
+
+// replacePlainWithClaude is native refused_start for a plain program
+// (provider_hook_command.rs:2097-2106): a plain program is not a session, so
+// Claude starting in that same verified process is admitted. admit clears the
+// plain program and keeps the launch owner of that process (binding/session.rs
+// admit), commit_session remembers the session (:2360-2430), and the owner's
+// launch preset is tied to it (:1845-1863).
+func (app application) replacePlainWithClaude(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation, lifecycle claude.Lifecycle,
+	model *string, body []byte,
+) output.Report {
+	binding := *current.PriorBinding
+	next, ok := binding.Session.Admit(runtime, &lifecycle.Session, core.LaunchTransitionStarted)
+	if !ok {
+		return app.hookFailed("claude", body, false)
+	}
+	var committed bool
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		committed, err = tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+			Expected: binding, Fence: current.Fence, Next: next, Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault,
+			ProviderSession: lifecycle.Session, Model: model, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
+	if err != nil || !committed || associateStartedPreset(ctx, store, binding, next) != nil {
+		return app.hookFailed("claude", body, false)
+	}
+	var context string
+	if text, available := hookStartContextTextWithSession(ctx, root, binding, lifecycle.Session, probe, false, &next); available {
+		context = encodeHookContext(text)
+	}
+	app.refreshHookPaneBadge(ctx, root, binding)
+	noteHookWorkspace(ctx, binding.Server)
+	return hookReport{context: context}
+}
+
+// associateStartedPreset is native provider_hook_command.rs:1845-1863: after
+// commit_session, in its own storage step, a start kept by its launch owner
+// ties that owner's launch preset to the remembered session. An error fails
+// the hook but leaves the committed session.
+func associateStartedPreset(ctx context.Context, store ports.Store, binding core.Binding, next core.BindingSessionState) error {
+	if next.LaunchOwner == nil {
+		return nil
+	}
+	return hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		return tx.Bindings().AssociateAdmittedLaunchPreset(binding, *next.LaunchOwner, nil)
+	})
 }
 
 // Native Claude host evidence: a present CLAUDE_PID must name the proved main process.

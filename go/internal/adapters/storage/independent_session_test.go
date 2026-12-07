@@ -2,6 +2,7 @@ package storage
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -128,5 +129,115 @@ func TestCommitIndependentSessionFencesStartTurnoverAndRefusal(t *testing.T) {
 	}
 	if again := fence(*fenced); again == nil || !reflect.DeepEqual(*again, want) {
 		t.Fatalf("an unknown row is kept as it is: %+v", again)
+	}
+}
+
+// Native refused_start (provider_hook_command.rs:2097-2106) and admit: Claude
+// starting in a plain program's own process is admitted; the same commit
+// clears the plain program, keeps that process's launch owner, remembers the
+// session with its reported model and ties the owner's launch preset to it.
+func TestCommitIndependentSessionReplacesAPlainProgramInItsProcess(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running', last_transition='started',
+		runtime_pid=77, runtime_start_identity='ps-v1:child', launch_owner_pid=41,
+		launch_owner_start_identity='ps-v1:owner', plain_program='claude_mini' WHERE id=?`, bindingID1)
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "ps-v1:owner"}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().RecordLaunchPreset(binding.IdentityID, &ports.LaunchPresetCapture{
+			Executable: "/w/claude_mini", Model: new("opus"), Binding: bindingID1, Owner: owner}, false)
+		return err
+	})
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	runtime := core.ProcessIncarnation{PID: 77, StartIdentity: "ps-v1:child"}
+	const session = "55555555-5555-4555-8555-555555555555"
+	commit := func(next core.BindingSessionState, want bool) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{Expected: *before.PriorBinding,
+				Fence: before.Fence, Next: next, Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault,
+				ProviderSession: session, Model: new("sonnet"), ObservedAtMs: 2700})
+			requireBindingChange(t, ok, err, want)
+			return nil
+		})
+	}
+	// Another process, or a dropped owner, is not this replacement.
+	other := core.ProcessIncarnation{PID: 78, StartIdentity: "ps-v1:other"}
+	if next, ok := before.PriorBinding.Session.Admit(other, new(session), core.LaunchTransitionStarted); ok {
+		commit(next, false)
+	}
+	adopted, ok := before.PriorBinding.Session.Admit(runtime, new(session), core.LaunchTransitionStarted)
+	if !ok || adopted.LaunchOwner == nil || *adopted.LaunchOwner != owner {
+		t.Fatalf("admit = %+v %t", adopted, ok)
+	}
+	ownerless := adopted
+	ownerless.LaunchOwner = nil
+	commit(ownerless, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(before, after) {
+		t.Fatalf("a refused replacement wrote: %+v", after)
+	}
+	commit(adopted, true)
+	after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	state := after.PriorBinding.Session
+	// The kept owner takes the launch state (provider_hook_command.rs:2420-2424):
+	// startup idle is suppressed for the new exact session and runtime.
+	if after.Selected == nil || after.Selected.State == nil ||
+		!strings.Contains(after.Selected.State.JSON, `"noStartupIdle":{"session":"`+session+`","pid":77,"start":"ps-v1:child"}`) {
+		t.Fatalf("remembered state = %+v", after.Selected)
+	}
+	if state.PlainProgram != nil || state.LaunchOwner == nil || *state.LaunchOwner != owner ||
+		state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
+		after.Selected == nil || after.Selected.Driver != core.DriverClaude || after.Selected.ProviderSession != session {
+		t.Fatalf("replaced = %+v selected %+v", state, after.Selected)
+	}
+	// The CLI associates the owner's preset in its own step after the commit.
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		return tx.Bindings().AssociateAdmittedLaunchPreset(*after.PriorBinding, owner, nil)
+	})
+	var preset string
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		metadata, err := tx.Identities().ReadMetadata(binding.IdentityID)
+		preset = metadata["resume.launch"]
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(preset, `"model":"sonnet"`) || !strings.Contains(preset, `"harness":"claude","session":"`+session+`"`) {
+		t.Fatalf("preset = %s", preset)
+	}
+}
+
+// driver_state.rs:386-418: unreadable prior activity of the same remembered
+// session counts as absent; the owned start still records itself and
+// suppresses startup idle for its exact session and runtime.
+func TestCommitIndependentSessionTreatsUnreadablePriorActivityAsAbsent(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	const session = "55555555-5555-4555-8555-555555555555"
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running', last_transition='started',
+		runtime_pid=77, runtime_start_identity='ps-v1:child', launch_owner_pid=41,
+		launch_owner_start_identity='ps-v1:owner', plain_program='claude_mini' WHERE id=?`, bindingID1)
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+		VALUES(?,'claude','claude','default',?,3,'{"activity":7}')`, bindingOwnerID, session)
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	runtime := core.ProcessIncarnation{PID: 77, StartIdentity: "ps-v1:child"}
+	adopted, ok := before.PriorBinding.Session.Admit(runtime, new(session), core.LaunchTransitionStarted)
+	if !ok {
+		t.Fatal("no admission")
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{Expected: *before.PriorBinding,
+			Fence: before.Fence, Next: adopted, Driver: core.DriverClaude, Mode: core.ResumeRuntimeDefault,
+			ProviderSession: session, Model: new("sonnet"), ObservedAtMs: 2700})
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if after.Selected == nil || after.Selected.State == nil || strings.Contains(after.Selected.State.JSON, `"activity"`) ||
+		!strings.Contains(after.Selected.State.JSON, `"noStartupIdle":{"session":"`+session+`","pid":77,"start":"ps-v1:child"}`) {
+		t.Fatalf("remembered state = %+v", after.Selected)
 	}
 }
