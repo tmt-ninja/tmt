@@ -87,6 +87,10 @@ type completeExtensionChildPlan struct {
 	active   install.NativeInstallation
 	document []byte // The caller's exact approved v2 document, including selections.
 	legacy   *extensionUpgradeChildPlan
+	// legacyErr: the older executable took the installed-only path and its
+	// plan could not be read or no longer names the approved targets. Native
+	// reports that as the extension phase's own failure (extensions.rs:85-93).
+	legacyErr error
 }
 
 // revalidateCompleteExtensionChildPlan only probes. A finished parser exit 2
@@ -121,14 +125,14 @@ func revalidateCompleteExtensionChildPlan(ctx context.Context, runner ports.Proc
 			return completeExtensionChildPlan{}, err
 		}
 		legacy, err := readExtensionUpgradeChildPlan(ctx, runner, active, env, installed)
+		if err == nil && !maps.Equal(extensionUpgradePlanTargets(frozen.installed), extensionUpgradePlanTargets(legacy.plan)) {
+			err = errExtensionUpgradeTargetsChanged
+		}
 		if err != nil {
-			return completeExtensionChildPlan{}, err
+			result.legacyErr = err
+		} else {
+			result.legacy = &legacy
 		}
-		approvedTargets := extensionUpgradePlanTargets(frozen.installed)
-		if !maps.Equal(approvedTargets, extensionUpgradePlanTargets(legacy.plan)) {
-			return completeExtensionChildPlan{}, errExtensionUpgradeTargetsChanged
-		}
-		result.legacy = &legacy
 	case out.ExitCode != 0 || string(out.Stderr) != completeExtensionUpgradeCapability:
 		return completeExtensionChildPlan{}, errCompleteUpgradeUnconfirmed
 	default:
@@ -219,7 +223,7 @@ func applyCompleteExtensionChildPlan(ctx context.Context, runner ports.Process, 
 		return completeExtensionChildOutcome{}, install.ErrTrialInstallation
 	}
 	approved := decodeCompleteExtensionUpgradePlan(revalidated.document)
-	if approved == nil || revalidated.legacy != nil {
+	if approved == nil || revalidated.legacy != nil || revalidated.legacyErr != nil {
 		return completeExtensionChildOutcome{}, errInvalidExtensionUpgradeReport
 	}
 	var progress extensionProgressDecoder
@@ -458,8 +462,8 @@ func finishCompleteExtensionUpgrade(ctx context.Context, runner ports.Process, e
 		}
 		return failedCompleteUpgrade(approved, message, ctx.Err() != nil)
 	}
-	if revalidated.legacy != nil {
-		return finishCompleteUpgradeLegacy(ctx, runner, env, approved, *revalidated.legacy, stdout, stderr, asJSON)
+	if revalidated.legacy != nil || revalidated.legacyErr != nil {
+		return finishCompleteUpgradeLegacy(ctx, runner, env, approved, revalidated.legacy, revalidated.legacyErr, stdout, stderr, asJSON)
 	}
 	result, err := applyCompleteExtensionChildPlan(ctx, runner, env, revalidated, newExtensionUpgradeProgress(stdout, asJSON))
 	if err != nil {
@@ -481,28 +485,38 @@ func completeUpgradeHasActions(approved *completeExtensionUpgradePlan) bool {
 		slices.ContainsFunc(approved.missing, selected) || slices.ContainsFunc(approved.providers, selected)
 }
 
+// finishCompleteUpgradeLegacy is native complete.rs:99-123 for an activated
+// executable without whole-plan support: it upgrades the installed products
+// through the older protocol and leaves every offer waiting. A plan it could
+// not read, or one naming other targets, is one failed "extensions" row.
 func finishCompleteUpgradeLegacy(ctx context.Context, runner ports.Process, env []string,
-	approved *completeExtensionUpgradePlan, legacy extensionUpgradeChildPlan, stdout, stderr io.Writer, asJSON bool) completeExtensionChildOutcome {
-	products := extensionUpgradeProductRows(legacy.document)
-	if !legacy.progress && !asJSON {
-		diagnostic, _ := stderr.(*os.File)
-		if clistyle.DetectInteraction(false, nil, nil, diagnostic).Stderr && slices.ContainsFunc(legacy.plan.Pending, func(row extensionUpgradePlanPending) bool {
-			return row.Product == "remote"
-		}) {
-			_, _ = fmt.Fprintln(stderr, "Upgrading Remote…")
+	approved *completeExtensionUpgradePlan, legacy *extensionUpgradeChildPlan, planErr error,
+	stdout, stderr io.Writer, asJSON bool) completeExtensionChildOutcome {
+	var products []json.RawMessage
+	if planErr != nil {
+		products = []json.RawMessage{extensionUpgradePhaseFailure("extensions", planErr)}
+	} else {
+		products = extensionUpgradeProductRows(legacy.document)
+		if !legacy.progress && !asJSON {
+			diagnostic, _ := stderr.(*os.File)
+			if clistyle.DetectInteraction(false, nil, nil, diagnostic).Stderr && slices.ContainsFunc(legacy.plan.Pending, func(row extensionUpgradePlanPending) bool {
+				return row.Product == "remote"
+			}) {
+				_, _ = fmt.Fprintln(stderr, "Upgrading Remote…")
+			}
 		}
-	}
-	input, err := jsonv2.Marshal(approved.installedDocument())
-	if err == nil {
-		var body []byte
-		body, err = applyExtensionUpgradeChildPlan(ctx, runner, env, input, legacy, newExtensionUpgradeProgress(stdout, asJSON))
+		input, err := jsonv2.Marshal(approved.installedDocument())
 		if err == nil {
-			products = append(products, extensionUpgradeProductRows(body)...)
+			var body []byte
+			body, err = applyExtensionUpgradeChildPlan(ctx, runner, env, input, *legacy, newExtensionUpgradeProgress(stdout, asJSON))
+			if err == nil {
+				products = append(products, extensionUpgradeProductRows(body)...)
+			}
 		}
-	}
-	if err != nil {
-		for _, row := range legacy.plan.Pending {
-			products = append(products, extensionUpgradePhaseFailure(row.Product, err))
+		if err != nil {
+			for _, row := range legacy.plan.Pending {
+				products = append(products, extensionUpgradePhaseFailure(row.Product, err))
+			}
 		}
 	}
 	missing, providers := approved.orderedOffers()

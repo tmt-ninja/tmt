@@ -34,7 +34,7 @@ func TestUpgradeReportIncludesRetainedFormerPrefixHint(t *testing.T) {
 	pane := "Pane option cutover: 1 converted, 0 left unchanged"
 	picker := "Picker advice."
 	squad := "Retired Squad advice."
-	report := upgradeReport{state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint,
+	report := upgradeReport{launcher: "/prefix/bin/tmt", state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint,
 		paneRenameHints: []string{pane}, pickerHint: picker, retiredSquadHint: squad,
 		databaseRename: &upgradeRenameReport{Status: "in-use"}, databaseCompaction: &upgradeCompactionReport{Status: "in-use"}}
 	body, err := json.Marshal(report.JSON())
@@ -74,16 +74,37 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var nativeHint, nativeHuman string
+	// The whole pinned account is compared too: a pinned upgrade asks no
+	// server, so it is the one completed upgrade both arms can run (CLI-38).
+	var nativeHint, nativeHuman, nativeAccount, nativeRaw string
+	var nativeDocument any
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, binary := range []struct {
 		name  string
 		bytes []byte
 	}{{"Rust", oracle}, {"Go", buildExtensionPlanCore(t)}} {
 		t.Run(binary.name, func(t *testing.T) {
-			world, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
+			// Both arms run, one after the other, in the same path: the
+			// document carries absolute paths and a digest of settings that
+			// name the launcher, so only equal paths make it comparable whole.
+			// The path is new for each arm: Mkdir refuses an existing one, so
+			// an arm can never read what the arm before it left, and the
+			// cleanup below removes it before the next arm starts.
+			world := filepath.Join(shared, "world")
+			if err := os.Mkdir(world, 0700); err != nil {
+				t.Fatalf("the arm's world is not fresh: %v", err)
 			}
+			if entries, err := os.ReadDir(world); err != nil || len(entries) != 0 {
+				t.Fatalf("the arm's world is not empty: %v (%v)", entries, err)
+			}
+			t.Cleanup(func() {
+				if err := os.RemoveAll(world); err != nil {
+					t.Errorf("remove the arm's world: %v", err)
+				}
+			})
 			prefix := filepath.Join(world, "prefix")
 			launcher := writeExtensionPlanRelease(t, prefix, "cli", "tmt", "1.2.3-alpha.4", binary.bytes)
 			privateBin, probeLog := filepath.Dir(launcher), filepath.Join(world, "picker-calls")
@@ -109,9 +130,10 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 				}
 				return string(result.Stdout)
 			}
+			var raw string
 			readHint := func() string {
 				t.Helper()
-				raw := run("upgrade", "--json")
+				raw = run("upgrade", "--json")
 				var doc struct {
 					SkippedPinned    bool
 					RetiredSquadHint string
@@ -149,10 +171,19 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 			}
 			hint = strings.ReplaceAll(hint, prefix, "<prefix>")
 			line = strings.ReplaceAll(line, prefix, "<prefix>")
+			account := strings.ReplaceAll(human, prefix, "<prefix>")
+			var document any
+			if err := json.Unmarshal([]byte(strings.ReplaceAll(raw, prefix, "<prefix>")), &document); err != nil {
+				t.Fatal(err)
+			}
 			if binary.name == "Rust" {
-				nativeHint, nativeHuman = hint, line
+				nativeHint, nativeHuman, nativeAccount, nativeDocument, nativeRaw = hint, line, account, document, raw
 			} else if hint != nativeHint || line != nativeHuman {
 				t.Fatalf("Go hint %q / %q differs from native %q / %q", hint, line, nativeHint, nativeHuman)
+			} else if account != nativeAccount {
+				t.Fatalf("pinned account differs\nGo:\n%s\nnative:\n%s", account, nativeAccount)
+			} else if !reflect.DeepEqual(document, nativeDocument) {
+				t.Fatalf("pinned document differs\nGo:\n%s\nnative:\n%s", raw, nativeRaw)
 			}
 		})
 	}
@@ -424,8 +455,20 @@ func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *t
 		{"upgrade", "--channel", "pr01", "--json"},
 		{"upgrade", "--channel", "pr2147483648", "--json"},
 		{"upgrade", "--channel", "PR2", "--json"},
+		// An unmanaged executable is refused as such whatever was selected,
+		// after the schema-ahead warning on stderr.
+		{"upgrade", "--channel", "pr5", "--json"},
+		{"upgrade", "--allow-schema-ahead", "--json"},
+		{"upgrade", "--channel", "pr5", "--allow-schema-ahead", "--json"},
+		{"upgrade", "--channel", "stable", "--json"},
+		{"upgrade", "--channel", "alpha", "--json"},
+		{"upgrade", "--to", "5.0.0", "--json"},
+		{"upgrade", "--to", "not-a-version", "--json"},
+		{"upgrade", "--unpin", "--json"},
+		{"upgrade", "--yes", "--json"},
+		{"update", "--unpin", "--json"},
 	} {
-		t.Run(argv[0]+"/"+argv[1], func(t *testing.T) {
+		t.Run(strings.Join(argv, " "), func(t *testing.T) {
 			root := t.TempDir()
 			// Unmanaged and syntactically invalid invocations stop before release
 			// discovery. A loopback-only proxy also fences any regression.
@@ -439,14 +482,14 @@ func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *t
 			expected, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 				Path: oracle, Args: argv, Dir: root, Env: env, Timeout: 8 * time.Second, MaxOut: 128 << 10,
 			})
-			if err != nil || expected.ExitCode != 1 || len(expected.Stderr) != 0 {
+			if err != nil || expected.ExitCode != 1 {
 				t.Fatalf("native upgrade response = %+v (%v)", expected, err)
 			}
 			var out, diagnostics bytes.Buffer
 			app := application{hookFlusherExecutable: filepath.Join(root, "unmanaged")}
 			status := app.run(t.Context(), argv, &out, &diagnostics)
-			if status != 1 || diagnostics.Len() != 0 {
-				t.Fatalf("Go exit %d, stderr %q, stdout %q", status, diagnostics.String(), out.String())
+			if status != 1 || diagnostics.String() != string(expected.Stderr) {
+				t.Fatalf("Go exit %d, stderr %q (native %q), stdout %q", status, diagnostics.String(), expected.Stderr, out.String())
 			}
 			var got, want map[string]any
 			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
@@ -516,7 +559,7 @@ func TestUpgradeCompactionUsesExactActivatedExecutableAndAdvisoryReport(t *testi
 			if tc.status == "compacted" && (result.BytesBefore == nil || result.BytesAfter == nil || *result.BytesBefore != 40 || *result.BytesAfter != 8) {
 				t.Fatalf("worker counts = %+v", result)
 			}
-			report := upgradeReport{databaseCompaction: result}
+			report := upgradeReport{launcher: "/prefix/bin/tmt", databaseCompaction: result}
 			doc := report.JSON().(upgradeReportDocument)
 			if report.ExitStatus() != 0 || doc.DatabaseCompaction != result || doc.Error != nil {
 				t.Fatalf("worker outcome was not advisory: %v", doc)
@@ -580,10 +623,13 @@ func TestUpgradeRunsRenameCompactionAndIntegrationsInOrder(t *testing.T) {
 	root := home.Root{Dir: t.TempDir()}
 	active := filepath.Join(root.Dir, "active")
 	calls := 0
-	worker := upgradeCompactionWorker(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	worker := upgradeCompactionWorker(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 		calls++
 		if spec.Path != active || !slices.Contains(spec.Env, "TMT_HOME="+root.Dir) || len(spec.Args) != 2 || spec.Args[1] != "--json" {
 			t.Fatalf("post-upgrade worker spec = %+v", spec)
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("post-upgrade worker %q ran under a cancelled context", spec.Args[0])
 		}
 		switch {
 		case calls == 1 && spec.Args[0] == "__native-rename-database" && spec.Timeout == 60*time.Second && spec.MaxOut == 16<<10:
@@ -597,14 +643,38 @@ func TestUpgradeRunsRenameCompactionAndIntegrationsInOrder(t *testing.T) {
 			return ports.Bounded{}, nil
 		}
 	})
-	report := upgradeReport{}
-	report.observePostUpgradeWorkers(t.Context(), worker, root, "running", active, home.CompanionEnv(os.Environ(), root))
-	doc := report.JSON().(upgradeReportDocument)
-	rename := report.databaseRename
-	if calls != 3 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
-		report.databaseCompaction.Status != "current" || doc.DatabaseRename != rename ||
-		report.integrations == nil || report.integrations.Integrations == nil || report.ExitStatus() != 0 {
-		t.Fatalf("upgrade report = %+v, %v", report, doc)
+	// Native runs all three whenever the upgrade has not failed: an interrupt
+	// that arrives during them neither cuts one short nor skips the integrations.
+	interrupted, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, ctx := range []context.Context{t.Context(), interrupted} {
+		calls = 0
+		report := upgradeReport{}
+		report.observePostUpgradeWorkers(ctx, worker, root, "running", active, home.CompanionEnv(os.Environ(), root))
+		doc := report.JSON().(upgradeReportDocument)
+		rename := report.databaseRename
+		if calls != 3 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
+			report.databaseCompaction.Status != "current" || doc.DatabaseRename != rename ||
+			report.integrations == nil || report.integrations.Integrations == nil || report.ExitStatus() != 0 {
+			t.Fatalf("upgrade report = %+v, %v", report, doc)
+		}
+	}
+}
+
+// Native show_progress: the selected version differs or the selection was
+// explicit. Moving a same-version installation to the current layout is not one.
+func TestUpgradeProgressFollowsNativeShowProgress(t *testing.T) {
+	for _, row := range []struct {
+		current, selected string
+		explicit, want    bool
+	}{
+		{"1.2.3", "1.2.4", false, true},
+		{"1.2.3", "1.2.3", true, true},
+		{"1.2.3", "1.2.3", false, false},
+	} {
+		if got := showUpgradeProgress(row.current, row.selected, row.explicit); got != row.want {
+			t.Fatalf("showUpgradeProgress(%q, %q, %t) = %t", row.current, row.selected, row.explicit, got)
+		}
 	}
 }
 
@@ -735,26 +805,48 @@ func TestNativePRHandoffEntryBoundsAndFlavor(t *testing.T) {
 	}
 }
 
+// A PR upgrade reads no metadata, acquires nothing and starts no child. An
+// unmanaged executable is refused as such first, after the schema-ahead
+// warning, like native prepare_upgrade; a managed one meets the dormant guard.
 func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
-	app := application{
-		hookFlusherExecutable: filepath.Join(t.TempDir(), "absent"),
-		upgradeSource: fixtureCoreUpgradeSource{
-			metadata: func() (release.NativeUpgradeMetadata, error) { panic("dormant PR upgrade read metadata") },
-			acquire:  func() (release.NativeCandidate, error) { panic("dormant PR upgrade acquired a payload") },
-		},
-		upgradeRunner: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
-			panic("dormant PR upgrade started a child")
-		}),
+	const warning = "Warning: allowing a PR application schema ahead of latest alpha. Local data is never downgraded; returning to alpha may be unavailable until alpha catches up.\n"
+	run := func(t *testing.T, executable, want, wantStderr string, selection ...string) {
+		t.Helper()
+		if len(selection) == 0 {
+			selection = []string{"--channel", "pr42", "--allow-schema-ahead"}
+		}
+		app := application{
+			hookFlusherExecutable: executable,
+			upgradeSource: fixtureCoreUpgradeSource{
+				metadata: func() (release.NativeUpgradeMetadata, error) { panic("dormant PR upgrade read metadata") },
+				acquire:  func() (release.NativeCandidate, error) { panic("dormant PR upgrade acquired a payload") },
+			},
+			upgradeRunner: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+				panic("dormant PR upgrade started a child")
+			}),
+		}
+		var stdout, stderr bytes.Buffer
+		status := app.run(t.Context(), slices.Concat([]string{"upgrade"}, selection, []string{"--yes", "--json"}), &stdout, &stderr)
+		if flavor.Trial {
+			want, wantStderr = "NATIVE_UPGRADE_TRIAL_REFUSED", ""
+		}
+		if status != 1 || stderr.String() != wantStderr || !strings.Contains(stdout.String(), want) {
+			t.Fatalf("PR public guard exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+		}
 	}
-	var stdout, stderr bytes.Buffer
-	status := app.run(t.Context(), []string{"upgrade", "--channel", "pr42", "--allow-schema-ahead", "--yes", "--json"}, &stdout, &stderr)
-	want := "Native PR upgrade admission is unavailable."
+	run(t, filepath.Join(t.TempDir(), "absent"), "This executable is not a managed native installation.", warning)
 	if flavor.Trial {
-		want = "NATIVE_UPGRADE_TRIAL_REFUSED"
+		return
 	}
-	if status != 1 || stderr.Len() != 0 || !strings.Contains(stdout.String(), want) {
-		t.Fatalf("PR public guard exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
+	launcher := writeExtensionPlanRelease(t, filepath.Join(prefix, "managed"), "cli", flavor.Binary, "", buildExtensionPlanCore(t))
+	run(t, launcher, "Native PR upgrade admission is unavailable.", warning)
+	// Each half of the guard stops a managed installation on its own.
+	run(t, launcher, "Native PR upgrade admission is unavailable.", "", "--channel", "pr42")
+	run(t, launcher, "Native PR upgrade admission is unavailable.", warning, "--allow-schema-ahead")
 }
 
 func TestNativeSchemaExport(t *testing.T) {
@@ -986,7 +1078,7 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 
 			var calls []string
 			var v2Input []byte
-			var discoveryLock sync.Mutex
+			var discoveryLock, callsLock sync.Mutex
 			discovered := make(map[string]bool)
 			child := application{
 				extensionLatest: func(context.Context, string, release.NativeChannel) (string, error) {
@@ -995,10 +1087,16 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 				},
 				extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
 					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+					// A whole plan downloads every item at once, each on its
+					// own goroutine (complete.rs run :596-611).
+					callsLock.Lock()
 					calls = append(calls, "acquire "+product)
+					callsLock.Unlock()
 					if (product != "ops" && product != "digest") || tc.legacy && product != "ops" ||
 						channel != release.NativeAlpha || exact != selected || gotTarget != target {
-						t.Fatalf("extension acquisition %s %s %s %s", product, channel, exact, gotTarget)
+						// Not on the test goroutine: report and fail the download.
+						t.Errorf("extension acquisition %s %s %s %s", product, channel, exact, gotTarget)
+						return release.NativeReleaseEvidence{}, errors.New("unexpected extension acquisition")
 					}
 					name := "tmt-" + product + "-" + target + ".tar.gz"
 					manifest, archive := privateExtensionArchive(t, product, name, target, selected, "")
@@ -1149,7 +1247,7 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			status := app.run(t.Context(), args, &stdout, &stderr)
 			if tc.interaction != "" {
-				wantCalls := []string{"Core metadata", "Core acquire", "revalidate", "apply", "acquire ops", "acquire digest"}
+				wantCalls := []string{"Core metadata", "Core acquire", "revalidate", "apply", "acquire digest", "acquire ops"}
 				wantQuestionCount, wantRaw := 1, 1
 				wantExecutable := selected
 				switch tc.interaction {
@@ -1170,7 +1268,7 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 				}
 				active, inspectErr := install.InspectNativeInstallation(launcher)
 				if status != 0 || inspectErr != nil || active.State().Version != wantExecutable ||
-					!slices.Equal(calls, wantCalls) || raw != wantRaw || restored != wantRaw ||
+					!slices.Equal(concurrentAcquisitionsSorted(calls), wantCalls) || raw != wantRaw || restored != wantRaw ||
 					strings.Count(stderr.String(), "Upgrade? [Y/n] ") != wantQuestionCount {
 					t.Fatalf("interactive upgrade status=%d active=%s (%v), calls=%v, raw=%d/%d, stdout=%q, stderr=%q",
 						status, active.State().Version, inspectErr, calls, raw, restored, stdout.String(), stderr.String())
@@ -1218,14 +1316,14 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 					}
 					wantCalls = append(wantCalls, "apply")
 					if !tc.uncertain && !tc.interrupted {
-						wantCalls = append(wantCalls, "acquire ops")
 						if !tc.legacy {
 							wantCalls = append(wantCalls, "acquire digest")
 						}
+						wantCalls = append(wantCalls, "acquire ops")
 					}
 				}
 			}
-			if !slices.Equal(calls, wantCalls) {
+			if !slices.Equal(concurrentAcquisitionsSorted(calls), wantCalls) {
 				t.Fatalf("upgrade order %v, want %v, report %s", calls, wantCalls, &stdout)
 			}
 			body, readErr := os.ReadFile(providerSettings)
@@ -1445,4 +1543,22 @@ func TestAnIntelMacIsRefusedPlainlyAndSupportedPlatformsAreNot(t *testing.T) {
 	if platformRefusalFor("windows", "amd64", "X") == nil {
 		t.Fatal("a platform with no native artifact was not refused")
 	}
+}
+
+// concurrentAcquisitionsSorted orders the trailing run of extension
+// acquisitions before an exact comparison. Native starts them on worker
+// threads and takes results in completion order (complete.rs run :596-611
+// calls the download for every item; native_install/online.rs:430-450
+// spawns the workers in thread::scope and receives over a channel), so
+// their order is not defined. The comparison stays exact in what is
+// defined: the same elements, the same count, nothing optional, and every
+// call before them in order.
+func concurrentAcquisitionsSorted(calls []string) []string {
+	sorted := slices.Clone(calls)
+	first := len(sorted)
+	for first > 0 && strings.HasPrefix(sorted[first-1], "acquire ") {
+		first--
+	}
+	slices.Sort(sorted[first:])
+	return sorted
 }

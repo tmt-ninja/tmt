@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -652,8 +653,39 @@ func TestRevalidateCompleteExtensionChildPlan(t *testing.T) {
 			}
 			return ports.Bounded{Stdout: []byte(emptyExtensionPlan), Stderr: []byte(extensionProgressCapability)}, nil
 		})
-		if _, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, frozen); !errors.Is(err, errExtensionUpgradeTargetsChanged) || calls != 2 {
-			t.Fatalf("fallback changed scope: err=%v calls=%d", err, calls)
+		result, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, frozen)
+		if err != nil || !errors.Is(result.legacyErr, errExtensionUpgradeTargetsChanged) || result.legacy != nil || calls != 2 {
+			t.Fatalf("fallback changed scope: result=%+v err=%v calls=%d", result, err, calls)
+		}
+		// Native complete.rs:99-123 with extensions.rs:85-93 and :423-433: one
+		// failed "extensions" row in native's words, every offer left waiting
+		// with the missing-item sentence, and no further child. No native arm
+		// can reach this: it needs an activated older release, and native's
+		// release source has no test seam.
+		outcome := finishCompleteUpgradeLegacy(t.Context(), runner, env, frozen, nil, result.legacyErr, io.Discard, io.Discard, true)
+		if calls != 2 || outcome.Interrupted || len(outcome.Products) != 1+len(frozen.missing) || len(outcome.Providers) != len(frozen.providers) {
+			t.Fatalf("legacy outcome = %s / %s, calls=%d", outcome.Products, outcome.Providers, calls)
+		}
+		command := flavor.Binary + " upgrade"
+		var phase extensionUpgradePlanRow
+		if err := json.Unmarshal(outcome.Products[0], &phase); err != nil || phase.Product != "extensions" || phase.Status != "failed" ||
+			phase.Hint != command || phase.Error == nil || phase.Error.Code != "EXTENSION_UPGRADE_FAILED" ||
+			phase.Error.Message != "The installed executable could not complete extension upgrades: "+
+				"The installed extensions or selected targets changed after the upgrade preview. No extension was changed. Run "+command+
+				" again; no fallback to the previous executable was attempted." {
+			t.Fatalf("phase failure row = %s (%v)", outcome.Products[0], err)
+		}
+		for _, raw := range outcome.Products[1:] {
+			var row struct{ Status, Message string }
+			if err := json.Unmarshal(raw, &row); err != nil || row.Message != "This CLI does not support missing-item upgrade plans; rerun from a newer CLI." ||
+				row.Status != "consentRequired" && row.Status != "failed" {
+				t.Fatalf("missing row = %s (%v)", raw, err)
+			}
+		}
+		for _, raw := range outcome.Providers {
+			if bytes.Contains(raw, []byte(`"status":"pending"`)) || bytes.Contains(raw, []byte(`"status":"failed"`)) {
+				t.Fatalf("provider row = %s", raw)
+			}
 		}
 	})
 	t.Run("receipt drift before fallback", func(t *testing.T) {
