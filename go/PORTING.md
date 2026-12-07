@@ -3887,9 +3887,51 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   a native pair in `install_guidance_test.go` and `install_herdr_test.go`.
   `TestInstallProviderMatrixMatchesNative` pairs every registered provider
   in human and JSON form (install, its repeat, --force, an unknown provider,
-  a bare install) with the written tree, and proves by stat that the real
-  home's guidance targets stay unchanged. It has run only in hosted CI,
-  not yet green.
+  a bare install, an upper-case provider and an upper-case HERDR) with the
+  written tree, and proves by stat that the real home's guidance targets
+  stay unchanged. Run 47762697614 (poc/go dea4487b03, native-pairs) passes
+  every install pair.
+  Aligned with native on 12-07 (go-4/cli-37-install):
+  - The operand stays as typed (`main.rs` `Invocation::Install`): only the
+    exact word herdr selects the back key, so `install HERDR` is an unknown
+    agent, while a provider and "all" match without case.
+  - The hook launcher (`drivers/pi/user_extension.rs::detect_launcher`) is
+    the first executable `tmt` on PATH, unresolved, else the running
+    executable; an empty PATH is the working directory. Merged build only:
+    the standalone flavor installs beside a native `tmt`, and the trial runs
+    on the real root before the merge, so both keep the same-file rule and
+    never write another build into Pi's extension or Herdr's keys. Native
+    does not validate the detected path and neither does the merged build
+    (Pi validates what it renders). The Pi and Herdr pairs compare the
+    launcher as written; under the trial their Go rows expect the running
+    executable.
+  - Pi's version is asked of the `pi` a spawn by name would run, and more
+    than 1024 bytes of output fails the check (`drivers/pi.rs::check_version`).
+  - An occupied skill target is published over like native
+    `files.rs::replace_link`, in install (a regular file or a link to one)
+    and in refresh (`refresh.rs`: every recorded target that exists and
+    carries a current bundled name, whatever is there, through a linked
+    parent too, a second spelling of one entry dropped; a name outside the
+    bundle is the conflict). Owner decision 2026-12-05, merged build only:
+    the standalone flavor keeps its guard, and trial keeps
+    preserve-and-report until the merge (lead 12-07, from Ben 12-05
+    merged-build-only). In the merged build this removes a guard: an
+    executable file or a user's directory at a recorded skill path is
+    replaced without a backup, as native does. One seam, `install/guidance.go`
+    `replacesOccupiedSkillTargets`, pinned per flavor by
+    `TestOccupiedSkillTargetSeamByFlavor`.
+    `TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative` pairs
+    refresh; guided setup keeps its own refusal (CLI-48e).
+  - The skill installation lock refuses in native's words
+    (`file_lock.rs::exclusive` under `files.rs::lock`).
+    `TestInstallLockDirectoryAndFileLeavesMatchNative` pairs a directory at
+    the lock path and both file leaves; `TestHeldSkillInstallLockMatchesNative`
+    (adapters/install) pairs a lock another installer holds.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: Go also refuses a skill installation lock file another user
+    owns ("Invalid skill installation lock.", `install/guidance.go`
+    `withSkillInstallLock`); native has no owner check. No paired row: a
+    test cannot create a file of another user.
 - [ ] `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
   Upgrade is dispatched in full (entry, preview, consent, progress,
   integrations, pane and root cutover, extension plans). Native pairs: the
@@ -3911,6 +3953,94 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   guards holds in native-pairs), and passes the 8 `extension-upgrade-proof`
   cases on both executables. Only the release-seam item above remains open
   (Core's decision).
+  Aligned with native on 12-07 (go-4/cli-38-upgrade):
+  - An unmanaged executable is refused as such for every selection:
+    `prepare_upgrade` (`native_install/upgrade/preview.rs`) inspects first,
+    after the schema-ahead warning on stderr. Both unmanaged pairs add
+    `--channel pr5`, `--allow-schema-ahead`, `--channel stable|alpha`, `--to`
+    (valid and invalid), `--unpin`, `--yes` and `update --unpin`. A managed
+    PR upgrade still stops at Go's dormant guard (CLI-48c).
+  - The Core progress block follows native `show_progress`: the selected
+    version differs or the selection was explicit. A same-version move to
+    the current layout draws none (`TestUpgradeProgressFollowsNativeShowProgress`;
+    no native pair, it needs a managed upgrade).
+  - The rename, compaction and integration workers run whenever the upgrade
+    has not failed, also when an interrupt arrives during them
+    (`native_upgrade_command.rs::finish`); the extension phase reports it.
+  - The upgrade account is native's (`summary.rs`, `integrations.rs`
+    `write_setup` and `native_upgrade_command.rs::publish_products_with_hints`),
+    owned by `upgrade_report.go` alone. JSON: the `guidance` key beside a
+    report; a failure told with a report says that the pin is kept and names
+    its retry as `suggestion`; `cause` only for NATIVE_UPGRADE_FAILED;
+    `releaseUrl` on the changed CLI and on every changed extension row (pull
+    request for a PR channel, the release list for a build version, else the
+    product's tag). Human: the integration and provider-setup tables first,
+    one table of every component that is not current, a failed extension as
+    an error line, one "Up to date" line, the summary line and its mark, one
+    `Next:` list (required, then optional, each said once), and the PATH
+    warning and the failure on stderr after the account whatever the status.
+    Behaviour change: the PATH warning is now printed on a non-zero status
+    too, as native (`native_upgrade_command.rs:677-682`); Go printed it only
+    on status 0.
+    Proof and its limit: native's release source has no test seam
+    (`release_http.rs`), so a native arm never completes an activation under
+    test. `TestUpgradeAccountMatchesNativeSummaryText` gives Go the product
+    rows of native's own `summary/tests.rs` cases and expects their text
+    (file:line beside each row); the pinned upgrade, which asks no server, is
+    compared whole on both arms, human and JSON
+    (`TestPinnedUpgradeRetiredSquadHintMatchesNative`).
+    That pair found two differences in the suggested installs, both fixed:
+    a prefix other than the default is named (`non_default(prefix)`,
+    `list_upgrade.rs:398`), and every word of a suggested command goes
+    through core's command word (`install_guidance.rs:89-94`,
+    `names.rs:132-142`), so a path is always quoted. The second applies to
+    every command the CLI prints through `extensionCommand` (guidance
+    actions, repair and listing hints), as native writes them all with that
+    function; the wider `ExtensionCommandWord` stays with the declared-use
+    lines (`uses.rs:211`).
+    What changes: a word made only of characters the old set left bare and
+    the new one quotes (`/ : = @ % + ,`), in practice a plain `--prefix`
+    path, on five surfaces: the upgrade account's Next lines, the guidance
+    lines of bare `tmt` and of guided setup, the EXTENSION_REPAIR_REQUIRED
+    message, and the listing hints (rm, install, repair, move or remove).
+    No row caught it because every prefix in the existing rows has a space
+    or a quote (`extension-install.test.ts:668` and its neighbours), which
+    both sets quote the same way: a plain path was never exercised. The Go
+    pin is `TestExtensionCommandQuotesWordsAsNativeCommandWord`; the pinned
+    pair is the both-arm one.
+  - An activated executable without whole-plan support whose older plan
+    cannot be read, or names other targets, reports native's rows
+    (`complete.rs:99-123`, `extensions.rs:85-93`): one failed `extensions`
+    row, every offer left waiting with the missing-item sentence. Go rows
+    only (`TestRevalidateCompleteExtensionChildPlan`), for the same seam limit.
+  - Read line by line against Go on 12-07 (base dea4487b03): `preview.rs`,
+    `summary.rs`, `complete.rs`, `integrations.rs`, `rename.rs`,
+    `compaction.rs`, `database.rs`, `extensions.rs` and the plan type
+    (`extension_install_command/upgrade_all.rs`, `upgrade_all/protocol.rs`,
+    `upgrade_all/complete.rs`). The two code findings are the two bullets
+    above; the whole-plan apply order is CLI-41f.
+  - [ ] Divergence for the final gap review (Ben decides): Go escapes control
+    characters in a provider hint shown in the upgrade chooser; native prints
+    the label as it is (`upgrade_preview.go` `reviewUpgradeOffers`).
+  - [ ] Divergence for the final gap review (Ben decides): Go also stops on
+    an interrupt between preview steps; native checks only at its own
+    checkpoints.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: before the whole-plan probe Go inspects the activated executable
+    and requires its prefix to be the approved one
+    (`extension_upgrade_parent.go` `finishCompleteExtensionUpgrade`).
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: Go confirms the activated release is still the active one after
+    the probe and before every child (`ConfirmActive`).
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: every stderr byte of the applying child must belong to a
+    progress record; native only requires a complete record stream.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: Go bounds the nesting depth of the apply report as it does the
+    plan's.
+  - [ ] Divergence for the final gap review (Ben decides): Go ends the
+    read-only planning probe on an interrupt; native finishes planning first
+    (`extensions.rs:216-219`, `:249` pass no interrupt).
 - [x] `CLI-39` Compose `uninstall` with go-4.
   Uninstall plans and removes, in native's order, TMT's provider hooks
   (native setup::removal: the recorded and each hook driver's settings file,
@@ -4101,6 +4231,47 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
   Reuse CLI-48c's authenticated candidate and receipt verification. Native
   `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
+- [x] `CLI-41f`. Whole-plan apply order (go-4). Native
+  `upgrade_all/complete.rs::run` against `extension_upgrade_complete.go`.
+  Proof and its limit: no TypeScript row drives the whole-plan worker (no
+  test passes `--complete`) and no native arm can complete an activation
+  under test (the release source has no seam), so the Go rows are its only
+  automated proof on either arm. They replace the network and the activation
+  as native's own `complete/tests.rs` does, and cite its lines.
+  - [x] The one restart of a replaced, running Remote is deferred to the end
+    of the plan (`post_upgrade.rs` DeferredRestart; `RemoteUpgradeHooks.Deferred`,
+    set only by the whole-plan worker): it runs once after every item, also
+    when a later item failed or the upgrade was interrupted, its hint lands
+    on the Remote row (`details.restartHint`, or appended to
+    `error.suggestion`), and Remote's final progress line follows it. The
+    older worker and `extension upgrade` keep the restart inside the step.
+    `TestCompleteApplyRestartsRemoteOnceAfterEveryItem` (tests.rs:544-654);
+    the real slot runs in `TestExtensionRemoteNoticeBindsExactReplacement`
+    ("frozen whole plan").
+  - [x] An item waits for a Remote item of the same plan that may change
+    (Colab for Remote, `waits`), and rows keep their plan positions:
+    `TestCompleteApplyHoldsColabBehindRemote`,
+    `TestCompleteApplyRemoteFailureSkipsColabOnly` (tests.rs:153-194),
+    `TestCompleteApplyInstallerInterruptStopsLaterItems` (:196-215).
+  - [x] A release that fails verification is EXTENSION_REPAIR_REQUIRED with
+    its one repair command in a plan's rows too (native `failure()`), from
+    both row mappers.
+  - [x] Every item that can download does so at once, missing installs and a
+    single item included (`Item::prefetch`), and each activates on the
+    worker's own goroutine when its own download is ready, subject to the
+    hold; a download shown while it ran is not replayed at activation, and
+    a block left open closes as stopped. The replay filter belongs to the
+    item run, as in native `Run::apply`: the upgrade step
+    (`applyInstalledExtensionUpgrade`) takes the observer it is handed, so
+    the rows' fakes cannot re-implement the rule.
+    `TestCompleteApplyActivatesEachItemWhenItsDownloadIsReady` fixes the
+    readiness order with channels as native's Staggered steps do
+    (tests.rs:362-509, :544-597). Behaviour changes that follow: an
+    interrupt during a download stops the item as "Upgrade interrupted; no
+    later item was changed." before its installer runs, Colab's archive is
+    fetched before its Remote check refuses it, and in a whole plan the
+    Remote status probe precedes the activation, not the download. The older
+    worker keeps its ordered prefetch of two or more installed products.
 - [x] `CLI-41b`. Standalone extension admission and presentation.
   Slice 1 resolves the prefix before install and upgrade consent using the
   existing prefix owner. Upgrade mirrors native `installed` with lstat of
@@ -5943,12 +6114,9 @@ both runtimes after receiving sync was added.
     Install-area gaps (go-3/install-gaps): ported with their TS cases as
     acceptance tests: install --dir usage errors, hidden subcommand
     suggestions, the skill refresh worker's operand refusal, and the
-    former-name Core database (#2292). Stricter than native, kept for the
-    final review: skill-refresh.test.ts's 'refreshes bundled names over
-    occupied entries' stays off the Go allowlist, because native refresh.rs
-    replace_link deletes a user-owned file or directory at a registered
-    target without a backup, while Go preserves it as a conflict;
-    tmt-go-lead raises with Core whether native should back up or refuse.
+    former-name Core database (#2292). skill-refresh.test.ts's 'refreshes
+    bundled names over occupied entries' is on the Go allowlist since 12-07
+    (CLI-37: the merged build republishes like native).
     setup.test.ts's stalled probe is caller-host discovery (native runs PATH
     tmux by ancestry when TMUX is unset), routed to go-2.
     First pass (go-3/ts-allow-install, run 47422460658): 60 of the 73

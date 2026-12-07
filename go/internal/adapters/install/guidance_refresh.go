@@ -99,11 +99,24 @@ func refreshRecordedGuidance(state *os.Root, root home.Root, intent []string, re
 	}
 	names := skills.Names()
 	var generation string
+	var entries []string
 	for _, target := range intent {
 		switch filepath.Base(target) {
 		case "tmt-office", "tmt-prop-create", "tmt-avatar-create":
 			report.Skipped = append(report.Skipped, target)
 			continue
+		}
+		if replacesOccupiedSkillTargets() {
+			// Native refresh.rs: a second recorded spelling of one entry is dropped.
+			parent, err := resolveExistingAncestors(filepath.Dir(target))
+			if err != nil {
+				return err
+			}
+			entry := filepath.Join(parent, filepath.Base(target))
+			if slices.Contains(entries, entry) {
+				continue
+			}
+			entries = append(entries, entry)
 		}
 		if _, held := owners[filepath.Base(target)]; held {
 			report.Skipped = append(report.Skipped, target)
@@ -141,7 +154,56 @@ func openRecordedGuidanceParent(target string, report *GuidanceRefresh) (*os.Roo
 	return dir, err
 }
 
+// republishRecordedGuidanceTarget is native refresh.rs for one recorded
+// target in the merged build: an absent entry is skipped, a name outside the
+// current bundle is a conflict, and anything else at a bundled name is
+// published over by the writer install uses (files.rs replace_link).
+func republishRecordedGuidanceTarget(root home.Root, target string, names []string, generation *string, report *GuidanceRefresh) error {
+	name := filepath.Base(target)
+	if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
+		report.Skipped = append(report.Skipped, target)
+		return nil
+	} else if err != nil {
+		return err
+	}
+	parent, err := resolveExistingAncestors(filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	source, err := resolveExistingAncestors(filepath.Join(root.Dir, "skill-assets"))
+	if err != nil {
+		return err
+	}
+	if entry := filepath.Join(parent, name); containsPath(entry, source) || containsPath(source, entry) {
+		return fmt.Errorf("Skill target overlaps bundled source: %s", target)
+	}
+	if !slices.Contains(names, name) {
+		report.Conflicts = append(report.Conflicts, target)
+		return nil
+	}
+	if *generation == "" {
+		*generation, err = skills.Install(root)
+		if err != nil {
+			return err
+		}
+	}
+	dir, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	changed, err := publishGuide(dir, name, filepath.Join(*generation, name), replaceGuideDirectory)
+	if err != nil {
+		return fmt.Errorf("Could not publish skill at %s: %w", target, err)
+	}
+	report.Refreshed = append(report.Refreshed, RefreshedGuidance{Target: target, Changed: changed})
+	return nil
+}
+
 func refreshRecordedGuidanceTarget(root home.Root, target string, names []string, generation *string, report *GuidanceRefresh) error {
+	if replacesOccupiedSkillTargets() {
+		return republishRecordedGuidanceTarget(root, target, names, generation, report)
+	}
 	parent, name := filepath.Dir(target), filepath.Base(target)
 	dir, err := openRecordedGuidanceParent(target, report)
 	if err != nil || dir == nil {
