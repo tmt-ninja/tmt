@@ -121,7 +121,9 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 	case "reply":
 		return app.reply(ctx, root, inv, body)
 	case "result":
-		return app.result(ctx, inv.operands[0])
+		return app.resultWithFailure(ctx, inv.operands[0], func(err error) *output.Failure {
+			return responseStorageFailure(root, err, "No result was changed; retrying the identical command is safe.")
+		})
 	case "x":
 		if flow {
 			reader, _ := app.requests.(ports.ExchangeFlowReader)

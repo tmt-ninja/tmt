@@ -180,7 +180,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
-  - Handoff. Sample storage, queued usage, flow accounting, the Claude startup source and the bounded live worker with Codex family are in. Prompt and final capture integration remains separate.
+  - Native `response_command.rs::response_failure` distinguishes typed
+    service rejections from post-open repository errors. Reply and explicit
+    result map a denied write to the existing storage failure with their
+    exact retry wording. `TestReplyAndResultPostOpenStorageFailureMatchesNative`
+    pins both callbacks and their unchanged generic and typed refusals.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`
@@ -230,7 +234,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     baselines. The paired \`TestUsageSampleWorkerAdmitsExactPrivateCodexSource\`
     verifies the next primary sample includes the admitted child and stores
     its compact member row. Queued Stop keeps the last carry without rescanning.
-  - Prompt and final capture integration stays separate from the sample writer.
+  - Claude and Codex prompt and final callbacks map to
+    `TestIndependentClaudePromptContextMatchesNative`,
+    `TestIndependentCodexPromptContextMatchesNative`,
+    `TestDigestWakePromptExpandsVerifiedChecklistMatchesNative`,
+    `TestIndependentClaudeStopMatchesNative`, and
+    `TestIndependentCodexStopMatchesNative`. The Stop pairs cover a present
+    or missing queue. The schema 102 row covers Agy captured replies.
+    GO1-48/49 cover Pi prompt and final capture. CLI-49f tracks off-tmux
+    Agy Digest proof.
   - [x] Wake-turn usage-row prune, authorized by Ben (2026-12-05) for the
     merged build only. Go follows native `storage/consumption_history/wake_turns.rs::close_started_before`:
     after closing an eligible wake turn, use the same transaction to delete
