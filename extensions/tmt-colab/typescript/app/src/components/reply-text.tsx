@@ -84,7 +84,7 @@ export function RemoteReferenceChip({
       type="button"
       className="reply-block-reference"
       onClick={(event) => {
-        if (event.isTrusted) scope.openOutside?.(reference.href);
+        if (event.isTrusted) scope.openOutside?.(reference.href, event.currentTarget);
       }}
     >
       <ExternalLink aria-hidden="true" />

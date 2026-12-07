@@ -2812,8 +2812,10 @@ Modified/middle intent opens a new app tab without consuming that guard; plain i
 existing router owner. Opening a tab leaves the current page's links available.
 This is the only exception to renderer requests being unable to select a page or navigate.
 
-Every outside URL requires confirmation, regardless of activation. A trusted bar below the header
-shows its complete frozen URL as inert selectable text, with Open, Copy link and Cancel. One
+Every outside URL requires confirmation, regardless of activation. A trusted bar within the opening
+surface shows its complete frozen URL as inert selectable text, with Open, Copy link and Cancel.
+Page links use the content area below the header. Links in a side panel use its body below the tabs.
+The bar leaves the rail and tabs clear and closes when its opening surface is removed. One
 pending request is retained; later frame requests cannot replace its destination. Escape or an
 outside press cancels. Replacing/stopping/leaving the render clears the request. Only a trusted
 parent Open activation opens the admitted frozen URL, using

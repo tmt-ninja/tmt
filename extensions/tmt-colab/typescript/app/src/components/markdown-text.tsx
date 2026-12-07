@@ -59,7 +59,7 @@ interface Context {
   names: readonly string[];
   origin: string;
   /** The page's link bar for an outside URL; undefined keeps the URL as inert text. */
-  outside?: (href: string) => void;
+  outside?: (href: string, trigger: HTMLElement) => void;
 }
 
 // Blank lines between blocks stay in the text (hidden by the layout), so selecting and copying a body
@@ -194,7 +194,7 @@ function inlines(nodes: readonly Inline[], context: Context): ReactNode {
             type="button"
             className="tmt-block-link markdown-outside-link"
             title={node.href}
-            onClick={() => open(node.href)}
+            onClick={(event) => open(node.href, event.currentTarget)}
           >
             {children}
           </button>
