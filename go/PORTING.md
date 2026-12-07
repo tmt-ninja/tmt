@@ -7257,6 +7257,25 @@ both runtimes after receiving sync was added.
   literal: the binding mutation documents, `x show` detail, `x ack` all,
   `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
   nested order below the top level of the matched ones.
+- [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
+  area, findings without work yet (go-4, read only, nothing run).
+  One text differs: native `native_install/hosted_tree.rs` :22 refuses a
+  hosted path on a product without a hosted tree with "This product
+  carries no hosted tree."; Go collects `dist-hosted/` paths only for
+  colab (`install/extension_receipt.go` :598), so the same input ends as
+  another refusal. Reached only by a foreign archive.
+  Nine refusals are in Go production with native's text and in no Go
+  test, no TypeScript case and no native test by text (grep of the texts
+  and of shorter fragments): "Unexpected hosted archive path.",
+  "Conflicting hosted archive paths.", "Hosted archive entry or notices
+  are missing.", "A release carries too many agent skills.", "A bundled
+  skill path is both a file and a directory." (`extension_receipt.go`
+  :601-640); "Use a non-empty --dir without a provider or all."
+  (`install/guidance.go` :71); "Unknown agent: " (`install/providers.go`
+  :89); "This provider does not support lifecycle setup."
+  (`install/setup_plan.go` :184); "Provider settings changed after
+  planning; run uninstall again." (`install/native_uninstall_hooks.go`
+  :164). They become unit rows later.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
