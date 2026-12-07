@@ -2231,23 +2231,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   private fixture reaches as a failure; TS `talk-interruption.test.ts`
   (4 rows) is selected.
 - [ ] Talk preparation status (core-opus; core-codex reviews the talk.go hunk).
-  Observed on the native arm (run 47782393022): a named member on an
-  external host whose recorded runtime is gone is queued offline (exit
-  0, "offline": true, recipient_recovery as the suggestion), where Go
-  refuses with unverified_delivery; that pair row returns with this
-  item, and unverified_delivery has no both-arm row until then.
+  Native delivery::status (delivery.rs :340-392) decides the recipient
+  once, before the delay and before anything is stored
+  (preparation.rs :53-71). Go's one owner is `talkRecipientAvailability`.
+  Ported: Offline for a named tmux member, and NotAgent on every host: a
+  present binding with a plain program is refused with not_agent
+  (:468-479) and nothing is stored
+  (`TestTalkRefusesAPlainProgramRecipientBeforeTheDelayAndTheStore`, and
+  the external-host row of `TestTalkToExternalHostTargetMatchesNative`).
+  Open: Offline on other hosts. Observed on the native arm (run
+  47782393022): a named member on an external host whose recorded
+  runtime is gone is queued offline (exit 0, "offline": true,
+  recipient_recovery as the suggestion), where Go refuses with
+  unverified_delivery; that pair row returns with it, and
+  unverified_delivery has no both-arm row until then. Open: recipient
+  resolution at preparation (target.rs :135-197: reconcile, then
+  recipient_failure for an endpoint error), so an unreachable server is
+  refused before the store; the two multi-server.e2e "fails closed with
+  bounded probing" rows stay unselected until this and check's half
+  (go-2) are in. Paused, Ended and Unavailable are still decided at send
+  time. `Prepare` errors still use `talkFailure`'s generic sentence where
+  native is state_error(error, false) (:332).
 - [ ] Channel evidence detail edges (open, low). The details are native's
   texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
   native uses {:?}: they agree for ordinary paths and IDs, not for
   control characters. Native's manual-removal guidance has a second form
   for a path that is not UTF-8, which Go does not print.
-  Native delivery::status (delivery.rs :340-392) answers NotAgent for a
-  present binding with a plain program on every host, and talk refuses
-  before storing a request (preparation.rs :62-66, not_agent :468-479).
-  Go has no preparation refusal: tmux refuses after the request is
-  stored, and an external host's member with plain_program set is sent
-  to. `Prepare` errors still use `talkFailure`'s generic sentence where
-  native is state_error(error, false) (:332).
 - [ ] Talk socket permission (open). Native Delivery::Transport splits a
   denied tmux socket off to socket_error (talk_command.rs :249-256,
   :538-540): TMUX_PERMISSION_DENIED with its own sentence. Go talk has no

@@ -556,20 +556,23 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		roomID = &room.ID
 	}
 
+	// Native preparation.rs :53-71: the recipient's availability is decided
+	// once, before the delay and before anything is stored. Nothing about
+	// the recipient is read again after the delay until delivery.
+	var availability talkAvailability
+	if !directPane && !plan.passthrough && binding != nil {
+		binding, availability, err = app.talkRecipientAvailability(ctx, plan.root, *recipient, binding)
+		if err != nil {
+			return bindingFailure("DELIVERY_PREPARATION_FAILED", "Could not read recipient state.", 1)
+		}
+		if availability.notAgent != nil {
+			return talkNotAgent(recipient.Name, *availability.notAgent)
+		}
+	}
 	if !waitForTalkTimer(ctx, plan.delay) {
 		// Native talk_command/preparation.rs :202-208.
 		return &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before sending; no message was sent.", Status: 1,
 			Suggestion: "It is safe to run the command again when ready."}
-	}
-	runtimeOffline := false
-	if !directPane && !plan.passthrough && binding != nil {
-		binding, runtimeOffline, err = app.recoverTalkRuntime(ctx, plan.root, *recipient, binding)
-		if err == nil && !runtimeOffline {
-			runtimeOffline, err = app.observeTalkRuntimeOffline(ctx, *recipient, binding)
-		}
-		if err != nil {
-			return bindingFailure("DELIVERY_PREPARATION_FAILED", "Could not read recipient state.", 1)
-		}
 	}
 	kind := plan.digestKind
 	if kind == "" {
@@ -596,7 +599,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		}, req, senderName)
 	}
 	req.Route, req.Recipient = core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID}, &recipient.ID
-	offline := runtimeOffline || binding != nil && !directPane && app.talkBindingLost(ctx, *recipient, *binding)
+	offline := availability.offline
 	if offline {
 		req.Wait = false
 	}

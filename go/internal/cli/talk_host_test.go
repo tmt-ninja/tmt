@@ -354,6 +354,42 @@ esac
 			t.Fatal(err)
 		}
 		row += failed("refused member", "Worker", "refused member talk", "--detach")
+		// The member's binding records a plain program and its host would
+		// accept input: native delivery::status answers NotAgent for a
+		// present binding on every host and talk refuses before it stores
+		// anything (preparation.rs :62-66). A request typed there would run
+		// as a command, so the row also proves that no attempt was stored
+		// and that the driver was asked for no input.
+		if err := os.Remove(filepath.Join(private, "refuse")); err != nil {
+			t.Fatal(err)
+		}
+		attempts := func() (count int) {
+			t.Helper()
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM request_attempts").Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+		driverWrites := func() int {
+			written, _ := os.ReadFile(trace)
+			return strings.Count(string(written), "\n")
+		}
+		db, err = sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, "UPDATE bindings SET plain_program='bash' WHERE identity_id=?1", identityID); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		storedBefore, writesBefore := attempts(), driverWrites()
+		row += failed("plain program member", "Worker", "plain member talk", "--detach")
+		row += fmt.Sprintf(" attempts stored=%d driver writes=%d", attempts()-storedBefore, driverWrites()-writesBefore)
 		// An unbound recipient waits for its inbox pull: the timeout carries
 		// native inspection()'s unbound form (talk_command.rs :127-137).
 		row += failed("unbound timeout", "Idle", "unbound member talk", "--timeout", "1")
