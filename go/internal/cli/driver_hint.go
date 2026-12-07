@@ -27,13 +27,22 @@ func driverHintEligible(inv invocation) bool {
 	}
 	switch inv.path[0] {
 	case "extension":
-		// The built-in 'extension ls' and 'extension hooks' are native
-		// ExtensionInstall(List) and ExtensionHooks (parser.rs:693-699,
-		// :735-737), which works_with_hosts does not exclude; only the
-		// external Extension dispatch is (:104). Open: install, upgrade and
-		// rm are ExtensionInstall too, but Go dispatches them before root
-		// resolution (the drift line's gap).
-		return len(inv.path) > 1 && (inv.path[1] == "hooks" || len(inv.path) == 2 && inv.path[1] == "ls")
+		// The built-in 'extension ls', install, upgrade and rm are native
+		// ExtensionInstall, and 'extension hooks' is ExtensionHooks
+		// (parser.rs:693-699, :735-737); works_with_hosts excludes neither,
+		// only the external Extension dispatch (:104). Install, upgrade and
+		// rm return before root resolution and reach the hint through
+		// presentPostamble.
+		if len(inv.path) < 2 {
+			return false
+		}
+		switch inv.path[1] {
+		case "hooks":
+			return true
+		case "ls", "install", "upgrade", "rm":
+			return len(inv.path) == 2
+		}
+		return false
 	case "api", "mcp", "help", "version", "completion", "__completion-script", "__complete", "driver",
 		"__flush", "__hook", "__digest-hook", "__reply-notice-worker", "__request-observer":
 		// Api and ApiSession, Mcp, Help, Version, Completion,

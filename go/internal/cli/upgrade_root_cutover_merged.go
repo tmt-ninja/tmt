@@ -35,3 +35,17 @@ func (app application) activatedWorkerRoot(managed bool, failureCode string) (ho
 	}
 	return root, nil
 }
+
+// rootCutoverPending reports, without moving or creating anything, that the
+// default root still waits for its managed move from the former default (or
+// cannot be judged). An optional postamble must then stay silent: recording a
+// hint would create the destination and make the next discovery refuse it
+// (home/native_cutover.go guardNativeCutoverDatabase).
+func rootCutoverPending(userHome string) bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return true
+	}
+	former, _, _, err := home.PlanNativeRootCutover(invoke.LookupEnv, cwd, userHome)
+	return err != nil || former != ""
+}

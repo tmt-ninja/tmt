@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -135,5 +136,38 @@ func TestWorkspaceNamedMutationRefusesConflictsAndUnownedDocuments(t *testing.T)
 	entries, err := os.ReadDir(store)
 	if err != nil || len(entries) != maxNamedSnapshots+2 {
 		t.Fatalf("refusals left partial files: %v, %v", entries, err)
+	}
+}
+
+// Native adapters/src/workspace/tests.rs:724
+// socket_stores_name_each_tmux_store_by_its_recorded_socket_and_never_the_built_in_one:
+// the recovery hint's list is empty without a store and with only the
+// built-in one, names each tmux store by the socket its document records, in
+// order, and leaves out a digest-named directory that holds no document.
+func TestWorkspaceRecordedSocketsNameEachTmuxStoreAndNeverTheBuiltInOne(t *testing.T) {
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
+	if got := RecordedSockets(root); len(got) != 0 {
+		t.Fatalf("sockets without a workspace directory = %q", got)
+	}
+	builtinStoreSteps{t: t, root: root}.publish(1, true, "a")
+	if got := RecordedSockets(root); len(got) != 0 {
+		t.Fatalf("the built-in store was listed as a socket: %q", got)
+	}
+	for _, socket := range []string{"/tmp/b.sock", "/tmp/a.sock"} {
+		store := filepath.Join(dir, "workspace", digestHex([]byte(socket)))
+		if err := os.MkdirAll(store, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(store, "latest.json"), append(snapshotFixture(t, socket, 1, 1), '\n'), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A foreign directory with a digest name but no readable document.
+	if err := os.Mkdir(filepath.Join(dir, "workspace", digestHex([]byte("/tmp/foreign.sock"))), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := RecordedSockets(root); !slices.Equal(got, []string{"/tmp/a.sock", "/tmp/b.sock"}) {
+		t.Fatalf("recorded sockets = %q", got)
 	}
 }

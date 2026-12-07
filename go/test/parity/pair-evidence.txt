@@ -6,3 +6,9 @@
 # read. The lead owns this file.
 ./internal/cli TestTalkRecoversAnIndependentPiReplacementMatchesNative
 ./internal/cli TestNamedTalkPreparationMatchesNative
+./internal/adapters/tick TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative
+./internal/cli TestAbsentExtensionCommandsListWhatTheyCreate
+./internal/cli TestListPaintsDriverAddressesLikeNative
+./internal/cli TestConfigReadNumberFormsOnBothArms
+./internal/cli TestIsolatedUninstallLeavesNativeIntegrations
+./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover

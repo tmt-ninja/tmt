@@ -25,7 +25,12 @@ func TestDriverHintEligibilityMatchesNative(t *testing.T) {
 		{[]string{"driver", "ls"}, false},
 		{[]string{"extension", "ls"}, true},
 		{[]string{"extension", "hooks", "ls"}, true},
-		{[]string{"extension", "install", "tmt-ops"}, false},
+		// ExtensionInstall: these three return before root resolution and
+		// reach the hint through presentPostamble.
+		{[]string{"extension", "install", "ops"}, true},
+		{[]string{"extension", "upgrade", "ops"}, true},
+		{[]string{"extension", "rm", "ops"}, true},
+		{[]string{"extension", "install", "ops", "--json"}, false},
 		{[]string{"mcp", "--identity", "worker"}, false},
 		{[]string{"api"}, false},
 		{[]string{"completion", "zsh"}, false},

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -37,11 +39,27 @@ import (
 
 func TestIndependentStartupAdmitsInitialKeyAndPreferredDriver(t *testing.T) {
 	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
-		t.Run(string(driver), func(t *testing.T) { testIndependentStartup(t, driver) })
+		t.Run(string(driver), func(t *testing.T) { testIndependentStartup(t, driver, "") })
 	}
 }
 
-func testIndependentStartup(t *testing.T, driver core.DriverName) {
+func TestIndependentStartupAdmitsSameProcessTurnover(t *testing.T) {
+	for _, tc := range []struct {
+		driver core.DriverName
+		reason string
+	}{
+		{core.DriverCodex, "other"},
+		{core.DriverClaude, "logout"},
+		{core.DriverClaude, "prompt_input_exit"},
+		{core.DriverClaude, "other"},
+	} {
+		t.Run(string(tc.driver)+"/"+tc.reason, func(t *testing.T) {
+			testIndependentStartup(t, tc.driver, tc.reason)
+		})
+	}
+}
+
+func testIndependentStartup(t *testing.T, driver core.DriverName, endReason string) {
 	t.Helper()
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "data"))
 	ctx := t.Context()
@@ -90,28 +108,41 @@ func testIndependentStartup(t *testing.T, driver core.DriverName) {
 		t.Fatalf("invalid startup fixture: %+v (%v)", before, err)
 	}
 	incarnation := core.ProcessIncarnation{PID: 30, StartIdentity: "provider-start"}
-	body := []byte(`{"hook_event_name":"SessionStart","session_id":"fixture-session","source":"startup"}`)
 	const session = "fixture-session"
 	marker := before.PriorBinding.Marker(*identity)
 	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server, Panes: []core.PaneObservation{{
 		ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker,
 	}}}
 
-	app := application{}
-	switch driver {
-	case core.DriverClaude:
-		event, ok := claude.DecodeLifecycle(body)
-		if !ok {
-			t.Fatal("Claude startup fixture did not decode")
+	app := application{caller: callerSelector{lookup: func(string) (string, bool) { return "", false }}}
+	callback := func(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, body string) (string, string) {
+		t.Helper()
+		var report output.Report
+		switch driver {
+		case core.DriverClaude:
+			event, ok := claude.DecodeLifecycle([]byte(body))
+			if !ok {
+				t.Fatal("Claude lifecycle fixture did not decode")
+			}
+			_, model := claude.IndependentStartup([]byte(body))
+			report = app.independentClaudeLifecycle(ctx, root, []byte(body), event, model)(store, current, probe, runtime, read)
+		case core.DriverCodex:
+			event, ok := codex.DecodeLifecycleHook([]byte(body))
+			if !ok {
+				t.Fatal("Codex lifecycle fixture did not decode")
+			}
+			report = app.independentCodexLifecycle(ctx, root, event)(store, current, probe, runtime, read)
 		}
-		app.independentClaudeLifecycle(ctx, root, body, event, nil)(store, before, probe, incarnation, read)
-	case core.DriverCodex:
-		event, ok := codex.DecodeLifecycleHook(body)
-		if !ok {
-			t.Fatal("Codex startup fixture did not decode")
+		var stdout, stderr strings.Builder
+		if status := publish(&stdout, &stderr, report, false); status != 0 {
+			t.Fatalf("hook exit = %d, stdout %q stderr %q", status, &stdout, &stderr)
 		}
-		app.independentCodexLifecycle(ctx, root, event)(store, before, probe, incarnation, read)
+		return stdout.String(), stderr.String()
 	}
+	start := func(session string) string {
+		return fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup"}`, session)
+	}
+	callback(before, incarnation, `{"hook_event_name":"SessionStart","session_id":"fixture-session","source":"startup","model":"fixture-model"}`)
 	after, err := read()
 	if err != nil || after == nil || after.PriorBinding == nil || after.Selected == nil ||
 		after.Selected.Driver != driver || after.Selected.ProviderSession != session || after.PreferredDriver == nil || *after.PreferredDriver != driver {
@@ -122,6 +153,73 @@ func testIndependentStartup(t *testing.T, driver core.DriverName) {
 		state.ProviderSessionID == nil || *state.ProviderSessionID != session || state.LaunchOwner != nil {
 		t.Fatalf("startup stored the wrong runtime key: %+v", state)
 	}
+	if endReason == "" {
+		return
+	}
+	const successor = "successor-session"
+	assertUnchanged := func(want *core.ResumeSnapshot) {
+		t.Helper()
+		got, err := read()
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("refused callback changed the runtime or preferences: %+v (%v)", got, err)
+		}
+	}
+	if text, _ := callback(after, incarnation, start(successor)); text != "" {
+		t.Fatalf("different session emitted context while running: %q", text)
+	}
+	assertUnchanged(after)
+
+	end := fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":%q}`, session, endReason)
+	callback(after, incarnation, end)
+	ended, err := read()
+	if err != nil || ended == nil || ended.PriorBinding == nil {
+		t.Fatalf("read ended fixture: %+v (%v)", ended, err)
+	}
+	endedState := ended.PriorBinding.Session
+	if endedState.RuntimeState != "unknown" || endedState.LastTransition == nil ||
+		*endedState.LastTransition != "ended" || endedState.Runtime == nil || *endedState.Runtime != incarnation ||
+		endedState.ProviderSessionID == nil || *endedState.ProviderSessionID != session {
+		t.Fatalf("end did not keep the live process with an ended session: %+v", endedState)
+	}
+	wrong := core.ProcessIncarnation{PID: incarnation.PID, StartIdentity: "reused-pid"}
+	if text, _ := callback(ended, wrong, start(successor)); text != "" {
+		t.Fatalf("wrong incarnation emitted context: %q", text)
+	}
+	assertUnchanged(ended)
+
+	if text, diagnostic := callback(ended, incarnation, start(successor)); diagnostic != "" || !strings.Contains(text, string(identity.ID)) {
+		t.Fatalf("successor context = %q, diagnostic = %q", text, diagnostic)
+	}
+	next, err := read()
+	if err != nil || next == nil || next.PriorBinding == nil || next.Selected == nil ||
+		next.Selected.Driver != driver || next.Selected.Mode != after.Selected.Mode || next.Selected.ProviderSession != successor {
+		t.Fatalf("successor did not replace the remembered selection: %+v (%v)", next, err)
+	}
+	wantModel := core.ResumeDriverState{Version: 1, JSON: `{"model":"fixture-model"}`}
+	if !reflect.DeepEqual(next.Selected.State, &wantModel) {
+		t.Fatalf("turnover model = %+v, want %+v", next.Selected.State, wantModel)
+	}
+	state = next.PriorBinding.Session
+	if next.PriorBinding.ID != binding.ID || state.RuntimeState != "running" || state.Runtime == nil ||
+		*state.Runtime != incarnation || state.LaunchOwner != nil || state.LastTransition == nil || *state.LastTransition != "started" ||
+		state.ProviderSessionID == nil || *state.ProviderSessionID != successor {
+		t.Fatalf("successor did not keep the exact ownerless process: %+v", next.PriorBinding)
+	}
+	if text, diagnostic := callback(next, incarnation, end); text != "" ||
+		diagnostic != flavor.Binary+": lifecycle context unavailable; continuing without context.\n" {
+		t.Fatalf("stale SessionEnd stdout = %q, stderr = %q", text, diagnostic)
+	}
+	assertUnchanged(next)
+
+	if text, diagnostic := callback(next, wrong, end); text != "" || diagnostic != "" {
+		t.Fatalf("foreign incarnation SessionEnd stdout = %q, stderr = %q", text, diagnostic)
+	}
+	unmatched := *next
+	unmatched.PreferredDriver = new(core.DriverAgy)
+	if text, diagnostic := callback(&unmatched, incarnation, end); text != "" || diagnostic != "" {
+		t.Fatalf("foreign preference SessionEnd stdout = %q, stderr = %q", text, diagnostic)
+	}
+	assertUnchanged(next)
 }
 
 func TestBoundedPromptContextPreservesIncomingAndDropsWholeLines(t *testing.T) {
@@ -535,6 +633,12 @@ func TestDigestWakePromptExpandsVerifiedChecklistMatchesNative(t *testing.T) {
 	}
 }
 
+func TestIndependentCompactionAndTurnoverModelMatchNative(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) { checkIndependentContextPair(t, provider, "compact-turnover") })
+	}
+}
+
 func TestIndependentCodexStopMatchesNative(t *testing.T) {
 	for _, mode := range []string{"queued", "missing-queue"} {
 		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
@@ -712,6 +816,42 @@ IFS= read -r keep
 	if baseline.state != "unknown" || baseline.runtime != 0 || baseline.owner != 0 ||
 		baseline.observed != "" || baseline.remembered != "" {
 		t.Fatalf("plain binding unexpectedly has a session: %+v", baseline)
+	}
+	if stopMode == "compact-turnover" {
+		const successor = "22222222-2222-4222-8222-222222222222"
+		const model = "fixture-model"
+		start := send(2, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup","model":%q}`, session, model))
+		compact := send(3, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"compact"}`, session))
+		compacted := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
+		if !strings.Contains(start, string(named.ID)) || !strings.Contains(compact, "Context was compacted.") ||
+			compacted.binding != baseline.binding || compacted.observed != session || compacted.remembered != session ||
+			compacted.runtime != pid || compacted.start == "" || compacted.owner != 0 ||
+			compacted.state != "running" || compacted.transition != "compacted" {
+			t.Fatalf("ownerless compact context = %q, runtime = %+v", compact, compacted)
+		}
+		if out := send(4, fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, session)); out != "" {
+			t.Fatalf("old session end output = %q", out)
+		}
+		turned := send(5, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup"}`, successor))
+		row := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
+		want := compacted
+		want.observed, want.remembered, want.transition = successor, successor, "started"
+		if row != want || !strings.Contains(turned, string(named.ID)) || strings.Contains(turned, "Context was compacted.") {
+			t.Fatalf("successor context = %q, runtime = %+v, want %+v", turned, row, want)
+		}
+		db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro&_pragma=busy_timeout(100)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var state string
+		var version uint16
+		if err := db.QueryRowContext(ctx, `SELECT driver_state,driver_state_version FROM identity_session_preferences
+			WHERE identity_id=?`, named.ID).Scan(&state, &version); err != nil || version != 1 || state != `{"model":"fixture-model"}` {
+			t.Fatalf("successor model state = %q, version = %d (%v)", state, version, err)
+		}
+		normalize := strings.NewReplacer(string(named.ID), "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
+		return normalize.Replace(compact) + "\n" + normalize.Replace(turned) + "\n" + state
 	}
 	first := event(2, session)
 	afterPrompt := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)

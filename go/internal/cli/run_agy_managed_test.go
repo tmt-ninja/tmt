@@ -2032,14 +2032,9 @@ func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sq
 		if out, _ := callback(stage); out != "{}" {
 			t.Fatalf("initial Stop returned context: %q", out)
 		}
-		waitPrivateHookCaptures(t, ctx, root)
-		waitForPrivateFake(t, ctx, func() (bool, error) {
-			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
-			return len(logs) == 0, err
-		})
 		f := agyAdoptionFixture{stop: stage, preferred: preferred, channel: channel,
 			skipStop: scenario == "Stop observer" || scenario == "empty interrupt"}
-		return f.stopRows(t, ctx, db, fmt.Sprint(child.PID))
+		return f.assertStopRows(t, f.waitForStopRows(t, ctx, root, db, fmt.Sprint(child.PID)))
 	}
 	if scenario == "prompt child" {
 		if !native {

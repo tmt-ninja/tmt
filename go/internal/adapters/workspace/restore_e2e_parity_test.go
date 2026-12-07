@@ -715,6 +715,7 @@ type config struct {
 	ReplaceBody                   string
 	TraceOutput bool
 	Respawn, Socket string
+	BreakLayout string
 }
 
 var octal = regexp.MustCompile(` + "`" + `\\([0-3][0-7]{2})` + "`" + `)
@@ -765,6 +766,32 @@ func main() {
 			}
 			record, _ := json.Marshal(map[string]any{"pane": pane, "pid": pid})
 			_ = os.WriteFile(c.Respawn, record, 0600)
+		}
+	}
+	if c.BreakLayout != "" {
+		// Move the created pane to another window once, just before the
+		// restore reads its window's live layout.
+		read := false
+		for _, arg := range args {
+			decoded := decode(arg)
+			if strings.HasPrefix(decoded, "\"display-message\"") && strings.Contains(decoded, "window_layout") {
+				read = true
+			}
+		}
+		if _, err := os.Stat(c.BreakLayout); read && os.IsNotExist(err) {
+			pane := ""
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-t" {
+					pane = args[i+1]
+					break
+				}
+			}
+			out, err := exec.Command(c.Real, "-u", "-S", c.Socket, "display-message", "-p", "-t", pane, "#{window_id}").Output()
+			if err != nil || exec.Command(c.Real, "-u", "-S", c.Socket, "break-pane", "-d", "-s", pane).Run() != nil {
+				os.Exit(97)
+			}
+			record, _ := json.Marshal(map[string]any{"pane": pane, "window": strings.TrimSpace(string(out))})
+			_ = os.WriteFile(c.BreakLayout, record, 0600)
 		}
 	}
 	var branch string
@@ -915,6 +942,7 @@ type restoreTmuxConfig struct {
 	ReplaceBody                    string
 	TraceOutput                    bool
 	Respawn, Socket                string
+	BreakLayout                    string
 }
 
 // tmuxWrapper places a delegating tmux first on Core's private PATH.
@@ -925,7 +953,7 @@ func (w *restoreWorld) tmuxWrapper(config restoreTmuxConfig) {
 		w.t.Fatal(err)
 	}
 	config.Real = real
-	if config.Fault == "" && config.ReplaceMarker == "" && config.Respawn == "" && !config.TraceOutput {
+	if config.Fault == "" && config.ReplaceMarker == "" && config.Respawn == "" && config.BreakLayout == "" && !config.TraceOutput {
 		// tmux-trace.ts is a shell script; a fresh Go binary's first exec on
 		// macOS can outlast the 200 ms host read a preview allows.
 		script := "#!/bin/sh\nprintf '%s' \"$*\" | tr '\\n' ' ' >> " + shellWord(config.Trace) +
@@ -1158,6 +1186,9 @@ func TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissi
 	})
 }
 
+// Native tmux/workspace_restore/tests.rs:267
+// successful_link_is_required_before_bootstrap_removal_and_failed_link_retains_it
+// (link) and :340 bootstrap_pid_or_process_mismatch_removes_nothing (pid).
 func TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched(t *testing.T) {
 	for _, fault := range []string{"link", "pid"} {
 		label := map[string]string{"link": "after failed linking", "pid": "after fresh pid mismatch"}[fault]
@@ -1530,7 +1561,10 @@ func (w *restoreWorld) crashServer() {
 // Native workspace_restore.rs remove_bootstrap and kill_bootstrap keep an
 // unproven placeholder with an exact reason and never kill it. Each row fails
 // one proof on a private server; both runtimes must keep the pane and report
-// the same reason.
+// the same reason. Native tests.rs:340
+// bootstrap_pid_or_process_mismatch_removes_nothing (pid, tty) and :496
+// bootstrap_with_a_different_start_command_is_retained_before_terminal_or_kill_checks
+// (command).
 func TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason(t *testing.T) {
 	for _, row := range []struct{ fault, reason string }{
 		{"pid", "its shell, command or terminal changed"},
@@ -1757,6 +1791,9 @@ func (w *restoreWorld) readReport(path string) restoreReport {
 	return report
 }
 
+// Also native tmux/workspace_restore/tests.rs:23
+// revival_startup_preserves_literal_hash_arguments_and_expands_only_cwd: the
+// board argv below carries native's own literal through a real revival.
 func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
 		labels := []string{"Exact Agent", "Stale Agent", "Missing Agent", "Replaced Agent", "Renamed Agent", "No Session", "board", "shell"}
@@ -2716,6 +2753,66 @@ func TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutside
 		}
 		if !bytes.Equal(w.readFile(w.snapshotPath()), snapshotBytes) {
 			t.Fatal("a process outside the pane ancestry refreshed the snapshot")
+		}
+	})
+}
+
+// Native tmux/workspace_restore/tests.rs:549
+// owned_window_layout_detection_is_fenced_and_precedes_application, through
+// the CLI on both arms. The created pane is moved to another window just
+// before the restore reads its window's live layout, so the window_id fence
+// refuses the read on native and on Go. Both then apply nothing and still
+// release the size override: native window() releases on every exit path
+// (tmux/workspace_restore.rs:846-848, :862) with one server-fenced command
+// (release_window_size, :983-998). Decided (Ben, 2026-12-07): per native.
+// A respawned pane cannot be a pair: native's read is fenced on window_id
+// only and succeeds there, Go's also on the pane (open divergence, PORTING).
+func TestWorkspaceRestoreReleasesTheWindowSizeAfterItsLayoutReadIsRefused(t *testing.T) {
+	input := restoreLayoutInputs[0]
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		w.name("Refused Layout Read")
+		saved := w.readSnapshot()
+		asMaps(saved["sessions"])[0]["name"] = "refused-read"
+		window := asMaps(saved["windows"])[0]
+		window["layout"], window["visibleLayout"] = input.layout, input.layout
+		window["width"], window["height"], window["activePane"] = input.width, input.height, input.activePane
+		var panes []any
+		for _, pane := range input.panes {
+			cwd := filepath.Join(w.workspace, "pane-"+numberText(pane["index"]))
+			if err := os.Mkdir(cwd, 0700); err != nil {
+				t.Fatal(err)
+			}
+			copied := map[string]any{"window": window["id"], "cwd": cwd, "identity": nil, "command": nil}
+			for key, value := range pane {
+				copied[key] = value
+			}
+			panes = append(panes, copied)
+		}
+		saved["panes"] = panes
+		w.recoveryInput(saved)
+		trace, broken := filepath.Join(w.root, "restore-trace.log"), filepath.Join(w.root, "broken-fence.json")
+		w.tmuxWrapper(restoreTmuxConfig{Trace: trace, TraceOutput: true, BreakLayout: broken, Socket: w.socket})
+		var result layoutRestore
+		res := w.runJSON(restoreRun{outside: true, locale: "C"}, &result, "workspace", "restore", "--layout-only", "--socket", w.socket)
+		var moved struct{ Pane, Window string }
+		if data, err := os.ReadFile(broken); err != nil || json.Unmarshal(data, &moved) != nil || moved.Window == "" {
+			w.logTrace(trace)
+			t.Fatalf("the layout read never reached the fixture: %v; restore = %d %s %s", err, res.ExitCode, res.Stdout, res.Stderr)
+		}
+		index := result.session("refused-read")
+		if res.ExitCode != 1 || result.Status != "partial" || index < 0 || result.Sessions[index].Action != "partial" || len(result.Failures) != 1 {
+			w.logTrace(trace)
+			t.Fatalf("restore after a refused layout read = %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
+		}
+		traced := decodeTrace(w.readFile(trace))
+		if !strings.Contains(traced, "window_layout") || strings.Contains(traced, "select-layout") {
+			t.Fatalf("trace after a refused layout read:\n%s", traced)
+		}
+		if got := w.tmuxTrim("-u", "display-message", "-p", "-t", moved.Pane, "#{window_id}"); got == moved.Window {
+			t.Fatalf("fixture did not move %s out of %s", moved.Pane, moved.Window)
+		}
+		if got := w.tmuxTrim("-u", "show-options", "-wqv", "-t", moved.Window, "window-size"); got != "" {
+			t.Fatalf("window-size of %s after the refused restore = %q, want released\n%s", moved.Window, got, traced)
 		}
 	})
 }
