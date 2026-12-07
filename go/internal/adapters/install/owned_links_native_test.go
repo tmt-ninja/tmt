@@ -4,9 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 // ownedStoreFixture is one owner's materialized skill in a private store,
@@ -124,5 +126,55 @@ func TestOwnedDriftVerifiesTheStoreAsNative(t *testing.T) {
 	}
 	if found := drift(); len(found) != 0 {
 		t.Errorf("a missing generation drifts: %v", found)
+	}
+}
+
+// A symlinked component in the home's path does not make owned links drift,
+// on either side: the one caller of native owned_drift, inspect_local_drift
+// (skill_installation/drift.rs :14-16), resolves the root first
+// (`let global = files::resolved(global)?`), so the expected coordinate
+// (owned.rs :895, `source(&assets, ...)`) and the link's resolved source
+// (:307, `files::resolved(&source)?`) are both resolved. Go's
+// InspectLocalDrift resolves its root the same way before ownedSkillDrift.
+func TestOwnedDriftThroughASymlinkedHomeIsNotDriftAsNative(t *testing.T) {
+	base, global, _, source, digest := ownedStoreFixture(t)
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(global, alias); err != nil {
+		t.Fatal(err)
+	}
+	userHome := filepath.Join(base, "user")
+	directory := filepath.Join(userHome, ".claude", "skills")
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(directory, "demo")
+	if err := os.Symlink(source, target); err != nil {
+		t.Fatal(err)
+	}
+	body, err := skills.EncodeOwners(map[string]skills.OwnerRecord{"demo": {Owner: "ops", Digest: digest, Targets: []string{target}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(global, skills.OwnersFile), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(string) string { return "" }
+	for name, root := range map[string]string{"real path": global, "through the symlink": alias} {
+		drift, err := InspectLocalDrift(home.Root{Dir: root}, userHome, base, getenv)
+		if err != nil || slices.Contains(drift, target) {
+			t.Errorf("%s: drift = %v (%v)", name, drift, err)
+		}
+	}
+	// The inner function alone, given an unresolved root, would call the
+	// link drift; no caller does that on either side.
+	if drift, err := ownedSkillDrift(alias, []string{directory}); err != nil || !reflect.DeepEqual(drift, []string{target}) {
+		t.Errorf("unresolved root: drift = %v (%v)", drift, err)
+	}
+	// The entry does look at this target: an edited store is drift there.
+	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("edited"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if drift, err := InspectLocalDrift(home.Root{Dir: alias}, userHome, base, getenv); err != nil || !slices.Contains(drift, target) {
+		t.Errorf("edited store through the symlink: drift = %v (%v)", drift, err)
 	}
 }

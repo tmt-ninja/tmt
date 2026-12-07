@@ -7341,9 +7341,15 @@ both runtimes after receiving sync was added.
   invalid-registry sentence; Go had sentences of its own. Both sides
   refuse; this was never Go-only. Units
   `TestOwnedLinkThroughAnAliasKeepsItsOwnerAsNative` and
-  `TestOwnedDriftVerifiesTheStoreAsNative`, both seen failing first; (D)
-  has no row, its texts are reached only through guided setup, hosted.
-  Open until a run is green.
+  `TestOwnedDriftVerifiesTheStoreAsNative`, both seen failing first.
+  A symlinked component in the home's path is not drift on either side:
+  both entries resolve the root before the comparison (`drift.rs` :14-16;
+  Go `InspectLocalDrift`), held by
+  `TestOwnedDriftThroughASymlinkedHomeIsNotDriftAsNative` through the
+  read-only entry. Open until a run is green.
+  - [ ] OPEN PROOF: (D)'s three texts have no row. They are reached only
+    from guided setup's publication of recorded skills, a hosted kind, and
+    no hosted row provokes an unverifiable recorded source.
   - Label for the final gap review: the top directory of a materialized
     skill is 0700 on Go (the stage directory renamed into place) and 0755
     under the usual umask on native (:432-449); files and inner directories
