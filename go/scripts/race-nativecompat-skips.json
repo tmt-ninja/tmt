@@ -1,0 +1,61 @@
+{
+  "skipped": [
+    [
+      "internal/cli",
+      "TestExtensionExplicitSkillsUsesOwnedPublisher/native_verified_publication",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestExtensionRemoveConsentAndOwnedSkills/native",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestExtensionUpgradeRefreshesOnlyOwnedSkills/native_explicit",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestExtensionUpgradeRefreshesOnlyOwnedSkills/native_warning",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill/native",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr/native",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestGuidedExtensionWriterMatchesNativeInstalledRows/native",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestGuidedSetupCurrentJSONMatchesNative",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ]
+  ],
+  "excludedOracle": [
+    [
+      "internal/cli",
+      "TestExtensionUpgradePlanMatchesNativeWithoutDiscovery",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestNativeRenameDatabaseMatchesMainOnPrivateRoots",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestPinnedUpgradeRetiredSquadHintMatchesNative",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ]
+  ]
+}

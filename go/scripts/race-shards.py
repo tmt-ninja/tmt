@@ -25,6 +25,10 @@ TERMINAL = {"pass", "skip", "fail"}
 EXPECTED_SKIPS = Path(__file__).with_name("race-expected-skips.json")
 SKIP_REASONS = Path(__file__).with_name("race-skip-reasons.tsv")
 DURATION_WEIGHTS = Path(__file__).with_name("race-duration-weights.json")
+NATIVECOMPAT_TESTS = Path(__file__).with_name("race-nativecompat-tests.json")
+NATIVECOMPAT_SKIPS = Path(__file__).with_name("race-nativecompat-skips.json")
+FROZEN_PARENT = "TestExtensionRemoteNoticeBindsExactReplacement"
+FROZEN_CASES = ("frozen", "frozen_stale", "frozen_pinned", "frozen_drift", "frozen_unchanged")
 
 def budget_pattern():
     pattern = os.environ["WORKSPACE_BUDGET_TESTS"]
@@ -89,7 +93,7 @@ def elapsed_seconds(value):
     return value
 
 
-def record_tests(args):
+def record_tests(args, *, subtests=False):
     runs, finished = set(), {}
     with subprocess.Popen([*GO_RACE, "-count=1", "-timeout", "25m", *args],
                           stdout=subprocess.PIPE, text=True) as child:
@@ -98,7 +102,7 @@ def record_tests(args):
             action, name = event["Action"], event.get("Test")
             if action in ("output", "build-output"):
                 print(event["Output"], end="", flush=True)
-            if not name or "/" in name:
+            if not name or (not subtests and "/" in name):
                 continue
             key = (event["Package"], name)
             if action == "run":
@@ -184,6 +188,103 @@ def exact(expected, actual, label):
                          f"{len(unexpected)} unexpected {unexpected[:8]}")
 
 
+def literal_test_pattern(names):
+    if not names or len(set(names)) != len(names) or any(
+        not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in names
+    ):
+        raise ValueError("nativecompat selectors must be distinct literal Go test names")
+    return "^(" + "|".join(sorted(names)) + ")$"
+
+
+def nativecompat_groups():
+    tests = json.loads(NATIVECOMPAT_TESTS.read_text())
+    if {package: len(names) for package, names in tests.items()} != {CLI: 33, "internal/adapters/install": 1}:
+        raise ValueError("nativecompat selection must contain 33 CLI and one install test")
+    if FROZEN_PARENT in tests[CLI]:
+        raise ValueError("frozen subtests must run as a separate exact group")
+    groups = {
+        package: (package, literal_test_pattern(names), set(names), None)
+        for package, names in tests.items()
+    }
+    groups["frozen"] = (
+        CLI, literal_test_pattern([FROZEN_PARENT]) + "/" + literal_test_pattern(FROZEN_CASES),
+        {FROZEN_PARENT}, {FROZEN_PARENT + "/" + name for name in FROZEN_CASES},
+    )
+    return groups
+
+
+def run_nativecompat(output):
+    if any(name in os.environ for name in ("TMT_GO_PARITY_NATIVE", "TMUX", "TMUX_PANE")):
+        raise ValueError("nativecompat race leg requires the oracle and ambient tmux variables to be unset")
+    module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
+    records = {}
+    for label, (package, pattern, _, _) in nativecompat_groups().items():
+        start = time.monotonic()
+        status, started, finished = record_tests(
+            ["-tags", "nativecompat", "-run", pattern, "./" + package], subtests=True,
+        )
+        report(f"Race nativecompat {label} compile and test: {time.monotonic() - start:.2f}s.")
+        records[label] = {
+            "exitCode": status,
+            "started": sorted(started),
+            "finished": sorted((*key, state, seconds) for key, (state, seconds) in finished.items()),
+        }
+    output.write_text(json.dumps({"module": module, "groups": records}) + "\n")
+    return verify_nativecompat(output, module)
+
+
+def nativecompat_skip_set(rows, module):
+    result = set()
+    for package, test, reason in rows:
+        key = (module + "/" + package, test)
+        if not package or not test or not reason.strip() or key in result:
+            raise ValueError("nativecompat race skips must have a unique identity and nonempty reason")
+        result.add(key)
+    return result
+
+
+def verify_nativecompat(path, module):
+    evidence = json.loads(path.read_text())
+    if evidence["module"] != module:
+        raise ValueError("nativecompat race leg identified a different Go module")
+    groups = nativecompat_groups()
+    exact(set(groups), set(evidence["groups"]), "nativecompat group coverage")
+    baseline = json.loads(NATIVECOMPAT_SKIPS.read_text())
+    expected_skips = nativecompat_skip_set(baseline["skipped"], module)
+    excluded = nativecompat_skip_set(baseline["excludedOracle"], module)
+    observed_skips, observed_tests = set(), set()
+    failures = False
+    for label, (package, _, names, leaves) in groups.items():
+        record = evidence["groups"][label]
+        expected_package = module + "/" + package
+        started = set(map(tuple, record["started"]))
+        results = {}
+        for pkg, name, state, elapsed in record["finished"]:
+            elapsed_seconds(elapsed)
+            if state not in TERMINAL:
+                raise ValueError(f"invalid nativecompat terminal state: {state}")
+            results[pkg, name] = state
+        if len(started) != len(record["started"]) or len(results) != len(record["finished"]):
+            raise ValueError(f"duplicate nativecompat evidence in {label}")
+        exact(started, set(results), f"nativecompat {label} start/finish evidence")
+        if any(pkg != expected_package for pkg, _ in started):
+            raise ValueError(f"unexpected nativecompat package in {label}")
+        exact(names, {name for _, name in started if "/" not in name}, f"nativecompat {label} top-level selection")
+        if leaves is not None:
+            exact(leaves, {name for _, name in started if "/" in name}, "nativecompat frozen leaves")
+        observed_tests.update(results)
+        observed_skips.update(key for key, state in results.items() if state == "skip")
+        failures |= record["exitCode"] != 0 or "fail" in results.values()
+        top_passes = sum(state == "pass" and "/" not in name for (_, name), state in results.items())
+        leaf_passes = sum(state == "pass" and "/" in name for (_, name), state in results.items())
+        report(f"Race nativecompat {label}: {len(names)} top-level selections, {top_passes} passed, "
+               f"{leaf_passes} passing subtests, {sum(state == 'skip' for state in results.values())} skips.")
+    if excluded & observed_tests:
+        raise ValueError("excluded native-oracle test was selected")
+    exact(expected_skips, observed_skips, "nativecompat runtime skip baseline")
+    return int(failures)
+
+
 def verify(directory, expected_skips=EXPECTED_SKIPS):
     budget_pattern()
     manifest = {
@@ -247,7 +348,8 @@ def verify(directory, expected_skips=EXPECTED_SKIPS):
             reasons[key] = row["reason"]
     exact(expected, set(reasons), "checked-in race skip reasons")
     exact(expected, skips, "race runtime skip baseline")
-    return int(bool(failures))
+    nativecompat = verify_nativecompat(directory / "race-nativecompat.json", module)
+    return int(bool(failures) or nativecompat)
 
 
 if __name__ == "__main__":
@@ -255,6 +357,8 @@ if __name__ == "__main__":
         operation, path = sys.argv[1:]
         if operation == "verify":
             sys.exit(verify(Path(path)))
+        if operation == "nativecompat":
+            sys.exit(run_nativecompat(Path(path)))
         if operation not in SHARDS:
             raise ValueError(f"unknown race shard: {operation}")
         sys.exit(run(operation, Path(path)))

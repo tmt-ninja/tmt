@@ -238,6 +238,12 @@ and records per-stage timings. Next come race shards, then TypeScript
 and Colab parallelism, then same-run reuse of parity preparation.
 [Cache decision](https://github.com/tmt-ninja/tmt/issues/6938#issuecomment-7476713591)
 
+The standalone race shards preserve their exact union. An additional
+`nativecompat` leg checks the selected merged-build tests and the five
+frozen-plan subcases, with a separate reasoned skip set and the native
+oracle unset. It instruments in-process Go code. Executables built by
+child fixtures use their normal build without the race detector.
+
 Done condition:
 
 - A full dispatch has no job over 8 minutes and a median wall under 10.

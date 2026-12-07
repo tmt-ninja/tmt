@@ -138,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace]
+        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace, nativecompat]
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'
@@ -156,14 +156,18 @@ jobs:
         run: |
           start=$(date +%s)
           trap 'echo "fixture compile (race job): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          go build ./... && go build -tags nativecompat ./...
+          if [ "${{ matrix.shard }}" = nativecompat ]; then
+            go build -tags nativecompat -o "$RUNNER_TEMP/tmt-nativecompat-race" ./cmd/tmt-go
+          else
+            go build ./... && go build -tags nativecompat ./...
+          fi
       - name: Run and record the race shard
         env:
           RACE_SHARD: ${{ matrix.shard }}
         run: |
           start=$(date +%s)
           trap 'echo "race shard: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$RACE_SHARD" "$RUNNER_TEMP/race-$RACE_SHARD.json"
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$RACE_SHARD" "$RUNNER_TEMP/race-$RACE_SHARD.json"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -189,7 +193,7 @@ jobs:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
           merge-multiple: true
-      - name: Compare the shard union with the original Go test list
+      - name: Verify the standalone union and nativecompat coverage
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
