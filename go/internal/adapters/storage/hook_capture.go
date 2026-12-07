@@ -126,7 +126,10 @@ func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core
 	if !event.Valid() || c == nil || p.Driver != core.DriverClaude && p.Driver != core.DriverCodex || c.Provider != string(p.Driver) ||
 		!independentHookHost(&p.Expected) || p.Owner != (core.ProcessIncarnation{}) || p.Expected.Session.LaunchOwner != nil ||
 		c.Identity != p.Expected.IdentityID || c.Binding != p.Expected.ID || c.Session != p.ProviderSession ||
-		c.PID != p.Runtime.PID || c.Start != p.Runtime.StartIdentity || c.NowMs != p.ObservedAtMs || !equalOptionalText(c.Turn, p.Turn) {
+		c.PID != p.Runtime.PID || c.Start != p.Runtime.StartIdentity || c.NowMs != p.ObservedAtMs || !equalOptionalText(c.Turn, p.Turn) ||
+		// A usage-only Stop has no direct capture: native skips it when
+		// there is no activity (provider_hook_command.rs:586-592).
+		p.UsageOnly {
 		return core.HookCaptureReceipt{}, errors.New("invalid independent direct capture")
 	}
 	var receipt core.HookCaptureReceipt
@@ -276,6 +279,23 @@ func commitHookFinal(r records, c *core.HookPendingCapture, usage bool, now uint
 	if identity == nil {
 		return core.HookCaptureRetiredIdentity, nil
 	}
+	if usageOnlyCapture(c, usage) {
+		// Native usage_only keeps a real batch and tests it by id and
+		// identity only (hook_queue/capture.rs:235-246, :447, :956-979): the
+		// turnless Stop captures nothing and changes nothing here, and the
+		// usage read decides the sample from the receipt.
+		if c.Batch == nil {
+			return core.HookCaptureNotApplicable, nil
+		}
+		var exists bool
+		if err := r.one("SELECT EXISTS(SELECT 1 FROM capture_batches WHERE id=? AND identity_id=?)", c.Batch, c.Identity).Scan(&exists); err != nil {
+			return "", err
+		}
+		if !exists {
+			return core.HookCaptureMissingBatch, nil
+		}
+		return core.HookCaptureNotApplicable, nil
+	}
 
 	currentBatch, err := openCaptureBatch(r, c)
 	if err != nil {
@@ -359,6 +379,14 @@ func appendAdmittedHookFinal(r records, c *core.HookPendingCapture, usage, curre
 		}
 	}
 	return core.HookCaptureCommitted, nil
+}
+
+// usageOnlyCapture is the prepared shape of a Codex Stop that named no turn
+// (HookCapturePreparation.UsageOnly): no turn, no admission, no response,
+// only its usage follow-up.
+func usageOnlyCapture(c *core.HookPendingCapture, usage bool) bool {
+	return usage && c.Provider == string(core.DriverCodex) && c.Turn == nil && c.Response == nil && !c.Interrupted &&
+		!c.Provisional && c.Admitted == core.HookCaptureNotApplicable
 }
 
 // Pi capture selects the batch of the exact remembered runtime and session,

@@ -1097,8 +1097,8 @@ func TestIndependentClaudeStopCarriesTheUsageFollowUp(t *testing.T) {
 	}
 	coordinates := *event
 	coordinates.FollowUp.Transcript = nil
-	if _, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil {
-		t.Fatalf("usage target after a Stop with no admitted turn: %v", err)
+	if target, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil || target == nil {
+		t.Fatalf("usage target after a Stop with no admitted turn = %+v (%v)", target, err)
 	}
 	plain := p
 	plain.FollowUp = core.HookCaptureFollowUp{}
@@ -1109,5 +1109,109 @@ func TestIndependentClaudeStopCarriesTheUsageFollowUp(t *testing.T) {
 	learning.FollowUp.Learning = &core.HookCaptureLearning{}
 	if event, err := store.PrepareHookCapture(ctx, learning); err != nil || event != nil {
 		t.Fatalf("learning follow-up on an independent capture = %+v (%v), want refused", event, err)
+	}
+}
+
+// A usage-only Stop (the Codex Stop that named no turn) is native
+// CaptureEvent::usage_only (hook_queue/capture.rs:235-246): the capture's
+// coordinates with no admission, no response and no provisional batch, and
+// the usage follow-up. It is refused with a turn, a final or no usage, and
+// for any driver but Codex.
+func TestIndependentCodexUsageOnlyStopAdmitsNoCapture(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverCodex)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	var fingerprint string
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		fingerprint, err = tx.Bindings().ReadCaptureSelectionFingerprint(binding.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source := "/private/codex/sessions/2026/09/29/rollout.jsonl"
+	p := ports.HookCapturePreparation{Expected: binding, Runtime: adoption.Runtime, Driver: core.DriverCodex,
+		ProviderSession: adoption.ProviderSession, CaptureSelectionFingerprint: fingerprint, UsageOnly: true,
+		ObservedAtMs: uint64(time.Now().UnixMilli()), FollowUp: core.HookCaptureFollowUp{Usage: true, Transcript: &source}}
+	event, err := store.PrepareHookCapture(ctx, p)
+	if err != nil || event == nil {
+		t.Fatalf("usage-only event = %+v (%v)", event, err)
+	}
+	c := event.Capture
+	if c.Admitted != core.HookCaptureNotApplicable || c.Response != nil || c.Provisional || c.Batch != nil || c.Turn != nil ||
+		!event.FollowUp.Usage || event.FollowUp.Transcript == nil || *event.FollowUp.Transcript != source {
+		t.Fatalf("usage-only event = %+v follow-up %+v", c, event.FollowUp)
+	}
+	receipt, err := store.CommitCapture(ctx, *event)
+	if err != nil || receipt.Outcome != core.HookCaptureNotApplicable {
+		t.Fatalf("usage-only commit = %+v (%v)", receipt, err)
+	}
+	coordinates := *event
+	coordinates.FollowUp.Transcript = nil
+	if target, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil || target == nil || target.WakeEndedAtMs != nil {
+		t.Fatalf("usage target of a usage-only Stop = %+v (%v), want one that closes no wake", target, err)
+	}
+	// The direct path of an unavailable queue has no capture for it.
+	if _, err := store.CommitIndependentDirectCapture(ctx, *event, p); err == nil {
+		t.Fatal("a usage-only Stop was taken by the direct capture")
+	}
+	// With a real open batch that names a turn, the event keeps that batch,
+	// still captures nothing, and neither the batch nor the activity changes.
+	turn := "turn-one"
+	const tagged = "b0be3c52-44c8-44e5-922b-000000000001"
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO capture_batches
+		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,provider_turn,created_ms,closed_ms)
+		VALUES (?,?,?,'codex',?,?,?,?,?,NULL)`, tagged, binding.IdentityID, binding.ID, adoption.ProviderSession,
+		adoption.Runtime.PID, adoption.Runtime.StartIdentity, turn, p.ObservedAtMs); err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		var batches, document string
+		if err := store.db.QueryRowContext(ctx, `SELECT
+			(SELECT group_concat(id || ':' || COALESCE(provider_turn,'none') || ':' || COALESCE(closed_ms,'open')) FROM capture_batches),
+			COALESCE((SELECT driver_state FROM identity_session_preferences WHERE identity_id=?),'none')`,
+			binding.IdentityID).Scan(&batches, &document); err != nil {
+			t.Fatal(err)
+		}
+		return batches + " | " + document
+	}
+	before := state()
+	p.ObservedAtMs++
+	kept, err := store.PrepareHookCapture(ctx, p)
+	if err != nil || kept == nil || kept.Capture.Batch == nil || *kept.Capture.Batch != tagged || kept.Capture.Provisional ||
+		kept.Capture.Admitted != core.HookCaptureNotApplicable {
+		t.Fatalf("usage-only event beside a tagged batch = %+v (%v)", kept, err)
+	}
+	receipt, err = store.CommitCapture(ctx, *kept)
+	if err != nil || receipt.Outcome != core.HookCaptureNotApplicable || receipt.BatchID == nil || *receipt.BatchID != tagged {
+		t.Fatalf("usage-only commit beside a tagged batch = %+v (%v)", receipt, err)
+	}
+	coordinates = *kept
+	coordinates.FollowUp.Transcript = nil
+	if target, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil || target == nil || target.WakeEndedAtMs != nil {
+		t.Fatalf("usage target beside a tagged batch = %+v (%v), want one that closes no wake", target, err)
+	}
+	if after := state(); after != before {
+		t.Fatalf("a usage-only Stop changed stored state\nbefore: %s\n after: %s", before, after)
+	}
+	for name, refused := range map[string]func(*ports.HookCapturePreparation){
+		"a turn":   func(p *ports.HookCapturePreparation) { p.Turn = &turn },
+		"a final":  func(p *ports.HookCapturePreparation) { p.Final = &core.HookFinalText{Text: "a", OriginalBytes: 1} },
+		"no usage": func(p *ports.HookCapturePreparation) { p.FollowUp = core.HookCaptureFollowUp{} },
+		"claude":   func(p *ports.HookCapturePreparation) { p.Driver = core.DriverClaude },
+	} {
+		other := p
+		refused(&other)
+		if event, err := store.PrepareHookCapture(ctx, other); err != nil || event != nil {
+			t.Errorf("usage-only with %s = %+v (%v), want refused", name, event, err)
+		}
 	}
 }
