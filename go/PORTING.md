@@ -2039,6 +2039,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   presents drift after `extension install|upgrade|rm` (ExtensionInstall
   reaches the normal postamble), but Go dispatches those before root
   resolution in execute, so they print no drift warning yet.
+- Reservation conflict on the target pane: native `binding/operations.rs`
+  reserve (:519-543) reports a reservation of the pane that appeared since
+  the observation, or whose publisher is alive, as PaneAlreadyBound
+  (PANE_ALREADY_BOUND, status 5); `reserveBinding` reported it as
+  RECONCILIATION_FAILED. The pane's reservation and its publisher are now
+  observed before the write and compared inside it.
+  `TestReserveRefusesAPaneAnotherBindIsPublishing` pins the three cases;
+  the `publication-race.e2e` 'serializes … on the same pane' cases are the
+  native pair. Open: a stale reservation without a marker is still refused
+  (RECONCILIATION_FAILED) where native's target_stale lets the bind proceed.
 - Required caller budget (#4260): native `tmux/mod.rs` REQUIRED_CALLER_TIMEOUT
   and caller_pane_required (:49-66, :401-422) map to
   `tmux.RequiredCallerTimeout`, `Client.DiscoverRequiredCaller` and
