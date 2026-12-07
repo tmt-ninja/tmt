@@ -2003,7 +2003,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   opening the writable store, matching native `binding_command.rs:357–385`.
   Unbind uses the ended badge effect without loading those settings.
   - [ ] Divergence for the final gap review (Ben decides): the unchanged
-    `pane-badge.e2e.test.ts:137` and `:497` cases inject denial by matching
+    `pane-badge.e2e.test.ts:137` and `:497` cases (titles 'keeps the
+    committed binding successful when border publication is denied' and
+    'preserves successful binding and unbinding when badge writes are
+    denied'; Go-red at :156 and :532 in run 47738571212) inject denial by matching
     separate tmux option-write argv. Native `tmux/binding/border.rs:106–125`
     writes the border option directly, and `tmux/binding.rs:520–535` writes
     the badge directly and treats cosmetic failures as best-effort. Go
