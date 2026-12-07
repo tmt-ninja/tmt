@@ -132,7 +132,12 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	var err error
 	switch {
 	case invocation.help:
-		err = renderHelp(stdout, invocation.path)
+		if len(args) == 0 {
+			err = writeStartHere(ctx, stdout)
+		}
+		if err == nil {
+			err = renderHelp(stdout, invocation.path)
+		}
 	case invocation.version:
 		// Native main.rs Invocation::Version: the version alone.
 		_, err = fmt.Fprintf(stdout, "%s\n", Version)

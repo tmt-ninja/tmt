@@ -845,44 +845,47 @@ func TestDirectCheckBoundSelectorMatchesNative(t *testing.T) {
 }
 
 func TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture(t *testing.T) {
-	t.Run("go", func(t *testing.T) {
-		verifyOrdinaryCheckDigest(t, "", false)
-	})
-	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) {
-			verifyOrdinaryCheckDigest(t, executable, false)
+	for _, tc := range []struct {
+		name string
+		checkDigestFixture
+	}{
+		{name: "unmanaged"},
+		{name: "preferred basic", checkDigestFixture: checkDigestFixture{preferred: core.DriverGemini}},
+		{name: "preferred per-launch without owner", checkDigestFixture: checkDigestFixture{preferred: "pi"}},
+		{name: "preferred installed hooks", checkDigestFixture: checkDigestFixture{preferred: core.DriverClaude, expectHeld: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", tc.checkDigestFixture) })
+			if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
+				t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, tc.checkDigestFixture) })
+			}
 		})
 	}
 }
 
 func TestDirectCheckBoundSelectorDigestMatchesNative(t *testing.T) {
-	t.Run("go", func(t *testing.T) {
-		verifyOrdinaryCheckDigest(t, "", true)
-	})
+	fixture := checkDigestFixture{direct: true}
+	t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", fixture) })
 	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) {
-			verifyOrdinaryCheckDigest(t, executable, true)
-		})
+		t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, fixture) })
 	}
 }
 
 func TestCheckRememberedTmuxPiDigestMatchesNative(t *testing.T) {
-	t.Run("go", func(t *testing.T) {
-		verifyCheckDigest(t, "", false, true)
-	})
+	fixture := checkDigestFixture{rememberedPi: true}
+	t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", fixture) })
 	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) {
-			verifyCheckDigest(t, executable, false, true)
-		})
+		t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, fixture) })
 	}
 }
 
-func verifyOrdinaryCheckDigest(t *testing.T, native string, direct bool) {
-	t.Helper()
-	verifyCheckDigest(t, native, direct, false)
+type checkDigestFixture struct {
+	direct, rememberedPi bool
+	preferred            core.DriverName
+	expectHeld           bool
 }
 
-func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
+func verifyCheckDigest(t *testing.T, native string, fixture checkDigestFixture) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -921,7 +924,7 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world,
 				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+root.Dir,
 				"PATH="+filepath.Dir(tmuxPath)+":/usr/bin:/bin")
-			if direct {
+			if fixture.direct {
 				cmd.Env = append(cmd.Env, "TMUX="+server.Socket+","+serverPID+",0", "TMUX_PANE="+pane)
 			}
 			cmd.Dir, cmd.Stdout, cmd.Stderr = world, &stdout, &stderr
@@ -980,7 +983,18 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 		t.Fatalf("mark due: %+v %v", due, err)
 	}
 	run("name", "Worker", "-s")
-	if rememberedPi {
+	if fixture.preferred != "" {
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO identity_session_preferences(identity_id,preferred_harness)
+			VALUES (?,?)`, worker.ID, fixture.preferred); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fixture.rememberedPi {
 		pid, err := strconv.Atoi(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_pid}")))
 		if err != nil {
 			t.Fatal(err)
@@ -1005,11 +1019,11 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 		return page
 	}
 	target := "Worker"
-	if direct {
+	if fixture.direct {
 		target = pane
 	}
 	captured := run("check", target, "--capture-only")
-	if direct {
+	if fixture.direct {
 		want := map[string]any{"name": "Worker", "canonicalName": "worker"}
 		if identity := captured["identity"]; !reflect.DeepEqual(identity, want) {
 			t.Fatalf("capture-only identity = %v, want %v", identity, want)
@@ -1025,7 +1039,7 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 		if doc["pane"] != pane || doc["target"] != target || !ok {
 			t.Fatalf("ordinary check lost capture output: %v", doc)
 		}
-		if direct && i == 0 {
+		if !fixture.expectHeld && i == 0 {
 			first := history()
 			if len(first.Checklists) != 1 || first.Checklists[0].Outcome != core.DigestStateDelivered {
 				t.Fatalf("first check did not complete delivery: %+v", first)
@@ -1033,6 +1047,18 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 		}
 	}
 	page := history()
+	if fixture.expectHeld {
+		input, readErr := os.ReadFile(received)
+		policies, err := store.ReadPolicies(t.Context(), core.DigestIdentityQuery{
+			IdentityIDs: []core.IdentityID{worker.ID}, NowMs: uint64(time.Now().UnixMilli()),
+		})
+		if readErr != nil || len(input) != 0 || len(page.Checklists) != 0 ||
+			err != nil || len(policies) != 1 || policies[0].HeldCount != 1 {
+			t.Fatalf("ineligible check changed held work: input=%q (%v), history=%+v, policies=%+v (%v)",
+				input, readErr, page, policies, err)
+		}
+		return
+	}
 	if len(page.Checklists) != 1 || page.Checklists[0].Summary != nil ||
 		page.Checklists[0].Outcome != core.DigestStateDelivered {
 		t.Fatalf("expected one delivered full checklist: %+v", page)

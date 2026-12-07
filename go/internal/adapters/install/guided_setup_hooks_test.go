@@ -273,38 +273,81 @@ func TestGuidedSetupClaudeAllowancePropagatesInspectionError(t *testing.T) {
 	}
 }
 
-func TestGuidedSetupDoesNotFollowAnUnrelatedAgyFile(t *testing.T) {
-	world := t.TempDir()
-	userHome := filepath.Join(world, "home")
-	settingsDir := filepath.Join(userHome, ".gemini", "config")
-	bin := filepath.Join(world, "private-bin")
-	for _, path := range []string{settingsDir, bin} {
-		if err := os.MkdirAll(path, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, name := range []string{flavor.Binary, "agy"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("fixture, never executed"), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	unrelated := filepath.Join(settingsDir, "other.json")
-	if err := os.WriteFile(unrelated, []byte("{"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	settings := filepath.Join(settingsDir, "hooks.json")
-	if err := os.Symlink("other.json", settings); err != nil {
-		t.Fatal(err)
-	}
-	before := snapshotExtensionPrefix(t, world)
-	plan, err := PlanGuidedSetupHooks(home.Root{Dir: filepath.Join(world, "core")}, userHome,
-		world, []string{bin}, func(string) string { return "" }, nil)
-	if err != nil || len(plan.Files) != 0 || !reflect.DeepEqual(plan.Kept, []GuidedSetupKept{{
-		Path: settings, Reason: "The linked settings target is outside the guided setup preview scope; review setup manually.",
-	}}) {
-		t.Fatalf("guided linked-file boundary = %+v (%v)", plan, err)
-	}
-	if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
-		t.Fatal("guided plan changed the linked fixture")
+// Native guided.rs:153–176 and setup/publication.rs:54–99 allow a linked
+// Agy settings target of any basename after validating the owned regular
+// file. The bounded reader and provider-specific refusal still apply.
+func TestGuidedSetupPlansOnlyEligibleLinkedSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, directory, body, refusal string
+		targetIsDir                              bool
+	}{
+		{name: "owned Agy target", provider: "agy", directory: ".gemini/config", body: "{}"},
+		{name: "malformed Agy target", provider: "agy", directory: ".gemini/config", body: "{",
+			refusal: "Provider settings must be valid JSON with unambiguous hook objects and arrays."},
+		{name: "oversized Agy target", provider: "agy", directory: ".gemini/config", body: strings.Repeat(" ", setupSettingsLimit+1),
+			refusal: "File exceeds the input bound."},
+		{name: "dangling Agy link", provider: "agy", directory: ".gemini/config",
+			refusal: "which could not be resolved"},
+		{name: "nonregular Agy target", provider: "agy", directory: ".gemini/config", targetIsDir: true,
+			refusal: "must be a regular file owned by the current user"},
+		{name: "Codex link", provider: "codex", directory: ".codex", body: "{}",
+			refusal: "TMT will not follow or replace it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			userHome := filepath.Join(world, "home")
+			settingsDir := filepath.Join(userHome, tc.directory)
+			bin := filepath.Join(world, "private-bin")
+			for _, path := range []string{settingsDir, bin} {
+				if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{flavor.Binary, tc.provider} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte("fixture, never executed"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := filepath.Join(settingsDir, "other.json")
+			switch {
+			case tc.targetIsDir:
+				if err := os.Mkdir(target, 0700); err != nil {
+					t.Fatal(err)
+				}
+			case tc.body != "":
+				if err := os.WriteFile(target, []byte(tc.body), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings := filepath.Join(settingsDir, "hooks.json")
+			if err := os.Symlink("other.json", settings); err != nil {
+				t.Fatal(err)
+			}
+			before := snapshotExtensionPrefix(t, world)
+			plan, err := PlanGuidedSetupHooks(home.Root{Dir: filepath.Join(world, "core")}, userHome,
+				world, []string{bin}, func(string) string { return "" }, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.refusal == "" {
+				if len(plan.Files) != 1 || len(plan.Kept) != 0 {
+					t.Fatalf("owned Agy target was not planned: %+v", plan)
+				}
+				preview := plan.Files[0].Preview()
+				resolved, _ := plan.Files[0].SettingsPreviewPaths()
+				if preview.Provider != "agy" || preview.SettingsPath != settings || !preview.Changed || resolved != target {
+					t.Fatalf("linked settings preview = %+v, resolved to %q", preview, resolved)
+				}
+			} else if len(plan.Files) != 0 || len(plan.Kept) != 1 || plan.Kept[0].Path != settings ||
+				!strings.Contains(plan.Kept[0].Reason, tc.refusal) {
+				t.Fatalf("guided linked settings refusal = %+v, want %q", plan, tc.refusal)
+			}
+			if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
+				t.Fatal("guided plan changed the linked fixture")
+			}
+		})
 	}
 }

@@ -1357,7 +1357,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   escape cases. Tmux uses the conversion internally. CLI-02 can
   apply the helper for PTY and external pane transports.
 
-- [ ] #7001 Digest follow-up. The API keeps the due/pending gate and then checks held count and `DigestHeldWakes` before readiness, matching native `digest.rs::flush`. `TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline` pins quiet-only `not_idle` for both readiness modes, unchanged cursors and pending state, and a later turn-boundary claim that includes the final. Handoff: shared checklist closing guidance and short queued wakes remain.
+- [x] #7001 Digest follow-up. The API keeps the due/pending gate and then checks held count and `DigestHeldWakes` before readiness, matching native `digest.rs::flush`. `TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline` pins quiet-only `not_idle` for both readiness modes, unchanged cursors and pending state, and a later turn-boundary claim that includes the final. `TestDigestClosingAndQueuedWakeBoundaryMatchesNative` pairs one shared closing after two replyable items, no closing for a result-only checklist, the full 2,048-byte UTF-8 wake and the scoped pointer at 2,049 bytes (hosted runs 47705564059 and 47706050888).
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
 - [ ] Divergence for the final gap review (Ben decides): Go's generic channel
@@ -2100,7 +2100,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
 - [x] `CLI-19` Complete unchanged notification and batch parity. CLI uses the exact detached worker, fixed window and real typing observation, the worker-owned frame and joined paste admissions, and the final Digest diversion. Native `delivery/notices.rs::full_reply`, short/hostile/limited bodies, Unicode alignment and joined budget map to `TestReplyNoticeFullDigestBytes`, `TestReplyNoticeQuotesExactDisplayLines`, `TestReplyNoticeTransportBounds`, `TestReplyNoticeBatchAlignsUnicodeColumns` and `TestReplyNoticeBatchKeepsLaterRowsAfterBodyBudget`. Native `host/driver.rs::send` unmanaged input and recorded-runtime refusal map to `TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime`. Named Talk keeps the original queued attempt and acknowledges its retained incoming revision through the exact wake generation. Direct pane attempts keep their original path. `TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal` pins the claim, final read and settlement order. The final Digest, denial, uncertainty, and unsupported-channel fallback match `TestNoticeFinalDigestFoldAndChannelOutcomes`. Unchanged detached callback and offline observer crash recovery cases passed on main-native Rust and nativecompat Go. All seven unchanged batching cases passed on main-native Rust and nativecompat Go, covering coalescing, person bypass, zero-window sends, no uncertain replay, binding replacement, serialized typing deferral and quiet-window reset on actual terminal input. Native log-name bounds map to `TestOnlyGeneratedNoticeLogNamesQualifyForPruning`.
   Native #7001 receipt-based `reply --quiet` uses the quiet final writer. `TestQuietReplySelectsQuietFinalWriter` pins exact input and the acknowledgement without a notice; the private dual-runtime replay check preserves the first final and its quiet marker in both replay orders.
   Native `talk_command.rs::deliver` settles an offline acceptance as unavailable after claiming its one-shot wake. Go uses the same wake owner as live named Talk and skips transport even if the pane reappears. `TestOfflineTalkSettlesItsClaimWithoutReadingForTransport` pins the exact generation. The unchanged offline timeout in `session-routing.e2e.test.ts` captured the original Go states `not_attempted/not_attempted` (wake/reply) and now matches native `unavailable/not_attempted`. It also verifies the timeout hint, observer cleanup, unread incoming item and no replay after binding. The offline timeout, detached callback and lost-observer cases passed together on main-native Rust and nativecompat Go in private sockets.
-- [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go.
+- [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go. The remaining keyless tmux fallback uses native descriptor hook classes (`storage/requests/delivery.rs::can_report_idle`). A preferred driver with no hooks, or one with per-launch hooks and no owner, takes the same guarded full wake. The pair adds preferred Gemini, ownerless Pi and a preferred Claude refusal, with capture-only and single-delivery assertions. Hosted verification for these rows is pending.
   An exact tmux %id selector now uses the valid TMUX socket without
   requiring TMUX_PANE, matching target.rs::resolve and Host::for_target.
   Indexed targets still require a complete locator, and a missing or
@@ -4390,8 +4390,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   for detected executable providers. `TestGuidedSetupHookPreviewMatchesNative`
   pairs the native pre-consent preview for remembered and explicit usage,
   absent Pi consent, kept settings diagnostics and invalid-record refusal.
-  Guided Agy planning only inspects linked targets named `hooks.json`;
-  native permits another owned regular target name. The Claude allowance
+  Guided Agy planning follows an owned regular symlink target by its resolved
+  path regardless of basename, matching native `guided.rs:153–176` and
+  `setup/publication.rs:54–99`. The bounded no-follow read, consent and
+  exact target/bytes recheck still apply. Upgrade preview keeps its filename
+  fence. The Claude allowance
   step follows native `provider_mod::pending` after a valid Claude hook
   plan, using only the bounded module state. The private
   `TestGuidedSetupClaudeAllowanceMatchesNative` pair checks the native
@@ -4678,11 +4681,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   admission. Match native `verified_digest_launch` for built-in PTY and
   remaining exact owned/continuation states, reusing CLI-29b caller
   evidence and CLI-29c consented BeforeDigest capture follow-ups.
-- [ ] `CLI-49g`. Remaining exact Digest launch refusal diagnostics.
-  Compare the Claude, Codex and Agy worker and parent probes with native
-  `verified_digest_launch` and `continuation_refusal`. Wire only proved
-  caller/config/host/pane/storage/process, owner and continuation failures
-  into the existing typed report and launch row. Keep claims unchanged.
+- [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
+  Codex and Agy worker and parent probes report proved failures through
+  the existing typed report and launch row, keeping claim authority.
+  Off-tmux Agy launch admission is tracked in CLI-49f. Pi uses per-launch
+  lifecycle hooks, so both runtimes reject it for `__digest-hook` and
+  `__focus-hook`, including worker mode (native `grammar.rs:63-77,165-170`,
+  `descriptor.rs:41-49,149-156`, and `drivers/pi.rs:707-720`;
+  `TestDigestHookGrammarRejectsInvalidSourcesAndBudgets`). Its idle
+  delivery is paired under CLI-20.
   Agy's post-continuation snapshot now names definite binding, session,
   remembered selection and endpoint refusals in native order
   (`provider_hook_command.rs:1244-1278`); unrelated or ambiguous drift
@@ -4961,8 +4968,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   locator or ready lease uses that reader only for refusal diagnostics,
   in caller storage, stored tmux pane, attributed process and launch
   order. The fallback cannot claim or continue a session
-  (`provider_hook_command.rs:875-948,1201-1225`). Host evidence reuse
-  remains open.
+  (`provider_hook_command.rs:875-948,1201-1225`). The Codex Stop worker
+  shares attribution across BeforeDigest capture and full launch proof
+  (`provider_hook_command.rs:402-408,739-783,1224-1229`). An attributed
+  runtime is reused only when one native link read agrees on the precise
+  start and live/stopped state. A missing first link triggers fresh
+  attribution. A failed recheck refuses `launch:host` after the worker
+  store opens. The capture phase still uses the existing caller and
+  channel-lease proof.
   Full embedded Codex Digest refuses `launch:process` if either inherited
   channel locator is present after bound caller proof
   (`codex.rs:705-720`, `codex/channel_hooks.rs:44-95`).
@@ -5053,9 +5066,6 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     (`provider_hook_command.rs:1157-1285,2197-2260`). Fakes pin phase order
     and refusal, with a private Go/Rust pair for continued rows and claim
     (`TestCodexAwaitingDigestContinuationMatchesNative`, hosted gate).
-  Handoff:
-  go-1/next-wip, remaining caller, process and continuation diagnostics
-  still open. Focused checks only.
   - [x] Claude tmux awaiting-session continuation writer and fresh recheck.
     Full Digest verifies the same runtime and exact owner, opens and
     closes the bounded writer, then checks the freshly committed binding,

@@ -114,8 +114,13 @@ func TestAPIRepliedRequestAnswersMatchNativeBytes(t *testing.T) {
 // cat runs. It returns the file.
 func catMemberPane(t *testing.T, w *liveAPIWorld) string {
 	t.Helper()
+	return startMemberPaneReceiver(t, w, "exec cat")
+}
+
+func startMemberPaneReceiver(t *testing.T, w *liveAPIWorld, command string) string {
+	t.Helper()
 	delivered := filepath.Join(w.sandbox, "delivered")
-	w.server.Run("send-keys", "-t", w.pane, "-l", "exec cat > "+delivered)
+	w.server.Run("send-keys", "-t", w.pane, "-l", command+" > "+core.CommandWord(delivered))
 	w.server.Run("send-keys", "-t", w.pane, "Enter")
 	for deadline := time.Now().Add(20 * time.Second); strings.TrimSpace(w.server.Run("display-message", "-p", "-t", w.pane,
 		"#{pane_current_command}")) != "cat"; time.Sleep(25 * time.Millisecond) {
@@ -445,7 +450,10 @@ func TestDigestClosingAndQueuedWakeBoundaryMatchesNative(t *testing.T) {
 			t.Fatalf("expected one closing line after both reply frames: %q", multiple)
 		}
 
-		delivered := catMemberPane(t, w)
+		// A long pasted line can fill macOS's canonical input queue before
+		// cat is allowed to read it. Stream the bytes while keeping Enter
+		// translated to LF for the ordered input fences.
+		delivered := startMemberPaneReceiver(t, w, "/bin/stty -icanon -echo icrnl min 1 time 0 && exec cat")
 		readThrough := func(marker string) string {
 			t.Helper()
 			w.server.Run("send-keys", "-t", w.pane, "-l", marker)

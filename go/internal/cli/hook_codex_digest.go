@@ -110,19 +110,49 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 	}
 	client.Process = runner
 	app.caller.probe = client.ProbeBinding
-	if codex.HasSetupStopObserver() {
-		err := app.captureCodexBeforeDigest(ctx, root, event, func(apply func(ports.Store, codexHookEvidence) error) error {
-			return app.withCodexHookEvidence(ctx, root, nil, codex.LifecycleHook{Session: event.Session}, false, runner, apply)
-		})
+	observer := runtime.Observer{Process: runner}
+	var host runtime.CodexDigestWorkerHost
+	observeHost := func() (runtime.CodexDigestHostEvidence, error) {
+		evidence, err := host.Observe(ctx, observer, os.Getpid())
 		if err != nil {
+			return runtime.CodexDigestHostEvidence{}, hookDigestRefusal("launch:host")
+		}
+		return evidence, nil
+	}
+	var capture func() error
+	if codex.HasSetupStopObserver() {
+		capture = func() error {
+			return app.captureCodexBeforeDigest(ctx, root, event, func(apply func(ports.Store, codexHookEvidence) error) error {
+				host, err := observeHost()
+				if err != nil {
+					return err
+				}
+				return app.withCodexBeforeDigestHost(ctx, root, event.Session, runner, host, apply)
+			})
+		}
+	}
+	return prepareCodexDigestWorker(
+		capture,
+		func() (hookDigestStore, func() error, error) { return app.openDigestStore(ctx, root) },
+		observeHost,
+		func(store hookDigestStore, closeStore func() error, host runtime.CodexDigestHostEvidence) error {
+			return app.claimCodexDigestHandoff(ctx, root, out, event, scope, runner, store, closeStore, host)
+		},
+	)
+}
+
+func prepareCodexDigestWorker(
+	capture func() error,
+	open func() (hookDigestStore, func() error, error),
+	observeHost func() (runtime.CodexDigestHostEvidence, error),
+	claim func(hookDigestStore, func() error, runtime.CodexDigestHostEvidence) error,
+) error {
+	if capture != nil {
+		if err := capture(); err != nil {
 			return err
 		}
 	}
-	host, err := observeCodexDigestHost(ctx, runner)
-	if err != nil {
-		return err
-	}
-	store, closeStore, err := app.openDigestStore(ctx, root)
+	store, closeStore, err := open()
 	if err != nil {
 		return digestWorkerStageFailure("open", err)
 	}
@@ -130,6 +160,17 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 		return nil
 	}
 	defer closeStore()
+	host, err := observeHost()
+	if err != nil {
+		return err
+	}
+	return claim(store, closeStore, host)
+}
+
+func (app application) claimCodexDigestHandoff(ctx context.Context, root home.Root, out *os.File,
+	event codex.ActivityHook, scope *core.HookCaptureLaunch, runner ports.Process,
+	store hookDigestStore, closeStore func() error, host runtime.CodexDigestHostEvidence,
+) error {
 	app.store = store
 	return app.withCodexDigestHostLaunch(ctx, root, event.Session, scope, runner, host,
 		func(launch core.HookCaptureLaunch, evidence codexHookEvidence) error {
@@ -181,6 +222,35 @@ func (app application) captureCodexBeforeDigest(ctx context.Context, root home.R
 	return nil
 }
 
+func (app application) withCodexBeforeDigestHost(ctx context.Context, root home.Root, session string,
+	runner ports.Process, host runtime.CodexDigestHostEvidence, apply func(ports.Store, codexHookEvidence) error,
+) error {
+	switch host.Kind {
+	case runtime.CodexDigestHostShared:
+		scope, present := channel.ReadCodexHookScope(app.caller.lookup)
+		if !present || host.PID <= 0 {
+			return nil
+		}
+		return app.withSharedCodexHookProof(ctx, root, scope, session, true, false, runner, host.PID, false, nil, apply)
+	case runtime.CodexDigestHostIndependent:
+		observer := attributedCodexHookProof{Observer: runtime.Observer{Process: runner}, hostPID: host.PID}
+		return app.withEmbeddedCodexHookEvidence(ctx, root, nil, codex.LifecycleHook{Session: session}, false, observer, apply)
+	default:
+		return nil
+	}
+}
+
+type attributedCodexHookProof struct {
+	runtime.Observer
+	hostPID int
+}
+
+func (o attributedCodexHookProof) ProveEmbeddedCodexHook(ctx context.Context, identity core.Identity, binding core.Binding,
+	probe core.EndpointProbe, owner runtime.Incarnation, caller int,
+) (runtime.Incarnation, error) {
+	return o.ProveEmbeddedCodexDigestHook(ctx, identity, binding, probe, owner, caller, o.hostPID, nil, nil, nil)
+}
+
 func observeCodexDigestHost(ctx context.Context, runner ports.Process) (runtime.CodexDigestHostEvidence, error) {
 	host, err := (runtime.Observer{Process: runner}).ObserveCodexDigestHost(ctx, os.Getpid())
 	if err != nil {
@@ -215,7 +285,7 @@ func (app application) withCodexDigestHostLaunch(ctx context.Context, root home.
 	}
 	shared, _ := channel.ReadCodexHookScope(app.caller.lookup)
 	observer := runtime.Observer{Process: runner}
-	return app.withSharedCodexHookProof(ctx, root, shared, session, true, false, runner, host.PID,
+	return app.withSharedCodexHookProof(ctx, root, shared, session, true, false, runner, host.PID, true,
 		func() error {
 			return app.diagnoseMissingSharedCodexLease(ctx, root, session, scope, host.PID, observer)
 		},

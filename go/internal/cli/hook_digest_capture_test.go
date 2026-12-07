@@ -2081,6 +2081,42 @@ func codexTerminalTestEvidence(mode core.ResumeRuntimeMode) (codexHookEvidence, 
 	return codexHookEvidence{expected: binding, owner: owner, main: main, mode: mode, observedAt: 74}, event
 }
 
+func TestCodexBeforeDigestRoutesByAttributedHost(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		host                  runtime.CodexDigestHostEvidence
+		readChannel, readPane bool
+	}{
+		{name: "independent ignores inherited channel locator",
+			host: runtime.CodexDigestHostEvidence{Kind: runtime.CodexDigestHostIndependent, PID: 42}, readPane: true},
+		{name: "shared never falls back to the pane",
+			host: runtime.CodexDigestHostEvidence{Kind: runtime.CodexDigestHostShared, PID: 42}, readChannel: true},
+		{name: "unsupported skips both paths"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var readChannel, readPane bool
+			app := application{caller: callerSelector{lookup: func(name string) (string, bool) {
+				switch name {
+				case "TMT_CODEX_CHANNEL_BINDING", "TMT_CODEX_CHANNEL_GENERATION":
+					readChannel = true
+					return "stale locator", true
+				case "TMT_PTY_PANE", "TMT_PTY_SOCKET":
+					readPane = true
+				}
+				return "", false
+			}}}
+			err := app.withCodexBeforeDigestHost(t.Context(), home.Root{Dir: t.TempDir()}, "session", nil, tc.host,
+				func(ports.Store, codexHookEvidence) error {
+					t.Fatal("unproved caller reached capture")
+					return nil
+				})
+			if err != nil || readChannel != tc.readChannel || readPane != tc.readPane {
+				t.Fatalf("capture route read channel=%t, pane=%t, error=%v", readChannel, readPane, err)
+			}
+		})
+	}
+}
+
 func TestCodexBeforeDigestCapturePrecedesFreshScopedProof(t *testing.T) {
 	failure := errors.New("private capture failure")
 	for _, tc := range []struct {

@@ -1,9 +1,6 @@
 package install
 
 import (
-	"errors"
-	"path/filepath"
-
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -85,13 +82,7 @@ func PlanGuidedSetupHooks(root home.Root, userHome, cwd string, path []string,
 			plan, before := planPiSetup(root, record.PerLaunch, false, requested)
 			result.PerLaunch = append(result.PerLaunch, GuidedSetupLaunch{Plan: plan, Before: before})
 		} else if provider.settings != "" {
-			plan, err := planFileSetupHooks(SetupPlan{root: root, launcher: launcher}, provider, record.Hooks, requested,
-				func(target string) error {
-					if filepath.Base(target) != setupSettingsName(provider.agent) {
-						return errors.New("The linked settings target is outside the guided setup preview scope; review setup manually.")
-					}
-					return nil
-				})
+			plan, err := planFileSetupHooks(SetupPlan{root: root, launcher: launcher}, provider, record.Hooks, requested, nil)
 			if err != nil {
 				result.Kept = append(result.Kept, GuidedSetupKept{Path: provider.settings, Reason: err.Error()})
 				continue
