@@ -160,22 +160,23 @@ func run() error {
 		case "exit":
 			return nil
 		default:
-			// "payload <name>" sends the exact hook payload a test wrote to
+			// "payload <name>" sends, byte for byte, the hook payload a test wrote to
 			// <name>.json in the fixture directory and reports the
 			// callback's exit status and output under <name>.
 			if name, ok := strings.CutPrefix(step, "payload "); ok {
-				if name == "" || name != filepath.Base(name) {
+				if name == "" || name == "." || name == ".." || name != filepath.Base(name) {
 					return fmt.Errorf("payload step needs a plain name: %q", step)
 				}
 				data, err := os.ReadFile(filepath.Join(fixture, name+".json"))
 				if err != nil {
 					return err
 				}
-				var body map[string]any
-				if err := json.Unmarshal(data, &body); err != nil {
-					return err
+				// The hook reads the file's own bytes: member order, number
+				// forms and repeated members reach it as the test wrote them.
+				if !json.Valid(data) {
+					return fmt.Errorf("payload %s is not JSON", name)
 				}
-				status, out := probe(binary, body)
+				status, out := probeBytes(binary, data)
 				if err := report(fixture, name, fmt.Appendf(nil, "status=%d output=%q", status, out)); err != nil {
 					return err
 				}
@@ -297,6 +298,11 @@ func probe(binary string, body map[string]any) (int, string) {
 	if err != nil {
 		return -1, err.Error()
 	}
+	return probeBytes(binary, data)
+}
+
+// probeBytes is probe for a body already encoded.
+func probeBytes(binary string, data []byte) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "__hook", "claude")
