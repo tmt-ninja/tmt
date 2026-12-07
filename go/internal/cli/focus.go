@@ -346,6 +346,15 @@ func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, soc
 		// snapshot_on :587-616, ensure_server_id_on :454-510) and then
 		// requires the pane's row to carry that ID.
 		if serverID, err = client.EnsureServerID(ctx, socket); err != nil {
+			// Native reports the host error itself (target.rs resolve
+			// :113, binding_error.rs endpoint_failure :35-40): the denied
+			// socket's own document, else tmux's error text, no suggestion.
+			if tmux.PaneLookupSocketPermissionDenied(ctx, socket, err) {
+				return tmux.PaneSnapshot{}, tmuxSocketDenied()
+			}
+			if text, ok := tmux.CommandDiagnostic(err); ok {
+				return tmux.PaneSnapshot{}, bindingFailure("RECONCILIATION_FAILED", text, 1)
+			}
 			return tmux.PaneSnapshot{}, focusChanged()
 		}
 	} else {
