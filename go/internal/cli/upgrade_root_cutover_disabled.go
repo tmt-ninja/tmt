@@ -12,3 +12,6 @@ const nativeWorkerCutover = false
 func (application) activatedWorkerRoot(bool, string) (home.Root, *output.Failure) {
 	return adapterRoot()
 }
+
+// rootCutoverPending: this build has no managed root move.
+func rootCutoverPending(string) bool { return false }

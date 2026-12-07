@@ -122,14 +122,11 @@ func ClaudePaneEvidence(ctx context.Context, runner ports.Process, root home.Roo
 					return found, nil
 				case runtime.Gone:
 				default:
-					return found, &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
-						"Process %d could not be verified. Retry or run %s.", entry.process.PID, inspectCommand(stem))}
+					return found, claudeUnobserved(path, stem, entry.process.PID)
 				}
 			}
 			if !record.foregroundRecorded() {
-				return found, &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
-					"Launch owner %d ended before recording its foreground in pane %s. After confirming its provider process is gone, run %s.",
-					record.LaunchOwner.PID, address.PaneID, recoverCommand(stem, record.Generation))}
+				return found, claudeLaunchUnproven(path, stem, *record)
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
@@ -140,6 +137,24 @@ func ClaudePaneEvidence(ctx context.Context, runner ports.Process, root home.Roo
 		}
 	}
 	return unknown()
+}
+
+// claudeUnobserved is native claude/channel.rs :799-806.
+func claudeUnobserved(path, stem string, pid uint64) *EvidenceError {
+	return &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
+		"Process %d of this pane's enrollment could not be observed. Retry; `%s` shows what the enrollment recorded.",
+		pid, inspectCommand(stem))}
+}
+
+// claudeLaunchUnproven is native claude/channel.rs :811-822: the launcher
+// died before it recorded the foreground, so nothing proves that the agent
+// it may have started is gone.
+func claudeLaunchUnproven(path, stem string, record claudeRecord) *EvidenceError {
+	return &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
+		"A `%s run --channel` launch in pane %s on the tmux server at %s ended before it recorded its agent process, so that agent cannot be proven gone. "+
+			"After confirming that no agent started by launch owner %d (started %s) still runs in that pane, recover its enrollment with: %s. Nothing is pasted until then.",
+		flavor.Binary, record.Pane.PaneID, record.Pane.SocketPath, record.LaunchOwner.PID, record.LaunchOwner.Start,
+		recoverCommand(stem, record.Generation))}
 }
 
 func recordPath(root home.Root, binding string) string {
@@ -155,7 +170,11 @@ func recoverCommand(binding, generation string) string {
 }
 
 func invalidRecord(root home.Root, binding string) *EvidenceError {
-	return &EvidenceError{Fault: ChannelInvalidRecord, Path: recordPath(root, binding), Detail: "Confirm the provider session is gone before manually removing its unreadable enrollment."}
+	// Native claude/channel.rs :768-772 with recovery (:703-713).
+	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" }
+	return &EvidenceError{Fault: ChannelInvalidRecord, Path: recordPath(root, binding), Detail: fmt.Sprintf(
+		"The enrollment record of this pane's own binding is unreadable. After confirming that the session it belonged to is gone, remove it with: rm -- %s %s.",
+		quote(recordPath(root, binding)), quote(socketPath(root, binding)))}
 }
 
 type recordedProcess struct {
@@ -193,4 +212,62 @@ func observeRecorded(ctx context.Context, observer runtime.Observer, process pro
 		return runtime.Suspended
 	}
 	return seen.Match(expected)
+}
+
+// ChannelInactive is native ChannelFault::Inactive: a session in the pane has
+// channel evidence that no active binding verifiably names.
+const ChannelInactive SendFault = "inactive"
+
+// Reason is native runtime/channel.rs ChannelFault::reason.
+func (f SendFault) Reason() string {
+	switch f {
+	case ChannelMismatch:
+		return "The channel record does not match this binding's runtime."
+	case ChannelInvalidRecord:
+		return "The channel record is unreadable."
+	case ChannelUnverifiable:
+		return "The channel record's launch owner could not be verified."
+	case ChannelNotReady:
+		return "The session opted into a message channel that is not ready."
+	case ChannelUnreachable:
+		return "The session opted into a message channel that is not reachable."
+	case ChannelStale:
+		return "The session's message-channel enrollment belongs to a launch that has ended. Relaunch the agent with `" + flavor.Binary + " run` (add `--channel` to use the channel again)."
+	case ChannelInactive:
+		return "A session in this pane opted into a message channel, but no active binding verifiably names it, so nothing is pasted to it. Relaunch it with `" + flavor.Binary + " run` (add `--channel` to use the channel again)."
+	case ChannelRefused:
+		return "The channel endpoint refused the message."
+	case ChannelTooLarge:
+		return "The message exceeds the channel frame limit."
+	default:
+		return "The channel outcome is unknown after the connection was made."
+	}
+}
+
+// ErrorCode is native ChannelFault::error_code: the public code when this
+// fault stops a talk to an opted-in session.
+func (f SendFault) ErrorCode() string {
+	switch f {
+	case ChannelNotReady:
+		return "CHANNEL_NOT_READY"
+	case ChannelUnreachable:
+		return "CHANNEL_UNREACHABLE"
+	case ChannelStale:
+		return "CHANNEL_ENROLLMENT_ENDED"
+	default:
+		return "DELIVERY_PREPARATION_FAILED"
+	}
+}
+
+// Message is native EvidenceError::message: the reason with the driver's
+// recovery text, or at least the record at fault.
+func (e *EvidenceError) Message() string {
+	text := e.Fault.Reason()
+	switch {
+	case e.Detail != "":
+		text += " " + e.Detail
+	case e.Path != "":
+		text += " See " + e.Path + "."
+	}
+	return text
 }

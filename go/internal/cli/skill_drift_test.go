@@ -33,6 +33,12 @@ func TestDriftEligibilityMatchesNative(t *testing.T) {
 		"mv Worker Other":               false,
 		"ls":                            false,
 		"__native-refresh-integrations": false,
+		// ExtensionInstall is not in native's exclusion list (the external
+		// Extension dispatch is another variant).
+		"extension install ops":        true,
+		"extension upgrade ops":        true,
+		"extension rm ops":             true,
+		"extension install ops --json": false,
 	} {
 		inv, failure := parse(strings.Fields(args))
 		if failure != nil {

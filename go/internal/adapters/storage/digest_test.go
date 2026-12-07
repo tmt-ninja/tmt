@@ -371,6 +371,34 @@ func TestDigestRefusesUnknownStoredEnums(t *testing.T) {
 	}
 }
 
+// The active checklist's read failure is user-facing through talk's flush
+// warning: native prints classify's text for it (storage/requests/digest.rs
+// :317-323, storage/errors.rs :130-142), never the driver's.
+func TestActiveDigestReadFailureCarriesNativeText(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	if _, err := store.db.ExecContext(ctx, "PRAGMA ignore_check_constraints=ON"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO focus_checklists
+		(id,identity_id,attempt_token,through_sequence,state,created_at_ms)
+		VALUES(?,?,?,1,'claimed',-1)`, digestTestChecklist, bindingOwnerID, digestTestToken); err != nil {
+		t.Fatal(err)
+	}
+	err := store.transact(ctx, false, func(r records) error {
+		_, err := activeDigest(r, bindingOwnerID)
+		return err
+	})
+	// The text is native's; the driver's own error stays the cause.
+	if err == nil || err.Error() != "Read active digest checklist failed" {
+		t.Fatalf("active checklist read = %v", err)
+	}
+	if cause := errors.Unwrap(err); cause == nil || !strings.Contains(cause.Error(), "created_at_ms") {
+		t.Fatalf("active checklist read lost its cause: %v", cause)
+	}
+}
+
 func TestDigestLaunchRechecksAndReapsStrandedTurn(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)

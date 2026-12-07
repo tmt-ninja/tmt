@@ -57,6 +57,56 @@ func TestActivatedWorkersRefuseUnmanagedRootCutoverBeforeEffects(t *testing.T) {
 	}
 }
 
+// The postamble of extension install, upgrade and rm moves no state: while
+// the default root still waits for its managed move from the former default,
+// a Herdr pane gets no driver hint, because recording one would create the
+// destination and make the next discovery refuse to initialize it
+// (home/native_cutover.go guardNativeCutoverDatabase). Native discovers and
+// admits or refuses its paths before it records a hint (skill_reminder.rs
+// :175-180, config/paths.rs :127-145).
+func TestExtensionPostambleStaysSilentBeforeTheRootCutover(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	t.Setenv("TMT_HOME", "")
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	t.Setenv("HERDR_SOCKET_PATH", filepath.Join(world, "herdr.sock"))
+	former := filepath.Join(env["XDG_CONFIG_HOME"], "tmux-team")
+	current := filepath.Join(env["XDG_CONFIG_HOME"], "tmt")
+	if err := os.MkdirAll(former, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(former, "tmt.db"), []byte("former database"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"extension", "upgrade", "ops", "--prefix", filepath.Join(world, "prefix"), "--yes"},
+		{"extension", "rm", "ops", "--prefix", filepath.Join(world, "prefix"), "--yes"},
+	} {
+		before := snapshotInstallFixture(t, former)
+		var stdout, stderr bytes.Buffer
+		app := application{hookFlusherExecutable: filepath.Join(world, "unmanaged")}
+		status := app.run(t.Context(), args, &stdout, &stderr)
+		if strings.Contains(stderr.String(), "Herdr panes need") {
+			t.Errorf("%q hinted before the root cutover: exit=%d stderr=%q", args, status, &stderr)
+		}
+		if _, err := os.Lstat(filepath.Join(current, "hints.json")); !os.IsNotExist(err) {
+			t.Errorf("%q recorded a hint in the root that waits for its move: %v", args, err)
+		}
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, former)) {
+			t.Errorf("%q changed the former root", args)
+		}
+		// Neither command creates the root that waits for its move: the
+		// removal discovers the root first and is refused, as native.
+		if _, err := os.Lstat(current); !os.IsNotExist(err) {
+			entries, _ := os.ReadDir(current)
+			t.Errorf("%q created the current root before its move (%v): %v", args, err, entries)
+		}
+	}
+}
+
 func TestNativeIdentityRedactsBlockedStorageDiscovery(t *testing.T) {
 	world := t.TempDir()
 	t.Chdir(world)

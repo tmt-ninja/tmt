@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -295,6 +297,14 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 						}
 						return nil, nil
 					},
+					// Native's status answers Offline for a proved loss and
+					// reads nothing more: no listing follows it.
+					listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+						if tc.wantQueued {
+							t.Fatal("a proved loss was followed by a listing")
+						}
+						return core.EndpointProbe{}, nil
+					},
 					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
 						t.Fatal("unavailable runtime received input")
 						return talkPaste{Outcome: ports.DeliveryNotStarted}, nil
@@ -346,6 +356,13 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 				queued, ok := report.(talkReport)
 				if !ok || queued.Status != "queued" || !queued.Offline || !settled {
 					t.Fatalf("expected a settled offline request: %+v", report)
+				}
+				// Native recipient_recovery for a bound recipient
+				// (talk_command.rs :163-169), not the unbound inbox hints.
+				recovery := "The recipient must pull with " + flavor.Binary + " inbox --identity Worker --json. In the recipient's pane, " +
+					"start a new turn or session, or run " + flavor.Binary + " resume Worker there to repair live delivery."
+				if queued.Suggestion != recovery {
+					t.Fatalf("offline suggestion = %q, want %q", queued.Suggestion, recovery)
 				}
 			} else if failure, ok := report.(*output.Failure); !ok || failure.Code != "DELIVERY_PREPARATION_FAILED" || !enqueued || !settled || !released {
 				t.Fatalf("unproved loss bypassed the live readiness fence: %+v", report)
@@ -526,12 +543,15 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 		switch {
 		case tc.claude == channel.SendDenied:
 			failure, ok := result.(*output.Failure)
-			if !ok || failure.Code != "CHANNEL_NOT_READY" || failure.Request.DeliveryState != "not_delivered" {
+			// Native ChannelUnavailable (talk_command.rs :460-467) sets no delivery state.
+			if !ok || failure.Code != "CHANNEL_NOT_READY" || failure.Request.DeliveryState != "" {
 				t.Fatalf("denied channel result: %+v", result)
 			}
 		case tc.pasteUncertain:
 			failure, ok := result.(*output.Failure)
-			if !ok || failure.Code != "DELIVERY_UNCERTAIN" || failure.Request.DeliveryState != "uncertain" {
+			// Native talk_command.rs :550-561: no delivery state, no suggestion.
+			if !ok || failure.Code != "DELIVERY_UNCERTAIN" || failure.Request.DeliveryState != "" || failure.Suggestion != "" ||
+				failure.Message != "Recipient delivery did not complete; inspect the retained request." {
 				t.Fatalf("uncertain result: %+v", result)
 			}
 		default:
@@ -569,7 +589,8 @@ func TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime(t *testing.T) {
 	}
 }
 
-// Native nothing_pasted reports the exact recovery at both paste sites.
+// Native nothing_pasted reports the exact recovery at both paste sites;
+// ChannelUnavailable sets no delivery state (talk_command.rs :460-467).
 func TestTalkPreservesBothPaneRecoveryRefusals(t *testing.T) {
 	const recovery = "tmt channel recover --binding test-binding --generation test-generation"
 	fenced := errors.Join(delivery.ErrChannelEvidence, &channel.EvidenceError{
@@ -597,7 +618,7 @@ func TestTalkPreservesBothPaneRecoveryRefusals(t *testing.T) {
 		outcome, failure := app.sendTalkFrame(t.Context(), talkPlan{}, target, &report, "fixture", deadline)
 		if outcome != ports.DeliveryNotStarted || failure == nil || failure.Code != "DELIVERY_PREPARATION_FAILED" ||
 			!strings.Contains(failure.Message, recovery) || !strings.Contains(failure.Message, "nothing was pasted") ||
-			failure.Request.DeliveryState != "not_delivered" || checks+finalFences != 1 || (checks == 1) != named {
+			failure.Request.DeliveryState != "" || checks+finalFences != 1 || (checks == 1) != named {
 			t.Fatalf("named=%v: outcome=%v failure=%+v checks=%d final=%d", named, outcome, failure, checks, finalFences)
 		}
 	}
@@ -911,5 +932,594 @@ func TestTalkReportJSONKeepsNativeKeyOrder(t *testing.T) {
 		if err != nil || string(got) != tc.want {
 			t.Fatalf("%s:\n got %s (%v)\nwant %s", tc.name, got, err, tc.want)
 		}
+	}
+}
+
+// Native's literal texts for the forms no private fixture reaches as a
+// failure: a Digest-held or bound-offline request returns queued (exit 0)
+// and the interrupt needs a signal. talk_command.rs :126-150 inspection,
+// :191-247 state_error and interrupted, observation.rs :33-51 timeout.
+func TestTalkFailuresUseNativeInspectionForms(t *testing.T) {
+	const id = "req_fixture"
+	bin := flavor.Binary
+	live := talkReport{RequestID: id, Target: "worker", Pane: "%1"}
+	inbox := talkReport{RequestID: id, Target: "worker"}
+	unbound := talkReport{RequestID: id, Target: "worker", unbound: true, RecipientIdentityID: "identity-1",
+		Identity: &output.TargetIdentity{Name: "Worker", CanonicalName: "worker"}}
+	liveText := "Inspect with '" + bin + " result " + id + "' and '" + bin + " check worker' before deciding whether to retry."
+	inboxText := "Inspect with '" + bin + " result " + id + "'. Do not resend solely because the observer ended."
+	unboundText := "Inspect with '" + bin + " result " + id + " --json'. The request stays queued for a later reply; do not resend solely because the observer ended." +
+		" recipient pull: " + bin + " inbox --identity 'identity-1' --json." +
+		" recipient inspection: " + bin + " x show " + id + " --incoming --identity 'identity-1' --json."
+	for _, tc := range []struct {
+		report talkReport
+		want   string
+	}{{live, liveText}, {inbox, inboxText}, {unbound, unboundText}} {
+		if got := tc.report.inspection(); got != tc.want {
+			t.Fatalf("inspection = %q, want %q", got, tc.want)
+		}
+		interrupted := tc.report.interrupted()
+		if interrupted.Code != "INTERRUPTED" || interrupted.Message != "Interrupted while waiting for a durable reply." ||
+			interrupted.Status != 1 || interrupted.Suggestion != tc.want {
+			t.Fatalf("interrupted = %+v", interrupted)
+		}
+	}
+	if got, want := unbound.recipientRecovery(), "no live notification was attempted; waiting for the recipient's inbox pull; recipient pull: "+
+		bin+" inbox --identity 'identity-1' --json; recipient inspection: "+bin+" x show "+id+" --incoming --identity 'identity-1' --json"; got != want {
+		t.Fatalf("unbound recovery = %q", got)
+	}
+	root := home.Root{Dir: "/fixture"}
+	domain := &core.RequestFailure{Code: "REQUEST_STATE_INVALID"}
+	before := inbox.stateFailure(root, domain, false)
+	after := live.stateFailure(root, domain, true)
+	// A repository error carries the request but no target envelope.
+	if stored := live.stateFailure(root, errors.New("fixture"), true); stored.Target != nil || stored.Request.RequestID != id ||
+		stored.Message != after.Message || stored.Suggestion != liveText {
+		t.Fatalf("repository state failure = %+v", stored)
+	}
+	if before.Code != "REQUEST_STATE_ERROR" || before.Message != "Request state failed before transport; no message was sent." ||
+		before.Suggestion != inboxText || before.Request.DeliveryState != "" || before.Target == nil ||
+		after.Message != "Request state failed after transport; delivery may have occurred." || after.Suggestion != liveText {
+		t.Fatalf("state failures = %+v / %+v", before, after)
+	}
+	withdrawn := live.stateFailure(root, &core.RequestFailure{Code: "REQUEST_WITHDRAWN", Status: 5}, true)
+	if withdrawn.Code != "REQUEST_WITHDRAWN" || withdrawn.Message != "Request was withdrawn by its originator." ||
+		withdrawn.Status != 5 || withdrawn.Request.DeliveryState != "withdrawn" || withdrawn.Suggestion != "" {
+		t.Fatalf("withdrawn = %+v", withdrawn)
+	}
+	// Native outcomes for a recipient that cannot take input
+	// (talk_command.rs :99-115, :468-535): its sentence, then the retry
+	// prefix and the inspection.
+	named := talkReport{RequestID: id, Target: "worker", Pane: "%1"}
+	worker := core.Identity{Name: "Worker"}
+	plain := core.Binding{Session: core.BindingSessionState{PlainProgram: new("bash")}}
+	for _, tc := range []struct{ code, message, suggestion, state string }{
+		{"RECIPIENT_NOT_AGENT", "Worker is running a plain program (bash), not an AI agent; a message pasted there would run as a command. Nothing was sent.",
+			"Nothing was pasted; the request stays queued until an AI agent binds there. " + liveText, ""},
+		{"DELIVERY_AWAITING_APPROVAL", "Worker is waiting on its user; nothing was sent.",
+			"Retry after it continues; the request stays queued. " + liveText, ""},
+		{"RECONCILIATION_FAILED", "Recipient readiness could not be verified; the request was not delivered live and stays queued.",
+			"The recipient must pull with " + bin + " inbox --identity worker --json. In the recipient's pane, start a new turn or session, or run " +
+				bin + " resume worker there to repair live delivery. " + liveText, "not_delivered"},
+	} {
+		got := hostTalkRefusal(&named, worker, plain, tc.code)
+		code := tc.code
+		if tc.state != "" {
+			code = "DELIVERY_PREPARATION_FAILED"
+		}
+		if got.Code != code || got.Message != tc.message || got.Suggestion != tc.suggestion || got.Request.DeliveryState != tc.state {
+			t.Fatalf("%s refusal = %+v", tc.code, got)
+		}
+	}
+	// Native Delivery::Transport (talk_command.rs :536-551) for a named
+	// recipient whose host input failed mid-way: the stage, the live
+	// inspection, the pane, and no delivery state. TS transport-safety
+	// :159/:273 and request-state :194 assert only the code and the stage,
+	// so they do not cover the suggestion; no both-arm pair does yet.
+	for _, stage := range []string{delivery.StagePaste, delivery.StageSubmit} {
+		got := paneRouteFailure(&named, ports.DeliveryUncertain, &delivery.StageError{Stage: stage, Err: errors.New("fixture")})
+		raw, err := json.Marshal(got.JSON())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"error":{"code":"DELIVERY_UNCERTAIN","message":"Message delivery is uncertain during ` + stage + `.","suggestion":"` + liveText +
+			`","stage":"` + stage + `"},"requestId":"req_fixture","target":"worker","pane":"%1"}`
+		if string(raw) != want {
+			t.Fatalf("staged %s failure = %s\nwant %s", stage, raw, want)
+		}
+	}
+	// A failed wait release is state_error(error, true), never CLEANUP_ERROR.
+	if released := live.requestFailure(root, errors.New("fixture"), true); released.Code != "REQUEST_STATE_ERROR" ||
+		released.Message != "Request state failed after transport; delivery may have occurred." {
+		t.Fatalf("release failure = %+v", released)
+	}
+	expired := time.Now().Add(-time.Second)
+	uncertain := live
+	uncertain.DeliveryState = "uncertain"
+	timeout := talkObserverState(t.Context(), talkPlan{timeout: time.Second}, uncertain, expired)
+	if timeout == nil || timeout.Code != "TIMEOUT" || timeout.Status != 4 || timeout.Request.Status != "timeout" || timeout.Suggestion != liveText ||
+		timeout.Message != "Timed out waiting for worker after 1s; delivery was uncertain (the channel gave no receipt), so do not resend" {
+		t.Fatalf("uncertain timeout = %+v", timeout)
+	}
+}
+
+type capturingRequestFake struct {
+	liveRequestFake
+	started *int
+}
+
+func (f capturingRequestFake) StartReplyCapture(context.Context, core.RequestID, string) (bool, error) {
+	*f.started++
+	return true, nil
+}
+
+// An interrupt or a passed deadline seen after the wake claim is read ends
+// the send before the reply capture starts and before any frame is typed.
+// 29bc1cf258 dropped this check without a test going red.
+func TestClaimedTalkStopsForTheObserverBeforeCaptureAndInput(t *testing.T) {
+	store, recipient, _ := requestIdentitiesFixture()
+	start := "fixture-pane-start"
+	binding := core.Binding{
+		ID: "go-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: &start,
+		Server: core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-test.sock", ID: "go-server", PID: 10, StartTime: "start"},
+	}
+	const requestID = "req_11111111-0000-4000-8000-000000000000"
+	const attemptID = "22222222-0000-4000-8000-000000000000"
+	prepared := core.PreparedRequest{RequestID: requestID, AttemptID: attemptID, Receipt: "v2_AAAAAAAAAAAAAAAAAAAAAA"}
+	proof := core.ReleasedWakeProof{RequestID: requestID, RecipientID: recipient.ID, Generation: core.WakeClaimGeneration{1}}
+	for _, tc := range []struct {
+		name, code string
+		interrupt  bool
+		deadline   time.Duration
+	}{
+		{"interrupted", "INTERRUPTED", true, time.Minute},
+		{"deadline passed", "TIMEOUT", false, -time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var captures, inputs, wakes int
+			app := application{
+				store: callerTestStore{tx: callerTestTx{
+					identityTxFake: identityTxFake{records: store.records}, bindings: callerBindingRepo{row: binding},
+				}},
+				live: liveTalkHost{
+					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
+						inputs++
+						return talkPaste{Outcome: ports.DeliveryDelivered}, nil
+					},
+					claudeSend: func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult {
+						inputs++
+						return channel.SendResult{Outcome: channel.SendQueued}
+					},
+				},
+				requests: capturingRequestFake{started: &captures, liveRequestFake: liveRequestFake{
+					wake: func(core.ReleasedWakeProof) (*core.ReleasedWakePayload, error) {
+						wakes++
+						if tc.interrupt {
+							// The observer ends after the claim was read.
+							cancel()
+						}
+						return &core.ReleasedWakePayload{
+							Attempt: core.RequestAttempt{RequestID: requestID, AttemptID: attemptID}, Message: "exact payload",
+						}, nil
+					},
+				}},
+			}
+			report := talkReport{RequestID: requestID, Target: "worker", Pane: binding.PaneID}
+			outcome, failure, keep := app.sendClaimedTalk(ctx,
+				talkPlan{root: home.Root{Dir: "/fixture"}, target: "worker", timeout: time.Second, captured: true},
+				delivery.PasteTarget{Pane: ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}, Binding: &binding, Identity: *recipient},
+				prepared, &report, time.Now().Add(tc.deadline), proof, "sender")
+			if wakes != 1 || outcome != ports.DeliveryNotStarted || keep || failure == nil || failure.Code != tc.code {
+				t.Fatalf("outcome=%v keep=%v wakes=%d failure=%+v", outcome, keep, wakes, failure)
+			}
+			if captures != 0 || inputs != 0 {
+				t.Fatalf("the ended observer still reached the recipient: %d capture starts, %d inputs", captures, inputs)
+			}
+		})
+	}
+}
+
+// Native delivery::status answers NotAgent only for a binding that is present
+// (delivery.rs :351-355, :382-386) and talk refuses it before the delay and
+// before anything is stored (preparation.rs :62-66, not_agent :468-479).
+func TestTalkRefusesAPlainProgramRecipientBeforeTheDelayAndTheStore(t *testing.T) {
+	records, recipient, sender := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown", PlainProgram: new("bash")},
+	}
+	marker := binding.Marker(*recipient)
+	live := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
+	for _, tc := range []struct {
+		name, host string
+		probe      core.EndpointProbe
+		probeErr   error
+		refused    bool
+	}{
+		{name: "present", probe: live, refused: true},
+		// An unreachable server or a pane that is gone proves no presence:
+		// the request then meets the send-time checks as before.
+		{name: "probe error", probeErr: errors.New("tmux failed")},
+		{name: "pane not observed"},
+		// A built-in terminal whose state cannot be read proves no presence
+		// either: native answers Ended or Unavailable there, never NotAgent.
+		{name: "built-in terminal unread", host: "pty", probe: live},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := binding
+			if tc.host != "" {
+				row.Server.Host = tc.host
+			}
+			app := application{
+				store: talkRecoveryStore{tx: listingTestTx{identities: records.records,
+					bindings: &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}}}},
+				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+					return tc.probe, tc.probeErr
+				}},
+			}
+			found, availability, err := app.talkRecipientAvailability(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, &row)
+			if err != nil || found == nil || availability.offline {
+				t.Fatalf("availability = %+v, binding %v, error %v", availability, found, err)
+			}
+			if got := availability.notAgent != nil; got != tc.refused {
+				t.Fatalf("not an agent = %t, want %t", got, tc.refused)
+			}
+			if !tc.refused {
+				return
+			}
+			// A delay the test would never outlive, and a request service
+			// that fails on any use: the refusal precedes both.
+			app.requests = liveRequestFake{talkWaitFake: talkWaitFake{
+				RequestService: heldTalkRequests{accept: func(core.PrepareRequest, bool) (core.PreparedRequest, error) {
+					t.Fatal("a request for a plain program was stored")
+					return core.PreparedRequest{}, nil
+				}}}}
+			senderName := string(sender.Name)
+			report := app.talk(t.Context(), talkPlan{
+				root: home.Root{Dir: t.TempDir()}, sender: &senderName, target: string(recipient.Name),
+				message: "ls", timeout: time.Second, detach: true, delay: time.Hour,
+			})
+			want := &output.Failure{Code: "RECIPIENT_NOT_AGENT", Status: 1,
+				Message:    "Worker is running a plain program (bash), not an AI agent; a message pasted there would run as a command. Nothing was sent.",
+				Suggestion: "Worker receives messages once an AI agent starts in that terminal; until then use its terminal directly."}
+			if !reflect.DeepEqual(report, want) {
+				t.Fatalf("refusal = %+v, want %+v", report, want)
+			}
+		})
+	}
+}
+
+// Preparation refuses a plain program only when it proved the binding
+// present. Where it could not, native's send-time status still answers
+// NotAgent and nothing is delivered (delivery.rs :471-484): an external
+// host's member is stopped before the channel and before host input.
+func TestExternalHostTalkNeverTypesIntoAPlainProgram(t *testing.T) {
+	_, recipient, _ := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "fixture_1", PanePID: 20,
+		Server:  core.ServerEvidence{Host: "fixture", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown", PlainProgram: new("bash")},
+	}
+	// No pane incarnation: preparation cannot prove presence.
+	app := application{}
+	if app.talkBindingPresent(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, binding) {
+		t.Fatal("preparation proved a presence it cannot observe")
+	}
+	report := talkReport{RequestID: "req_1", Target: string(recipient.Name), Pane: binding.PaneID,
+		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName}}
+	// The root has no approved driver and no channel record: any attempt
+	// to reach the host or the channel fails with another code.
+	outcome, failure := app.sendTalkFrame(t.Context(), talkPlan{root: home.Root{Dir: t.TempDir()}, timeout: time.Second},
+		delivery.PasteTarget{Identity: *recipient, Binding: &binding}, &report, "ls", time.Now().Add(time.Minute))
+	if outcome != ports.DeliveryNotStarted || failure == nil || failure.Code != "RECIPIENT_NOT_AGENT" ||
+		failure.Message != "Worker is running a plain program (bash), not an AI agent; a message pasted there would run as a command. Nothing was sent." {
+		t.Fatalf("outcome %v, failure %+v", outcome, failure)
+	}
+	// A person's own passthrough text comes through the same sender and is
+	// typed as written: it goes on to the host, which this root refuses for
+	// its own reasons.
+	_, failure = app.sendTalkFrame(t.Context(), talkPlan{root: home.Root{Dir: t.TempDir()}, timeout: time.Second, passthrough: true},
+		delivery.PasteTarget{Identity: *recipient, Binding: &binding}, &report, "ls", time.Now().Add(time.Minute))
+	if failure == nil || failure.Code == "RECIPIENT_NOT_AGENT" {
+		t.Fatalf("passthrough was stopped as a request: %+v", failure)
+	}
+}
+
+// Native target.rs resolve reports a recipient whose server could not be
+// observed before anything is stored (preparation.rs :79-97, recipient_failure
+// :171-197). Go takes that error from the one listing talk already makes.
+func TestTalkRefusesAnUnreachableRecipientServerBeforeTheDelayAndTheStore(t *testing.T) {
+	records, recipient, sender := requestIdentitiesFixture()
+	const socket = "/private/tmp/go-talk-fixture.sock"
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: socket, ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	// The error of a real client whose tmux command exits 1.
+	client := tmux.Client{Path: "/usr/bin/false", Process: checkPaneLookupRunner(
+		func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			return ports.Bounded{ExitCode: 1}, nil
+		})}
+	_, failed := client.ProbeBinding(t.Context(), ports.PaneRef{Server: socket, PaneID: binding.PaneID})
+	if failed == nil {
+		t.Fatal("the probe answered")
+	}
+	listed := 0
+	app := application{
+		store: talkRecoveryStore{tx: listingTestTx{identities: records.records,
+			bindings: &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}}}},
+		live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+			listed++
+			return core.EndpointProbe{}, failed
+		}},
+		requests: liveRequestFake{talkWaitFake: talkWaitFake{
+			RequestService: heldTalkRequests{accept: func(core.PrepareRequest, bool) (core.PreparedRequest, error) {
+				t.Fatal("a request for an unreachable server was stored")
+				return core.PreparedRequest{}, nil
+			}}}},
+	}
+	senderName := string(sender.Name)
+	report := app.talk(t.Context(), talkPlan{
+		root: home.Root{Dir: t.TempDir()}, sender: &senderName, target: string(recipient.Name),
+		message: "hello", timeout: time.Second, detach: true, delay: time.Hour,
+	})
+	want := &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+		Message:    "Could not execute tmux operation (tmux exit 1).",
+		Suggestion: "Restore access to the tmux server at '" + socket + "' and retry this command."}
+	if !reflect.DeepEqual(report, want) {
+		t.Fatalf("refusal = %+v, want %+v", report, want)
+	}
+	// Native's counts bind: resolution reuses the one listing.
+	if listed != 1 {
+		t.Fatalf("listed the server %d times, want 1", listed)
+	}
+}
+
+// A live pane is reconciled in the resolution step, which touches an active
+// binding (native binding/observation.rs reconcile :138-140) before the
+// request is stored; a listing that proves nothing writes nothing.
+func TestTalkResolutionTouchesOnlyAnActiveBinding(t *testing.T) {
+	records, recipient, _ := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	marker := binding.Marker(*recipient)
+	live := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
+	for _, tc := range []struct {
+		name    string
+		probe   core.EndpointProbe
+		touched bool
+	}{
+		{"live pane", live, true},
+		{"nothing proved", core.EndpointProbe{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes []string
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
+			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}}}
+			resolved, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, &binding, talkAvailability{probe: tc.probe})
+			if failure != nil || resolved == nil || resolved.ID != binding.ID {
+				t.Fatalf("resolved %+v, failure %+v", resolved, failure)
+			}
+			want := []string(nil)
+			if tc.touched {
+				want = []string{"touch"}
+			}
+			if !reflect.DeepEqual(writes, want) {
+				t.Fatalf("writes = %v, want %v", writes, want)
+			}
+		})
+	}
+}
+
+// The listing showed the pane active, but the write re-reads the row: a
+// recipient removed or rebound in between is refused from the committed
+// state before the delay and the store (native target.rs :148-167, with
+// talk's hint for a saved identity, preparation.rs :82-95).
+func TestTalkResolutionRefusesATargetLostSinceTheListing(t *testing.T) {
+	records, recipient, _ := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	marker := binding.Marker(*recipient)
+	listed := talkAvailability{probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}}
+	rebound := binding
+	rebound.ID, rebound.PaneID = "newer-binding", "%9"
+	for _, tc := range []struct {
+		name       string
+		identities ports.IdentityRepo
+		row        core.Binding
+		want       *output.Failure
+	}{
+		{"rebound", records.records, rebound, &output.Failure{Code: "NAME_NOT_FOUND", Status: 3,
+			Message: "Identity 'Worker' is not active.",
+			Suggestion: "A saved identity without an active pane receives plain `" + flavor.Binary +
+				" talk <identity> <message>` through its inbox; run the command again."}},
+		{"removed", identityRepoFake{byID: map[core.IdentityID]*core.Identity{}}, binding,
+			&output.Failure{Code: "NAME_NOT_FOUND", Status: 3, Message: "Identity 'Worker' was not found."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes []string
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: tc.row, writes: &writes}}
+			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: tc.identities, bindings: repo}}}
+			resolved, failure := app.resolveTalkRecipient(t.Context(), "Worker", *recipient, &binding, listed)
+			if resolved != nil || !reflect.DeepEqual(failure, tc.want) {
+				t.Fatalf("resolved %+v, failure %+v, want %+v", resolved, failure, tc.want)
+			}
+			if len(writes) != 0 {
+				t.Fatalf("a newer row was written for an older observation: %v", writes)
+			}
+		})
+	}
+}
+
+// Native settles the recipient before it looks at the caller or rechecks a
+// handoff (preparation.rs :53-97, then :99-143 and :144-157). When two
+// things are wrong at once the recipient's refusal is the one reported, and
+// a caller refused afterwards has already had the recipient reconciled.
+func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
+	records, recipient, _ := requestIdentitiesFixture()
+	const socket = "/private/tmp/go-talk-fixture.sock"
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: socket, ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	marker := binding.Marker(*recipient)
+	live := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
+	client := tmux.Client{Path: "/usr/bin/false", Process: checkPaneLookupRunner(
+		func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			return ports.Bounded{ExitCode: 1}, nil
+		})}
+	_, unreachable := client.ProbeBinding(t.Context(), ports.PaneRef{Server: socket, PaneID: binding.PaneID})
+	if unreachable == nil {
+		t.Fatal("the probe answered")
+	}
+	endpoint := &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+		Message:    "Could not execute tmux operation (tmux exit 1).",
+		Suggestion: "Restore access to the tmux server at '" + socket + "' and retry this command."}
+	cleanup := bindingFailure("CLEANUP_ERROR", "Could not clean up the host driver. Inspect it before retrying.", 1)
+	stranger, other := "Nobody", binding
+	other.ID = "another-binding"
+	for _, tc := range []struct {
+		name     string
+		probe    core.EndpointProbe
+		probeErr error
+		sender   *string
+		expected *core.Binding
+		// caller is what the process ancestry recognizes for an implicit
+		// sender; nil is an unrecognized caller.
+		caller *runtime.RecognizedCaller
+		// unstopped is an implicit sender's host choice whose read could
+		// not be stopped.
+		unstopped bool
+		want      *output.Failure
+		refused   string
+		warned    bool
+		writes    []string
+	}{
+		// Native answers the runtime's refusal, and prints the anonymous
+		// sender warning, in identity_context::select (identity_context.rs
+		// :117-131), which talk reaches through identity_context::optional
+		// at preparation.rs :145: after the recipient. Step :21-25 before
+		// the recipient only chooses the caller's host (caller_context.rs
+		// :32-34).
+		// The one thing native settles before the recipient: which host an
+		// implicit sender runs in (preparation.rs :21-25, caller_context.rs
+		// :32-34). Its failure is answered before any recipient read.
+		{name: "unstopped host choice and unreachable recipient", probeErr: unreachable, unstopped: true, want: cleanup},
+		{name: "unstopped host choice and healthy recipient", probe: live, unstopped: true, want: cleanup},
+		{name: "refused runtime and unreachable recipient", probeErr: unreachable, want: endpoint,
+			caller: &runtime.RecognizedCaller{Driver: core.DriverCodex, Host: core.HostAmbiguous}},
+		{name: "refused runtime and healthy recipient", probe: live, writes: []string{"touch"}, refused: "CALLER_IDENTITY_AMBIGUOUS",
+			caller: &runtime.RecognizedCaller{Driver: core.DriverCodex, Host: core.HostAmbiguous}},
+		// A shared host with no refusal of its own sends anonymously; the
+		// warning follows the recipient's listing and its touch.
+		{name: "anonymous sender and healthy recipient", probe: live, writes: []string{"touch"}, warned: true,
+			caller: &runtime.RecognizedCaller{Driver: "cursor-agent", Host: core.HostAmbiguous},
+			want: &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before sending; no message was sent.", Status: 1,
+				Suggestion: "It is safe to run the command again when ready."}},
+		{name: "unknown sender and unreachable recipient", probeErr: unreachable, sender: &stranger, want: endpoint},
+		{name: "changed handoff and unreachable recipient", probeErr: unreachable, sender: &stranger, expected: &other, want: endpoint},
+		// The caller is refused after the recipient was reconciled: the
+		// touch is written, and nothing is stored for the request.
+		{name: "unknown sender and healthy recipient", probe: live, sender: &stranger, writes: []string{"touch"},
+			want: &output.Failure{Code: "NAME_NOT_FOUND", Status: 3, Message: "Identity 'Nobody' was not found."}},
+		// Native resolves nothing for an offline recipient (preparation.rs
+		// :79, observed stays None), so its recheck (:122-128) finds no
+		// observed binding and refuses even an unchanged attachment.
+		{name: "unchanged handoff and offline recipient", probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server},
+			sender: &stranger, expected: &binding,
+			want: &output.Failure{Code: "IDENTITY_CONFLICT", Status: 5,
+				Message: "The handoff attachment changed or its time budget ended; nothing was sent."}},
+		{name: "changed handoff and healthy recipient", probe: live, sender: &stranger, expected: &other, writes: []string{"touch"},
+			want: &output.Failure{Code: "IDENTITY_CONFLICT", Status: 5,
+				Message: "The handoff attachment changed or its time budget ended; nothing was sent."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes []string
+			previous, previousStderr := identifyCaller, os.Stderr
+			stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.Stderr = stderr
+			t.Cleanup(func() { identifyCaller, os.Stderr = previous, previousStderr; _ = stderr.Close() })
+			identifyCaller = func(context.Context) (runtime.RecognizedCaller, bool, error) {
+				if tc.caller == nil {
+					return runtime.RecognizedCaller{}, false, nil
+				}
+				return *tc.caller, true, nil
+			}
+			printed := func() string {
+				t.Helper()
+				data, err := os.ReadFile(stderr.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
+			app := application{
+				store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
+				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+					if tc.unstopped {
+						t.Error("the recipient was read after the host choice failed")
+					}
+					if text := printed(); text != "" {
+						t.Errorf("stderr before the recipient's listing: %q", text)
+					}
+					return tc.probe, tc.probeErr
+				}},
+				requests: liveRequestFake{talkWaitFake: talkWaitFake{
+					RequestService: heldTalkRequests{accept: func(core.PrepareRequest, bool) (core.PreparedRequest, error) {
+						t.Fatal("a refused talk was stored")
+						return core.PreparedRequest{}, nil
+					}}}},
+			}
+			app.caller.selectExternal = func(context.Context) (callerObservation, *output.Failure) {
+				if tc.unstopped {
+					return nil, cleanup
+				}
+				return func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+					return callerClaim{}, core.EndpointProbe{}, nil, false
+				}, nil
+			}
+			// A cancelled context ends an accepted talk at the delay, after
+			// preparation and before anything is stored.
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			report := app.talk(ctx, talkPlan{
+				root: home.Root{Dir: t.TempDir()}, sender: tc.sender, target: string(recipient.Name),
+				message: "hello", timeout: time.Second, detach: true, delay: time.Hour, expectedBinding: tc.expected,
+			})
+			if tc.refused != "" {
+				failure, ok := report.(*output.Failure)
+				if !ok || failure.Code != tc.refused || failure.Refusal == nil {
+					t.Fatalf("refusal = %+v, want %s with the runtime's own refusal", report, tc.refused)
+				}
+			} else if !reflect.DeepEqual(report, tc.want) {
+				t.Fatalf("refusal = %+v, want %+v", report, tc.want)
+			}
+			const warning = "Sender identity not established on a shared runtime host; using an anonymous sender"
+			if text := printed(); strings.Contains(text, warning) != tc.warned {
+				t.Fatalf("stderr = %q, anonymous sender warning wanted: %t", text, tc.warned)
+			}
+			if !reflect.DeepEqual(writes, tc.writes) {
+				t.Fatalf("writes = %v, want %v", writes, tc.writes)
+			}
+		})
 	}
 }

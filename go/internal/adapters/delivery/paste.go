@@ -102,7 +102,8 @@ func CheckChannelEvidence(ctx context.Context, runner ports.Process, root home.R
 		return evidence.Skipped, errors.Join(ErrChannelEvidence, err)
 	}
 	if evidence.Enrolled {
-		return evidence.Skipped, ErrChannelEvidence
+		// Native pane_evidence: an enrolled session is ChannelFault::Inactive.
+		return evidence.Skipped, errors.Join(ErrChannelEvidence, &channel.EvidenceError{Fault: channel.ChannelInactive})
 	}
 	return evidence.Skipped, nil
 }

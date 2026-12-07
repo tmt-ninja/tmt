@@ -87,7 +87,11 @@ func previewUninstall(w io.Writer, plan install.NativeUninstallPlan, userHome st
 		}
 		sections = append(sections, clistyle.ListSection{Title: "keep", Count: &count, Rows: kept})
 	}
-	return clistyle.WriteList(w, outputTerminal(w), sections)
+	if err := clistyle.WriteList(w, outputTerminal(w), sections); err != nil || flavor.NativeCompatible {
+		return err
+	}
+	// The isolated flavor plans nothing outside its own prefix and data root.
+	return clistyle.WriteHint(w, outputTerminal(w), "provider hooks, skills and other integrations belong to the native tmt installation and are untouched")
 }
 
 type uninstallReport struct {

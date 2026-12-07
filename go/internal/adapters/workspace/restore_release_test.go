@@ -10,9 +10,8 @@ import (
 // The five window-size release rows of native tmux/workspace_restore/tests.rs
 // (:658, :696, :712, :741, :752), on the one function that owns the release.
 // Native scripts tmux; here the release itself is the scripted step. The
-// command sent is pinned in adapters/tmux: Go's release also requires the
-// window's `window-size` to still be `manual`, a recorded divergence (PORTING
-// CLI-34), where native sends the unset with no condition of its own.
+// command sent is pinned in adapters/tmux: native's one unset, fenced on the
+// server alone (decided by Ben, 2026-12-07: per native).
 func TestRestoreReleasesTheWindowSizeOverrideOnEveryExitPath(t *testing.T) {
 	layout := errors.New("the server no longer matches")
 	resize := errors.New("resize-window failed")
