@@ -121,18 +121,26 @@ func RunSpec(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error)
 // test's helper can break by being run by name does not hold by memory
 // (2026-12-07: a test run by name ended in an uninstall).
 //
-// The rule is "a row that can write a provider directory or settings", read
-// from the words alone: install, uninstall and setup as the first operand,
-// except a setup that only reads (--status) and any of them asked for its
-// help; `extension install` with --skills; the three internal workers that
-// install, refresh skills or upgrade extensions; and the skill writers. Today
-// those are the API operations `api skills.install` and `api skills.remove`
-// (`api skills.list` only reads and passes). Neither CLI has a `skills`
-// command; `skills install`, `uninstall`, `rm` or `remove` would count if one
-// appeared.
+// The rule goes by effect, not by name: a row that can write or remove
+// anything in a provider directory or its settings. Read from the words alone:
+//   - install, uninstall, setup and upgrade (or update) as the first operand,
+//     except a setup that only reads (--status);
+//   - `extension rm` (or uninstall), which removes the skill links the
+//     extension owns; `extension upgrade` (or update), which settles them
+//     again; and `extension install` with --skills. Without --skills it
+//     passes: native settles skills with the Skip intent, which lists the
+//     release's skills and returns before it finds any provider root
+//     (tmt-cli extension_install_command/skills.rs settle_publication), and
+//     Go only prints the hint to publish them;
+//   - the internal workers that install, refresh skills or upgrade extensions;
+//   - the skill writers of the API, `api skills.install` and
+//     `api skills.remove` (`api skills.list` only reads). Neither CLI has a
+//     `skills` command; `skills install`, `uninstall`, `rm` or `remove` would
+//     count if one appeared.
+//
+// Any of them asked only for its help passes.
 //
 // What the words cannot show, and so still rests on the rule:
-//   - an extension install of a release that carries skills, without --skills;
 //   - a row a test drives in process, or types into a pane or a shell script,
 //     which never reaches this function as argv;
 //   - a row whose command follows an option's value: the first operand is the
@@ -143,8 +151,8 @@ func RunSpec(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error)
 //     runner or a pane that never shows its argv here;
 //   - an API operation named in a frame on standard input (`api` alone or
 //     `api --session`) rather than as the operand;
-//   - what a command that passes starts by itself: `upgrade` runs the refresh
-//     workers through the product, not through this package.
+//   - what a command starts by itself: the product, not this package,
+//     launches the workers of an upgrade.
 //
 // GITHUB_ACTIONS is read from the test process. A test binary that a test
 // re-executes with a private environment does not have it, so a hosted-only
@@ -170,7 +178,7 @@ func hostedOnlyRow(argv []string) string {
 	switch first := operands[0]; first {
 	case "__native-install", "__native-refresh-skills", "__native-upgrade-extensions":
 		return first
-	case "install", "uninstall":
+	case "install", "uninstall", "upgrade", "update":
 		if !help {
 			return first
 		}
@@ -179,8 +187,16 @@ func hostedOnlyRow(argv []string) string {
 			return first
 		}
 	case "extension":
-		if len(operands) == 2 && operands[1] == "install" && skills && !help {
-			return "extension install --skills"
+		if len(operands) < 2 || help {
+			break
+		}
+		switch second := operands[1]; second {
+		case "rm", "uninstall", "upgrade", "update":
+			return "extension " + second
+		case "install":
+			if skills {
+				return "extension install --skills"
+			}
 		}
 	case "api":
 		if len(operands) == 2 && (operands[1] == "skills.install" || operands[1] == "skills.remove") && !help {
