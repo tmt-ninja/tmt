@@ -89,7 +89,12 @@ function plan(discovery, shard) {
     const byFile = new Set(paths);
     return [...cases.keys()].filter((identity) => byFile.has(JSON.parse(identity)[0])).sort();
   });
-  requireShape(selected.every((items, index) => items.length === counts[index]), 'Acceptance case counts drifted');
+  const foundCounts = selected.map((items) => items.length);
+  requireShape(
+    foundCounts.every((count, index) => count === counts[index]),
+    'Acceptance counts changed to ' + foundCounts.join('/') +
+      '. Inspect the Playwright discovery list, then update counts in go/scripts/colab-parity-identities.mjs.'
+  );
   requireShape(cases.has(declaredSkip), 'The exact declared acceptance skip was not discovered');
   requireShape(selected[shard - 1], 'Invalid acceptance shard');
   return selected[shard - 1];
