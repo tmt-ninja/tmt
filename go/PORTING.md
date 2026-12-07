@@ -638,8 +638,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       only on no_agent/not_ready, ended by a stop, a named agent, a lost
       binding or a dead owner or child; finish within 3 s reports only a
       cleanup failure). The TestAgentNaming* rows port native
-      agent_name/tests.rs. Open: the caller workspace event (CLI-34), and a
-      live pair on a herdr fixture that declares name-agent.
+      agent_name/tests.rs. Open: the caller workspace event (CLI-34). The
+      live naming pair is TestRunInHerdrPaneMatchesNative 'named' (go-3,
+      12-07: no host, a fixture declaring name-agent with no agent name;
+      the one name-agent request is compared), to tick once green.
     - [x] `tmt run --host tmux NAME AGENT` inside a herdr pane: native
       run_command run_observed refuses an explicit host other than the
       caller's elected host ("The caller is not in the requested tmux host;

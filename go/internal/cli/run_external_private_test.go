@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +58,10 @@ clear)
   printf null > "$d/marker"
   printf '%s\n' '{"ok":{"cleared":true}}'
   exit ;;
+name-agent)
+  printf '%s' "$request" > "$d/name-agent.request"
+  printf '%s\n' '{"ok":{}}'
+  exit ;;
 esac
 cat "$d/$op"
 `
@@ -83,15 +89,22 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 	}
 	// "explicit" names --host herdr; "elected" names no host, so native
 	// Host::for_caller elects the caller's herdr pane (run_observed).
-	for _, mode := range []string{"explicit", "elected"} {
-		host := map[string]string{"explicit": "--host herdr", "elected": ""}[mode]
+	// "named" is an elected run on a driver that declares name-agent while
+	// the pane reports no agent name: native run_command/agent_name.rs names
+	// the agent after admission (first attempt 1 s later), once.
+	for _, mode := range []string{"explicit", "elected", "named"} {
+		host := map[string]string{"explicit": "--host herdr", "elected": "", "named": ""}[mode]
+		marker := map[string]herdrMarkerMode{"explicit": herdrStaleMarker, "elected": herdrPlainMarker, "named": herdrNamingMarker}[mode]
 		results := map[string]string{}
 		for _, rt := range runtimes {
-			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host, herdrClaudeLaunch, mode == "explicit")
+			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host, herdrClaudeLaunch, marker)
 			t.Logf("%s %s: %s", rt.name, mode, results[rt.name])
 		}
-		for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
-			"final=herdr/herdr-1/Member/ended"} {
+		parts := []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member", "final=herdr/herdr-1/Member/ended"}
+		if mode == "named" {
+			parts = append(parts, `named={"bindingId":"<id>","name":"Member","paneId":"herdr-1","panePid":"<pid>","socket":"<world>/herdr.sock"}`)
+		}
+		for _, part := range parts {
 			if !strings.Contains(results["go"], part) {
 				t.Fatalf("Go run in herdr (%s) = %s; missing %q", mode, results["go"], part)
 			}
@@ -146,7 +159,7 @@ func TestRunPlainProgramInHerdrPaneMatchesNative(t *testing.T) {
 	} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
-			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--host herdr", row.launch, false)
+			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--host herdr", row.launch, herdrPlainMarker)
 			t.Logf("%s %s: %s", rt.name, row.name, results[rt.name])
 		}
 		for _, part := range row.want {
@@ -160,8 +173,21 @@ func TestRunPlainProgramInHerdrPaneMatchesNative(t *testing.T) {
 	}
 }
 
-func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string, launch herdrLaunch, staleMarker bool) string {
+// herdrMarkerMode is how the fixture herdr host treats the run's marker and
+// naming: plain declares no name-agent; stale declares it, leaves the first
+// publish stale and reports an agent name; naming declares it and reports
+// none, so the run names the agent.
+type herdrMarkerMode uint8
+
+const (
+	herdrPlainMarker herdrMarkerMode = iota
+	herdrStaleMarker
+	herdrNamingMarker
+)
+
+func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string, launch herdrLaunch, mode herdrMarkerMode) string {
 	t.Helper()
+	staleMarker := mode == herdrStaleMarker
 	world, err := os.MkdirTemp("/tmp", "g2-hr-")
 	if err != nil {
 		t.Fatal(err)
@@ -224,6 +250,8 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 	writeFile("marker", "null")
 	if staleMarker {
 		writeFile("stale-first-publish", "")
+	}
+	if mode != herdrPlainMarker {
 		capabilities, err := os.ReadFile(filepath.Join(world, "capabilities"))
 		if err != nil {
 			t.Fatal(err)
@@ -329,13 +357,33 @@ while [ ! -f done ]; do sleep 0.05; done`
 	if strings.Contains(string(marker), `"name":"`+name+`"`) {
 		markerName = name
 	}
+	named := ""
+	if mode == herdrNamingMarker {
+		// The request names the run's private socket, binding and pane
+		// process; compare it with sorted keys.
+		waitFor("agent naming", func() bool { return exists("name-agent.request") })
+		data, err := os.ReadFile(filepath.Join(world, "name-agent.request"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var request map[string]any
+		if err := json.Unmarshal(data, &request); err != nil {
+			t.Fatalf("name-agent request %q: %v", data, err)
+		}
+		if _, ok := request["panePid"]; ok {
+			request["panePid"] = "<pid>"
+		}
+		sorted, _ := json.Marshal(request)
+		named = " named=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).
+			ReplaceAllString(strings.ReplaceAll(string(sorted), world, "<world>"), "<id>")
+	}
 	if launch.running {
 		server.Run("send-keys", "-t", pane, "-l", "exit")
 		server.Run("send-keys", "-t", pane, "Enter")
 	}
 	waitFor("run exit", func() bool { return exists("status") })
 	status, _ := os.ReadFile(filepath.Join(world, "status"))
-	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root)
+	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root) + named
 }
 
 func herdrBindingRow(t *testing.T, ctx context.Context, root home.Root) string {
