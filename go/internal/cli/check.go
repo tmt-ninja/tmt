@@ -146,29 +146,85 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if binding.Server.Host == "pty" {
 		return app.checkPTYMember(ctx, root, target, *identity, *binding, lines, flush, pin)
 	}
+	return app.checkTmuxMember(ctx, root, target, *identity, *binding, lines, flush, pin)
+}
+
+// checkTmuxMember is native check_command.rs for a name bound on a tmux
+// server: target.rs resolve_identity takes one scoped snapshot of the
+// binding's pane and reconciles the binding against it in one write
+// (binding/observation.rs current_identity_presence, reconcile_observed).
+// A pane, server process or marker that no longer matches detaches the
+// binding or retires a temporary identity, and the name is then not found.
+//
+// The write has native's guard and no other: the scoped list succeeded on
+// the recorded socket (the probe is Live) and the row is unchanged when
+// reconcileTargetEntry reads it again. A failed or inconclusive observation
+// writes nothing and stays the endpoint failure; so does a dead server,
+// which native reaches as a failed command on this path, not as a loss.
+func (app application) checkTmuxMember(ctx context.Context, root home.Root, target string, identity core.Identity,
+	binding core.Binding, lines uint64, flush *time.Duration, pin *string,
+) output.Report {
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
-	if app.caller.probe == nil || binding.Server.Host != "tmux" {
+	if app.caller.probe == nil {
 		return checkEndpointFailure()
 	}
 	probe, err := app.caller.probe(ctx, pane)
-	if err != nil || probe.State != core.EndpointProbeLive {
+	if err != nil {
 		return checkEndpointFailure()
 	}
-	state, observed := core.EvaluateBinding(*identity, binding, probe)
-	if pinned {
-		fresh, failure := app.pinnedRecheck(ctx, identity.ID, expected, binding)
-		if failure != nil {
-			return failure
+	if probe.State != core.EndpointProbeLive {
+		// The pane's own probe cannot tell an absent pane from evidence it
+		// could not read. Only a listing that answered without the pane
+		// proves the loss.
+		if probe = app.listedWithoutPane(ctx, identity, binding); probe.State != core.EndpointProbeLive {
+			return checkEndpointFailure()
 		}
-		identity = fresh
 	}
-	if state != core.BindingActive || observed == nil || binding.PaneIncarnation != nil && observed.Incarnation == nil {
-		return inactiveCheckTarget(target)
+	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	if err != nil {
+		return checkIdentityFailure(err)
 	}
-	if failure := app.flushBeforeCheck(ctx, root, *identity, *binding, pane, flush); failure != nil {
+	pinnedIdentity, failure := app.pinnedReconciled(ctx, identity.ID, reconciled, pin)
+	if failure != nil {
 		return failure
 	}
-	return app.captureCheck(ctx, target, pane, lines, identity)
+	if reconciled.entry.identity == nil {
+		return identityMissing(target)
+	}
+	current := reconciled.entry.binding
+	if reconciled.state != core.BindingActive || current == nil {
+		return inactiveCheckTarget(target)
+	}
+	if _, observed := core.EvaluateBinding(*pinnedIdentity, current, probe); observed == nil ||
+		current.PaneIncarnation != nil && observed.Incarnation == nil {
+		return inactiveCheckTarget(target)
+	}
+	if failure := app.flushBeforeCheck(ctx, root, *pinnedIdentity, *current, pane, flush); failure != nil {
+		return failure
+	}
+	return app.captureCheck(ctx, target, pane, lines, pinnedIdentity)
+}
+
+// listedWithoutPane observes the recorded server for the binding's pane and
+// returns the observation only when it proves the loss: the server answered
+// and the binding is lost against it. Dead, Unknown and a pane that is
+// still listed return no observation.
+func (app application) listedWithoutPane(ctx context.Context, identity core.Identity, binding core.Binding) core.EndpointProbe {
+	if app.tmux == nil {
+		return core.EndpointProbe{}
+	}
+	client, err := app.tmux()
+	if err != nil {
+		return core.EndpointProbe{}
+	}
+	probe, err := client.ProbeBindings(ctx, binding.Server, []string{binding.PaneID})
+	if err != nil || probe.State != core.EndpointProbeLive {
+		return core.EndpointProbe{}
+	}
+	if state, _ := core.EvaluateBinding(identity, &binding, probe); state != core.BindingEndpointLost {
+		return core.EndpointProbe{}
+	}
+	return probe
 }
 
 // pinnedRecheck is native target.rs resolve_capture's pin after presence:

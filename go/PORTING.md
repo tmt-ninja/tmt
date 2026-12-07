@@ -2028,6 +2028,33 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `whoami` refusal matched after normalizing fixture UUIDs and paths.
     No production paths or board fixtures were changed.
 
+- [x] `check <name>` of a member bound on tmux reconciles like native
+  (go-2; `cli/check.go` checkTmuxMember; native `target.rs`
+  resolve_identity, `binding/observation.rs` current_identity_presence
+  :277-325 and reconcile :124-159). A scoped listing that answers without
+  the pane, or with a pane that is another process or has no marker of
+  the binding, detaches the binding or retires a lost temporary identity,
+  and the name is NAME_NOT_FOUND (exit 3, "is not active" or "was not
+  found"); before, Go answered RECONCILIATION_FAILED for an absent pane
+  and wrote nothing. The write needs a Live observation of the recorded
+  server and the unchanged row (`reconcileTargetEntry`); Unknown and Dead
+  keep the endpoint failure. Pinned by
+  TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative and the pair
+  TestCheckOfAGonePaneMatchesNative.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: a pane that is still listed but whose process Go cannot observe
+    as alive. Native's read path does not observe the process (`tmux/
+    evidence.rs` parse_snapshot :138-139 leaves the incarnation unset, and
+    `Host::for_server` carries no discovery fence), so it finds the binding
+    Active by pane PID and marker and captures. Go's ProbeBinding observes
+    the process (`adapters/tmux/binding.go` :69-75) and `check` refuses
+    with RECONCILIATION_FAILED. The Go guard keeps a capture from a pane
+    whose recorded process has ended. Open read: the seven other callers
+    of the same probe (`send_now.go`, `api_dispatch.go`,
+    `run_foreground.go`, `talk_recovery.go`, `hook_agy.go`,
+    `hook_codex_shared.go` twice) are not compared with native for an
+    absent pane or unreadable evidence; they are unchanged here.
+
 ## go-3 (cli, output)
 
 - [x] `CLI-01` Complete resume with the remaining drivers, move, fresh start in tmux, and driver switching. Direct provider presence refuses only proved missing or unreadable transcripts before binding and respects retry and wrapper bypass. Saved presets with an exec-in-place launcher replay the pinned command and settings. Generic wrapper descendants receive no runtime admission.
