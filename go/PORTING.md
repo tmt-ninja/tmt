@@ -2410,12 +2410,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   runtime is gone is queued offline (exit 0, "offline": true,
   recipient_recovery as the suggestion), where Go refuses with
   unverified_delivery; that pair row returns with it, and
-  unverified_delivery has no both-arm row until then. Open: recipient
-  resolution at preparation (target.rs :135-197: reconcile, then
-  recipient_failure for an endpoint error), so an unreachable server is
-  refused before the store; the two multi-server.e2e "fails closed with
-  bounded probing" rows stay unselected until this and check's half
-  (go-2) are in. Paused, Ended and Unavailable are still decided at send
+  unverified_delivery has no both-arm row until then. Ported: recipient
+  resolution at preparation for a named tmux member (target.rs
+  :135-197): `resolveTalkRecipient` refuses a server that could not be
+  observed with `recipientEndpointFailure` before the store, and
+  reconciles a live pane, which touches an active binding. The two
+  multi-server.e2e "fails closed with bounded probing" rows stay
+  unselected until check's half (go-2) is in. Paused, Ended and Unavailable are still decided at send
   time. Known differences, both in the safe direction or older than
   this item: (1) an external binding that records a plain program is
   refused with RECIPIENT_NOT_AGENT at send time without a presence
@@ -2426,8 +2427,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   talk to a name too (preparation.rs :52-71) and exempts only the
   NotAgent refusal; Go skips the step for passthrough, so its offline
   answer and the recovery inside status are not applied there.
+  (3) A dead server whose socket file is still there: native's probe is
+  Dead on ESRCH for the recorded PID alone (tmux/mod.rs probe_death), so
+  status says Gone and the talk is queued offline; Go's
+  absentRecordedServer also needs the socket file gone, so its listing
+  returns the command's error and talk refuses at preparation with
+  RECONCILIATION_FAILED and the Restore access suggestion, nothing
+  stored. Before this item it refused at send time. Ben decides
+  absentRecordedServer's extra condition at the gap review.
+  tmux call count for a named talk (owner: core-opus; native's counts
+  bind, Ben 12-05). Read from source, scoped `list-panes -a` at
+  preparation, native / Go: ready member 3 / 3 (2 without a recorded
+  runtime, 1 without a pane incarnation); pane gone 1 / up to 3; server
+  unreachable 2 / up to 3. Native: delivery::status probes twice when
+  present and target::resolve snapshots once; a failed list-panes in
+  status is Unknown or Dead, not an error, and the endpoint error comes
+  from resolve's snapshot. Go: recoverTalkRuntime, observeTalkRuntimeOffline
+  and one listing that resolution reuses.
   `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
+- [ ] Named talk tmux calls above native (core-opus, open). Pane gone:
+  Go up to 3 scoped list-panes, native 1. Server unreachable: Go up to
+  3, native 2. Both come from recoverTalkRuntime and
+  observeTalkRuntimeOffline probing before the listing; one probe
+  serving all three steps is to be scoped with core-codex.
 - [ ] Channel evidence detail edges (open, low). The details are native's
   texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
   native uses {:?}: they agree for ordinary paths and IDs, not for
