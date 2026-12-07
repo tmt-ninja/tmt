@@ -293,7 +293,8 @@ func (s *publicationStore) admitCapture(process core.ProcessIncarnation, nowMs u
 	data, err := readBoundedWorkspaceFile(s.directory, captureAttemptFile, 2048, errCaptureAttempt)
 	if err == nil {
 		var previous captureAttempt
-		if json.Unmarshal(data, &previous, json.RejectUnknownMembers(true)) != nil ||
+		data, err = editableDocument(data, errCaptureAttempt)
+		if err != nil || json.Unmarshal(data, &previous, json.RejectUnknownMembers(true)) != nil ||
 			previous.Version != 1 || previous.AttemptedMs == nil || !core.ValidJSSafeInteger(*previous.AttemptedMs) ||
 			!validSnapshotProcess(core.ProcessIncarnation{PID: previous.PID, StartIdentity: previous.Start}) {
 			return false, errCaptureAttempt

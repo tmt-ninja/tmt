@@ -213,3 +213,46 @@ func TestWorkspaceInventoryBoundsManualNamesAndForeignFiles(t *testing.T) {
 		})
 	}
 }
+
+// Native workspace/wire.rs:137 reads a snapshot through json_document::parse:
+// a whole number written as a float or with an exponent is that integer, and a
+// fraction or a value outside binary64 is still refused.
+func TestSnapshotReadsNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
+	body := string(snapshotFixture(t, "/tmp/example/socket", 1, 1))
+	plain, err := DecodeSnapshot([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := func(pairs ...string) string {
+		t.Helper()
+		text := body
+		for i := 0; i < len(pairs); i += 2 {
+			if !strings.Contains(text, pairs[i]) {
+				t.Fatalf("fixture has no %s", pairs[i])
+			}
+			text = strings.Replace(text, pairs[i], pairs[i+1], 1)
+		}
+		return text
+	}
+	whole := replace(`"version":1`, `"version":1.0`, `"capturedAtMs":1`, `"capturedAtMs":1e0`,
+		`"pid":20`, `"pid":2e1`, `"width":80`, `"width":8.0e1`)
+	got, err := DecodeSnapshot([]byte(whole))
+	if err != nil || !reflect.DeepEqual(got, plain) {
+		t.Fatalf("float-form integers = %+v, %v; want %+v", got, err, plain)
+	}
+	for _, refused := range []string{
+		replace(`"version":1`, `"version":1.5`),
+		replace(`"capturedAtMs":1`, `"capturedAtMs":1e400`),
+		replace(`"pid":20`, `"pid":2.5e0`),
+		replace(`"width":80`, `"width":-8.0e1`),
+		replace(`"capturedAtMs":1`, `"capturedAtMs":9007199254740993`),
+		// Trailing text after the document is not hidden by the number pass.
+		body + "!",
+		body + " tru",
+		body + "{}",
+	} {
+		if _, err := DecodeSnapshot([]byte(refused)); err == nil {
+			t.Errorf("accepted %s", refused)
+		}
+	}
+}

@@ -363,6 +363,40 @@ func TestBindingRowDistinguishesEmptyAndMalformedMarker(t *testing.T) {
 	}
 }
 
+// Native tmux/binding.rs:85, :370 and metadata.rs:5 read pane metadata through
+// json_document::parse: a whole number written as a float or with an exponent
+// is that integer; a fraction or a value outside binary64 is no marker.
+func TestBindingMarkerReadsNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
+	marker := `{"name":"member","canonicalName":"member","identityId":"i","bindingId":"b","serverId":"s","panePid":10}`
+	plain := bindingMarker(`{"version":1,"globalIdentity":` + marker + `}`)
+	if plain == nil {
+		t.Fatal("plain marker refused")
+	}
+	for _, input := range []string{
+		`{"version":1.0,"globalIdentity":` + marker + `}`,
+		`{"version":1e0,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":1e1`, 1) + `}`,
+		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":10.0`, 1) + `}`,
+	} {
+		if got := bindingMarker(input); got == nil || *got != *plain {
+			t.Errorf("bindingMarker(%s) = %+v, want %+v", input, got, plain)
+		}
+	}
+	for _, input := range []string{
+		`{"version":1.5,"globalIdentity":` + marker + `}`,
+		`{"version":1e400,"globalIdentity":` + marker + `}`,
+		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":10.5`, 1) + `}`,
+		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":-1e1`, 1) + `}`,
+		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":9007199254740993`, 1) + `}`,
+		// Trailing text after the document is not hidden by the number pass.
+		`{"version":1.0,"globalIdentity":` + marker + `}!`,
+		`{"version":1.0,"globalIdentity":` + marker + `} tru`,
+	} {
+		if got := bindingMarker(input); got != nil {
+			t.Errorf("bindingMarker(%s) = %+v, want none", input, got)
+		}
+	}
+}
+
 func TestBindingMarkerRejectsAmbiguousJSON(t *testing.T) {
 	marker := `{"name":"member","canonicalName":"member","identityId":"i","bindingId":"b","serverId":"s","panePid":10}`
 	if got := bindingMarker(`{"version":1,"globalIdentity":` + marker + `}`); got == nil || got.PanePID != 10 {

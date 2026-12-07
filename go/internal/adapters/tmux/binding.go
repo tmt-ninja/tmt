@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/jsondocument"
 	"io"
 	"math"
 	"os"
@@ -343,7 +344,7 @@ func serverID(id string) bool {
 }
 
 func bindingMarker(text string) *core.BindingMarker {
-	doc := uniqueObject([]byte(text))
+	doc := paneMetadata(text)
 	var version uint64
 	if json.Unmarshal(doc["version"], &version) != nil || version != 1 {
 		return nil
@@ -363,6 +364,17 @@ func bindingMarker(text string) *core.BindingMarker {
 		Name: core.Name(name), CanonicalName: canonical, IdentityID: core.IdentityID(identity),
 		BindingID: core.BindingID(binding), ServerID: server, PanePID: pid,
 	}
+}
+
+// paneMetadata is native json_document::parse for the pane metadata option
+// (tmux/binding.rs:85, :163, :370, discovery.rs:145, metadata.rs:5): numbers
+// read as JavaScript reads them, so "version":1.0 is version 1. Text that is
+// not a JSON document keeps its own refusal below.
+func paneMetadata(text string) map[string]json.RawMessage {
+	if normalized, err := jsondocument.Normalize([]byte(text)); err == nil {
+		return uniqueObject(normalized)
+	}
+	return uniqueObject([]byte(text))
 }
 
 func uniqueObject(data []byte) map[string]json.RawMessage {
