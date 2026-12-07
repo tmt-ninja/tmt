@@ -2208,32 +2208,36 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     oversized external fallback, and independent Claude/Codex prompt expansion.
   - [x] Named non-tmux idle flush permits an absent owner and a live runtime on an ended or legacy unknown/ended row after a complete chain proves pane ancestry, per native `process/runtime.rs:153–196`. The idle claim compares the unchanged saved row, and the separate Stop fence still requires a running row and recorded owner.
   - [x] Named non-tmux idle readiness and its claim fence use decoded, exact remembered activity regardless of usage staleness or resume-pending, following native `digest.rs:625–655`. Token estimates keep usage freshness. The existing tmux reader and Stop fence keep their prior admission.
-- [ ] Talk failure texts, part II (core-opus). Done in part I:
-  `talkReport.failure` is native Correlation::error (no suggestion);
-  `inspection` has native's three forms (unbound, inbox, live) and
-  `recipientRecovery` both; `stateFailure` is state_error (:191-238,
-  REQUEST_WITHDRAWN included); `interrupted` and the timeout forms are
-  observation.rs's; hostTalkRefusal's suggestions end in inspection(); a
-  named Uncertain outcome is :550-561 ("Recipient delivery did not
-  complete; inspect the retained request.", no suggestion); a generic
-  live failure is unverified_delivery. Pair
-  `TestTalkToExternalHostTargetMatchesNative` compares the whole failure
-  document for an unreadable enrollment, a refused member and an unbound
-  timeout; `TestTalkFailuresUseNativeInspectionForms` pins the inbox
-  form, interrupted, state and uncertain-timeout literals, which no
-  private fixture reaches as a failure (a Digest-held or bound-offline
-  talk returns queued). Open, each still on `goObserverFailure` (Go's
-  suggestion) until its native outcome is traced: talk_live.go "The
-  recipient's binding changed before delivery…" (two sites), "The request
-  no longer has a verified attempt", "Could not verify delivery state."
-  (native's literal at talk_command.rs :432-438 is an uncorrelated
-  storage_access failure), the readiness refusal passed through before
-  paste, and talk.go CLEANUP_ERROR on a failed wait release (native
-  finish_wait is state_error(error, true); CLEANUP_ERROR is storage
-  close, :688-700). Also open: `talkFailure(err)` in the wake-claim path
-  ("Could not complete the request operation.") where native is
-  state_error(error, false), and TS `talk-interruption.test.ts` has no
-  go.yml row.
+- [x] Talk failure texts (core-opus). Every talk failure is built by a
+  native-shaped constructor in talk.go/talk_live.go: `talkReport.failure`
+  (Correlation::error, no suggestion), `inspection` (three forms),
+  `recipientRecovery`, `stateFailure` (state_error :191-238),
+  `interrupted`, the timeout forms, `talkChannelFailure`
+  (ChannelUnavailable and unverified_delivery), `paneRouteFailure`
+  (Delivery::Transport :536-551, for a pane or a named recipient) and
+  `hostTalkRefusal`. Go's own sentences are gone: a changed binding or a
+  lost claim is not eligible for the wake, so Delivery::Unavailable
+  (:402-404, :446); a store error, a failed reply-capture start
+  (:412-413), a failed wait release (:639-641) and the wake-claim errors
+  are state_error; the tmux readiness refusals take NotAgent,
+  AwaitingApproval or Unavailable. `sendNowChannel` keeps the channel
+  fault (route_harness, window Mismatch, requires_channel Inactive).
+  Failure JSON keeps native document()'s key order. Pairs must compare
+  the whole failure document: `TestTalkToExternalHostTargetMatchesNative`
+  does for five rows, and a parsed-map projection there had hidden a key
+  order difference and a deliveryState read from the wrong level, so a
+  reviewer checks any other pair for the same projection.
+  `TestTalkFailuresUseNativeInspectionForms` pins the literals no
+  private fixture reaches as a failure; TS `talk-interruption.test.ts`
+  (4 rows) is selected.
+- [ ] Talk preparation refusals (unowned, found by the pair fixture).
+  Native delivery::status (delivery.rs :340-392) answers NotAgent for a
+  present binding with a plain program on every host, and talk refuses
+  before storing a request (preparation.rs :62-66, not_agent :468-479).
+  Go has no preparation refusal: tmux refuses after the request is
+  stored, and an external host's member with plain_program set is sent
+  to. `Prepare` errors still use `talkFailure`'s generic sentence where
+  native is state_error(error, false) (:332).
 - [x] `CLI-15` Removed with native's Remote relay (#7263, Step 0): `talk --remote`, its
   parse rules and `adapters/remotemsg` are gone; `--remote` is an unexpected argument.
 - [x] `CLI-16` Scope `talk --room` to the selected member and recheck membership in the request writer.

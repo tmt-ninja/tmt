@@ -970,6 +970,35 @@ func TestTalkFailuresUseNativeInspectionForms(t *testing.T) {
 		withdrawn.Status != 5 || withdrawn.Request.DeliveryState != "withdrawn" || withdrawn.Suggestion != "" {
 		t.Fatalf("withdrawn = %+v", withdrawn)
 	}
+	// Native outcomes for a recipient that cannot take input
+	// (talk_command.rs :99-115, :468-535): its sentence, then the retry
+	// prefix and the inspection.
+	named := talkReport{RequestID: id, Target: "worker", Pane: "%1"}
+	worker := core.Identity{Name: "Worker"}
+	plain := core.Binding{Session: core.BindingSessionState{PlainProgram: new("bash")}}
+	for _, tc := range []struct{ code, message, suggestion, state string }{
+		{"RECIPIENT_NOT_AGENT", "Worker is running a plain program (bash), not an AI agent; a message pasted there would run as a command. Nothing was sent.",
+			"Nothing was pasted; the request stays queued until an AI agent binds there. " + liveText, ""},
+		{"DELIVERY_AWAITING_APPROVAL", "Worker is waiting on its user; nothing was sent.",
+			"Retry after it continues; the request stays queued. " + liveText, ""},
+		{"RECONCILIATION_FAILED", "Recipient readiness could not be verified; the request was not delivered live and stays queued.",
+			"The recipient must pull with " + bin + " inbox --identity worker --json. In the recipient's pane, start a new turn or session, or run " +
+				bin + " resume worker there to repair live delivery. " + liveText, "not_delivered"},
+	} {
+		got := hostTalkRefusal(&named, worker, plain, tc.code)
+		code := tc.code
+		if tc.state != "" {
+			code = "DELIVERY_PREPARATION_FAILED"
+		}
+		if got.Code != code || got.Message != tc.message || got.Suggestion != tc.suggestion || got.Request.DeliveryState != tc.state {
+			t.Fatalf("%s refusal = %+v", tc.code, got)
+		}
+	}
+	// A failed wait release is state_error(error, true), never CLEANUP_ERROR.
+	if released := live.requestFailure(root, errors.New("fixture"), true); released.Code != "REQUEST_STATE_ERROR" ||
+		released.Message != "Request state failed after transport; delivery may have occurred." {
+		t.Fatalf("release failure = %+v", released)
+	}
 	expired := time.Now().Add(-time.Second)
 	uncertain := live
 	uncertain.DeliveryState = "uncertain"
