@@ -160,6 +160,29 @@ func TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize(t *testing.T) {
 	}
 }
 
+// Native tmux/workspace_restore/tests.rs
+// commandless_user_window_guard_has_one_literal_final_cwd_word (:512): every
+// word of a guarded command, saved names and directories included, reaches
+// tmux as one double-quoted word of octal bytes, so a quote, `$`, `;`, `#` or
+// newline in saved data is never syntax. The expected text is native's own.
+func TestWorkspaceRestoreCommandQuotesEverySavedWordAsLiteralBytes(t *testing.T) {
+	got := restoreCommand([]string{"new-window", "-d", "-t", "$2:0", "-n", "literal;$name", "-c", "/tmp/'$cwd\n;"})
+	want := `"\156\145\167\055\167\151\156\144\157\167" "\055\144" "\055\164" "\044\062\072\060" "\055\156" "\154\151\164\145\162\141\154\073\044\156\141\155\145" "\055\143" "\057\164\155\160\057\047\044\143\167\144\012\073"`
+	if got != want {
+		t.Fatalf("command = %s, want %s", got, want)
+	}
+	// tests.rs:4 nested_command_quotes_literal_bytes_without_expanding_saved_data.
+	encoded := restoreCommand([]string{"'\"$HOME;#(touch /tmp/no)\n\\日本"})
+	for _, syntax := range []string{"$HOME", "#(", "\n", ";", "'"} {
+		if strings.Contains(encoded, syntax) {
+			t.Fatalf("encoded word %s still carries %q", encoded, syntax)
+		}
+	}
+	if got := restoreFormatLiteral("#(test)#{pid}"); got != "##(test)##{pid}" {
+		t.Fatalf("format literal = %q", got)
+	}
+}
+
 func TestWorkspaceRestoreBootstrapsOnlyAbsentPrivateSocket(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
