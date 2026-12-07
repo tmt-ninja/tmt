@@ -2,9 +2,10 @@
 .tmt-ui-chip[data-action-label] {
   border-radius: var(--tmt-ui-radius-pill);
 }
-/* Let the chip flex within the editor's width-limited decorator host. */
+/* Bound the decorator as well as the chip, including in a standalone rich control. */
 .tmt-rich-input-chip-host:has(> .tmt-ui-chip[data-action-label]) {
   display: inline-flex;
+  max-inline-size: 100%;
 }
 .tmt-ui-chip[data-action-label] > .tmt-ui-icon-action {
   flex: none;
