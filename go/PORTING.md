@@ -2161,10 +2161,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Native #7001 receipt-based `reply --quiet` uses the quiet final writer. `TestQuietReplySelectsQuietFinalWriter` pins exact input and the acknowledgement without a notice; the private dual-runtime replay check preserves the first final and its quiet marker in both replay orders.
   Native `talk_command.rs::deliver` settles an offline acceptance as unavailable after claiming its one-shot wake. Go uses the same wake owner as live named Talk and skips transport even if the pane reappears. `TestOfflineTalkSettlesItsClaimWithoutReadingForTransport` pins the exact generation. The unchanged offline timeout in `session-routing.e2e.test.ts` captured the original Go states `not_attempted/not_attempted` (wake/reply) and now matches native `unavailable/not_attempted`. It also verifies the timeout hint, observer cleanup, unread incoming item and no replay after binding. The offline timeout, detached callback and lost-observer cases passed together on main-native Rust and nativecompat Go in private sockets.
 - [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go. The remaining keyless tmux fallback uses native descriptor hook classes (`storage/requests/delivery.rs::can_report_idle`). A preferred driver with no hooks, or one with per-launch hooks and no owner, takes the same guarded full wake. The pair adds preferred Gemini, ownerless Pi and a preferred Claude refusal, with capture-only and single-delivery assertions. Hosted verification for these rows is pending.
-  An exact tmux %id selector now uses the valid TMUX socket without
-  requiring TMUX_PANE, matching target.rs::resolve and Host::for_target.
-  Indexed targets still require a complete locator, and a missing or
-  malformed TMUX never falls back to the default socket.
+  An exact tmux %id selector uses the valid TMUX socket without requiring
+  TMUX_PANE. An absent or empty TMUX allows one read-only default lookup.
+  Indexed targets still require a complete locator.
+  Open (go-1): direct %id check rejects a nonempty TMUX that fails
+  parseTmuxClaim before lookup. Native target.rs:95-113 and host.rs:644-658
+  select the explicit target with an ambient tmux client, whose socket
+  selection reads the path prefix independently of the claimed PID and
+  session. Keep ResolvePane's exact returned-socket check for a selected
+  socket and pin subsequent operations to the observed socket and pane.
   TestDirectCheckExactPaneUsesSocketWithoutCallerPane pins the target
   lookup and capture. Direct tmux selectors now read candidates for the
   exact pane and transport before the live probe, then reconcile only the
