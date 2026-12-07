@@ -507,16 +507,16 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 	return err == nil, err
 }
 
-func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (*uint64, error) {
+func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (ports.AgyToolActivityOutcome, error) {
 	binding := event.Target.Binding
 	paneActivity := event.Owner == nil && (binding.Server.Host == "pty" || externalAgyBinding(&binding))
 	if event.Runtime.PID == binding.PanePID && !paneActivity ||
 		event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
-		return nil, nil
+		return ports.AgyToolActivityOutcome{}, nil
 	}
 	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
 	if err != nil || state == nil || state.previous == nil || state.previous.Turn != nil {
-		return nil, err
+		return ports.AgyToolActivityOutcome{}, err
 	}
 	now, previous := event.ObservedAtMs, state.previous
 	phase := "working"
@@ -524,24 +524,24 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 		if previous.State == "waiting" {
 			// A repeated approval signal may still record a form for the
 			// existing period, without renewing its activity timestamp.
-			return &previous.SinceMs, nil
+			return ports.AgyToolActivityOutcome{WaitingSinceMs: &previous.SinceMs}, nil
 		}
 		if previous.State != "working" {
-			return nil, nil
+			return ports.AgyToolActivityOutcome{}, nil
 		}
 		phase = "waiting"
 	} else if previous.State != "waiting" {
-		return nil, nil
+		return ports.AgyToolActivityOutcome{}, nil
 	}
 	if now < previous.LastActivityMs {
-		return nil, nil
+		return ports.AgyToolActivityOutcome{}, nil
 	}
 	changed, err := r.writeAgyActivity(event.Target.Binding.IdentityID, state, launchActivity{
 		Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
 		State: phase, SinceMs: now, LastActivityMs: now,
 	}, event.Model)
 	if err == nil && changed && phase == "waiting" {
-		return &now, nil
+		return ports.AgyToolActivityOutcome{WaitingSinceMs: &now}, nil
 	}
-	return nil, err
+	return ports.AgyToolActivityOutcome{}, err
 }

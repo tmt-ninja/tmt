@@ -534,10 +534,11 @@ func testOwnedAgyActivityFence(t *testing.T, store *Storage, target func() ports
 	observeTool := func(event ports.AgyPreInvocationObservation, allowed bool) {
 		t.Helper()
 		writeBindingTest(t, store, func(tx ports.StoreTx) error {
-			got, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+			outcome, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
 				Target: event.Target, Owner: event.Owner, Runtime: event.Runtime, Session: event.Session,
 				Kind: ports.AgyApprovalPrompt, ObservedAtMs: event.ObservedAtMs,
 			})
+			got := outcome.WaitingSinceMs
 			if err != nil || (got != nil) != allowed || got != nil && *got != event.ObservedAtMs {
 				t.Fatalf("tool waiting period = %v, %v, allowed %t", got, err, allowed)
 			}

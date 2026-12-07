@@ -361,10 +361,11 @@ func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
 					}
 					before := noticeChanges(t, store)
 					writeBindingTest(t, store, func(tx ports.StoreTx) error {
-						period, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+						outcome, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
 							Target: *target, Runtime: *target.Binding.Session.Runtime, Owner: target.Binding.Session.LaunchOwner,
 							Session: capture.ProviderSession, Kind: ports.AgyApprovalPrompt, ObservedAtMs: capture.ObservedAtMs,
 						})
+						period := outcome.WaitingSinceMs
 						if err != nil || (period != nil) != tc.want || period != nil && *period != capture.ObservedAtMs {
 							t.Fatalf("tool waiting period = %v: %v, want accepted %t", period, err, tc.want)
 						}
@@ -690,7 +691,8 @@ func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
 	observe := func(event ports.AgyToolActivityObservation, want uint64) {
 		t.Helper()
 		writeBindingTest(t, store, func(tx ports.StoreTx) error {
-			got, err := tx.Bindings().ObserveAgyToolActivity(event)
+			outcome, err := tx.Bindings().ObserveAgyToolActivity(event)
+			got := outcome.WaitingSinceMs
 			if err != nil || want == 0 && got != nil || want != 0 && (got == nil || *got != want) {
 				t.Fatalf("waiting period = %v, want %d: %v", got, want, err)
 			}

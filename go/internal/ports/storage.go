@@ -117,7 +117,7 @@ type BindingRepo interface {
 	AdoptInitialSession(InitialSessionAdoption) (bool, error)
 	RecordAgyStartRefusal(AgyStartRefusalObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
-	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
+	ObserveAgyToolActivity(AgyToolActivityObservation) (AgyToolActivityOutcome, error)
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
 	ObservePiHook(PiHookObservation) (bool, error)
 	ObservePiActivity(PiActivityObservation) (bool, error)
@@ -338,6 +338,16 @@ type AgyToolActivityObservation struct {
 	Kind         AgyToolActivityKind
 	Model        *string
 	ObservedAtMs uint64
+}
+
+// AgyToolActivityOutcome is what one tool activity event did. Admitted says
+// the event belongs to the binding's current session and runtime, whether or
+// not it changed the recorded activity; an event for another session or
+// runtime is not admitted and is not an error. WaitingSinceMs is set only for
+// a current approval prompt, with the waiting period it shows in.
+type AgyToolActivityOutcome struct {
+	Admitted       bool
+	WaitingSinceMs *uint64
 }
 
 // PiHookTarget captures the binding and its current and retained preferences
