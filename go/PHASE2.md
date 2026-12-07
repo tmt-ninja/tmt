@@ -200,6 +200,9 @@ Core suites already fully on Go are omitted from this table.
 ## Go CI/CD (Ben 2026-12-07: part of the port, not after)
 
 Owner: tmt-go-lead (go.yml). Implementer: core-codex, reviewed by the lead.
+Second reviewer and design discussion partner (Ben 2026-12-07): core-agy, for
+the measurement and plan and for every go.yml change. core-agy reviews and
+comments only: it makes no commits and no edits.
 Runs alongside the remaining port; it does not wait for PORTING to empty.
 
 Measured 2026-12-07 (tmt-core-pm): go.yml median wall 14.7 min, p90 21.8; a
