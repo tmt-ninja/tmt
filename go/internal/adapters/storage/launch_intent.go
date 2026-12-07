@@ -197,12 +197,12 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	var step, reason *string
 	if admission.Observed == ports.LaunchStopped {
 		// Native record_stopped_launch (binding/session.rs:329-358) keeps
-		// the admitted key (resumed or lease session, never a staged one,
+		// the admitted key (the resumed session, never a staged one,
 		// admission.rs:168) and the owner for duplicate refusal, Unknown and
 		// without delivery. The observation is Admitted when the key learned
 		// a session, else Settled as a storage conflict (admission.rs:272-293).
 		runtimeState = "unknown"
-		if (intent.Resume == nil || intent.Resume.PendingAtMs == nil) && admission.LeaseSession == "" {
+		if intent.Resume == nil || intent.Resume.PendingAtMs == nil {
 			session = nil
 		}
 		// admission.rs:147-166: a staged session that names another thread
@@ -270,14 +270,11 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		if err != nil {
 			return nil, err
 		}
-	} else if admission.Observed == ports.LaunchStopped && intent.Resume == nil {
-		// Native remember_driver (admission.rs:246-247, :312-323):
-		// SessionPreferences::launched selects the driver, keeping its channel
-		// only while that driver stays selected.
-		var channel *bool
-		if err := r.one(`SELECT channel FROM identity_session_preferences
-			WHERE identity_id = ? AND preferred_harness = ?`, binding.IdentityID, intent.Driver).Scan(&channel); err != nil &&
-			!errors.Is(err, sql.ErrNoRows) {
+	} else if admission.Observed == ports.LaunchStopped {
+		// Native remember_driver (admission.rs:246-247, :312-323), fresh or
+		// resumed, after staged learning is dropped (:168).
+		channel, err := r.launchedChannel(binding.IdentityID, intent.Driver)
+		if err != nil {
 			return nil, err
 		}
 		if err := r.selectRememberedDriver(binding.IdentityID, intent.Driver, channel); err != nil {
@@ -343,8 +340,10 @@ func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original st
 }
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
+	// Stopped holds no lease: a channel proves its lease only from a running
+	// foreground, so the CLI keeps channel launches on the live loop.
 	if admission.Observed > ports.LaunchStopped || admission.Observed == ports.LaunchStopped &&
-		(admission.Intent.Driver == agyDriver || admission.Intent.Driver == piDriver) {
+		(admission.Intent.Driver == agyDriver || admission.Intent.Driver == piDriver || admission.LeaseSession != "") {
 		return false
 	}
 	lease := admission.LeaseSession
@@ -397,6 +396,35 @@ func (r bindingRows) selectLaunchChannel(binding core.Binding, intent ports.Laun
 	}
 	// Native advance_preferences: one fingerprint, fresh or resume.
 	return launchPreferencesFingerprint(r.records, binding.ID)
+}
+
+// launchedChannel is the channel native SessionPreferences::launched
+// (binding/session.rs:208-232) leaves when driver is launched: the current
+// channel only while driver stays preferred, and a retained record's own
+// channel when that record is promoted to remembered.
+func (r bindingRows) launchedChannel(id core.IdentityID, driver core.DriverName) (*bool, error) {
+	var preferred, remembered sql.NullString
+	var current *bool
+	err := r.one(`SELECT preferred_harness, remembered_harness, channel FROM identity_session_preferences
+		WHERE identity_id = ?`, id).Scan(&preferred, &remembered, &current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	var channel *bool
+	if preferred.Valid && preferred.String == string(driver) {
+		channel = current
+	}
+	if !remembered.Valid || remembered.String != string(driver) {
+		var retained *bool
+		err := r.one(`SELECT channel FROM identity_resume_records WHERE identity_id = ? AND harness = ?`, id, driver).
+			Scan(&retained)
+		if err == nil {
+			channel = retained
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	return channel, nil
 }
 
 func (r bindingRows) selectRememberedDriver(id core.IdentityID, driver core.DriverName, channel *bool) error {

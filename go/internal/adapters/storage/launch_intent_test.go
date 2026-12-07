@@ -662,8 +662,15 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 		status     string
 		reason     *string
 		refused    bool
+		// retained seeds Codex preferred and remembered (channel on) with a
+		// retained Claude record whose channel is off: launched promotes it.
+		retained bool
+		// channel is the channel left on the launched Claude driver.
+		channel *bool
 	}{
 		{name: "fresh", transition: "started", status: "settled", reason: new("conflict")},
+		{name: "fresh promotes retained", retained: true, transition: "started", status: "settled",
+			reason: new("conflict"), channel: new(false)},
 		{name: "resume", resume: true, transition: "resumed", status: "admitted"},
 		{name: "resume staged same", resume: true, staged: savedResumeSession, transition: "resumed", status: "admitted"},
 		{name: "resume staged other", resume: true, staged: otherSession, status: "settled", reason: new("conflict"), refused: true},
@@ -676,6 +683,14 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 				publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
 				intent = pendingResumeFixture(t, store, 601, 2500)
 			} else {
+				if tc.retained {
+					editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+						(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+						VALUES (?,'codex','codex','shared',?,1)`, bindingOwnerID, savedResumeSession)
+					editResumeFixture(t, store, `INSERT INTO identity_resume_records
+						(identity_id,harness,runtime_mode,provider_session_id,channel) VALUES (?,'claude','default',?,0)`,
+						bindingOwnerID, otherSession)
+				}
 				binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
 				intent = ports.LaunchIntent{Expected: binding, Driver: core.DriverClaude, CreatedAtMs: 2500,
 					ExpiresAtMs: 3000, Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
@@ -739,12 +754,16 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 				!sameOptionalString(s.ProviderSessionID, wantSession) || s.PlainProgram != nil {
 				t.Fatalf("stopped launch = %+v", s)
 			}
-			if !tc.resume {
-				var preferred string
-				if err := store.db.QueryRowContext(t.Context(), `SELECT preferred_harness FROM identity_session_preferences
-					WHERE identity_id=?`, bindingOwnerID).Scan(&preferred); err != nil || preferred != string(core.DriverClaude) {
-					t.Fatalf("stopped fresh launch remembered %q, %v", preferred, err)
-				}
+			// remember_driver selects Claude (from Codex for the resume and
+			// retained rows) and leaves launched's channel.
+			var preferred, remembered string
+			var channel *bool
+			if err := store.db.QueryRowContext(t.Context(), `SELECT preferred_harness, COALESCE(remembered_harness,''),
+				channel FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).
+				Scan(&preferred, &remembered, &channel); err != nil || preferred != string(core.DriverClaude) ||
+				(tc.resume || tc.retained) && remembered != string(core.DriverClaude) ||
+				(channel == nil) != (tc.channel == nil) || channel != nil && *channel != *tc.channel {
+				t.Fatalf("stopped launch preferences = %q %q %v, %v", preferred, remembered, channel, err)
 			}
 			writeBindingTest(t, store, func(tx ports.StoreTx) error {
 				replay, err := tx.Bindings().AdmitLaunch(attempt)
