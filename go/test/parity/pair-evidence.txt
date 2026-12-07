@@ -1,0 +1,8 @@
+# Pairs that go.yml (native-pairs, step "pair evidence") runs once more with -v
+# so that the rows they log are in the log of a green run. One per line:
+# <package> <TestName>. A listed pair must log its rows when it PASSES (a log
+# inside a failure branch shows nothing here) and must not skip. Add a pair in
+# the commit that adds its logged rows; remove it when the rows are no longer
+# read. The lead owns this file.
+./internal/cli TestTalkRecoversAnIndependentPiReplacementMatchesNative
+./internal/cli TestAbsentExtensionCommandsListWhatTheyCreate
