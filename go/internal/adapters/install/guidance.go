@@ -9,11 +9,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -40,6 +42,14 @@ type GuidanceReport struct {
 type guideIntent struct {
 	Version uint8    `json:"version"`
 	Targets []string `json:"targets"`
+}
+
+// lockContention is nix Errno's Display for a held flock, as native prints it.
+func lockContention() string {
+	if runtime.GOOS == "darwin" {
+		return "EAGAIN: Resource temporarily unavailable"
+	}
+	return "EAGAIN: Try again"
 }
 
 var invalidIntent = errors.New("Invalid or oversized skill installation manifest; preserve it for inspection.")
@@ -132,7 +142,7 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force, private b
 			if !utf8.ValidString(targetDir) || containsPath(target, source) || containsPath(source, target) {
 				return report, fmt.Errorf("Skill target overlaps bundled source: %s", filepath.Join(targetDir, name))
 			}
-			if err := rejectExecutableTarget(target); err != nil {
+			if err := installFileLeaf(target); err != nil {
 				return report, err
 			}
 			targets = append(targets, filepath.Join(targetDir, name))
@@ -218,24 +228,31 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 		return err
 	}
 	defer stateDir.Close()
+	// Native files.rs lock over file_lock.rs exclusive: every refusal of the
+	// lock carries this prefix and the cause in native's words.
+	const refusal = "Cannot acquire the skill installation lock: "
 	lock, err := sys.OpenEntryNoFollow(stateDir, "skill-install.lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return err
+		return errors.New(refusal + sys.IOErrorText(err))
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
 	info, err := lock.Stat()
 	if err != nil {
-		return err
+		return errors.New(refusal + sys.IOErrorText(err))
 	}
-	if !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
+	if !info.Mode().IsRegular() {
+		return errors.New(refusal + "Publication lock is not a regular file.")
+	}
+	// Go only: native has no owner check (PORTING CLI-37).
+	if !sys.FileOwnedByEffectiveUser(info) {
 		return errors.New("Invalid skill installation lock.")
 	}
 	locked, err := sys.TryLockExclusive(lock)
 	if err != nil {
-		return err
+		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.IOErrorText(err))
 	}
 	if !locked {
-		return errors.New("Cannot acquire the skill installation lock: another installation is active.")
+		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + lockContention())
 	}
 	return work(state, stateDir)
 }
@@ -261,7 +278,7 @@ func publishGuidanceDirectory(state *os.Root, report *GuidanceReport, directory 
 	}
 	defer destination.Close()
 	for _, name := range names {
-		if err := rejectExecutableTarget(filepath.Join(directory.actual, name)); err != nil {
+		if err := installFileLeaf(filepath.Join(directory.actual, name)); err != nil {
 			return err
 		}
 		target := filepath.Join(directory.directory, name)
@@ -333,6 +350,24 @@ func resolveExistingAncestors(path string) (string, error) {
 func containsPath(parent, path string) bool {
 	rel, err := filepath.Rel(parent, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// replacesOccupiedSkillTargets is the one seam for a skill target that holds
+// something else. The merged build publishes over it like native files.rs
+// replace_link, in install and in refresh (owner decision 2026-12-05, merged
+// build only). The standalone flavor and the trial, which runs on the real
+// root before the merge, preserve it and report it (PORTING CLI-37).
+func replacesOccupiedSkillTargets() bool {
+	return flavor.NativeCompatible && !flavor.Trial
+}
+
+// installFileLeaf is install's rule for a regular file, or a link to one, at
+// a skill target.
+func installFileLeaf(target string) error {
+	if replacesOccupiedSkillTargets() {
+		return nil
+	}
+	return rejectExecutableTarget(target)
 }
 
 // A skills directory cannot be used to replace an executable leaf or a link

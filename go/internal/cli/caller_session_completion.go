@@ -83,6 +83,13 @@ func (app application) completeBinding(ctx context.Context, root home.Root, bind
 func (app application) readBoundResume(ctx context.Context, root home.Root, binding core.Binding) *core.ResumeSnapshot {
 	store := app.store
 	if store == nil {
+		// Native complete rereads with Storage::context_by_identity
+		// (binding_command/session.rs:28-45), a plain read under no caller
+		// budget. The existing-store open needs a deadline, and a bind's own
+		// context has none, so the reread brings its own bound.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), callerSessionBudget)
+		defer cancel()
 		opened, err := openExistingHookStore(ctx, root)
 		if err != nil || opened == nil {
 			return nil

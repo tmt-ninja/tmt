@@ -38,6 +38,18 @@ func TestUpgradeHumanRefusalsMatchNative(t *testing.T) {
 		{"upgrade", "--channel", "pr01"},
 		{"upgrade", "--channel", "pr2147483648"},
 		{"upgrade", "--channel", "PR2"},
+		// An unmanaged executable is refused as such whatever was selected,
+		// after the schema-ahead warning.
+		{"upgrade", "--channel", "pr5"},
+		{"upgrade", "--allow-schema-ahead"},
+		{"upgrade", "--channel", "pr5", "--allow-schema-ahead"},
+		{"upgrade", "--channel", "stable"},
+		{"upgrade", "--channel", "alpha"},
+		{"upgrade", "--to", "5.0.0"},
+		{"upgrade", "--to", "not-a-version"},
+		{"upgrade", "--unpin"},
+		{"upgrade", "--yes"},
+		{"update", "--unpin"},
 	}
 	world := func(t *testing.T) (string, map[string]string) {
 		root := t.TempDir()
