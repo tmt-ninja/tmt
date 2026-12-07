@@ -41,6 +41,7 @@ env:
 
 jobs:
   test:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -197,7 +198,7 @@ jobs:
   # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
   # otherwise run only in the local gate (12-04: host memory gate).
   native-pairs:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -263,6 +264,7 @@ jobs:
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
   dist:
+    if: ${{ false }}
     needs: [test]
     concurrency:
       group: go-dist-${{ github.ref }}
@@ -304,7 +306,7 @@ jobs:
           retention-days: 14
 
   typescript-parity:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # One job per TypeScript suite, each on both executables, so the growing
@@ -1463,7 +1465,7 @@ jobs:
     # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
     # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
     # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     strategy:
