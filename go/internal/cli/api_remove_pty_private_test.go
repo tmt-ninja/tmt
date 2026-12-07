@@ -49,7 +49,7 @@ func TestAPIRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	want := map[string]string{
 		"claude-ended":                removed,
 		"claude-running":              "identities=1 bindings=1 socket=kept",
-		"claude-marker-cleared-ended": removed,
+		"claude-marker-cleared-ended": `api=0 {"outcome":"removed","identityId":"<id>","name":"Member"} identities=0 bindings=0 socket=kept`,
 	}
 	for _, mode := range modes {
 		if !strings.Contains(results["go"][mode], want[mode]) {
