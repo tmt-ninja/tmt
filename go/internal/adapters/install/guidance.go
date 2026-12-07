@@ -44,6 +44,13 @@ type guideIntent struct {
 	Targets []string `json:"targets"`
 }
 
+// publicationLockHeld is native file_lock.rs exclusive (:25-29) refusing a
+// lock another process holds; every lock it takes says this sentence, with
+// the platform's errno text as native prints it.
+func publicationLockHeld() string {
+	return "Cannot acquire publication lock; another installer may be running: " + lockContention()
+}
+
 // lockContention is nix Errno's Display for a held flock, as native prints it.
 func lockContention() string {
 	if runtime.GOOS == "darwin" {
@@ -252,7 +259,7 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.IOErrorText(err))
 	}
 	if !locked {
-		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + lockContention())
+		return errors.New(refusal + publicationLockHeld())
 	}
 	return work(state, stateDir)
 }

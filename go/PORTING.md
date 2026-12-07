@@ -7395,6 +7395,27 @@ both runtimes after receiving sync was added.
   (`install/setup_plan.go` :184); "Provider settings changed after
   planning; run uninstall again." (`install/native_uninstall_hooks.go`
   :164). They become unit rows later.
+- [ ] Lock shapes (go-4; sweep of tmt-adapters `setup/publication.rs` with
+  `file_lock.rs`). Open until a run is green.
+  - A lock another process holds is refused in native's words with the
+    errno text (`file_lock.rs::exclusive` :25-29): "Cannot acquire
+    publication lock; another installer may be running: EAGAIN: Resource
+    temporarily unavailable" on macOS and "EAGAIN: Try again" on Linux, as
+    nix prints it there. Go ended at "running." for `.tmt-setup.lock`,
+    `setup-record.lock` and `install.lock`; all three and the skill lock
+    now share `publicationLockHeld`.
+  - Uninstall takes `.tmt-setup.lock` before unlinking it, as `remove_lock`
+    (:213-224), so it refuses under a running publication
+    (`removeSetupLock`).
+  - Unit `TestHeldLocksSayTheCauseAndTheSetupLockIsRemovedHeldAsNative`
+    holds both on temporary directories. OPEN proof: no hosted row races an
+    uninstall with a setup; the uninstall rows are hosted and none holds
+    the lock.
+  - LABEL, Go only, for the final gap review: a lock that is not a regular
+    file says "Publication lock is not a regular file owned by the current
+    user." for `.tmt-setup.lock` and `install.lock`, where native says
+    "Publication lock is not a regular file." The longer sentence names an
+    owner check Go makes and native does not; it stays with that guard.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

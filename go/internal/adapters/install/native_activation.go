@@ -527,7 +527,7 @@ func lockNativeInstallation(directory *os.File, flags int) (*os.File, error) {
 		held, lockErr := sys.TryLockExclusive(lock)
 		err = lockErr
 		if err == nil && !held {
-			err = errors.New("Cannot acquire publication lock; another installer may be running.")
+			err = errors.New(publicationLockHeld())
 		}
 	}
 	if err != nil {
