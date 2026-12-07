@@ -197,6 +197,22 @@ jobs:
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: trial build tests
+        # The binary Ben runs on his native root before merge (-tags
+        # nativecompat,trial): its tag-only and flavor.Trial branches, which
+        # the vet step above only compiles. The rehearsal pair runs here too.
+        if: ${{ !cancelled() }}
+        run: |
+          start=$(date +%s)
+          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 15m ./internal/home ./internal/adapters/install
+          # host's flavor.Trial branches only skip under trial, so it is not
+          # listed: a skipped test is no trial coverage. cli's shipped Herdr
+          # approval does real work under the trial build and stays.
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 15m \
+            -run 'Trial|^TestShippedHerdrApprovalPinsActivePrivateReceipt$' ./internal/cli ./internal/adapters/storage
+          echo "trial: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget pairs
         # Runs even when the parallel step failed, so these tests are always reported.
         if: ${{ !cancelled() }}
@@ -1086,6 +1102,8 @@ jobs:
                   ("test/e2e/run-harness.e2e.test.ts", "moves an exact session only after its old agent ends and keeps both panes"),
                   ("test/e2e/run-harness.e2e.test.ts", "auto-names a launch, names the same live identity, and resumes its hook-recorded session"),
                   ("test/e2e/runtime-caller.e2e.test.ts", "explains the shared runtime refusal without anonymous delivery and honors explicit identity"),
+                  ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook in tmux inside an external pane records its session on the tmux pane"),
+                  ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook whose external driver cannot answer refuses instead of using tmux"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),
                   ("test/e2e/ops.e2e.test.ts", "closes a --popup board after its jump and keeps the pane board open"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),

@@ -264,6 +264,18 @@ func (app application) withIndependentClaude(ctx context.Context, root home.Root
 func (app application) withIndependentTmuxHook(ctx context.Context, root home.Root, provider string, selection *string,
 	matchesPID func(int) bool, use independentHookUse,
 ) (output.Report, bool) {
+	return app.withIndependentHostHook(ctx, root, provider, selection, matchesPID, use, nil)
+}
+
+// withIndependentHostHook is withIndependentTmuxHook whose tmux caller may
+// also carry an approved external host's locator: native
+// for_verified_caller then admits only the owner one pinned ancestry proves
+// (host/nested.rs for_nested_caller), never a fallback. refused, when set,
+// answers that refusal (native execute's Err, the lifecycle-unavailable
+// line); without it the caller stays unhandled.
+func (app application) withIndependentHostHook(ctx context.Context, root home.Root, provider string, selection *string,
+	matchesPID func(int) bool, use independentHookUse, refused output.Report,
+) (output.Report, bool) {
 	tmuxEnv, _ := app.caller.lookup("TMUX")
 	paneEnv, _ := app.caller.lookup("TMUX_PANE")
 	ptyPane, _ := app.caller.lookup("TMT_PTY_PANE")
@@ -272,7 +284,14 @@ func (app application) withIndependentTmuxHook(ctx context.Context, root home.Ro
 		return hookReport{}, false
 	}
 	if name, unique := host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup); !unique || name != "" {
-		return hookReport{}, false
+		claim, probe, failure, _ := app.observeVerifiedHookCaller(ctx, root)
+		if failure != nil {
+			if refused != nil {
+				return refused, true
+			}
+			return hookReport{}, false
+		}
+		return app.withIndependentProbe(ctx, root, provider, selection, claim, probe, matchesPID, use)
 	}
 	claim, probe, failure, _ := app.caller.observeHookCaller(ctx)
 	if failure != nil || probe.Server.Host != "tmux" {
@@ -461,7 +480,9 @@ func commitBoundStart(ctx context.Context, store ports.Store, current *core.Resu
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
 	lifecycle claude.Lifecycle, model *string,
 ) (output.Report, bool) {
-	return app.withIndependentClaude(ctx, root, nil, app.independentClaudeLifecycle(ctx, root, body, lifecycle, model))
+	return app.withIndependentHostHook(ctx, root, "claude", nil,
+		func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) },
+		app.independentClaudeLifecycle(ctx, root, body, lifecycle, model), app.hookFailed("claude", body, false))
 }
 
 func (app application) independentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,

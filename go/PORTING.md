@@ -72,13 +72,22 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestTrialFailedBackupRefusesEveryCoreWriter`,
     `TestTrialHookQueueGetsItsOwnPrewriteBackup`, and
     `TestTrialDailyBackupAcrossIndependentProcesses` pin the storage contract.
-    For a paired private check, build Go with `-tags nativecompat,trial`,
-    use a private `TMT_HOME` to create one identity with native, list it with
-    Go, then create a second identity with Go. Stock SQLite read-only must
-    open the daily backup as schema 101 and see only the native-seeded row.
-    To rehearse restore, use SQLite's backup API from that daily image into
-    an independent private database, set WAL mode, and confirm the trial
-    binary lists exactly the pre-write rows from the restored root.
+    Trial gate rehearsal, automated as `TestTrialRehearsalOnNativeRootMatchesNative`
+    (native-pairs, private roots only):
+    1. Build Go with `-tags nativecompat,trial`.
+    2. In a private `TMT_HOME`, native creates identity Alpha.
+    3. The trial binary lists exactly Alpha, then creates Beta.
+    4. Native lists Alpha and Beta (native reads the trial's write).
+    5. Exactly one `tmt.db.pre-go-YYYY-MM-DD.sqlite` exists, mode 0600; stock
+       SQLite read-only opens it at the native schema (`_migrations` max =
+       `SchemaVersion`) with only Alpha.
+    6. Restore: SQLite's backup API copies that image into an independent
+       private root's `tmt.db`, which is set to WAL; the trial binary lists
+       exactly Alpha there.
+    CI runs the trial build's own tests in the native-pairs `trial build
+    tests` step (`-tags nativecompat,trial`). `TestTrialSchemaPinsMatchNativeSources`
+    fails with 'trial needs a migration port' when native's migration list or
+    hook-queue version moves past Go's (Ben's alpha.765 and main: 103 and 3).
     Trial-tag hook-flusher tests use fixture copies of both already-migrated
     databases, so the tests exercise trial admission without provisioning.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.

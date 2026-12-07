@@ -298,6 +298,11 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{}
 	}
 	claim, probe, failure, builtin := app.observeVerifiedHookCaller(ctx, root)
+	if builtin && failure != nil {
+		// Native for_verified_caller refuses a built-in, external or nested
+		// caller it cannot verify: execute's Err writes the unavailable line.
+		return app.hookFailed("claude", body, false)
+	}
 	if !builtin {
 		claim, probe, failure = app.caller.observeHook(ctx)
 	}
