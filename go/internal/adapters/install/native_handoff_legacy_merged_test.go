@@ -182,5 +182,6 @@ func TestLegacyNativeHandoffSameLayoutMatchesNative(t *testing.T) {
 		if want := runFixture(t, oracle); !slices.Equal(got, want) {
 			t.Fatalf("retained layout inventories differ: Go %q, native %q", got, want)
 		}
+		t.Logf("LEGACY_HANDOFF_SAME_LAYOUT both arms %q", got)
 	})
 }

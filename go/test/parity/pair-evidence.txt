@@ -18,3 +18,5 @@
 ./internal/cli TestExtensionInstallPathsBeforeTheDefaultRootCutover
 ./internal/cli TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe
 ./internal/cli TestUninstallRemovesProviderHooksMatchesNative
+./internal/cli TestExchangeShowRetainedFinalBytesMatchNative
+./internal/adapters/install TestLegacyNativeHandoffSameLayoutMatchesNative

@@ -5451,7 +5451,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   A private Rust `install_product` probe with the same synthetic Ops
   versions checked link target, generation count, and retained bytes.
   The ordinary inventory still identifies partial installs as such.
-- [ ] `CLI-48b`. Inbound published installer protocol 1 in merged builds.
+- [x] `CLI-48b`. Inbound published installer protocol 1 in merged builds.
   Native `handoff.rs` and `mod.rs::legacy_target` map to the 16 KiB
   decoder, local artifact verification and same-layout installer.
   Any current pointer entry selects the current layout, including a dangling
@@ -5472,8 +5472,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Run 47699948402 passes the TS frozen-protocol and versioned-handoff
   cases in `native-installation.test.ts` on both executables, and
   `TestLegacyNativeHandoffSameLayoutMatchesNative` ran and passed in
-  47705773579 (nativecompat && !trial, oracle set). Only the final gap
-  review item above remains open.
+  47705773579 (nativecompat && !trial, oracle set), and again with its
+  native subtest logged as pair evidence in run 47898996649 on
+  1de6038097. go-1/cli48b-wip (5864ab5e0e) is an ancestor of poc/go.
+  - [ ] For the final gap review, with the CLI-48d archive fence: the
+    current-layout path refuses a Rust predecessor under lib/tmt.
 - [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
@@ -7216,6 +7219,24 @@ both runtimes after receiving sync was added.
   (`install/setup_status.go` `setupStatusUsageOff`; unit
   `TestSetupStatusUsageOffSuggestsOnlyAnAcceptedCommand`). Go-only; the
   merged build's note is native's, unchanged.
+- [ ] Struct-built `--json` reports against native's written member order
+  (go-4). A scripted comparison of the 131 Go JSON structs in the CLI with
+  the native `json!` block sharing the most keys found two differences,
+  both fixed: a retained final in `x` and `x show` (native status,
+  submittedAtMs, bodyBytes, expiresAtMs, response,
+  `exchange_command/presentation.rs` `final_document`; Go had expiresAtMs
+  before bodyBytes), pair `TestExchangeShowRetainedFinalBytesMatchNative`
+  (whole `x show` and `x` documents as text, equal on both arms in run
+  47898996649); and a partial `ls
+  --detected` (native error, status, identities, detected,
+  `binding_command/presentation.rs` :150-164), unit
+  `TestPartialDetectedListFollowsNativeMemberOrder`, no pair: a host scan
+  would have to fail alike on both arms.
+  Unaudited: 26 structs with no native `json!` block the script could match
+  (native builds them from serde structs or appends members after the
+  literal: the binding mutation documents, `x show` detail, `x ack` all,
+  `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
+  nested order below the top level of the matched ones.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
