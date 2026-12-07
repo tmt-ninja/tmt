@@ -304,6 +304,14 @@ func (app application) withCallerSessionHost(ctx context.Context, root home.Root
 	return app.withIndependentProbe(ctx, root, provider, nil, claim, probe, matchesPID, use)
 }
 
+// movableMainInPane is native movable_process's observation
+// (provider_hook_command.rs:2131-2145, runtime/evidence.rs:233-261): the
+// private main foreground of the pane for this provider. A variable so a unit
+// with a synthetic process can state the proof it stands on.
+var movableMainInPane = func(ctx context.Context, caller, pane int, provider string) (runtime.Incarnation, error) {
+	return (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, caller, pane, provider)
+}
+
 // callerStartRefusal is native refused_start (provider_hook_command.rs
 // :2062-2146) for an ownerless independent caller: a different recorded
 // driver first, then only a new process needs hand-adoption.
@@ -341,7 +349,7 @@ func callerStartRefusal(ctx context.Context, current *core.ResumeSnapshot, harne
 	}
 	// movable_process for the candidate key: the private main foreground of
 	// the pane, which is this proved process.
-	moved, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, int(proc.PID), int(binding.PanePID), string(harness))
+	moved, err := movableMainInPane(ctx, int(proc.PID), int(binding.PanePID), string(harness))
 	if err != nil || uint64(moved.PID) != proc.PID || moved.Start != proc.StartIdentity {
 		return ports.StartRefusalProcessUnverified, true
 	}

@@ -17,9 +17,11 @@ type exchangeFinalDocument struct {
 	Reason        *string          `json:"reason,omitempty"`
 	WithdrawnAtMs *uint64          `json:"withdrawnAtMs,omitempty"`
 	SubmittedAtMs *uint64          `json:"submittedAtMs,omitempty"`
-	ExpiresAtMs   *uint64          `json:"expiresAtMs,omitempty"`
-	BodyBytes     *uint64          `json:"bodyBytes,omitempty"`
-	Response      *string          `json:"response,omitempty"`
+	// Native exchange_command/presentation.rs final_document: a retained
+	// final is status, submittedAtMs, bodyBytes, expiresAtMs, response.
+	BodyBytes   *uint64 `json:"bodyBytes,omitempty"`
+	ExpiresAtMs *uint64 `json:"expiresAtMs,omitempty"`
+	Response    *string `json:"response,omitempty"`
 }
 
 type exchangeItemDocument struct {

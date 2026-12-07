@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -27,11 +28,15 @@ import (
 // The merged build runs the same seeds as the control: there uninstall is
 // native's and removes the Claude and Codex hooks, the Pi extension and the
 // Herdr block (run 47855815953), which shows those seeds are in the form
-// uninstall recognises. Three seeds are bystanders the control does not
-// prove: the hand-written Antigravity hook, which that run's merged uninstall
-// did not plan (whether the seed's form or the planner is the reason is not
-// established), the Claude mod, and the skill link, which uninstall removes
-// only through the root's owner record, and none is seeded.
+// uninstall recognises. The Antigravity hooks are in native's form too: its
+// named hooks live under the container key "tmt", not "hooks"
+// (setup/document.rs container_key), SessionStart as a flat command entry
+// and PreToolUse grouped under the ask_question matcher
+// (setup/shipped_hooks.rs); an earlier seed under "hooks" was owned by no
+// arm, which is why run 47855815953 did not plan it. Two seeds are
+// bystanders the control does not prove: the Claude mod, and the skill link,
+// which uninstall removes only through the root's owner record, and none is
+// seeded.
 //
 // Without --purge and with no managed release in the prefix the isolated plan
 // is empty, so that pass exercises the planner; the --purge pass applies.
@@ -39,6 +44,13 @@ import (
 // HOSTED CI ONLY. This row executes the code that deletes provider hooks.
 // Never run it on a developer or team host, not even by name: the guards
 // below are a second line, not a licence.
+// nativeAgyHooks is an Antigravity hooks.json as native's setup leaves it:
+// the user's own key, then TMT's named hooks under "tmt".
+func nativeAgyHooks(entry string) string {
+	return fmt.Sprintf("{\n  \"userKey\": \"kept\",\n  \"tmt\": {\"SessionStart\": [%s], "+
+		"\"PreToolUse\": [{\"matcher\": \"ask_question\", \"hooks\": [%s]}]}\n}\n", entry, entry)
+}
+
 func TestIsolatedUninstallLeavesNativeIntegrations(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("the trial build is not uninstalled through this path")
@@ -89,7 +101,7 @@ func TestIsolatedUninstallLeavesNativeIntegrations(t *testing.T) {
 	files := map[string]string{
 		claudeSettings:                          grouped("claude"),
 		codexHooks:                              grouped("codex"),
-		agyHooks:                                fmt.Sprintf("{\n  \"hooks\": {\"SessionStart\": [%s]}\n}\n", hook("agy")),
+		agyHooks:                                nativeAgyHooks(hook("agy")),
 		filepath.Join(mod, ".tmt-managed.json"): marker,
 		filepath.Join(mod, "hooks", "hooks.json"):        "{}\n",
 		filepath.Join(pi, ".tmt-managed.json"):           marker,
@@ -219,6 +231,10 @@ func TestIsolatedUninstallLeavesNativeIntegrations(t *testing.T) {
 				t.Errorf("the control kept the hook in %s: %q, %v", path, body, err)
 			}
 		}
+		if body, err := os.ReadFile(agyHooks); err != nil || strings.Contains(string(body), "__hook") ||
+			!strings.Contains(string(body), `"userKey"`) {
+			t.Errorf("the control kept the Antigravity hooks or dropped the user's key in %s: %q, %v", agyHooks, body, err)
+		}
 		if _, err := os.Lstat(pi); !os.IsNotExist(err) {
 			t.Errorf("the control kept the marked Pi extension: %v", err)
 		}
@@ -243,5 +259,122 @@ func TestIsolatedUninstallLeavesNativeIntegrations(t *testing.T) {
 	}
 	if _, err := os.Lstat(root); !os.IsNotExist(err) {
 		t.Errorf("--purge left the isolated data root: %v", err)
+	}
+}
+
+// TestUninstallRemovesProviderHooksMatchesNative pairs the merged build's
+// uninstall with native's on the provider hooks: a private provider world
+// per arm with a TMT hook in Claude's and Codex's grouped form and
+// Antigravity's named form, each beside the user's own key. The row is the
+// exit status, the --json document (the removed and kept lists; world and
+// backup ids masked) and the three settings files afterwards.
+//
+// HOSTED CI ONLY, as the row above: it runs uninstall --yes against seeded
+// provider settings.
+func TestUninstallRemovesProviderHooksMatchesNative(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("the merged build's uninstall is the one native's is paired with")
+	}
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted CI only: this row runs uninstall --yes against seeded provider settings")
+	}
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if build.err != nil {
+		t.Fatal(build.err)
+	}
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := realGuidanceSnapshot(realHome)
+	defer func() {
+		if after := realGuidanceSnapshot(realHome); after != guard {
+			t.Errorf("the real home's guidance directories changed:\n%s\nwas:\n%s", after, guard)
+		}
+	}()
+	backup := regexp.MustCompile(`tmt-backup-[0-9a-f-]{36}`)
+	arm := func(name, executable string) string {
+		t.Helper()
+		world, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := installProviderFixture(t, world)
+		root := filepath.Join(env["HOME"], "state", "tmt")
+		env["TMT_HOME"], env["TMT_GO_HOME"] = root, filepath.Join(env["HOME"], "unused-go", "tmt-go")
+		env["HERDR_CONFIG_PATH"] = filepath.Join(world, "herdr.toml")
+		prefix := env["PREFIX"]
+		launcher := filepath.Join(world, "native-prefix", "bin", "tmt")
+		hook := func(provider string) string {
+			return fmt.Sprintf(`{"type":"command","command":%q,"timeout":3}`, core.CommandWord(launcher)+" __hook "+provider)
+		}
+		grouped := func(provider string) string {
+			return fmt.Sprintf("{\n  \"userKey\": \"kept\",\n  \"hooks\": {\"SessionStart\": [{\"hooks\": [%s]}]}\n}\n", hook(provider))
+		}
+		settings := []struct{ provider, path, body string }{
+			{"claude", filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json"), grouped("claude")},
+			{"codex", filepath.Join(env["CODEX_HOME"], "hooks.json"), grouped("codex")},
+			{"agy", filepath.Join(env["HOME"], ".gemini", "config", "hooks.json"), nativeAgyHooks(hook("agy"))},
+		}
+		guarded := []string{root, launcher, env["HERDR_CONFIG_PATH"], filepath.Join(env["HOME"], ".codex", "hooks.json"),
+			filepath.Join(env["HOME"], ".agents", "skills"), filepath.Join(env["HOME"], ".pi"),
+			filepath.Join(env["HOME"], ".config", "herdr", "config.toml")}
+		for _, file := range settings {
+			guarded = append(guarded, file.path)
+		}
+		uninstallWorldGuard(t, world, realHome, env, prefix, guarded...)
+		for key, value := range env {
+			if !strings.HasPrefix(value, world+string(filepath.Separator)) {
+				t.Fatalf("%s=%s is outside the test world %s", key, value, world)
+			}
+		}
+		for _, file := range settings {
+			if err := os.MkdirAll(filepath.Dir(file.path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file.path, []byte(file.body), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		var child []string
+		for key, value := range env {
+			child = append(child, key+"="+value)
+		}
+		slices.Sort(child)
+		child = append(child, "NO_COLOR=1", "LC_ALL=C")
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: executable, Args: []string{"uninstall", "--prefix", prefix, "--yes", "--json"}, Dir: world, Env: child,
+			Timeout: 30 * time.Second, MaxOut: 256 << 10,
+		})
+		if err != nil || result.Truncated {
+			t.Fatalf("%s uninstall did not complete: %v, stdout %q stderr %q", name, err, result.Stdout, result.Stderr)
+		}
+		mask := func(text string) string {
+			return backup.ReplaceAllString(strings.ReplaceAll(text, world, "<world>"), "tmt-backup-<id>")
+		}
+		row := fmt.Sprintf("exit=%d stdout=%q stderr=%q", result.ExitCode, mask(string(result.Stdout)), mask(string(result.Stderr)))
+		if strings.Contains(row, realHome) {
+			t.Fatalf("%s names the real home: %s", name, row)
+		}
+		for _, file := range settings {
+			body, err := os.ReadFile(file.path)
+			row += fmt.Sprintf(" %s=%q(%v)", file.provider, mask(string(body)), err)
+			if err != nil || strings.Contains(string(body), "__hook") || !strings.Contains(string(body), `"userKey"`) {
+				t.Errorf("%s: %s kept a TMT hook or lost the user's key: %q, %v", name, file.provider, body, err)
+			}
+		}
+		t.Logf("UNINSTALL_PROVIDER_HOOKS arm=%s %s", name, row)
+		return row
+	}
+	goRow := arm("go", build.path)
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		return
+	}
+	if nativeRow := arm("native", native); nativeRow != goRow {
+		t.Errorf("uninstall of the provider hooks differs\n    go: %s\nnative: %s", goRow, nativeRow)
 	}
 }

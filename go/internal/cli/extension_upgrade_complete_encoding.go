@@ -17,8 +17,8 @@ func encodeCompleteExtensionUpgradePlan(plan *completeExtensionUpgradePlan) ([]b
 	doc := struct {
 		Version   int                                `json:"version"`
 		Installed completeExtensionInstalledDocument `json:"installed"`
-		Missing   []orderedCompleteObject            `json:"missing"`
-		Providers []orderedCompleteObject            `json:"providers"`
+		Missing   []orderedDocument                  `json:"missing"`
+		Providers []orderedDocument                  `json:"providers"`
 	}{
 		Version: 2, Installed: plan.installedDocument(), Missing: missing, Providers: providers,
 	}
@@ -91,8 +91,8 @@ func (plan *completeExtensionUpgradePlan) toggleSelection(index int) string {
 }
 
 type completeExtensionConsentResult struct {
-	Products  []any                   `json:"products"`
-	Providers []orderedCompleteObject `json:"providers"`
+	Products  []any             `json:"products"`
+	Providers []orderedDocument `json:"providers"`
 }
 
 // withoutConsent implements complete.rs::Plan::without_consent. Missing offers
@@ -100,7 +100,7 @@ type completeExtensionConsentResult struct {
 func (plan *completeExtensionUpgradePlan) withoutConsent() completeExtensionConsentResult {
 	products, missing, providers := plan.orderedRows()
 	for _, pending := range plan.installed.Pending {
-		products = append(products, orderedCompleteObject{
+		products = append(products, orderedDocument{
 			{"product", pending.Product}, {"status", "consentRequired"}, {"version", pending.Version},
 			{"availableVersion", pending.Selected}, {"hint", "tmt upgrade --yes"},
 		})
@@ -133,7 +133,7 @@ func completeProductField(value any, field string) any {
 		case "status":
 			return row.Status
 		}
-	case orderedCompleteObject:
+	case orderedDocument:
 		return row.get(field)
 	}
 	return nil
@@ -146,7 +146,7 @@ func (plan *completeExtensionUpgradePlan) orderedInstalledRows() []any {
 			products = append(products, row)
 		}
 	} else {
-		installed := readCompleteWireValue(plan.wire["installed"]).(orderedCompleteObject)
+		installed := readCompleteWireValue(plan.wire["installed"]).(orderedDocument)
 		products = installed.get("products").([]any)
 	}
 
@@ -162,12 +162,12 @@ func (plan *completeExtensionUpgradePlan) installedDocument() completeExtensionI
 	return completeExtensionInstalledDocument{Products: plan.orderedInstalledRows(), Pending: plan.installed.Pending}
 }
 
-func (plan *completeExtensionUpgradePlan) orderedRows() ([]any, []orderedCompleteObject, []orderedCompleteObject) {
+func (plan *completeExtensionUpgradePlan) orderedRows() ([]any, []orderedDocument, []orderedDocument) {
 	missing, providers := plan.orderedOffers()
 	return plan.orderedInstalledRows(), missing, providers
 }
 
-func (plan *completeExtensionUpgradePlan) orderedOffers() ([]orderedCompleteObject, []orderedCompleteObject) {
+func (plan *completeExtensionUpgradePlan) orderedOffers() ([]orderedDocument, []orderedDocument) {
 	missing := orderedCompleteOffers(plan.missing, plan.wire["missing"], "product",
 		"product", "action", "version", "channel", "status", "selected", "message", "hint")
 	providers := orderedCompleteOffers(plan.providers, plan.wire["providers"], "provider",
@@ -175,15 +175,15 @@ func (plan *completeExtensionUpgradePlan) orderedOffers() ([]orderedCompleteObje
 	return missing, providers
 }
 
-func orderedCompleteOffers(rows []map[string]any, raw jsontext.Value, identity string, keys ...string) []orderedCompleteObject {
-	original := make(map[any]orderedCompleteObject)
+func orderedCompleteOffers(rows []map[string]any, raw jsontext.Value, identity string, keys ...string) []orderedDocument {
+	original := make(map[any]orderedDocument)
 	if raw != nil {
 		for _, value := range readCompleteWireValue(raw).([]any) {
-			row := value.(orderedCompleteObject)
+			row := value.(orderedDocument)
 			original[row.get(identity)] = row
 		}
 	}
-	result := make([]orderedCompleteObject, 0, len(rows))
+	result := make([]orderedDocument, 0, len(rows))
 	for _, row := range rows {
 		if prior, ok := original[row[identity]]; ok {
 			for i := range prior {
@@ -219,65 +219,23 @@ func completeScopeObjects(value any) []map[string]any {
 	return rows
 }
 
-type orderedCompleteField struct {
-	name  string
-	value any
-}
-
-type orderedCompleteObject []orderedCompleteField
-
-func orderCompleteFields(row map[string]any, keys ...string) orderedCompleteObject {
-	result := make(orderedCompleteObject, 0, len(row))
+func orderCompleteFields(row map[string]any, keys ...string) orderedDocument {
+	result := make(orderedDocument, 0, len(row))
 	for _, key := range keys {
 		if value, ok := row[key]; ok {
-			result = append(result, orderedCompleteField{key, value})
+			result = append(result, orderedField{key, value})
 		}
 	}
 	return result
 }
 
-func (row orderedCompleteObject) get(name string) any {
-	for _, field := range row {
-		if field.name == name {
-			return field.value
-		}
-	}
-	return nil
-}
-
-// set replaces a field in place, or appends a new field in native order.
-func (row orderedCompleteObject) set(name string, value any) orderedCompleteObject {
-	for i, field := range row {
-		if field.name == name {
-			row[i].value = value
-			return row
-		}
-	}
-	return append(row, orderedCompleteField{name, value})
-}
-
-func (row orderedCompleteObject) requireConsent() {
+func (row orderedDocument) requireConsent() {
 	for i, field := range row {
 		if field.name == "status" && field.value == "pending" {
 			row[i].value = "consentRequired"
 			return
 		}
 	}
-}
-
-func (row orderedCompleteObject) MarshalJSONTo(encoder *jsontext.Encoder) error {
-	if err := encoder.WriteToken(jsontext.BeginObject); err != nil {
-		return err
-	}
-	for _, field := range row {
-		if err := encoder.WriteToken(jsontext.String(field.name)); err != nil {
-			return err
-		}
-		if err := jsonv2.MarshalEncode(encoder, field.value); err != nil {
-			return err
-		}
-	}
-	return encoder.WriteToken(jsontext.EndObject)
 }
 
 // The plan decoder already validated these values and their depth. Preserve
@@ -292,7 +250,7 @@ func readOrderedCompleteValue(decoder *json.Decoder) any {
 	token, _ := decoder.Token()
 	switch token {
 	case json.Delim('{'):
-		row := orderedCompleteObject{}
+		row := orderedDocument{}
 		positions := make(map[string]int)
 		for decoder.More() {
 			key, _ := decoder.Token()
@@ -302,7 +260,7 @@ func readOrderedCompleteValue(decoder *json.Decoder) any {
 				row[position].value = value
 			} else {
 				positions[name] = len(row)
-				row = append(row, orderedCompleteField{name, value})
+				row = append(row, orderedField{name, value})
 			}
 		}
 		_, _ = decoder.Token()

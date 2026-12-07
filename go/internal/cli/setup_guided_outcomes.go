@@ -18,7 +18,7 @@ type guidedSetupAgentOutcome struct {
 // A successful producer supplies its native-ordered payload, including an
 // ordered skills object. A failure carries its original diagnostic and status.
 type guidedSetupProductOutcome struct {
-	payload orderedCompleteObject
+	payload orderedDocument
 	failure *output.Failure
 }
 
@@ -78,7 +78,7 @@ func (p *guidedSetupExtensionProgress) settle(row guidedExtensionRow, outcome gu
 	if !ok || outcome.payload.get("extension") != row.product {
 		return nil, "", fmt.Errorf("invalid guided setup outcome for %s", row.product)
 	}
-	skills, _ := outcome.payload.get("skills").(orderedCompleteObject)
+	skills, _ := outcome.payload.get("skills").(orderedDocument)
 	status := "current"
 	switch {
 	case skills.get("status") == "warning":

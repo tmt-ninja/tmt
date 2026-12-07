@@ -154,6 +154,103 @@ func TestCommitIndependentSessionFencesStartTurnoverAndRefusal(t *testing.T) {
 	}
 }
 
+func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	const thread = "shared-thread"
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='unknown',last_transition='ended',
+		runtime_pid=42,runtime_start_identity='ps-v1:old',observed_provider_session_id=? WHERE id=?`, thread, binding.ID)
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+		VALUES(?,'codex','codex','embedded',?,1,'{"model":"gpt-5"}')`, binding.IdentityID, thread)
+	current := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	server := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:shared"}
+	resumed, ok := current.PriorBinding.Session.Admit(server, new(thread), core.LaunchTransitionResumed)
+	if !ok {
+		t.Fatal("no shared Resume proposal")
+	}
+	event := ports.IndependentSessionCommit{Expected: *current.PriorBinding, Fence: current.Fence,
+		Next: resumed, Driver: core.DriverCodex, Mode: core.ResumeRuntimeShared, ProviderSession: thread, ObservedAtMs: 2700}
+	commit := func(event ports.IndependentSessionCommit, want bool) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().CommitIndependentSession(event)
+			requireBindingChange(t, ok, err, want)
+			return nil
+		})
+	}
+	wrong := event
+	wrong.Next.Runtime = current.PriorBinding.Session.Runtime
+	commit(wrong, false)
+	wrong = event
+	wrong.ProviderSession, wrong.Next.ProviderSessionID = "other", new("other")
+	commit(wrong, false)
+	wrong = event
+	wrong.Next.LastTransition = new(string(core.LaunchTransitionStarted))
+	commit(wrong, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(current, after) {
+		t.Fatal("a refused shared Resume wrote")
+	}
+	commit(event, true)
+	current = resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if !reflect.DeepEqual(current.PriorBinding.Session, resumed) || current.Selected == nil ||
+		current.Selected.Mode != core.ResumeRuntimeShared || current.Selected.State == nil ||
+		current.Selected.State.JSON != `{"model":"gpt-5"}` {
+		t.Fatalf("shared Resume = %+v, preference = %+v", current.PriorBinding.Session, current.Selected)
+	}
+	event.Expected, event.Fence = *current.PriorBinding, current.Fence
+	event.Next, ok = resumed.Transition(server, new(thread), core.LaunchTransitionCompacted, nil)
+	if !ok {
+		t.Fatal("no shared Compact proposal")
+	}
+	wrong = event
+	wrong.Next.Runtime = &core.ProcessIncarnation{PID: 44, StartIdentity: "ps-v1:other"}
+	commit(wrong, false)
+	commit(event, true)
+	after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if !reflect.DeepEqual(after.PriorBinding.Session, event.Next) || !reflect.DeepEqual(after.Selected, current.Selected) {
+		t.Fatalf("shared Compact = %+v, preference = %+v", after.PriorBinding.Session, after.Selected)
+	}
+}
+
+func TestCommitIndependentSessionResumedRetainsSameHarnessModel(t *testing.T) {
+	for _, name := range []string{"keyless", "same process after end"} {
+		t.Run(name, func(t *testing.T) {
+			parallelStorageFixture(t)
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			runtime := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:caller"}
+			if name != "keyless" {
+				editResumeFixture(t, store, `UPDATE bindings SET runtime_state='unknown',last_transition='ended',
+					runtime_pid=?,runtime_start_identity=?,observed_provider_session_id='old' WHERE id=?`,
+					runtime.PID, runtime.StartIdentity, binding.ID)
+			}
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+				(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+				VALUES(?,'codex','codex','embedded','old',1,'{"model":"gpt-5"}')`, binding.IdentityID)
+			current := resumeFixtureSnapshot(t, store, binding.IdentityID)
+			next, ok := current.PriorBinding.Session.Admit(runtime, new("next"), core.LaunchTransitionResumed)
+			if !ok {
+				t.Fatal("no independent Resume proposal")
+			}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+					Expected: *current.PriorBinding, Fence: current.Fence, Next: next, Driver: core.DriverCodex,
+					Mode: core.ResumeRuntimeEmbedded, ProviderSession: "next", ObservedAtMs: 2700})
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+			if !reflect.DeepEqual(after.PriorBinding.Session, next) || after.Selected == nil ||
+				after.Selected.ProviderSession != "next" || after.Selected.State == nil ||
+				after.Selected.State.JSON != `{"model":"gpt-5"}` {
+				t.Fatalf("resumed = %+v, preference = %+v", after.PriorBinding.Session, after.Selected)
+			}
+		})
+	}
+}
+
 func TestIndependentCompactionPreservesCountersAndTurn(t *testing.T) {
 	const model = `"model":"gpt-5"`
 	const activity = `"activity":{"session":"sess","pid":42,"start":"birth","state":"idle","turn":null,"sinceMs":1,"lastActivityMs":2}`

@@ -5,10 +5,18 @@
 # the commit that adds its logged rows; remove it when the rows are no longer
 # read. The lead owns this file.
 ./internal/cli TestTalkRecoversAnIndependentPiReplacementMatchesNative
+./internal/cli TestHandResumeMatchesNative
 ./internal/cli TestNamedTalkPreparationMatchesNative
 ./internal/adapters/tick TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative
 ./internal/cli TestAbsentExtensionCommandsListWhatTheyCreate
 ./internal/cli TestListPaintsDriverAddressesLikeNative
 ./internal/cli TestConfigReadNumberFormsOnBothArms
 ./internal/cli TestIsolatedUninstallLeavesNativeIntegrations
+./internal/cli TestConfigShowJSONBytesMatchNative
+./internal/cli TestJSONDocumentsKeepNativeMemberOrder
 ./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover
+./internal/cli TestExtensionInstallPathsBeforeTheDefaultRootCutover
+./internal/cli TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe
+./internal/cli TestUninstallRemovesProviderHooksMatchesNative
+./internal/cli TestExchangeShowRetainedFinalBytesMatchNative
+./internal/adapters/install TestLegacyNativeHandoffSameLayoutMatchesNative

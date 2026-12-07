@@ -17,10 +17,10 @@ func TestGuidedSetupAppliedJSONOutcomeOrder(t *testing.T) {
 		{product: "ops", selected: true}, {product: "remote", selected: true},
 		{product: "colab", selected: true}, {product: "digest", selected: true},
 	}
-	installed := orderedCompleteObject{
+	installed := orderedDocument{
 		{"extension", "ops"}, {"installed", true}, {"changed", true}, {"version", "1.2.3"},
 		{"executable", "/private/ops"},
-		{"skills", orderedCompleteObject{{"status", "current"}, {"available", []string{"ops"}}}},
+		{"skills", orderedDocument{{"status", "current"}, {"available", []string{"ops"}}}},
 		{"retiredSquadHint", "fixture hint"},
 	}
 	failure := bindingFailure("EXTENSION_INSTALL_FAILED", "fixture refuses before activation", 1)
@@ -148,10 +148,10 @@ func TestGuidedSetupAppliedJSONUsesFrozenFailures(t *testing.T) {
 	}
 }
 
-func guidedSetupOutcomePayload(product string, changed bool, skillStatus string) orderedCompleteObject {
-	return orderedCompleteObject{
+func guidedSetupOutcomePayload(product string, changed bool, skillStatus string) orderedDocument {
+	return orderedDocument{
 		{"extension", product}, {"installed", true}, {"changed", changed},
-		{"skills", orderedCompleteObject{{"status", skillStatus}}},
+		{"skills", orderedDocument{{"status", skillStatus}}},
 	}
 }
 
