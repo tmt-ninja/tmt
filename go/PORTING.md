@@ -6046,11 +6046,20 @@ both runtimes after receiving sync was added.
       SIGINT on Go in 47784903310 and 47786165675. It remains unselected;
       the other three exchange-attention selections passed on both arms.
     - [ ] Scope startup SIGINT parity for Go `talk` and `send-now`.
-      Both install cancellation before opening storage and can map an
-      interrupted open to the command's own error
+      Native foreground Talk latches SIGINT, lets storage open finish,
+      and keeps any preparation error. If preparation succeeds, it
+      returns exit 1 `INTERRUPTED`, “Interrupted before sending; no message
+      was sent.” (`talk_command.rs`:665–676,797–814 and
+      `talk_command/preparation.rs`:189–208). Native `talk --detach` installs
+      no latch. Go cancels Open and can return exit 1 `REQUEST_STATE_ERROR`,
+      “Could not complete the request operation.”
+      Native Send Now installs no handler. SIGINT during Open takes the
+      default process termination path with no JSON
+      (`main.rs`:685–689 and `send_now_command.rs`:80–104). Go installs a
+      cancelling handler and can return exit 1 `SEND_NOW_ERROR`
       (`request_dispatch.go`:33–48,103–109,167–173 at 1207j).
-      Native startup answers for these two commands still need review.
-      Owner: core-codex after the CI controls.
+      Owner: core-codex. Scope foreground Talk after the CI candidate
+      lands, then review Send Now's effect boundaries before scoping it.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a
