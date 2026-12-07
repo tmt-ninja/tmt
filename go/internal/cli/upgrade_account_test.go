@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -287,5 +289,37 @@ func TestUpgradeProviderSetupTableFollowsNativeWriteSetup(t *testing.T) {
 		"warning: No settings\n"
 	if out.String() != want {
 		t.Fatalf("provider setup:\n%s\nwant:\n%s", &out, want)
+	}
+}
+
+// list_upgrade.rs listing_with_guidance projects with non_default(prefix): a
+// prefix other than the default is named in every suggested install. The
+// pinned pair compares this on both arms; this row keeps it for the Go arm.
+func TestUpgradeGuidanceNamesANonDefaultPrefix(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("the standalone flavor reports no guidance")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		prefix string
+		named  bool
+	}{{filepath.Join(home, "custom prefix"), true}, {filepath.Join(home, ".local"), false}} {
+		report := upgradeReport{launcher: filepath.Join(tc.prefix, "bin", "tmt")}
+		report.readGuidance(t.Context(), tc.prefix)
+		var install []string
+		for _, action := range report.guidance.Actions {
+			if action.ID == "install-ops" {
+				install = action.Args
+			}
+		}
+		want := []string{flavor.Binary, "extension", "install", "ops", "--yes"}
+		if tc.named {
+			want = append(want, "--prefix", tc.prefix)
+		}
+		if !slices.Equal(install, want) {
+			t.Fatalf("install action for %s = %q, want %q", tc.prefix, install, want)
+		}
 	}
 }

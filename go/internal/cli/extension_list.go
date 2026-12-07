@@ -134,11 +134,17 @@ func (app application) listExtensions(ctx context.Context, inv invocation, searc
 	if inv.has("prefix") {
 		prefix = inv.options["prefix"]
 	}
-	prefixArg := ""
-	if userHome != "" && canonicalExtensionPath(prefix) != canonicalExtensionPath(defaultPrefix) {
-		prefixArg = prefix
+	return readExtensionListing(ctx, prefix, nonDefaultExtensionPrefix(prefix), searchPath, install.DetectedGuidanceAgent(searchPath), latest, nil)
+}
+
+// nonDefaultExtensionPrefix is native non_default: the prefix a suggested
+// command has to name, empty for the default installation prefix.
+func nonDefaultExtensionPrefix(prefix string) string {
+	userHome, err := invoke.UserHomeDir()
+	if err != nil || userHome == "" || canonicalExtensionPath(prefix) == canonicalExtensionPath(filepath.Join(userHome, ".local")) {
+		return ""
 	}
-	return readExtensionListing(ctx, prefix, prefixArg, searchPath, install.DetectedGuidanceAgent(searchPath), latest, nil)
+	return prefix
 }
 
 func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, agent string, latest extensionLatestVersion, confirmed map[string]string) extensionListReport {

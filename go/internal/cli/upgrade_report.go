@@ -190,7 +190,10 @@ func (r *upgradeReport) readGuidance(ctx context.Context, prefix string) {
 		}
 	}
 	searchPath := os.Getenv("PATH")
-	actions := readExtensionListing(ctx, prefix, "", searchPath, install.DetectedGuidanceAgent(searchPath), nil, confirmed).Guidance.Actions
+	// A prefix other than the default is named in the suggested commands
+	// (list_upgrade.rs listing_with_guidance: non_default(prefix)).
+	actions := readExtensionListing(ctx, prefix, nonDefaultExtensionPrefix(prefix), searchPath,
+		install.DetectedGuidanceAgent(searchPath), nil, confirmed).Guidance.Actions
 	r.guidance = &upgradeGuidance{Actions: append([]extensionAction{}, actions...)}
 }
 
