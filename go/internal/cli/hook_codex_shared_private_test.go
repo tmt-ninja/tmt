@@ -168,7 +168,9 @@ IFS= read -r keep
 		t.Fatalf("foreground exit = %q", result)
 	}
 	settled, err := readBinding()
-	if err != nil || settled == nil || settled.Session.RuntimeState != "ended" ||
+	if err != nil || settled == nil || settled.Session.RuntimeState != "unknown" ||
+		settled.Session.LastTransition == nil || *settled.Session.LastTransition != "ended" ||
+		settled.Session.LaunchOwner == nil || *settled.Session.LaunchOwner != *admitted.Session.LaunchOwner ||
 		settled.Session.Runtime == nil || *settled.Session.Runtime != *admitted.Session.Runtime ||
 		settled.Session.ProviderSessionID == nil || *settled.Session.ProviderSessionID != *admitted.Session.ProviderSessionID {
 		t.Fatalf("reaped shared foreground = %+v, %v", settled, err)

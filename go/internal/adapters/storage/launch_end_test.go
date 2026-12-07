@@ -93,6 +93,78 @@ func TestEndLaunchRefusesSupersededRuntimeAndSettlesOnlyExactCapture(t *testing.
 	}
 }
 
+func TestEndLaunchDisconnectsOnlyTheExactSharedCodexThread(t *testing.T) {
+	for _, tc := range []struct {
+		name, launchDriver, driver, mode, remembered, initial, wantState, wantTransition string
+		wantWrite                                                                        bool
+	}{
+		{"exact shared thread", "codex", "codex", "shared", "thread", "running", "unknown", "resumed", true},
+		{"embedded", "codex", "codex", "embedded", "thread", "running", "ended", "ended", true},
+		{"other thread", "codex", "codex", "shared", "other", "running", "ended", "ended", true},
+		{"other remembered provider", "codex", "claude", "shared", "thread", "running", "ended", "ended", true},
+		{"other launch provider", "claude", "codex", "shared", "thread", "running", "ended", "ended", true},
+		{"already ended", "codex", "codex", "shared", "thread", "ended", "ended", "resumed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallelStorageFixture(t)
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			ctx := t.Context()
+			seed := func(query string, args ...any) {
+				t.Helper()
+				if _, err := store.db.ExecContext(ctx, query, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seed(`UPDATE bindings SET runtime_state=?,last_transition='resumed',runtime_pid=601,runtime_start_identity='child',
+				observed_provider_session_id='thread',launch_owner_pid=600,launch_owner_start_identity='owner' WHERE id=?`, tc.initial, binding.ID)
+			seed(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+				VALUES(?,?,?,?,?)`, binding.IdentityID, tc.driver, tc.driver, tc.mode, tc.remembered)
+			seed(`INSERT INTO launch_observations(binding_id,preferences_fingerprint,owner_pid,owner_start,driver,
+				created_at_ms,expires_at_ms,status) VALUES(?,?,600,'owner',?,1000,4000,'admitted')`,
+				binding.ID, strings.Repeat("0", 64), tc.launchDriver)
+			seed(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+				VALUES('batch',?,?,'codex','thread',601,'child',2000)`, binding.IdentityID, binding.ID)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				repo := tx.Bindings()
+				before, err := repo.ReadResume(binding.IdentityID)
+				if err != nil || before == nil || before.PriorBinding == nil {
+					t.Fatalf("read launch snapshot: %+v, %v", before, err)
+				}
+				expected := *before.PriorBinding
+				end := ports.LaunchEnd{Expected: expected, Owner: *expected.Session.LaunchOwner, Runtime: *expected.Session.Runtime, ObservedAtMs: 2500}
+				stale := end
+				stale.Runtime.StartIdentity = "reused-pid"
+				changed, err := repo.EndLaunch(stale)
+				requireBindingChange(t, changed, err, false)
+				changed, err = repo.EndLaunch(end)
+				requireBindingChange(t, changed, err, tc.wantWrite)
+				after, err := repo.ReadResume(binding.IdentityID)
+				if err != nil || after == nil || after.PriorBinding == nil {
+					t.Fatalf("read settled launch snapshot: %+v, %v", after, err)
+				}
+				expected.Session.RuntimeState, expected.Session.LastTransition = tc.wantState, &tc.wantTransition
+				if !matchBinding(after.PriorBinding, &expected, false) ||
+					after.Selected == nil || after.Selected.Driver != core.DriverName(tc.driver) ||
+					after.Selected.Mode != core.ResumeRuntimeMode(tc.mode) || after.Selected.ProviderSession != tc.remembered {
+					t.Fatalf("settled state = %q, binding = %+v, selection = %+v; want %+v and the same remembered selection",
+						after.PriorBinding.Session.RuntimeState, after.PriorBinding, after.Selected, expected)
+				}
+				return nil
+			})
+			if tc.wantState == "unknown" {
+				var closed *uint64
+				var status string
+				err := store.db.QueryRowContext(ctx, `SELECT (SELECT closed_ms FROM capture_batches WHERE id='batch'),
+					(SELECT status FROM launch_observations WHERE binding_id=? AND owner_pid=600)`, binding.ID).Scan(&closed, &status)
+				if err != nil || closed == nil || *closed != 2500 || status != "settled" {
+					t.Fatalf("disconnected input and observation: closed=%v status=%q (%v)", closed, status, err)
+				}
+			}
+		})
+	}
+}
+
 func TestCanClosePaneRequiresExactEndedBindingWithoutLiveLaunch(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
