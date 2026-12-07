@@ -2007,6 +2007,22 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   presents drift after `extension install|upgrade|rm` (ExtensionInstall
   reaches the normal postamble), but Go dispatches those before root
   resolution in execute, so they print no drift warning yet.
+- Herdr driver hint: native `skill_reminder.rs` eligible_for_driver_hint,
+  driver_hint and present_driver_hint (:93-187) map to the cli
+  `driverHintEligible` table, `driverHint` and `presentDriverHint`; native
+  `hint_cadence.rs` due_today maps to `runtime.HintDueToday` over
+  `hints.json` (serde_json's bytes: the file is shared with native on one
+  root). It runs at native main.rs:206-214's position, whatever the exit
+  status, and replaces the passive drift line when shown.
+  `TestHintShowsOnceADayForEachPlace`,
+  `TestUnreadableOrFullHintStateStillShowsTheHint` and
+  `TestDriverHintEligibilityMatchesNative` pin the parts;
+  `TestHerdrDriverHintCadenceIsSharedWithNative` runs every writer/reader
+  pair of Go and native on one root (same hint, same silence, same bytes).
+  The only TypeScript case with the hint, `native/herdr.test.ts` 'binds,
+  lists, renames, unbinds and removes identities, and loses them with the
+  server', needs a real Herdr and the pre-#1082 build. Open: the same
+  `extension install|upgrade|rm` gap as the drift line above.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child

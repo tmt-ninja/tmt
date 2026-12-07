@@ -1,0 +1,121 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+)
+
+// TestHerdrDriverHintCadenceIsSharedWithNative pins native
+// skill_reminder.rs present_driver_hint and hint_cadence.rs across runtimes.
+// In a Herdr pane (HERDR_PANE_ID and HERDR_SOCKET_PATH; no Herdr runs) with
+// the shipped driver declined, a human command ends with the driver hint
+// once a UTC day for each pane; JSON mode, TMT_HINTS=off and driver
+// management stay silent and record nothing. hints.json is one file on a
+// root both runtimes use, so every writer/reader pair runs on one root: the
+// reader must stay silent for the writer's pane, leave the bytes unchanged,
+// and add its own pane beside it.
+func TestHerdrDriverHintCadenceIsSharedWithNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	executables := map[string]string{"go": launcher}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		executables["native"] = native
+	}
+	results := map[string]string{}
+	for writer := range executables {
+		for reader := range executables {
+			name := writer + "->" + reader
+			results[name] = herdrDriverHintOutcome(t, ctx, executables[writer], executables[reader])
+			t.Logf("%s: %s", name, results[name])
+		}
+	}
+	got := results["go->go"]
+	hint := "hint: Herdr panes need the Herdr driver: <tmt> driver install herdr"
+	for _, want := range []string{"first=" + hint, "repeat=silent", "json=silent", "off=silent", "driver=silent",
+		"reader-same=silent unchanged=true", "reader-other=" + hint} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("Go writer and reader lacks %q:\n%s", want, got)
+		}
+	}
+	for name, outcome := range results {
+		if outcome != got {
+			t.Fatalf("%s\n%s\ngo->go\n%s", name, outcome, got)
+		}
+	}
+}
+
+func herdrDriverHintOutcome(t *testing.T, ctx context.Context, writer, reader string) string {
+	t.Helper()
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	// A declined shipped driver is never approved automatically (native
+	// driver_command.rs approve_shipped_automatically), on either arm.
+	if err := os.WriteFile(filepath.Join(root.Dir, "drivers.json"), []byte(`{"version":1,"drivers":[],"declined":["herdr"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(world, "herdr.sock")
+	hints := filepath.Join(root.Dir, "hints.json")
+	base := []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"), flavor.EnvHome + "=" + root.Dir,
+		"PATH=" + clitest.ToolPath, "HERDR_SOCKET_PATH=" + socket}
+	if flavor.NativeCompatible {
+		base = append(base, "TMT_HOME="+root.Dir)
+	}
+	// The hint line of one command, or "silent".
+	run := func(executable, pane string, extra []string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Env = clitest.RequireEnvironment(t, append(append([]string{"HERDR_PANE_ID=" + pane}, base...), extra...))
+		cmd.Dir = world
+		out, err := clitest.CombinedOutput(cmd)
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.Contains(line, "Herdr panes need") {
+				return strings.ReplaceAll(strings.TrimSpace(line), filepath.Base(executable)+" driver", "<tmt> driver")
+			}
+		}
+		return "silent"
+	}
+	record := func() string {
+		data, err := os.ReadFile(hints)
+		if err != nil {
+			return "none"
+		}
+		return strings.ReplaceAll(string(data), world, "<world>")
+	}
+	var outcome []string
+	add := func(name, value string) { outcome = append(outcome, name+"="+value) }
+	add("first", run(writer, "w1:p1", nil, "whoami"))
+	add("repeat", run(writer, "w1:p1", nil, "whoami"))
+	add("json", run(writer, "w1:p2", nil, "whoami", "--json"))
+	add("off", run(writer, "w1:p2", []string{"TMT_HINTS=off"}, "whoami"))
+	add("driver", run(writer, "w1:p2", nil, "driver", "ls"))
+	before := record()
+	add("writer-record", before)
+	same := run(reader, "w1:p1", nil, "whoami")
+	add("reader-same", same+" unchanged="+strconv.FormatBool(record() == before))
+	add("reader-other", run(reader, "w1:p3", nil, "whoami"))
+	add("reader-record", record())
+	if info, err := os.Stat(hints); err == nil {
+		add("mode", info.Mode().Perm().String())
+	}
+	return strings.Join(outcome, "\n")
+}

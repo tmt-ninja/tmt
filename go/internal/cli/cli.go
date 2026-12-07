@@ -289,12 +289,17 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		// Native main.rs dispatches ProvidersShow before every optional effect.
 		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
 	}
-	if driftEligible(invocation) {
-		// Native main.rs:212-214: after the command's own effects, hook
+	if hinted, drift := driverHintEligible(invocation), driftEligible(invocation); hinted || drift {
+		// Native main.rs:206-214: after the command's own effects, hook
 		// delivery and workspace refresh (the defers registered below run
-		// first), a successful human result may add one drift warning.
+		// first). A Herdr pane without its driver gets the driver hint
+		// whatever the result, and it replaces the passive drift line;
+		// otherwise a successful human result may add one drift warning.
 		defer func() {
-			if status == 0 {
+			if hinted && presentDriverHint(root, stderr) {
+				return
+			}
+			if drift && status == 0 {
 				app.presentSkillDrift(root, userHome, stderr)
 			}
 		}()
