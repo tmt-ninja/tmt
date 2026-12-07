@@ -407,8 +407,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     (run.rs:473-484), and associate inside the commit that remembers the
     session: AdmitLaunch and admitPlainPi (run.rs:900-912), Claude late
     adoption, Codex and Pi starting hooks (provider_hook_command.rs:1789-1806).
-    Antigravity's association (ObserveAgyStartup, admitPlainAgy) is go-1's,
-    through the exported `AssociateLaunchPreset`.
+    Antigravity's same-process plain SessionStart associates the retained
+    owner's preset through `associateStartedPreset` after the session and
+    launch commit (native `provider_hook_command.rs:1832-1862`).
+    `TestPrivateAgySameProcessPlainExecMatchesNative` pins the associated
+    preset and the warning with the admitted session intact if the preset
+    write fails.
     `TestResumeChannelPolicyMatchesNative` pins the bare-word launcher, the
     associated resume.launch rows on both runtimes and the warning only
     without a preset; `TestLaunchPresetStoresOnlyBoundedAllowlistedEnvLikeNative`
