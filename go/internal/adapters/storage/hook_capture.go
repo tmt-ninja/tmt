@@ -381,8 +381,6 @@ func appendAdmittedHookFinal(r records, c *core.HookPendingCapture, usage, curre
 	return core.HookCaptureCommitted, nil
 }
 
-// Pi capture selects the batch of the exact remembered runtime and session,
-// matching native capture_batches::current.
 // usageOnlyCapture is the prepared shape of a Codex Stop that named no turn
 // (HookCapturePreparation.UsageOnly): no turn, no admission, no response,
 // only its usage follow-up.
@@ -391,6 +389,8 @@ func usageOnlyCapture(c *core.HookPendingCapture, usage bool) bool {
 		!c.Provisional && c.Admitted == core.HookCaptureNotApplicable
 }
 
+// Pi capture selects the batch of the exact remembered runtime and session,
+// matching native capture_batches::current.
 func openCaptureBatch(r records, c *core.HookPendingCapture) (*string, error) {
 	var id string
 	var err error
