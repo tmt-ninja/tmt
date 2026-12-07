@@ -42,6 +42,11 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 		changed   bool
 		// restarted: the server answering on the socket is another process.
 		restarted bool
+		// socket: a file stands at the recorded socket path, so a failed
+		// listing is not the proof of a server that is gone.
+		socket bool
+		// restore: the failure suggests restoring access to the server.
+		restore bool
 		// writeFails: the store refuses the reconciliation write.
 		writeFails bool
 		// listed: the listing answers with this pane.
@@ -84,6 +89,16 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 			code:      "RECONCILIATION_FAILED", message: endpoint, status: 1, present: true, bound: true},
 		{name: "server unreachable", lifetime: core.LifetimeTemporary, listErr: errors.New("no server running"),
 			code: "RECONCILIATION_FAILED", message: endpoint, status: 1, present: true, bound: true},
+		// A listing that fails while the socket is still there is an endpoint
+		// error: native recipient_failure (target.rs :167-196) keeps the
+		// command's own text and names the server to restore.
+		{name: "listing timed out, socket present", lifetime: core.LifetimeTemporary, listErr: context.DeadlineExceeded, socket: true,
+			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation (ETIMEDOUT).", status: 1, restore: true,
+			present: true, bound: true},
+		// A command failure with no cause the diagnostic names.
+		{name: "listing failed for another reason, socket present", lifetime: core.LifetimeTemporary,
+			listErr: errors.New("no server running"), socket: true,
+			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation.", status: 1, restore: true, present: true, bound: true},
 		{name: "row changed during the observation", lifetime: core.LifetimeTemporary, changed: true,
 			code: "NAME_NOT_FOUND", message: "Identity 'worker' is not active.", status: 3, present: true, bound: true},
 	} {
@@ -99,6 +114,11 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 				Socket: filepath.Join(world, "private.sock"), PID: 432, StartTime: "124"}
 			if tc.serverPID != 0 {
 				server.PID = tc.serverPID
+			}
+			if tc.socket {
+				if err := os.WriteFile(server.Socket, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			member := core.Identity{ID: "33333333-3333-4333-8333-333333333333", Name: "worker", CanonicalName: "worker", Lifetime: tc.lifetime}
 			start := "fixture-start"
@@ -216,8 +236,12 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 			if !slices.Equal(issued, wantIssued) {
 				t.Errorf("tmux commands = %v, want %v", issued, wantIssued)
 			}
-			if failure.Suggestion != "" {
-				t.Errorf("suggestion = %q", failure.Suggestion)
+			wantSuggestion := ""
+			if tc.restore {
+				wantSuggestion = "Restore access to the tmux server at '" + server.Socket + "' and retry this command."
+			}
+			if failure.Suggestion != wantSuggestion {
+				t.Errorf("suggestion = %q, want %q", failure.Suggestion, wantSuggestion)
 			}
 			if err := store.Read(ctx, func(tx ports.StoreTx) error {
 				remaining, err := tx.Identities().FindByID(member.ID)
