@@ -548,6 +548,10 @@ func (app application) admitIndependentStart(ctx context.Context, root home.Root
 	return hookReport{context: encodeHookContext(text)}
 }
 
+// storedRuntimeLiveness observes the process a binding recorded. A variable
+// so a unit with a synthetic process can state what it stands on.
+var storedRuntimeLiveness = observeRuntimeLiveness
+
 // refuseIndependentStart is native refused_start with record_start_refusal
 // (provider_hook_command.rs:1783-1806, :2089-2112) for a start on an
 // ownerless binding: it runs on the stored state before any admission, and a
@@ -563,7 +567,7 @@ func refuseIndependentStart(ctx context.Context, store ports.Store, current *cor
 	if stored := binding.Session.Runtime; stored != nil && *stored == runtime {
 		previous = livenessAlive
 	} else if stored != nil {
-		previous = observeRuntimeLiveness(ctx, *stored)
+		previous = storedRuntimeLiveness(ctx, *stored)
 	}
 	reason, refused := callerStartRefusal(ctx, current, driver, runtime, previous)
 	if !refused {
