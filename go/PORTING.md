@@ -4587,9 +4587,51 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   repair and other products. Hook enable, disable and list are covered by
   `TestExtensionHooksConsentMatchesNativeWithPrivateExecutable`. Bulk and
   hidden updater composition is covered by CLI-48 and CLI-48a.
-- [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
-  Reuse CLI-48c's authenticated candidate and receipt verification. Native
-  `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
+- [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
+  two lines for Ben; no production change was made (go-4, 12-07).
+  Native cannot install an extension from a PR. Its installer is shared by
+  every product (`extension_install_command/install.rs:13-95`,
+  `native_install/online.rs:176-221`, `:527-541`, `upgrade.rs:430-442`), but
+  the resolver reads the local schema before it returns a download
+  (`pr_resolver.rs:607`) and `native_install/mod.rs:514-519` knows it only
+  for the CLI; `pr_receipt.rs:170-188` refuses a non-CLI product too. Both
+  gates are in the commit that introduced PR channels (2a76506e49, #1918),
+  and the only other writers of PR provenance are the CLI handoffs, so no
+  native could ever write a PR extension receipt.
+  - Divergence for the final gap review (Ben decides): for an extension PR
+    channel native accepts the channel, requires invocation authentication,
+    does the authenticated discovery and download, and ends in the
+    schema-unknown refusal ("Candidate, latest alpha and local application
+    schemas must all be known.", `tmt-core native_install/pr.rs:111`), or in
+    the missing-authentication refusal without a token
+    (`release_http.rs:23-27`). Go refuses before any network or credential
+    use with USAGE_ERROR and its own sentences ("Local extension
+    installation requires the stable or alpha channel.", "Published release
+    channel required.", `extension_install_entry.go`). Neither installs
+    anything; the code and the text differ.
+    `TestExtensionPRChannelRefusalWithoutCredentials` pins the tokenless half
+    on both arms: each arm's code, text and exit status, and no connection
+    opened by either before it refuses (observed on the native arm in run
+    47833373260, not only read). A refused install creates no prefix on
+    either arm. What a refused upgrade leaves behind also differs: native
+    leaves `lib/tmt-ops/install.lock` (empty, mode 0600) in the prefix,
+    because it takes the installation lock before it refuses (observed in
+    runs 47833373260 and 47845676764; `file_lock.rs` creates the file with
+    that mode, the line that takes it on the upgrade path is not cited),
+    and nothing else; Go leaves nothing, because it refuses first. The half
+    with a token needs GitHub and is not paired.
+  - Divergence for the final gap review (Ben decides), on an input that
+    cannot occur with any released native: a hand-made extension receipt
+    with PR provenance. Native reads it (`receipt.rs:275-296`,
+    `pr_receipt.rs:70-100`, any product) and then refuses by its own rules:
+    repair without fallback (`tmt-adapters native_install/repair.rs:208-209`,
+    `:250-254`), no prefetch
+    in a whole plan (`upgrade_all.rs:204-213`), and the published
+    transition on the schema (`upgrade.rs:472-476`). Go calls the receipt
+    invalid when it reads it ("Invalid native PR provenance.", "Native PR
+    channel requires matching Actions provenance.",
+    `install/extension_receipt.go` decodeExtensionReceipt), so those three
+    rules are never reached. Neither changes anything.
 - [x] `CLI-41f`. Whole-plan apply order (go-4). Native
   `upgrade_all/complete.rs::run` against `extension_upgrade_complete.go`.
   Proof and its limit: no TypeScript row drives the whole-plan worker (no
