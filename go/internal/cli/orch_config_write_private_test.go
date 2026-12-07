@@ -238,6 +238,8 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 				out = checkOrchRetainedTalks(t, ctx, root, core.IdentityID(ids["Alice"]), core.IdentityID(ids["Bob"]), run)
 			case "<check timed routes>":
 				out = checkOrchTimedRoutes(t, ctx, root.Database, ids["Alice"], ids["Bob"], run)
+			case "<check orchestration pages>":
+				out = checkOrchPaging(t, ctx, root, ids["Alice"], ids["Bob"], run)
 			default:
 				status, out = run(step...)
 			}

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -117,6 +118,21 @@ func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 	selectionReads := [][]string{{"<publish digest>"}, {"<check plan selectors>"}, {"<check timed routes>"}, {"<check retained talks>"}}
 	results = runOrchParitySteps(t, ctx, runtimes, selectionReads, false, nil)
 	compareOrchParity(t, selectionReads, results)
+
+	// Paging has its own world: job IDs start at j1 and no prior route grants
+	// or retained holds change either directional route or talk page.
+	paging := [][]string{
+		{"orch", "job", "add", "--file", "alice-first.json", "--yes", "--json"},
+		{"orch", "job", "add", "--file", "bob.json", "--yes", "--json"},
+		{"orch", "job", "add", "--file", "alice-last.json", "--yes", "--json"},
+		{"<check orchestration pages>"},
+	}
+	results = runOrchParitySteps(t, ctx, runtimes, paging, true, map[string]string{
+		"alice-first.json": job("<Alice>", "First Alice job"),
+		"bob.json":         job("<Bob>", "Bob job"),
+		"alice-last.json":  job("<Alice>", "Last Alice job"),
+	})
+	compareOrchParity(t, paging, results)
 }
 
 // readPopulatedOrchWhy mirrors native
@@ -486,6 +502,165 @@ func orchParityChangeCursor(t *testing.T, ctx context.Context, db *sql.DB) uint6
 		t.Fatal(err)
 	}
 	return value
+}
+
+// checkOrchPaging checks the hard cursor boundaries through the real CLI.
+func checkOrchPaging(t *testing.T, ctx context.Context, root home.Root, alice, bob string, run func(...string) (int, string)) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	cursor := func() uint64 {
+		t.Helper()
+		var count uint64
+		if err := db.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	before := cursor()
+	jobPages := checkOrchJobPages(t, alice, run)
+	routePages := checkOrchRoutePages(t, alice, bob, run)
+	if after := cursor(); after != before {
+		t.Fatalf("job and route paging advanced the change cursor: %d to %d", before, after)
+	}
+
+	// The directional route pages use only Alice and Bob. Add a third
+	// member for two held talk pairs sharing Alice.
+	cara := seedOrchTalkPage(t, ctx, root, db, core.IdentityID(alice), core.IdentityID(bob))
+	before = cursor()
+	talkPages := checkOrchTalkPages(t, core.IdentityID(alice), core.IdentityID(bob), cara, run)
+	if after := cursor(); after != before {
+		t.Fatalf("retained talk paging advanced the change cursor: %d to %d", before, after)
+	}
+	return strings.Join([]string{jobPages, routePages, talkPages}, "\n")
+}
+
+func checkOrchJobPages(t *testing.T, owner string, run func(...string) (int, string)) string {
+	t.Helper()
+	read := func(wantID string, continuation ...string) (orchestration.JobListView, string) {
+		t.Helper()
+		args := append([]string{"orch", "job", "ls", "--owner", "Alice", "--limit", "1", "--json"}, continuation...)
+		code, body := run(args...)
+		var view orchestration.JobListView
+		if err := json.Unmarshal([]byte(body), &view); code != 0 || err != nil || len(view.Jobs) != 1 ||
+			view.Jobs[0].DisplayID != wantID || view.Jobs[0].Target.IdentityID == nil || string(*view.Jobs[0].Target.IdentityID) != owner {
+			t.Fatalf("filtered job page %v: exit %d, decode %v, body %s", continuation, code, err, body)
+		}
+		return view, strings.TrimSpace(body)
+	}
+	first, firstJSON := read("j1")
+	if first.NextCursor == nil {
+		t.Fatalf("first filtered job page omitted its cursor: %s", firstJSON)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(*first.NextCursor)
+	want := fmt.Sprintf(`{"version":1,"after":1,"room":null,"owner":%q,"job":null}`, owner)
+	if err != nil || string(raw) != want {
+		t.Fatalf("job cursor = %s (%v), want %s", raw, err, want)
+	}
+	second, secondJSON := read("j3", "--cursor", *first.NextCursor)
+	if second.NextCursor != nil {
+		t.Fatalf("last filtered job page returned another cursor: %s", secondJSON)
+	}
+	code, denied := run("orch", "job", "ls", "--owner", "Bob", "--limit", "1", "--cursor", *first.NextCursor, "--json")
+	var failure struct{ Error struct{ Code string } }
+	if err := json.Unmarshal([]byte(denied), &failure); code != 1 || err != nil || failure.Error.Code != "ORCH_INPUT_INVALID" {
+		t.Fatalf("job cursor under another owner: exit %d, decode %v, body %s", code, err, denied)
+	}
+	// The cursor encodes a per-world identity UUID. Its raw bytes were
+	// verified above and the original token was used for both requests.
+	firstJSON = strings.Replace(firstJSON, *first.NextCursor, "<Alice job cursor>", 1)
+	return strings.Join([]string{firstJSON, secondJSON, strings.TrimSpace(denied)}, "\n")
+}
+
+func checkOrchRoutePages(t *testing.T, alice, bob string, run func(...string) (int, string)) string {
+	t.Helper()
+	read := func(from, to string, continuation ...string) (orchestration.RoutesView, string) {
+		t.Helper()
+		args := append([]string{"orch", "routes", "--limit", "1", "--json"}, continuation...)
+		code, body := run(args...)
+		var view orchestration.RoutesView
+		if err := json.Unmarshal([]byte(body), &view); code != 0 || err != nil || len(view.Routes) != 1 ||
+			string(view.Routes[0].FromID) != from || string(view.Routes[0].ToID) != to {
+			t.Fatalf("directional route page %v: exit %d, decode %v, body %s", continuation, code, err, body)
+		}
+		return view, strings.TrimSpace(body)
+	}
+	first, firstJSON := read(alice, bob)
+	if first.NextAfter == nil || *first.NextAfter != alice+":"+bob {
+		t.Fatalf("route cursor did not identify the exact direction: %s", firstJSON)
+	}
+	second, secondJSON := read(bob, alice, "--after", *first.NextAfter)
+	if second.NextAfter != nil {
+		t.Fatalf("last route page returned another cursor: %s", secondJSON)
+	}
+	return firstJSON + "\n" + secondJSON
+}
+
+func seedOrchTalkPage(t *testing.T, ctx context.Context, root home.Root, db *sql.DB, alice, bob core.IdentityID) core.IdentityID {
+	t.Helper()
+	// The greatest RFC 4122 variant UUID with version 4 sorts after the
+	// generated IDs in both worlds and gives the pages a stable order.
+	const cara core.IdentityID = "ffffffff-ffff-4fff-bfff-ffffffffffff"
+	if _, err := db.ExecContext(ctx, `INSERT INTO identities (id,name,canonical_name,created_at,updated_at,lifetime)
+		VALUES (?,'Cara','cara','1970-01-01T00:00:01Z','1970-01-01T00:00:01Z','saved')`, cara); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	requests := storage.NewRequestService(store, wallClock{})
+	now := time.Now()
+	for i, to := range []core.IdentityID{bob, cara} {
+		serial := fmt.Sprintf("dfbcf185-9cba-4feb-8eda-%012d", i+1)
+		id := core.RequestID("req_" + serial)
+		if _, err := requests.Enqueue(ctx, core.PrepareRequest{
+			RequestID: id, AttemptID: core.AttemptID(serial), Kind: core.RequestKindRequest,
+			Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &alice},
+			Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &to}, Recipient: &to,
+			Message: "Held talk paging fixture", ExpiresAtMs: uint64(now.Add(10 * time.Minute).UnixMilli()), RetentionDays: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, "INSERT INTO orchestration_talk_holds(request_id,from_id,to_id,held_ms) VALUES(?,?,?,?)",
+			id, alice, to, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cara
+}
+
+func checkOrchTalkPages(t *testing.T, alice, bob, cara core.IdentityID, run func(...string) (int, string)) string {
+	t.Helper()
+	read := func(peer core.IdentityID, continuation ...string) (orchestration.TalksView, string) {
+		t.Helper()
+		args := append([]string{"orch", "talks", "--member", "Alice", "--limit", "1", "--json"}, continuation...)
+		code, body := run(args...)
+		var view orchestration.TalksView
+		if err := json.Unmarshal([]byte(body), &view); code != 0 || err != nil || len(view.Pairs) != 1 {
+			t.Fatalf("retained talk page %v: exit %d, decode %v, body %s", continuation, code, err, body)
+		}
+		pair := view.Pairs[0]
+		if pair.Members[0].IdentityID != alice || pair.Members[1].IdentityID != peer ||
+			pair.State != "held" || pair.HeldCount != 1 || len(pair.Held) != 1 || pair.Held[0].ToID != peer {
+			t.Fatalf("talk page must contain only Alice and %s's held pair: %s", peer, body)
+		}
+		return view, strings.TrimSpace(body)
+	}
+	first, firstJSON := read(bob)
+	if first.NextAfter == nil || *first.NextAfter != string(alice)+":"+string(bob) {
+		t.Fatalf("talk cursor did not identify the exact last pair: %s", firstJSON)
+	}
+	second, secondJSON := read(cara, "--after", *first.NextAfter)
+	if second.NextAfter != nil {
+		t.Fatalf("last talk page returned another cursor: %s", secondJSON)
+	}
+	return firstJSON + "\n" + secondJSON
 }
 
 // TestOrchJobSendMatchesNative pins native orch job send (CLI-33) to an
