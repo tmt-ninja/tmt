@@ -1183,23 +1183,43 @@ done
 	// foreground is the state the launcher's last close produces. The WAL is
 	// read with stat alone until it is empty, so this wait is never the
 	// reader that makes that zero-wait checkpoint give up.
-	waitForPrivateFake(t, ctx, func() (bool, error) {
-		if info, err := os.Stat(root.Database + "-wal"); err == nil && info.Size() != 0 {
-			return false, nil
-		} else if err != nil && !os.IsNotExist(err) {
-			return false, err
+	// The wait has waitForPrivateFake's bound and pace, with its own failure
+	// text: reaching the bound is a fixture readiness failure, not a product
+	// fault, and the text says what was still missing.
+	readiness, cancelReady := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelReady()
+	for {
+		walSize, session := int64(0), "not read (the WAL was not empty)"
+		info, err := os.Stat(root.Database + "-wal")
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
 		}
-		settled, err := storage.ReadCallerContext(ctx, root, endpoint, hookNowMs())
-		if err != nil || settled == nil {
-			return false, err
+		if err == nil {
+			walSize = info.Size()
 		}
-		session := settled.Binding.Session
-		if session.RuntimeState != "running" || session.Runtime == nil {
-			return false, nil
+		if walSize == 0 {
+			settled, err := storage.ReadCallerContext(ctx, root, endpoint, hookNowMs())
+			if err != nil {
+				t.Fatal(err)
+			}
+			session = "no stored caller context"
+			if settled != nil {
+				state := settled.Binding.Session
+				session = fmt.Sprintf("state=%q runtime=%t plain=%t", state.RuntimeState, state.Runtime != nil, state.PlainProgram != nil)
+				if state.RuntimeState == "running" && state.Runtime != nil {
+					stored = settled
+					break
+				}
+			}
 		}
-		stored = settled
-		return true, nil
-	})
+		select {
+		case <-readiness.Done():
+			t.Fatalf("fixture readiness wait (#7400), not a product fault: the launcher's closing checkpoint did not leave "+
+				"an empty WAL with an admitted foreground within 5 s; WAL size %d bytes, session %s. "+
+				"Look for another reader of %s at the launcher's close; do not rerun.", walSize, session, root.Database)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 
 	for _, scenario := range []string{"marked", "stale", "tmux-only", "competing", "competing-stale", "unmarked"} {
 		t.Run(scenario, func(t *testing.T) {
