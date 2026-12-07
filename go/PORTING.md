@@ -7329,6 +7329,29 @@ both runtimes after receiving sync was added.
   an existing managed extension release." (`repair.rs` :90-160), "the
   Herdr configuration has no directory" (`setup/herdr_keys.rs` publish),
   "The mod path has no parent." (`setup/provider_mod.rs` publish_files).
+- [ ] Worker failures on the installed-only extension upgrade path (go-4;
+  sweep of `native_upgrade_command/extensions.rs`). When an older
+  installed executable answers the whole-upgrade probe with parser exit 2,
+  native plans and applies through `upgrade_frozen` and shows its runner
+  error inside `EXTENSION_UPGRADE_FAILED`: "External command failed:
+  Exit { code: Some(3), signal: None }", "... Timeout", "... Spawn",
+  "... OutputLimit", with " (cleanup failed)" (`process.rs` :75-84,
+  :122-131). Go said "Extension planning worker exited with status 3.",
+  the runner's own error text, or the invalid-report sentence for an
+  unexpected apply status. It now uses `process.RunFailure` and
+  `process.ExitFailure`; the cause stays reachable by `errors.Is`. Unit
+  `TestCommandFailureUsesNativeDisplay`; three text rows added to
+  `TestReadExtensionUpgradeChildPlanUsesPrivateExecutable`, which runs a
+  worker and so only in CI. Limits: a failure that is only an unconfirmed
+  cleanup is worded "Io (cleanup failed)" because Go's runner does not
+  keep the kind beside it; `adapters/host/external_driver.go` still holds
+  its own copy of this wording (its owner may switch to the helper). Open
+  until a run is green.
+  Labelled Go-only for the final gap review: on this path Go's planning
+  calls stop with the caller's context and the outcome reports
+  interrupted, where native's are not cancellable and say false; Go
+  refuses the path in the trial build and confirms the active
+  installation before every child.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

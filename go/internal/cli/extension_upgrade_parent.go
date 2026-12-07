@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -60,14 +61,16 @@ func readExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, ac
 		out, err = run(progress)
 	}
 	if err != nil {
-		return extensionUpgradeChildPlan{}, err
+		return extensionUpgradeChildPlan{}, legacyExtensionChildError(err)
 	}
-	switch out.ExitCode {
-	case 0:
-	case 1:
+	switch {
+	case out.Signal != 0:
+		return extensionUpgradeChildPlan{}, process.ExitFailure(out)
+	case out.ExitCode == 0:
+	case out.ExitCode == 1:
 		return extensionUpgradeChildPlan{}, errInvalidExtensionUpgradeReport
 	default:
-		return extensionUpgradeChildPlan{}, fmt.Errorf("Extension planning worker exited with status %d.", out.ExitCode)
+		return extensionUpgradeChildPlan{}, process.ExitFailure(out)
 	}
 	wantStderr := ""
 	if progress {
@@ -147,6 +150,18 @@ func revalidateCompleteExtensionChildPlan(ctx context.Context, runner ports.Proc
 	return result, nil
 }
 
+// legacyExtensionChildError words the runner's own failures as native's
+// extensions.rs does on the installed-only path, where the error's text is
+// shown inside EXTENSION_UPGRADE_FAILED (io::Error::other(CommandError),
+// process.rs :122-131). Any other error, such as a cancelled caller or an
+// installation that is no longer active, keeps its own text.
+func legacyExtensionChildError(err error) error {
+	if failure := process.RunFailure(err); failure != nil {
+		return failure
+	}
+	return err
+}
+
 func extensionUpgradeBudget(pending []extensionUpgradePlanPending) time.Duration {
 	for _, row := range pending {
 		if row.Product == "remote" {
@@ -194,7 +209,10 @@ func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, e
 	}
 	out, err := runExtensionUpgradeChild(ctx, runner, revalidated.active, spec)
 	if err != nil {
-		return nil, err
+		return nil, legacyExtensionChildError(err)
+	}
+	if out.Signal != 0 || out.ExitCode != 0 && out.ExitCode != 1 {
+		return nil, process.ExitFailure(out)
 	}
 	// The successful runner joins the stderr reader before returning.
 	if revalidated.progress && (!progress.complete() || progress.received != len(out.Stderr)) ||
