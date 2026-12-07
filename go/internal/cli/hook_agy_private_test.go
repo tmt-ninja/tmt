@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -999,15 +998,6 @@ func (p agyPlainPromptFixture) run(t *testing.T, ctx context.Context, binding co
 	return out + "\n" + diagnostics + "\n" + after + "\n" + refusal
 }
 
-func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.DB, ready string) string {
-	t.Helper()
-	rows, _, err := readAgyStopRows(ctx, db, ready, "")
-	if err != nil {
-		t.Fatalf("final stopRows SELECT: %v", err)
-	}
-	return f.assertStopRows(t, rows)
-}
-
 func (f agyAdoptionFixture) assertStopRows(t *testing.T, rows string) string {
 	t.Helper()
 	pref, _ := json.Marshal(f.preferred)
@@ -1042,37 +1032,12 @@ func (f agyAdoptionFixture) assertStopRows(t *testing.T, rows string) string {
 // waitForStopRows waits for a settled fixture snapshot without replaying Stop.
 func (f agyAdoptionFixture) waitForStopRows(t *testing.T, ctx context.Context, root home.Root, db *sql.DB, ready string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	var queue *storage.HookQueue
-	defer func() {
-		if queue != nil {
-			_ = queue.Close()
-		}
-	}()
-
 	wantReceipt := "no_admitted_start"
 	if f.seedTurn {
 		wantReceipt = "committed"
 	}
 	var rows string
-	probe := func() (string, error) {
-		if queue == nil {
-			var err error
-			queue, err = storage.OpenHookQueue(ctx, root, 100*time.Millisecond)
-			if err != nil {
-				return "queue open", err
-			}
-		}
-		entry, err := queue.NextUncommitted(ctx, nil)
-		if err != nil {
-			return "queue read", err
-		}
-		if entry != nil {
-			return "uncommitted event remains", nil
-		}
+	waitForPrivateHookCaptureState(t, ctx, root, func(ctx context.Context) (string, error) {
 		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
 		if err != nil || len(logs) != 0 {
 			return "flusher has not exited", err
@@ -1086,28 +1051,8 @@ func (f agyAdoptionFixture) waitForStopRows(t *testing.T, ctx context.Context, r
 		}
 		rows = snapshot
 		return "", nil
-	}
-	for {
-		waiting, err := probe()
-		if waiting == "" {
-			return rows
-		}
-		// The driver's low byte is SQLite's primary result code. Only
-		// SQLITE_BUSY is transient for this fixture, including extended BUSY codes.
-		const sqliteBusy = 5
-		var coded interface{ Code() int }
-		if err != nil && (!errors.As(err, &coded) || coded.Code()&0xff != sqliteBusy) {
-			t.Fatalf("fixture Stop readiness wait: %s: %v", waiting, err)
-		}
-		select {
-		case <-ctx.Done():
-			if err != nil {
-				t.Fatalf("fixture Stop readiness wait: %s: %v (last read: %v)", waiting, ctx.Err(), err)
-			}
-			t.Fatalf("fixture Stop readiness wait: %s: %v", waiting, ctx.Err())
-		case <-ticker.C:
-		}
-	}
+	})
+	return rows
 }
 
 func readAgyStopRows(ctx context.Context, db *sql.DB, ready, wantReceipt string) (string, bool, error) {
