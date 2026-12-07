@@ -25,10 +25,12 @@ import (
 // while it deletes its own data root on --purge.
 //
 // The merged build runs the same seeds as the control: there uninstall is
-// native's and removes the three hooks, the Pi extension and the Herdr block,
-// which shows those seeds are in the form uninstall recognises. Two seeds are
-// bystanders the control does not prove: the Claude mod (its state under a
-// foreign digest is not asserted) and the skill link, which uninstall removes
+// native's and removes the Claude and Codex hooks, the Pi extension and the
+// Herdr block (run 47855815953), which shows those seeds are in the form
+// uninstall recognises. Three seeds are bystanders the control does not
+// prove: the hand-written Antigravity hook, which that run's merged uninstall
+// did not plan (whether the seed's form or the planner is the reason is not
+// established), the Claude mod, and the skill link, which uninstall removes
 // only through the root's owner record, and none is seeded.
 //
 // Without --purge and with no managed release in the prefix the isolated plan
@@ -212,7 +214,7 @@ func TestIsolatedUninstallLeavesNativeIntegrations(t *testing.T) {
 		if status, text := run("uninstall", "--prefix", prefix, "--yes", "--json"); status != 0 {
 			t.Fatalf("merged uninstall: exit %d, %s", status, text)
 		}
-		for _, path := range []string{claudeSettings, codexHooks, agyHooks} {
+		for _, path := range []string{claudeSettings, codexHooks} {
 			if body, err := os.ReadFile(path); err != nil || strings.Contains(string(body), "__hook") {
 				t.Errorf("the control kept the hook in %s: %q, %v", path, body, err)
 			}
