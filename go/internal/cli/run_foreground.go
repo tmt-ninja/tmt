@@ -324,6 +324,18 @@ observeLaunch:
 	}
 	cancel()
 	tick.Stop()
+	if !waitDone && admitted == nil && admissionFailure == nil {
+		// Native observes the unreaped child before anything waits on it
+		// (child.observe_runtime, run.rs:868-900), so a command that exits at
+		// once is admitted as an unreaped zombie and finished, never reported
+		// as unrecorded. Go's Wait goroutine may reap it first; a child that
+		// is no longer running is collected here and finishes like one whose
+		// exit this loop saw.
+		if observed, err := observer.Observe(context.WithoutCancel(ctx), child.Process.Pid); err == nil &&
+			(observed.State == runtime.Gone || observed.State == runtime.UnreapedZombie) {
+			waited, waitDone = <-exited, true
+		}
+	}
 	// Native run.rs:941-952: a start hook can race the foreground admission,
 	// so the admitted (or hook-committed) session takes this launch's preset
 	// while this exact owner still holds the binding. Native has no deadline
