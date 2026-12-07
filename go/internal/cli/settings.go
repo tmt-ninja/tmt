@@ -25,6 +25,27 @@ type settingField struct {
 	editable bool
 }
 
+// jsonValue is the setting's value as native prints it in config --json.
+// The fallback's Go type is the setting's declared kind: a float64 setting
+// is an f64 in native's Settings and always prints a fraction (180.0).
+func (s settingField) jsonValue(value any) []byte {
+	if _, float := s.fallback.(float64); float {
+		switch number := value.(type) {
+		case float64:
+			return []byte(core.SerdeF64(number))
+		case uint64:
+			return []byte(core.SerdeF64(float64(number)))
+		case int:
+			return []byte(core.SerdeF64(float64(number)))
+		}
+	}
+	body, err := json.Marshal(value)
+	if err != nil {
+		return []byte("null")
+	}
+	return body
+}
+
 func boolSetting(value any) (any, bool) {
 	_, ok := value.(bool)
 	return value, ok

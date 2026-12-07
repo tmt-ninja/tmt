@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -40,38 +41,113 @@ type configShow struct {
 func (r configShow) HumanStream() output.Stream { return output.Stdout }
 func (r configShow) ExitStatus() int            { return 0 }
 
-func (r configShow) JSON() any {
-	values, sources := map[string]any{}, map[string]any{}
-	for _, field := range settingFields {
-		setting := r.settings[field.key]
-		putSetting(values, field.path, setting.value)
-		if field.editable {
-			putSetting(sources, field.key, setting.source)
-		}
-	}
-	values["preambleEvery"] = r.settings["preambleEvery"].value
-	values["pasteEnterDelayMs"] = r.settings["pasteEnterDelayMs"].value
-	values["theme"] = r.theme
-	sources["theme"] = r.themeSource()
-	var problem any
-	if r.problem != nil {
-		problem = map[string]string{"key": r.problem.Key, "message": r.problem.Message}
-	}
-	return map[string]any{"resolved": values, "sources": sources, "paths": r.paths, "themeError": problem}
+// configShowOrder is native config_command.rs show_json: the members of
+// "resolved" in the order native writes them (serde_json preserve_order),
+// each with the setting it shows. "sources" lists the editable ones in the
+// same order under their own keys.
+var configShowOrder = []struct{ path, key string }{
+	{"preambleMode", "preambleMode"}, {"preambleEvery", "preambleEvery"}, {"pasteEnterDelayMs", "pasteEnterDelayMs"},
+	{"defaults.timeout", "timeout"}, {"defaults.pollInterval", "pollInterval"}, {"defaults.captureLines", "captureLines"},
+	{"defaults.preambleEvery", "preambleEvery"}, {"defaults.pasteEnterDelayMs", "pasteEnterDelayMs"},
+	{"exchange.retentionDays", "exchange.retentionDays"}, {"experimental.channel", "experimental.channel"},
+	{"notes.compactionReminder", "notes.compactionReminder"},
+	{"workspace.snapshotEnabled", "workspace.snapshotEnabled"}, {"workspace.snapshotIntervalMs", "workspace.snapshotIntervalMs"},
+	{"notifications.replyBatchWindowMs", "notifications.replyBatchWindowMs"}, {"notifications.typingQuietMs", "notifications.typingQuietMs"},
+	{"ui.paneBadge", "ui.paneBadge"}, {"user.name", "user.name"},
 }
 
-func putSetting(doc map[string]any, path string, value any) {
-	container, key := splitSettingPath(path)
+// JSON is native Report::Show json: resolved, sources, paths, themeError, in
+// that order, every member in native's order and every number in the form of
+// its Rust field (an f64 setting always carries a fraction).
+func (r configShow) JSON() any {
+	text := func(value any) []byte {
+		body, err := json.Marshal(value)
+		if err != nil {
+			return []byte("null")
+		}
+		return body
+	}
+	fields := make(map[string]settingField, len(settingFields))
+	for _, field := range settingFields {
+		fields[field.key] = field
+	}
+	var resolved, sources orderedConfigObject
+	for _, member := range configShowOrder {
+		field, setting := fields[member.key], r.settings[member.key]
+		resolved.put(member.path, field.jsonValue(setting.value))
+		if field.editable && !strings.HasPrefix(member.path, "defaults.") {
+			sources.put(member.key, text(setting.source))
+		}
+	}
+	// Native collects the theme into a map in the order it was read; Go
+	// keeps it sorted.
+	var theme orderedConfigObject
+	for _, key := range slices.Sorted(maps.Keys(r.theme)) {
+		theme.put(key, text(r.theme[key]))
+	}
+	resolved.put("theme", theme.bytes())
+	sources.put("theme", text(r.themeSource()))
+	var paths, document orderedConfigObject
+	paths.put("global", text(r.paths["global"]))
+	paths.put("local", text(r.paths["local"]))
+	problem := []byte("null")
+	if r.problem != nil {
+		var object orderedConfigObject
+		object.put("key", text(r.problem.Key))
+		object.put("message", text(r.problem.Message))
+		problem = object.bytes()
+	}
+	document.put("resolved", resolved.bytes())
+	document.put("sources", sources.bytes())
+	document.put("paths", paths.bytes())
+	document.put("themeError", problem)
+	return jsontext.Value(document.bytes())
+}
+
+// orderedConfigObject is a JSON object written in insertion order; a dotted
+// name opens a nested object under its first part.
+type orderedConfigObject struct {
+	names  []string
+	values map[string][]byte
+	nested map[string]*orderedConfigObject
+}
+
+func (o *orderedConfigObject) put(name string, value []byte) {
+	if o.values == nil {
+		o.values, o.nested = map[string][]byte{}, map[string]*orderedConfigObject{}
+	}
+	container, key := splitSettingPath(name)
 	if container == "" {
-		doc[key] = value
+		if _, seen := o.values[key]; !seen && o.nested[key] == nil {
+			o.names = append(o.names, key)
+		}
+		o.values[key] = value
 		return
 	}
-	target, ok := doc[container].(map[string]any)
-	if !ok {
-		target = make(map[string]any)
-		doc[container] = target
+	child := o.nested[container]
+	if child == nil {
+		child = &orderedConfigObject{}
+		o.nested[container] = child
+		o.names = append(o.names, container)
 	}
-	target[key] = value
+	child.put(key, value)
+}
+
+func (o *orderedConfigObject) bytes() []byte {
+	out := []byte{'{'}
+	for index, name := range o.names {
+		if index != 0 {
+			out = append(out, ',')
+		}
+		label, _ := json.Marshal(name)
+		out = append(append(out, label...), ':')
+		if child := o.nested[name]; child != nil {
+			out = append(out, child.bytes()...)
+		} else {
+			out = append(out, o.values[name]...)
+		}
+	}
+	return append(out, '}')
 }
 
 func (r configShow) themeSource() string {
