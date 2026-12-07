@@ -294,6 +294,34 @@ func TestFreshExitPassesOnlyTheReapedDirectIncarnation(t *testing.T) {
 	}
 }
 
+// admit_foreground's Stopped arm (admission.rs:172-186): only the exact
+// owned child observed stopped is admitted, as Stopped with the launch's
+// channel choice; a live, gone, zombie or other child admits nothing here.
+func TestStoppedObservationAdmitsOnlyTheExactStoppedChild(t *testing.T) {
+	store := &foregroundEndFixture{}
+	intent := hookLaunchIntent{Driver: core.DriverCodex}
+	child := runtime.Incarnation{PID: 121, Start: "ps-v1:Sat Jan 1 00:00:00 2000"}
+	choice := new(false)
+	for _, tc := range []struct {
+		state runtime.State
+		pid   int
+	}{
+		{runtime.Alive, 121}, {runtime.Gone, 121}, {runtime.UnreapedZombie, 121},
+		{runtime.Suspended, 120}, {runtime.Suspended, 121},
+	} {
+		admitStoppedChild(t.Context(), store, intent, runtime.Observation{State: tc.state, Incarnation: child}, tc.pid, choice)
+	}
+	if len(store.admissions) != 1 {
+		t.Fatalf("recorded %d stopped admissions, want only the exact stopped child", len(store.admissions))
+	}
+	got := store.admissions[0]
+	want := core.ProcessIncarnation{PID: 121, StartIdentity: child.Start}
+	if got.Observed != ports.LaunchStopped || got.Runtime != want || got.Channel != choice ||
+		got.LeaseSession != "" || !reflect.DeepEqual(got.Intent, intent) {
+		t.Fatalf("unexpected stopped child admission: %+v", got)
+	}
+}
+
 func TestForegroundExitRefreshesOnlyExactLateAdmission(t *testing.T) {
 	owner := core.ProcessIncarnation{PID: 120, StartIdentity: "owner"}
 	runtime := core.ProcessIncarnation{PID: 121, StartIdentity: "runtime"}
