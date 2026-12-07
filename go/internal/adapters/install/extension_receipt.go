@@ -541,10 +541,8 @@ func decodeExtensionSource(raw jsontext.Value) (*nativeInstallSource, bool) {
 		return nil, true
 	}
 	// Native PR receipts admit only the CLI product.
-	var source nativeInstallSource
-	if err := json.Unmarshal(raw, &source, json.RejectUnknownMembers(true)); err != nil || source.Kind != "github-release" ||
-		(source.Repository != "tmt-ninja/tmt" && source.Repository != "pj-tmt/tmt" && source.Repository != "wkh237/tmt") ||
-		source.ReleaseID == 0 || !nativeInstallDigest(source.ManifestSHA256) {
+	source, valid := decodeNativeReleaseSource(raw)
+	if !valid {
 		return nil, false
 	}
 	return &source, true

@@ -7257,6 +7257,22 @@ both runtimes after receiving sync was added.
   literal: the binding mutation documents, `x show` detail, `x ack` all,
   `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
   nested order below the top level of the matched ones.
+- [ ] A CLI release receipt naming the repository `wkh237/tmt` (go-4;
+  found by the install-area sweep). Native reads it: `receipt.rs` :298-304
+  calls `official_repository` (`native_install/mod.rs` :111-125), which
+  accepts the current name, `pj-tmt/tmt` and that older organization name
+  kept in historical receipts. Go's CLI reader (`native_managed.go`)
+  accepted only the first two and answered "Invalid native release
+  provenance.", so a Go binary could not read an installation whose
+  current release predates the transfers. Both readers of a published
+  release source, CLI and extension, now share `decodeNativeReleaseSource`.
+  Unit `TestReleaseSourceAcceptsHistoricalRepositoryNames` with the rows of
+  native's `upgrade_tests.rs` :410-414 and `artifact_tests.rs` :1000-1016
+  (three retained names read; five foreign names refused). The PR
+  readers (receipt source, handoff evidence, catalog) admit two names, as
+  native's `current_or_previous_repository` does: unchanged. New receipts
+  are written with the current name on both sides. Open until a run is
+  green; no pair writes an old receipt.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
