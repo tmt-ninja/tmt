@@ -7300,6 +7300,19 @@ paired row or a port closes it.
   :907-915). `externalBoundDocument` now orders by where the first warning
   came from. Unit rows in `TestOrderedDocumentsFollowNativeSource`; no
   pair: no external fixture gives a pane that cannot record a session.
+- [ ] The upgrade result documents as text (go-4). What the existing
+  both-arm pairs compare: the complete PLAN document is compared with
+  native's stdout as text (`extension_upgrade_complete_test.go`, the frozen
+  plan and the provider plan pairs); the apply RESULT pair
+  (`TestApplyCompleteProviderOffersPrivate`, native selected shared roots)
+  parsed the document and compared only the providers rows as text; the
+  pinned upgrade pair (`TestPinnedUpgradeRetiredSquadHintMatchesNative`)
+  compared the parsed report. Added in those pairs, no new fixture: the
+  apply result must be products, then exactly the expected providers rows,
+  then interrupted, on native and on Go's own result type; the pinned
+  upgrade report is compared as text after the parsed comparison. Open
+  until green. Thin: no pair holds an apply result with product rows, and
+  the child outcome is only seen inside the pinned upgrade report.
 - [ ] `extension ls --json` rows (go-4). Go's row had no `onPath` member
   (it was computed, in an unexported field, and only when an update was
   checked) and stood in struct order. It is now written as native builds
