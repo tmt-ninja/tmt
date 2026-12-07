@@ -1963,6 +1963,18 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     `whoami` refusal matched after normalizing fixture UUIDs and paths.
     No production paths or board fixtures were changed.
 
+- TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
+  binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
+  until launch storage releases its close lock' (:1075) and 'retains a child
+  stopped before admission as Unknown and refuses a duplicate launch'
+  (:1138) wait on `fixtures/sqlite-close-gate.c`, a gcc-built libc
+  interposer that a static Go binary using modernc SQLite never loads. The
+  behavior has Go proof instead: :1075 (no database descriptor held by an
+  admitted run, before or while suspended) maps to
+  `TestRunSuspendedHoldsNoStorageMatchesNative` (Linux, both arms); :1138
+  maps to go-3's structural-observe Ctrl-Z-at-start pair. Test-technique
+  note for the final review (lead 12-07), not a behavior divergence.
+
 ## go-3 (cli, output)
 
 - [x] `CLI-01` Complete resume with the remaining drivers, move, fresh start in tmux, and driver switching. Direct provider presence refuses only proved missing or unreadable transcripts before binding and respects retry and wrapper bypass. Saved presets with an exec-in-place launcher replay the pinned command and settings. Generic wrapper descendants receive no runtime admission.
