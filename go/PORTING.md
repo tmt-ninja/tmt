@@ -3871,7 +3871,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     single item included (`Item::prefetch`), and each activates on the
     worker's own goroutine when its own download is ready, subject to the
     hold; a download shown while it ran is not replayed at activation, and
-    a block left open closes as stopped.
+    a block left open closes as stopped. The replay filter belongs to the
+    item run, as in native `Run::apply`: the upgrade step
+    (`applyInstalledExtensionUpgrade`) takes the observer it is handed, so
+    the rows' fakes cannot re-implement the rule.
     `TestCompleteApplyActivatesEachItemWhenItsDownloadIsReady` fixes the
     readiness order with channels as native's Staggered steps do
     (tests.rs:362-509, :544-597). Behaviour changes that follow: an
