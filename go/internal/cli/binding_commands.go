@@ -35,6 +35,9 @@ type bindingHost interface {
 	SnapshotPane(context.Context, ports.PaneRef) (core.EndpointProbe, error)
 	PaneListed(context.Context, ports.PaneRef) (bool, error)
 	ProbeBindings(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, error)
+	// ProbeBindingsWithPanes is native list_presence's one scoped probe per
+	// server, which also carries each pane's display details.
+	ProbeBindingsWithPanes(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, map[string]ports.PaneEvidence, error)
 	EnsureServerID(context.Context, string) (string, error)
 	PublishBinding(context.Context, core.Binding, core.Identity) (bool, error)
 	LegacyBindingMarker(context.Context, ports.PaneRef) (string, error)

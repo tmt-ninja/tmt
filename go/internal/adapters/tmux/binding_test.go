@@ -377,3 +377,38 @@ func TestFormatEqualEncodesLiteralHashes(t *testing.T) {
 		}
 	}
 }
+
+// TestScopedBindingRowsCarryPaneDetails pins ProbeBindingsWithPanes's one
+// query (native list_presence probe): linked appearances agree on the binding
+// half and the attached appearance's details win; invalid details drop the
+// details, never the probe; a disagreeing binding half proves nothing.
+func TestScopedBindingRowsCarryPaneDetails(t *testing.T) {
+	const socket, server = "/tmp/tmt-test/default", "11111111-1111-4111-8111-111111111111"
+	row := func(pane, pid, session, window, attached, active string) string {
+		return encodeRow([]string{socket, server, "42", "1700000000", pane, pid, ""}) + "\t" +
+			encodeRow([]string{session, window, "claude", "/work\tspace", active, attached, "0"})
+	}
+	scope := map[string]bool{"%1": true, "%2": true}
+	text := row("%1", "100", "linked", "3", "0", "0") + "\n" + row("%1", "100", "main", "1", "1", "1") + "\n" +
+		row("%2", "200", "main", "2", "1", "0") + "\n"
+	probe, details := parseScopedBindingRows(text, socket, scope, true)
+	if probe.State != core.EndpointProbeLive || len(probe.Panes) != 2 || len(details) != 2 {
+		t.Fatalf("probe %+v details %+v", probe, details)
+	}
+	if got := details["%1"]; got.Session != "main" || got.Window != "1" || !got.Active || got.CurrentDir != "/work\tspace" ||
+		got.Command != "claude" || got.PID != 100 || got.Pane.Server != socket {
+		t.Fatalf("linked pane details = %+v, want the attached main appearance", got)
+	}
+	plain, _ := parseScopedBindingRows(text, socket, scope, false)
+	if plain.State != core.EndpointProbeUnknown {
+		t.Fatalf("a plain parse of detail rows = %+v", plain)
+	}
+	invalid := row("%1", "100", "main", "x", "1", "1") + "\n"
+	if probe, details := parseScopedBindingRows(invalid, socket, scope, true); probe.State != core.EndpointProbeLive || details != nil {
+		t.Fatalf("invalid details: probe %+v details %+v", probe, details)
+	}
+	conflict := row("%1", "100", "main", "1", "1", "1") + "\n" + row("%1", "101", "linked", "3", "0", "0") + "\n"
+	if probe, details := parseScopedBindingRows(conflict, socket, scope, true); probe.State == core.EndpointProbeLive || details != nil {
+		t.Fatalf("conflicting binding halves: probe %+v details %+v", probe, details)
+	}
+}

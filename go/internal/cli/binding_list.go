@@ -740,9 +740,10 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if b.host == nil {
 				return core.EndpointProbe{}, nil
 			}
-			probe, err := b.host.ProbeBindings(ctx, server, ids)
+			// One scoped list-panes per server, like native list_presence.
+			probe, details, err := b.host.ProbeBindingsWithPanes(ctx, server, ids)
 			if err == nil && probe.State == core.EndpointProbeLive && probe.Server == server {
-				panes[server] = b.listPaneDetails(ctx, server.Socket)
+				panes[server] = details
 			}
 			return probe, err
 		})
@@ -840,21 +841,6 @@ func inBindingListScope(entry bindingEntry, room *core.MeetingRoom, inv invocati
 		return false
 	}
 	return !inv.has("socket") || entry.binding == nil || entry.binding.Server.Socket == inv.options["socket"]
-}
-
-func (b bindingCLI) listPaneDetails(ctx context.Context, socket string) map[string]ports.PaneEvidence {
-	if b.host == nil {
-		return nil
-	}
-	panes, err := b.host.Panes(ctx, socket)
-	if err != nil {
-		return nil
-	}
-	details := make(map[string]ports.PaneEvidence, len(panes))
-	for _, pane := range panes {
-		details[pane.Pane.PaneID] = pane
-	}
-	return details
 }
 
 func (row listedBinding) paneDetails(inventory map[core.ServerEvidence]map[string]ports.PaneEvidence) *ports.PaneEvidence {
