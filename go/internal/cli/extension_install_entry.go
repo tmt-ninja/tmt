@@ -466,10 +466,15 @@ func extensionRemovePrefix(inv invocation, defaultPrefix func() (string, error))
 	return prefix, nil
 }
 
-// extensionCommandFailure is native failure() (:199-221) for an error that
-// names neither a required CLI nor a repair: the inspection advice is
-// appended and an interrupt exits 130.
+// extensionCommandFailure is native failure() (:199-221) outside the install
+// path, where no CLI requirement arises (admit_cli is the install path's
+// alone, uses.rs :79-91): a damaged release names its repair, as removal
+// reads the current receipt too (native_install/remove.rs :91-93); any
+// other error gets the inspection advice, and an interrupt exits 130.
 func extensionCommandFailure(code string, err error) *output.Failure {
+	if failure := extensionRepairRequired(err); failure != nil {
+		return failure
+	}
 	status := 1
 	if errors.Is(err, context.Canceled) {
 		status = 130

@@ -7330,7 +7330,13 @@ both runtimes after receiving sync was added.
   user, ported. (1) Native passes a failed command removal and a failed
   read of the owned skills through `failure()` (:199-221), which appends
   " Inspect with: tmt extension ls" and exits 130 for an interrupt; Go
-  printed the bare error with exit 1. (2) The remove question lists each
+  printed the bare error with exit 1. A damaged current release names its
+  repair instead (EXTENSION_REPAIR_REQUIRED), since removal reads the
+  receipt too (`native_install/remove.rs` :91-93; core-opus's finding);
+  the row for it is in the hosted
+  `TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition` and has
+  not run. The advice names `flavor.Binary`, as `extensionInstallFailure`
+  beside it does. (2) The remove question lists each
   skill's targets in turn (`owned_by`, `skill_installation/owned.rs`
   :946-961, joined at :513-521); Go sorted every target together, which
   differs once an extension owns several skills in several roots. (3) A
