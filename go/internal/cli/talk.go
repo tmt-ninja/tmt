@@ -568,6 +568,12 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		if availability.notAgent != nil {
 			return talkNotAgent(recipient.Name, *availability.notAgent)
 		}
+		if !availability.offline {
+			var failure *output.Failure
+			if binding, failure = app.resolveTalkRecipient(ctx, *recipient, binding, availability); failure != nil {
+				return failure
+			}
+		}
 	}
 	if !waitForTalkTimer(ctx, plan.delay) {
 		// Native talk_command/preparation.rs :202-208.

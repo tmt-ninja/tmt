@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -1140,7 +1141,7 @@ func TestTalkRefusesAPlainProgramRecipientBeforeTheDelayAndTheStore(t *testing.T
 			app := application{
 				store: talkRecoveryStore{tx: listingTestTx{identities: records.records,
 					bindings: &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}}}},
-				caller: callerSelector{probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
 					return tc.probe, tc.probeErr
 				}},
 			}
@@ -1209,5 +1210,96 @@ func TestExternalHostTalkNeverTypesIntoAPlainProgram(t *testing.T) {
 		delivery.PasteTarget{Identity: *recipient, Binding: &binding}, &report, "ls", time.Now().Add(time.Minute))
 	if failure == nil || failure.Code == "RECIPIENT_NOT_AGENT" {
 		t.Fatalf("passthrough was stopped as a request: %+v", failure)
+	}
+}
+
+// Native target.rs resolve reports a recipient whose server could not be
+// observed before anything is stored (preparation.rs :79-97, recipient_failure
+// :171-197). Go takes that error from the one listing talk already makes.
+func TestTalkRefusesAnUnreachableRecipientServerBeforeTheDelayAndTheStore(t *testing.T) {
+	records, recipient, sender := requestIdentitiesFixture()
+	const socket = "/private/tmp/go-talk-fixture.sock"
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: socket, ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	// The error of a real client whose tmux command exits 1.
+	client := tmux.Client{Path: "/usr/bin/false", Process: checkPaneLookupRunner(
+		func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			return ports.Bounded{ExitCode: 1}, nil
+		})}
+	_, failed := client.ProbeBinding(t.Context(), ports.PaneRef{Server: socket, PaneID: binding.PaneID})
+	if failed == nil {
+		t.Fatal("the probe answered")
+	}
+	listed := 0
+	app := application{
+		store: talkRecoveryStore{tx: listingTestTx{identities: records.records,
+			bindings: &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}}}},
+		live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+			listed++
+			return core.EndpointProbe{}, failed
+		}},
+		requests: liveRequestFake{talkWaitFake: talkWaitFake{
+			RequestService: heldTalkRequests{accept: func(core.PrepareRequest, bool) (core.PreparedRequest, error) {
+				t.Fatal("a request for an unreachable server was stored")
+				return core.PreparedRequest{}, nil
+			}}}},
+	}
+	senderName := string(sender.Name)
+	report := app.talk(t.Context(), talkPlan{
+		root: home.Root{Dir: t.TempDir()}, sender: &senderName, target: string(recipient.Name),
+		message: "hello", timeout: time.Second, detach: true, delay: time.Hour,
+	})
+	want := &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+		Message:    "Could not execute tmux operation (tmux exit 1).",
+		Suggestion: "Restore access to the tmux server at '" + socket + "' and retry this command."}
+	if !reflect.DeepEqual(report, want) {
+		t.Fatalf("refusal = %+v, want %+v", report, want)
+	}
+	// Native's counts bind: resolution reuses the one listing.
+	if listed != 1 {
+		t.Fatalf("listed the server %d times, want 1", listed)
+	}
+}
+
+// A live pane is reconciled in the resolution step, which touches an active
+// binding (native binding/observation.rs reconcile :138-140) before the
+// request is stored; a listing that proves nothing writes nothing.
+func TestTalkResolutionTouchesOnlyAnActiveBinding(t *testing.T) {
+	records, recipient, _ := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	marker := binding.Marker(*recipient)
+	live := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
+	for _, tc := range []struct {
+		name    string
+		probe   core.EndpointProbe
+		touched bool
+	}{
+		{"live pane", live, true},
+		{"nothing proved", core.EndpointProbe{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes []string
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
+			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}}}
+			resolved, failure := app.resolveTalkRecipient(t.Context(), *recipient, &binding, talkAvailability{probe: tc.probe})
+			if failure != nil || resolved == nil || resolved.ID != binding.ID {
+				t.Fatalf("resolved %+v, failure %+v", resolved, failure)
+			}
+			want := []string(nil)
+			if tc.touched {
+				want = []string{"touch"}
+			}
+			if !reflect.DeepEqual(writes, want) {
+				t.Fatalf("writes = %v, want %v", writes, want)
+			}
+		})
 	}
 }

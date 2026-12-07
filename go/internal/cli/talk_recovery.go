@@ -26,6 +26,12 @@ type talkAvailability struct {
 	// notAgent names the plain program a present binding runs; a request
 	// typed there would run as a command, so talk refuses before storing.
 	notAgent *string
+	// probe and endpoint are the one scoped listing of a tmux member's
+	// server and the error of its tmux command. Native's status turns that
+	// failure into Unavailable and goes on (tmux/mod.rs probe :617-679);
+	// resolution then reports it (resolveTalkRecipient).
+	probe    core.EndpointProbe
+	endpoint error
 }
 
 // talkRecipientAvailability decides it from the reads talk already makes.
@@ -37,13 +43,16 @@ type talkAvailability struct {
 // (:61-66): that route keeps its own live read in talk_passthrough.go.
 //
 // Ported here: Offline for a named tmux member (recoverTalkRuntime,
-// observeTalkRuntimeOffline, talkBindingLost) and NotAgent on every host.
+// observeTalkRuntimeOffline, the listing) and NotAgent on every host.
 // A plain program counts only for a binding that is present, as native
 // checks presence first (:351-355, :382-386): a lost tmux pane is Offline,
 // and an ended built-in terminal is native's Ended, which the send-time
 // refusal reports. Paused, Ended and Unavailable keep their send-time
 // refusals (hostTalkRefusal), and Offline for other hosts is still open in
 // PORTING.
+//
+// tmux commands, which native's counts bind (PORTING, talk preparation
+// status): this function adds none to the three reads named above.
 func (app application) talkRecipientAvailability(ctx context.Context, root home.Root, identity core.Identity,
 	binding *core.Binding,
 ) (*core.Binding, talkAvailability, error) {
@@ -58,34 +67,64 @@ func (app application) talkRecipientAvailability(ctx context.Context, root home.
 	if err != nil {
 		return nil, found, err
 	}
-	found.offline = offline || app.talkBindingLost(ctx, identity, *binding)
+	found.probe, found.endpoint = app.talkBindingProbe(ctx, *binding)
+	state, pane := core.BindingUnknown, (*core.PaneObservation)(nil)
+	if found.endpoint == nil {
+		state, pane = core.EvaluateBinding(identity, binding, found.probe)
+	}
+	found.offline = offline || state == core.BindingEndpointLost
 	if found.offline || binding.Session.PlainProgram == nil {
 		return binding, found, nil
 	}
-	if app.talkBindingPresent(ctx, root, identity, *binding) {
+	present := state == core.BindingActive && pane != nil && pane.Incarnation != nil
+	if binding.Server.Host != "tmux" {
+		present = app.talkBindingPresent(ctx, root, identity, *binding)
+	}
+	if present {
 		found.notAgent = binding.Session.PlainProgram
 	}
 	return binding, found, nil
 }
 
 // talkBindingPresent is the presence half of native's status for a binding
-// that records a plain program: the pane is observed and still the bound
-// one. A host that cannot be observed proves nothing, and the request then
-// meets the send-time checks as before.
+// on a host other than tmux that records a plain program: the pane is
+// observed and still the bound one. A host that cannot be observed proves
+// nothing, and the request then meets the send-time checks as before.
 func (app application) talkBindingPresent(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) bool {
 	observation, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	switch binding.Server.Host {
-	case "tmux":
-		return app.caller.probe != nil && app.observeTalkPane(observation, identity, &binding)
-	case "pty":
+	if binding.Server.Host == "pty" {
 		member, err := pty.ReadTerminalState(observation, root, identity, binding)
 		return err == nil && member.Ended == nil && !member.Shell
-	default:
-		probe := sendNowExternalProbe(observation, root, process.Runner{}, binding)
-		state, pane := core.EvaluateBinding(identity, &binding, probe)
-		return state == core.BindingActive && pane.Incarnation != nil
 	}
+	probe := sendNowExternalProbe(observation, root, process.Runner{}, binding)
+	state, pane := core.EvaluateBinding(identity, &binding, probe)
+	return state == core.BindingActive && pane.Incarnation != nil
+}
+
+// resolveTalkRecipient is native target.rs resolve_identity (:135-169) as
+// talk preparation runs it for a recipient that is not offline
+// (preparation.rs :79-97), before anything is stored. A tmux command that
+// failed is recipient_failure (:171-197). A live pane is reconciled in the
+// same step, which touches an active binding. A listing that answered
+// without proving either is left to the send-time checks, as before.
+func (app application) resolveTalkRecipient(ctx context.Context, identity core.Identity, binding *core.Binding,
+	availability talkAvailability,
+) (*core.Binding, *output.Failure) {
+	if availability.endpoint != nil {
+		return nil, recipientEndpointFailure(ctx, binding.Server, availability.endpoint)
+	}
+	if state, pane := core.EvaluateBinding(identity, binding, availability.probe); state != core.BindingActive || pane == nil {
+		return binding, nil
+	}
+	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: binding}, availability.probe)
+	if err != nil {
+		return nil, bindingFailure("RECONCILIATION_FAILED", "Could not update identity state.", 1)
+	}
+	if reconciled.state == core.BindingActive && reconciled.entry.binding != nil {
+		return reconciled.entry.binding, nil
+	}
+	return binding, nil
 }
 
 // talkNotAgent is native talk_command/preparation.rs not_agent (:468-479):

@@ -48,6 +48,8 @@ type liveTalkHost struct {
 	deliver         func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error)
 	codexSend       func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 	claudeSend      func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	// listing replaces the tmux client's scoped ProbeBindings in tests.
+	listing func(context.Context, core.Binding) (core.EndpointProbe, error)
 }
 
 // liveInputDriver resolves a proved main provider against native's runtime
