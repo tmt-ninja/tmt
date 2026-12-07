@@ -364,19 +364,26 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 		quiet(step(source, session, "ambiguous-model"))
 	}
 	write(`UPDATE bindings SET observed_provider_session_id=? WHERE identity_id=(SELECT id FROM identities WHERE name='Ambiguous Reader')`, foreign)
-	refused := func(row result, reason string) {
+	refused := func(row result, reason, mode string) {
 		t.Helper()
 		if row.Session != session || row.Stdout != "" || row.Badge != before.Badge ||
 			!strings.Contains(row.Stderr, "lifecycle context unavailable; continuing without context.") ||
 			!strings.Contains(row.Document, `"old","`+session+`"`) ||
 			!strings.Contains(row.Document, `"reason":"`+reason+`"`) ||
-			!strings.Contains(row.Document, `"embedded","`+session+`",null,null,null,1,{"model":"old-model"}`) {
+			!strings.Contains(row.Document, `"`+mode+`","`+session+`",null,null,null,1,{"model":"old-model"}`) {
 			t.Fatalf("expected a fenced %s refusal: %+v", reason, row)
 		}
 	}
 	for _, source := range []string{"resume", "startup", "clear", "fork"} {
-		refused(step(source, session, "live-model"), "shared_runtime")
+		refused(step(source, session, "live-model"), "shared_runtime", "embedded")
 	}
+	setMode := func(mode string) {
+		t.Helper()
+		write("UPDATE identity_session_preferences SET runtime_mode=? WHERE identity_id=?", mode, identity)
+	}
+	setMode("shared")
+	refused(step("resume", session, "live-model"), "shared_runtime", "shared")
+	setMode("embedded")
 	stopped, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: "/bin/kill", Env: env, Dir: world,
 		Args: []string{"-STOP", strconv.Itoa(incumbent.Process.Pid)}, Timeout: time.Second, MaxOut: 4096})
 	if err != nil || stopped.ExitCode != 0 {
@@ -387,8 +394,10 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 		return identity.State == runtime.Suspended && identity.Incarnation == old.Incarnation, err
 	})
 	for _, source := range []string{"resume", "startup", "clear", "fork"} {
-		refused(step(source, session, "stopped-model"), "shared_runtime")
+		refused(step(source, session, "stopped-model"), "shared_runtime", "embedded")
 	}
+	setMode("shared")
+	refused(step("resume", session, "stopped-model"), "shared_runtime", "shared")
 	if err := incumbent.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +405,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	if current, err := observer.Observe(ctx, old.Incarnation.PID); err != nil || current.Match(old.Incarnation) != runtime.Gone {
 		t.Fatalf("incumbent was not reaped: %+v, %v", current, err)
 	}
-	refused(step("clear", session, "gone-model"), "admission_refused")
+	refused(step("clear", session, "gone-model"), "admission_refused", "shared")
 	for _, source := range []string{"resume", "compact"} {
 		row := step(source, session, "shared-model")
 		transition := map[string]string{"resume": "resumed", "compact": "compacted"}[source]
@@ -415,6 +424,15 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 			!strings.Contains(row.Document, `["running","`+transition+`","app-server","`+session+`"`) ||
 			!strings.Contains(row.Document, `"shared","`+session+`",null,null,null,1,{"model":"shared-model"}`) {
 			t.Fatalf("shared %s did not preserve the thread and model on the stored pane: %+v", source, row)
+		}
+	}
+	for _, mode := range []string{"embedded", "legacy"} {
+		for _, row := range []struct{ source, transition string }{
+			{"resume", "resumed"}, {"startup", "started"}, {"fork", "forked"},
+			{"clear", "cleared"}, {"compact", "compacted"},
+		} {
+			setMode(mode)
+			startInPlace(row.source, row.transition)
 		}
 	}
 	startInPlace("resume", "resumed")
@@ -440,7 +458,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	for _, row := range []struct{ source, transition string }{{"startup", "started"}, {"fork", "forked"}} {
 		write(`UPDATE bindings SET runtime_state='unknown',last_transition='ended',runtime_pid=?,
 			runtime_start_identity=?,runtime_start_refusal=NULL WHERE identity_id=?`, old.Incarnation.PID, old.Incarnation.Start, identity)
-		write("UPDATE identity_session_preferences SET runtime_mode='embedded' WHERE identity_id=?", identity)
+		setMode("embedded")
 		startInPlace(row.source, row.transition)
 	}
 	data, err := json.Marshal(results)

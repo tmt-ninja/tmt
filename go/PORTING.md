@@ -3127,11 +3127,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Unknown after the provider end, and records a fenced refusal for an Ended
   runtime (`drivers/codex.rs:199-225`, `provider_hook_command.rs:1825-1839`).
   Unscoped Started, Cleared and Forked also use the exact stored thread.
-  Started and Forked admit on the same key or move a gone embedded key.
+  Started and Forked admit on the same key or move a gone key.
   Cleared acts only on the same process and refuses a competing incumbent
-  (`drivers/codex.rs:188-242`, `binding/session.rs:476-499`). The extended
-  private pair includes these and the refusal controls. Other remembered-mode
-  handoff remains open. Explicit channel lease routing is separate.
+  (`drivers/codex.rs:188-242`, `binding/session.rs:476-499`). The exact
+  thread and incarnation govern admission across remembered modes. The
+  attributed app-server supplies the new shared mode (`drivers/codex.rs:1075-1084`).
+  The private pair covers embedded and legacy modes on the same key, a gone
+  shared incumbent, and live and stopped refusal controls. The different-incarnation
+  Compact diagnostic remains open: native records a start refusal
+  (`provider_hook_command.rs:1760-1839`); Go leaves the key unchanged and
+  returns quietly. Explicit channel lease routing is separate.
   Independent keyless Started with a different remembered thread of the same
   harness carries the unreported model (`binding/session.rs:150-178`).
   `TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel`

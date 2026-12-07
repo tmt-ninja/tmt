@@ -286,13 +286,11 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 	compacted := event.Transition == codex.HookCompacted
 	var proposed bool
 	switch {
-	case compacted && current.Selected.Mode == core.ResumeRuntimeShared && state.RuntimeState == "running":
+	case compacted && state.RuntimeState == "running":
 		write.Next, proposed = state.Transition(shared, &event.Session, core.LaunchTransitionCompacted, nil)
-	case ownerlessSharedCodexStart(event.Transition) && current.Selected.Mode == core.ResumeRuntimeShared && shared == *state.Runtime:
+	case ownerlessSharedCodexStart(event.Transition) && shared == *state.Runtime:
 		proposed = proposeSameProcessSharedCodexStart(&write, shared, core.LaunchTransition(event.Transition))
-	case ownerlessSharedCodexStart(event.Transition) && shared != *state.Runtime &&
-		(current.Selected.Mode == core.ResumeRuntimeEmbedded ||
-			event.Transition == codex.HookCleared && current.Selected.Mode == core.ResumeRuntimeShared):
+	case ownerlessSharedCodexStart(event.Transition) && shared != *state.Runtime:
 		prior := runtime.Incarnation{PID: int(state.Runtime.PID), Start: state.Runtime.StartIdentity}
 		observation, err := observer.Observe(ctx, prior.PID)
 		if err != nil {
