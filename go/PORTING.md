@@ -3164,10 +3164,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   shared Resume uses the existing exact-key transition, admits again from
   Unknown after the provider end, and records a fenced refusal for an Ended
   runtime (`drivers/codex.rs:199-225`, `provider_hook_command.rs:1825-1839`).
-  Those cases extend the private pair and await its hosted gate. Other
-  unscoped shared starts (including Started and Cleared) and handoff from
-  another remembered mode remain open. Explicit channel lease routing is
-  separate.
+  Unscoped Started and Cleared also use the exact stored thread. Started
+  admits on the same key or moves a gone embedded key; Cleared acts only
+  on the same process and refuses a competing incumbent
+  (`drivers/codex.rs:188-242`, `binding/session.rs:476-499`). The extended
+  private pair includes these and the refusal controls. Other remembered-mode
+  handoff remains open. Explicit channel lease routing is separate.
   Independent keyless Started with a different remembered thread of the same
   harness still needs native's unreported-model carry
   (`binding/session.rs:150-178`).
@@ -3270,16 +3272,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `storage/hook_capture_prepare.go` admits it for an independent capture.
   Pair `TestHandRunStopRecordsUsageMatchesNative` (both arms; a no-consent
   row queues and records nothing). Still open:
-  - [ ] A Codex Stop with no turn id: native has no activity event for it and
-    still queues the follow-up as a usage-only event (:513-521, :556-560).
-    Go's `DecodeActivityHook` refuses a Stop without `turn_id` and its queue
-    has no usage-only event, so the usage-hooks `records codex usage only for
-    the remembered conversation` row stays unselected. Needs the queue's
-    owner (go-1) for the event shape.
-    Shape (go-1): mirror native `usage_only` (`hook_queue/capture.rs:235-246`),
-    which keeps the capture's coordinates and any real batch and clears the
-    response, the admission and a provisional batch; no capture-less record
-    and no invented turn id; keep the receipt and current-key fences.
+  - Written, proof owed (go-3, 12-08): an independent Codex Stop with no turn
+    id. Native has no activity event for it and still queues the consented
+    follow-up as a usage-only event (`provider_hook_command.rs:513-521`,
+    `:556-560`; `hook_queue/capture.rs:235-246` keeps the capture's
+    coordinates and any real batch and clears the response, the admission
+    and a provisional batch). Go: `codex.DecodeTurnlessStop`,
+    `observeIndependentCodexUsageStop`, and `HookCapturePreparation.UsageOnly`
+    in `storage/hook_capture_prepare.go` (go-1's shape: no capture-less
+    record, no invented turn id). Without consent nothing is prepared.
+    First runs declared: the pair's `codex without a turn id` cases and
+    usage-hooks `records codex usage only for the remembered conversation`.
+  - [ ] With the hook queue unavailable the usage-only Stop writes nothing:
+    it is fenced out of the direct capture, as native skips that capture
+    when there is no activity (`provider_hook_command.rs:586-592`), but
+    native then samples usage directly (:619-623) and Go does not.
+  - [ ] A launch-scoped Codex Stop with no turn id keeps its old path
+    (`runCodexLifecycle`); native queues the same usage-only event for it.
   - [ ] The independent Stop's queue-unavailable branch closes its direct
     writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
     follows a successful direct capture with the usage follow-up
@@ -3305,8 +3314,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     Pair for the launched Claude turn end, first run declared:
     `TestLaunchedClaudeStopRecordsUsageMatchesNative` (a Claude started
     through `run` with the compiled fake, consent and no consent, both arms).
-    The launched Codex turn end has no pair: the compiled Codex fake has no
-    step that sends a Stop with a transcript path of the test's choosing.
+    The launched Codex turn end: `TestLaunchedCodexStopRecordsUsageMatchesNative`,
+    first run declared, through a `payload <name>` stage added to the
+    compiled Codex fake's hook fixture (`test/fixtures/fakeprovider`). It
+    has the consented case only: without the owned Stop entry `run`
+    registers another Stop observer and the fake's registration check
+    refuses to start, so a launched Codex no-consent row needs the fake to
+    accept that registration first.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before

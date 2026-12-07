@@ -187,7 +187,7 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	wrong.ProviderSession, wrong.Next.ProviderSessionID = "other", new("other")
 	commit(wrong, false)
 	wrong = event
-	wrong.Next.LastTransition = new(string(core.LaunchTransitionStarted))
+	wrong.Next.LastTransition = new(string(core.LaunchTransitionCleared))
 	commit(wrong, false)
 	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(current, after) {
 		t.Fatal("a refused shared Resume wrote")
@@ -233,8 +233,25 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	ended := resumeFixtureSnapshot(t, store, binding.IdentityID)
 	event.Expected, event.Fence = *ended.PriorBinding, ended.Fence
 	commit(event, false)
+	for _, transition := range []core.LaunchTransition{core.LaunchTransitionStarted, core.LaunchTransitionCleared} {
+		event.Next.LastTransition = new(string(transition))
+		commit(event, false)
+	}
 	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, ended) {
-		t.Fatal("a forged shared Resume changed the ended binding")
+		t.Fatal("a forged shared start changed the ended binding")
+	}
+
+	editResumeFixture(t, store, "UPDATE bindings SET runtime_state='unknown', last_transition='ended' WHERE id=?", binding.ID)
+	current = resumeFixtureSnapshot(t, store, binding.IdentityID)
+	for _, transition := range []core.LaunchTransition{core.LaunchTransitionCleared, core.LaunchTransitionStarted} {
+		event.Expected, event.Fence, event.Next = *current.PriorBinding, current.Fence, resumed
+		event.Next.LastTransition = new(string(transition))
+		commit(event, true)
+		next := resumeFixtureSnapshot(t, store, binding.IdentityID)
+		if !reflect.DeepEqual(next.PriorBinding.Session, event.Next) || !reflect.DeepEqual(next.Selected, current.Selected) {
+			t.Fatalf("shared %s = %+v, preference = %+v", transition, next.PriorBinding.Session, next.Selected)
+		}
+		current = next
 	}
 }
 

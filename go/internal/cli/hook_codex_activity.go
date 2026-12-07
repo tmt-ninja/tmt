@@ -160,6 +160,41 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 	}
 }
 
+// observeIndependentCodexUsageStop queues the usage-only event of an
+// independent Codex Stop that named no turn. Without consent nothing is
+// prepared; the capture is never admitted and Idle is never recorded.
+func (app application) observeIndependentCodexUsageStop(ctx context.Context, root home.Root, session string, transcript *string) {
+	if !codex.UsageConsented(root) {
+		return
+	}
+	var selection string
+	app.withIndependentCodex(ctx, root, &selection, func(store ports.Store, current *core.ResumeSnapshot,
+		_ core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		capture, ok := store.(ports.CaptureStore)
+		if !ok || current == nil || current.PriorBinding == nil || !hookCommitAllowed(ctx) {
+			return hookReport{}
+		}
+		preparation := ports.HookCapturePreparation{
+			Expected: *current.PriorBinding, Runtime: incarnation, Driver: core.DriverCodex, ProviderSession: session,
+			FollowUp: turnEndFollowUp(true, transcript), UsageOnly: true, ObservedAtMs: hookNowMs(),
+			CaptureSelectionFingerprint: selection,
+		}
+		event, err := capture.PrepareHookCapture(ctx, preparation)
+		if err != nil {
+			noteHookFailure(ctx)
+		} else if event != nil {
+			// Queue only. With no activity native skips the direct capture
+			// of an unavailable queue (:586-592); its usage sample on that
+			// path (:619-623) is not ported (PORTING), so nothing is written.
+			if _, err := app.publishHookCapture(ctx, root, *event); err != nil {
+				noteHookFailure(ctx)
+			}
+		}
+		return hookReport{}
+	})
+}
+
 func (app application) observeIndependentCodexStop(ctx context.Context, root home.Root, stop codex.ActivityHook) bool {
 	var selection string
 	_, handled := app.withIndependentCodex(ctx, root, &selection, func(store ports.Store, current *core.ResumeSnapshot,

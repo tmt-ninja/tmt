@@ -227,3 +227,193 @@ IFS= read -r keep
 	}
 	return "driver:" + resume.Driver + " model:" + model + " usage:" + usage
 }
+
+// TestLaunchedCodexStopRecordsUsageMatchesNative is the same proof for a
+// Codex started through 'tmt run' (the shared compiled fake's hook
+// fixture): its session start, one turn started and ended, the Stop carrying
+// the rollout's path through the fake's 'payload' stage. With the owned Stop
+// entry in CODEX_HOME/hooks.json the list shows the usage of that rollout.
+// The arms must agree on the whole line. There is no no-consent case here:
+// without that entry 'run' registers another Stop observer and the fake's
+// own registration check refuses to start ("invalid Stop registration",
+// seat run 47925594631), so the launched refusal is not expressible with
+// this fixture; the hand-run pair and the follow-up unit hold it.
+func TestLaunchedCodexStopRecordsUsageMatchesNative(t *testing.T) {
+	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
+	record, err := os.ReadFile(filepath.Join(fixtures, "codex-token-count.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	fake := filepath.Join(bin, "codex")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	tmuxtest.TraceWrapper(t, bin)
+	for _, consented := range []bool{true} {
+		name, want := "consented", " usage:tokens=146577,windowTokens=258400"
+		t.Run(name, func(t *testing.T) {
+			facts := launchedCodexUsage(t, ctx, launcher, flavor.EnvHome, bin, fake, string(record), consented)
+			t.Logf("Go %s: %s", name, facts)
+			if !strings.HasPrefix(facts, "driver:codex ") || !strings.HasSuffix(facts, want) {
+				t.Errorf("Go %s\n got: %s\nwant: driver:codex ...%s", name, facts, want)
+			}
+			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+				nativeFacts := launchedCodexUsage(t, ctx, native, "TMT_HOME", bin, fake, string(record), consented)
+				t.Logf("native %s: %s", name, nativeFacts)
+				if nativeFacts != facts || !strings.HasSuffix(nativeFacts, want) {
+					t.Errorf("native %s\n got: %s\nwant: ...%s\n  Go: %s", name, nativeFacts, want, facts)
+				}
+			}
+		})
+	}
+}
+
+// launchedCodexUsage runs one arm: 'run --save --no-channel Worker codex' in
+// a private tmux pane, then the listed resume facts of Worker.
+func launchedCodexUsage(t *testing.T, ctx context.Context, executable, rootKey, bin, fake, record string, consented bool) string {
+	t.Helper()
+	// The fake's first thread and the turn its 'turn-start' stage names.
+	const session, turn = "60000000-0000-4000-8000-000000000001", "turn-one"
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	providerHome := filepath.Join(world, "codex")
+	tree := filepath.Join(providerHome, "sessions", "2026", "09", "29")
+	if err := os.MkdirAll(tree, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(tree, "rollout-"+session+".jsonl")
+	if err := os.WriteFile(source, []byte("{\"type\":\"user\"}\n"+record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if consented {
+		installPrivateCodexStop(t, providerHome, executable)
+	}
+	stop, err := json.Marshal(map[string]any{"hook_event_name": "Stop", "session_id": session, "turn_id": turn,
+		"stop_hook_active": false, "transcript_path": source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(world, "stop.json"), stop, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := tmuxtest.Start(t)
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "xdg"),
+		rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir, "PATH="+panePath,
+		"CODEX_HOME="+providerHome, "TMT_EXECUTABLE="+executable, "TMT_GO_CODEX_HOOK_FIXTURE="+world))
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitFile := filepath.Join(world, "run-exit")
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "codex-usage", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$1"; export PATH
+[ "$(command -v codex)" = "$3" ] || exit 97
+/bin/stty -echo || exit
+"$2" run --save --no-channel Worker "$3" 2> "$4.err"
+printf '%s\n' "$?" > "$4.tmp" && /bin/mv "$4.tmp" "$4"
+IFS= read -r keep
+`, "fixture", panePath, executable, fake, exitFile}, Env: env}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(stage string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	var last string
+	t.Cleanup(func() {
+		if t.Failed() {
+			stderr, _ := os.ReadFile(exitFile + ".err")
+			reported, _ := os.ReadFile(filepath.Join(world, "stop"))
+			t.Logf("%s: Stop reported %q; run stderr %q; last ls --json: %s\npane: %s", filepath.Base(executable),
+				reported, stderr, last, server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+		if _, err := os.Stat(exitFile); os.IsNotExist(err) {
+			send("quit")
+		}
+		waitPrivateLaunchSettled(t, exitFile, root)
+	})
+	stage := func(name, report string) {
+		t.Helper()
+		if name != "" {
+			send(name)
+		}
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			_, err := os.Stat(filepath.Join(world, report))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+	}
+	stage("", "provider-ready")
+	stage("start", "start")
+	stage("turn-start@1", "turn-start@1")
+	stage("payload stop", "stop")
+	type listedResume struct {
+		Driver string         `json:"driver"`
+		Model  *string        `json:"model"`
+		Usage  map[string]any `json:"usage"`
+	}
+	var resume *listedResume
+	deadline := time.Now().Add(10 * time.Second)
+	for reads := 1; ; reads++ {
+		res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"ls", "--json"}, Env: env, Dir: world,
+			Timeout: 20 * time.Second, MaxOut: 1 << 20})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("ls --json = %v, %d, %s", err, res.ExitCode, res.Stderr)
+		}
+		last = strings.TrimSpace(string(res.Stdout))
+		var report struct {
+			Identities []struct {
+				Name   string
+				Resume *listedResume
+			}
+		}
+		if err := json.Unmarshal(res.Stdout, &report); err != nil {
+			t.Fatalf("ls --json is not JSON: %v: %s", err, res.Stdout)
+		}
+		resume = nil
+		for _, item := range report.Identities {
+			if item.Name == "Worker" {
+				resume = item.Resume
+			}
+		}
+		// With consent the list is read until usage shows; without it for a
+		// fixed number of reads. Both are bounded at ten seconds.
+		if consented && resume != nil && resume.Usage != nil || !consented && reads >= 10 || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	if resume == nil {
+		return "resume:none"
+	}
+	model, usage := "none", "none"
+	if resume.Model != nil {
+		model = *resume.Model
+	}
+	if resume.Usage != nil {
+		var parts []string
+		for key, value := range resume.Usage {
+			if key != "observedAtMs" {
+				parts = append(parts, fmt.Sprintf("%s=%v", key, value))
+			}
+		}
+		slices.Sort(parts)
+		usage = strings.Join(parts, ",")
+	}
+	return "driver:" + resume.Driver + " model:" + model + " usage:" + usage
+}
