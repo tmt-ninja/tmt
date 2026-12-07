@@ -66,7 +66,8 @@ func codexPaneEvidence(ctx context.Context, runner ports.Process, root home.Root
 			record, err := dir.readCodex(id)
 			if err != nil || record == nil {
 				if id == binding {
-					return result, &EvidenceError{Fault: ChannelInvalidRecord, Path: recordPath}
+					// Native codex/pane.rs :67-68.
+					return result, codexOwnRecordInvalid(recordPath, pane)
 				}
 				result.Skipped = append(result.Skipped, recordPath)
 				continue
@@ -106,10 +107,31 @@ func codexPaneEvidence(ctx context.Context, runner ports.Process, root home.Root
 	return result, unknown
 }
 
+// codexOwnRecordInvalid is native codex/pane.rs :67-68: the unreadable
+// record of the pane's own binding.
+func codexOwnRecordInvalid(path string, pane paneRecord) *EvidenceError {
+	return &EvidenceError{Fault: ChannelInvalidRecord, Path: path, Detail: fmt.Sprintf(
+		"Record %q belongs to this binding. Verify pane %q on server %q no longer runs the original foreground or owned app-server before removing only that named stale record. Recovery pastes nothing.",
+		path, pane.PaneID, pane.ServerID)}
+}
+
+// codexUnverified carries native codex/record.rs recovery (:556-582) as the
+// detail: the exact record, pane and foreground to verify and the command
+// that recovers it. Guidance only; delivery never runs it.
 func codexUnverified(path string, record codexRecord) *EvidenceError {
+	pane := "the original pane (attribution is unavailable)"
+	if attribution := record.Attribution; attribution != nil {
+		pane = fmt.Sprintf("pane %q (pid %d) on server %q at %q", attribution.PaneID, attribution.PanePID,
+			attribution.ServerID, attribution.SocketPath)
+	}
+	foreground := "the original foreground (its incarnation was not published)"
+	if process := record.Foreground.Process; record.Foreground.State == "known" && process != nil {
+		foreground = fmt.Sprintf("the original foreground pid %d start %q", process.PID, process.Start)
+	}
 	return &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
-		"Verify that the original foreground and owned app-server have ended before recovering binding %s generation %s.",
-		record.BindingID, record.Generation)}
+		"Enrollment record %q. Verify %s no longer runs the opted-in session, and that %s, the launch owner and the owned app-server are gone. "+
+			"Only after verification, recover it with: %s. It refuses while a recorded process runs or cannot be observed, and sends or pastes nothing.",
+		path, pane, foreground, recoverCommand(record.BindingID, record.Generation))}
 }
 
 func (a codexAttribution) pane() paneRecord {

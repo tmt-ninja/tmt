@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -25,6 +26,8 @@ type Client struct {
 type commandExit struct {
 	op, diagnostic string
 	status         int
+	// signal is the signal that ended tmux, when status is -1.
+	signal int
 }
 
 func (e *commandExit) Error() string {
@@ -103,10 +106,11 @@ func (c Client) runCommandWithin(ctx context.Context, timeout time.Duration, lim
 		return "", &commandFailure{fmt.Errorf("tmux %s: %w", args[0], err)}
 	}
 	if result.Truncated {
-		return "", &commandFailure{fmt.Errorf("tmux %s exceeded its output limit", args[0])}
+		return "", &commandFailure{fmt.Errorf("tmux %s exceeded its output limit: %w", args[0], process.ErrOutputLimit)}
 	}
 	if result.ExitCode != 0 {
-		return "", &commandExit{op: args[0], diagnostic: strings.TrimSpace(string(result.Stderr)), status: result.ExitCode}
+		return "", &commandExit{op: args[0], diagnostic: strings.TrimSpace(string(result.Stderr)), status: result.ExitCode,
+			signal: result.Signal}
 	}
 	return string(result.Stdout), nil
 }

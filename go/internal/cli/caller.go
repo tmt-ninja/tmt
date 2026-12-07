@@ -38,8 +38,14 @@ type callerSelector struct {
 	snapshot func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
 	// external observes an implicit caller in an approved external host's
 	// pane (observeImplicitCaller); handled is false when tmux owns it.
-	external func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool)
+	external callerObservation
+	// selectExternal makes external's host choice alone and returns the
+	// observation in the chosen host (selectImplicitCaller).
+	selectExternal func(context.Context) (callerObservation, *output.Failure)
 }
+
+// callerObservation observes an implicit caller in an external host's pane.
+type callerObservation func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool)
 
 func newTmuxClient() (tmux.Client, error) {
 	path, err := exec.LookPath("tmux")

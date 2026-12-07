@@ -110,9 +110,10 @@ type answerReport struct {
 	Status        string           `json:"status"`
 	RequestID     core.RequestID   `json:"requestId"`
 	From          *partyDocument   `json:"from"`
-	Notification  string           `json:"notification,omitempty"`
 	BodyBytes     uint64           `json:"bodyBytes"`
 	SubmittedAtMs uint64           `json:"submittedAtMs"`
+	// Native adds the notification last (answer_command.rs :261-264).
+	Notification string `json:"notification,omitempty"`
 }
 
 func (r answerReport) JSON() any                  { return r }

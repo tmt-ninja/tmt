@@ -216,6 +216,7 @@ snapshot)
   esac ;;
 prompt|input)
   printf '%%s %%s\n' "$3" "$request" >> "$FIXTURE_TRACE"
+  if [ -f "$FIXTURE_REFUSE" ]; then printf '%%s\n' '{"error":{"code":"unsupported","message":"fixture refuses input"}}'; exit; fi
   case "$request" in
   *'"paneId":"fixture_3"'*) printf '%%s\n' '{"error":{"code":"unsupported","message":"fixture refuses input"}}' ;;
   *) printf '%%s\n' '{"ok":{}}' ;;
@@ -245,7 +246,8 @@ esac
 			t.Fatal(err)
 		}
 		if _, err := db.ExecContext(ctx, `INSERT INTO identities(id,name,canonical_name,created_at,updated_at)
-			VALUES(?1,'Worker','worker','1','1'),(?2,'Sender','sender','1','1');
+			VALUES(?1,'Worker','worker','1','1'),(?2,'Sender','sender','1','1'),
+				('60000000-0000-4000-8000-000000000013','Idle','idle','1','1');
 			INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
 				pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_state)
 			VALUES(?3,?1,'fixture',?4,?5,?6,?7,?8,?9,?10,'1','1','unknown');
@@ -260,7 +262,8 @@ esac
 			cmd := exec.CommandContext(ctx, tc.executable, args...)
 			cmd.Dir = private
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+home, tc.rootKey+"="+root.Dir,
-				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath, "FIXTURE_TRACE="+trace)
+				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath, "FIXTURE_TRACE="+trace,
+				"FIXTURE_REFUSE="+filepath.Join(private, "refuse"))
 			out, err := clitest.CombinedOutput(cmd)
 			status := 0
 			if err != nil {
@@ -317,20 +320,79 @@ esac
 		if !strings.HasPrefix(id, "req_") {
 			row += " raw=" + out
 		}
-		// A refused paste sent nothing.
-		report, out = run("talk", "fx3", "refused pane talk", "--detach", "--identity", "Sender", "--json")
-		failure, _ := report["error"].(map[string]any)
-		request, _ := report["request"].(map[string]any)
-		if request == nil {
-			request, _ = failure["request"].(map[string]any)
+		// Every failure row is the whole document: code, message,
+		// suggestion and stage in native's key order, request and target
+		// fields, with only the request ID, the fixture's private paths and
+		// the binary name normalized. A field-by-field projection hid a key
+		// order difference and read deliveryState from the wrong level.
+		failed := func(label string, args ...string) string {
+			_, out := run(append([]string{"talk"}, append(args, "--identity", "Sender", "--json")...)...)
+			requestID := regexp.MustCompile(`req_[0-9a-f-]+`).FindString(out)
+			if requestID == "" {
+				requestID = "<no request id>"
+			}
+			return "\n" + label + ": " + strings.NewReplacer(requestID, "<id>", private, "<private>",
+				"'"+filepath.Base(tc.executable)+" ", "'<tmt> ", filepath.Base(tc.executable)+" ", "<tmt> ").Replace(out)
 		}
-		requestID := regexp.MustCompile(`req_[0-9a-f-]+`).FindString(out)
-		if requestID == "" {
-			requestID = "<no request id>"
+		// A refused paste sent nothing (the Pane route, Delivery::Transport).
+		row += failed("fx3", "fx3", "refused pane talk", "--detach")
+		// Native talk's channel-refusal shapes for a named member
+		// (talk_command.rs :460-467 ChannelUnavailable, :172-180
+		// unverified_delivery, :536-551 Transport).
+		record := filepath.Join(root.Dir, "channels", bindingID+".json")
+		if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+			t.Fatal(err)
 		}
-		suggestion, _ := failure["suggestion"].(string)
-		row += fmt.Sprintf("\nfx3: %s code=%v message=%v stage=%v delivery=%v suggestion=%s", strings.Fields(out)[0], failure["code"],
-			failure["message"], failure["stage"], request["deliveryState"], strings.NewReplacer(requestID, "<id>", "'"+filepath.Base(tc.executable)+" ", "'<tmt> ").Replace(suggestion))
+		if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		row += failed("unreadable enrollment", "Worker", "fenced member talk", "--detach")
+		if err := os.Remove(record); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(private, "refuse"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		row += failed("refused member", "Worker", "refused member talk", "--detach")
+		// The member's binding records a plain program and its host would
+		// accept input: native delivery::status answers NotAgent for a
+		// present binding on every host and talk refuses before it stores
+		// anything (preparation.rs :62-66). A request typed there would run
+		// as a command, so the row also proves that no attempt was stored
+		// and that the driver was asked for no input.
+		if err := os.Remove(filepath.Join(private, "refuse")); err != nil {
+			t.Fatal(err)
+		}
+		attempts := func() (count int) {
+			t.Helper()
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM request_attempts").Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+		driverWrites := func() int {
+			written, _ := os.ReadFile(trace)
+			return strings.Count(string(written), "\n")
+		}
+		db, err = sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, "UPDATE bindings SET plain_program='bash' WHERE identity_id=?1", identityID); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		storedBefore, writesBefore := attempts(), driverWrites()
+		row += failed("plain program member", "Worker", "plain member talk", "--detach")
+		row += fmt.Sprintf(" attempts stored=%d driver writes=%d", attempts()-storedBefore, driverWrites()-writesBefore)
+		// An unbound recipient waits for its inbox pull: the timeout carries
+		// native inspection()'s unbound form (talk_command.rs :127-137).
+		row += failed("unbound timeout", "Idle", "unbound member talk", "--timeout", "1")
 		results[tc.flavor] = row
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
@@ -338,7 +400,7 @@ esac
 	if got := results["go"]; !strings.HasPrefix(got, "fx1: status=sent pane="+paneID+" ") ||
 		!strings.Contains(got, " prompts=1 of 1 writes") || !strings.Contains(got, want) ||
 		!strings.Contains(got, "fx2: status=sent pane=fixture_2 inputs=[paste enter]") ||
-		!strings.Contains(got, "fx3: status=1 code=DELIVERY_PREPARATION_FAILED message=Message preparation failed before pane input. stage=prepare delivery=<nil> suggestion=Inspect with '<tmt> result <id>' and '<tmt> check fx3' before deciding whether to retry.") {
+		!strings.Contains(got, `fx3: status=1 {"error":{"code":"DELIVERY_PREPARATION_FAILED","message":"Message preparation failed before pane input.","suggestion":"Inspect with '<tmt> result <id>' and '<tmt> check fx3' before deciding whether to retry.","stage":"prepare"},"requestId":"<id>","target":"fx3","pane":"fixture_3"}`) {
 		t.Fatalf("Go talk to an external target:\n%s", got)
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {

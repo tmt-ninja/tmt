@@ -295,6 +295,16 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 				}
 			}
 		}
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionResumed {
+			var declined bool
+			report, handled := app.withIndependentHostHook(ctx, root, "claude", nil,
+				func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) },
+				app.independentResumedFirstKey(ctx, root, core.DriverClaude, core.ResumeRuntimeDefault,
+					lifecycle.Session, claude.StartupModel(body), &declined), app.hookFailed("claude", body, false))
+			if handled && !declined {
+				return report
+			}
+		}
 		session, model := claude.IndependentStartup(body)
 		if session != "" || lifecycle.Transition == core.LaunchTransitionEnded {
 			if report, handled := app.runIndependentClaudeLifecycle(ctx, root, body, lifecycle, model); handled {
