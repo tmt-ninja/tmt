@@ -3149,9 +3149,6 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rootKey+"="+root.Dir,
 		"PATH="+world+":"+clitest.ToolPath)
-	if scenario == "preinvocation caller read failure" {
-		env = append(env, "TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1")
-	}
 	fixture := filepath.Join(private, "fixture")
 	if err := os.Mkdir(fixture, 0700); err != nil {
 		t.Fatal(err)
@@ -3170,6 +3167,10 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		`; printf '%s\n' "$?" > ` + core.CommandWord(status+".tmp") +
 		" && /bin/mv " + core.CommandWord(status+".tmp") + " " + core.CommandWord(status) +
 		"; IFS= read -r ignored"
+	if scenario == "preinvocation caller read failure" {
+		// PaneEnvironment admits only Core root and safety variables.
+		script = "export TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1; " + script
+	}
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
 	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
 	t.Cleanup(func() {
@@ -3298,6 +3299,10 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	callback := func(stage string) string {
 		t.Helper()
+		// Repeated stages must wait for their own atomically published output.
+		if err := os.Remove(filepath.Join(fixture, stage)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 		send(stage)
 		return read(stage)
 	}
@@ -3481,9 +3486,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		evidence += "\n" + next + "\n" + running
 		if scenario == "prompt" {
-			rawState := func() string {
+			rawState := func() sql.NullString {
 				t.Helper()
-				var raw string
+				var raw sql.NullString
 				if err := db.QueryRowContext(ctx, "SELECT driver_state FROM identity_session_preferences").Scan(&raw); err != nil {
 					t.Fatal(err)
 				}
@@ -3497,14 +3502,12 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				WHERE request_id='req_22222222-2222-4222-8222-222222222222'`)
 			const laterRequest = "req_55555555-5555-4555-8555-555555555555"
 			seedIncoming("44444444-4444-4444-8444-444444444444", laterRequest, "ignored", 2)
-			assertManagedAgyRememberedPromptRefusals(t, ctx, db, "in_progress", callback, func() string {
-				return snapshot() + rawState()
-			})
+			assertManagedAgyRememberedPromptRefusals(t, ctx, db, "in_progress", callback, snapshot)
 			noOp := normalize(callback("later-context"))
 			if noOp != next || rawState() != working || snapshot() != running {
 				t.Fatalf("later Working callback changed state or context: %q %s", noOp, snapshot())
 			}
-			assertManagedAgyPromptWithoutAccountRead(t, ctx, db, next, working, normalize, callback, snapshot, write)
+			assertManagedAgyPromptWithoutAccountRead(t, ctx, db, next, working.String, normalize, callback, snapshot, write)
 			write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
 			write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
 			waiting, before := rawState(), snapshot()
@@ -3966,7 +3969,9 @@ func assertAgyPromptCallerReadFailure(t *testing.T, ctx context.Context, db *sql
 	if got := read("later-context-stderr"); got != binary+warning {
 		t.Fatalf("failed caller read stderr = %q, want %q", got, binary+warning)
 	}
-	const want = `["admitted","input","not_admitted","digest_stop:launch:caller:storage"]`
+	// The note retains the storage detail. execute's failure handler
+	// advances the reason to worker_error before publishing the warning.
+	const want = `["admitted","input","worker_error","digest_stop:launch:caller:storage"]`
 	got := row(diagnostic)
 	if got != want {
 		t.Fatalf("failed caller read diagnostic = %s, want %s", got, want)
