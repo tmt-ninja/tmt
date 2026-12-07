@@ -2039,6 +2039,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     reads `ls`, `ls --room`, `room show`, `identity show` and the offline
     `whoami` refusal matched after normalizing fixture UUIDs and paths.
     No production paths or board fixtures were changed.
+- Focus on a pane target reads the server ID (#6938, go-2): native resolves
+  a pane target through a snapshot scoped to it (`cli/src/target.rs:203`),
+  which finds or initializes the server ID first (`tmux/mod.rs` snapshot_on
+  :587-616) and requires the row to carry it. Go `focusTarget` now calls
+  `Client.EnsureServerID` at that point and refuses a row with another ID.
+  `TestFocusTmuxCommandsAgainstNative` pins the command lists; its
+  "first use" row (set-option and a second read on a server never used) is
+  written from source and not yet observed.
 - First-use server ID race (#6938): native `tmux/mod.rs` ensure_server_id_on
   (:454-506) treats a set-only-if-unset that fails with an exit code as
   another initializer winning, reads the option back once and uses the

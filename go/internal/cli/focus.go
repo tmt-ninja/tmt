@@ -332,12 +332,20 @@ func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, soc
 ) (tmux.PaneSnapshot, *output.Failure) {
 	var err error
 	var pane ports.PaneRef
+	var serverID string
 	if direct {
 		pane, err = client.ResolvePane(ctx, socket, core.TargetText(selector))
 		if errors.Is(err, tmux.ErrPaneNotFound) {
 			return tmux.PaneSnapshot{}, bindingPaneMissing(selector)
 		}
 		if err != nil {
+			return tmux.PaneSnapshot{}, focusChanged()
+		}
+		// Native takes a snapshot scoped to the pane (cli target.rs :203),
+		// which first finds or initializes the server's ID (tmux/mod.rs
+		// snapshot_on :587-616, ensure_server_id_on :454-510) and then
+		// requires the pane's row to carry that ID.
+		if serverID, err = client.EnsureServerID(ctx, socket); err != nil {
 			return tmux.PaneSnapshot{}, focusChanged()
 		}
 	} else {
@@ -363,7 +371,7 @@ func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, soc
 		return tmux.PaneSnapshot{}, focusChanged()
 	}
 	target := seen.Candidates[0]
-	if target.Pane != pane || target.Linked || target.Reason != "" {
+	if target.Pane != pane || target.Linked || target.Reason != "" || direct && target.Server.ID != serverID {
 		return tmux.PaneSnapshot{}, focusChanged()
 	}
 	if direct && target.Marker == nil {
