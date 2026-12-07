@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,7 +44,7 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 		restarted bool
 		// writeFails: the store refuses the reconciliation write.
 		writeFails bool
-		// listed: the pane's own probe answers with this pane instead.
+		// listed: the listing answers with this pane.
 		listed  *core.PaneObservation
 		code    string
 		message string
@@ -145,16 +146,18 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			lists := 0
+			var issued []string
 			client := tmux.Client{Path: "/fixture/tmux", Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				if len(spec.Args) < 4 || spec.Args[1] != "-S" || spec.Args[2] != server.Socket {
 					t.Fatalf("unexpected host command: %v", spec.Args)
 				}
+				issued = append(issued, spec.Args[3])
 				switch spec.Args[3] {
 				case "list-panes":
 					if !strings.Contains(strings.Join(spec.Args, " "), binding.PaneID) {
 						t.Fatalf("the listing was not scoped to %s: %v", binding.PaneID, spec.Args)
 					}
-					if lists++; lists == 2 && tc.changed {
+					if lists++; lists == 1 && tc.changed {
 						// Another command changed the row while this one
 						// observed the server.
 						next, err := core.ValidateName("renamed")
@@ -187,10 +190,8 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 				app.store = refusedWrites{store}
 			}
 			if tc.listed != nil {
-				app.tmux = func() (tmux.Client, error) {
-					t.Fatal("a listed pane needed a second observation")
-					return tmux.Client{}, nil
-				}
+				// Without a tmux client the selector's pane probe stands in.
+				app.tmux = nil
 				app.caller.probe = func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
 					return core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{*tc.listed}}, nil
 				}
@@ -201,6 +202,19 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 				var out, diagnostic bytes.Buffer
 				publish(&out, &diagnostic, report, true)
 				t.Fatalf("check = %s%s, want %s %q exit %d", &out, &diagnostic, tc.code, tc.message, tc.status)
+			}
+			// Native's snapshot is one scoped list and, for a pane that is not
+			// listed, one read of the server (tmux/mod.rs observe_snapshot
+			// :550-571): nothing is listed twice.
+			wantIssued := []string{"list-panes", "display-message"}
+			switch {
+			case tc.listed != nil:
+				wantIssued = nil
+			case tc.listErr != nil || tc.list != "":
+				wantIssued = []string{"list-panes"}
+			}
+			if !slices.Equal(issued, wantIssued) {
+				t.Errorf("tmux commands = %v, want %v", issued, wantIssued)
 			}
 			if failure.Suggestion != "" {
 				t.Errorf("suggestion = %q", failure.Suggestion)

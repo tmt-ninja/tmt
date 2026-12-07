@@ -2217,16 +2217,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `run_foreground.go`, `talk_recovery.go`, `hook_agy.go`,
     `hook_codex_shared.go` twice) are not compared with native for an
     absent pane or unreadable evidence; they are unchanged here.
-  - [ ] Open, owner go-2: the tmux commands `check <name>` issues are not
-    counted on either arm for a member whose server is unreachable, whose
-    server is dead, whose pane is gone or whose socket is denied. Go makes
-    one scoped `list-panes` (ProbeBinding) and, for a pane it could not
-    prove, one more listing with the server read (ProbeBindings); native's
-    lists are unverified. `performance-baseline.e2e` cannot show it: its
-    `check` series reads reachable panes. To do when `tmuxtest.TraceWrapper`
-    is on poc/go: counted both-arm rows for the four cases in
-    TestCheckOfAGonePaneMatchesNative, each arm's own list asserted and
-    any excess or shortfall labelled.
+  - tmux commands on this path, read from source on both sides (not yet
+    counted in a run): native's snapshot for a recorded socket is one
+    scoped `list-panes` and, when it lists no row, one `display-message`
+    for the server (`tmux/binding.rs` current_snapshot :279-284, `tmux/
+    mod.rs` snapshot :573-581, observe_snapshot :550-571, server_evidence
+    :436-452). Go's `check` makes the same reads through one
+    `ProbeBindings` (checkListing): one `list-panes` for a listed pane, a
+    failed or unreadable listing, and `list-panes` then `display-message`
+    for a pane that is not listed. The unit asserts those lists.
+  - [ ] Open, owner go-2: counted both-arm rows. The lists above are a
+    source reading for native and a unit for Go; no run has traced either
+    arm for a member whose server is unreachable, whose server is dead,
+    whose pane is gone or whose socket is denied, and
+    `performance-baseline.e2e` cannot show it (its `check` series reads
+    reachable panes). To do when `tmuxtest.TraceWrapper` is on poc/go: the
+    four cases in TestCheckOfAGonePaneMatchesNative with each arm's own
+    list asserted and any excess or shortfall labelled.
 
 ## go-3 (cli, output)
 
