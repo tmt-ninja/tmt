@@ -144,6 +144,12 @@ func testResumeForeground(t *testing.T, replay, refuseNonProvider bool, native s
 	}
 	statusPath := filepath.Join(world, "status")
 	diagnostics := filepath.Join(world, "diagnostic")
+	// Each arm names the root in its own variable only: tmt-go refuses a
+	// root that TMT_HOME also names as the native installation.
+	rootEnv := home.EnvHome
+	if native != "" {
+		rootEnv = "TMT_HOME"
+	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "resume-provider", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `PATH="$5:/usr/bin:/bin"
 HOME="$6"
@@ -163,7 +169,7 @@ done
 "$1" resume -- "$2" 2>"$4"
 printf '%s\n' "$?" > "$3"
 IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnostics, fakeBin, world},
-			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, home.EnvHome+"="+root.Dir, "TMT_HOME="+root.Dir,
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, rootEnv+"="+root.Dir,
 				"PATH="+fakeBin+":/usr/bin:/bin", "TMT_EXECUTABLE="+binary))}})
 	if err != nil {
 		t.Fatal(err)
