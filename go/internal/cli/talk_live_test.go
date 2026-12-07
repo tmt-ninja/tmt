@@ -1025,3 +1025,81 @@ func TestTalkFailuresUseNativeInspectionForms(t *testing.T) {
 		t.Fatalf("uncertain timeout = %+v", timeout)
 	}
 }
+
+type capturingRequestFake struct {
+	liveRequestFake
+	started *int
+}
+
+func (f capturingRequestFake) StartReplyCapture(context.Context, core.RequestID, string) (bool, error) {
+	*f.started++
+	return true, nil
+}
+
+// An interrupt or a passed deadline seen after the wake claim is read ends
+// the send before the reply capture starts and before any frame is typed.
+// 29bc1cf258 dropped this check without a test going red.
+func TestClaimedTalkStopsForTheObserverBeforeCaptureAndInput(t *testing.T) {
+	store, recipient, _ := requestIdentitiesFixture()
+	start := "fixture-pane-start"
+	binding := core.Binding{
+		ID: "go-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: &start,
+		Server: core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-test.sock", ID: "go-server", PID: 10, StartTime: "start"},
+	}
+	const requestID = "req_11111111-0000-4000-8000-000000000000"
+	const attemptID = "22222222-0000-4000-8000-000000000000"
+	prepared := core.PreparedRequest{RequestID: requestID, AttemptID: attemptID, Receipt: "v2_AAAAAAAAAAAAAAAAAAAAAA"}
+	proof := core.ReleasedWakeProof{RequestID: requestID, RecipientID: recipient.ID, Generation: core.WakeClaimGeneration{1}}
+	for _, tc := range []struct {
+		name, code string
+		interrupt  bool
+		deadline   time.Duration
+	}{
+		{"interrupted", "INTERRUPTED", true, time.Minute},
+		{"deadline passed", "TIMEOUT", false, -time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var captures, inputs, wakes int
+			app := application{
+				store: callerTestStore{tx: callerTestTx{
+					identityTxFake: identityTxFake{records: store.records}, bindings: callerBindingRepo{row: binding},
+				}},
+				live: liveTalkHost{
+					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
+						inputs++
+						return talkPaste{Outcome: ports.DeliveryDelivered}, nil
+					},
+					claudeSend: func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult {
+						inputs++
+						return channel.SendResult{Outcome: channel.SendQueued}
+					},
+				},
+				requests: capturingRequestFake{started: &captures, liveRequestFake: liveRequestFake{
+					wake: func(core.ReleasedWakeProof) (*core.ReleasedWakePayload, error) {
+						wakes++
+						if tc.interrupt {
+							// The observer ends after the claim was read.
+							cancel()
+						}
+						return &core.ReleasedWakePayload{
+							Attempt: core.RequestAttempt{RequestID: requestID, AttemptID: attemptID}, Message: "exact payload",
+						}, nil
+					},
+				}},
+			}
+			report := talkReport{RequestID: requestID, Target: "worker", Pane: binding.PaneID}
+			outcome, failure, keep := app.sendClaimedTalk(ctx,
+				talkPlan{root: home.Root{Dir: "/fixture"}, target: "worker", timeout: time.Second, captured: true},
+				delivery.PasteTarget{Pane: ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}, Binding: &binding, Identity: *recipient},
+				prepared, &report, time.Now().Add(tc.deadline), proof, "sender")
+			if wakes != 1 || outcome != ports.DeliveryNotStarted || keep || failure == nil || failure.Code != tc.code {
+				t.Fatalf("outcome=%v keep=%v wakes=%d failure=%+v", outcome, keep, wakes, failure)
+			}
+			if captures != 0 || inputs != 0 {
+				t.Fatalf("the ended observer still reached the recipient: %d capture starts, %d inputs", captures, inputs)
+			}
+		})
+	}
+}
