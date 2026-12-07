@@ -111,9 +111,10 @@ func ownedSkillDrift(global string, directories []string) ([]string, error) {
 		return nil, nil
 	}
 	var drift []string
+	assets := filepath.Join(global, skillAssetDir)
 	for _, name := range slices.Sorted(maps.Keys(owners)) {
 		record := owners[name]
-		expected := ownedSkillPath(filepath.Join(global, skillAssetDir), record.Owner, record.Digest, name)
+		expected := ownedSkillPath(assets, record.Owner, record.Digest, name)
 		for _, directory := range directories {
 			target := filepath.Join(directory, name)
 			if slices.Contains(drift, target) {
@@ -124,7 +125,19 @@ func ownedSkillDrift(global string, directories []string) ([]string, error) {
 			} else if err != nil {
 				return nil, err
 			}
-			if link, err := os.Readlink(target); err != nil || absoluteFrom(directory, link) != expected {
+			// prior() (owned.rs :276-311): only a link whose store source
+			// verifies for this owner, at the expected coordinate, is current.
+			holder, _, err := ownedTargetHolder(assets, target, owners)
+			if err != nil {
+				return nil, err
+			}
+			link, err := os.Readlink(target)
+			current := err == nil && holder == record.Owner
+			if current {
+				resolved, err := resolveExistingAncestors(absoluteFrom(directory, link))
+				current = err == nil && resolved == expected
+			}
+			if !current {
 				drift = append(drift, target)
 			}
 		}

@@ -139,7 +139,29 @@ func ownedTargetHolder(assets, target string, owners map[string]skills.OwnerReco
 }
 
 func verifyOwnedSkillSource(assets, source string, owners map[string]skills.OwnerRecord) string {
-	path, err := filepath.Rel(assets, source)
+	// Native owned_source (owned.rs :226-262) compares resolved paths: the
+	// directory above the owner's with the store's owners directory, and the
+	// source with its canonical coordinate. A link written through an alias
+	// of the store keeps its owner; a path that only resolves into the store
+	// from elsewhere proves nothing.
+	version := filepath.Dir(source)
+	owner := filepath.Dir(version)
+	above, err := resolveExistingAncestors(filepath.Dir(owner))
+	if err != nil {
+		return ""
+	}
+	store, err := resolveExistingAncestors(filepath.Join(assets, "owners"))
+	if err != nil || above != store {
+		return ""
+	}
+	if assets, err = resolveExistingAncestors(assets); err != nil {
+		return ""
+	}
+	canonical := filepath.Join(assets, "owners", filepath.Base(owner), filepath.Base(version), filepath.Base(source))
+	if resolved, err := resolveExistingAncestors(source); err != nil || resolved != canonical {
+		return ""
+	}
+	path, err := filepath.Rel(assets, canonical)
 	if err != nil {
 		return ""
 	}

@@ -7325,6 +7325,29 @@ both runtimes after receiving sync was added.
   literal: the binding mutation documents, `x show` detail, `x ack` all,
   `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
   nested order below the top level of the matched ones.
+- [ ] Owned skill links (go-4; sweep of tmt-adapters
+  `skill_installation/owned.rs`), ported. (A) The owner of a link is found
+  as `owned_source` (:226-262) finds it, by RESOLVED paths: the directory
+  above the owner's against the store's owners directory, and the source
+  against its canonical coordinate. Go compared the link's unresolved text,
+  so a link written through an alias of the store (a home moved, a symlink
+  left behind) had no owner: `extension rm` left it and an API publication
+  refused it as unmanaged. (B) Owned drift is `owned_drift` (:889-916)
+  through `prior()`: an edited or removed store source is drift; a missing
+  generation is not, the record supplies the claim. Go compared the link
+  text only. (D) `link_recorded` (:966-1001): a recorded source that does
+  not verify is "Refusing unmanaged skill path: <source>.", an absent one
+  the system error, a target that is not the skill's name the
+  invalid-registry sentence; Go had sentences of its own. Both sides
+  refuse; this was never Go-only. Units
+  `TestOwnedLinkThroughAnAliasKeepsItsOwnerAsNative` and
+  `TestOwnedDriftVerifiesTheStoreAsNative`, both seen failing first; (D)
+  has no row, its texts are reached only through guided setup, hosted.
+  Open until a run is green.
+  - Label for the final gap review: the top directory of a materialized
+    skill is 0700 on Go (the stage directory renamed into place) and 0755
+    under the usual umask on native (:432-449); files and inner directories
+    agree.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
