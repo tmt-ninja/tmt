@@ -2217,8 +2217,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Still open: a launch stopped before admission, and an exit before
   admission on a channel launch (lease session), a fresh Pi, an npm
   launcher or an Agy resume. Port: observe once before Wait and dispatch
-  the three states, with pairs for a fast-exit channel launch and a
-  Ctrl-Z-at-start managed launch. The Ctrl-Z-at-start pair is the Go proof
+  the three states, with pairs for the fast-exit shapes. Stopped has no
+  deterministic pair (a self-stopping child is briefly Live to native's
+  one observation): storage units pin record_stopped_launch's exact row
+  against native's admission tests and a cli unit feeds a Stopped
+  observation through the single dispatch. Those units are the Go proof
   for typescript/test/e2e/run-harness.e2e.test.ts:1138 ('retains a child
   stopped before admission as Unknown and refuses a duplicate launch'),
   whose LD_PRELOAD sqlite-close-gate never loads in the CGO-free Go binary
