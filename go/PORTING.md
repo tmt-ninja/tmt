@@ -2028,6 +2028,38 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `whoami` refusal matched after normalizing fixture UUIDs and paths.
     No production paths or board fixtures were changed.
 
+- [ ] GO2-12 focus, the caller-descendant guard: REMOVAL PREPARED, NOT
+  LANDED (go-2, branch go-2/focus-native-order). PM relayed Ben's
+  delegation of the decision on 12-07 and the lead decided native
+  behaviour; it lands only on Ben's own confirmation.
+  - What the guard is: `adapters/tmux/focus.go` invokerPane required this
+    process to run inside the process tree of the pane that TMUX_PANE
+    names (`runtime.Observer.InProcessTree`), for every focus, `focus
+    --client` and swap whose caller names a pane.
+  - What it protects today: a process that only carries another pane's
+    TMUX and TMUX_PANE in its environment (a key-binding job, a hook, a
+    script started elsewhere) cannot move that pane's client or swap panes
+    around it. Without it the claim is believed once the pane is on the
+    named server, as native believes it (`tmux/caller.rs` resolve :106-131,
+    `tmux/focus.rs` invoker_client :114-169, which read no process
+    ancestry when both variables are set).
+  - Also on the branch: plain focus resolves the target before the
+    invoking client, native's order (`focus_command.rs` run :131,
+    `tmux/focus.rs` focus_pane :174-189), so a missing target is
+    PANE_NOT_FOUND while no client is attached. Pair
+    TestFocusFromOutsideThePaneMatchesNative.
+  - Rows it is expected to unblock, not selected until it lands:
+    `typescript/test/e2e/focus.e2e.test.ts` (8 tests) and
+    `typescript/test/native/ops.test.ts` :5090 (Ops shells out to `tmt
+    focus <board pane>`, `extensions/tmt-ops` effects.rs :487-497).
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native and unchanged here, same path: the invoking pane's row must be
+    unique and not linked or truncated (paneSnapshot); the chosen client's
+    process is observed and a control client with another PID or a client
+    without a tty is refused (readClient); a second viewer in either
+    affected session refuses the focus (verifyUnsharedFocus). Native picks
+    the most recently active client of the session and has none of these.
+
 ## go-3 (cli, output)
 
 - [x] `CLI-01` Complete resume with the remaining drivers, move, fresh start in tmux, and driver switching. Direct provider presence refuses only proved missing or unreadable transcripts before binding and respects retry and wrapper bypass. Saved presets with an exec-in-place launcher replay the pinned command and settings. Generic wrapper descendants receive no runtime admission.
