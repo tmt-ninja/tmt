@@ -996,7 +996,9 @@ func TestTalkFailuresUseNativeInspectionForms(t *testing.T) {
 	}
 	// Native Delivery::Transport (talk_command.rs :536-551) for a named
 	// recipient whose host input failed mid-way: the stage, the live
-	// inspection, the pane, and no delivery state.
+	// inspection, the pane, and no delivery state. TS transport-safety
+	// :159/:273 and request-state :194 assert only the code and the stage,
+	// so they do not cover the suggestion; no both-arm pair does yet.
 	for _, stage := range []string{delivery.StagePaste, delivery.StageSubmit} {
 		got := paneRouteFailure(&named, ports.DeliveryUncertain, &delivery.StageError{Stage: stage, Err: errors.New("fixture")})
 		raw, err := json.Marshal(got.JSON())
