@@ -184,11 +184,15 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	if spent || budget.refused {
 		run.report, run.failed, run.workspace = app.hookFailed(provider, body, spent), true, nil
 	}
-	if provider == "agy" && run.failed && ok {
-		// Native execute's learning.fail runs within the diagnostic deadline,
-		// after the work deadline that may have ended this callback.
+	if run.failed && ok {
+		// Native execute (provider_hook_command.rs:150-162) runs learning.fail
+		// for every failed callback with a launch scope, within the diagnostic
+		// deadline after the work deadline; a parent reports a diagnostic it
+		// could not save before the callback's own output.
 		diagnostic, stop := context.WithDeadline(context.WithoutCancel(ctx), publication)
-		recordAgyHookFailure(diagnostic, root, launch, body, spent)
+		if err := recordHookLearningFailure(diagnostic, root, provider, launch, body, spent); err != nil && !worker {
+			run.report = hookLearningUnsaved{run.report}
+		}
 		stop()
 	}
 	return run
