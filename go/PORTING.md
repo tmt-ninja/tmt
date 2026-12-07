@@ -3156,10 +3156,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   embedded runtime and compacts its unchanged running shared key
   (`drivers/codex.rs:188-217`). A live or stopped incumbent keeps its key and
   records the native shared-runtime refusal. The private pair and unchanged
-  Codex e2e row compare the stored-pane context and badges. Other unscoped
-  shared starts (including Started and Cleared), same-process shared Resume,
-  and handoff from another remembered mode remain open against
-  `drivers/codex.rs:188-242`. Explicit channel lease routing is separate.
+  Codex e2e row compare the stored-pane context and badges. Same-process
+  shared Resume uses the existing exact-key transition, admits again from
+  Unknown after the provider end, and records a fenced refusal for an Ended
+  runtime (`drivers/codex.rs:199-225`, `provider_hook_command.rs:1825-1839`).
+  Those cases extend the private pair and await its hosted gate. Other
+  unscoped shared starts (including Started and Cleared) and handoff from
+  another remembered mode remain open. Explicit channel lease routing is
+  separate.
   Independent keyless Started with a different remembered thread of the same
   harness still needs native's unreported-model carry
   (`binding/session.rs:150-178`).
