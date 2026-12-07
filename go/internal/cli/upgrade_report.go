@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -278,9 +280,20 @@ type upgradeReportDocument struct {
 	DatabaseCompaction        *upgradeCompactionReport         `json:"databaseCompaction,omitempty"`
 }
 
+// upgradeCLIRow is the CLI's product row in native's key order
+// (native_upgrade_command.rs product_rows :739-744, skills :583, releaseUrl :779).
+type upgradeCLIRow struct {
+	Product    string               `json:"product"`
+	Status     string               `json:"status"`
+	Version    *string              `json:"version"`
+	Error      *upgradeFailure      `json:"error"`
+	Skills     *upgradeSkillsReport `json:"skills"`
+	ReleaseURL string               `json:"releaseUrl,omitempty"`
+}
+
 func (r upgradeReport) JSON() any {
 	failure := r.reportedFailure()
-	product := map[string]any{"product": "cli", "status": r.status(), "version": nil, "error": failure, "skills": r.skills}
+	product := &upgradeCLIRow{Product: "cli", Status: r.status(), Error: failure, Skills: r.skills, ReleaseURL: r.cliReleaseURL()}
 	products := []any{product}
 	for _, row := range r.extensions {
 		products = append(products, upgradeRowWithReleaseURL(row))
@@ -309,10 +322,7 @@ func (r upgradeReport) JSON() any {
 		doc.upgradeReportSelection = &upgradeReportSelection{
 			Channel: r.state.Channel, PinnedVersion: pin, Pinned: pin != nil, SkippedPinned: r.skippedPinned,
 		}
-		product["version"] = r.state.Version
-	}
-	if url := r.cliReleaseURL(); url != "" {
-		product["releaseUrl"] = url
+		product.Version = &r.state.Version
 	}
 	return doc
 }
@@ -347,8 +357,10 @@ func (r upgradeReport) cliReleaseURL() string {
 	return upgradeReleaseURL("cli", r.state.Version, r.state.Channel)
 }
 
-// upgradeRowWithReleaseURL appends releaseUrl to a changed extension row and
-// keeps the worker's own key order.
+// upgradeRowWithReleaseURL sets releaseUrl on a changed row of an official
+// extension, as native product_rows does (native_upgrade_command.rs:746-779,
+// `row["releaseUrl"] = url.into()`): a key the row already carries keeps its
+// place and takes the new value, a new key follows the row's own.
 func upgradeRowWithReleaseURL(data json.RawMessage) json.RawMessage {
 	var row map[string]any
 	if json.Unmarshal(data, &row) != nil || row["status"] != "changed" {
@@ -356,17 +368,53 @@ func upgradeRowWithReleaseURL(data json.RawMessage) json.RawMessage {
 	}
 	product, _ := row["product"].(string)
 	version, _ := row["version"].(string)
-	if _, present := row["releaseUrl"]; present || !slices.ContainsFunc(officialExtensions, func(candidate extensionProduct) bool {
-		return candidate.name == product
-	}) {
+	if !slices.ContainsFunc(officialExtensions, func(candidate extensionProduct) bool { return candidate.name == product }) {
 		return data
 	}
 	url := upgradeReleaseURL(product, version, "")
-	body := strings.TrimRight(string(data), " \t\r\n")
-	if url == "" || !strings.HasSuffix(body, "}") {
+	if url == "" {
 		return data
 	}
-	return json.RawMessage(body[:len(body)-1] + `,"releaseUrl":"` + url + `"}`)
+	link, _ := json.Marshal(url)
+	decoder := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowDuplicateNames(true))
+	var out bytes.Buffer
+	if token, err := decoder.ReadToken(); err != nil || token.Kind() != '{' {
+		return data
+	}
+	out.WriteByte('{')
+	set := false
+	for decoder.PeekKind() != '}' {
+		// A value read from the decoder is only valid until the next read.
+		key, err := decoder.ReadValue()
+		if err != nil {
+			return data
+		}
+		name := key.Clone()
+		value, err := decoder.ReadValue()
+		if err != nil {
+			return data
+		}
+		if out.Len() > 1 {
+			out.WriteByte(',')
+		}
+		out.Write(name)
+		out.WriteByte(':')
+		if string(name) == `"releaseUrl"` {
+			out.Write(link)
+			set = true
+		} else {
+			out.Write(value)
+		}
+	}
+	if !set {
+		if out.Len() > 1 {
+			out.WriteByte(',')
+		}
+		out.WriteString(`"releaseUrl":`)
+		out.Write(link)
+	}
+	out.WriteByte('}')
+	return out.Bytes()
 }
 
 // upgradeRows reads worker rows as native reads its Values: a field of

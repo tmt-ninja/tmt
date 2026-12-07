@@ -236,6 +236,24 @@ func TestUpgradeReleaseURLFollowsNativeProductRows(t *testing.T) {
 		`{"product":"ops","status":"changed","version":"0.1.0-alpha.89","details":{},"releaseUrl":"https://github.com/tmt-ninja/tmt/releases/tag/tmt-ops-v0.1.0-alpha.89"}` {
 		t.Fatalf("changed row = %s", got)
 	}
+	// A key the row already carries keeps its place and takes the link (:779).
+	if got := string(upgradeRowWithReleaseURL(json.RawMessage(`{"product":"ops","releaseUrl":null,"status":"changed","version":"0.1.0"}`))); got !=
+		`{"product":"ops","releaseUrl":"https://github.com/tmt-ninja/tmt/releases/tag/tmt-ops-v0.1.0","status":"changed","version":"0.1.0"}` {
+		t.Fatalf("row with its own releaseUrl = %s", got)
+	}
+	// The CLI row in native's key order (:739-744, :583, :779), byte for byte.
+	report := upgradeReport{launcher: "/prefix/bin/tmt", changed: true, skills: accountSkills(true),
+		state: release.NativeInstalledVersion{Version: "5.0.0-alpha.41", Channel: release.NativeAlpha}}
+	row, err := json.Marshal(report.JSON().(upgradeReportDocument).Products[0])
+	if want := `{"product":"cli","status":"changed","version":"5.0.0-alpha.41","error":null,` +
+		`"skills":{"refreshed":[{"target":"/a/tmt","changed":true}],"skipped":[],"conflicts":[],"status":""},` +
+		`"releaseUrl":"https://github.com/tmt-ninja/tmt/releases/tag/v5.0.0-alpha.41"}`; err != nil || string(row) != want {
+		t.Fatalf("CLI row = %s (%v)\nwant %s", row, err, want)
+	}
+	if row, err := json.Marshal(failedUpgrade(errors.New("boom")).JSON().(upgradeReportDocument).Products[0]); err != nil ||
+		string(row) != `{"product":"cli","status":"failed","version":null,"error":{"code":"NATIVE_UPGRADE_FAILED","message":"boom","cause":"boom"},"skills":null}` {
+		t.Fatalf("failed CLI row = %s (%v)", row, err)
+	}
 	for _, row := range []string{
 		`{"product":"ops","status":"unchanged","version":"0.1.0-alpha.89"}`,
 		`{"product":"extensions","status":"changed","version":"0.1.0"}`,
