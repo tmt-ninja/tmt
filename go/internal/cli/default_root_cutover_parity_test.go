@@ -181,6 +181,109 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 	}
 }
 
+// TestAbsentExtensionCommandsBeforeTheDefaultRootCutover observes what
+// 'extension rm' and 'extension upgrade' of a product that is not installed
+// leave behind in the one state where a write is a hazard: the implicit
+// default root, a former ~/.config/tmux-team that holds a database and waits
+// for its managed move, and no current root. Creating the current root there
+// makes the next discovery refuse to initialize it (home/native_cutover.go
+// guardNativeCutoverDatabase). Each command runs in a fresh world on each
+// arm; the row is the exit status, both streams and every path under HOME
+// with its mode, and the former tree must keep its bytes.
+//
+// Go's rows are pinned as observed on f6a43f7e7e: the removal creates the
+// current root with the skill lock and owners files, the upgrade creates
+// nothing. Native is compared with them: go test shows no output for a
+// passing test, so an arm that differs fails here with both rows printed,
+// which is how native's side is read.
+func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("the managed root move exists only in the merged build")
+	}
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := realGuidanceSnapshot(realHome)
+	const former = "former database bytes\n"
+	run := func(t *testing.T, executable string) map[string]string {
+		t.Helper()
+		rows := map[string]string{}
+		for _, command := range []string{"rm", "upgrade"} {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			home := filepath.Join(world, "home")
+			bin := filepath.Join(home, "bin")
+			formerRoot := filepath.Join(home, ".config", "tmux-team")
+			for _, dir := range []string{bin, formerRoot} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(formerRoot, "tmt.db"), []byte(former), 0600); err != nil {
+				t.Fatal(err)
+			}
+			w := clitest.NewDefaultRootWorld(t, home, bin+string(os.PathListSeparator)+clitest.ToolPath)
+			res, err := w.Run(t.Context(), executable, world, "extension", command, "ops", "--prefix", filepath.Join(home, "prefix"), "--yes")
+			if err != nil {
+				t.Fatalf("extension %s: %v", command, err)
+			}
+			if body, err := os.ReadFile(filepath.Join(formerRoot, "tmt.db")); err != nil || string(body) != former {
+				t.Errorf("extension %s changed the former database: %q, %v", command, body, err)
+			}
+			var paths []string
+			if err := filepath.WalkDir(home, func(path string, entry os.DirEntry, err error) error {
+				if err != nil || path == home {
+					return err
+				}
+				info, err := entry.Info()
+				if err != nil {
+					return err
+				}
+				paths = append(paths, fmt.Sprintf("%s %v", strings.TrimPrefix(path, home+string(filepath.Separator)), info.Mode()))
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			mask := strings.NewReplacer(home, "<home>", filepath.Base(executable)+" extension", "<tmt> extension")
+			rows[command] = fmt.Sprintf("extension %s -> %d stdout=%q stderr=%q paths=%q", command, res.ExitCode,
+				mask.Replace(string(res.Stdout)), mask.Replace(string(res.Stderr)), paths)
+		}
+		return rows
+	}
+	goExecutable := filepath.Join(t.TempDir(), "tmt")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	goRows := run(t, goExecutable)
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	current := []string{".config/tmt drwx------", ".config/tmt/skill-install.lock", ".config/tmt/skill-owners.json"}
+	for _, created := range current {
+		if !strings.Contains(goRows["rm"], created) {
+			t.Errorf("Go's removal no longer leaves %q: %s", created, goRows["rm"])
+		}
+		if strings.Contains(goRows["upgrade"], created) {
+			t.Errorf("Go's upgrade leaves %q: %s", created, goRows["upgrade"])
+		}
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Logf("go: %s\ngo: %s", goRows["rm"], goRows["upgrade"])
+		return
+	}
+	nativeRows := run(t, native)
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	for _, command := range []string{"rm", "upgrade"} {
+		if goRows[command] != nativeRows[command] {
+			t.Errorf("absent product before the root cutover, arms differ\n    go: %s\nnative: %s", goRows[command], nativeRows[command])
+		}
+	}
+}
+
 // TestDefaultRootIsolatedFlavorIgnoresLegacyRoots proves the isolated tmt-go
 // flavor is unchanged by the native cutover: with every former native
 // default present, an ordinary command succeeds in its own default root and
