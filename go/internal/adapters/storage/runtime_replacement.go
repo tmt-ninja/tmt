@@ -48,3 +48,35 @@ func (r bindingRows) RecoverRuntime(identity core.Identity, expected core.Bindin
 	}
 	return current, nil
 }
+
+// RecordRuntimeLost is native BindingSessionState::record_runtime_lost and
+// delivery.rs recover's captured entry CAS. The caller has proved this exact
+// runtime gone. An already-ended row still has to pass the same comparison.
+func (r bindingRows) RecordRuntimeLost(identity core.Identity, expected core.Binding, observedAtMs uint64) (*core.Binding, error) {
+	key := expected.Session.Runtime
+	if identity.ID != expected.IdentityID || expected.Server.Host != "tmux" || expected.PaneIncarnation == nil ||
+		key == nil || !safeTime(key.PID) || !validStart(key.StartIdentity) || !safeTime(observedAtMs) {
+		return nil, nil
+	}
+	currentIdentity, err := (identityRows{r.records}).FindByID(identity.ID)
+	if err != nil || currentIdentity == nil || *currentIdentity != identity {
+		return nil, err
+	}
+	current, err := r.FindByIdentity(identity.ID)
+	if err != nil || !matchBinding(current, &expected, false) {
+		return nil, err
+	}
+	if current.Session.RuntimeState == "ended" {
+		return current, nil
+	}
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='ended', last_transition='ended' WHERE id=?`, current.ID))
+	if err != nil || !changed {
+		return nil, err
+	}
+	if err := r.closeBindingCapture(current.ID, observedAtMs); err != nil {
+		return nil, err
+	}
+	current.Session.RuntimeState = "ended"
+	current.Session.LastTransition = new("ended")
+	return current, nil
+}

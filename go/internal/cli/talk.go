@@ -466,8 +466,12 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if !waitForTalkTimer(ctx, plan.delay) {
 		return &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before preparing the request. No message was sent.", Status: 1}
 	}
+	runtimeOffline := false
 	if !directPane && !plan.passthrough && binding != nil {
-		binding, err = app.recoverTalkRuntime(ctx, plan.root, *recipient, binding)
+		binding, runtimeOffline, err = app.recoverTalkRuntime(ctx, plan.root, *recipient, binding)
+		if err == nil && !runtimeOffline {
+			runtimeOffline, err = app.observeTalkRuntimeOffline(ctx, *recipient, binding)
+		}
 		if err != nil {
 			return bindingFailure("DELIVERY_PREPARATION_FAILED", "Could not read recipient state.", 1)
 		}
@@ -497,7 +501,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		}, req, senderName)
 	}
 	req.Route, req.Recipient = core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID}, &recipient.ID
-	offline := binding != nil && !directPane && app.talkBindingLost(ctx, *recipient, *binding)
+	offline := runtimeOffline || binding != nil && !directPane && app.talkBindingLost(ctx, *recipient, *binding)
 	if offline {
 		req.Wait = false
 	}
@@ -625,7 +629,7 @@ func (app application) talkSender(ctx context.Context, explicit *string, directP
 
 	var sender *core.Identity
 	kind := core.OriginatorVerified
-	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+	err := reconciled(app.store, selected).Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if explicit == nil {
 			sender, err = verifiedCaller(tx, selected.claim, selected.probe)
