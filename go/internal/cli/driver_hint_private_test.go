@@ -46,8 +46,10 @@ func TestHerdrDriverHintCadenceIsSharedWithNative(t *testing.T) {
 		}
 	}
 	got := results["go->go"]
+	// The unbound whoami fails (status 3): the hint follows a failed command
+	// as well as a successful one.
 	hint := "hint: Herdr panes need the Herdr driver: <tmt> driver install herdr"
-	for _, want := range []string{"first=" + hint + " (last, status ", "repeat=silent", "json=silent", "off=silent",
+	for _, want := range []string{"first=" + hint + " (last, status 3)", "repeat=silent (status 3)", "json=silent", "off=silent",
 		"driver=silent (status 0)", "success=" + hint + " (last, status 0)", "extension=" + hint + " (last, status 0)",
 		"reader-same=silent", " unchanged=true", "reader-other=" + hint} {
 		if !strings.Contains(got, want) {
