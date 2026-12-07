@@ -1661,6 +1661,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the main-derived Rust and nativecompat Go binaries. It compares strict
   input faults, undeclared uses, missing links, prerelease version ordering,
   available and damaged installations, and verifies unchanged private roots.
+  `TestAPIExtensionUsesStatesMatchNative` is that comparison as a hosted
+  pair: on a hand-laid managed release under the fixture home's `.local`
+  (nothing is installed) it asks for a use whose extension is absent,
+  current, older than the minimum, edited after its receipt, without its
+  command link, linked with nothing behind it, without a current release
+  and with a release that has no receipt, for an undeclared feature, for a
+  caller without an installation and for a caller whose own payload was
+  edited; each answer is an exact document with its hint, equal on both
+  arms, and the prefix is unchanged after every answer.
   Rerun `native_forms_wire.py` with those binaries and the same main-derived
   `tmt-ops` binary for the scoped and unscoped board. Both rendered Digest
   and Orchestration and exited 0, and all 13 form outcomes matched.

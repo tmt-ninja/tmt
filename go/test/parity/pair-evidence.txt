@@ -24,3 +24,4 @@
 ./internal/cli TestLaunchedClaudeActivityEventsStoreFormsLikeNative
 ./internal/cli TestHandRunStopRecordsUsageMatchesNative
 ./internal/cli TestLaunchedClaudeStopRecordsUsageMatchesNative
+./internal/adapters/api TestAPIExtensionUsesStatesMatchNative
