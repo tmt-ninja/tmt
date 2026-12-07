@@ -128,6 +128,14 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 			return report
 		}
 	}
+	if launch == nil && event.Transition == codex.HookResumed {
+		var declined bool
+		report, handled := app.withIndependentCodex(ctx, root, nil, app.independentResumedFirstKey(ctx, root,
+			core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model, &declined))
+		if handled && !declined {
+			return report
+		}
+	}
 	if launch == nil && (event.Transition == codex.HookStarted || event.Transition == codex.HookEnded) {
 		if report, handled := app.runIndependentCodexLifecycle(ctx, root, event); handled {
 			return report

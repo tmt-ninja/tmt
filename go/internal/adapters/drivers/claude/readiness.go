@@ -111,6 +111,9 @@ func IndependentStartup(input []byte) (string, *string) {
 	return event.session, event.model
 }
 
+// StartupModel is the model a SessionStart of any source reports.
+func StartupModel(input []byte) *string { return decodeStartup(input).model }
+
 func decodeStartup(input []byte) startup {
 	if len(input) > hookInputLimit || !utf8.Valid(input) {
 		return startup{}
