@@ -6786,16 +6786,16 @@ paired row or a port closes it.
   pair `TestConfigReadNumberFormsOnBothArms`: 7, 7.0, 7e0 and 0.7e1 resolve
   to 7 and 1e400 and 7.5 are refused with the same document on both arms
   (run 47857485170).
-- [ ] `config --json` bytes (go-4). Native writes the document in source
+- [x] `config --json` bytes (go-4). Native writes the document in source
   order (`cli/src/config_command.rs` `show_json` :185-236, serde_json
   preserve_order; `themeError` appended at :143) and prints every f64
   setting with a fraction (timeout 180.0, pollInterval 1.0,
   pasteEnterDelayMs 500.0). Go printed a sorted map and bare numbers: equal
   for a JSON parser, different as text. `cli/config.go` now writes native's
   order and takes each number's form from the setting's declared kind in
-  `settingFields`. Open until its pair is green:
-  `TestConfigShowJSONBytesMatchNative` compares the whole document in three
-  worlds (defaults, a global file, a local override). Not compared: a theme
+  `settingFields`. Pair: `TestConfigShowJSONBytesMatchNative` compares the
+  whole document in three worlds (defaults, a global file, a local
+  override), byte-equal in run 47867394252. Not compared: a theme
   with several colours, which native keeps in the order read and Go sorts.
 - [ ] Documents printed from Go maps. `config --json` was one; any other
   command whose JSON report is a map prints sorted keys where native
