@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -30,6 +31,16 @@ var errHookLaunchChanged = errors.New("binding or launch intent changed")
 
 type hookLaunchIntent = ports.LaunchIntent
 
+// hookLaunchPrep is a prepared managed launch. HooksUnavailable is native
+// run.rs prepare_launch_hooks failing (claude.rs:502, pi.rs:700): no
+// refusal, the original command launches; only the intent error is fatal.
+type hookLaunchPrep struct {
+	Spec             ports.ProcessSpec
+	Intent           *hookLaunchIntent
+	HooksInstalled   bool
+	HooksUnavailable error
+}
+
 type hookLaunchCoordinator struct {
 	store ports.Store
 	now   func() time.Time
@@ -39,27 +50,32 @@ type hookLaunchCoordinator struct {
 func (app application) prepareHookLaunch(ctx context.Context, root home.Root, binding core.Binding, provider string,
 	command ports.ProcessSpec, startupInput bool,
 ) (ports.ProcessSpec, *hookLaunchIntent, error) {
-	prepared, intent, _, _, err := app.prepareHookLaunchWithResume(ctx, root, binding, provider, command, startupInput, nil)
-	return prepared, intent, err
+	prepared, err := app.prepareHookLaunchWithResume(ctx, root, binding, provider, command, startupInput, nil)
+	return prepared.Spec, prepared.Intent, err
 }
 
 func (app application) prepareHookLaunchWithResume(ctx context.Context, root home.Root, binding core.Binding, provider string,
 	command ports.ProcessSpec, startupInput bool, expectation *core.ResumeExpectation,
-) (ports.ProcessSpec, *hookLaunchIntent, bool, error, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return ports.ProcessSpec{}, nil, false, nil, err
+) (hookLaunchPrep, error) {
+	executable, selectErr := os.Executable()
+	if selectErr != nil {
+		executable = "" // native core_executable::selected: hooks unavailable
 	}
+	// Fatal: the launch owner is the intent's fence (native begin_launch_observation), not a hook input.
 	observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, os.Getpid())
 	if err != nil {
-		return ports.ProcessSpec{}, nil, false, nil, err
+		return hookLaunchPrep{}, err
 	}
 	if observed.State != runtime.Alive || observed.Incarnation.PID != os.Getpid() {
-		return ports.ProcessSpec{}, nil, false, nil, errHookLaunchChanged
+		return hookLaunchPrep{}, errHookLaunchChanged
 	}
 	owner := core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
 	coordinator := hookLaunchCoordinator{store: app.store, now: time.Now}
-	return coordinator.prepare(ctx, root, binding, core.DriverName(provider), command, owner, executable, startupInput, expectation)
+	prepared, err := coordinator.prepare(ctx, root, binding, core.DriverName(provider), command, owner, executable, startupInput, expectation)
+	if err == nil && selectErr != nil {
+		prepared.HooksUnavailable = selectErr
+	}
+	return prepared, err
 }
 
 // admitHookLaunch commits an independently verified foreground observation
@@ -86,13 +102,21 @@ func (app application) admitHookLaunchWithChannel(ctx context.Context, _ home.Ro
 // The caller has already verified the binding and the launch-owner incarnation.
 func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, binding core.Binding,
 	provider core.DriverName, command ports.ProcessSpec, owner core.ProcessIncarnation, executable string, startupInput bool, expectation *core.ResumeExpectation,
-) (ports.ProcessSpec, *hookLaunchIntent, bool, error, error) {
-	if c.store == nil || !filepath.IsAbs(root.Dir) || !filepath.IsAbs(executable) || !invoke.IsExecutable(executable) ||
+) (hookLaunchPrep, error) {
+	// Fatal, with no native counterpart: Go's own launch coordinates.
+	if c.store == nil || !filepath.IsAbs(root.Dir) ||
 		binding.ID == "" || binding.IdentityID == "" || binding.PaneIncarnation == nil || !validHookIncarnation(owner) {
-		return ports.ProcessSpec{}, nil, false, nil, errors.New("invalid managed launch coordinates")
+		return hookLaunchPrep{}, errors.New("invalid managed launch coordinates")
+	}
+	var unavailable error
+	if !filepath.IsAbs(executable) || !invoke.IsExecutable(executable) {
+		// Native run.rs:1314 core_executable::selected fails before any
+		// driver's prepare_launch_hooks: the hooks-unavailable diagnostic
+		// and the original command, for every driver.
+		unavailable = errors.New(flavor.Binary + " callback executable is unavailable")
 	}
 	if err := ctx.Err(); err != nil {
-		return ports.ProcessSpec{}, nil, false, nil, err
+		return hookLaunchPrep{}, err
 	}
 
 	env := make([]string, 0, len(command.Env))
@@ -106,14 +130,16 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 	// explicitly. The data root keeps an isolated member's hooks on it.
 	overlay := []string{home.EnvHome + "=" + root.Dir}
 	var hooksInstalled bool
-	var unavailable error
 	switch provider {
 	case core.DriverClaude:
+		if unavailable != nil {
+			break
+		}
 		launch := hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner,
 			StartupInput: startupInput && claude.StartsAtPrompt(command)}
 		data, err := json.Marshal(launch)
 		if err != nil {
-			return ports.ProcessSpec{}, nil, false, nil, err
+			return hookLaunchPrep{}, err
 		}
 		composed, err := claude.AddDigestLaunchHooks(command, executable, core.HookCaptureLaunch{
 			IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: owner.PID,
@@ -129,9 +155,14 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		hooksInstalled = true
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverCodex:
+		if unavailable != nil {
+			// The state-root grant is CodexLifecycle::prepare_launch, not a hook.
+			command = codex.PrepareManagedLaunch(command, root.Dir, expectation != nil)
+			break
+		}
 		data, err := json.Marshal(hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner})
 		if err != nil {
-			return ports.ProcessSpec{}, nil, false, nil, err
+			return hookLaunchPrep{}, err
 		}
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 		before := command.Args
@@ -150,13 +181,16 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			hooksInstalled = !slices.Equal(before, command.Args)
 		}
 	case "pi":
+		if unavailable != nil {
+			break
+		}
 		// A resumed Pi launches like a fresh one (native PiRuntime::resume
 		// only changes the arguments); the intent carries the expectation.
 		launch := hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner,
 			StartupInput: startupInput && pi.StartsAtPrompt(command)}
 		data, err := json.Marshal(launch)
 		if err != nil {
-			return ports.ProcessSpec{}, nil, false, nil, err
+			return hookLaunchPrep{}, err
 		}
 		composed, err := pi.PrepareLaunchHooks(ctx, root, process.Runner{}, command, executable, launch.StartupInput, install.RenderPiExtension)
 		if err != nil {
@@ -174,19 +208,19 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			expectation.Driver != provider || !drivers.ExactSession(expectation.ProviderSession) ||
 			expectation.PendingAtMs != nil || expectation.AdmissionFence != nil ||
 			expectation.Channel != nil && *expectation.Channel) {
-			return ports.ProcessSpec{}, nil, false, nil, errors.New("unsupported Antigravity launch coordinates")
+			return hookLaunchPrep{}, errors.New("unsupported Antigravity launch coordinates")
 		}
 		hooksInstalled = expectation != nil && agy.HasSetupStartObserver()
 		data, err := json.Marshal(hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner})
 		if err != nil {
-			return ports.ProcessSpec{}, nil, false, nil, err
+			return hookLaunchPrep{}, err
 		}
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 		command.Args = agy.WithWritableStateDirectory(command.Args, root.Dir)
 	case core.DriverGemini:
 		// Plain launch only, with no initial Idle claim.
 	default:
-		return ports.ProcessSpec{}, nil, false, nil, errors.New("unsupported managed launch provider")
+		return hookLaunchPrep{}, errors.New("unsupported managed launch provider")
 	}
 	command.Env = invoke.OverlayEnv(env, overlay)
 
@@ -208,12 +242,12 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		return err
 	})
 	if err != nil {
-		return ports.ProcessSpec{}, nil, false, nil, err
+		return hookLaunchPrep{}, err
 	}
 	if committed == nil {
-		return ports.ProcessSpec{}, nil, false, nil, hookLaunchConflict(expectation, false)
+		return hookLaunchPrep{}, hookLaunchConflict(expectation, false)
 	}
-	return command, committed, hooksInstalled, unavailable, nil
+	return hookLaunchPrep{Spec: command, Intent: committed, HooksInstalled: hooksInstalled, HooksUnavailable: unavailable}, nil
 }
 
 // admit sends one writer request for the independently verified foreground

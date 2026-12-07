@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -105,7 +106,8 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			command, intent, hooksInstalled, unavailable, err := c.prepare(t.Context(), root, binding, tc.provider, input, owner, executable, true, nil)
+			prep, err := c.prepare(t.Context(), root, binding, tc.provider, input, owner, executable, true, nil)
+			command, intent, hooksInstalled, unavailable := prep.Spec, prep.Intent, prep.HooksInstalled, prep.HooksUnavailable
 			if len(store.repo.creates) != 1 || store.repo.creates[0].Expected.ID != binding.ID ||
 				store.repo.creates[0].Resume != nil || store.repo.creates[0].Owner != owner || store.repo.creates[0].Driver != tc.provider ||
 				store.repo.creates[0].CreatedAtMs != uint64(now.UnixMilli()) ||
@@ -259,7 +261,8 @@ func TestHookLaunchCoordinatorPersistsExactRuntime(t *testing.T) {
 
 			now := time.UnixMilli(2200)
 			c := hookLaunchCoordinator{store: store, now: func() time.Time { return now }}
-			_, intent, _, _, err := c.prepare(ctx, root, *binding, provider, ports.ProcessSpec{Path: "/bin/sh", Env: []string{"CLAUDE_CONFIG_DIR=" + dir}}, owner, exe, true, nil)
+			prep, err := c.prepare(ctx, root, *binding, provider, ports.ProcessSpec{Path: "/bin/sh", Env: []string{"CLAUDE_CONFIG_DIR=" + dir}}, owner, exe, true, nil)
+			intent := prep.Intent
 			if err != nil || intent == nil {
 				t.Fatalf("prepare intent = %+v, %v", intent, err)
 			}
@@ -310,8 +313,9 @@ func TestHookLaunchResumePassesFenceAndPreservesTypedFailures(t *testing.T) {
 	store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
 	c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
 	prepare := func() (*hookLaunchIntent, error) {
-		_, intent, _, _, err := c.prepare(t.Context(), root, binding, core.DriverCodex,
+		prep, err := c.prepare(t.Context(), root, binding, core.DriverCodex,
 			ports.ProcessSpec{Path: "/bin/sh"}, owner, executable, true, expectation)
+		intent := prep.Intent
 		return intent, err
 	}
 	intent, err := prepare()
@@ -380,8 +384,9 @@ func TestAgyResumeCoordinatorRefusesUnqualifiedExpectations(t *testing.T) {
 			store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
 			c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
 			owner := core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}
-			command, intent, installed, _, err := c.prepare(t.Context(), root, binding, core.DriverAgy,
+			prep, err := c.prepare(t.Context(), root, binding, core.DriverAgy,
 				ports.ProcessSpec{Path: "/bin/sh"}, owner, executable, true, &expectation)
+			command, intent, installed := prep.Spec, prep.Intent, prep.HooksInstalled
 			if err == nil || command.Path != "" || intent != nil || installed ||
 				len(store.repo.creates) != 0 || len(store.repo.begins) != 0 {
 				t.Fatalf("unqualified Agy resume reached preparation: %+v, %+v, %t, %v", command, intent, installed, err)
@@ -448,11 +453,12 @@ func TestHookLaunchCodexResumeGrantsStateBeforeSessionHooks(t *testing.T) {
 	const thread = "019a0000-0000-7000-8000-000000000001"
 	store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
 	c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
-	command, _, hooks, _, err := c.prepare(t.Context(), root, core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)},
+	prep, err := c.prepare(t.Context(), root, core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)},
 		core.DriverCodex, ports.ProcessSpec{Path: "/fixture/codex", Dir: codexHome, Args: []string{"resume", thread, "--no-daemon"},
 			Env: []string{"CODEX_HOME=" + codexHome}},
 		core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}, executable, true,
 		&core.ResumeExpectation{Driver: core.DriverCodex, ProviderSession: thread})
+	command, hooks := prep.Spec, prep.HooksInstalled
 	args := command.Args
 	if err != nil || !hooks || len(args) != 7 || !slices.Equal(args[:4], []string{"resume", "--add-dir", root.Dir, "-c"}) ||
 		!strings.HasPrefix(args[4], "hooks=") || !slices.Equal(args[5:], []string{thread, "--no-daemon"}) {
@@ -473,12 +479,37 @@ func TestHookLaunchClaudeCompositionFailureKeepsTheOriginalCommand(t *testing.T)
 		store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
 		c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
 		input := ports.ProcessSpec{Path: "/fixture/claude", Args: args, Env: []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()}}
-		command, intent, hooks, unavailable, err := c.prepare(t.Context(), root,
+		prep, err := c.prepare(t.Context(), root,
 			core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)}, core.DriverClaude, input,
 			core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}, executable, true, nil)
+		command, intent, hooks, unavailable := prep.Spec, prep.Intent, prep.HooksInstalled, prep.HooksUnavailable
 		if err != nil || unavailable == nil || intent == nil || hooks || !slices.Equal(command.Args, args) ||
 			slices.ContainsFunc(command.Env, func(entry string) bool { return strings.HasPrefix(entry, hookLaunchEnv+"=") }) {
 			t.Fatalf("%q: argv=%q hooks=%t intent=%v unavailable=%v err=%v", args, command.Args, hooks, intent, unavailable, err)
+		}
+	}
+}
+
+// Native run.rs:1312-1314: core_executable::selected failing before any
+// driver's prepare_launch_hooks is the same hooks-unavailable diagnostic
+// with the original command, for every driver; the intent still records.
+func TestHookLaunchUnavailableExecutableKeepsTheOriginalCommand(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	for _, provider := range []core.DriverName{core.DriverClaude, core.DriverCodex, "pi", core.DriverGemini} {
+		store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
+		c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
+		input := ports.ProcessSpec{Path: "/fixture/" + string(provider), Args: []string{"--flag"}, Env: []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()}}
+		prep, err := c.prepare(t.Context(), root, core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)},
+			provider, input, core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}, "", true, nil)
+		hookEnv := slices.ContainsFunc(prep.Spec.Env, func(entry string) bool { return strings.HasPrefix(entry, hookLaunchEnv+"=") })
+		wantArgs := input.Args
+		if provider == core.DriverCodex {
+			wantArgs = codex.PrepareManagedLaunch(input, root.Dir, false).Args
+		}
+		if err != nil || prep.HooksUnavailable == nil || prep.Intent == nil || prep.HooksInstalled || hookEnv ||
+			!slices.Equal(prep.Spec.Args, wantArgs) {
+			t.Fatalf("%s: argv=%q hooks=%t hookEnv=%t intent=%v unavailable=%v err=%v",
+				provider, prep.Spec.Args, prep.HooksInstalled, hookEnv, prep.Intent, prep.HooksUnavailable, err)
 		}
 	}
 }
