@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # Pilot checks the repository quota before admitting any save.
 
 defaults:
   run:
@@ -38,6 +39,9 @@ env:
   WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinPublicationMatchesMainRust|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestWorkspaceCodecRoundTripsMainRustPublication|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
   WORKSPACE_BUDGET_COUNT: '27'
   WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+  # Infra sets this only after reserving the pilot budget. One SHA and one
+  # dispatch ref can write this generation. Other refs and macOS restore only.
+  GO_CI_CACHE_WRITER_SHA: ${{ vars.GO_CI_CACHE_WRITER_SHA }}
 
 jobs:
   test:
@@ -51,10 +55,74 @@ jobs:
       CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - &go-toolchain
+        uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          cache: false
+      - &go-cache-plan
+        name: Resolve Go cache paths and keys
+        id: go_cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/go-ci-metrics"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            release=$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')
+          else
+            release=$(sw_vers -productVersion | cut -d. -f1)
+          fi
+          scope=general
+          writer_release=26.04
+          if [[ "$GITHUB_JOB" == colab-parity ]]; then
+            scope=colab
+            writer_release=24.04
+          fi
+          version=$(go env GOVERSION)
+          deps=$(shasum -a 256 go.sum | cut -d' ' -f1)
+          prefix="tmt-go-ci-v1-$RUNNER_OS-$RUNNER_ARCH-$release-$version"
+          module_prefix="$prefix-module-$scope-"
+          build_prefix="$prefix-build-$GITHUB_JOB-cgo$CGO_ENABLED-$deps-"
+          {
+            printf 'module_path=%s\n' "$(go env GOMODCACHE)"
+            printf 'build_path=%s\n' "$(go env GOCACHE)"
+            printf 'module_key=%s%s\n' "$module_prefix" "$deps"
+            printf 'module_prefix=%s\n' "$module_prefix"
+            printf 'build_key=%s%s\n' "$build_prefix" "$GITHUB_SHA"
+            printf 'build_prefix=%s\n' "$build_prefix"
+            if [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && "$release" == "$writer_release" &&
+                  "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/core-codex/go-ci-cache &&
+                  "$GITHUB_SHA" == "$GO_CI_CACHE_WRITER_SHA" ]]; then
+              printf 'writer=true\n'
+            fi
+          } >> "$GITHUB_OUTPUT"
+      - &go-cache-restore-start
+        name: Start cache restore timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/restore-start"
+      - &go-module-restore
+        name: Restore Go modules
+        id: go_modules
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go_cache.outputs.module_path }}
+          key: ${{ steps.go_cache.outputs.module_key }}
+          restore-keys: ${{ steps.go_cache.outputs.module_prefix }}
+      - &go-build-restore
+        name: Restore Go build objects
+        id: go_build
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go_cache.outputs.build_path }}
+          key: ${{ steps.go_cache.outputs.build_key }}
+          restore-keys: ${{ steps.go_cache.outputs.build_prefix }}
+      - &go-cache-restore-end
+        name: Finish cache restore timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/restore-end"
+      - name: Start compile and fixture timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-start"
       - name: check
         if: runner.os == 'Linux'
         run: |
@@ -77,6 +145,13 @@ jobs:
           start=$(date +%s)
           go build ./...
           echo "${{ matrix.os }} build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: End compile and fixture timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-end"
+      - name: Start test timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-start"
       - name: test
         run: |
           start=$(date +%s)
@@ -93,6 +168,10 @@ jobs:
           listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
           [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
           env -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+      - name: End test timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-end"
       - &parity-workspace-version
         name: Read the native workspace version
         if: runner.os == 'Linux'
@@ -127,6 +206,142 @@ jobs:
           printf '%s\n' "$out"
           printf '%s\n' "$out" | grep -q '^learn' || { echo "fish did not complete learn"; exit 1; }
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
+      - &go-cache-save-plan
+        name: Admit bounded cache writes after successful checks
+        id: cache_save
+        if: ${{ success() && steps.go_cache.outputs.writer == 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODULE_PATH: ${{ steps.go_cache.outputs.module_path }}
+          BUILD_PATH: ${{ steps.go_cache.outputs.build_path }}
+          MODULE_EXACT: ${{ steps.go_modules.outputs.cache-hit }}
+          BUILD_EXACT: ${{ steps.go_build.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          # Admission still checks instantaneous repository headroom.
+          # Infra owns the independent 3 GiB reservation against concurrent CI.
+          if ! used=$(gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes) ||
+             ! quota=$(gh api "repos/$GITHUB_REPOSITORY/actions/cache/storage-limit" --jq .max_cache_size_gb); then
+            echo "Go pilot saves disabled: repository cache usage or quota is unavailable."
+            exit 0
+          fi
+          if [[ ! "$used" =~ ^[0-9]+$ || ! "$quota" =~ ^[0-9]+$ ]] ||
+             (( used + 3 * 1024 * 1024 * 1024 > quota * 1000 * 1000 * 1000 )); then
+            echo "Go pilot saves disabled: less than 3 GiB of repository cache headroom."
+            exit 0
+          fi
+          # Fixed pilot generations: at most two module keys, six Go build
+          # keys and one Rust key. Conservative ceilings sum to 2,880 MiB.
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          env = os.environ
+          job = env["GITHUB_JOB"]
+          lane = env.get("GO_CI_CACHE_LANE", "")
+          output = Path(env["GITHUB_OUTPUT"])
+
+          def scan_error(error):
+              raise error
+
+          def admit(name, paths, limit):
+              # Count file sizes plus 4 KiB per tar member for headers,
+              # long paths and padding. Do not follow symlinks. Leave
+              # additional room for framing after summing the ceilings.
+              total = 1024 * 1024
+              for path in paths:
+                  if not path.is_dir():
+                      continue
+                  for root, dirs, files in os.walk(path, onerror=scan_error, followlinks=False):
+                      for entry in (*dirs, *files):
+                          node = Path(root, entry)
+                          total += 4096 + node.lstat().st_size
+              within = 1024 * 1024 < total <= limit * 1024 * 1024
+              with output.open("a") as out:
+                  print(f"{name}={str(within).lower()}", file=out)
+                  print(f"{name}_bytes={total}", file=out)
+
+          if env["MODULE_EXACT"] != "true" and (job == "test" or job == "colab-parity" and lane == "1"):
+              admit("modules", [Path(env["MODULE_PATH"])], 320)
+          if env["BUILD_EXACT"] != "true" and (
+              job == "typescript-parity" and lane == "native" or job == "colab-parity" and lane == "1" or
+              job not in ("typescript-parity", "colab-parity")
+          ):
+              limits = {"test": 256, "race": 384, "native-pairs": 320, "dist": 256,
+                        "typescript-parity": 192, "colab-parity": 192}
+              admit("go", [Path(env["BUILD_PATH"])], limits[job])
+          if job == "native-pairs":
+              cargo = Path.home() / ".cargo"
+              debug = Path(env["GITHUB_WORKSPACE"]) / "rust/target/debug"
+              admit("rust", [cargo / path for path in (
+                  "registry/cache", "registry/index", "registry/src"
+              )] + [debug / path for path in (".fingerprint", "build", "deps")], 640)
+          PY
+      - &go-cache-save-start
+        name: Start cache save timing
+        if: ${{ success() && steps.go_cache.outputs.writer == 'true' }}
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/save-start"
+      - &go-module-save
+        name: Save bounded Go modules
+        if: ${{ success() && steps.cache_save.outputs.modules == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go_cache.outputs.module_path }}
+          key: ${{ steps.go_cache.outputs.module_key }}
+      - &go-build-save
+        name: Save bounded Go build objects
+        if: ${{ success() && steps.cache_save.outputs.go == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go_cache.outputs.build_path }}
+          key: ${{ steps.go_cache.outputs.build_key }}
+      - &go-cache-save-end
+        name: Finish cache save timing
+        if: ${{ always() && steps.go_cache.outputs.writer == 'true' }}
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/save-end"
+      - &go-cache-summary
+        name: Summarize cache and command timings
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          MODULE_EXACT: ${{ steps.go_modules.outputs.cache-hit }}
+          MODULE_MATCH: ${{ steps.go_modules.outputs.cache-matched-key }}
+          BUILD_EXACT: ${{ steps.go_build.outputs.cache-hit }}
+          BUILD_MATCH: ${{ steps.go_build.outputs.cache-matched-key }}
+          MODULE_BYTES: ${{ steps.cache_save.outputs.modules_bytes }}
+          BUILD_BYTES: ${{ steps.cache_save.outputs.go_bytes }}
+          RUST_BYTES: ${{ steps.cache_save.outputs.rust_bytes }}
+        run: |
+          set -euo pipefail
+          metrics="$RUNNER_TEMP/go-ci-metrics"
+          cache_state() {
+            if [[ "$1" == true ]]; then printf exact
+            elif [[ -n "$2" ]]; then printf partial
+            else printf miss
+            fi
+          }
+          duration() {
+            if [[ -f "$metrics/$1-start" && -f "$metrics/$1-end" ]]; then
+              printf '%ss' "$(( $(cat "$metrics/$1-end") - $(cat "$metrics/$1-start") ))"
+            elif [[ "$1" == save && ! -f "$metrics/save-start" ]]; then
+              printf '0s (disabled)'
+            else
+              printf unavailable
+            fi
+          }
+          rust=not-applicable
+          if [[ "$GITHUB_JOB" == native-pairs ]]; then
+            rust=$(cat "$metrics/rust-state" 2>/dev/null || printf unavailable)
+          fi
+          printf 'Caches: modules=%s Go=%s Rust-oracle=%s; restore=%s save=%s; compile/fixture=%s test=%s; save-input bytes (modules/Go/Rust)=%s/%s/%s\n' \
+            "$(cache_state "$MODULE_EXACT" "$MODULE_MATCH")" "$(cache_state "$BUILD_EXACT" "$BUILD_MATCH")" "$rust" \
+            "$(duration restore)" "$(duration save)" "$(duration compile)" "$(duration test)" \
+            "${MODULE_BYTES:-—}" "${BUILD_BYTES:-—}" "${RUST_BYTES:-—}" >> "$GITHUB_STEP_SUMMARY"
 
   race:
     if: github.event_name == 'workflow_dispatch'
@@ -136,16 +351,28 @@ jobs:
       CGO_ENABLED: '1'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+      - *go-toolchain
+      - *go-cache-plan
+      - *go-cache-restore-start
+      - *go-module-restore
+      - *go-build-restore
+      - *go-cache-restore-end
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
       # Fixture builds of cmd/tmt-go run without -race under this job's env;
       # -race test compiles never fill that cache, so warm it once here.
+      - name: Start compile and fixture timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-start"
       - name: warm fixture build cache
         run: go build ./... && go build -tags nativecompat ./...
+      - name: End compile and fixture timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-end"
+      - name: Start test timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-start"
       - name: race
         run: |
           start=$(date +%s)
@@ -164,6 +391,17 @@ jobs:
   # The nativecompat flavor against the native oracle built from this ref's
   # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
   # otherwise run only in the local gate (12-04: host memory gate).
+      - name: End test timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-end"
+      - *go-cache-save-plan
+      - *go-cache-save-start
+      - *go-module-save
+      - *go-build-save
+      - *go-cache-save-end
+      - *go-cache-summary
+
   native-pairs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -172,12 +410,55 @@ jobs:
       CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - *go-toolchain
+      - *go-cache-plan
+      - *go-cache-restore-start
+      - *go-module-restore
+      - *go-build-restore
+      - name: Resolve native oracle cache key
+        id: rust_cache
+        shell: bash
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          release=$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')
+          toolchain=$(rustc -vV | shasum -a 256 | cut -d' ' -f1)
+          lock=$(shasum -a 256 Cargo.lock | cut -d' ' -f1)
+          prefix="tmt-go-ci-v1-$RUNNER_OS-$RUNNER_ARCH-$release-rust-oracle-dev-debug0-$toolchain-$lock-"
+          {
+            printf 'key=%s%s\n' "$prefix" "$GITHUB_SHA"
+            printf 'prefix=%s\n' "$prefix"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore native oracle dependencies and build objects
+        id: rust_build
+        uses: actions/cache/restore@v4
         with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          path: &go-native-oracle-paths |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/registry/src
+            rust/target/debug/.fingerprint
+            rust/target/debug/build
+            rust/target/debug/deps
+          key: ${{ steps.rust_cache.outputs.key }}
+          restore-keys: ${{ steps.rust_cache.outputs.prefix }}
+      - name: Record native oracle cache status
+        env:
+          EXACT: ${{ steps.rust_build.outputs.cache-hit }}
+          MATCH: ${{ steps.rust_build.outputs.cache-matched-key }}
+        shell: bash
+        run: |
+          if [[ "$EXACT" == true ]]; then status=exact
+          elif [[ -n "$MATCH" ]]; then status=partial
+          else status=miss
+          fi
+          printf '%s\n' "$status" > "$RUNNER_TEMP/go-ci-metrics/rust-state"
+      - *go-cache-restore-end
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
+      - name: Start compile and fixture timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-start"
       - name: native oracle
         working-directory: rust
         run: |
@@ -188,7 +469,14 @@ jobs:
           ls -l target/debug/tmt
           ./target/debug/tmt --version
           echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: End compile and fixture timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-end"
       - *parity-workspace-version
+      - name: Start test timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-start"
       - name: nativecompat pairs
         run: |
           start=$(date +%s)
@@ -228,6 +516,23 @@ jobs:
 
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
+      - name: End test timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-end"
+      - *go-cache-save-plan
+      - *go-cache-save-start
+      - *go-module-save
+      - *go-build-save
+      - name: Save bounded native oracle cache
+        if: ${{ success() && steps.cache_save.outputs.rust == 'true' && steps.rust_build.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: *go-native-oracle-paths
+          key: ${{ steps.rust_cache.outputs.key }}
+      - *go-cache-save-end
+      - *go-cache-summary
+
   dist:
     needs: [test]
     concurrency:
@@ -239,10 +544,15 @@ jobs:
       CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+      - *go-toolchain
+      - *go-cache-plan
+      - *go-cache-restore-start
+      - *go-module-restore
+      - *go-build-restore
+      - *go-cache-restore-end
+      - name: Start compile and fixture timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-start"
       - name: cross-build
         run: |
           version="0.0.0-go.${GITHUB_RUN_NUMBER}+${GITHUB_SHA::10}"
@@ -261,11 +571,21 @@ jobs:
           done
           (cd dist && sha256sum tmt-go-* tmt-darwin-* tmt-linux-* > SHA256SUMS)
           ls -l dist >> "$GITHUB_STEP_SUMMARY"
+      - name: End compile and fixture timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-end"
       - uses: actions/upload-artifact@v4
         with:
           name: tmt-go
           path: go/dist/
           retention-days: 14
+      - *go-cache-save-plan
+      - *go-cache-save-start
+      - *go-module-save
+      - *go-build-save
+      - *go-cache-save-end
+      - *go-cache-summary
 
   typescript-parity:
     if: github.event_name == 'workflow_dispatch'
@@ -280,15 +600,21 @@ jobs:
     env:
       CGO_ENABLED: '0'
       PARITY_SUITE: ${{ matrix.suite }}
+      GO_CI_CACHE_LANE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+      - *go-toolchain
+      - *go-cache-plan
+      - *go-cache-restore-start
+      - *go-module-restore
+      - *go-build-restore
+      - *go-cache-restore-end
       - *parity-workspace-version
+      - name: Start compile and fixture timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-start"
       - name: Build the replacement CLI
         run: |
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
@@ -463,6 +789,13 @@ jobs:
           cargo_path=$(rustup which cargo)
           printf 'PARITY_RUST_TOOLCHAIN=%s\n' "$(dirname "$(dirname "$cargo_path")")" >> "$GITHUB_ENV"
           printf 'PARITY_CARGO_REGISTRY=%s\n' "${CARGO_HOME:-$HOME/.cargo}/registry" >> "$GITHUB_ENV"
+      - name: End compile and fixture timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-end"
+      - name: Start test timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-start"
       - name: Run unchanged TypeScript cases on both executables
         working-directory: .
         run: |
@@ -1398,12 +1731,23 @@ jobs:
               summary.write(f"## TypeScript executable parity ({os.environ['PARITY_SUITE']})\n\n" + "\n".join(rows) + "\n")
           raise SystemExit(1 if failed else 0)
           PY
+      - name: End test timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-end"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: typescript-executable-parity-${{ matrix.suite }}
           path: ${{ runner.temp }}/tmt-go-parity/reports/
           if-no-files-found: warn
+      - *go-cache-save-plan
+      - *go-cache-save-start
+      - *go-module-save
+      - *go-build-save
+      - *go-cache-save-end
+      - *go-cache-summary
+
   colab-parity:
     # Colab through tmt-go (Phase 2, GUI). The native Colab real-binary acceptance runs on
     # both arms: the native bin dir, and a dir holding the Go tmt beside the same native
@@ -1423,14 +1767,17 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_INCREMENTAL: 0
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      GO_CI_CACHE_LANE: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+      - *go-toolchain
+      - *go-cache-plan
+      - *go-cache-restore-start
+      - *go-module-restore
+      - *go-build-restore
+      - *go-cache-restore-end
       - uses: ./.github/actions/setup-tooling
       - uses: ./.github/actions/apt-install
         with:
@@ -1442,6 +1789,9 @@ jobs:
       - name: Install Chromium
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Start compile and fixture timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-start"
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
@@ -1472,6 +1822,13 @@ jobs:
           cp "$native/tmt-remote" "$native/tmt-colab" "$arm/"
           cp "$native/examples/provider-script-fixture" "$arm/examples/"
           sha256sum "$native/tmt" "$arm/tmt" "$arm/tmt-remote" "$arm/tmt-colab" "$arm/examples/provider-script-fixture" | tee "$RUNNER_TEMP/colab-parity/reports/binaries.sha256"
+      - name: End compile and fixture timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/compile-end"
+      - name: Start test timing
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-start"
       - name: Run this Colab acceptance shard on both arms
         working-directory: typescript
         shell: bash
@@ -1518,6 +1875,10 @@ jobs:
           done
           printf '## Colab acceptance parity, shard ${{ matrix.shard }}/4\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
+      - name: End test timing
+        if: always()
+        shell: bash
+        run: date +%s > "$RUNNER_TEMP/go-ci-metrics/test-end"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1526,3 +1887,9 @@ jobs:
             ${{ runner.temp }}/colab-parity/reports/
             ${{ runner.temp }}/colab-parity/*/colab-acceptance-results/
           if-no-files-found: warn
+      - *go-cache-save-plan
+      - *go-cache-save-start
+      - *go-module-save
+      - *go-build-save
+      - *go-cache-save-end
+      - *go-cache-summary
