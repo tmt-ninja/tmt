@@ -4982,6 +4982,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     removed and kept lists, and the Claude, Codex and Antigravity files
     afterwards): both arms equal in run 47896113021, each leaving the
     user's key and empty TMT event lists.
+  - [ ] Limits of that pair: Antigravity is seeded with two of its four
+    events (SessionStart flat, PreToolUse under `ask_question`), not
+    PreInvocation or PostToolUse; the Claude allowance mod and the skill
+    link are seeded but stay bystanders no arm is shown to remove
+    (uninstall removes a skill link only through the root's owner record,
+    and none is seeded).
 - [x] Isolated Ops hotkeys delegation. The installed Ops companion receives
   the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
   can still modify shared tmux configuration and load keys on a selected
