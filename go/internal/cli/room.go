@@ -37,9 +37,9 @@ func (app application) runRoom(ctx context.Context, root home.Root, inv invocati
 		}
 		return roomFailure(err)
 	}, func(store ports.Store) output.Report {
-		transact := store.Write
+		transact := reconciled(store, selection).Write
 		if action == "ls" || action == "show" {
-			transact = store.Read
+			transact = reconciled(store, selection).Read
 		}
 		var report roomReport
 		if err := transact(ctx, func(tx ports.StoreTx) error {

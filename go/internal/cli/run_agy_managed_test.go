@@ -83,6 +83,14 @@ func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
 		"await stop interrupt", "await stop capture failure", "await stop direct failure", "await stop observer owns capture"})
 }
 
+func TestManagedAgyPTYBeforeDigestMatchesNative(t *testing.T) {
+	checkManagedAgyPTYCallbacks(t, []string{"digest capture"})
+}
+
+func TestManagedAgyPTYLegacyDigestNoticeMatchesNative(t *testing.T) {
+	checkManagedAgyPTYCallbacks(t, []string{"legacy digest", "legacy digest awaiting"})
+}
+
 func TestManagedAgyPTYCleanupReapsLauncher(t *testing.T) {
 	checkManagedAgyPTYCallbacks(t, []string{"cleanup"})
 }
@@ -2583,6 +2591,110 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 	evidence := first + "\n" + start + "\n"
 	private := filepath.Dir(root.Dir)
 	switch {
+	case scenario == "legacy digest" || scenario == "legacy digest awaiting":
+		state := func() string {
+			return row(`SELECT json_array(b.runtime_state,b.last_transition,
+				b.runtime_pid=? AND b.runtime_start_identity=?,
+				b.launch_owner_pid=? AND b.launch_owner_start_identity=?,
+				b.observed_provider_session_id,p.preferred_harness,p.channel,
+				p.remembered_harness,p.runtime_mode,p.provider_session_id,
+				p.stale_at_ms IS NULL,p.resume_pending_at_ms IS NULL,
+				(SELECT count(*) FROM hook_capture_receipts),
+				(SELECT count(*) FROM recent_responses))
+				FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
+				binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity,
+				binding.PanePID, *binding.PaneIncarnation)
+		}
+		before := state()
+		diagnostic := func() string {
+			return row(`SELECT json_array(step,reason,detail) FROM launch_observations`)
+		}
+		clearDiagnostic := func() {
+			write("UPDATE launch_observations SET step=NULL, reason=NULL, detail=NULL")
+		}
+		const noDiagnostic = `[null,null,null]`
+		checkDiagnostic := func(stage, detail, out string) {
+			t.Helper()
+			want := `["provider_verification","worker_error","digest_stop:` + detail + `"]`
+			if out != "{}" || diagnostic() != want || state() != before {
+				t.Fatalf("legacy PTY refusal %s = %q, diagnostic %s, state %s", stage, out, diagnostic(), state())
+			}
+			evidence += want + "\n"
+			clearDiagnostic()
+		}
+		clearDiagnostic()
+		const wrongSocket = "digest-legacy-wrong-pty-socket"
+		checkDiagnostic(wrongSocket, "launch:caller:host", callback(wrongSocket))
+
+		got := managedAgyLegacyDigestEvidence(t, ctx, db, root, private, string(identity.ID), true, func(stage string) string {
+			if stage == "digest-legacy" && scenario == "legacy digest awaiting" {
+				// Retain the exact runtime and owner but put their binding back
+				// in an awaiting generation with an older remembered session.
+				write(`UPDATE bindings SET runtime_state='unknown', observed_provider_session_id='prior-session'`)
+				write(`UPDATE identity_session_preferences SET provider_session_id='prior-session',stale_at_ms=1,resume_pending_at_ms=2`)
+			}
+			out := callback(stage)
+			switch stage {
+			case "digest", "digest-legacy-wrong-session", "digest-legacy-wrong-owner":
+				if state() != before {
+					t.Fatalf("%s changed legacy PTY binding: %s", stage, state())
+				}
+			}
+			switch stage {
+			case "digest", "digest-legacy-wrong-owner":
+				if diagnostic() != noDiagnostic {
+					t.Fatalf("%s added an unauthorized diagnostic: %s", stage, diagnostic())
+				}
+			case "digest-legacy-wrong-session":
+				checkDiagnostic(stage, "launch:session", out)
+			}
+			return out
+		})
+		if after := state(); after != before || diagnostic() != noDiagnostic {
+			t.Fatalf("legacy PTY final state = %s, diagnostic %s, want %s and no diagnostic", after, diagnostic(), before)
+		}
+		return evidence + got + "\n" + before
+	case scenario == "digest capture":
+		installManagedAgyStopObserver(t, private, executable)
+		store, err := storage.Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		seedPrivateDigestItem(t, ctx, store, db, identity.ID)
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		result := func() string {
+			return row(`SELECT json_array(
+				json((SELECT json_group_array(text) FROM recent_responses)),
+				(SELECT count(*) FROM hook_capture_receipts),
+				(SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'),
+				(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL),
+				(SELECT count(*) FROM focus_items WHERE checklist_id IS NULL),
+				(SELECT count(*) FROM focus_checklists),
+				b.runtime_pid=? AND b.runtime_start_identity=?,
+				b.launch_owner_pid=? AND b.launch_owner_start_identity=?,
+				b.observed_provider_session_id,p.provider_session_id,
+				json_extract(p.driver_state,'$.activity.state'))
+				FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
+				binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
+		}
+		check := func(stage, want string) string {
+			t.Helper()
+			out := callback(stage)
+			waitPrivateHookCaptures(t, ctx, root)
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+				return len(logs) == 0, err
+			})
+			if got := result(); out != "{}" || got != want {
+				t.Fatalf("PTY BeforeDigest %s = %q, rows %s, want {} and %s", stage, out, got, want)
+			}
+			return out + "\n" + want
+		}
+		return evidence + check("digest-pty-wrong-session", `[[],0,0,1,1,0,1,1,"agy-fixture-session","agy-fixture-session","working"]`) +
+			"\n" + check("digest-continue-discovered", `[["digest final evidence"],1,1,1,1,0,1,1,"agy-fixture-session","agy-fixture-session","idle"]`)
 	case scenario == "stop":
 		// The same held child may not publish a Stop through a drifted
 		// endpoint, absent launch scope, or mixed host claim.
@@ -3278,7 +3390,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		return managedAgyIdleDigestCapture(t, ctx, db, root, private, executable, rootKey, world, member, callback, read)
 	}
 	if strings.HasPrefix(scenario, "digest legacy ") {
-		return managedAgyLegacyDigestEvidence(t, ctx, db, root, private, member, scenario == "digest legacy merged", callback)
+		return managedAgyLegacyDigestEvidence(t, ctx, db, root, filepath.Join(private, "fixture"), member, scenario == "digest legacy merged", callback)
 	}
 	if strings.HasPrefix(scenario, "digest ") {
 		return managedAgyAwaitingDigestEvidence(t, ctx, db, root, private, executable, scenario, member, callback, write)
@@ -4276,7 +4388,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 }
 
 func managedAgyLegacyDigestEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
-	private, member string, merged bool, callback func(string) string,
+	fixtureDir, member string, merged bool, callback func(string) string,
 ) string {
 	t.Helper()
 	const session = "agy-fixture-session"
@@ -4290,7 +4402,7 @@ func managedAgyLegacyDigestEvidence(t *testing.T, ctx context.Context, db *sql.D
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(private, "fixture", "digest-legacy-wrong-owner-scope"), scope, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixtureDir, "digest-legacy-wrong-owner-scope"), scope, 0600); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(root.Dir, "hook-notices")

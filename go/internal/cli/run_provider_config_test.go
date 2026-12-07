@@ -86,6 +86,32 @@ func TestRunTakesProviderLaunchDefaultsFromTheFile(t *testing.T) {
 	if failure != nil || plain.fileSettings || slices.Contains(plain.command.Env, "PROVIDER_FIXTURE_ONLY=set") {
 		t.Fatalf("an unknown program took provider defaults: %+v %v", plain, failure)
 	}
+	t.Run("generated resumes use only the file environment", func(t *testing.T) {
+		app := systemApplication()
+		app.providers = providers
+		driver := core.DriverClaude
+		snapshot := &core.ResumeSnapshot{Identity: core.Identity{Name: "Member"}, PreferredDriver: &driver}
+		for _, args := range [][]string{
+			{"resume", "--new", "--", "Member"},
+			{"resume", "--driver", "claude", "--", "Member"},
+		} {
+			inv, failure := parse(args)
+			if failure != nil {
+				t.Fatalf("%v: %+v", args, failure)
+			}
+			var plan runPlan
+			if inv.has("new") {
+				plan, _, failure = app.prepareFreshResume(t.Context(), root, inv, snapshot)
+			} else {
+				plan, failure = app.prepareSwitchRelaunch(t.Context(), root, inv, bindingCLI{}, snapshot, switchRequest{}, "claude", io.Discard)
+			}
+			if failure != nil || plan.command.Path != typed || slices.Contains(plan.command.Args, "--from-file") ||
+				!slices.Contains(plan.command.Env, "PROVIDER_FIXTURE_ONLY=set") || !plan.fileSettings {
+				t.Fatalf("%v: plan path %q args %q fileSettings %v failure %+v",
+					args, plan.command.Path, plan.command.Args, plan.fileSettings, failure)
+			}
+		}
+	})
 }
 
 // TestExactResumeTakesOnlyTheProviderFileEnvironment follows native run.rs:

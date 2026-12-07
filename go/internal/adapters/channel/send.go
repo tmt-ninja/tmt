@@ -164,7 +164,11 @@ func SendClaude(ctx context.Context, runner ports.Process, in ClaudeDelivery) Se
 	if fault != "" {
 		return denied(fault)
 	}
-	if session.RuntimeState != "running" || session.PlainProgram != nil || session.Runtime == nil ||
+	// Native claude/channel.rs :638-641 compares the published Claude with
+	// the binding's runtime key, whatever the provider bookkeeping says:
+	// an Unknown runtime state (an ended or missing provider transition)
+	// keeps an enrolled live channel deliverable.
+	if session.PlainProgram != nil || session.Runtime == nil ||
 		*record.Claude != storedProcess(*session.Runtime) || processState(ctx, observer, *record.Claude) != runtime.Alive {
 		return denied(ChannelMismatch)
 	}

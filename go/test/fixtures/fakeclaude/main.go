@@ -64,6 +64,11 @@ func run() error {
 			return err
 		}
 	}
+	if marker := os.Getenv("PROVIDER_FIXTURE_ONLY"); marker != "" {
+		if err := report(fixture, "provider-env", []byte(marker)); err != nil {
+			return err
+		}
+	}
 	if err := report(fixture, "ready", nil); err != nil {
 		return err
 	}

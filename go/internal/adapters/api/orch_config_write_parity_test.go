@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,6 +93,72 @@ func TestAPIOrchestrationConfigWritesMatchNativeBytes(t *testing.T) {
 		} {
 			write(bad)
 		}
+		// Native write/tests.rs::consent_stale_snapshot_and_corrupt_digest_cannot_save:
+		// a new saved member invalidates the plan approval without changing
+		// the orchestration configuration revision.
+		const planID = "00000000-0000-4000-8000-000000000020"
+		const newMember = "00000000-0000-4000-8000-000000000003"
+		candidate := map[string]any{
+			"id": planID, "name": "Quiet", "revision": 1, "priority": 1, "enabled": true,
+			"targets": []map[string]any{{"kind": "all"}}, "schedule": map[string]any{"kind": "always"},
+			"fields": map[string]any{"sending": "paused"},
+		}
+		previewPlan := func(wantMembers ...string) apiResult {
+			t.Helper()
+			res := write(map[string]any{"phase": "preview", "mutation": map[string]any{
+				"kind": "plan.add", "candidate": candidate,
+			}})
+			var view struct {
+				Before struct {
+					Members []struct{ IdentityID string }
+				}
+			}
+			if err := json.Unmarshal(res.stdout, &view); res.status != 0 || err != nil {
+				t.Fatalf("plan preview = %d %s (%v)", res.status, res.stdout, err)
+			}
+			var ids []string
+			for _, member := range view.Before.Members {
+				ids = append(ids, member.IdentityID)
+			}
+			if !slices.Equal(ids, wantMembers) {
+				t.Fatalf("plan preview roster = %v, want %v", ids, wantMembers)
+			}
+			return res
+		}
+		requirePlans := func(wantIDs ...string) {
+			t.Helper()
+			res := w.api("orchestration.read", map[string]any{"view": "plans"})
+			var view struct{ Plans []struct{ ID string } }
+			if err := json.Unmarshal(res.stdout, &view); res.status != 0 || err != nil || len(view.Plans) != len(wantIDs) {
+				t.Fatalf("plan inventory = %d %s (%v), want %v", res.status, res.stdout, err, wantIDs)
+			}
+			for i, id := range wantIDs {
+				if view.Plans[i].ID != id {
+					t.Fatalf("plan inventory = %s, want %v", res.stdout, wantIDs)
+				}
+			}
+		}
+		stale := previewPlan(ada, bob)
+		w.exec(`INSERT INTO identities (id, name, canonical_name, created_at, updated_at, lifetime)
+			VALUES (?, 'Cara', 'cara', ?, ?, 'saved')`, newMember, stamp, stamp)
+		before := w.cursor()
+		fresh := previewPlan(ada, bob, newMember)
+		revision, ok := fresh.body["configurationRevision"].(float64)
+		if !ok || stale.body["configurationRevision"] != revision {
+			t.Fatalf("roster-only edit changed configuration revision: %s, then %s", stale.stdout, fresh.stdout)
+		}
+		if refused := apply(stale); refused.status != 1 || errorCode(refused.body) != "ORCH_CONFLICT" {
+			t.Fatalf("stale roster approval = %d %s, want ORCH_CONFLICT", refused.status, refused.stdout)
+		}
+		requirePlans()
+		if after := w.cursor(); after != before {
+			t.Fatalf("preview or refused approval advanced the cursor: %v to %v", before, after)
+		}
+		if applied := apply(fresh); applied.status != 0 || applied.body["changed"] != true ||
+			applied.body["configurationRevision"] != revision+1 {
+			t.Fatalf("fresh plan approval did not publish one revision: %d %s", applied.status, applied.stdout)
+		}
+		requirePlans(planID)
 		answers[w.rt.name] = strings.Join(out, "\n")
 	})
 	if native, ok := answers["native"]; ok && answers["go"] != native {

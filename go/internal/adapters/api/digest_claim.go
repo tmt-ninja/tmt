@@ -100,7 +100,7 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 	}
 	var target *digest.PreparedDelivery
 	if send == nil {
-		target, err = s.prepareIdleWith(ctx, in.IdentityID, delay)
+		target, err = s.prepareIdleFlush(ctx, in.IdentityID, delay)
 		if err != nil {
 			return nil, err
 		}
@@ -190,15 +190,19 @@ func (s *requestSession) readFlushTarget(ctx context.Context, id core.IdentityID
 
 // prepareIdle serves claim and wake.step, which native runs with no delay.
 func (s *requestSession) prepareIdle(ctx context.Context, id core.IdentityID) (*digest.PreparedDelivery, error) {
-	return s.prepareIdleWith(ctx, id, 0)
-}
-
-func (s *requestSession) prepareIdleWith(ctx context.Context, id core.IdentityID, delay time.Duration) (*digest.PreparedDelivery, error) {
 	client, err := digestTmuxClient()
 	if err != nil || client == nil {
 		return nil, err
 	}
-	return digest.TmuxLaunchGuard(s.root, *client, s.store.DigestIdleBinding, delay).Prepare(ctx, id)
+	return digest.TmuxLaunchGuard(s.root, *client, s.store.DigestIdleBinding, 0).Prepare(ctx, id)
+}
+
+func (s *requestSession) prepareIdleFlush(ctx context.Context, id core.IdentityID, delay time.Duration) (*digest.PreparedDelivery, error) {
+	client, err := digestTmuxClient()
+	if err != nil || client == nil {
+		return nil, err
+	}
+	return digest.TmuxIdleLaunchGuard(s.root, *client, s.store.DigestIdleBinding, s.readFlushTarget, delay).Prepare(ctx, id)
 }
 
 func (s *requestSession) prepareLive(ctx context.Context, in flushInput, delay time.Duration) (*digest.PreparedDelivery, error) {

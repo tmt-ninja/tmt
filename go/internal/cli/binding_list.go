@@ -418,7 +418,7 @@ func (b bindingCLI) whoami(ctx context.Context) output.Report {
 	var bound *core.Binding
 	state := "unknown"
 	if probe.State == core.EndpointProbeLive {
-		err = b.store.Read(ctx, func(tx ports.StoreTx) error {
+		err = reconciled(b.store, identitySelection{claim: claim, probe: probe}).Read(ctx, func(tx ports.StoreTx) error {
 			var err error
 			identity, err = verifiedCaller(tx, claim, probe)
 			if err != nil || identity == nil {
@@ -1178,7 +1178,7 @@ func (b bindingCLI) listPaneTarget(ctx context.Context, target, socket string) o
 	var identity *identityDocument
 	probe, err := b.host.ProbeBinding(ctx, ref)
 	if err == nil && bindingPane(probe, ref) != nil {
-		err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		err := reconciled(b.store, identitySelection{claim: callerClaim{pane: ref}, probe: probe}).Read(ctx, func(tx ports.StoreTx) error {
 			found, err := verifiedCaller(tx, callerClaim{pane: ref}, probe)
 			if err == nil && found != nil {
 				document := identityJSON(found)

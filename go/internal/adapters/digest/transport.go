@@ -33,13 +33,61 @@ func TmuxLaunchGuard(root home.Root, client tmux.Client, readLaunch func(context
 	}
 }
 
+// TmuxIdleLaunchGuard uses native's ordinary channel route for idle Claude
+// checklists, while keeping the claim tied to the exact admitted binding.
+func TmuxIdleLaunchGuard(root home.Root, client tmux.Client,
+	readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error),
+	readTarget func(context.Context, core.IdentityID) (*core.ResumeSnapshot, error), delay time.Duration,
+) LaunchGuard {
+	guard := TmuxLaunchGuard(root, client, readLaunch, delay)
+	paste := guard.send
+	probe := func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
+		return client.ProbeBinding(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
+	}
+	guard.send = func(ctx context.Context, launch core.DigestLaunchFence, text string, recheck idleRecheck) (ports.DeliveryOutcome, bool, error) {
+		if launch.Driver != core.DriverClaude {
+			return paste(ctx, launch, text, recheck)
+		}
+		binding := launch.Expected
+		enrolled, err := channel.EnrolledDriver(root, binding.ID)
+		if err != nil {
+			return ports.DeliveryNotStarted, false, err
+		}
+		if enrolled != core.DriverClaude {
+			return paste(ctx, launch, text, recheck)
+		}
+		target, err := readTarget(ctx, binding.IdentityID)
+		if err != nil || target == nil || target.Identity.ID != binding.IdentityID ||
+			!reflect.DeepEqual(target.PriorBinding, &binding) {
+			return ports.DeliveryNotStarted, false, err
+		}
+		result := sendIdleAdvisory(ctx, root, client.Process, probe, target.Identity, binding, core.DriverClaude, "", text)
+		outcome, started, fallback := idleAdvisoryOutcome(result)
+		if !fallback {
+			return outcome, started, nil
+		}
+		if ready, err := recheck(ctx); err != nil || !ready {
+			return ports.DeliveryNotStarted, false, err
+		}
+		return paste(ctx, launch, text, recheck)
+	}
+	return guard
+}
+
 // TmuxCheckLaunchGuard adds native recorded-runtime readiness and ordinary
 // channel routing for remembered Pi to named check's idle path.
 func TmuxCheckLaunchGuard(root home.Root, client tmux.Client, identity core.Identity,
 	readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error),
 	readTarget func(context.Context) (*core.ResumeSnapshot, error), build string, delay time.Duration,
 ) LaunchGuard {
-	guard := TmuxLaunchGuard(root, client, readLaunch, delay)
+	guard := TmuxIdleLaunchGuard(root, client, readLaunch,
+		func(ctx context.Context, _ core.IdentityID) (*core.ResumeSnapshot, error) {
+			target, err := readTarget(ctx)
+			if err != nil || target == nil || target.Identity != identity {
+				return nil, err
+			}
+			return target, nil
+		}, delay)
 	prove, send := guard.prove, guard.send
 	observer := runtime.Observer{Process: client.Process}
 	probe := func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
