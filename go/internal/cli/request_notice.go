@@ -224,7 +224,7 @@ func channelNoticeState(outcome channel.SendOutcome) core.WakeState {
 }
 
 func (app application) pasteNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) core.WakeState {
-	return app.pasteNoticeVia(ctx, root, target, text, app.live.deliver)
+	return app.pasteNoticeVia(ctx, root, target, text, app.live.deliverOutcome)
 }
 
 func (app application) pasteBatchNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) core.WakeState {

@@ -157,11 +157,13 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 		t.Fatal(err)
 	}
 	const fencedContent = "message blocked by channel fence"
+	// An unreadable Codex record is ChannelFault::InvalidRecord: native talk
+	// reports DELIVERY_PREPARATION_FAILED (ChannelFault::error_code).
 	refused := commandStatus(1, "talk", "Worker", fencedContent, "--timeout", "8s", "--json")
 	var refusal struct {
 		Error struct{ Code string }
 	}
-	if err := json.Unmarshal(refused, &refusal); err != nil || refusal.Error.Code != "DELIVERY_CHANNEL_UNAVAILABLE" {
+	if err := json.Unmarshal(refused, &refusal); err != nil || refusal.Error.Code != "DELIVERY_PREPARATION_FAILED" {
 		t.Fatalf("fenced talk output = %q, error = %v", refused, err)
 	}
 	observed, err := host.Capture(ctx, pane, ports.CaptureOpts{})

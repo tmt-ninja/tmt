@@ -541,6 +541,7 @@ func TestPrivateAgySameProcessPlainExecMatchesNative(t *testing.T) {
 	checkPrivateAgyAdoptionFixtures(t, []agyAdoptionFixture{
 		{name: "owned child", replacement: &agyReplacementFixture{old: "same-plain", plain: true, selection: "foreign", ownedPlain: true}},
 		{name: "owned child with activity", replacement: &agyReplacementFixture{old: "same-plain", plain: true, selection: "foreign", ownedPlain: true, plainActivity: true}},
+		{name: "preset failure keeps the owned start", replacement: &agyReplacementFixture{old: "same-plain", plain: true, selection: "foreign", ownedPlain: true, failPreset: true}},
 		{name: "exec pane", execPane: true, replacement: &agyReplacementFixture{old: "same-plain", plain: true, selection: "foreign"}},
 	})
 }
@@ -1047,7 +1048,7 @@ func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.
 
 type agyReplacementFixture struct {
 	old, callback, want              string
-	failPrompt                       bool
+	failPrompt, failPreset           bool
 	plain, ownedPlain, plainActivity bool
 	selection, refusal               string
 }
@@ -1318,6 +1319,11 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 		preset := fmt.Sprintf(`{"executable":"agy","model":null,"effort":null,"env":{},"binding":%q,"owner_pid":%d,"owner_start":%q,"harness":null,"session":null}`,
 			binding.ID, binding.PanePID, *binding.PaneIncarnation)
 		write(`INSERT INTO identity_metadata(identity_id,key,value) VALUES (?,'resume.launch',?)`, binding.IdentityID, preset)
+		if f.failPreset {
+			write(`CREATE TRIGGER fail_agy_preset BEFORE UPDATE OF value ON identity_metadata
+				WHEN OLD.key='resume.launch'
+				BEGIN SELECT RAISE(ABORT,'fixture: preset update failed'); END`)
+		}
 	}
 	if f.selection == "foreign" {
 		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
@@ -1378,8 +1384,13 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 		}
 		return out + "\n" + after
 	}
-	if !strings.HasPrefix(out, `{"injectSteps":[{"systemMessage":{"systemMessage":`) || read("adopt-session-start-stderr") != "" {
-		t.Fatalf("Agy selection start did not return exact bound context: %q", out)
+	diagnostic := read("adopt-session-start-stderr")
+	if f.failPreset {
+		if want := flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"; out != "{}" || diagnostic != want {
+			t.Fatalf("failed preset association = %q, stderr %q, want {} and %q", out, diagnostic, want)
+		}
+	} else if !strings.HasPrefix(out, `{"injectSteps":[{"systemMessage":{"systemMessage":`) || diagnostic != "" {
+		t.Fatalf("Agy selection start did not return exact bound context: %q, stderr %q", out, diagnostic)
 	}
 	channel, document := "null", "null,null"
 	if f.selection != "empty" {
@@ -1428,8 +1439,12 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 			AND json_extract(value,'$.binding')=?
 			AND json_extract(value,'$.owner_pid')=? AND json_extract(value,'$.owner_start')=?`,
 			binding.IdentityID, binding.ID, ownerPID, ownerStart).Scan(&preset)
-		if err != nil || preset != `{"executable":"agy","model":"gemini-retained","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}` {
-			t.Fatalf("exact associated preset = %s: %v", preset, err)
+		wantPreset := `{"executable":"agy","model":"gemini-retained","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}`
+		if f.failPreset {
+			wantPreset = `{"executable":"agy","model":null,"effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":null,"session":null}`
+		}
+		if err != nil || preset != wantPreset {
+			t.Fatalf("exact launch preset = %s, want %s: %v", preset, wantPreset, err)
 		}
 	}
 	want := fmt.Sprintf(`["running","started",1,%q,%d,null,"agy",%s,"agy","default",%q,%s,null,null,[%s],%s]`,

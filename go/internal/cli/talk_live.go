@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"os"
 	"reflect"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -27,16 +30,25 @@ import (
 
 var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
 
+// codexChannelRefusal carries the Codex channel's fault to talk's failure,
+// which native classifies like Claude's (delivery.rs runtime_failure and
+// ChannelFault::error_code).
+type codexChannelRefusal struct{ fault channel.SendFault }
+
+func (codexChannelRefusal) Error() string { return errCodexChannelDelivery.Error() }
+
+func (codexChannelRefusal) Is(target error) bool { return target == errCodexChannelDelivery }
+
 type liveTalkHost struct {
-	runtimeGone func(context.Context, core.ProcessIncarnation) (bool, error)
-	replacement func(context.Context, uint64, core.DriverName) (core.ProcessIncarnation, error)
-	launchChild func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
-	driver      func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
-	capture     func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
-	checkPaste  func(context.Context, home.Root, delivery.PasteTarget) error
-	deliver     func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
-	codexSend   func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
-	claudeSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	runtimeLiveness func(context.Context, core.ProcessIncarnation) (runtime.State, error)
+	replacement     func(context.Context, uint64, core.DriverName) (core.ProcessIncarnation, error)
+	launchChild     func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
+	driver          func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
+	capture         func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	checkPaste      func(context.Context, home.Root, delivery.PasteTarget) error
+	deliver         func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error)
+	codexSend       func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeSend      func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
 
 // liveInputDriver resolves a proved main provider against native's runtime
@@ -76,9 +88,13 @@ func (nativeInputDriver) SubmitPlan(string) []ports.KeyStep { return drivers.Ent
 func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 	drivers := []ports.Driver{claude.Driver{}, codex.Driver{}, gemini.Driver{}}
 	return liveTalkHost{
-		runtimeGone: func(ctx context.Context, incumbent core.ProcessIncarnation) (bool, error) {
-			observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, int(incumbent.PID))
-			return err == nil && observed.Match(runtime.Incarnation{PID: int(incumbent.PID), Start: incumbent.StartIdentity}) == runtime.Gone, err
+		runtimeLiveness: func(ctx context.Context, incumbent core.ProcessIncarnation) (runtime.State, error) {
+			if incumbent.PID == 0 || incumbent.PID > math.MaxInt32 {
+				return runtime.Unknown, nil
+			}
+			pid := int(incumbent.PID)
+			observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+			return observed.Match(runtime.Incarnation{PID: pid, Start: incumbent.StartIdentity}), err
 		},
 		replacement: (runtime.Observer{Process: process.Runner{}}).ObserveReplacement,
 		launchChild: func(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (bool, error) {
@@ -148,15 +164,40 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			_, err = delivery.CheckPasteTarget(ctx, snapshotPasteHost{client}, client.Process, root, target)
 			return err
 		},
-		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (talkPaste, error) {
 			client, err := acquire()
 			if err != nil {
-				return ports.DeliveryNotStarted, err
+				return talkPaste{Outcome: ports.DeliveryNotStarted}, err
 			}
-			outcome, _, err := delivery.GuardedPaste(ctx, snapshotPasteHost{client}, client.Process, root, target, input)
-			return outcome, err
+			outcome, skipped, err := delivery.GuardedPaste(ctx, snapshotPasteHost{client}, client.Process, root, target, input)
+			return talkPaste{Outcome: outcome, Unattributed: skipped}, err
 		},
 	}
+}
+
+// talkPaste is one guarded paste's result: its outcome and the channel
+// records no driver could attribute to any pane (native delivery.rs
+// guarded_paste's unattributed), which only talk names.
+type talkPaste struct {
+	Outcome      ports.DeliveryOutcome
+	Unattributed []string
+}
+
+// deliverOutcome is a paste whose unattributed records are not reported:
+// every deliver user but talk, as native's other send callers.
+func (h liveTalkHost) deliverOutcome(ctx context.Context, root home.Root, target delivery.PasteTarget,
+	input ports.DeliveryInput,
+) (ports.DeliveryOutcome, error) {
+	pasted, err := h.deliver(ctx, root, target, input)
+	return pasted.Outcome, err
+}
+
+// warnUnattributedRecord is native talk_command.rs warn_unattributed_record:
+// a channel record that names no pane protects and blocks nothing.
+func warnUnattributedRecord(record string) {
+	_ = clistyle.WriteWarning(os.Stderr, outputTerminal(os.Stderr),
+		"Skipped channel record "+record+": it names no pane, so it cannot protect or block this one.",
+		"delete it if its session is gone")
 }
 
 // snapshotPasteHost is talk's paste boundary: native host::driver::send
@@ -176,7 +217,8 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	if target.Binding == nil || host.codexSend == nil {
 		return ports.DeliveryNotStarted, false, nil
 	}
-	switch host.codexSend(ctx, root, target, text).Outcome {
+	result := host.codexSend(ctx, root, target, text)
+	switch result.Outcome {
 	case channel.SendQueued:
 		return ports.DeliveryDelivered, true, nil
 	case channel.SendUnsupported:
@@ -184,7 +226,7 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	case channel.SendUncertain, channel.SendUnacknowledged:
 		return ports.DeliveryUncertain, true, nil
 	default:
-		return ports.DeliveryNotStarted, true, errCodexChannelDelivery
+		return ports.DeliveryNotStarted, true, codexChannelRefusal{result.Fault}
 	}
 }
 
@@ -222,9 +264,10 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	if err != nil {
 		return nil, unready
 	}
-	ownedClaude := driver == nil && !passthrough && app.provePlainClaudeInput(ctx, recipient, binding, probe)
-	if ownedClaude {
-		driver = claude.Driver{}
+	var owned bool
+	if driver == nil && !passthrough {
+		driver = app.provePlainLaunchInput(ctx, recipient, binding, probe)
+		owned = driver != nil
 	}
 	if driver == nil {
 		return nil, unready
@@ -238,7 +281,7 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 	stateAfterCapture := driver.Classify(screen)
 	switch {
-	case stateAfterCapture == ports.DriverIdle || passthrough && stateAfterCapture == ports.DriverBusy || ownedClaude && stateAfterCapture == ports.DriverUnknown:
+	case stateAfterCapture == ports.DriverIdle || passthrough && stateAfterCapture == ports.DriverBusy || owned && stateAfterCapture == ports.DriverUnknown:
 		return driver, nil
 	case stateAfterCapture == ports.DriverPrompt:
 		return nil, &output.Failure{Code: "DELIVERY_AWAITING_APPROVAL", Message: "The recipient is waiting on an approval prompt. No message was delivered live.", Status: 1}
@@ -247,13 +290,14 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 }
 
-// Native host input verifies the recorded runtime even when exec changed
-// its process name. The current plain Claude preference selects its screen
-// classifier only after proving the exact attached launch and child.
-func (app application) provePlainClaudeInput(ctx context.Context, recipient core.Identity, binding core.Binding, probe core.EndpointProbe) bool {
+// Native host input (host/driver.rs send, :293-325) verifies the recorded
+// runtime, never its process name, so an exec that renamed the launched
+// child keeps it. The current plain Claude or Codex preference selects its
+// screen classifier only after proving the exact attached launch and child.
+func (app application) provePlainLaunchInput(ctx context.Context, recipient core.Identity, binding core.Binding, probe core.EndpointProbe) ports.Driver {
 	if app.store == nil || app.live.launchChild == nil || binding.Session.RuntimeState != "running" ||
 		binding.Session.Runtime == nil || binding.Session.LaunchOwner == nil {
-		return false
+		return nil
 	}
 	var snapshot *core.ResumeSnapshot
 	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
@@ -261,12 +305,30 @@ func (app application) provePlainClaudeInput(ctx context.Context, recipient core
 		snapshot, err = tx.Bindings().ReadResume(recipient.ID)
 		return err
 	}); err != nil || snapshot == nil || snapshot.Identity != recipient || !reflect.DeepEqual(snapshot.PriorBinding, &binding) ||
-		snapshot.PreferredDriver == nil || *snapshot.PreferredDriver != core.DriverClaude ||
-		snapshot.PreferredChannel == nil || *snapshot.PreferredChannel {
-		return false
+		snapshot.PreferredDriver == nil {
+		return nil
 	}
-	verified, err := app.live.launchChild(ctx, recipient, binding, probe)
-	return err == nil && verified
+	var driver ports.Driver
+	switch *snapshot.PreferredDriver {
+	case core.DriverClaude:
+		// A channel Claude is delivered through its channel, never typed.
+		if snapshot.PreferredChannel == nil || *snapshot.PreferredChannel {
+			return nil
+		}
+		driver = claude.Driver{}
+	case core.DriverCodex:
+		// An enrolled Codex took its channel route before readiness.
+		if snapshot.PreferredChannel != nil && *snapshot.PreferredChannel {
+			return nil
+		}
+		driver = codex.Driver{}
+	default:
+		return nil
+	}
+	if verified, err := app.live.launchChild(ctx, recipient, binding, probe); err != nil || !verified {
+		return nil
+	}
+	return driver
 }
 
 // A named pane without any managed runtime evidence uses native host input.
@@ -578,8 +640,14 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 			return ports.DeliveryNotStarted, failure
 		}
 		sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
-		delivered, err = app.live.deliver(sendCtx, plan.root, target, input)
+		var pasted talkPaste
+		pasted, err = app.live.deliver(sendCtx, plan.root, target, input)
 		stop()
+		delivered = pasted.Outcome
+		// Native talk names them at both paste sites (talk_command.rs:342, :441).
+		for _, record := range pasted.Unattributed {
+			warnUnattributedRecord(record)
+		}
 	}
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
@@ -597,8 +665,15 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		return delivered, paneRouteFailure(report, delivered, err)
 	}
 	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
-	if errors.Is(err, errCodexChannelDelivery) {
-		failure = report.observerFailure("DELIVERY_CHANNEL_UNAVAILABLE", "The recipient's message channel is unavailable. No message was delivered live.", 1)
+	var codexRefusal codexChannelRefusal
+	if errors.As(err, &codexRefusal) {
+		// Native talk_command.rs :460-467 with ChannelFault::error_code:
+		// NotReady, Unreachable and Stale name the channel; every other
+		// refusal (archived thread, mismatched or unverifiable record) is
+		// DELIVERY_PREPARATION_FAILED. Native talk has no
+		// DELIVERY_CHANNEL_UNAVAILABLE.
+		code, message := claudeTalkFault(codexRefusal.fault)
+		failure = report.observerFailure(code, message, 1)
 	}
 	if claudeFault != "" {
 		code, message := claudeTalkFault(claudeFault)

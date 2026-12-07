@@ -189,7 +189,7 @@ func TestManagedPiRefusesDriftAndUnsupportedAdmission(t *testing.T) {
 	refuse(wrong)
 	for _, invalid := range []func(*ports.LaunchAdmission){
 		func(p *ports.LaunchAdmission) { p.LeaseSession = "a-session" },
-		func(p *ports.LaunchAdmission) { p.AlreadyExited = true },
+		func(p *ports.LaunchAdmission) { p.Observed = ports.LaunchExited },
 	} {
 		in := admission
 		invalid(&in)
@@ -250,7 +250,7 @@ func TestManagedPiChannelLaunchAdmitsAndRemembersTheChannel(t *testing.T) {
 	observePiFixture(t, store, start, true)
 	for _, invalid := range []func(*ports.LaunchAdmission){
 		func(p *ports.LaunchAdmission) { p.LeaseSession = "a-session" },
-		func(p *ports.LaunchAdmission) { p.AlreadyExited = true },
+		func(p *ports.LaunchAdmission) { p.Observed = ports.LaunchExited },
 	} {
 		in := admission
 		in.Channel = new(true)

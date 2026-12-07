@@ -165,22 +165,22 @@ func (r bindingRows) admitPlainAgy(admission ports.LaunchAdmission, binding core
 	if resume != nil {
 		transition, session = "resumed", &resume.ProviderSession
 	}
-	if admission.AlreadyExited {
+	if admission.Observed == ports.LaunchExited {
 		state, transition, session = "ended", "ended", nil
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,
 		runtime_start_identity=?,observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=?,
 		runtime_start_refusal=CASE WHEN ? THEN runtime_start_refusal END,plain_program=NULL WHERE id=?`,
-		state, transition, child.PID, child.StartIdentity, session, owner.PID, owner.StartIdentity, admission.AlreadyExited, binding.ID))
+		state, transition, child.PID, child.StartIdentity, session, owner.PID, owner.StartIdentity, admission.Observed == ports.LaunchExited, binding.ID))
 	if err := requiredMutation(ok, err, "Antigravity binding changed during foreground admission"); err != nil {
 		return nil, err
 	}
-	if binding.Session.Runtime != nil || admission.AlreadyExited {
+	if binding.Session.Runtime != nil || admission.Observed == ports.LaunchExited {
 		if err := endDigestContinuation(r.records, binding.IdentityID, admission.ObservedAtMs); err != nil {
 			return nil, err
 		}
 	}
-	if !admission.AlreadyExited {
+	if admission.Observed != ports.LaunchExited {
 		if err := r.closeBindingCapture(binding.ID, admission.ObservedAtMs); err != nil {
 			return nil, err
 		}
@@ -190,7 +190,7 @@ func (r bindingRows) admitPlainAgy(admission ports.LaunchAdmission, binding core
 		if err := r.admitAgyResume(admission, binding, stored, pending); err != nil {
 			return nil, err
 		}
-	case admission.AlreadyExited:
+	case admission.Observed == ports.LaunchExited:
 		if err := r.selectRememberedDriver(binding.IdentityID, agyDriver, admission.Channel); err != nil {
 			return nil, err
 		}

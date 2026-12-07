@@ -222,11 +222,9 @@ func (s *claudeServer) publishReady(ctx context.Context, observer runtime.Observ
 	if record == nil || !sameClaudeEnrollment(s.record, *record) || record.Claude != nil {
 		return ErrOccupied
 	}
-	provider := processRecord{PID: uint64(parent), Start: observed.Incarnation.Start}
-	if record.Foreground != nil && *record.Foreground != provider {
-		return ErrOccupied
-	}
-	record.Claude = &provider
+	// Native publishes the actual MCP parent for this generation. SendClaude
+	// separately requires that parent to match the admitted provider runtime.
+	record.Claude = &processRecord{PID: uint64(parent), Start: observed.Incarnation.Start}
 	s.ready.Store(true)
 	// Readers can see the rename before directory sync returns. On failure
 	// shut down the conversation, leaving the enrollment for recovery.

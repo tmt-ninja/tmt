@@ -95,6 +95,9 @@ type BindingRepo interface {
 	// RecoverRuntime commits a proved replacement only while the prior
 	// identity, binding and preferred driver still match.
 	RecoverRuntime(identity core.Identity, expected core.Binding, driver core.DriverName, replacement core.ProcessIncarnation, observedAtMs uint64) (*core.Binding, error)
+	// RecordRuntimeLost settles a conclusively gone runtime under the exact
+	// identity and binding fence, preserving the recorded session key and owner.
+	RecordRuntimeLost(identity core.Identity, expected core.Binding, observedAtMs uint64) (*core.Binding, error)
 	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
 	ObserveIndependentCodexLifecycle(IndependentCodexLifecycle) (bool, error)
 	// CommitIndependentSession is native commit_session for an ownerless
@@ -474,10 +477,22 @@ type LaunchAdmission struct {
 	// Channel changes the selected preference when present. Nil preserves it.
 	// Fresh Claude true requires verified foreground enrollment rather than a lease session.
 	Channel *bool
-	// AlreadyExited is a fresh plain direct child proved before Wait and then reaped.
-	// It records Ended without learning a provider session or publishing delivery readiness.
-	AlreadyExited bool
+	// Observed is the exact owned child's one observation before Wait (native
+	// admit_foreground's ProcessObservation): Live admits it running; Exited
+	// records client_exit (Ended); Stopped records record_stopped_launch
+	// (Unknown, key and owner kept). Neither publishes delivery readiness.
+	Observed LaunchObserved
 }
+
+// LaunchObserved is the state native admission observed the owned child in.
+// The zero value is Live.
+type LaunchObserved uint8
+
+const (
+	LaunchLive LaunchObserved = iota
+	LaunchExited
+	LaunchStopped
+)
 
 // PlainOutcome is what the exact child of a launch no driver claims was
 // observed doing at admission. The zero value is invalid and refused.

@@ -265,9 +265,6 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		return true, nil
 	}
 	owner := *retainedOwner
-	if err := r.AssociateLaunchPreset(expected.IdentityID, expected.ID, owner, nil); err != nil {
-		return false, err
-	}
 	intent, err := r.findLaunchIntent(ports.LaunchIntent{Expected: *expected, Owner: owner})
 	if err != nil || intent == nil {
 		return err == nil, err

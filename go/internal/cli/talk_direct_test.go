@@ -167,7 +167,7 @@ func TestDirectPaneTalkRefusesReplacementBeforePaste(t *testing.T) {
 	}
 	deliver := app.live.deliver
 	calls := 0
-	app.live.deliver = func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+	app.live.deliver = func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (talkPaste, error) {
 		calls++
 		if target.Binding != nil || target.Unbound == nil || target.Pane.PaneID != pane {
 			t.Fatalf("expected frozen unbound target, got %+v", target)
