@@ -676,6 +676,22 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 	var identity *core.Identity
 	var created bool
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		// Native reserve (binding/operations.rs:519-543), before any
+		// release: the target pane's reservation must be the observed one
+		// (one present now is PaneAlreadyBound, an observed one that
+		// disappeared is Unverified), and one whose publisher is alive is
+		// PaneAlreadyBound. A stale one is left to the steps below, and a
+		// reservation of the identity elsewhere stays Unverified.
+		held, err := tx.Bindings().FindReservationByEndpoint(key)
+		if err != nil {
+			return err
+		}
+		switch {
+		case held != nil && (liveHeld || !reflect.DeepEqual(held, observedHeld)):
+			return bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
+		case held == nil && observedHeld != nil:
+			return bindingUnverified()
+		}
 		if selected.orphan != nil {
 			if err := selected.orphan.recheck(tx.Bindings(), key); err != nil {
 				return err
@@ -722,18 +738,6 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 					return err
 				}
 			}
-		}
-		// Native reserve (binding/operations.rs:519-543): a reservation of
-		// the target pane that appeared since the observation, or whose
-		// publisher is alive, is PaneAlreadyBound. A stale one is left to
-		// Reserve, and a reservation of the identity elsewhere stays
-		// Unverified.
-		held, err := tx.Bindings().FindReservationByEndpoint(key)
-		if err != nil {
-			return err
-		}
-		if held != nil && (liveHeld || !reflect.DeepEqual(held, observedHeld)) {
-			return bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
 		}
 		reserved, err := tx.Bindings().Reserve(reservation, current.binding)
 		if err != nil {

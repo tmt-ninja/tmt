@@ -9,6 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
@@ -64,6 +65,34 @@ func TestReserveRefusesAPaneAnotherBindIsPublishing(t *testing.T) {
 			t.Errorf("%s: %+v, want %s status %d", tc.name, failure, tc.code, tc.status)
 		}
 	}
+	// The observed reservation disappears between the observation and the
+	// write (the publisher check runs between them): Unverified, as
+	// native's two-sided comparison answers.
+	observe := b.process
+	calls := 0
+	b.process = func(ctx context.Context, pid int) (runtime.Observation, error) {
+		// The first read is the new publisher's own; the second is the
+		// observed reservation's publisher, after the observation.
+		if calls++; calls != 2 {
+			return observe(ctx, pid)
+		}
+		if err := store.Write(ctx, func(tx ports.StoreTx) error {
+			held, err := tx.Bindings().FindReservationByEndpoint(core.EndpointKey{Host: "tmux", ServerID: "server-1", PaneID: "%2"})
+			if err != nil || held == nil {
+				return err
+			}
+			_, err = tx.Bindings().ReleaseReservation(*held)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return observe(ctx, pid)
+	}
+	if _, _, _, failure := b.reserveBinding(t.Context(), selection("Gone"), bindingEntry{},
+		target("44444444-4444-4444-8444-444444444444", "%2")); failure == nil || failure.Code != "RECONCILIATION_FAILED" || failure.Status != 1 {
+		t.Fatalf("disappeared reservation: %+v", failure)
+	}
+	b.process = observe
 	// The publisher of the first reservation is gone: a stale reservation
 	// is not a bound pane.
 	alive[os.Getpid()] = false

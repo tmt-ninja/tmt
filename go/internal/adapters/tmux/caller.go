@@ -119,6 +119,9 @@ func (c Client) discoverCaller(ctx context.Context, socket string, serverPID uin
 			return PaneSnapshot{}, false, err
 		}
 	}
+	// The budget context also bounds this process read, but only the tmux
+	// command above reports running out of it, as native's budget is for
+	// that command alone.
 	starts, err := observer.ObserveStarts(ctx, []int{int(selected.serverPID), int(selected.panePID)})
 	if err != nil {
 		return PaneSnapshot{}, false, err
