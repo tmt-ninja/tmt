@@ -2510,8 +2510,13 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   transcript/usage in CLI-29c.
 - [ ] `CLI-29b1`. External remembered rebind with legacy drivers.
   Native `host/external/session.rs::publish_if` publishes unconditionally
-  for drivers without `conditionalPublish`. Go refuses before publication
-  until this path is ported. This is a stricter-than-native parity gap.
+  for drivers without `conditionalPublish`. Ported (12-07): every external
+  adoption (`openExternalAdoption`) admits a driver without it; publish
+  sends the expected binding, and reads Refused as not published, only for a
+  conditional driver (:675, :692). The legacy variant of
+  `TestAddExternalHostTargetMatchesNative` pairs guarded add, listing, an
+  occupied pane and the same name again. Remembered rebind shares
+  `OpenAdoption` and `publishReplacing`.
 - [x] `CLI-29b2`. Agy remembered rebind uses native
   `binding/operations.rs::reconcile_before_bind` before reservation.
   It reuses the binding presence writer to touch an active attachment or
