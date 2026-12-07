@@ -7112,12 +7112,27 @@ describe('close and delete through Core', () => {
             previous = owned.size;
             for (const [pid, parent] of rows) if (owned.has(parent!)) owned.add(pid!);
           }
-          // Names a pid that outlived q, with the board's last recorded exit steps.
-          const survivor = (pid: number) => {
-            const ps = spawnSync('ps', ['-o', 'pid=,ppid=,etime=,args=', '-p', String(pid)], {
+          const ps = (format: string, pid: number) =>
+            spawnSync('ps', ['-o', format, '-p', String(pid)], {
               encoding: 'utf8',
               timeout: 1000,
-            });
+            }).stdout.trim();
+          // Gone or defunct. `tmt` execs the board in the pane's own process, so its parent
+          // is this test's tmux server. That server can leave the exited board unreaped for
+          // the whole bound (#7388), and signal 0 still reaches a defunct pid.
+          const exited = (pid: number) => {
+            try {
+              process.kill(pid, 0);
+            } catch {
+              return true;
+            }
+            const stat = ps('stat=', pid);
+            return stat === '' || stat.startsWith('Z');
+          };
+          // Names a pid that outlived q and its parent, with the board's last recorded exit steps.
+          const survivor = (pid: number) => {
+            const columns = 'pid=,ppid=,stat=,etime=,args=';
+            const parent = Number(ps('ppid=', pid));
             const steps = existsSync(exitTrace)
               ? readFileSync(exitTrace, 'utf8')
                   .split('\n')
@@ -7125,20 +7140,19 @@ describe('close and delete through Core', () => {
                   .slice(-3)
                   .join('\n')
               : 'no exit trace';
-            return `still running after q: ${ps.stdout.trim() || pid}\nlast exit steps:\n${steps}`;
+            return [
+              `still running after q: ${ps(columns, pid) || pid}`,
+              `its parent: ${parent ? ps(columns, parent) || parent : 'unknown'}`,
+              `last exit steps:\n${steps}`,
+            ].join('\n');
           };
           tmux(['send-keys', '-t', pane, 'q']);
           await vi.waitFor(
             () => {
               expect(tmux(['display-message', '-p', '-t', pane, '#{alternate_on}'])).toBe('0');
               for (const pid of owned) {
-                let running = true;
-                try {
-                  process.kill(pid, 0);
-                } catch {
-                  running = false;
-                }
-                expect(() => process.kill(pid, 0), running ? survivor(pid) : undefined).toThrow();
+                const gone = exited(pid);
+                expect(gone, gone ? undefined : survivor(pid)).toBe(true);
               }
             },
             { timeout: 30_000, interval: 50 }
