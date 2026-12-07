@@ -30,6 +30,8 @@ type nativeHandoffReportMismatch string
 const (
 	nativeHandoffReportPath  nativeHandoffReportMismatch = "Invalid candidate installation path."
 	nativeHandoffReportOther nativeHandoffReportMismatch = "Candidate installation report does not match the selected release."
+	// Exit 0 with neither a report nor an error (handoff.rs :699-701).
+	nativeHandoffReportOmitted nativeHandoffReportMismatch = "Candidate installer omitted its installation report."
 )
 
 func (e nativeHandoffReportMismatch) Error() string        { return string(e) }
@@ -65,11 +67,7 @@ func ActivateNativeHandoff(ctx context.Context, runner ports.Process, env []stri
 	if err != nil {
 		return NativeActivation{}, err
 	}
-	defer func() {
-		if cleanup := os.RemoveAll(staging); cleanup != nil {
-			err = errors.Join(err, fmt.Errorf("owned installer staging cleanup failed: %w", cleanup))
-		}
-	}()
+	defer func() { err = nativeStagingCleanup(err, os.RemoveAll(staging)) }()
 	dir, err := filepath.EvalSymlinks(staging)
 	if err != nil {
 		return NativeActivation{}, err
@@ -87,13 +85,27 @@ func ActivateNativeHandoff(ctx context.Context, runner ports.Process, env []stri
 		ArchiveSHA256: evidence.ArchiveSHA256, ManifestSHA256: evidence.ManifestSHA256,
 		ExpectedCurrent: current.releaseID, ReleaseID: evidence.ReleaseID,
 	}
-	if err := stageNativeHandoff(dir, files, archive, manifest, request); err != nil {
+	if err := stageNativeHandoff(dir, files, candidate.ExecutableFiles(), archive, manifest, request); err != nil {
 		return NativeActivation{}, err
 	}
 	return runNativeHandoffParent(ctx, runner, nativeHandoffEnv(env), dir, current, next, request, observe)
 }
 
-func stageNativeHandoff(dir string, files map[string][]byte, archive, manifest []byte, request nativeHandoffRequest) error {
+// nativeStagingCleanup is native handoff.rs :704-730: a staging directory
+// that cannot be removed is reported after the installation's own outcome.
+func nativeStagingCleanup(outcome, cleanup error) error {
+	switch {
+	case cleanup == nil:
+		return outcome
+	case outcome == nil:
+		return fmt.Errorf("Native installation completed, but owned staging cleanup failed: %w", cleanup)
+	}
+	return fmt.Errorf("%w; owned staging cleanup failed: %w", outcome, cleanup)
+}
+
+// stageNativeHandoff writes the candidate with native's modes: 0700 for the
+// files the archive marks executable, 0600 for the rest.
+func stageNativeHandoff(dir string, files map[string][]byte, executable map[string]bool, archive, manifest []byte, request nativeHandoffRequest) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -104,7 +116,7 @@ func stageNativeHandoff(dir string, files map[string][]byte, archive, manifest [
 	}
 	for name, body := range files {
 		mode := os.FileMode(0600)
-		if name == "tmt" || name == "tmt-driver-herdr" {
+		if executable[name] {
 			mode = 0700
 		}
 		if err := writeStagedNativeFile(root, filepath.Join("candidate", name), body, mode); err != nil {
@@ -150,19 +162,17 @@ func runNativeHandoffProcess(ctx context.Context, runner ports.Process, env []st
 		Path: filepath.Join(dir, "candidate", "tmt"), Args: append(slices.Clone(args), "--probe", "--json"),
 		Env: env, Timeout: 30 * time.Second, MaxOut: limit,
 	}
+	probeStarted := time.Now()
 	probe, err := runner.Run(ctx, spec)
 	if ctx.Err() != nil {
 		return NativeActivation{}, ctx.Err()
 	}
-	if protocol == nativeMovedPRHandoffVersion {
-		if _, malformed := scanNativePRJSON(probe.Stdout); malformed != nil {
-			return NativeActivation{}, ErrNativeHandoffUnsupported
-		}
+	strict := protocol == nativeMovedPRHandoffVersion
+	if strict && len(probe.Stdout) > limit {
+		probe.Truncated = true
 	}
-	var fields map[string]int
-	if err != nil || probe.Truncated || (protocol == nativeMovedPRHandoffVersion && len(probe.Stdout) > limit) || probe.ExitCode != 0 || len(probe.Stderr) != 0 ||
-		json.Unmarshal(probe.Stdout, &fields) != nil || len(fields) != 1 || fields["protocol"] != protocol {
-		return NativeActivation{}, ErrNativeHandoffUnsupported
+	if refusal := nativeProbeRefusal(probe, err, time.Since(probeStarted), spec.Timeout, protocol, strict); refusal != nil {
+		return NativeActivation{}, refusal
 	}
 	input, err := encode()
 	if err != nil {
@@ -222,7 +232,7 @@ func decodeNativeHandoffActivationProtocol(out ports.Bounded, current NativeInst
 	}
 	if result == nil {
 		if message == nil {
-			return NativeActivation{}, errNativeHandoffReport
+			return NativeActivation{}, nativeHandoffReportOmitted
 		}
 		return NativeActivation{}, errors.New(*message)
 	}
@@ -250,16 +260,22 @@ func validateNativeHandoffActivation(fields map[string]json.RawMessage, current 
 	// Native validate_report (handoff.rs :748-776), in its order: an active
 	// path without a parent, then a report for another version, launcher or
 	// release directory.
-	if *active == "" || *active == "/" {
+	// Rust's Path has no parent for the empty path and for any spelling of the
+	// root ("/", "//", "/.").
+	if *active == "" || filepath.Clean(*active) == "/" {
 		return NativeActivation{}, nativeHandoffReportPath
+	}
+	// Go-only, before native's texts: Rust reads "<release>/tmt/" as the same
+	// path, so native accepts spellings this refuses; they keep Go's own text.
+	if filepath.Clean(*active) != *active {
+		return NativeActivation{}, errNativeHandoffReport
 	}
 	parent := filepath.Dir(*active)
 	if *version != next.Version || *launcher != current.Launcher() || filepath.Base(*active) != flavor.Binary ||
 		filepath.Dir(parent) != filepath.Join(current.activationRoot(), "releases") || !core.ValidUUID(filepath.Base(parent)) {
 		return NativeActivation{}, nativeHandoffReportOther
 	}
-	if filepath.Clean(*active) != *active ||
-		*changed == (*active == current.Executable()) || current.RequiresLayoutMove() && !*changed {
+	if *changed == (*active == current.Executable()) || current.RequiresLayoutMove() && !*changed {
 		return NativeActivation{}, errNativeHandoffReport
 	}
 	return NativeActivation{ActiveExecutable: *active, State: next, Changed: *changed}, nil

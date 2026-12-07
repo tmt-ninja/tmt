@@ -22,6 +22,20 @@ import (
 
 var errNativeReleaseChanged = errors.New("Native current release changed during installation.")
 
+// errNativeEqualVersionIntegrity is native activate's refusal of a candidate
+// for another target, or of other bytes at the installed version.
+var errNativeEqualVersionIntegrity = errors.New("Installed target or equal-version artifact integrity does not match.")
+
+// nativeExpectedReleaseChanged is native activate's answer when the release
+// the updater expected is no longer the current one (native_install/mod.rs
+// :352-356). It is still a changed release to errors.Is.
+type nativeExpectedReleaseChanged struct{}
+
+func (nativeExpectedReleaseChanged) Error() string {
+	return "The installed release or pin changed while downloading. Retry from the active executable."
+}
+func (nativeExpectedReleaseChanged) Is(target error) bool { return target == errNativeReleaseChanged }
+
 type NativeActivation struct {
 	ActiveExecutable string
 	State            release.NativeInstalledVersion
@@ -39,7 +53,13 @@ func ActivateNativeUpgrade(ctx context.Context, current NativeInstallation, sele
 }
 
 func activateNativeRelease(ctx context.Context, current NativeInstallation, selection release.NativeUpgradeSelection, evidence release.NativeReleaseEvidence, files map[string][]byte, observe func(release.NativeProgress)) (NativeActivation, error) {
-	if evidence.Target != current.Target() || !nativeInstallDigest(evidence.ArchiveSHA256) ||
+	// Native activate has one text for an installed target or an equal
+	// version that the candidate does not match (native_install/mod.rs
+	// :373-386); the other conditions here are Go's own.
+	if evidence.Target != current.Target() {
+		return NativeActivation{}, errNativeEqualVersionIntegrity
+	}
+	if !nativeInstallDigest(evidence.ArchiveSHA256) ||
 		!nativeInstallDigest(evidence.ManifestSHA256) || evidence.ReleaseID == 0 || evidence.Channel != selection.Channel ||
 		len(files["tmt"]) == 0 {
 		return NativeActivation{}, errors.New("Native activation requires a verified release matching the installed target and selected channel.")
@@ -53,14 +73,14 @@ func activateNativeRelease(ctx context.Context, current NativeInstallation, sele
 	}
 	sameVersion := next.Version == current.State().Version
 	if sameVersion && evidence.ArchiveSHA256 != current.receipt.ArchiveSHA256 {
-		return NativeActivation{}, errors.New("The installed version matches, but its release archive differs. Refusing replacement.")
+		return NativeActivation{}, errNativeEqualVersionIntegrity
 	}
 	if current.RequiresLayoutMove() {
 		if flavor.Trial {
 			return NativeActivation{}, ErrTrialInstallation
 		}
 		if sameVersion && (evidence.ArchiveName != current.receipt.Archive || !equalNativePayload(current.receipt, files)) {
-			return NativeActivation{}, errors.New("The installed version matches, but its release files differ. Refusing replacement.")
+			return NativeActivation{}, errNativeEqualVersionIntegrity
 		}
 		return publishNativeMove(ctx, current, next, evidence, files, observe)
 	}

@@ -7275,6 +7275,47 @@ both runtimes after receiving sync was added.
   flag that contradicts the path keep the generic invalid-report text;
   native's validate_report does not check them. No pair: both need a
   candidate or a filesystem that misbehaves.
+  More from the by-hand read of `handoff.rs` and `native_install/mod.rs`,
+  same state (units, open until green). The unsupported-installer advice
+  ends with native's "(probe: <reason>)" (`handoff.rs` :56-208, :571-603):
+  timed out after Nms (limit 30000ms); exited with code N or terminated by
+  signal N, with a stderr excerpt; command failed (Spawn, OutputLimit or
+  Io); unexpected stderr; invalid JSON; JSON mismatch naming the field. The
+  excerpt is native's sanitize_excerpt: lossy UTF-8, control characters as
+  spaces, at most 256 bytes, trimmed. The invalid-JSON detail is Go's
+  decoder wording, not serde's (native's test holds only the prefix); Go's
+  runner cannot tell native's Io from an unknown failure, so every other
+  failure says Io. Exit 0 with neither report nor error says "Candidate
+  installer omitted its installation report."; a staging directory that
+  cannot be removed says "Native installation completed, but owned
+  staging cleanup failed: <cause>" or "<error>; owned staging cleanup
+  failed: <cause>"; candidate files are staged 0700 exactly when the
+  archive marks them executable (`release.NativeCandidate.ExecutableFiles`,
+  native `executable_files`), 0600 otherwise. A superseded expected release
+  says "The installed release or pin changed while downloading. Retry from
+  the active executable." (`mod.rs` :352-356) and another target or other
+  bytes at the installed version say "Installed target or equal-version
+  artifact integrity does not match." (:373-386) in activateNativeRelease
+  too. Units `TestUnsupportedInstallerNamesTheProbeReason` (native's rows
+  from `handoff/tests.rs`), `TestHandoffStagingTextsAndModes`; three
+  existing assertions replaced with native's texts and citations.
+  Go-only refusals, unchanged, for the final gap review: a PR probe with a
+  repeated member (advice alone; native keeps the last value); an unclean
+  active path or a contradictory `changed` flag in a report; "Installer
+  handoff selected a release that no longer matches the candidate."
+  (`native_handoff.go`); "Installer handoff requires the verified original
+  archive and manifest." on the plain parent path, which checks Go's own
+  already verified candidate (empty bytes, archive name or target), where
+  native re-decodes the download and can say "Candidate does not match the
+  verified release metadata.": no one input reaches both, since Go has a
+  single decoded candidate; a prefix that differs from the receipt's
+  ("Native current release changed during installation.").
+  Open, no work: native "Invalid handoff archive filename." (`handoff.rs`
+  :356-360) has no Go text. Guided setup without a home directory: native
+  fails each extension row with EXTENSION_INSTALL_FAILED and goes on
+  (`setup_command/guided/extensions.rs` Plan::read), Go ends earlier with
+  another failure. Go-only: "invalid guided setup outcome for <product>"
+  when an installer outcome lacks a boolean `changed`.
   Native texts with no Go counterpart text, no work: "Product has no
   former installation." (`publication.rs` open_former), "Repair refused:
   release inventory exceeds the inspection bound." and "Repair requires
