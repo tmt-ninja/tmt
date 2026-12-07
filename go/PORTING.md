@@ -2224,13 +2224,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   fault (route_harness, window Mismatch, requires_channel Inactive).
   Failure JSON keeps native document()'s key order. Pairs must compare
   the whole failure document: `TestTalkToExternalHostTargetMatchesNative`
-  does for five rows, and a parsed-map projection there had hidden a key
+  does for four rows, and a parsed-map projection there had hidden a key
   order difference and a deliveryState read from the wrong level, so a
   reviewer checks any other pair for the same projection.
   `TestTalkFailuresUseNativeInspectionForms` pins the literals no
   private fixture reaches as a failure; TS `talk-interruption.test.ts`
   (4 rows) is selected.
 - [ ] Talk preparation status (core-opus; core-codex reviews the talk.go hunk).
+  Observed on the native arm (run 47782393022): a named member on an
+  external host whose recorded runtime is gone is queued offline (exit
+  0, "offline": true, recipient_recovery as the suggestion), where Go
+  refuses with unverified_delivery; that pair row returns with this
+  item, and unverified_delivery has no both-arm row until then.
   Native delivery::status (delivery.rs :340-392) answers NotAgent for a
   present binding with a plain program on every host, and talk refuses
   before storing a request (preparation.rs :62-66, not_agent :468-479).

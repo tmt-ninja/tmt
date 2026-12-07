@@ -122,14 +122,20 @@ func ClaudePaneEvidence(ctx context.Context, runner ports.Process, root home.Roo
 					return found, nil
 				case runtime.Gone:
 				default:
+					// Native claude/channel.rs :799-806.
 					return found, &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
-						"Process %d could not be verified. Retry or run %s.", entry.process.PID, inspectCommand(stem))}
+						"Process %d of this pane's enrollment could not be observed. Retry; `%s` shows what the enrollment recorded.",
+						entry.process.PID, inspectCommand(stem))}
 				}
 			}
 			if !record.foregroundRecorded() {
+				// Native claude/channel.rs :811-822: nothing proves the agent
+				// the launcher may have started is gone.
 				return found, &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
-					"Launch owner %d ended before recording its foreground in pane %s. After confirming its provider process is gone, run %s.",
-					record.LaunchOwner.PID, address.PaneID, recoverCommand(stem, record.Generation))}
+					"A `%s run --channel` launch in pane %s on the tmux server at %s ended before it recorded its agent process, so that agent cannot be proven gone. "+
+						"After confirming that no agent started by launch owner %d (started %s) still runs in that pane, recover its enrollment with: %s. Nothing is pasted until then.",
+					flavor.Binary, record.Pane.PaneID, record.Pane.SocketPath, record.LaunchOwner.PID, record.LaunchOwner.Start,
+					recoverCommand(stem, record.Generation))}
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
@@ -155,7 +161,11 @@ func recoverCommand(binding, generation string) string {
 }
 
 func invalidRecord(root home.Root, binding string) *EvidenceError {
-	return &EvidenceError{Fault: ChannelInvalidRecord, Path: recordPath(root, binding), Detail: "Confirm the provider session is gone before manually removing its unreadable enrollment."}
+	// Native claude/channel.rs :768-772 with recovery (:703-713).
+	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" }
+	return &EvidenceError{Fault: ChannelInvalidRecord, Path: recordPath(root, binding), Detail: fmt.Sprintf(
+		"The enrollment record of this pane's own binding is unreadable. After confirming that the session it belonged to is gone, remove it with: rm -- %s %s.",
+		quote(recordPath(root, binding)), quote(socketPath(root, binding)))}
 }
 
 type recordedProcess struct {
