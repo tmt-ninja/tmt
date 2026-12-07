@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page, type Locator } from '@playwright/test';
+import { expect, test, type Page, type Locator, type Route } from '@playwright/test';
 import { pairBrowser, startDoor, openReaderLink } from './harness/browser.js';
 import { createPage, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -610,11 +610,57 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
         }
     }
     colab(['page', 'set', created.pageId, '--clear-owner', '--priority', 'low']);
-    await page.reload();
-    const cleared = await openDetails(page);
-    await expect(field(cleared, 'Priority')).toHaveText('Low');
-    await expect(field(cleared, 'Owner')).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    for (const press of [false, true]) {
+      await test.step(press ? 'press across Work facts' : 'aim across Work facts', async () => {
+        const factsPath = /\/api\/work-facts$/;
+        let releaseFacts!: () => void;
+        const factsHeld = new Promise<void>((resolve) => {
+          releaseFacts = resolve;
+        });
+        const holdFacts = async (route: Route) => {
+          if (route.request().postDataJSON()?.pageId === created.pageId) await factsHeld;
+          await route.continue();
+        };
+        await page.route(factsPath, holdFacts);
+        try {
+          await page.reload();
+          const meta = page.locator('.page-mobile-title:visible .page-meta-line');
+          const trigger = meta.locator('button.page-meta-state');
+          await expect(trigger).toHaveAttribute('data-state', 'unknown');
+          await trigger.evaluate(() => document.fonts.ready.then(() => undefined));
+          await trigger.click({ trial: true });
+          const box = (await trigger.boundingBox())!;
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          await page.mouse.move(x, y);
+          if (press) await page.mouse.down();
+          try {
+            releaseFacts();
+            await expect(trigger).toHaveAttribute('data-state', 'discussing');
+            await expect(meta.getByText(/^Updated /)).toBeVisible();
+            expect(await trigger.boundingBox()).toEqual(box);
+            expect(
+              await trigger.evaluate(
+                (button, point) => button.contains(document.elementFromPoint(point.x, point.y)),
+                { x, y },
+              ),
+            ).toBe(true);
+          } finally {
+            if (press) await page.mouse.up();
+          }
+          if (!press) await page.mouse.click(x, y);
+          const cleared = page.locator('.page-status-details:visible');
+          await expect(cleared).toBeVisible();
+          await expect(field(cleared, 'Priority')).toHaveText('Low');
+          await expect(field(cleared, 'Owner')).toHaveCount(0);
+          await page.keyboard.press('Escape');
+          await expect(cleared).toBeHidden();
+        } finally {
+          releaseFacts();
+          await page.unroute(factsPath, holdFacts);
+        }
+      });
+    }
     if (captures) {
       for (const width of [1440, 1100, 800, 390])
         for (const theme of ['light', 'dark']) {

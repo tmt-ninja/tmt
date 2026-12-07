@@ -4109,17 +4109,21 @@ function OpenPage({
                 author: view.creator?.agent.name ?? view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
-                status: pageHead && (barStatus || barLabels.length > 0) && (
-                  <PageBarSummary
-                    placement="meta"
-                    facts={ownFacts}
-                    todos={pageTodos}
-                    status={barStatus}
-                    labels={barLabels}
-                    details={barDetails}
-                    onLabels={openProjects}
-                  />
-                ),
+                summary:
+                  pageHead && (barStatus || barLabels.length > 0)
+                    ? (attribution) => (
+                        <PageBarSummary
+                          placement="meta"
+                          attribution={attribution}
+                          facts={ownFacts}
+                          todos={pageTodos}
+                          status={barStatus}
+                          labels={barLabels}
+                          details={barDetails}
+                          onLabels={openProjects}
+                        />
+                      )
+                    : undefined,
               }}
             />
             {/* The project picker and the Add sub-page window, opened from the bar, its sheet and

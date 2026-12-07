@@ -422,12 +422,7 @@ a.work-row-title:hover {
   color: var(--tmt-ui-color-text);
   font-weight: 500;
 }
-/* The status, count and labels are items of the meta line itself, so the line wraps between them
-   (#7305): a wrapped line breaks before an item's dot, never after one, and the labels button moves
-   to the next line as one unit. */
-.page-meta-summary {
-  display: contents;
-}
+/* Wrap between items (#7305), keeping each item's dot with it. */
 .page-meta-item {
   display: inline-flex;
   min-inline-size: 0;
@@ -451,6 +446,13 @@ button.page-meta-labels {
   cursor: pointer;
 }
 button.page-meta-state {
+  /* Keep the leading button's box steady as its label and the rest of the metadata load. */
+  inline-size: 9em;
+  block-size: 24px;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 0;
   border: 0;
   border-radius: var(--tmt-ui-radius-field);
