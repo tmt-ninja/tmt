@@ -42,7 +42,12 @@ type HookCapturePreparation struct {
 	Interrupted     bool
 	Final           *core.HookFinalText
 	FollowUp        core.HookCaptureFollowUp
-	ObservedAtMs    uint64
+	// UsageOnly is native CaptureEvent::usage_only (hook_queue/capture.rs
+	// :235-246): a Stop with no activity event keeps the capture's
+	// coordinates and any real batch for its usage follow-up, and admits
+	// neither a capture nor Idle.
+	UsageOnly    bool
+	ObservedAtMs uint64
 	// CaptureSelectionFingerprint fences the selection without the current driver-state document.
 	CaptureSelectionFingerprint string
 }

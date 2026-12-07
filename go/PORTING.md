@@ -3199,16 +3199,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `storage/hook_capture_prepare.go` admits it for an independent capture.
   Pair `TestHandRunStopRecordsUsageMatchesNative` (both arms; a no-consent
   row queues and records nothing). Still open:
-  - [ ] A Codex Stop with no turn id: native has no activity event for it and
-    still queues the follow-up as a usage-only event (:513-521, :556-560).
-    Go's `DecodeActivityHook` refuses a Stop without `turn_id` and its queue
-    has no usage-only event, so the usage-hooks `records codex usage only for
-    the remembered conversation` row stays unselected. Needs the queue's
-    owner (go-1) for the event shape.
-    Shape (go-1): mirror native `usage_only` (`hook_queue/capture.rs:235-246`),
-    which keeps the capture's coordinates and any real batch and clears the
-    response, the admission and a provisional batch; no capture-less record
-    and no invented turn id; keep the receipt and current-key fences.
+  - Written, proof owed (go-3, 12-08): an independent Codex Stop with no turn
+    id. Native has no activity event for it and still queues the consented
+    follow-up as a usage-only event (`provider_hook_command.rs:513-521`,
+    `:556-560`; `hook_queue/capture.rs:235-246` keeps the capture's
+    coordinates and any real batch and clears the response, the admission
+    and a provisional batch). Go: `codex.DecodeTurnlessStop`,
+    `observeIndependentCodexUsageStop`, and `HookCapturePreparation.UsageOnly`
+    in `storage/hook_capture_prepare.go` (go-1's shape: no capture-less
+    record, no invented turn id). Without consent nothing is prepared.
+    First runs declared: the pair's `codex without a turn id` cases and
+    usage-hooks `records codex usage only for the remembered conversation`.
+  - [ ] A launch-scoped Codex Stop with no turn id keeps its old path
+    (`runCodexLifecycle`); native queues the same usage-only event for it.
   - [ ] The independent Stop's queue-unavailable branch closes its direct
     writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
     follows a successful direct capture with the usage follow-up

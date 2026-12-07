@@ -261,6 +261,16 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			}
 			return app.runCodexActivity(ctx, root, scope, activity, inv.has("activity-only"))
 		}
+		// Native observe_turn: a Stop with no activity event still queues its
+		// consented usage follow-up, as a usage-only event (:513-521, :556-560).
+		// Only the independent Stop is ported; a launch-scoped one keeps its
+		// path below (PORTING).
+		if scope == nil && !inv.has("activity-only") {
+			if session, transcript, decoded := codex.DecodeTurnlessStop(body); decoded {
+				app.observeIndependentCodexUsageStop(ctx, root, session, transcript)
+				return hookReport{}
+			}
+		}
 		return app.runCodexLifecycle(ctx, root, body, scope)
 	}
 	if stop, decoded := claude.DecodeStop(body); decoded {

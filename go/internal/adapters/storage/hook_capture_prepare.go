@@ -185,6 +185,13 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 	if err != nil {
 		return nil, err
 	}
+	if p.UsageOnly {
+		// Native usage_only: no admission, no response, no provisional batch.
+		capture.Admitted, capture.Response = core.HookCaptureNotApplicable, nil
+		if capture.Provisional {
+			capture.Batch, capture.Provisional = nil, false
+		}
+	}
 	followUp := p.FollowUp
 	if p.Interrupted && (p.Driver == piDriver || p.Driver == agyDriver) ||
 		!followUp.Usage || followUp.Transcript != nil && (!utf8.ValidString(*followUp.Transcript) || len(*followUp.Transcript) > 4096) {
@@ -203,7 +210,12 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 	independent := (p.Driver == core.DriverClaude || p.Driver == core.DriverCodex) && unowned && independentHookHost(&p.Expected)
 	fenced := pi || agy || independent
 	codex := independent && p.Driver == core.DriverCodex
-	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != codex) ||
+	// A usage-only Stop is the Codex Stop that named no turn; it carries
+	// nothing but its usage follow-up.
+	if p.UsageOnly && (!codex || p.Turn != nil || p.Final != nil || !p.FollowUp.Usage) {
+		return nil, nil
+	}
+	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != (codex && !p.UsageOnly)) ||
 		// An independent turn end carries the consented usage follow-up and
 		// its transcript path as native's does (observe_turn,
 		// provider_hook_command.rs:537-541); it has no launch to learn.
