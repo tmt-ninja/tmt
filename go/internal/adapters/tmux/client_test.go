@@ -158,3 +158,23 @@ func TestOnlyTheRequiredCallerCheckLeavesTheOneSecondBound(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedProbeDistinguishesACompletedTmuxExit(t *testing.T) {
+	for _, row := range []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("probe: %w", &commandFailure{context.DeadlineExceeded}), true},
+		{&commandFailure{process.ErrOutputLimit}, true},
+		{&commandFailure{process.ErrChildCleanupUnconfirmed}, true},
+		{&commandFailure{errors.New("read probe output")}, true},
+		{&commandFailure{process.ErrChildNotStarted}, false},
+		{&commandExit{op: "list-panes", status: 1}, false},
+		{ErrCallerUnobserved, false},
+		{nil, false},
+	} {
+		if got := IsInterruptedProbe(row.err); got != row.want {
+			t.Errorf("IsInterruptedProbe(%v) = %v, want %v", row.err, got, row.want)
+		}
+	}
+}

@@ -126,3 +126,74 @@ func TestClaudeActivityTransitionsAndTheWaitingPeriodItReturns(t *testing.T) {
 	}
 	observe("the exact caller", event(ports.ClaudeApprovalPrompt, 9950), 9000, "waiting 9000 9000")
 }
+
+// An independently started Claude (no launch owner) is observed on the hosts
+// its start and prompt are admitted on: a tmux pane and an approved external
+// host's pane (independentHookHost; native's writers carry no host
+// condition, provider_hook_command.rs commit_main_event_turn_with
+// :2804-2960). On the external pane a question opens the waiting period its
+// form is kept for, and the finished tool ends it. The built-in PTY host
+// keeps its launched paths.
+func TestClaudeActivityOfAnIndependentCallerOnItsHost(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, row := range []struct {
+		name, host  string
+		incarnation any
+		admitted    bool
+	}{
+		{"tmux pane", "tmux", nil, true},
+		{"approved external host's pane", "fixture", "pane-start", true},
+		{"external host without a pane incarnation", "fixture", nil, false},
+		{"built-in PTY host", "pty", "pane-start", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			if _, err := store.db.ExecContext(ctx, `UPDATE bindings SET transport=?,pane_incarnation=?,runtime_state='running',
+				last_transition='started',runtime_pid=120,runtime_start_identity='old-start',
+				observed_provider_session_id='old-session' WHERE id=?`, row.host, row.incarnation, binding.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.db.ExecContext(ctx, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,
+				remembered_harness,runtime_mode,provider_session_id,driver_state,driver_state_version)
+				VALUES (?,'claude','claude','default','old-session',
+				'{"activity":{"session":"old-session","pid":120,"start":"old-start","turn":null,"state":"working","sinceMs":9000,"lastActivityMs":9000}}',3)`,
+				bindingOwnerID); err != nil {
+				t.Fatal(err)
+			}
+			current := currentDigestBinding(t, store)
+			if current.Session.LaunchOwner != nil || current.Server.Host != row.host {
+				t.Fatalf("fixture binding = host %q, owner %v", current.Server.Host, current.Session.LaunchOwner)
+			}
+			observe := func(kind ports.ClaudeActivityKind, now uint64) (period *uint64, state string) {
+				t.Helper()
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					var err error
+					// No owner: an independent caller.
+					period, err = tx.Bindings().ObserveClaudeActivity(ports.ClaudeActivityObservation{Expected: current,
+						Runtime: *current.Session.Runtime, ProviderSession: "old-session", Kind: kind, ObservedAtMs: now})
+					return err
+				})
+				if err := store.db.QueryRowContext(ctx, `SELECT json_extract(driver_state,'$.activity.state')
+					FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).Scan(&state); err != nil {
+					t.Fatal(err)
+				}
+				return period, state
+			}
+			period, state := observe(ports.ClaudeApprovalPrompt, 9500)
+			if !row.admitted {
+				if period != nil || state != "working" {
+					t.Fatalf("approval = period %v, %s; want nothing admitted", period, state)
+				}
+				return
+			}
+			if period == nil || *period != 9500 || state != "waiting" {
+				t.Fatalf("approval = period %v, %s; want the waiting period 9500", period, state)
+			}
+			if period, state := observe(ports.ClaudeToolFinished, 9600); period != nil || state != "working" {
+				t.Fatalf("tool finish = period %v, %s; want working and no period", period, state)
+			}
+		})
+	}
+}

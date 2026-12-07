@@ -212,6 +212,30 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	if !reflect.DeepEqual(after.PriorBinding.Session, event.Next) || !reflect.DeepEqual(after.Selected, current.Selected) {
 		t.Fatalf("shared Compact = %+v, preference = %+v", after.PriorBinding.Session, after.Selected)
 	}
+
+	stale := event
+	stale.Next = resumed
+	commit(stale, false)
+	event.Expected, event.Fence, event.Next = *after.PriorBinding, after.Fence, resumed
+	wrong = event
+	wrong.Next.Runtime = &core.ProcessIncarnation{PID: 44, StartIdentity: "ps-v1:other"}
+	commit(wrong, false)
+	wrong = event
+	wrong.ProviderSession, wrong.Next.ProviderSessionID = "other", new("other")
+	commit(wrong, false)
+	commit(event, true)
+	sameProcess := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if !reflect.DeepEqual(sameProcess.PriorBinding.Session, resumed) || !reflect.DeepEqual(sameProcess.Selected, after.Selected) {
+		t.Fatalf("same-process shared Resume = %+v, preference = %+v", sameProcess.PriorBinding.Session, sameProcess.Selected)
+	}
+
+	editResumeFixture(t, store, "UPDATE bindings SET runtime_state='ended', last_transition='ended' WHERE id=?", binding.ID)
+	ended := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	event.Expected, event.Fence = *ended.PriorBinding, ended.Fence
+	commit(event, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, ended) {
+		t.Fatal("a forged shared Resume changed the ended binding")
+	}
 }
 
 func TestCommitIndependentSessionResumedRetainsSameHarnessModel(t *testing.T) {

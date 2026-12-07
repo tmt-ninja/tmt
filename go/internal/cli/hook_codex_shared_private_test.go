@@ -333,9 +333,11 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	step := func(source, thread, model string) result {
 		t.Helper()
 		name := fmt.Sprintf("event-%d", len(results)+1)
-		body, err := json.Marshal(map[string]string{
-			"hook_event_name": "SessionStart", "source": source, "session_id": thread, "model": model,
-		})
+		payload := map[string]string{"hook_event_name": "SessionStart", "source": source, "session_id": thread}
+		if model != "" {
+			payload["model"] = model
+		}
+		body, err := json.Marshal(payload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -395,6 +397,29 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 			!strings.Contains(row.Document, `"shared","`+session+`"`) {
 			t.Fatalf("shared %s did not settle on the stored pane: %+v", source, row)
 		}
+	}
+	resumeInPlace := func() {
+		t.Helper()
+		row := step("resume", session, "")
+		if row.Session != session || row.Stderr != "" || !strings.Contains(row.Stdout, "<identity>") ||
+			!strings.Contains(row.Badge, "fg=green") ||
+			!strings.Contains(row.Document, `["running","resumed","app-server","`+session+`"`) ||
+			!strings.Contains(row.Document, `"shared","`+session+`",null,null,null,1,{"model":"shared-model"}`) {
+			t.Fatalf("same-process Resume did not preserve the key and model on the stored pane: %+v", row)
+		}
+	}
+	resumeInPlace()
+	write("UPDATE bindings SET runtime_state='unknown',last_transition='ended' WHERE identity_id=?", identity)
+	resumeInPlace()
+	write("UPDATE bindings SET runtime_state='ended',last_transition='ended' WHERE identity_id=?", identity)
+	beforeEnded := read()
+	ended := step("resume", session, "")
+	if ended.Session != session || ended.Stdout != "" || ended.Badge != beforeEnded.Badge ||
+		!strings.Contains(ended.Stderr, "lifecycle context unavailable; continuing without context.") ||
+		!strings.Contains(ended.Document, `"reason":"admission_refused"`) ||
+		!strings.Contains(ended.Document, `["ended","ended","app-server","`+session+`"`) ||
+		!strings.Contains(ended.Document, `"shared","`+session+`",null,null,null,1,{"model":"shared-model"}`) {
+		t.Fatalf("same-process Resume changed an ended runtime: %+v", ended)
 	}
 	data, err := json.Marshal(results)
 	if err != nil {
