@@ -189,7 +189,7 @@ func TestManagedPiRefusesDriftAndUnsupportedAdmission(t *testing.T) {
 	refuse(wrong)
 	for _, invalid := range []func(*ports.LaunchAdmission){
 		func(p *ports.LaunchAdmission) { p.LeaseSession = "a-session" },
-		func(p *ports.LaunchAdmission) { p.Observed = ports.LaunchExited },
+		func(p *ports.LaunchAdmission) { p.Observed = ports.LaunchStopped },
 	} {
 		in := admission
 		invalid(&in)
@@ -250,7 +250,7 @@ func TestManagedPiChannelLaunchAdmitsAndRemembersTheChannel(t *testing.T) {
 	observePiFixture(t, store, start, true)
 	for _, invalid := range []func(*ports.LaunchAdmission){
 		func(p *ports.LaunchAdmission) { p.LeaseSession = "a-session" },
-		func(p *ports.LaunchAdmission) { p.Observed = ports.LaunchExited },
+		func(p *ports.LaunchAdmission) { p.Observed = ports.LaunchStopped },
 	} {
 		in := admission
 		in.Channel = new(true)
@@ -274,5 +274,42 @@ func TestManagedPiChannelLaunchAdmitsAndRemembersTheChannel(t *testing.T) {
 	}
 	if harness != string(piDriver) || channel == nil || !*channel {
 		t.Fatalf("remembered %s channel %v", harness, channel)
+	}
+}
+
+// A fresh Pi child that exited before admission (admission.rs:168-174,
+// record_launched_exit): the child is keyed without a session and ended
+// with its owner, the observation settles as LaunchEnded, Pi is the
+// preferred driver with the launch's channel choice, and a replay changes
+// nothing. A resume keeps its own settlement and is refused here.
+func TestManagedPiExitBeforeAdmissionEndsTheExactChild(t *testing.T) {
+	parallelStorageFixture(t)
+	store, _, admission, start := piManagedFixture(t)
+	admission.Observed = ports.LaunchExited
+	resumed := admission
+	resumed.Intent.Resume = &core.ResumeExpectation{}
+	if got := piAdmitFixture(t, store, resumed); got != nil {
+		t.Fatalf("exited Pi resume admitted %+v", got.Session)
+	}
+	got := piAdmitFixture(t, store, admission)
+	if got == nil {
+		t.Fatal("exited fresh Pi refused")
+	}
+	s := got.Session
+	if s.RuntimeState != "ended" || s.LastTransition == nil || *s.LastTransition != "ended" ||
+		s.Runtime == nil || *s.Runtime != start.Runtime || s.ProviderSessionID != nil ||
+		s.LaunchOwner == nil || *s.LaunchOwner != admission.Intent.Owner || s.PlainProgram != nil {
+		t.Fatalf("exited Pi = %+v", s)
+	}
+	var status, reason, preferred string
+	var channel *bool
+	if err := store.db.QueryRowContext(t.Context(), `SELECT (SELECT status FROM launch_observations),
+		(SELECT reason FROM launch_observations), preferred_harness, channel FROM identity_session_preferences`).
+		Scan(&status, &reason, &preferred, &channel); err != nil || status != "settled" || reason != "launch_ended" ||
+		preferred != string(piDriver) || channel == nil || *channel {
+		t.Fatalf("exited Pi observation %s/%s, preferred %s, channel %v, %v", status, reason, preferred, channel, err)
+	}
+	if replay := piAdmitFixture(t, store, admission); replay != nil {
+		t.Fatalf("exited Pi replay = %+v", replay.Session)
 	}
 }

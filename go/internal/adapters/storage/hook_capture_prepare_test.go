@@ -162,6 +162,58 @@ func TestIndependentCodexStopPreservesTheAdmittedTurn(t *testing.T) {
 	}
 }
 
+func TestAgyStopCaptureFencesRememberedModeBeforeEnqueue(t *testing.T) {
+	store, _, input := agyActiveCaptureFixture(t)
+	ctx := t.Context()
+	input.ObservedAtMs = uint64(time.Now().UnixMilli())
+	editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='agy-owner'")
+	input.Owner = core.ProcessIncarnation{PID: 99, StartIdentity: "agy-owner"}
+	input.Expected.Session.LaunchOwner = &input.Owner
+	refreshSelection := func() {
+		t.Helper()
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			input.CaptureSelectionFingerprint, err = tx.Bindings().ReadCaptureSelectionFingerprint(input.Expected.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuse := func() {
+		t.Helper()
+		before := noticeChanges(t, store)
+		if event, err := store.PrepareHookCapture(ctx, input); event != nil || err != nil {
+			t.Fatalf("refused Agy Stop prepared capture: %+v, %v", event, err)
+		}
+		requireNoNoticeWrites(t, store, before)
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='Invalid'")
+	refreshSelection()
+	refuse()
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
+	refreshSelection()
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='other-mode'")
+	refuse()
+	refreshSelection()
+	event, err := store.PrepareHookCapture(ctx, input)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted {
+		t.Fatalf("exact Agy Stop with non-default mode: %+v, %v", event, err)
+	}
+	// Native current_turn fences the binding and batch after enqueue. The
+	// final updates the current remembered state without restoring its mode.
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='settlement-mode'")
+	receipt, err := store.CommitCapture(ctx, *event)
+	if err != nil || receipt.Outcome != core.HookCaptureCommitted {
+		t.Fatalf("Agy Stop receipt = %+v, %v", receipt, err)
+	}
+	var mode, phase, final string
+	if err := store.db.QueryRowContext(ctx, `SELECT runtime_mode,json_extract(driver_state,'$.activity.state'),
+		(SELECT text FROM recent_responses) FROM identity_session_preferences`).Scan(&mode, &phase, &final); err != nil ||
+		mode != "settlement-mode" || phase != "idle" || final != input.Final.Text {
+		t.Fatalf("Agy Stop settled mode=%q, phase=%q, final=%q: %v", mode, phase, final, err)
+	}
+}
+
 func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 	store, _, input := agyActiveCaptureFixture(t)
 	input.ObservedAtMs = uint64(time.Now().UnixMilli())

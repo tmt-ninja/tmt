@@ -288,6 +288,12 @@ func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root,
 // (old, other or none), launch owner presence and plain program.
 func exitedLaunchRow(t *testing.T, ctx context.Context, root home.Root, oldSession string) string {
 	t.Helper()
+	return exitedLaunchRowOf(t, ctx, root, "direct", oldSession)
+}
+
+// exitedLaunchRowOf is exitedLaunchRow for the member with this canonical name.
+func exitedLaunchRowOf(t *testing.T, ctx context.Context, root home.Root, name, oldSession string) string {
+	t.Helper()
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +301,7 @@ func exitedLaunchRow(t *testing.T, ctx context.Context, root home.Root, oldSessi
 	defer store.Close()
 	row := "none"
 	if err := store.Read(ctx, func(tx ports.StoreTx) error {
-		identity, err := tx.Identities().FindByCanonicalName("direct")
+		identity, err := tx.Identities().FindByCanonicalName(name)
 		if err != nil || identity == nil {
 			return err
 		}

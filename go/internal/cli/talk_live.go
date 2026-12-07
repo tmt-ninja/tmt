@@ -655,6 +655,16 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if delivered == ports.DeliveryUncertain && target.Binding == nil && !handled {
 		return delivered, paneRouteFailure(report, delivered, err)
 	}
+	// Native talk_command.rs:536-551: an Inbox route whose host transport
+	// failed mid-input reports that DeliveryError with its stage too, with
+	// the inbox inspection and no delivery state.
+	var staged *delivery.StageError
+	if delivered == ports.DeliveryUncertain && target.Binding != nil && !handled && errors.As(err, &staged) {
+		failure := paneRouteFailure(report, delivered, err)
+		failure.Suggestion = fmt.Sprintf("Inspect with '%s result %s'. Do not resend solely because the observer ended.",
+			flavor.Binary, report.RequestID)
+		return delivered, failure
+	}
 	if delivered != ports.DeliveryNotStarted {
 		return delivered, nil
 	}

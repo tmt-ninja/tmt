@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -303,7 +304,8 @@ func TestSnapshotServerIDReadsBackCompletedInitialization(t *testing.T) {
 					return ports.Bounded{}, nil
 				}
 			})}
-			got, err := client.ensureServerID(ctx, socket, nil, true)
+			// The bind's entry and the pane snapshot share this rule.
+			got, err := client.EnsureServerID(ctx, socket)
 			if got != tc.want || (err == nil) != (tc.want != "") || tc.wantErr != nil && !errors.Is(err, tc.wantErr) || calls != tc.calls {
 				t.Fatalf("server identity = %q, %v, %d calls; want %q, %v, %d calls", got, err, calls, tc.want, tc.wantErr, tc.calls)
 			}
@@ -360,6 +362,40 @@ func TestBindingRowDistinguishesEmptyAndMalformedMarker(t *testing.T) {
 				t.Fatalf("parsed pane = %+v, ok = %v", pane, ok)
 			}
 		})
+	}
+}
+
+// Native tmux/binding.rs:85, :370 and metadata.rs:5 read pane metadata through
+// json_document::parse: a whole number written as a float or with an exponent
+// is that integer; a fraction or a value outside binary64 is no marker.
+func TestBindingMarkerReadsNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
+	marker := `{"name":"member","canonicalName":"member","identityId":"i","bindingId":"b","serverId":"s","panePid":10}`
+	plain := bindingMarker(`{"version":1,"globalIdentity":` + marker + `}`)
+	if plain == nil {
+		t.Fatal("plain marker refused")
+	}
+	for _, input := range []string{
+		`{"version":1.0,"globalIdentity":` + marker + `}`,
+		`{"version":1e0,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":1e1`, 1) + `}`,
+		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":10.0`, 1) + `}`,
+	} {
+		if got := bindingMarker(input); got == nil || *got != *plain {
+			t.Errorf("bindingMarker(%s) = %+v, want %+v", input, got, plain)
+		}
+	}
+	for _, input := range []string{
+		`{"version":1.5,"globalIdentity":` + marker + `}`,
+		`{"version":1e400,"globalIdentity":` + marker + `}`,
+		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":10.5`, 1) + `}`,
+		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":-1e1`, 1) + `}`,
+		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":9007199254740993`, 1) + `}`,
+		// Trailing text after the document is not hidden by the number pass.
+		`{"version":1.0,"globalIdentity":` + marker + `}!`,
+		`{"version":1.0,"globalIdentity":` + marker + `} tru`,
+	} {
+		if got := bindingMarker(input); got != nil {
+			t.Errorf("bindingMarker(%s) = %+v, want none", input, got)
+		}
 	}
 }
 
@@ -477,5 +513,116 @@ func TestFormatEqualEncodesLiteralHashes(t *testing.T) {
 		if got := formatEqual(tc.key, tc.value); got != tc.want {
 			t.Errorf("formatEqual(%q, %q) = %q, want %q", tc.key, tc.value, got, tc.want)
 		}
+	}
+}
+
+// TestScopedBindingRowsCarryPaneDetails pins ProbeBindingsWithPanes's one
+// query (native list_presence probe): linked appearances agree on the binding
+// half and the attached appearance's details win; invalid details drop the
+// details, never the probe; a disagreeing binding half proves nothing.
+func TestScopedBindingRowsCarryPaneDetails(t *testing.T) {
+	const socket, server = "/tmp/tmt-test/default", "11111111-1111-4111-8111-111111111111"
+	row := func(pane, pid, session, window, attached, active string) string {
+		// Plain values need no escaping in the tab-separated fields form.
+		return strings.Join([]string{socket, server, "42", "1700000000", pane, pid, "",
+			session, window, "claude", "/work space", active, attached, "0"}, "\t")
+	}
+	scope := map[string]bool{"%1": true, "%2": true}
+	text := row("%1", "100", "linked", "3", "0", "0") + "\n" + row("%1", "100", "main", "1", "1", "1") + "\n" +
+		row("%2", "200", "main", "2", "1", "0") + "\n"
+	probe, details := parseScopedBindingRows(text, socket, scope, true)
+	if probe.State != core.EndpointProbeLive || len(probe.Panes) != 2 || len(details) != 2 {
+		t.Fatalf("probe %+v details %+v", probe, details)
+	}
+	if got := details["%1"]; got.Session != "main" || got.Window != "1" || !got.Active || got.CurrentDir != "/work space" ||
+		got.Command != "claude" || got.PID != 100 || got.Pane.Server != socket {
+		t.Fatalf("linked pane details = %+v, want the attached main appearance", got)
+	}
+	plain, _ := parseScopedBindingRows(text, socket, scope, false)
+	if plain.State != core.EndpointProbeUnknown {
+		t.Fatalf("a plain parse of detail rows = %+v", plain)
+	}
+	invalid := row("%1", "100", "main", "x", "1", "1") + "\n"
+	if probe, details := parseScopedBindingRows(invalid, socket, scope, true); probe.State != core.EndpointProbeLive || details != nil {
+		t.Fatalf("invalid details: probe %+v details %+v", probe, details)
+	}
+	conflict := row("%1", "100", "main", "1", "1", "1") + "\n" + row("%1", "101", "linked", "3", "0", "0") + "\n"
+	if probe, details := parseScopedBindingRows(conflict, socket, scope, true); probe.State == core.EndpointProbeLive || details != nil {
+		t.Fatalf("conflicting binding halves: probe %+v details %+v", probe, details)
+	}
+}
+
+// Two first commands on one server (native ensure_server_id_on,
+// tmux/mod.rs:454-506): both read no ID, one set-only-if-unset wins, and the
+// loser adopts the winner's ID after its readback instead of failing the
+// command it serves (the bind of 'run --channel' in claude-channel.e2e's
+// 'direct dispatch to an opted-in session').
+func TestTwoFirstCommandsAgreeOnOneServerID(t *testing.T) {
+	const socket = "/private-test/first-use/s"
+	var mu sync.Mutex
+	option, sets, refused := "", 0, 0
+	// Bounded: a worker that fails before its first read must not leave its
+	// peer waiting for it.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	bothRead := make(chan struct{})
+	first := map[int]bool{}
+	client := func(n int) Client {
+		return Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			switch {
+			case slices.Contains(spec.Args, "show-options"):
+				mu.Lock()
+				value, initial := option, !first[n]
+				first[n] = true
+				if initial && len(first) == 2 {
+					close(bothRead)
+				}
+				mu.Unlock()
+				if initial {
+					// Neither sets before both have read no ID.
+					select {
+					case <-bothRead:
+					case <-ctx.Done():
+						return ports.Bounded{}, ctx.Err()
+					}
+				}
+				if value == "" {
+					return ports.Bounded{}, nil
+				}
+				return ports.Bounded{Stdout: []byte(value + "\n")}, nil
+			case slices.Contains(spec.Args, "set-option") && slices.Contains(spec.Args, "-o"):
+				mu.Lock()
+				defer mu.Unlock()
+				sets++
+				if option != "" {
+					refused++
+					return ports.Bounded{ExitCode: 1, Stderr: []byte("already set: " + ServerIDOption)}, nil
+				}
+				option = spec.Args[len(spec.Args)-1]
+				return ports.Bounded{}, nil
+			}
+			t.Errorf("unexpected tmux call %q", spec.Args)
+			return ports.Bounded{}, errors.New("unexpected")
+		})}
+	}
+	ids, errs := make([]string, 2), make([]error, 2)
+	var done sync.WaitGroup
+	for n := range 2 {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			ids[n], errs[n] = client(n).EnsureServerID(ctx, socket)
+			if errs[n] != nil {
+				// Release the peer at once instead of at the bound.
+				cancel()
+			}
+		}()
+	}
+	done.Wait()
+	if errs[0] != nil || errs[1] != nil || ids[0] != ids[1] || !serverID(ids[0]) || ids[0] != option {
+		t.Fatalf("server IDs = %q, %q (%v, %v), stored %q", ids[0], ids[1], errs[0], errs[1], option)
+	}
+	if sets != 2 || refused != 1 {
+		t.Fatalf("%d sets, %d refused: the race did not happen", sets, refused)
 	}
 }

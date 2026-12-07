@@ -187,7 +187,7 @@ func isDriverAdapterCommand(args []string) bool {
 	return err != nil || executable != ""
 }
 
-func (app application) execute(ctx context.Context, invocation invocation, stdout, stderr io.Writer) int {
+func (app application) execute(ctx context.Context, invocation invocation, stdout, stderr io.Writer) (status int) {
 	if invocation.path[0] == "upgrade" {
 		return app.runUpgrade(ctx, invocation, stdout, stderr)
 	}
@@ -288,6 +288,21 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	if invocation.path[0] == "providers" {
 		// Native main.rs dispatches ProvidersShow before every optional effect.
 		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
+	}
+	if hinted, drift := driverHintEligible(invocation), driftEligible(invocation); hinted || drift {
+		// Native main.rs:206-214: after the command's own effects, hook
+		// delivery and workspace refresh (the defers registered below run
+		// first). A Herdr pane without its driver gets the driver hint
+		// whatever the result, and it replaces the passive drift line;
+		// otherwise a successful human result may add one drift warning.
+		defer func() {
+			if hinted && presentDriverHint(root, stderr) {
+				return
+			}
+			if drift && status == 0 {
+				app.presentSkillDrift(root, userHome, stderr)
+			}
+		}()
 	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
 	app.caller.external = app.observeImplicitCaller(root)
@@ -464,6 +479,10 @@ func plainNativeRoot(path []string) bool {
 		return true
 	}
 	switch path[0] {
+	case "name":
+		// Native binding_command.rs resolves the caller before ConfigPaths
+		// discovery. runBinding activates this root after preflight.
+		return true
 	case "completion":
 		// Native completion_command::run only inspects the selected shell startup file.
 		return true

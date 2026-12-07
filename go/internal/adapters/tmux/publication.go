@@ -19,7 +19,10 @@ import (
 // EnsureServerID finds or initializes the Go server ID on an explicitly
 // selected socket. Read-only callers use ProbeBinding instead.
 func (c Client) EnsureServerID(ctx context.Context, socket string) (string, error) {
-	return c.ensureServerID(ctx, socket, nil, false)
+	// Native ensure_server_id_on (tmux/mod.rs:454-506): two first commands
+	// on a server can both read no ID; the set-only-if-unset that loses
+	// adopts the winner's ID after one valid readback.
+	return c.ensureServerID(ctx, socket, nil, true)
 }
 
 // EnsureServerIDForPane initializes identity only inside the observed server
@@ -99,7 +102,7 @@ func (c Client) LegacyBindingMarker(ctx context.Context, pane ports.PaneRef) (st
 		return "", errDiscovery
 	}
 	raw, err := c.readPaneMetadata(ctx, pane)
-	if err != nil || len(raw) > 8192 || !isLegacyBindingMarker(uniqueObject([]byte(raw))) {
+	if err != nil || len(raw) > 8192 || !isLegacyBindingMarker(paneMetadata(raw)) {
 		return "", err
 	}
 	return raw, nil
@@ -193,7 +196,7 @@ func (c Client) bindingDocumentForPublication(ctx context.Context, binding core.
 		if raw != prior.legacy {
 			return nil, "", nil
 		}
-		document := uniqueObject([]byte(raw))
+		document := paneMetadata(raw)
 		if !isLegacyBindingMarker(document) {
 			return nil, "", nil
 		}
@@ -201,7 +204,7 @@ func (c Client) bindingDocumentForPublication(ctx context.Context, binding core.
 	}
 	document := map[string]json.RawMessage{"version": json.RawMessage("1")}
 	if raw != "" {
-		document = uniqueObject([]byte(raw))
+		document = paneMetadata(raw)
 		var version uint64
 		if json.Unmarshal(document["version"], &version) != nil || version != 1 {
 			return nil, "", errors.New("invalid existing Go pane metadata")

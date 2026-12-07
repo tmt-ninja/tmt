@@ -249,13 +249,20 @@ func TestNoticeDigestHoldsReplyAndTimeoutIndependently(t *testing.T) {
 	}
 	in = optIntoRequestHold(holdRequest())
 	in.RequestID, in.AttemptID = "digest-held", "digest-held-attempt"
-	// The incoming hold returns before publishing any notification rights.
-	prepared, err = service.EnqueueWithNotifications(ctx, in, core.NotificationPolicy{DeadlineMs: 10_000, TimeoutMs: 1000})
+	// Native request/service.rs:380-393: the incoming hold stores the sender's
+	// notification inside the prepare transaction, always without a waiter,
+	// even when the caller meant to wait (digest-delivery.test.ts "queues
+	// ordinary talk without input or waiter": waiter_pid is null).
+	waiting := core.NotificationPolicy{DeadlineMs: 10_000, TimeoutMs: 1000,
+		Waiter: &core.ProcessIncarnation{PID: 4242, StartIdentity: "waiter-start"}}
+	prepared, err = service.EnqueueWithNotifications(ctx, in, waiting)
 	if err != nil || prepared.DigestUntilMs == nil {
 		t.Fatalf("Digest queue: %+v %v", prepared, err)
 	}
-	if notice, err := service.ReadNotification(ctx, in.RequestID); err != nil || notice != nil {
-		t.Fatalf("Digest queue enabled notice rights: %+v %v", notice, err)
+	notice, err := service.ReadNotification(ctx, in.RequestID)
+	if err != nil || notice == nil || notice.Policy.Waiter != nil || notice.Policy.DeadlineMs != 10_000 ||
+		notice.Policy.TimeoutMs != 1000 || notice.Reply != core.WakeNotAttempted || notice.Timeout != core.WakeNotAttempted {
+		t.Fatalf("a Digest-held request keeps one waiterless notification: %+v %v", notice, err)
 	}
 }
 
