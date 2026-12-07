@@ -2290,6 +2290,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native 3. All three come from where recoverTalkRuntime and
   observeTalkRuntimeOffline probe; one design that makes them exact is
   to be scoped with core-codex.
+- [ ] Talk resolution edges (core-opus, open; from go-2's review).
+  A listed pane that is there but not Active (its marker missing or
+  another binding's) is left to the send-time checks; native reconciles
+  it at preparation and answers NAME_NOT_FOUND before storing. For an
+  error that is not a tmux command failure (a process observation in
+  the listing), `recipientEndpointFailure` prints the fixed endpoint
+  sentence with the Restore access suggestion; native prints that
+  error's own text.
 - [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
   (core-opus, open). The pair logs both arms' lists and holds them to
   list-panes, display-message and show-options; the commit after its

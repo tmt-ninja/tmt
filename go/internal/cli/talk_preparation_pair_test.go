@@ -98,6 +98,10 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 				return result
 			}
 			caller := newPane(home)
+			// The traced talks are not the first CLI commands to name the
+			// home server as their caller's: this one is, so a first-use
+			// write of that server's identity is not in any traced row.
+			run(launcher.path, home, caller, "whoami", "--json")
 			bind := func(server *tmuxtest.Server, name string) string {
 				t.Helper()
 				pane := newPane(server)
@@ -175,6 +179,8 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			}
 			begin()
 			var stdout, stderr bytes.Buffer
+			// A process the test signals cannot use clitest.RunSpec;
+			// clitest.Start is the guarded form for one (tick_entry_test.go).
 			waiting := exec.CommandContext(t.Context(), implementation.path, "talk", "Able", "ready row", "--delay", "30s", "--json")
 			waiting.Dir, waiting.Env, waiting.Stdout, waiting.Stderr = world, environment(home, caller), &stdout, &stderr
 			waiting.WaitDelay = 5 * time.Second
@@ -188,7 +194,26 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 					_ = waiting.Wait()
 				}
 			}()
-			waitForPrivateFake(t, t.Context(), func() (bool, error) { return verified("able") != "2100", nil })
+			// The touch proves resolution ran, not that the process waits in
+			// its delay. No event marks the delay, so the signal is sent once
+			// the process has also issued no tmux command for a while: the
+			// trace has kept its size across 25 polls after the touch.
+			size, quiet := int64(-1), 0
+			waitForPrivateFake(t, t.Context(), func() (bool, error) {
+				if verified("able") == "2100" {
+					return false, nil
+				}
+				info, err := os.Stat(trace)
+				if err != nil {
+					return false, err
+				}
+				if info.Size() != size {
+					size, quiet = info.Size(), 0
+					return false, nil
+				}
+				quiet++
+				return quiet >= 25, nil
+			})
 			if err := waiting.Process.Signal(os.Interrupt); err != nil {
 				t.Fatal(err)
 			}
@@ -219,6 +244,9 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 					restored = true
 					if err := os.Rename(hidden, remote.Socket); err != nil {
 						t.Error(err)
+						// Never leave this test's own server running out
+						// of the cleanup's reach.
+						tmuxtest.Existing(t, hidden).Run("kill-server")
 					}
 				}
 			}
@@ -251,7 +279,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			stored := attempts() != before
 			if native {
 				// Queued exactly like a gone pane.
-				want := strings.NewReplacer("Quill", "Rook", "quill", "rook").Replace(rows["pane gone"])
+				want := strings.NewReplacer("Quill", "Rook", "quill", "rook", "<remote>", "<dead>").Replace(rows["pane gone"])
 				if rows["dead server, stale socket"] != want || !stored {
 					t.Errorf("native dead server (stored %t):\n%s\nwant its gone-pane document:\n%s", stored, rows["dead server, stale socket"], want)
 				}
