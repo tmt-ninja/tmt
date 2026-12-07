@@ -6,6 +6,11 @@
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
 # runs it only when asked (macos: true), which the lead does for integration
 # heads; member branches dispatch without it.
+#
+# Demand rules (12-07, #6938): a dispatch replaces an older dispatch still
+# running on the same branch unless that one was started with keep_running,
+# and Colab parity runs by default only on poc/go and lead/integration-*
+# heads; a member branch that changes what Colab reaches asks for it.
 name: go
 on:
   push:
@@ -20,6 +25,21 @@ on:
         description: Also run the test job on macOS (integration heads only)
         type: boolean
         default: false
+      colab:
+        description: 'Colab parity: auto runs it on poc/go and lead/integration-* heads only'
+        type: choice
+        options: [auto, 'yes', 'no']
+        default: auto
+      keep_running:
+        description: Keep this run when a newer dispatch starts on the same branch
+        type: boolean
+        default: false
+
+# Pushes never cancel each other here (dist has its own group below). A
+# dispatch shares one group per branch, so the newer one cancels the older.
+concurrency:
+  group: go-${{ github.ref }}-${{ (github.event_name != 'workflow_dispatch' || inputs.keep_running) && github.run_id || 'dispatch' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -66,6 +86,10 @@ jobs:
           go vet -tags nativecompat,trial ./...
           sh scripts/check-schema-copy.sh
           node --test scripts/colab-parity-identities.test.mjs
+          # A selection row listed twice makes the exact-count check want its
+          # case twice; two branches adding the same row merge without a conflict.
+          dup=$(grep -E '^ +\("test/' ../.github/workflows/go.yml | sed 's/^ *//; s/,$//' | sort | uniq -d)
+          test -z "$dup" || { echo "duplicated TypeScript selection rows:"; echo "$dup"; exit 1; }
           echo "check: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: tmux
         run: |
@@ -234,6 +258,19 @@ jobs:
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: pair evidence
+        # A passing pair prints nothing without -v, so the rows it logs (tmux
+        # command lists, timings, both arms' documents) are missing from a green
+        # run. The pairs listed in test/parity/pair-evidence.txt run once more,
+        # verbosely and one package at a time. Every listed name must still
+        # match a test, and a failure here fails the job like any other.
+        if: ${{ !cancelled() }}
+        run: |
+          start=$(date +%s)
+          trap 'echo "pair evidence: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
+          sh scripts/pair-evidence.sh test/parity/pair-evidence.txt
       - name: trial build tests
         # The binary Ben runs on his native root before merge (-tags
         # nativecompat,trial): its tag-only and flavor.Trial branches, which
@@ -599,7 +636,6 @@ jobs:
                   ("test/native/storage-denial.test.ts", "[ 'notes', 'path', '--identity', …(2) ]: names the denied directory without changing bytes or modes, then recovers"),
                   ("test/native/storage-denial.test.ts", "[ 'room', 'ls', '--json' ]: names the denied directory without changing bytes or modes, then recovers"),
                   ("test/native/storage-denial.test.ts", "[ 'room', 'send', 'Review', …(4) ]: names the denied directory without changing bytes or modes, then recovers"),
-                  ("test/native/storage-denial.test.ts", "[ 'api' ]: names the denied directory without changing bytes or modes, then recovers"),
                   ("test/native/storage-denial.test.ts", "[ 'api' ]: names the denied directory without changing bytes or modes, then recovers"),
                   ("test/native/storage-denial.test.ts", "capabilities discovery remains independent of denied storage"),
                   ("test/native/storage-denial.test.ts", "storage.root discovery remains independent of denied storage"),
@@ -1646,7 +1682,8 @@ jobs:
     # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
     # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
     # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
-    if: github.event_name == 'workflow_dispatch'
+    # Demand rule: by default only poc/go and lead/integration-* heads run it.
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     strategy:
@@ -1817,7 +1854,7 @@ jobs:
           if-no-files-found: warn
 
   colab-parity:
-    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
     needs: colab-parity-leg
     runs-on: ubuntu-24.04
     timeout-minutes: 5
