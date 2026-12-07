@@ -479,17 +479,16 @@ func exactResumeWaitStatus(state *os.ProcessState, waited error) (uint32, bool) 
 // ownedChildIsForeground is native run.rs:868-900 for a launch without a
 // channel lease: child_evidence is the owned child's own observation unless
 // an npm launcher owner proves a foreground behind it, so a Claude, Codex or
-// Agy foreground is admitted as the owned child, never identified by its
-// process name (an exec-style wrapper keeps another name). A resumed Agy is
-// owned this way on tmux only.
+// Agy foreground, fresh or resumed, is admitted as the exact owned child
+// (spawned pid and start identity), never identified by its process name
+// (an exec-style wrapper keeps another name). A resumed Agy is owned this
+// way on tmux only.
 func ownedChildIsForeground(intent hookLaunchIntent, leased, npm bool) bool {
 	if leased || npm {
 		return false
 	}
 	switch intent.Driver {
-	case core.DriverClaude:
-		return intent.Resume == nil
-	case core.DriverCodex:
+	case core.DriverClaude, core.DriverCodex:
 		return true
 	case core.DriverAgy:
 		return intent.Resume == nil || intent.Expected.Server.Host == "tmux"
