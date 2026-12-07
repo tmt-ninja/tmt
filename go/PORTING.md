@@ -2924,11 +2924,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     pairs pin the note, empty provider output, and unchanged activity,
     forms, batches, receipts and finals. A forged owner writes no note.
   - [x] Match later managed PreInvocation refusals before context rendering.
-    The private tmux and PTY fixtures pin NotCurrent for a missing remembered
-    session or a different session under Agy. A different remembered harness
-    leaves the admitted launch diagnostic empty, as observed on the native
-    arm of run 47761590862. All three cases keep the binding and capture
-    state and return empty provider context.
+    The private tmux and PTY fixtures start with a clear admitted diagnostic
+    and wait for a fresh result for each missing session, different session,
+    and different harness. Native records `input/not_admitted` with
+    `stopped:unknown:not_current` (provider_hook_command.rs:2606-2662,
+    session_learning.rs:404-433). All three cases preserve the binding and
+    capture state and return empty provider context.
   - [x] Later launch-owned Agy PreInvocation accepts a valid remembered mode
     and preserves it through the exact binding and preference CAS, as native
     (`provider_hook_command.rs:2605-2620,2982-2987`,

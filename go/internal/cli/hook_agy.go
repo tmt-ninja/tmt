@@ -1209,12 +1209,9 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 	if err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.Binding, binding) {
 		return hookReport{}
 	}
-	// The native pair leaves an admitted launch's diagnostic alone when
-	// the remembered harness belongs to another provider.
-	if remembered != nil && remembered.Driver != core.DriverAgy {
-		return hookReport{}
-	}
-	if remembered == nil || remembered.ProviderSession != event.Session {
+	// Native observe_bound_main_event_with refuses mismatched remembered
+	// harnesses and sessions before rendering or admitting activity.
+	if remembered == nil || remembered.Driver != core.DriverAgy || remembered.ProviderSession != event.Session {
 		if launch != nil && event.Invocation > 1 {
 			recordAgyMainEventNote(ctx, root, *launch, false)
 		}

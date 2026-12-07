@@ -2828,7 +2828,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		t.Fatalf("named promptless output or capture = %q %s", promptless, captures())
 	}
 	working := rawState(true)
-	assertManagedAgyRememberedPromptRefusals(t, ctx, db, "not_admitted", callback, func() string {
+	assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, func() string {
 		return rawState(false) + captures()
 	})
 	if out := normalize(callback("later-context")); out != promptless || rawState(true) != working {
@@ -3299,12 +3299,13 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	callback := func(stage string) string {
 		t.Helper()
+		send(stage)
+		out := read(stage)
 		// Repeated stages must wait for their own atomically published output.
-		if err := os.Remove(filepath.Join(fixture, stage)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(filepath.Join(fixture, stage)); err != nil {
 			t.Fatal(err)
 		}
-		send(stage)
-		return read(stage)
+		return out
 	}
 	assertRefusal := func(stage string) {
 		t.Helper()
@@ -3502,7 +3503,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				WHERE request_id='req_22222222-2222-4222-8222-222222222222'`)
 			const laterRequest = "req_55555555-5555-4555-8555-555555555555"
 			seedIncoming("44444444-4444-4444-8444-444444444444", laterRequest, "ignored", 2)
-			assertManagedAgyRememberedPromptRefusals(t, ctx, db, "in_progress", callback, snapshot)
+			assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, snapshot)
 			noOp := normalize(callback("later-context"))
 			if noOp != next || rawState() != working || snapshot() != running {
 				t.Fatalf("later Working callback changed state or context: %q %s", noOp, snapshot())
@@ -4032,7 +4033,7 @@ func managedAgyLaterPromptWithMode(t *testing.T, ctx context.Context, db *sql.DB
 	return out
 }
 
-func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context, db *sql.DB, reason string,
+func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context, db *sql.DB,
 	callback func(string) string, state func() string,
 ) {
 	t.Helper()
@@ -4065,29 +4066,37 @@ func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context,
 	if err := db.QueryRowContext(ctx, "SELECT step,reason,detail FROM launch_observations").Scan(&priorStep, &priorReason, &priorDetail); err != nil {
 		t.Fatal(err)
 	}
-	notCurrent := fmt.Sprintf(`["admitted","input",%q,"stopped:unknown:not_current"]`, reason)
+	readDiagnostic := func() string {
+		t.Helper()
+		var diagnostic string
+		if err := db.QueryRowContext(ctx, "SELECT json_array(status,step,reason,detail) FROM launch_observations").Scan(&diagnostic); err != nil {
+			t.Fatal(err)
+		}
+		return diagnostic
+	}
 	for _, test := range []struct {
 		name       string
 		preference string
-		diagnostic string
 	}{
-		{"different session", "provider_session_id='other-session'", notCurrent},
+		{"different session", "provider_session_id='other-session'"},
 		{"missing session", "remembered_harness=NULL,runtime_mode=NULL,provider_session_id=NULL," +
-			"driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL", notCurrent},
-		{"different harness", "remembered_harness='claude'", `["admitted",null,null,null]`},
+			"driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL"},
+		{"different harness", "remembered_harness='claude'"},
 	} {
 		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+		if got := readDiagnostic(); got != `["admitted",null,null,null]` {
+			t.Fatalf("%s: expected clean admitted launch before PreInvocation, got %s", test.name, got)
+		}
 		write("UPDATE identity_session_preferences SET " + test.preference)
 		before := readRows()
 		if got := callback("later-context"); got != "{}" || readRows() != before {
 			t.Fatalf("%s: later PreInvocation returned %q or changed the binding, preferences or capture rows", test.name, got)
 		}
-		var diagnostic string
-		if err := db.QueryRowContext(ctx, "SELECT json_array(status,step,reason,detail) FROM launch_observations").Scan(&diagnostic); err != nil {
-			t.Fatal(err)
-		}
-		if diagnostic != test.diagnostic {
-			t.Errorf("%s: later PreInvocation diagnostic = %s, want %s", test.name, diagnostic, test.diagnostic)
+		// Native Learning::note defaults to input/not_admitted when the
+		// admitted observation did not already have a diagnostic.
+		const want = `["admitted","input","not_admitted","stopped:unknown:not_current"]`
+		if got := readDiagnostic(); got != want {
+			t.Errorf("%s: later PreInvocation diagnostic = %s, want %s", test.name, got, want)
 		}
 		write(`UPDATE identity_session_preferences SET remembered_harness='agy',runtime_mode='default',
 			provider_session_id='agy-fixture-session',driver_state=?,driver_state_version=?,stale_at_ms=?,resume_pending_at_ms=?`,
