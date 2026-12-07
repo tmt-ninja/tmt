@@ -151,7 +151,7 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	if err != nil {
 		return plan, err
 	}
-	plan.DataExists = info.IsDir()
+	plan.DataExists = nativeDataDirectoryExists(root.Dir)
 	if !purge {
 		return plan, nil
 	}
@@ -218,6 +218,15 @@ func (p *NativeUninstallPlan) planSharedIntegrations(root home.Root, userHome st
 	}
 	p.skills = len(removal.removed) != 0 || len(removal.kept) != 0
 	return nil
+}
+
+// nativeDataDirectoryExists is native's data_exists (uninstall_command.rs
+// :222, Path::is_dir): a link to a directory counts, so the note and the
+// closing hint about the data are shown for it. Deleting is another matter:
+// --purge still refuses anything that is not a real directory.
+func nativeDataDirectoryExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func pathContains(parent, child string) bool {

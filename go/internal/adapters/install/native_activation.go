@@ -103,6 +103,9 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 	if legacyCaller {
 		confirm = current.ConfirmActive
 		finalize = func() error { return finalizeNativeMove(current.receipt.Prefix) }
+	} else if flavor.NativeCompatible && !flavor.Trial {
+		// The trial build refuses every upgrade before it reaches a publish.
+		confirm, finalize = nativePublishLinks(current.receipt.Prefix, confirm)
 	}
 	if err := confirm(); err != nil {
 		return NativeActivation{}, err
@@ -144,6 +147,23 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 		}
 	}
 	return result, err
+}
+
+// nativePublishLinks gives the ordinary publish native's command links
+// (publication.rs check_links before activation, ensure_links after it, on
+// every publish): a foreign command file refuses before anything is
+// activated; afterwards a missing link is created and one that still names
+// the former installation is retargeted, then bin is synced. Only the merged
+// build that can upgrade: the isolated flavor owns one link and no former
+// installation, and the trial build never publishes.
+func nativePublishLinks(prefix string, confirm func() error) (check, finalize func() error) {
+	check = func() error {
+		if err := confirm(); err != nil {
+			return err
+		}
+		return checkNativeInspectionLinks(prefix, true)
+	}
+	return check, func() error { return finalizeNativeMove(prefix) }
 }
 
 func nativePredecessorRetention(current NativeInstallation) nativeReleaseRetention {
@@ -254,13 +274,13 @@ func verifyNativeReleaseDirectory(parent *os.Root, path, id string, verify func(
 func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File, current NativeInstallation,
 	next release.NativeInstalledVersion, evidence release.NativeReleaseEvidence, files map[string][]byte,
 	observe func(release.NativeProgress), confirm, finalize func() error, retention nativeReleaseRetention) (NativeActivation, error) {
-	return publishNativePayloadWithReceipt(ctx, root, directory, next, files, nil, func(id string) (nativeInstallReceipt, error) {
+	return publishNativePayloadWithReceipt(ctx, root, directory, next, files, func(id string) (nativeInstallReceipt, error) {
 		return stagedNativeReceipt(current, next, id, evidence)
 	}, observe, confirm, finalize, retention)
 }
 
 func publishNativePayloadWithReceipt(ctx context.Context, root *os.Root, directory *os.File, next release.NativeInstalledVersion,
-	files map[string][]byte, executableFiles map[string]bool, makeReceipt func(string) (nativeInstallReceipt, error),
+	files map[string][]byte, makeReceipt func(string) (nativeInstallReceipt, error),
 	observe func(release.NativeProgress), confirm, finalize func() error, retention nativeReleaseRetention) (NativeActivation, error) {
 	var receipt nativeInstallReceipt
 	write := func(stage *os.Root, id string) error {
@@ -280,9 +300,9 @@ func publishNativePayloadWithReceipt(ctx context.Context, root *os.Root, directo
 			case "tmt-driver-herdr":
 				mode = 0755
 			case "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt":
-				if executableFiles[name] {
-					mode = 0755
-				}
+				// Native publishes every file but the executable and its
+				// companions 0644, whatever the archive's mode bits say
+				// (publication.rs :381-407).
 			default:
 				return errors.New("Unknown staged native release file.")
 			}

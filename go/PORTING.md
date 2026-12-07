@@ -7257,6 +7257,45 @@ both runtimes after receiving sync was added.
   literal: the binding mutation documents, `x show` detail, `x ack` all,
   `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
   nested order below the top level of the matched ones.
+- [ ] Command links on an ordinary upgrade (go-4; found by the install-area
+  sweep). Native finalizes EVERY publish with `ensure_links`
+  (`native_install/publication.rs` :262-312) and checks the links before
+  activating (:234-259): a missing `tmt` or `tmux-team` link is created,
+  one that still names the former installation is retargeted, bin is
+  synced, and a foreign command file refuses before anything is activated.
+  Go repaired links only in the layout move, the legacy handoff, the
+  unchanged-release handoff and the offline and PR activation; the ordinary
+  `publishNativeRelease` had no finalize, so a deleted link stayed deleted
+  after an upgrade. It now uses `nativePublishLinks` (the inspection check
+  with the confirm, `finalizeNativeMove` after activation) in the merged
+  build; the trial build never publishes and the isolated flavor owns one
+  link. Unit `TestOrdinaryPublishRepairsCommandLinksAsNative` (seven
+  shapes on a private prefix). Limit: a `tmt` link that names the former
+  installation while `lib/tmt` is current is still refused earlier, by the
+  installation reader, where native would retarget it.
+  Same head: the three text files of a CLI release are written 0644
+  whatever the archive's mode bits say, as native does (:381-407); both
+  sides' later verification only requires the executable bit on
+  executables, so nothing depended on 0755. `uninstall` shows its data
+  note and closing hint for a data directory that is a link to a
+  directory, as native's `data_exists` does (`uninstall_command.rs` :222;
+  unit `TestUninstallDataNoteFollowsALinkToADirectory`); `--purge` still
+  refuses the link. Open until a run is green.
+  Open, no work: on a failed product verification native has written the
+  release directory without `receipt.json` and no `.current-<id>` pointer;
+  Go has written the receipt and created the pointer before it verifies.
+  Both remove what they created; they differ only in what a crash at that
+  moment leaves (Go: one more pointer file to clean).
+  Labelled divergence for the final gap review (Ben decides): `uninstall
+  --purge` of something that is not TMT's data directory is refused by Go
+  before anything is removed; native removes hooks, skills, products and
+  the setup record first and stops at the data with the same sentence. Go
+  also refuses a regular file or a dangling link there, which native
+  skips silently. Go-only refusals, unchanged: "Installation prefix must
+  be a real directory.", "The uninstall prefix does not own the selected
+  managed release.", "The data directory overlaps the managed release.",
+  "The data directory changed after planning.", "The selected data
+  directory is outside the uninstall scope.".
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
