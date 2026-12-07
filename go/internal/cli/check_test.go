@@ -162,6 +162,82 @@ func TestDirectCheckInitializesTmuxServerIdentityMatchesNative(t *testing.T) {
 	}
 }
 
+func TestDirectCheckOutsideTmuxPreservesCLocaleCaptureMatchesNative(t *testing.T) {
+	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if goCLI.err != nil {
+		t.Fatal(goCLI.err)
+	}
+	for _, impl := range []struct{ name, path string }{
+		{"Go", goCLI.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+	} {
+		t.Run(impl.name, func(t *testing.T) {
+			if impl.name == "Rust" && (impl.path == "" || !flavor.NativeCompatible) {
+				t.Skip("nativecompat oracle not configured")
+			}
+			const marker = "UTF-8: 日本語 café 🦀"
+			server := tmuxtest.Start(t)
+			pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
+				"/bin/sh", "-c", `printf '%s\n' "$1"; read -r ignored`, "fixture", marker))
+			var screen string
+			waitForPrivateFake(t, t.Context(), func() (bool, error) {
+				screen = server.Run("-u", "capture-pane", "-p", "-t", pane)
+				return strings.HasPrefix(screen, marker+"\n"), nil
+			})
+
+			world := t.TempDir()
+			root := storagetest.Seed(t, filepath.Join(world, "state"))
+			nativeRoot, goRoot := filepath.Join(world, "unused-native"), root.Dir
+			if flavor.NativeCompatible {
+				nativeRoot, goRoot = root.Dir, filepath.Join(world, "unused-go")
+			}
+			tmuxPath, err := exec.LookPath("tmux")
+			if err != nil || !filepath.IsAbs(tmuxPath) {
+				t.Fatalf("private fixture tmux executable = %q: %v", tmuxPath, err)
+			}
+			bin := filepath.Join(world, "bin")
+			if err := os.Mkdir(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// Every wrapper call reaches only the asserted private server,
+			// including the first lookup without a CLI socket selector.
+			const wrapper = `#!/bin/sh
+utf8=
+if [ "${1-}" = -u ]; then utf8=-u; shift; fi
+if [ "${1-}" = -S ]; then
+    [ "${2-}" = "$FIXTURE_SOCKET" ] || exit 91
+    shift 2
+fi
+case "${1-}" in ''|-*) exit 92 ;; esac
+exec "$FIXTURE_TMUX" ${utf8:+-u} -S "$FIXTURE_SOCKET" "$@"
+`
+			if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(wrapper), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			runCheck := func(target string, wantStatus int, want []byte) {
+				t.Helper()
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: impl.path, Args: []string{"check", target, "0", "--json"}, Dir: world,
+					Timeout: 8 * time.Second, MaxOut: 16 << 10, MaxStderr: 4096,
+					Env: []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+						"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot, "PATH=" + bin + ":" + clitest.ToolPath,
+						"FIXTURE_TMUX=" + tmuxPath, "FIXTURE_SOCKET=" + server.Socket, "LANG=C", "LC_ALL=C"},
+				})
+				if err != nil || result.Truncated || result.ExitCode != wantStatus || len(result.Stderr) != 0 ||
+					!bytes.Equal(result.Stdout, want) {
+					t.Fatalf("check %q: exit=%d stdout=%q stderr=%q (%v), want exit=%d stdout=%q",
+						target, result.ExitCode, result.Stdout, result.Stderr, err, wantStatus, want)
+				}
+			}
+			want, err := json.Marshal(checkReport{Target: pane, Pane: pane, Lines: 0, Output: screen})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runCheck(pane, 0, append(want, '\n'))
+			runCheck("%999999", 3, []byte(`{"error":{"code":"PANE_NOT_FOUND","message":"Pane target '%999999' was not found."}}`+"\n"))
+		})
+	}
+}
+
 func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "private.sock")
@@ -174,7 +250,9 @@ func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 		{name: "exact pane with no caller pane", target: target, tmux: valid, wantCapture: true},
 		{name: "exact pane with malformed caller pane", target: target, tmux: valid, callerPane: "stale", wantCapture: true},
 		{name: "exact pane with different caller pane", target: target, tmux: valid, callerPane: "%9", wantCapture: true},
-		{name: "exact pane with no socket locator", target: target, callerPane: "%9"},
+		{name: "exact pane with no caller context", target: target, wantCapture: true},
+		{name: "exact pane with only a caller pane", target: target, callerPane: "%9", wantCapture: true},
+		{name: "indexed pane without a socket locator", target: "0.1", callerPane: "%9"},
 		{name: "exact pane with malformed socket locator", target: target, tmux: socket + ",bad,0", callerPane: "%9"},
 		{name: "indexed pane with complete locator", target: "0.1", tmux: valid, callerPane: "%9", wantCapture: true},
 		{name: "indexed pane with no caller pane", target: "0.1", tmux: valid},
@@ -185,10 +263,17 @@ func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 			client := tmux.Client{Path: filepath.Join(root, "fake-tmux"),
 				Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 					if reply, ok := directCheckSnapshotReply(spec, socket, target); ok {
+						if spec.Path != "/bin/ps" && !slices.Equal(spec.Args[:3], []string{"-u", "-S", socket}) {
+							t.Fatalf("snapshot was not pinned to the selected socket: %q", spec.Args)
+						}
 						return reply, nil
 					}
 					lookups++
-					want := []string{"-u", "-S", socket, "display-message", "-p", "-t", tc.target}
+					want := []string{"-u"}
+					if tc.tmux != "" {
+						want = append(want, "-S", socket)
+					}
+					want = append(want, "display-message", "-p", "-t", tc.target)
 					if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) {
 						t.Fatalf("lookup did not use the selected socket and target: %q", spec.Args)
 					}

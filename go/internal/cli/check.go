@@ -369,10 +369,13 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 	}
 	raw, _ := app.caller.lookup("TMUX")
 	socket, _, _, ok := parseTmuxClaim(raw)
-	if !ok {
+	exactPane := validCallerPane(core.TargetText(target))
+	// With no caller socket, an explicit %id may use the read-only default
+	// lookup. ResolvePane pins all later operations to the observed socket.
+	if !ok && (raw != "" || !exactPane) {
 		return callerPaneMissing()
 	}
-	if !validCallerPane(core.TargetText(target)) {
+	if !exactPane {
 		paneID, _ := app.caller.lookup("TMUX_PANE")
 		if !validCallerPane(paneID) {
 			return callerPaneMissing()
