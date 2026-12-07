@@ -67,9 +67,7 @@ func codexPaneEvidence(ctx context.Context, runner ports.Process, root home.Root
 			if err != nil || record == nil {
 				if id == binding {
 					// Native codex/pane.rs :67-68.
-					return result, &EvidenceError{Fault: ChannelInvalidRecord, Path: recordPath, Detail: fmt.Sprintf(
-						"Record %q belongs to this binding. Verify pane %q on server %q no longer runs the original foreground or owned app-server before removing only that named stale record. Recovery pastes nothing.",
-						recordPath, pane.PaneID, pane.ServerID)}
+					return result, codexOwnRecordInvalid(recordPath, pane)
 				}
 				result.Skipped = append(result.Skipped, recordPath)
 				continue
@@ -107,6 +105,14 @@ func codexPaneEvidence(ctx context.Context, runner ports.Process, root home.Root
 		}
 	}
 	return result, unknown
+}
+
+// codexOwnRecordInvalid is native codex/pane.rs :67-68: the unreadable
+// record of the pane's own binding.
+func codexOwnRecordInvalid(path string, pane paneRecord) *EvidenceError {
+	return &EvidenceError{Fault: ChannelInvalidRecord, Path: path, Detail: fmt.Sprintf(
+		"Record %q belongs to this binding. Verify pane %q on server %q no longer runs the original foreground or owned app-server before removing only that named stale record. Recovery pastes nothing.",
+		path, pane.PaneID, pane.ServerID)}
 }
 
 // codexUnverified carries native codex/record.rs recovery (:556-582) as the
