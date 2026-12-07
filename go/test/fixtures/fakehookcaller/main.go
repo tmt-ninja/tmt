@@ -38,15 +38,8 @@ func run() error {
 	// hand-started provider has no launch scope and only its own session
 	// markers; Claude names itself in CLAUDE_PID.
 	env := make([]string, 0, len(os.Environ())+1)
-	// TMT_HOOK_CALLER_LAUNCHED is the same provider started by `run`: it keeps
-	// the launch environment its launcher gave it, as a launched provider does.
-	launched := os.Getenv("TMT_HOOK_CALLER_LAUNCHED") == "1"
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
-		if launched {
-			env = append(env, kv)
-			continue
-		}
 		if key == "TMT_LAUNCH_OBSERVATION" || key == "TMT_GO_HOOK_LAUNCH" || strings.HasPrefix(key, "CLAUDE") ||
 			strings.HasPrefix(key, "CODEX_") || strings.HasPrefix(key, "PI_") {
 			continue

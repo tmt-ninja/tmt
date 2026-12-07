@@ -12,4 +12,4 @@
 ./internal/cli TestConfigReadNumberFormsOnBothArms
 ./internal/cli TestIsolatedUninstallLeavesNativeIntegrations
 ./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover
-./internal/cli TestForegroundUsageSampleBeforeStopMatchesNative
+./internal/cli TestHandRunStopRecordsUsageMatchesNative
