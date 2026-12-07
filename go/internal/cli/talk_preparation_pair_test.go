@@ -142,7 +142,11 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 				return value
 			}
 			// Vale's binding records a running runtime: its pane's own shell,
-			// which stays alive. No provider is launched for it.
+			// which stays alive. No provider is launched for it. This is a
+			// forged state no real bind produces: it gives recovery and the
+			// second status read something to check, not a real provider.
+			// The start identity is the one Go's observer computes, written
+			// for both arms.
 			var shell int
 			if _, err := fmt.Sscanf(strings.TrimSpace(remote.Run("display-message", "-p", "-t", recorded, "#{pane_pid}")), "%d", &shell); err != nil {
 				t.Fatal(err)
@@ -188,20 +192,26 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 				// list-panes reads one pane; an unfiltered one is the
 				// workspace capture of the server the command runs in.
 				var reads []string
-				for i, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-					if line == "" {
-						continue
-					}
+				lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+				if len(data) == 0 {
+					lines = nil
+				}
+				if len(lines) != len(issued) {
+					t.Fatalf("%s: %d traced lines name %d commands", row, len(lines), len(issued))
+				}
+				roles := map[string]string{home.Socket: "caller", remote.Socket: "recipient", dead.Socket: "dead"}
+				for i, line := range lines {
 					words := strings.Fields(line)
-					server := "another server"
+					// The wrapper lets a call without -S through only for
+					// the server TMUX names, which is the caller's.
+					server := "caller"
 					for j, word := range words[:len(words)-1] {
-						if role, known := map[string]string{home.Socket: "caller", remote.Socket: "recipient", dead.Socket: "dead"}[words[j+1]]; word == "-S" && known {
-							server = role
+						if word == "-S" {
+							if server = roles[words[j+1]]; server == "" {
+								server = "another server"
+							}
 							break
 						}
-					}
-					if i >= len(issued) {
-						t.Fatalf("%s: trace line %d names no command: %q", row, i, line)
 					}
 					kind := issued[i]
 					if kind == "list-panes" {
