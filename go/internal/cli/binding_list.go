@@ -1041,10 +1041,12 @@ func (r bindingListReport) Human(w io.Writer) error {
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	mark := p.mark()
-	address, cwd := "-", ""
+	// Native binding_command/presentation.rs:418-422: a present address takes
+	// its driver's token, a missing one stays a dimmed "-".
+	address, cwd, addressToken := "-", "", clistyle.TokenDim
 	if p.address != nil && p.driver != nil {
 		_, id, _ := strings.Cut(*p.address, ":")
-		address = clistyle.Address(*p.driver, id)
+		address, addressToken = clistyle.Address(*p.driver, id), driverToken(string(*p.driver))
 	}
 	if p.pane != nil {
 		cwd = clistyle.HomePath(p.pane.CWD, userHome)
@@ -1052,7 +1054,7 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	cells := []clistyle.Cell{
 		{Text: mark.Glyph(clistyle.CurrentGlyphs()), Token: mark.Token()},
 		{Text: string(p.identity.Name)},
-		{Text: address, Token: clistyle.TokenDim},
+		{Text: address, Token: addressToken},
 		{Text: cwd},
 	}
 	switch {
