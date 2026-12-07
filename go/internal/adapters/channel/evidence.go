@@ -122,20 +122,11 @@ func ClaudePaneEvidence(ctx context.Context, runner ports.Process, root home.Roo
 					return found, nil
 				case runtime.Gone:
 				default:
-					// Native claude/channel.rs :799-806.
-					return found, &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
-						"Process %d of this pane's enrollment could not be observed. Retry; `%s` shows what the enrollment recorded.",
-						entry.process.PID, inspectCommand(stem))}
+					return found, claudeUnobserved(path, stem, entry.process.PID)
 				}
 			}
 			if !record.foregroundRecorded() {
-				// Native claude/channel.rs :811-822: nothing proves the agent
-				// the launcher may have started is gone.
-				return found, &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
-					"A `%s run --channel` launch in pane %s on the tmux server at %s ended before it recorded its agent process, so that agent cannot be proven gone. "+
-						"After confirming that no agent started by launch owner %d (started %s) still runs in that pane, recover its enrollment with: %s. Nothing is pasted until then.",
-					flavor.Binary, record.Pane.PaneID, record.Pane.SocketPath, record.LaunchOwner.PID, record.LaunchOwner.Start,
-					recoverCommand(stem, record.Generation))}
+				return found, claudeLaunchUnproven(path, stem, *record)
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
@@ -146,6 +137,24 @@ func ClaudePaneEvidence(ctx context.Context, runner ports.Process, root home.Roo
 		}
 	}
 	return unknown()
+}
+
+// claudeUnobserved is native claude/channel.rs :799-806.
+func claudeUnobserved(path, stem string, pid uint64) *EvidenceError {
+	return &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
+		"Process %d of this pane's enrollment could not be observed. Retry; `%s` shows what the enrollment recorded.",
+		pid, inspectCommand(stem))}
+}
+
+// claudeLaunchUnproven is native claude/channel.rs :811-822: the launcher
+// died before it recorded the foreground, so nothing proves that the agent
+// it may have started is gone.
+func claudeLaunchUnproven(path, stem string, record claudeRecord) *EvidenceError {
+	return &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
+		"A `%s run --channel` launch in pane %s on the tmux server at %s ended before it recorded its agent process, so that agent cannot be proven gone. "+
+			"After confirming that no agent started by launch owner %d (started %s) still runs in that pane, recover its enrollment with: %s. Nothing is pasted until then.",
+		flavor.Binary, record.Pane.PaneID, record.Pane.SocketPath, record.LaunchOwner.PID, record.LaunchOwner.Start,
+		recoverCommand(stem, record.Generation))}
 }
 
 func recordPath(root home.Root, binding string) string {

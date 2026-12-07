@@ -2236,6 +2236,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   0, "offline": true, recipient_recovery as the suggestion), where Go
   refuses with unverified_delivery; that pair row returns with this
   item, and unverified_delivery has no both-arm row until then.
+- [ ] Channel evidence detail edges (open, low). The details are native's
+  texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
+  native uses {:?}: they agree for ordinary paths and IDs, not for
+  control characters. Native's manual-removal guidance has a second form
+  for a path that is not UTF-8, which Go does not print.
   Native delivery::status (delivery.rs :340-392) answers NotAgent for a
   present binding with a plain program on every host, and talk refuses
   before storing a request (preparation.rs :62-66, not_agent :468-479).
