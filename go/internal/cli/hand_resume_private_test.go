@@ -31,7 +31,8 @@ import (
 // whole transcript, every step's stdout and stderr and the binding row, when
 // the Go runtime misses the fact the TypeScript row asserts, or differs from
 // native where native is available. Cases are enabled as their root lands:
-// B-this (R1) and R-resumed-first (R2) now; A, C, D and E wait for R3 and R4.
+// B-this (R1), R-resumed-first and C-pane-process (R2) now; A, D and E wait
+// for R3 and R4.
 const (
 	probeOldSession = "11111111-1111-4111-8111-111111111111"
 	probeNewSession = "22222222-2222-4222-8222-222222222222"
@@ -39,11 +40,11 @@ const (
 
 func TestHandResumeMatchesNative(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
-		scenarios := []string{"B-this", "R-resumed-first"}
+		scenarios := []string{"B-this", "R-resumed-first", "C-pane-process"}
 		if provider == "codex" {
 			// B-this needs a Codex rollout database this fixture does not
 			// make; the TypeScript rows cover it on both arms.
-			scenarios = []string{"R-resumed-first"}
+			scenarios = []string{"R-resumed-first", "C-pane-process"}
 		}
 		for _, scenario := range scenarios {
 			t.Run(provider+"/"+scenario, func(t *testing.T) {
@@ -71,9 +72,11 @@ func TestHandResumeMatchesNative(t *testing.T) {
 					// transition, so a first SessionStart with source "resume"
 					// is observed, running and resumed.
 					"R-resumed-first": "first=observed:old,state:running,transition:resumed listed=resume:old,unbound:false",
-					"C-pane-process":  "listed=resume:none,unbound:true",
-					"D-stopped":       "first=observed:old listed=resume:old,unbound:true refusal=previous_session_unknown",
-					"E-other-driver":  "listed=resume:old,unbound:true",
+					// refused_start (provider_hook_command.rs:2089-2112): the
+					// pane's own process is never adopted, and the reason is recorded.
+					"C-pane-process": "listed=resume:none,unbound:true refusal=pane_process",
+					"D-stopped":      "first=observed:old listed=resume:old,unbound:true refusal=previous_session_unknown",
+					"E-other-driver": "listed=resume:old,unbound:true",
 				}[scenario]
 				if facts != want {
 					t.Errorf("Go %s/%s\n got: %s\nwant: %s\n%s", provider, scenario, facts, want, transcript)
@@ -293,7 +296,8 @@ IFS= read -r keep
 		publishFixtureFile(t, gate, nil)
 		step(first, start(probeNewSession, "resume"))
 		facts = "listed=" + ls(first)
-		row()
+		_, refusal, _ := row()
+		facts += " refusal=" + refusal
 	case "R-resumed-first":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
 		step(first, start(probeOldSession, "resume"))

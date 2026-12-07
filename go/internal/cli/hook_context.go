@@ -565,6 +565,21 @@ func (app application) independentResumedFirstKey(ctx context.Context, root home
 			*declined = true
 			return hookReport{}
 		}
+		// Native refused_start runs on the stored state before the admission
+		// (provider_hook_command.rs:1783-1806, :2089-2102): another recorded
+		// driver, or the pane's own process, is refused and the reason is
+		// recorded under the same fence. No key means no previous process.
+		if reason, refused := callerStartRefusal(ctx, current, driver, runtime, livenessUnknown); refused {
+			binding := *current.PriorBinding
+			_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+				_, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+					Expected: binding, Fence: current.Fence, Driver: driver, ProviderSession: session,
+					Refusal: &reason, ObservedAtMs: hookNowMs(),
+				})
+				return err
+			})
+			return app.hookFailed(string(driver), nil, false)
+		}
 		return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
 			core.LaunchTransitionResumed)
 	}
