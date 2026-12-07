@@ -1523,6 +1523,15 @@ jobs:
             exit 1
           fi
           base="$RUNNER_TEMP/colab-parity"
+          evidence="$GITHUB_WORKSPACE/go/scripts/colab-parity-identities.mjs"
+          mkdir -p "$base"
+          if ! PLAYWRIGHT_JSON_OUTPUT_FILE="$base/discovery.json" \
+            env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
+            --list --forbid-only --reporter=json > "$base/discovery.log" 2>&1 ||
+            ! node "$evidence" plan "$base/discovery.json" ${{ matrix.shard }} > "$base/identity-plan.json"; then
+            echo "Could not establish the exact Colab acceptance inventory." >&2
+            exit 1
+          fi
           rows="| Arm | Passed | Failed | Flaky | Skipped |"$'\n'"| --- | ---: | ---: | ---: | ---: |"
           failed=0
           for arm in native go; do
@@ -1532,6 +1541,7 @@ jobs:
             private="$base/$arm/colab-acceptance-private"
             mkdir -p "$private"
             echo "Running the $arm arm from $dir"
+            printf '{"state":"running"}\n' > "$private/execution.json" || exit 1
             # Browser stderr (DEBUG=pw:browser) can carry capability URLs, so it
             # stays in the private file; the public log gets the other URL-free stderr lines
             # and only URL-free crash signatures (#7402).
@@ -1539,6 +1549,11 @@ jobs:
               env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
               --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}" 2> "$private/stderr.log" \
               && status=0 || status=$?
+            if ! printf '{"state":"completed","exitCode":%s}\n' "$status" > "$private/execution.tmp" ||
+              ! mv "$private/execution.tmp" "$private/execution.json"; then
+              echo "$arm arm could not record its terminal status." >&2
+              failed=1
+            fi
             grep -v -e 'pw:browser' -e '://' "$private/stderr.log" >&2 || true
             grep -i -E 'received signal|out of memory|oom|target crashed|renderer.*(gone|crash)|page crashed' "$private/stderr.log" \
               | sed -E 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]]*#<url>#g' | head -20 | sed "s/^/#7402 $arm browser: /" || true
@@ -1546,6 +1561,12 @@ jobs:
             rows+=$'\n'"| $arm | $row |"
             (cd "$GITHUB_WORKSPACE" && RUNNER_TEMP="$base/$arm" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" \
               node typescript/scripts/colab-acceptance-report.mjs) || echo "$arm report unavailable"
+            proof="$base/reports/$arm-identity-proof.json"
+            if node "$evidence" verify "$base/identity-plan.json" "$private/results.json" "$private/execution.json" > "$proof.tmp"; then
+              mv "$proof.tmp" "$proof" || failed=1
+            else
+              failed=1
+            fi
             if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
             # #7402 memory evidence per arm: this job's cgroup limit and running
             # peak, host memory, and any kernel OOM kill (no page content).
