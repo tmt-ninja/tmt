@@ -684,8 +684,11 @@ func prepareClaudeStopCapture(ctx context.Context, store ports.CaptureStore, cap
 
 // turnEndFollowUp is native observe_turn's CaptureFollowUp for a Claude or
 // Codex turn end (provider_hook_command.rs:537-541): the usage follow-up
-// and the payload's transcript when usage is on, and nothing of either
-// otherwise. These turn ends queue no learning.
+// and the payload's transcript when usage is on. Native sets the transcript
+// unconditionally (:539); dropping it without usage is Go's own
+// normalisation, the one storage applies to the stored event
+// (prepareCaptureEvent). These turn ends queue no learning; if one ever
+// does, the transcript has to come back.
 func turnEndFollowUp(usage bool, transcript *string) core.HookCaptureFollowUp {
 	if !usage {
 		return core.HookCaptureFollowUp{}

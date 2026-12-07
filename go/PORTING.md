@@ -3126,7 +3126,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] The independent Stop's queue-unavailable branch closes its direct
     writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
     follows a successful direct capture with the usage follow-up
-    (`provider_hook_command.rs:603-624`).
+    (`provider_hook_command.rs:603-624`). The owned turn ends have the same
+    gap (go-2): `publishPreparedProviderCaptureWithFailure` runs a follow-up
+    after a direct commit only for Agy (`cli/hook_capture_publish.go:27-33`),
+    so a Claude or Codex turn end settled directly drops its usage silently.
   - [ ] Route of a turn end with no follow-up, older than the usage port
     (seen in seat run 47906141008): native commits it directly and queues
     nothing (`provider_hook_command.rs:586-600`); Go publishes it through
