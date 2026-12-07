@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 type LayoutRestoreResult struct {
@@ -627,7 +628,7 @@ func restoreDirectory(cwd string) string {
 		}
 		path = parent
 	}
-	if home, ok := os.LookupEnv("HOME"); ok && isDirectory(home) {
+	if home, ok := invoke.LookupEnv("HOME"); ok && isDirectory(home) {
 		return home
 	}
 	return "/"
