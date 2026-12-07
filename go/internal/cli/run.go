@@ -536,7 +536,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
-	if plan.binding.autoNamed && entry.ownsCreation {
+	if retiresFailedAutoLaunch(plan.binding.autoNamed, entry) {
 		created := entry
 		plan.retireFailedAuto = func(ctx context.Context) error { return bindings.retireFailedAutoLaunch(ctx, created) }
 	}
@@ -590,4 +590,11 @@ func (app application) captureCallerWorkspace(ctx context.Context, root home.Roo
 func launchStorageFailure(root home.Root, err error) *output.Failure {
 	return storageAccessFailure(root, err, "No command was launched.",
 		bindingFailure("IDENTITY_ERROR", "Could not access launch identity state.", 1))
+}
+
+// retiresFailedAutoLaunch is native run.rs:832 'auto_named && bound.created':
+// a failed spawn retires the automatic identity only when this run inserted
+// it (BindResult.created), never one a repeated automatic bind resolved.
+func retiresFailedAutoLaunch(autoNamed bool, entry bindingEntry) bool {
+	return autoNamed && entry.identityCreated
 }

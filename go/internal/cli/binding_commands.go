@@ -569,12 +569,13 @@ type bindingEntry struct {
 	identity *core.Identity
 	binding  *core.Binding
 	// ownsCreation: this bind passed the preflight, so a failure after it
-	// must settle what native's creation left (settleCreation), and a failed
-	// automatic launch retires it. It is true for a repeated bind too, so it
-	// is NOT native BindResult.created; that is identityCreated.
+	// must settle what native's creation left (settleCreation). It is true
+	// for a repeated bind too, so it is NOT native BindResult.created; that
+	// is identityCreated.
 	ownsCreation bool
 	// identityCreated is native BindResult.created: this bind inserted the
-	// identity row (reserveBinding). Only the outcome hint reads it.
+	// identity row (reserveBinding). The outcome hint and a failed automatic
+	// launch's retirement (run.rs:832) read it.
 	identityCreated bool
 }
 

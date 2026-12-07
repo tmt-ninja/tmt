@@ -53,3 +53,23 @@ func TestBindingSuccessHintsOnlyAnInsertedIdentity(t *testing.T) {
 		t.Fatalf("an inserted identity is not hinted: %+v", report.created)
 	}
 }
+
+// TestFailedAutoLaunchRetiresOnlyAnInsertedIdentity is native run.rs:832:
+// an automatic bind that resolved an existing identity (past the preflight,
+// nothing inserted) is not retired by a later spawn failure.
+func TestFailedAutoLaunchRetiresOnlyAnInsertedIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		autoNamed bool
+		entry     bindingEntry
+		want      bool
+	}{
+		{"inserted automatic", true, bindingEntry{ownsCreation: true, identityCreated: true}, true},
+		{"resolved automatic", true, bindingEntry{ownsCreation: true}, false},
+		{"inserted named", false, bindingEntry{ownsCreation: true, identityCreated: true}, false},
+	} {
+		if got := retiresFailedAutoLaunch(tc.autoNamed, tc.entry); got != tc.want {
+			t.Errorf("%s = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
