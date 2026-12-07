@@ -94,7 +94,10 @@ func (s *publicationStore) admitPeriod(nowMs uint64) (bool, error) {
 	data, err := readBoundedWorkspaceFile(s.directory, captureAttemptFile, 2048, errCaptureAttempt)
 	if err == nil {
 		var previous periodAttempt
-		if json.Unmarshal(data, &previous, json.RejectUnknownMembers(true)) != nil ||
+		// Native admit_period reads the stamp as an editable document
+		// (capture.rs:118), like admitCapture.
+		data, err = editableDocument(data, errCaptureAttempt)
+		if err != nil || json.Unmarshal(data, &previous, json.RejectUnknownMembers(true)) != nil ||
 			previous.Version != 1 || previous.AttemptedMs == nil || !core.ValidJSSafeInteger(*previous.AttemptedMs) {
 			return false, errCaptureAttempt
 		}
