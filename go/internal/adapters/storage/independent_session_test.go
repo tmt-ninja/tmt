@@ -132,6 +132,22 @@ func TestCommitIndependentSessionFencesStartTurnoverAndRefusal(t *testing.T) {
 	}
 }
 
+func TestIndependentCompactionPreservesCountersAndTurn(t *testing.T) {
+	const model = `"model":"gpt-5"`
+	const activity = `"activity":{"session":"sess","pid":42,"start":"birth","state":"idle","turn":null,"sinceMs":1,"lastActivityMs":2}`
+	const consumption = `"consumption":{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":2,"complete":true,"gap":false}}`
+	before := &core.ResumeDriverState{Version: 5, JSON: `{` + model + `,` + activity + `,` +
+		`"usage":{"tokens":1,"observedAtMs":2},"observed":{"model":"gpt-5","observedAtMs":1},` + consumption + `}`}
+	got, version, err := independentCompactionDocument(before, ports.IndependentSessionCommit{ObservedAtMs: 3})
+	want := `{` + model + `,` + activity + `,` + consumption + `}`
+	if err != nil || got == nil || *got != want || version == nil || *version != 4 {
+		t.Fatalf("compacted document = %v version %v error %v; want %s version 4", got, version, err, want)
+	}
+	if got, version, err = independentCompactionDocument(nil, ports.IndependentSessionCommit{}); got != nil || version != nil || err != nil {
+		t.Fatalf("absent prior state produced a document: %v %v %v", got, version, err)
+	}
+}
+
 // Native refused_start (provider_hook_command.rs:2097-2106) and admit: Claude
 // starting in a plain program's own process is admitted; the same commit
 // clears the plain program, keeps that process's launch owner, remembers the
