@@ -3184,12 +3184,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     runs the shared fake Claude under `run` and compares the stored
     activity and forms after each hook (the fake's new `payload <name>`
     step sends a payload the test wrote).
-  - [ ] Open (not this row's code): an independent Claude hook's caller
-    observation issues `display-message` and `list-panes` in native and
-    `list-panes` alone in Go, for a start, a prompt and every activity event
-    (run 47897581687, the pair's logged lists); the first start differs in
-    kind too (native `set-option`, Go `if-shell` and a second
-    `show-options`). The pair compares only whether a hook reached tmux.
+  - Recorded count difference in Go's favour, for the final gap review
+    (lead, 2026-12-08: nothing to port, no command added): per independent
+    Claude hook event (a start, a prompt, an approval, a finished tool
+    while Waiting) native issues 2 tmux commands and Go 1, for the same
+    facts. Native proves the caller pane with `display-message -p -t
+    <TMUX_PANE>` reading pane id, socket path and server pid against `TMUX`
+    (`tmux/caller.rs` resolve `:82-131`), then lists the binding. Go's one
+    scoped `list-panes` (`adapters/tmux/binding.go` bindingFormat `:42`)
+    carries those three with the binding row, and `cli/caller.go`
+    matchesProbe `:296-306` refuses in the same cases (run 47897581687,
+    the pair's logged lists; the pair compares whether a hook reached tmux).
+    - [ ] Open, untested: native runs that `display-message` on the
+      inherited server and compares `socket_path`; Go passes `-S` with the
+      socket from `TMUX`. A `TMUX` whose socket path is a symlink of the
+      server's own path has not been compared.
+    - The first start differs in kind at the same count (6 and 6): after
+      the caller proof it is the pane badge of a committed start. Native
+      `pane_badge.rs` refresh `:12-55`, `tmux/binding.rs`
+      update_binding_cosmetics_until `:456-534` lists the pane and writes
+      `@tmt.badge` with a plain `set-option`; Go
+      `adapters/tmux/badge.go` updateBindingBadge `:40-67` reads the
+      marker with `show-options` and writes under `if-shell` only while the
+      marker is still this binding's. That guarded write is the pane-badge
+      divergence already on the list for Ben (#6938, comment 7476460130).
   - [ ] Open: a repeated envelope member outside the eight the typed
     decoder knows is accepted by both arms; not paired.
 - [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
@@ -3218,10 +3236,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] The independent Stop's queue-unavailable branch closes its direct
     writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
     follows a successful direct capture with the usage follow-up
-    (`provider_hook_command.rs:603-624`).
-  - [ ] The launched Claude and Codex turn ends (`prepareClaudeStopCapture`,
-    `prepareCodexTerminalCapture`) do not set the follow-up yet; next commit
-    once the pair shows the independent path green.
+    (`provider_hook_command.rs:603-624`). The owned turn ends have the same
+    gap (go-2): `publishPreparedProviderCaptureWithFailure` runs a follow-up
+    after a direct commit only for Agy (`cli/hook_capture_publish.go:27-33`),
+    so a Claude or Codex turn end settled directly drops its usage silently.
+  - [ ] Route of a turn end with no follow-up, older than the usage port
+    (seen in seat run 47906141008): native commits it directly and queues
+    nothing (`provider_hook_command.rs:586-600`); Go publishes it through
+    the hook queue, so a no-consent Claude Stop showed one queued write on
+    Go and none on native. The event carries no follow-up
+    (`TestTurnEndFollowUpCarriesUsageOnlyWithConsent`); the route itself is
+    unread and has to be held against the queue-count rule.
+  - First run declared (go-3, 12-08): usage-hooks `records claude usage only
+    for the remembered conversation` is selected; it also asserts the
+    consumption record, which this port did not touch, so a red there names
+    the next gap rather than this one.
+  - Written, proof owed: the launched Claude and Codex turn ends set the
+    same follow-up for a full, uninterrupted turn end (`recordClaudeStop`,
+    `commitCodexActivity`); the before-digest capture does not, as native
+    `TurnMode::BeforeDigest` (:538).
+    Pair for the launched Claude turn end, first run declared:
+    `TestLaunchedClaudeStopRecordsUsageMatchesNative` (a Claude started
+    through `run` with the compiled fake, consent and no consent, both arms).
+    The launched Codex turn end has no pair: the compiled Codex fake has no
+    step that sends a Stop with a transcript path of the test's choosing.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
@@ -5082,6 +5120,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   candidate comparisons cover Bash and Zsh. The interactive missing-product
   offer is tracked below; managed receipt guidance is under
   CLI-40.
+  - [ ] The Zsh half has never passed in hosted CI. The runner had no
+    `/bin/zsh`, so it skipped unseen until the pairs step listed its skips;
+    with zsh installed (run 47914940039) all six cases end
+    `context deadline exceeded` after the helper's 8 s with empty stdout and
+    stderr, on the native arm, which runs first, so the Go arm did not run:
+    the zsh driver hangs with either binary untested, and it is not yet a
+    Go/native difference. `compinit` waiting on a question is suspected, not
+    verified. Until the driver is fixed the runner has no zsh and
+    `test/parity/pair-skip-allow.txt` lists that one skip.
 - [x] Isolated installation fences. Slice 1 requires a disjoint explicit
   extension writer prefix in default builds and rejects canonical overlap
   with the native prefix. Isolated self-upgrade keeps its own release
@@ -7331,6 +7378,25 @@ both runtimes after receiving sync was added.
   literal: the binding mutation documents, `x show` detail, `x ack` all,
   `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
   nested order below the top level of the matched ones.
+- [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
+  area, findings without work yet (go-4, read only, nothing run).
+  One text differs: native `native_install/hosted_tree.rs` :22 refuses a
+  hosted path on a product without a hosted tree with "This product
+  carries no hosted tree."; Go collects `dist-hosted/` paths only for
+  colab (`install/extension_receipt.go` :598), so the same input ends as
+  another refusal. Reached only by a foreign archive.
+  Nine refusals are in Go production with native's text and in no Go
+  test, no TypeScript case and no native test by text (grep of the texts
+  and of shorter fragments): "Unexpected hosted archive path.",
+  "Conflicting hosted archive paths.", "Hosted archive entry or notices
+  are missing.", "A release carries too many agent skills.", "A bundled
+  skill path is both a file and a directory." (`extension_receipt.go`
+  :601-640); "Use a non-empty --dir without a provider or all."
+  (`install/guidance.go` :71); "Unknown agent: " (`install/providers.go`
+  :89); "This provider does not support lifecycle setup."
+  (`install/setup_plan.go` :184); "Provider settings changed after
+  planning; run uninstall again." (`install/native_uninstall_hooks.go`
+  :164). They become unit rows later.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

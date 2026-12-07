@@ -52,6 +52,14 @@ func IsCommandFailure(err error) bool {
 	return errors.As(err, &exit) || errors.As(err, &failure)
 }
 
+// IsInterruptedProbe reports a tmux probe whose bounded execution failed.
+// Native aborts its probe group on timeout, output limit, I/O failure or
+// unconfirmed cleanup (process.rs:385–399).
+func IsInterruptedProbe(err error) bool {
+	var failure *commandFailure
+	return errors.As(err, &failure) && !errors.Is(failure, process.ErrChildNotStarted)
+}
+
 func (c Client) run(ctx context.Context, socket string, limit int, input []byte, args ...string) (string, error) {
 	if !validSocket(socket) {
 		return "", errors.New("tmux socket must be an explicit absolute path")
