@@ -171,10 +171,15 @@ func storageSize(bytes, walBytes uint64) string {
 	return size + " and a " + clistyle.FormatBytes(walBytes) + " log"
 }
 
+// storageReportFailure is native storage_command.rs run's failure.
+func storageReportFailure(err error) *output.Failure {
+	return bindingFailure("STORAGE_REPORT_FAILED", fmt.Sprintf("Could not read the local stores: %v.", err), 1)
+}
+
 func runStorage(ctx context.Context, root home.Root) output.Report {
 	f, err := storage.InspectFootprint(ctx, root)
 	if err != nil {
-		return bindingFailure("STORAGE_REPORT_FAILED", fmt.Sprintf("Could not read the local stores: %v.", err), 1)
+		return storageReportFailure(err)
 	}
 	return storageReport{footprint: f}
 }

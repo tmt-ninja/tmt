@@ -28,7 +28,7 @@ func TestCodexChannelRequiresConfigBeforeLaunchingAnything(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	if _, failure := prepareRun(t.Context(), root, inv, runCallerHosts{}, providerconfig.Config{}); failure == nil || failure.Code != "CHANNEL_DISABLED" {
+	if failure := requireLaunchSettings(root, inv); failure == nil || failure.Code != "CHANNEL_DISABLED" {
 		t.Fatalf("channel disabled: %v", failure)
 	}
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {

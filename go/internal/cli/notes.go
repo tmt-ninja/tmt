@@ -31,13 +31,18 @@ func (r notesPathReport) Human(w io.Writer) error {
 	return err
 }
 
-func (app application) runNotes(ctx context.Context, root home.Root, inv invocation) output.Report {
+func (app application) runNotes(ctx context.Context, source commandRoot, inv invocation) output.Report {
 	// The parser refuses a missing subcommand (clap MissingSubcommand).
+	// Native notes_command.rs:34-36 requires the identity, then discovers.
 	selected, failure := app.caller.selectIdentity(ctx, inv)
 	if failure != nil {
 		return failure
 	}
-	unavailable := bindingFailure("NOTES_IO_ERROR", "Could not initialize the saved identity notes file.", 1)
+	root, failure := source.discover()
+	if failure != nil {
+		return failure
+	}
+	unavailable := notesUnavailable()
 	return withIdentityStoreError(ctx, root, app.store, func(err error) *output.Failure {
 		return storageAccessFailure(root, err, "No notes file was initialized.", unavailable)
 	}, func(store ports.Store) output.Report {
@@ -248,4 +253,9 @@ func invalidUTF8Subpart(data []byte) int {
 		size++
 	}
 	return size
+}
+
+// notesUnavailable is native notes_command.rs notes_failure.
+func notesUnavailable() *output.Failure {
+	return bindingFailure("NOTES_IO_ERROR", "Could not initialize the saved identity notes file.", 1)
 }

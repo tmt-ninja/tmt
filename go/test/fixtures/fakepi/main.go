@@ -48,7 +48,13 @@ func run() error {
 	defer cancel()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	for _, name := range []string{"forged", "startup", "stop"} {
+	steps := []string{"forged", "startup", "stop"}
+	// Opt in with TMT_PI_FIXTURE_TURN to run one prompt and its settled turn
+	// end after the startup, as the managed extension reports them.
+	if os.Getenv("TMT_PI_FIXTURE_TURN") != "" {
+		steps = []string{"forged", "startup", "prompt", "settled", "stop"}
+	}
+	for _, name := range steps {
 		for {
 			if _, err := os.Stat(filepath.Join(root, name)); err == nil {
 				break
@@ -69,6 +75,12 @@ func run() error {
 			}
 		}
 		start := map[string]any{"event": "session_start", "session_id": session, "reason": "startup", "startup_ready": true}
+		switch name {
+		case "prompt":
+			start = map[string]any{"event": "before_agent_start", "session_id": session, "prompt": "an ordinary prompt"}
+		case "settled":
+			start = map[string]any{"event": "agent_settled", "session_id": session, "aborted": false, "final_text": "the answer"}
+		}
 		if model := os.Getenv("TMT_PI_FIXTURE_MODEL"); model != "" {
 			start["model"] = model
 		}

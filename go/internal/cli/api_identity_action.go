@@ -167,7 +167,15 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 	defer cancel()
 	active := false
 	if binding != nil {
-		evidence := lifecycleBindingEvidence(ctx, root, binder, identity, *binding)
+		var evidence core.BindingEvidence
+		if binding.Server.Host == "pty" {
+			// Native remove_entry evaluates the host snapshot even when its
+			// verified supervisor reports no marker.
+			probe, _ := pty.SnapshotMember(ctx, root, *binding)
+			evidence, _ = core.EvaluateBinding(identity, binding, probe)
+		} else {
+			evidence = lifecycleBindingEvidence(ctx, root, binder, identity, *binding)
+		}
 		active = evidence == core.BindingActive
 		switch {
 		case evidence == core.BindingUnknown: // native agent_ended
@@ -208,11 +216,11 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 		_ = host.ClearExternalBinding(cleanupCtx, root, process.Runner{}, *binding)
 	}
 	// Native close_kept_terminal: the member's extra terminals, then
-	// host::close_removed_member for any removed binding (advisory).
+	// host::close_removed_member for a binding observed active (advisory).
 	if left := pty.CloseOwnedAuxiliaries(cleanupCtx, root, identity.ID); len(left) != 0 {
 		result.TerminalsLeft = left
 	}
-	if binding != nil && binding.Server.Host == "pty" {
+	if active && binding.Server.Host == "pty" {
 		_ = pty.CloseRemovedMember(cleanupCtx, root, *binding)
 	}
 	result.Outcome = "removed"

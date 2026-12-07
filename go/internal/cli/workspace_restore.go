@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -177,7 +178,8 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	}
 	var executable string
 	if !inv.has("layout-only") {
-		executable, err = os.Executable()
+		// Native workspace_restore_command.rs execute: core_executable::selected.
+		executable, err = invoke.CoreExecutable()
 		if err != nil {
 			return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 		}

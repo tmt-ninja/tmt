@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -325,6 +326,72 @@ func TestDigestWorkerClosesBeforeEncodingFreshHandoff(t *testing.T) {
 			if closes != 1 || (err != nil) != (tc.wantStderr != "") || readErr != nil ||
 				stderr.String() != tc.wantStderr || string(got) != tc.wantStdout {
 				t.Fatalf("closes = %d, stdout = %q, stderr = %q, errors = %v, %v", closes, got, stderr.String(), err, readErr)
+			}
+		})
+	}
+}
+
+func TestCodexDigestWorkerPhaseOrder(t *testing.T) {
+	openFailure := errors.New("private open failure")
+	hostFailure := hookDigestRefusal("launch:host")
+	captureFailure := hookDigestRefusal("capture_failed")
+	for _, tc := range []struct {
+		name, phases, refusal        string
+		captureErr, openErr, hostErr error
+		missingStore, noCapture      bool
+	}{
+		{name: "capture failure wins", captureErr: captureFailure, openErr: openFailure, hostErr: hostFailure,
+			phases: "capture", refusal: "capture_failed"},
+		{name: "open error wins", openErr: openFailure, hostErr: hostFailure,
+			phases: "capture,open", refusal: "worker:open:error"},
+		{name: "open busy wins", openErr: &storage.BusyError{}, hostErr: hostFailure,
+			phases: "capture,open", refusal: "worker:open:busy"},
+		{name: "nil store skips host", missingStore: true, hostErr: hostFailure, phases: "capture,open"},
+		{name: "host failure after open closes store", hostErr: hostFailure,
+			phases: "capture,open,host,close", refusal: "launch:host"},
+		{name: "successful claim receives opened store and observed host", phases: "capture,open,host,claim,close"},
+		{name: "no setup observer", noCapture: true, phases: "open,host,claim,close"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var phases []string
+			store := &struct{ hookDigestStore }{}
+			host := runtime.CodexDigestHostEvidence{Kind: runtime.CodexDigestHostIndependent, PID: 42}
+			var capture func() error
+			if !tc.noCapture {
+				capture = func() error {
+					phases = append(phases, "capture")
+					return tc.captureErr
+				}
+			}
+			err := prepareCodexDigestWorker(capture,
+				func() (hookDigestStore, func() error, error) {
+					phases = append(phases, "open")
+					if tc.openErr != nil || tc.missingStore {
+						return nil, nil, tc.openErr
+					}
+					return store, func() error {
+						phases = append(phases, "close")
+						return nil
+					}, nil
+				},
+				func() (runtime.CodexDigestHostEvidence, error) {
+					phases = append(phases, "host")
+					return host, tc.hostErr
+				},
+				func(gotStore hookDigestStore, closeStore func() error, gotHost runtime.CodexDigestHostEvidence) error {
+					phases = append(phases, "claim")
+					if gotStore != store || closeStore == nil || gotHost != host {
+						t.Fatal("claim did not receive the opened store, closer and observed host")
+					}
+					return nil
+				},
+			)
+			var stderr bytes.Buffer
+			if err != nil {
+				reportDigestWorkerFailure(&stderr, err)
+			}
+			if strings.Join(phases, ",") != tc.phases || (err != nil) != (tc.refusal != "") || stderr.String() != tc.refusal {
+				t.Fatalf("phases = %v, refusal = %q, error = %v; want %s and %q", phases, stderr.String(), err, tc.phases, tc.refusal)
 			}
 		})
 	}

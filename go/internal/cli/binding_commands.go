@@ -87,6 +87,18 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	case "add", "name", "mv", "rm":
 		cli.targets = host.ReadExternalApprovals(root).Targets()
 	}
+	// Native binding_command.rs:206, :221: caller-scoped binding commands
+	// refuse a shared runtime host before reading the inherited pane.
+	if inv.path[0] == "ls" && inv.has("here") || inv.path[0] == "whoami" {
+		if failure := requireIndependentHost(ctx, ""); failure != nil {
+			return failure
+		}
+	}
+	if inv.path[0] == "name" && len(inv.operands) > 0 {
+		if failure := requireIndependentHost(ctx, inv.operands[0]); failure != nil {
+			return failure
+		}
+	}
 	if inv.path[0] == "ls" && inv.has("here") {
 		var failure *output.Failure
 		// Native labeled_caller_pane on the caller's host: an approved
@@ -542,6 +554,9 @@ func (b bindingCLI) recordedProbe(ctx context.Context, recorded core.Binding) co
 type bindingEntry struct {
 	identity *core.Identity
 	binding  *core.Binding
+	// created reports that this bind created the identity (native
+	// bound.created), as opposed to resolving an existing one.
+	created bool
 }
 
 func readBindingEntry(tx ports.StoreTx, selector string, targets core.HostTargets) (bindingEntry, error) {

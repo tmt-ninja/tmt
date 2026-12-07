@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -21,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 const ProtocolVersion = 1
@@ -38,6 +40,8 @@ var supported = versionRange{ProtocolVersion, ProtocolVersion}
 type Fault struct {
 	Code       string             `json:"code"`
 	Message    string             `json:"message"`
+	Reason     string             `json:"reason,omitempty"`
+	Fix        string             `json:"fix,omitempty"`
 	Supported  *versionRange      `json:"supported,omitempty"`
 	Current    map[string]*string `json:"current,omitempty"`
 	Signalled  *bool              `json:"signalled,omitempty"`
@@ -121,9 +125,17 @@ type Server struct {
 	DispatchDelivery DispatchDelivery
 	SendNow          SendNowExecution
 	IdentityAction   IdentityActionExecution
+	// Discover, when set, resolves the root lazily like native
+	// api_command.rs:59-89: the server's own Root and executions are unused,
+	// and the first request that needs paths calls Discover, which returns
+	// the bound server, or false on a refused discovery. A refusal answers
+	// that request unavailable and the next one discovers again.
+	Discover func() (Server, bool)
 }
 
 type requestSession struct {
+	// discover is set while the session has no root yet (Server.Discover).
+	discover         func() (Server, bool)
 	root             home.Root
 	store            *storage.Storage
 	executeJob       JobExecution
@@ -137,8 +149,28 @@ type requestSession struct {
 }
 
 func (s Server) newRequestSession() requestSession {
-	return requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace,
-		resolveUserName: s.ResolveUserName, dispatchDelivery: s.DispatchDelivery, sendNow: s.SendNow, identityAction: s.IdentityAction, lifecycle: exthooks.NewCollector(s.Root, process.Runner{})}
+	if s.Discover != nil {
+		return requestSession{discover: s.Discover}
+	}
+	var session requestSession
+	session.bind(s)
+	return session
+}
+
+// bind gives the session the server's root and its root-bound executions.
+func (s *requestSession) bind(server Server) {
+	s.discover, s.root, s.executeJob, s.captureWorkspace = nil, server.Root, server.ExecuteJob, server.CaptureWorkspace
+	s.resolveUserName, s.dispatchDelivery, s.sendNow, s.identityAction = server.ResolveUserName, server.DispatchDelivery,
+		server.SendNow, server.IdentityAction
+	s.lifecycle = exthooks.NewCollector(server.Root, process.Runner{})
+}
+
+// flushLifecycle delivers captured lifecycle events; a session that never
+// discovered its root has none.
+func (s *requestSession) flushLifecycle() {
+	if s.lifecycle != nil {
+		s.lifecycle.Flush(context.Background())
+	}
 }
 
 func (s *requestSession) close() error {
@@ -193,7 +225,7 @@ func (s Server) ServeOnce(input *os.File, output io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	session.lifecycle.Flush(context.Background())
+	session.flushLifecycle()
 	return result.Status, nil
 }
 
@@ -202,9 +234,7 @@ func (s Server) ServeSession(input, output *os.File) (int, error) {
 	session := s.newRequestSession()
 	session.commandRun = opsCommandSession{input: input, output: output}
 	// Native api_command::serve_session delivers only after publishing a frame.
-	status, err := ServeSession(input, output, session.respond, func() {
-		session.lifecycle.Flush(context.Background())
-	})
+	status, err := ServeSession(input, output, session.respond, session.flushLifecycle)
 	if closeErr := session.close(); closeErr != nil {
 		return 1, errors.Join(err, closeErr)
 	}
@@ -227,7 +257,27 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		ctx = s.lifecycle.Context(ctx)
 	}
 	now := uint64(time.Now().UnixMilli())
-	if fault := s.checkSchema(ctx); fault != nil {
+	if s.discover != nil {
+		// Native api_command.rs:59-89: an invalid envelope keeps its own
+		// fault and the constant capabilities answer without paths. Any
+		// other request discovers the root first; a refusal is unavailable,
+		// and the session stays unbound so a later request retries.
+		if decodeFault != nil {
+			return encodeFault(decodeFault)
+		}
+		if request.Operation != "capabilities" {
+			server, ok := s.discover()
+			if !ok {
+				response, err := encodeFault(unavailable())
+				return withOpsKeepReply(response, err, keepTag)
+			}
+			s.bind(server)
+			ctx = s.lifecycle.Context(context.Background())
+		}
+	}
+	if s.discover != nil {
+		// The constant capabilities: no schema check without a root.
+	} else if fault := s.checkSchema(ctx); fault != nil {
 		response, err := encodeFault(fault)
 		return withOpsKeepReply(response, err, keepTag)
 	}
@@ -603,10 +653,20 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		if !ok {
 			return encodeFault(invalid())
 		}
+		// Native api.rs:816-834: Flush alone among Digest operations loads
+		// delivery settings, before storage opens.
+		var delay time.Duration
+		if s.dispatchDelivery.Settings != nil {
+			settings, err := s.dispatchDelivery.Settings()
+			if err != nil {
+				return encodeFault(&Fault{Code: "CONFIG_ERROR", Message: "Could not load delivery settings."})
+			}
+			delay = settings.PasteEnterDelay
+		}
 		if fault := s.open(ctx); fault != nil {
 			return encodeFault(fault)
 		}
-		result, err := s.flushChecklist(ctx, input, now)
+		result, err := s.flushChecklist(ctx, input, now, delay)
 		if err != nil {
 			return encodeFault(operationFault(err))
 		}
@@ -647,15 +707,25 @@ func (s *requestSession) open(ctx context.Context) *Fault {
 	store, err := storage.Open(ctx, s.root)
 	if err != nil {
 		if storage.IsNotWritable(err) {
-			return &Fault{
-				Code:    "STORAGE_NOT_WRITABLE",
-				Message: fmt.Sprintf("TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. No API operation was performed.", s.root.Dir),
-			}
+			return storageNotWritable(s.root.Dir)
 		}
 		return unavailable()
 	}
 	s.store = store
 	return s.checkSchema(ctx)
+}
+
+// storageNotWritable is native api_command's fault for an unwritable root
+// (Failure::storage_access): the runtime's storage refusal (Codex's
+// sandbox) when there is one, else the generic sandbox explanation.
+func storageNotWritable(dir string) *Fault {
+	const effect = "No API operation was performed."
+	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv); refused {
+		return &Fault{Code: "STORAGE_NOT_WRITABLE", Reason: refusal.Reason, Fix: refusal.Fix,
+			Message: refusal.Why + "\n" + refusal.Consequence + "\nTMT data directory: " + dir + ". " + effect}
+	}
+	return &Fault{Code: "STORAGE_NOT_WRITABLE", Message: fmt.Sprintf(
+		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", dir, effect)}
 }
 
 func (s *requestSession) checkSchema(ctx context.Context) *Fault {

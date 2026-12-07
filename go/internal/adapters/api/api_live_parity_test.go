@@ -905,6 +905,10 @@ func TestTerminalSendTypedAndPendingMatchNativeBytes(t *testing.T) {
 		time.Sleep(1100 * time.Millisecond)
 		status, answer = send(asker, terminal, "printf 'tmt-send-%s\\n' denied", false)
 		record("asker send human", status, answer)
+		// Native storage/requests/terminal_sends.rs Rate: the same sender's
+		// next line to this terminal, at once, stores nothing.
+		status, answer = send(asker, terminal, "printf 'tmt-send-%s\\n' rate", true)
+		record("asker send inside the rate window", status, answer)
 		_, listed := w.api("terminalSends.list", `{}`)
 		denied := regexp.MustCompile(`"sendId":"([^"]+)"[^}]*"line":"printf 'tmt-send-%s\\\\n' denied"`).FindStringSubmatch(listed)
 		if len(denied) < 2 {
@@ -913,6 +917,28 @@ func TestTerminalSendTypedAndPendingMatchNativeBytes(t *testing.T) {
 		call("terminalSends.answer", `{"sendId":"`+denied[1]+`","allow":false}`)
 		call("terminalSends.list", `{}`)
 		call("requests.show", `{"requestId":"`+denied[1]+`"}`)
+		// Native QueueFull: three lines already waiting refuse a fourth.
+		// Each stored line starts outside the rate window, retried with native
+		// tests/pty_host/terminal_send.rs:160-174's bound: at most 50 sends,
+		// 100 ms apart, failing on the 50th refusal (refusals store nothing).
+		outsideWindow := func(label, line string) {
+			for attempt := 1; ; attempt++ {
+				status, answer := send(asker, terminal, line, true)
+				if !strings.Contains(answer, "TERMINAL_SEND_RATE") {
+					record(label, status, answer)
+					return
+				}
+				if attempt == 50 {
+					t.Fatalf("%s the rate window never passed for %s", w.rt.name, label)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+		for i := 1; i <= 3; i++ {
+			outsideWindow(fmt.Sprintf("asker queues line %d", i), fmt.Sprintf("printf 'tmt-send-%%s\\n' queued-%d", i))
+		}
+		outsideWindow("asker send to a full queue", "printf 'tmt-send-%s\\n' overflow")
+		call("terminalSends.list", `{}`)
 		call("terminal.close", `{"terminalId":"`+terminal+`","force":true}`)
 		answers[w.rt.name] = got
 	})

@@ -3,11 +3,11 @@ package exthooks
 import (
 	"context"
 	json "encoding/json/v2"
-	"os"
 	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -19,7 +19,8 @@ type Collector struct {
 }
 
 func NewCollector(root home.Root, runner ports.Process) *Collector {
-	executable, err := os.Executable()
+	// Native extension_hooks.rs deliver_pending: core_executable::selected.
+	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return &Collector{}
 	}

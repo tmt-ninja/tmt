@@ -31,6 +31,8 @@ func (s Server) Execute(ctx context.Context, operation string, input any) ([]byt
 	if closeErr != nil {
 		return nil, unavailable()
 	}
-	session.lifecycle.Flush(ctx)
+	if session.lifecycle != nil {
+		session.lifecycle.Flush(ctx)
+	}
 	return result.Body, nil
 }

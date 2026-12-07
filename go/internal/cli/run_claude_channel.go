@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -58,7 +59,8 @@ func enrollClaudeLaunch(ctx context.Context, runner ports.Process, root home.Roo
 		!reflect.DeepEqual(intent.Expected, *entry.binding) {
 		return nil, channel.ErrEnrollment
 	}
-	executable, err := os.Executable()
+	// Native run.rs run_bound: the channel server calls core_executable::selected.
+	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return nil, err
 	}

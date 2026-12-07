@@ -101,8 +101,14 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 	if launch == nil {
 		proved, err = observer.ProvePiHook(ctx, *identity, binding, probe, caller)
 	} else {
-		if launch.IdentityID != binding.IdentityID || launch.BindingID != binding.ID || !validHookIncarnation(launch.Owner) {
+		if launch.IdentityID != binding.IdentityID || launch.BindingID != binding.ID {
 			return "", nil
+		}
+		// The scope's owner token is opaque (validScopeOwner); one no live
+		// process can match is an unproved owner, which native's owner proof
+		// refuses as the callback's Err, like ProveManagedPiHook below.
+		if !validHookIncarnation(launch.Owner) {
+			return "", errPiContextUnavailable
 		}
 		owner = &launch.Owner
 		principal := runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}

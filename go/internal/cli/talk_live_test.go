@@ -32,6 +32,16 @@ type liveRequestFake struct {
 	settle func(core.ReleasedWakeSettlement) error
 }
 
+// The fake recipients never capture replies (#7126), so talk types the
+// ordinary request frame.
+func (liveRequestFake) ReplyCapturingDriver(context.Context, core.IdentityID) (core.DriverName, error) {
+	return "", nil
+}
+
+func (liveRequestFake) StartReplyCapture(context.Context, core.RequestID, string) (bool, error) {
+	return false, nil
+}
+
 func (f liveRequestFake) ClaimReleasedWake(_ context.Context, query core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error) {
 	return f.claim(query)
 }

@@ -43,23 +43,42 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	root, failure := adapterRoot()
-	if failure != nil {
-		return publish(stdout, stderr, failure, true)
+	// Native api_command.rs:59-89 discovers the root for each request that
+	// needs paths until one succeeds; a failure, the plain resolution's
+	// included, is that request's API_UNAVAILABLE.
+	discover := func() (home.Root, bool) {
+		root, failure := adapterRoot()
+		if failure != nil {
+			return home.Root{}, false
+		}
+		discovered, refused := app.callbackRoot(root)
+		return discovered, refused == nil
 	}
-	if app.processEntry {
-		// Native Invocation::Api reaches main.rs:173 register_approved too:
-		// a session registers once, before it serves any request.
-		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())
+	// Native main.rs:173 register_approved discovers (and so moves a
+	// managed former root) before the api session serves anything, and
+	// registers approved hosts once: none when that discovery fails
+	// (host/external.rs:24-41). Request retries only resolve the root.
+	if started, ok := discover(); app.processEntry {
+		var targets core.HostTargets
+		if ok {
+			targets = host.ReadExternalApprovals(started).Targets()
+		}
+		core.RegisterExternalHosts(targets)
 	}
-	server := api.Server{
-		Root: root, ExecuteJob: app.jobAPIExecution(root),
-		CaptureWorkspace: app.workspaceCapture(root),
-		ResolveUserName:  configuredUserNameResolver(root),
-		DispatchDelivery: app.apiDispatchDelivery(root),
-		SendNow:          app.apiSendNow(root),
-		IdentityAction:   app.apiIdentityAction(root),
-	}
+	server := api.Server{Discover: func() (api.Server, bool) {
+		discovered, ok := discover()
+		if !ok {
+			return api.Server{}, false
+		}
+		return api.Server{
+			Root: discovered, ExecuteJob: app.jobAPIExecution(discovered),
+			CaptureWorkspace: app.workspaceCapture(discovered),
+			ResolveUserName:  configuredUserNameResolver(discovered),
+			DispatchDelivery: app.apiDispatchDelivery(discovered),
+			SendNow:          app.apiSendNow(discovered),
+			IdentityAction:   app.apiIdentityAction(discovered),
+		}, true
+	}}
 	if app.stdin == nil {
 		fmt.Fprintln(stderr, "error: api requires stdin")
 		return 1

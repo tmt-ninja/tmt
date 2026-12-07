@@ -73,8 +73,8 @@ func TestGuidedSetupFullPreviewMatchesNative(t *testing.T) {
 				must(os.MkdirAll(agy, 0700))
 				if tc.linkedAgy {
 					must(os.Mkdir(filepath.Join(agy, "other"), 0700))
-					must(os.WriteFile(filepath.Join(agy, "other", "hooks.json"), []byte("{}"), 0600))
-					must(os.Symlink("other/hooks.json", filepath.Join(agy, "hooks.json")))
+					must(os.WriteFile(filepath.Join(agy, "other", "shared-settings.json"), []byte("{}"), 0600))
+					must(os.Symlink("other/shared-settings.json", filepath.Join(agy, "hooks.json")))
 					owned, err := skills.EncodeOwners(map[string]skills.OwnerRecord{
 						"example": {Owner: "ops", Digest: strings.Repeat("a", 64), Targets: []string{}},
 					})

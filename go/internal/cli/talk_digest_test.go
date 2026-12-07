@@ -22,6 +22,11 @@ type heldTalkRequests struct {
 	accept func(core.PrepareRequest, bool) (core.PreparedRequest, error)
 }
 
+// The held recipient's driver does not capture replies (#7126).
+func (heldTalkRequests) ReplyCapturingDriver(context.Context, core.IdentityID) (core.DriverName, error) {
+	return "", nil
+}
+
 func (f heldTalkRequests) Prepare(_ context.Context, in core.PrepareRequest) (core.PreparedRequest, error) {
 	return f.accept(in, false)
 }
@@ -57,7 +62,7 @@ func TestTalkUnknownTargetReturnsBeforeCallerDiscovery(t *testing.T) {
 		if invalid != nil {
 			t.Fatal(invalid)
 		}
-		report := app.runRequest(t.Context(), root, inv, nil)
+		report := app.runRequest(t.Context(), resolvedRoot(root), inv, nil)
 		failure, ok := report.(*output.Failure)
 		if !ok || failure.Code != "NAME_NOT_FOUND" || failure.Status != 3 {
 			t.Fatalf("unknown target %q: %+v", target, report)

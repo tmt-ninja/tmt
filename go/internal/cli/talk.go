@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"io"
 	"math"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -54,6 +55,10 @@ type talkPlan struct {
 	expectedBinding *core.Binding
 	deadline        time.Time
 	now             func() time.Time
+	// captured is native Prepared.captured: the recipient's driver records
+	// its turn's final as the reply, decided once before the request is
+	// stored (preparation.rs:213-217).
+	captured bool
 }
 
 func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
@@ -496,6 +501,15 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if offline {
 		req.Wait = false
 	}
+	if binding != nil && !offline {
+		// Native preparation.rs:213-216 reads reply_capture before the
+		// preamble and before the request is stored.
+		captured, failure := app.talkReplyCapture(ctx, plan, *recipient, *binding, req.RequestID)
+		if failure != nil {
+			return failure
+		}
+		plan.captured = captured
+	}
 	if binding != nil && !offline && plan.preambleEvery > 0 {
 		var profile *core.TextProfile
 		err := app.store.Read(ctx, func(tx ports.StoreTx) error {
@@ -579,6 +593,16 @@ func (app application) talkSender(ctx context.Context, explicit *string, directP
 	unknown := core.Originator{Kind: core.OriginatorUnknown}
 	selected := identitySelection{explicit: explicit}
 	if explicit == nil {
+		// Native identity_context.rs select with allow_anonymous: a runtime
+		// refusal stops the talk; another host doubt sends anonymously.
+		if failure := requireIndependentHost(ctx, ""); failure != nil {
+			if failure.Refusal != nil {
+				return nil, unknown, failure
+			}
+			_ = clistyle.WriteWarning(os.Stderr, outputTerminal(os.Stderr),
+				"Sender identity not established on a shared runtime host; using an anonymous sender.", "pass --identity <name>")
+			return nil, unknown, nil
+		}
 		claim, probe, failure := app.caller.observe(ctx)
 		if failure != nil {
 			if failure.Code == "IDENTITY_REQUIRED" {

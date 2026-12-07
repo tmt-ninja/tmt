@@ -232,6 +232,16 @@ func testFormerNativeLayoutInspection(t *testing.T, original nativeInstallReceip
 			} else if err == nil {
 				t.Fatalf("unexpected admission: %+v", managed)
 			}
+			// Native core_executable::callback_executable: companions of the
+			// active managed release call its stable launcher, any other
+			// executable keeps its own path.
+			want := executable
+			if accepted {
+				want = filepath.Join(bin, "tmt")
+			}
+			if got := CallbackExecutable(executable); got != want {
+				t.Fatalf("callback executable = %q, want %q", got, want)
+			}
 			path, digest, err := ReadActiveNativeCompanion(executable, "tmt-driver-herdr")
 			if accepted {
 				want := filepath.Join(filepath.Dir(managed.Executable()), "tmt-driver-herdr")

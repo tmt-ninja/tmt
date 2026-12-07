@@ -3,6 +3,7 @@ package driverprotocol
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 )
@@ -99,6 +100,9 @@ type Request[T any] struct {
 }
 
 func (r Request[T]) MarshalJSON() ([]byte, error) {
+	// Native serde flattens the body after deadlineMs and keeps the body's
+	// own field order (tmt-driver-protocol Request), so the envelope is
+	// written in that order rather than re-encoded through a map.
 	bodyBytes, err := json.Marshal(r.Body)
 	if err != nil {
 		return nil, err
@@ -107,15 +111,20 @@ func (r Request[T]) MarshalJSON() ([]byte, error) {
 	if err := json.Unmarshal(bodyBytes, &obj); err != nil {
 		return nil, err
 	}
-	if obj == nil {
-		obj = map[string]json.RawMessage{}
+	if _, clash := obj["deadlineMs"]; clash {
+		return nil, errors.New("driver request body must not carry deadlineMs")
 	}
 	dlBytes, err := json.Marshal(r.DeadlineMs)
 	if err != nil {
 		return nil, err
 	}
-	obj["deadlineMs"] = dlBytes
-	return json.Marshal(obj)
+	out := append([]byte(`{"deadlineMs":`), dlBytes...)
+	if len(obj) != 0 {
+		trimmed := bytes.TrimSpace(bodyBytes)
+		out = append(append(out, ','), trimmed[1:]...)
+		return out, nil
+	}
+	return append(out, '}'), nil
 }
 
 func (r *Request[T]) UnmarshalJSON(data []byte) error {
