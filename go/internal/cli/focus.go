@@ -206,9 +206,12 @@ func (app application) runFocus(ctx context.Context, root home.Root, inv invocat
 			return focusHostUnsupported(swap)
 		}
 		if !swap {
+			// Native resolves the target before it looks for the invoking
+			// client (focus_command.rs run :131, tmux/focus.rs focus_pane
+			// :174-189): a missing target is reported as such even when no
+			// client shows the caller's session.
 			var err error
-			client, view, err = app.focusClient(ctx, caller)
-			if err != nil {
+			if client, err = app.tmux(); err != nil {
 				return focusHostUnsupported(false)
 			}
 		}
@@ -299,6 +302,10 @@ func focusTmux(ctx context.Context, store ports.Store, inv invocation, client tm
 		default:
 			return focusSwapReport(moved)
 		}
+	}
+	view, err := client.InvokerClient(ctx, caller)
+	if err != nil {
+		return focusHostUnsupported(false)
 	}
 	after, err := client.FocusPane(ctx, caller, view, target)
 	if errors.Is(err, tmux.ErrInvokerClient) {

@@ -84,6 +84,28 @@ func TestCommitIndependentSessionFencesStartTurnoverAndRefusal(t *testing.T) {
 		t.Fatalf("started = %+v", after)
 	}
 
+	// Compaction records a transition without replacing the observed key.
+	session := adoption.ProviderSession
+	compacted, ok := after.PriorBinding.Session.Transition(adoption.Runtime, &session, core.LaunchTransitionCompacted, nil)
+	if !ok {
+		t.Fatal("no Compacted proposal")
+	}
+	compact := event
+	compact.Expected, compact.Fence, compact.Next = *after.PriorBinding, after.Fence, compacted
+	wrongKey := compact
+	wrongKey.Next.Runtime = &core.ProcessIncarnation{PID: adoption.Runtime.PID, StartIdentity: "reused-pid"}
+	commit(wrongKey, false)
+	if current := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(current, after) {
+		t.Fatal("compaction for another incarnation wrote")
+	}
+	commit(compact, true)
+	wantBinding := *after.PriorBinding
+	wantBinding.Session = compacted
+	after = resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if !reflect.DeepEqual(after.PriorBinding, &wantBinding) {
+		t.Fatalf("compaction changed the binding beyond its transition: %+v", after.PriorBinding)
+	}
+
 	// A Codex same-runtime thread change is a Resumed turnover.
 	const next = "019a0000-0000-7000-8000-0000000000aa"
 	resumed, ok := after.PriorBinding.Session.ProposeCodex(adoption.Runtime, next, core.LaunchTransitionResumed, true)
@@ -129,6 +151,22 @@ func TestCommitIndependentSessionFencesStartTurnoverAndRefusal(t *testing.T) {
 	}
 	if again := fence(*fenced); again == nil || !reflect.DeepEqual(*again, want) {
 		t.Fatalf("an unknown row is kept as it is: %+v", again)
+	}
+}
+
+func TestIndependentCompactionPreservesCountersAndTurn(t *testing.T) {
+	const model = `"model":"gpt-5"`
+	const activity = `"activity":{"session":"sess","pid":42,"start":"birth","state":"idle","turn":null,"sinceMs":1,"lastActivityMs":2}`
+	const consumption = `"consumption":{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":2,"complete":true,"gap":false}}`
+	before := &core.ResumeDriverState{Version: 5, JSON: `{` + model + `,` + activity + `,` +
+		`"usage":{"tokens":1,"observedAtMs":2},"observed":{"model":"gpt-5","observedAtMs":1},` + consumption + `}`}
+	got, version, err := independentCompactionDocument(before, ports.IndependentSessionCommit{ObservedAtMs: 3})
+	want := `{` + model + `,` + activity + `,` + consumption + `}`
+	if err != nil || got == nil || *got != want || version == nil || *version != 4 {
+		t.Fatalf("compacted document = %v version %v error %v; want %s version 4", got, version, err, want)
+	}
+	if got, version, err = independentCompactionDocument(nil, ports.IndependentSessionCommit{}); got != nil || version != nil || err != nil {
+		t.Fatalf("absent prior state produced a document: %v %v %v", got, version, err)
 	}
 }
 

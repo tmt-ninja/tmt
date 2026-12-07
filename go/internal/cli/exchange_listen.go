@@ -42,7 +42,7 @@ func listenDuration(inv invocation, option string, fallback time.Duration) time.
 	return time.Duration(seconds * float64(time.Second))
 }
 
-func (app application) listenX(ctx context.Context, inv invocation, selected identitySelection, started time.Time) output.Report {
+func (app application) listenX(ctx, waitContext context.Context, inv invocation, selected identitySelection, started time.Time) output.Report {
 	identity, _, failure := app.requestIdentities(ctx, selected, nil)
 	if failure != nil {
 		return failure
@@ -66,31 +66,19 @@ func (app application) listenX(ctx context.Context, inv invocation, selected ide
 	timing := listenTiming{
 		timeout: listenDuration(inv, "timeout", 15*time.Minute), debounce: listenDuration(inv, "debounce", 10*time.Second),
 	}
-	interrupted := func() *output.Failure {
-		return bindingFailure("INTERRUPTED", "Interrupted while listening for incoming activity.", 1)
-	}
 	for {
-		if ctx.Err() != nil {
-			return interrupted()
-		}
 		var current *core.Identity
 		if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 			var err error
 			current, err = tx.Identities().FindByID(identity.ID)
 			return err
 		}); err != nil {
-			if ctx.Err() != nil {
-				return interrupted()
-			}
 			return exchangeFailure(err)
 		}
 		if current == nil {
 			return bindingFailure("IDENTITY_RETIRED", "The selected identity was retired while listening.", 3)
 		}
 		watermark, err := observer.IncomingXWatermark(ctx, identity.ID, query.RoomID)
-		if ctx.Err() != nil {
-			return interrupted()
-		}
 		if err != nil {
 			return exchangeFailure(err)
 		}
@@ -98,8 +86,8 @@ func (app application) listenX(ctx context.Context, inv invocation, selected ide
 		if finished {
 			return app.listenXPage(ctx, identity, query)
 		}
-		if !waitForTalkTimer(ctx, delay) {
-			return interrupted()
+		if !waitForTalkTimer(waitContext, delay) {
+			return bindingFailure("INTERRUPTED", "Interrupted while listening for incoming activity.", 1)
 		}
 	}
 }
