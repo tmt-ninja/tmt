@@ -306,7 +306,10 @@ func (app application) withIndependentProbe(ctx context.Context, root home.Root,
 		err := store.Read(ctx, func(tx ports.StoreTx) error {
 			repo := tx.Bindings()
 			binding, err := repo.FindByEndpoint(key)
-			if err != nil || binding == nil || binding.Session.LaunchOwner != nil {
+			// A launch owner keeps its binding, except a plain program's: native
+			// refused_start lets the first agent in that verified process
+			// replace it (provider_hook_command.rs:2097-2106).
+			if err != nil || binding == nil || binding.Session.LaunchOwner != nil && binding.Session.PlainProgram == nil {
 				return err
 			}
 			current, err := repo.ReadResume(binding.IdentityID)
