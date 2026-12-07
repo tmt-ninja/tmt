@@ -163,7 +163,6 @@ import {
   storedListSearch,
   WORK_HOME_PATH,
   WORK_LIST_PATH,
-  type WorkTab,
 } from './list-history.js';
 import { ColabShell, ShellHostSlot } from './colab-shell.js';
 import {
@@ -203,7 +202,6 @@ import { useThreadFilter } from './use-thread-filter.js';
 import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
 import { WorkHome } from './work-home.js';
-import { HomeOverviewRoute } from './home-overview.js';
 import { validateWorkSearch } from './work-home-model.js';
 import { HomeReadFailure, isOrdinaryListReadFailure } from './home-load-error.js';
 import { ColdPageList } from './home-cold.js';
@@ -1029,34 +1027,9 @@ function HomePending() {
   );
 }
 
-function WorkTabLayout({ selected, children }: { selected: WorkTab; children: ReactNode }) {
-  return (
-    <div className="colab-work-tabs" data-work-view={selected}>
-      {children}
-    </div>
-  );
-}
-
-function WorkTabs() {
-  const selected = useRouterState({
-    select: ({ matches }) =>
-      matches.some(({ routeId }) => routeId === WORK_LIST_PATH) ? 'list' : 'home',
-  });
-  return (
-    <WorkTabLayout selected={selected}>
-      <Outlet />
-    </WorkTabLayout>
-  );
-}
-
-const work = createRoute({
+const workOverview = createRoute({
   getParentRoute: () => root,
   path: WORK_HOME_PATH,
-  component: WorkTabs,
-});
-const workOverview = createRoute({
-  getParentRoute: () => work,
-  path: '/',
   validateSearch: validateWorkSearch,
   // Ages and periods are measured from when this list was read, so a render stays pure.
   loader: async (options) => ({ ...(await loadSpaceHome(options)), readAt: Date.now() }),
@@ -1065,23 +1038,19 @@ const workOverview = createRoute({
   pendingMs: 150,
   pendingMinMs: 300,
 });
+const oldWork = createRoute({
+  getParentRoute: () => root,
+  path: '/work',
+  beforeLoad: ({ location }) => {
+    throw redirect({ to: WORK_HOME_PATH, search: location.search, replace: true });
+  },
+});
 const workList = createRoute({
-  getParentRoute: () => work,
-  path: 'list',
+  getParentRoute: () => root,
+  path: WORK_LIST_PATH,
   validateSearch: validateHomeSearch,
   loader: loadSpaceHome,
   component: () => <Home routeId={WORK_LIST_PATH} />,
-  pendingComponent: HomePending,
-  pendingMs: 150,
-  pendingMinMs: 300,
-});
-// Home (n3, #7113): what needs the reader and what changed lately. Colab claims it as the shell's Home.
-const home = createRoute({
-  getParentRoute: () => root,
-  path: '/',
-  // Times are measured from when this list was read, so a render stays pure.
-  loader: async (options) => ({ ...(await loadSpaceHome(options)), readAt: Date.now() }),
-  component: HomeOverviewRoute,
   pendingComponent: HomePending,
   pendingMs: 150,
   pendingMinMs: 300,
@@ -1312,8 +1281,8 @@ function Shell() {
       opening ? state.location.pathname : (state.resolvedLocation ?? state.location).pathname,
   });
   const isPage = pathname.startsWith('/pages/');
-  // Home, Work home and the list draw their own headers.
-  const isWork = pathname === '/' || pathname === '/work' || isListPath(pathname);
+  // Work and All pages draw their own headers.
+  const isWork = pathname === WORK_HOME_PATH || isListPath(pathname);
   // Colab's own shell has the shared bar's Search on every route, and the bar owns the one shortcut.
   const hostSlot = useContext(ShellHostSlot);
   const ownShell = hostSlot === null;
@@ -5234,7 +5203,7 @@ function OpenPage({
   );
 }
 /**
- * Colab's history inside the TMT web app. Another route's address (`/digest`, Home) is never Colab's
+ * Colab's history inside the TMT web app. Another route's address (such as `/digest`) is never Colab's
  * location: the router keeps the last Colab one, so a module kept while another route shows never
  * loads, unloads or rewrites a page for that address (#5954).
  */
@@ -5288,6 +5257,13 @@ export function shellLocation() {
   }
   if (!path) return;
   const keys = new URLSearchParams(location.search);
+  const question = path.indexOf('?');
+  if (question >= 0 && /^\/(?:work(?:\/list)?)?$/.test(path.slice(0, question))) {
+    const routeSearch = new URLSearchParams(path.slice(question));
+    for (const key of routeSearch.keys()) keys.delete(key);
+    for (const [key, value] of routeSearch) keys.append(key, value);
+    path = path.slice(0, question);
+  }
   for (const key of ['read', 'anchor', 'open'])
     if (fragment.has(key)) keys.set(key, fragment.get(key)!);
   const search = keys.size ? `?${keys}` : '';
@@ -5317,28 +5293,25 @@ export function createAppRouter(
             const prefix = location.pathname.startsWith('/p/') ? location.pathname.slice(3) : '';
             let path: string;
             let hint: PageHint | undefined;
+            let workSearch = '';
             if (publicEntry()) {
               try {
                 const target = entryOpenTarget();
                 const matches = knownPages.filter((row) => row.pageId.startsWith(prefix));
-                const work = new URLSearchParams(location.search).get('work');
+                const params = new URLSearchParams(location.search);
                 path = !prefix
-                  ? work === 'home'
-                    ? '/work'
-                    : work === 'list'
-                      ? WORK_LIST_PATH
-                      : '/'
+                  ? params.get('work') === 'list'
+                    ? WORK_LIST_PATH
+                    : WORK_HOME_PATH
                   : matches.length === 1 && !matches[0].deleted
                     ? `/pages/${matches[0].pageId}`
                     : `/short/${prefix}`;
+                if (path === WORK_HOME_PATH) {
+                  params.delete('work');
+                  workSearch = params.size ? `?${params}` : '';
+                }
                 // A thread names a place inside the page; a reading or shell anchor is a page hint.
-                if (
-                  target &&
-                  !('thread' in target) &&
-                  !isListPath(path) &&
-                  path !== '/work' &&
-                  path !== '/'
-                )
+                if (target && !('thread' in target) && !isListPath(path) && path !== WORK_HOME_PATH)
                   hint = target;
               } catch {
                 path = '/blocked';
@@ -5346,6 +5319,11 @@ export function createAppRouter(
             } else {
               path = fragment.get('space') === space ? (fragment.get('path') ?? '/') : '/blocked';
               hint = ownerPageHint(new URL(location.href), space);
+              const question = path.indexOf('?');
+              if (question >= 0 && /^\/(?:work)?$/.test(path.slice(0, question))) {
+                workSearch = path.slice(question);
+                path = path.slice(0, question);
+              }
             }
             if (!/^\/(?:all|work(?:\/list)?|pages\/[0-9a-f-]+|short\/[0-9a-f-]{8,36})?$/.test(path))
               path = '/blocked';
@@ -5353,7 +5331,9 @@ export function createAppRouter(
               ? hintSearch(hint)
               : isListPath(path)
                 ? storedListSearch(window.history.state)
-                : '';
+                : path === WORK_HOME_PATH || path === '/work'
+                  ? workSearch
+                  : '';
             return {
               href: path + search,
               pathname: path,
@@ -5369,8 +5349,8 @@ export function createAppRouter(
             // The list's search is never part of the address (see `keepListSearch`).
             const path = isListPath(routerPath) ? WORK_LIST_PATH : routerPath;
             if (!publicEntry()) return ownerReadingHref(path, location.pathname, space);
-            if (path === '/work' || path.startsWith('/work?')) return '/colab/?work=home';
             if (path === WORK_LIST_PATH) return '/colab/?work=list';
+            if (path === WORK_HOME_PATH || path.startsWith('/?')) return `/colab${path}`;
             const { route, hint } = splitPageHint(path);
             const id = route.replace(/^\/(?:pages|short)\//, '');
             if (route === '/' || !validPagePrefix(id)) return '/colab/';
@@ -5396,8 +5376,9 @@ export function createAppRouter(
   if (space) keepListSearch(history);
   const router = createRouter({
     routeTree: root.addChildren([
-      home,
-      work.addChildren([workOverview, workList]),
+      workOverview,
+      oldWork,
+      workList,
       allPages,
       page,
       shortPage,

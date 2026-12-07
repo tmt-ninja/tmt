@@ -277,7 +277,7 @@ for (const width of [1440, 390]) {
   for (const [surface, hash, px] of [
     ['All pages, 2,000', '/work/list?stage=all', undefined],
     ['All pages, 2,000 · 2,400 px', '/work/list?stage=all', 2400],
-    ['Work, 2,000', '/work', undefined],
+    ['Work, 2,000', '/', undefined],
   ] as const)
     test(`${surface} at ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });

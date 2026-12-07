@@ -7,6 +7,7 @@ import {
   activityOwners,
   byTodoAttention,
   doneChart,
+  inProgress,
   overview,
   projectSections,
   recentlyDone,
@@ -42,6 +43,35 @@ function page(
     summary: { comments: 0, waiting: false, needsYou: 0, status, ...extra.summary },
   } as PageSummary;
 }
+
+it('lists trackers and working pages, prioritizing waiting sections over newest activity', () => {
+  const tracker = (id: string, state: string, lastUpdateAtMs: number) =>
+    page('blocked', {
+      id,
+      lastUpdateAtMs,
+      summary: { sections: [{ id: 'one', title: 'Review', level: 2, done: 0, total: 1, state }] },
+    });
+  const working = page('working', { id: 'working', lastUpdateAtMs: now });
+  const recent = tracker('recent', 'working', now - 1);
+  const waiting = tracker('waiting', 'needs-you', now - 3);
+  const olderWaiting = tracker('older waiting', 'needs-you', now - 4);
+  const excluded = [
+    page('blocked', { id: 'blocked without sections', lastUpdateAtMs: now }),
+    page('working', { id: 'archived', archived: true, lastUpdateAtMs: now }),
+    page('done', {
+      id: 'finished tracker',
+      lastUpdateAtMs: now,
+      summary: { sections: recent.summary?.sections },
+    }),
+  ];
+  const rows = workItems([recent, olderWaiting, ...excluded, working, waiting]);
+  expect(inProgress(rows).map(({ pageId }) => pageId)).toEqual([
+    'waiting',
+    'older waiting',
+    'working',
+    'recent',
+  ]);
+});
 
 it('keeps page counts separate and lists only open numbered to-dos that are assigned or awaiting the owner', () => {
   const pages = [

@@ -55,7 +55,7 @@ Each squad has one Work page, kept by its lead. Mark it with the team name:
 holds is `COLAB_TEAM_TAKEN` (`reason` `team-taken`), and the message names that page; clear it
 there first. A lead whose member leads a squad attaches that member's Work page under their own
 with `tmt colab subpage attach`. Members without a squad appear on the lead's page through the
-to-dos assigned to them (the to-do's `assignee`). Work home shows the tree, and each row's progress
+to-dos assigned to them (the to-do's `assignee`). The Team view in the Work menu shows the tree, and each row's progress
 and waiting count include everyone below.
 
 ## Link rules

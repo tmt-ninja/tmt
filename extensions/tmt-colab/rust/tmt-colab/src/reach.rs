@@ -68,7 +68,7 @@ impl Reach {
     pub fn path(space: &str, page: &str) -> String {
         format!("x/colab/#space={space}&path=%2Fpages%2F{page}")
     }
-    /// Where a browser lands for a space: its only active page, else the space home. `serve`
+    /// Where a browser lands for a space: its only active page, else the Work landing. `serve`
     /// and a rerun of it open the same place.
     pub fn landing(space: &str, active: Option<&[String]>) -> String {
         match active {

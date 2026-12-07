@@ -8,7 +8,7 @@ import {
 import { mkdir } from 'node:fs/promises';
 import {
   homeList,
-  homeOverview,
+  workLanding,
   LIST_ADDRESS,
   backToPageList,
   openMountedList,
@@ -373,8 +373,8 @@ test('mounted owner discovers a pinned space; registration failure stays blocked
 }) => {
   await fixture(page);
   await page.goto(mount);
-  // A bare owner mount opens Home (#7113); the list has its own address.
-  await expect(homeOverview(page)).toBeVisible();
+  // A bare owner mount opens Work; the list has its own address.
+  await expect(workLanding(page)).toBeVisible();
   await expect(page).toHaveURL(/\/colab\/$/);
   await page.goto(new URL('/colab/?work=list', page.url()).href);
   await expect(homeList(page)).toBeVisible();
@@ -395,9 +395,9 @@ test('discovery cannot silently replace an existing mount pin or conflicting fra
   await fixture(page);
   await page.goto(mount);
   await expect(page).toHaveURL(/\/colab\/$/);
-  // Home (#7113); the list opens in the same document, and Back returns to Home, so the fragment
+  // Work; the list opens in the same document, and Back returns to Work, so the fragment
   // below lands on the running app as it did on the list.
-  await expect(homeOverview(page)).toBeVisible();
+  await expect(workLanding(page)).toBeVisible();
   await backToPageList(page);
   await expect(page).toHaveURL(LIST_ADDRESS);
   await showAllPages(page);
@@ -514,14 +514,14 @@ test('another tab opens while the first registration is still pending', async ({
     await page.goto(mount);
     await registered;
     await other.goto(mount);
-    // A bare owner mount opens Home (#7113).
-    await expect(homeOverview(other)).toBeVisible();
+    // A bare owner mount opens Work.
+    await expect(workLanding(other)).toBeVisible();
     await expect(page.getByText('Opening space')).toBeVisible();
     expect(await reopens(page)).toBe(1);
     expect(await reopens(other)).toBe(1);
     release();
-    await expect(homeOverview(page)).toBeVisible();
-    await expect(homeOverview(other)).toBeVisible();
+    await expect(workLanding(page)).toBeVisible();
+    await expect(workLanding(other)).toBeVisible();
     expect(await reopens(page)).toBe(1);
     expect(await reopens(other)).toBe(1);
     expect(requests).toBe(2);

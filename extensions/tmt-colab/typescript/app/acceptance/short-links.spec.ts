@@ -2,7 +2,7 @@ import { discussionThread } from '../test/comments-region.js';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { backToPageList, homeOverview, showAllPages } from '../test/home-list.js';
+import { backToPageList, workLanding, showAllPages } from '../test/home-list.js';
 import { createPage, freePort, openPage, run, selectInRenderer } from './harness/ask.js';
 import {
   openReaderLink,
@@ -80,8 +80,8 @@ test('real Colab keeps public short entries across admission, reload and history
     expect(page.url()).toBe(canonical);
     for (const route of ['/colab', '/colab/']) {
       await page.goto(new URL(route, door.origin).href);
-      // Bare entries open Home (#7375). Check the exact entry before All pages changes the route.
-      await expect(homeOverview(page)).toBeVisible();
+      // Bare entries open Work. Check the exact entry before All pages changes the route.
+      await expect(workLanding(page)).toBeVisible();
       expect(new URL(page.url()).pathname).toBe(route);
       await backToPageList(page);
       await showAllPages(page);

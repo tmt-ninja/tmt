@@ -12,7 +12,7 @@ const captures = process.env.COLAB_BRAND_CAPTURE_DIR;
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    // Colab's bare address is its Home (#7113); the brand is checked on its page list.
+    // Colab's bare address is Work; the brand is checked on its page list.
     for (const path of ['/colab/work/list', '/design/ds/gui', '/design/ds/gui/tokens/brand'])
       test(`selected ninja: ${path} ${width} ${theme}`, async ({ page }) => {
         await page.setViewportSize({ width, height: 1000 });

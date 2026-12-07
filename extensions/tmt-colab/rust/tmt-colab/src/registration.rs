@@ -1324,14 +1324,14 @@ impl Registration {
     /// Static display-only navigation remains available while catalog work holds the service lock.
     /// With `modules` (the caller admits extra modules, #5811), Design rides along as Colab's
     /// one extra rail module (#5819, #5866), inside Colab's own mount, loaded by the same module script.
-    /// With `home` (the caller admits a module home, #6474), Colab claims Home with its Home overview
-    /// at its root (n3, #7113); Work keeps `/work`.
+    /// With `home` (the caller admits a module home, #6474), Colab claims the shell's Home with
+    /// Work at its root.
     pub(crate) fn navigation_description(features: DescribeFeatures) -> serde_json::Value {
         let DescribeFeatures { modules, home } = features;
         let mut answer = serde_json::json!({
             "version":1,
             "rail":{"label":"Colab","icon":"file-text","path":"/","order":100},
-            "menu":[{"id":"pages","label":"Pages","path":"/"}],
+            "menu":[{"id":"pages","label":"All pages","path":"/work/list"}],
             "settings":[],
             "entry":"/assets/colab-module.js"
         });
@@ -2681,6 +2681,8 @@ mod describe_tests {
     fn colab_claims_home_only_for_a_remote_that_admits_it() {
         let primary = Registration::navigation_description(DescribeFeatures::default());
         assert!(primary.get("homePage").is_none());
+        assert_eq!(primary["menu"][0]["path"], "/work/list");
+        assert_eq!(primary["menu"][0]["label"], "All pages");
         let mut claimed =
             Registration::navigation_description(DescribeFeatures::parse(Some("modules, home")));
         assert_eq!(claimed["homePage"], "/");
