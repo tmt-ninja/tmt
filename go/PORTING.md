@@ -5850,6 +5850,13 @@ both runtimes after receiving sync was added.
       pinning. `TestExchangeListenerLifecycleMatchesNative` checks late queue
       wake, interrupt without mutation and exact identity retirement on both
       arms using the owned listener's open private database as readiness.
+      The sender-interrupt row (:545) has the same test-technique limit:
+      :568-574 also requires the process leader to sleep in poll after the
+      durable attempt is queued. Native talk_command/observation.rs:77
+      reaches interrupt.rs:137, while Go talk.go:678-731 uses a timer and
+      context cancellation. The row passed on native and timed out before
+      SIGINT on Go in 47784903310 and 47786165675. It remains unselected;
+      the other three exchange-attention selections passed on both arms.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a
