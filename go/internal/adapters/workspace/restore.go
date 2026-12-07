@@ -608,17 +608,52 @@ func (r *restoreApplication) chooseDirectory(pane SnapshotPane) string {
 	return cwd
 }
 
+// restoreDirectory is native choose_cwd and nearest_directory
+// (tmux/workspace_restore.rs:802-813, 1245-1257): a recorded directory that
+// exists is kept; otherwise the nearest existing parent, and when the path has
+// none (an empty or relative record, as a hand-edited or old file may hold),
+// HOME if it is a directory, else `/`.
 func restoreDirectory(cwd string) string {
-	for {
-		if info, err := os.Stat(cwd); err == nil && info.IsDir() {
-			return cwd
-		}
-		parent := filepath.Dir(cwd)
-		if parent == cwd {
-			return "/"
-		}
-		cwd = parent
+	if isDirectory(cwd) {
+		return cwd
 	}
+	for path := cwd; ; {
+		parent, ok := parentPath(path)
+		if !ok {
+			break
+		}
+		if parent != "" && isDirectory(parent) {
+			return parent
+		}
+		path = parent
+	}
+	if home, ok := os.LookupEnv("HOME"); ok && isDirectory(home) {
+		return home
+	}
+	return "/"
+}
+
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// parentPath is Rust's Path::parent for the paths a snapshot records: the root
+// and the empty path have none, and a single relative name has the empty one.
+// Unlike filepath.Dir it never resolves `..` or invents `.`.
+func parentPath(path string) (string, bool) {
+	trimmed := strings.TrimRight(path, "/")
+	if trimmed == "" {
+		return "", false
+	}
+	index := strings.LastIndexByte(trimmed, '/')
+	if index < 0 {
+		return "", true
+	}
+	if parent := strings.TrimRight(trimmed[:index], "/"); parent != "" {
+		return parent, true
+	}
+	return "/", true
 }
 
 // WriteRestoreReport replaces the private last report with complete staged

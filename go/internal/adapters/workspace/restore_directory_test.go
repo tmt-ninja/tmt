@@ -122,3 +122,57 @@ func TestRestoreDirectoryFallsBackToTheNearestExistingParent(t *testing.T) {
 		t.Fatalf("directory with no existing parent = %q, want /", got)
 	}
 }
+
+// Native nearest_directory (tmux/workspace_restore.rs:1245-1257) for records a
+// live tmux never writes but a hand-edited or old file may hold: an empty or
+// relative directory has no existing absolute parent, so HOME is next, then `/`.
+func TestRestoreDirectoryWithoutAnExistingParentUsesHomeThenRoot(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	t.Chdir(work)
+	if err := os.Mkdir("here", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("file", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ name, home, recorded, want string }{
+		{"empty", home, "", home},
+		{"relative with no existing parent", home, "gone/deeper", home},
+		{"single relative name", home, "gone", home},
+		{"relative under an existing directory", home, "here/gone/deeper", "here"},
+		{"existing relative directory", home, "here", "here"},
+		{"empty with a missing HOME", filepath.Join(home, "absent"), "", "/"},
+		{"relative with an empty HOME", "", "gone/deeper", "/"},
+		{"relative with HOME naming a file", filepath.Join(work, "file"), "gone", "/"},
+		{"the root", home, "/", "/"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("HOME", test.home)
+			if got := restoreDirectory(test.recorded); got != test.want {
+				t.Fatalf("restoreDirectory(%q) = %q, want %q", test.recorded, got, test.want)
+			}
+		})
+	}
+	t.Run("relative with HOME unset", func(t *testing.T) {
+		t.Setenv("HOME", home)
+		if err := os.Unsetenv("HOME"); err != nil {
+			t.Fatal(err)
+		}
+		if got := restoreDirectory("gone"); got != "/" {
+			t.Fatalf("restoreDirectory without HOME = %q, want /", got)
+		}
+	})
+	for path, want := range map[string]string{"/a/b": "/a", "/a": "/", "/a/..": "/a", "a/b": "a", "/a//b/": "/a"} {
+		if got, ok := parentPath(path); !ok || got != want {
+			t.Errorf("parentPath(%q) = %q, %t, want %q", path, got, ok, want)
+		}
+	}
+	for _, path := range []string{"", "/", "//"} {
+		if got, ok := parentPath(path); ok {
+			t.Errorf("parentPath(%q) = %q, want none", path, got)
+		}
+	}
+	if got, ok := parentPath("a"); !ok || got != "" {
+		t.Errorf("parentPath(a) = %q, %t, want the empty parent", got, ok)
+	}
+}
