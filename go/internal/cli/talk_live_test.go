@@ -1103,3 +1103,75 @@ func TestClaimedTalkStopsForTheObserverBeforeCaptureAndInput(t *testing.T) {
 		})
 	}
 }
+
+// Native delivery::status answers NotAgent only for a binding that is present
+// (delivery.rs :351-355, :382-386) and talk refuses it before the delay and
+// before anything is stored (preparation.rs :62-66, not_agent :468-479).
+func TestTalkRefusesAPlainProgramRecipientBeforeTheDelayAndTheStore(t *testing.T) {
+	records, recipient, sender := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown", PlainProgram: new("bash")},
+	}
+	marker := binding.Marker(*recipient)
+	live := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
+	for _, tc := range []struct {
+		name, host string
+		probe      core.EndpointProbe
+		probeErr   error
+		refused    bool
+	}{
+		{name: "present", probe: live, refused: true},
+		// An unreachable server or a pane that is gone proves no presence:
+		// the request then meets the send-time checks as before.
+		{name: "probe error", probeErr: errors.New("tmux failed")},
+		{name: "pane not observed"},
+		// A built-in terminal whose state cannot be read proves no presence
+		// either: native answers Ended or Unavailable there, never NotAgent.
+		{name: "built-in terminal unread", host: "pty", probe: live},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := binding
+			if tc.host != "" {
+				row.Server.Host = tc.host
+			}
+			app := application{
+				store: talkRecoveryStore{tx: listingTestTx{identities: records.records,
+					bindings: &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}}}},
+				caller: callerSelector{probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					return tc.probe, tc.probeErr
+				}},
+			}
+			found, availability, err := app.talkRecipientAvailability(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, &row)
+			if err != nil || found == nil || availability.offline {
+				t.Fatalf("availability = %+v, binding %v, error %v", availability, found, err)
+			}
+			if got := availability.notAgent != nil; got != tc.refused {
+				t.Fatalf("not an agent = %t, want %t", got, tc.refused)
+			}
+			if !tc.refused {
+				return
+			}
+			// A delay the test would never outlive, and a request service
+			// that fails on any use: the refusal precedes both.
+			app.requests = liveRequestFake{talkWaitFake: talkWaitFake{
+				RequestService: heldTalkRequests{accept: func(core.PrepareRequest, bool) (core.PreparedRequest, error) {
+					t.Fatal("a request for a plain program was stored")
+					return core.PreparedRequest{}, nil
+				}}}}
+			senderName := string(sender.Name)
+			report := app.talk(t.Context(), talkPlan{
+				root: home.Root{Dir: t.TempDir()}, sender: &senderName, target: string(recipient.Name),
+				message: "ls", timeout: time.Second, detach: true, delay: time.Hour,
+			})
+			want := &output.Failure{Code: "RECIPIENT_NOT_AGENT", Status: 1,
+				Message:    "Worker is running a plain program (bash), not an AI agent; a message pasted there would run as a command. Nothing was sent.",
+				Suggestion: "Worker receives messages once an AI agent starts in that terminal; until then use its terminal directly."}
+			if !reflect.DeepEqual(report, want) {
+				t.Fatalf("refusal = %+v, want %+v", report, want)
+			}
+		})
+	}
+}

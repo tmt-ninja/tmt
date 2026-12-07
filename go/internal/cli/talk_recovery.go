@@ -2,14 +2,100 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+// talkAvailability is native delivery::status (tmt-adapters delivery.rs
+// :340-392) as talk preparation reads it for an identified recipient
+// (talk_command/preparation.rs :53-71): the one decision about the
+// recipient, made before the delay and before anything is stored.
+type talkAvailability struct {
+	// offline: presence is gone, or the recorded runtime ended and nothing
+	// replaced it; the request is queued for the inbox.
+	offline bool
+	// notAgent names the plain program a present binding runs; a request
+	// typed there would run as a command, so talk refuses before storing.
+	notAgent *string
+}
+
+// talkRecipientAvailability decides it from the reads talk already makes.
+// It returns the binding recovery may have committed.
+//
+// Talk asks only for a named recipient that is not passthrough. Native
+// reads status for a name and never for a pane target (preparation.rs
+// :38-53), and a person's own passthrough text is typed as they wrote it
+// (:61-66): that route keeps its own live read in talk_passthrough.go.
+//
+// Ported here: Offline for a named tmux member (recoverTalkRuntime,
+// observeTalkRuntimeOffline, talkBindingLost) and NotAgent on every host.
+// A plain program counts only for a binding that is present, as native
+// checks presence first (:351-355, :382-386): a lost tmux pane is Offline,
+// and an ended built-in terminal is native's Ended, which the send-time
+// refusal reports. Paused, Ended and Unavailable keep their send-time
+// refusals (hostTalkRefusal), and Offline for other hosts is still open in
+// PORTING.
+func (app application) talkRecipientAvailability(ctx context.Context, root home.Root, identity core.Identity,
+	binding *core.Binding,
+) (*core.Binding, talkAvailability, error) {
+	var found talkAvailability
+	if binding == nil {
+		return binding, found, nil
+	}
+	binding, offline, err := app.recoverTalkRuntime(ctx, root, identity, binding)
+	if err == nil && !offline {
+		offline, err = app.observeTalkRuntimeOffline(ctx, identity, binding)
+	}
+	if err != nil {
+		return nil, found, err
+	}
+	found.offline = offline || app.talkBindingLost(ctx, identity, *binding)
+	if found.offline || binding.Session.PlainProgram == nil {
+		return binding, found, nil
+	}
+	if app.talkBindingPresent(ctx, root, identity, *binding) {
+		found.notAgent = binding.Session.PlainProgram
+	}
+	return binding, found, nil
+}
+
+// talkBindingPresent is the presence half of native's status for a binding
+// that records a plain program: the pane is observed and still the bound
+// one. A host that cannot be observed proves nothing, and the request then
+// meets the send-time checks as before.
+func (app application) talkBindingPresent(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) bool {
+	observation, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	switch binding.Server.Host {
+	case "tmux":
+		return app.caller.probe != nil && app.observeTalkPane(observation, identity, &binding)
+	case "pty":
+		member, err := pty.ReadTerminalState(observation, root, identity, binding)
+		return err == nil && member.Ended == nil && !member.Shell
+	default:
+		probe := sendNowExternalProbe(observation, root, process.Runner{}, binding)
+		state, pane := core.EvaluateBinding(identity, &binding, probe)
+		return state == core.BindingActive && pane.Incarnation != nil
+	}
+}
+
+// talkNotAgent is native talk_command/preparation.rs not_agent (:468-479):
+// nothing was prepared or stored, so it carries no request.
+func talkNotAgent(name core.Name, program string) *output.Failure {
+	failure := bindingFailure("RECIPIENT_NOT_AGENT", fmt.Sprintf(
+		"%s is running a plain program (%s), not an AI agent; a message pasted there would run as a command. Nothing was sent.", name, program), 1)
+	failure.Suggestion = fmt.Sprintf("%s receives messages once an AI agent starts in that terminal; until then use its terminal directly.", name)
+	return failure
+}
 
 // recoverTalkRuntime mirrors native delivery.rs recover for named tmux talk.
 // A proved replacement takes precedence. Otherwise, an exact gone runtime is
