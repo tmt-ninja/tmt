@@ -2103,12 +2103,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native refuses at preparation through target resolution; the row
   requires an unchanged durable state (:298). The helper
   `recipientEndpointFailure` with native's three cases comes with that
-  port. Open, owner go-2 (go-1 reviews): `check`'s named-member branch
-  (`check.go` :149-157) calls that helper for a failed probe (server
-  unreachable or dead: native takes one scoped snapshot and has no death
-  probe on this path) and answers a confirmed socket denial with
-  TMUX_PERMISSION_DENIED (`binding_error.rs` socket_failure), after the
-  helper exists.
+  port. `check`'s named-member branch (`check.go` checkTmuxMember) calls
+  that helper for a probe that returned an error (native `target.rs`
+  resolve_identity :147-153, recipient_failure :167-196): the command's
+  text, the suggestion naming the server, and TMUX_PERMISSION_DENIED for a
+  confirmed socket denial (`binding_error.rs` socket_failure). The
+  denial's confirmation is a stat and a dial, no tmux command. Units:
+  `TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative`, two rows with
+  the socket file present. Open, owner go-2 (go-1 reviews): a probe that
+  answers Dead or Unknown WITHOUT an error keeps Go's fixed sentence and
+  no suggestion (a missing socket with a gone server process; rows that
+  cannot be read), where native has no death probe on this path and would
+  report the failed command; and the both-arm hidden-socket pair has had
+  no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,
   "Could not execute tmux operation (tmux exit N | ETIMEDOUT | …)."), in
