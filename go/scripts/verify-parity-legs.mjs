@@ -54,23 +54,55 @@ function verifySQLite(file) {
     'Mixed SQLite proof must run and pass exactly once');
 }
 
-function verifyTypeScript(directory) {
-  const name = (suite, arm) => 'typescript-executable-parity-' + suite + '-' + arm;
-  requireLegs(directory, suites.flatMap((suite) => arms.map((arm) => name(suite, arm))));
+function caseKeys(cases, suite) {
+  check(Array.isArray(cases) && cases.length > 0 && cases.every((row) =>
+    Array.isArray(row) && row.length === 2 &&
+    typeof row[0] === 'string' && row[0].startsWith('test/' + suite + '/') &&
+    typeof row[1] === 'string' && row[1].length > 0
+  ), 'Invalid TypeScript case inventory for ' + suite);
+  return cases.map((row) => JSON.stringify(row)).sort();
+}
+
+function verifyTypeScript(directory, planPath) {
+  const shards = [0, 1];
+  const name = (suite, arm, shard) => 'typescript-executable-parity-' + suite + '-' + arm + '-' + shard;
+  const plan = read(planPath, 'TypeScript inventory plan');
+  check(plan.sha === process.env.GITHUB_SHA && plan.runId === process.env.GITHUB_RUN_ID &&
+    Array.isArray(plan.imageIds) && plan.imageIds.length === 2 &&
+    plan.imageIds.every((id) => /^sha256:[a-f0-9]{64}$/.test(id)), 'Invalid TypeScript plan provenance or images');
+  requireLegs(directory, suites.flatMap((suite) => arms.flatMap((arm) => shards.map((shard) => name(suite, arm, shard)))));
   for (const suite of suites) {
-    const proofs = arms.map((arm) => {
-      const dir = join(directory, name(suite, arm));
-      const proof = read(join(dir, 'typescript-proof.json'), 'TypeScript identity proof');
-      context(proof, arm);
-      check(proof.suite === suite && Number.isSafeInteger(proof.selected) &&
-        proof.selected > 0 && proof.passed === proof.selected &&
-        /^[a-f0-9]{64}$/.test(proof.manifestSha256 ?? ''), 'Incomplete TypeScript case proof');
-      if (arm === 'go') verifySQLite(join(dir, 'mixed-sqlite.json'));
-      return proof;
-    });
-    check(proofs[0].manifestSha256 === proofs[1].manifestSha256 &&
-      proofs[0].selected === proofs[1].selected, 'TypeScript arm manifests differ');
-    console.log('TypeScript ' + suite + ': ' + proofs[0].selected + ' exact passing cases on each arm.');
+    const inventory = plan.suites?.[suite]?.cases;
+    const expected = caseKeys(inventory, suite);
+    const assignments = plan.suites[suite].shards;
+    check(Array.isArray(assignments) && assignments.length === shards.length &&
+      assignments.every((files) => Array.isArray(files) && files.length > 0), 'Missing TypeScript file assignment for ' + suite);
+    const assigned = assignments.flat();
+    const files = new Set(inventory.map(([file]) => file));
+    check(assigned.length === files.size && new Set(assigned).size === files.size &&
+      assigned.every((file) => files.has(file)), 'Missing or duplicate TypeScript files in ' + suite);
+
+    for (const arm of arms) {
+      const union = [];
+      for (const shard of shards) {
+        const leg = name(suite, arm, shard);
+        const dir = join(directory, leg);
+        const proof = read(join(dir, 'typescript-proof.json'), leg + ' identity proof');
+        context(proof, arm);
+        const shardFiles = new Set(assignments[shard]);
+        const selected = caseKeys(inventory.filter(([file]) => shardFiles.has(file)), suite);
+        const passed = caseKeys(proof.passedCases, suite);
+        check(proof.suite === suite && proof.shard === shard &&
+          JSON.stringify(proof.imageIds) === JSON.stringify(plan.imageIds) &&
+          proof.selected === selected.length && proof.passed === passed.length &&
+          JSON.stringify(passed) === JSON.stringify(selected), 'Incomplete or duplicate TypeScript cases in ' + leg);
+        if (arm === 'go' && shard === 0) verifySQLite(join(dir, 'mixed-sqlite.json'));
+        union.push(...passed);
+      }
+      check(JSON.stringify(union.sort()) === JSON.stringify(expected),
+        'TypeScript shard union differs from the full inventory for ' + suite + ' / ' + arm);
+    }
+    console.log('TypeScript ' + suite + ': ' + expected.length + ' exact passing cases on each arm.');
   }
 }
 
@@ -133,8 +165,8 @@ function verifyColab(directory) {
 }
 
 try {
-  const [mode, directory] = process.argv.slice(2);
-  if (mode === 'typescript') verifyTypeScript(directory);
+  const [mode, directory, plan] = process.argv.slice(2);
+  if (mode === 'typescript') verifyTypeScript(directory, plan);
   else if (mode === 'colab') verifyColab(directory);
   else throw new Error('Expected typescript or colab proof mode');
 } catch (error) {

@@ -45,7 +45,7 @@ func (app application) runPiHook(ctx context.Context, root home.Root, body []byt
 	if err == nil && context == "" && launch == nil && event.Transition != "" && core.PiHookKind(event.Transition) != core.PiHookEnded {
 		var failed bool
 		var rebound *core.EndpointProbe
-		context, failed, rebound = app.unboundStartContext(ctx, root, "pi", &hookCallerObservation{claim: claim, probe: probe}, event.Session)
+		context, failed, rebound = app.unboundStartContext(ctx, root, "pi", &hookCallerObservation{claim: claim, probe: probe}, event.Session, false)
 		if failed {
 			return piHookReport{unavailable: true}
 		}
