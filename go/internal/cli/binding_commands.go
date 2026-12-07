@@ -542,6 +542,9 @@ func (b bindingCLI) recordedProbe(ctx context.Context, recorded core.Binding) co
 type bindingEntry struct {
 	identity *core.Identity
 	binding  *core.Binding
+	// created reports that this bind created the identity (native
+	// bound.created), as opposed to resolving an existing one.
+	created bool
 }
 
 func readBindingEntry(tx ports.StoreTx, selector string, targets core.HostTargets) (bindingEntry, error) {

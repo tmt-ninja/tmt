@@ -188,8 +188,8 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	child.Dir, child.Env = command.Dir, command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
 	if err := child.Start(); err != nil {
-		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not start the requested provider. No agent was launched.", 1)
-		return refuse(failure)
+		app.retireFailedAutoLaunch(ctx, plan, stderr)
+		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
 	held.Forward(child.Process)
 	processSpawned = true
@@ -663,6 +663,18 @@ func (app application) observeForeground(ctx context.Context, observer runtime.O
 	return launcher, false
 }
 
+// retireFailedAutoLaunch is native run.rs:820-840 after a spawn failure:
+// nothing ran, so a temporary automatic identity this run created is
+// retired; a failure only warns.
+func (app application) retireFailedAutoLaunch(ctx context.Context, plan runPlan, stderr io.Writer) {
+	if plan.retireFailedAuto == nil {
+		return
+	}
+	if err := plan.retireFailedAuto(context.WithoutCancel(ctx)); err != nil {
+		_ = warn(stderr, flavor.Binary+": could not retire the failed launch's temporary identity; inspect it before retrying.")
+	}
+}
+
 // Native run.rs refreshes the committed marker before spawning. Only tmux
 // also refreshes workspace state and can display a border hint.
 func (app application) refreshForegroundPane(ctx context.Context, root home.Root, entry bindingEntry, stderr io.Writer) {
@@ -710,6 +722,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	child.Dir, child.Env = plan.command.Dir, plan.command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
 	if err := child.Start(); err != nil {
+		app.retireFailedAutoLaunch(ctx, plan, stderr)
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
 	held.Forward(child.Process)

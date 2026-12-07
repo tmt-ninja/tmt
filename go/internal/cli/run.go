@@ -35,6 +35,9 @@ import (
 type foregroundLaunch func(context.Context, home.Root, ports.Store, bindingEntry, runPlan, io.Writer, io.Writer) int
 
 type runPlan struct {
+	// retireFailedAuto is native run.rs:827-836: a spawn that failed before
+	// any child existed retires the temporary automatic identity it created.
+	retireFailedAuto func(context.Context) error
 	// admissionOff is native can_admit false: the launch runs, but its
 	// foreground is never admitted (automatic delivery is off).
 	admissionOff bool
@@ -525,6 +528,10 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
+	}
+	if plan.binding.autoNamed && entry.created {
+		created := entry
+		plan.retireFailedAuto = func(ctx context.Context) error { return bindings.retireFailedAutoLaunch(ctx, created) }
 	}
 	if plan.binding.autoNamed && entry.identity != nil {
 		// Native run.rs:688-695: the launch reports an automatic name just
