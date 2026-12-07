@@ -9,7 +9,7 @@ import {
 } from '../../typescript/scripts/colab-acceptance-shards.mjs';
 
 const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
-const counts = [39, 124, 46, 48];
+export const acceptanceCasesPerShard = [39, 124, 46, 48];
 const declaredSkip = JSON.stringify([
   'acceptance/ask.spec.ts',
   '',
@@ -83,7 +83,7 @@ function equalSets(expected, actual, label) {
 function plan(discovery, shard) {
   const { cases, files } = identities(discovery, false);
   const allFiles = new Set(listAcceptanceFiles().map((file) => 'acceptance/' + file));
-  const assignments = counts.map((_, index) => acceptanceShardFiles(index + 1, ACCEPTANCE_SHARDS));
+  const assignments = acceptanceCasesPerShard.map((_, index) => acceptanceShardFiles(index + 1, ACCEPTANCE_SHARDS));
   const assigned = assignments.flat();
   requireShape(assigned.length === new Set(assigned).size, 'Acceptance shards overlap');
   equalSets(allFiles, new Set(assigned), 'Acceptance shard assignments differ from the source spec inventory');
@@ -95,7 +95,7 @@ function plan(discovery, shard) {
   });
   const foundCounts = selected.map((items) => items.length);
   requireShape(
-    foundCounts.every((count, index) => count === counts[index]),
+    foundCounts.every((count, index) => count === acceptanceCasesPerShard[index]),
     'Acceptance counts changed to ' + foundCounts.join('/') +
       '. Inspect the Playwright discovery list, then update counts in go/scripts/colab-parity-identities.mjs.'
   );
@@ -132,7 +132,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     if (command === 'plan') {
       console.log(JSON.stringify(plan(read(file, 'discovery report'), Number(report))));
     } else if (command === 'verify') {
-      console.log(JSON.stringify(verify(read(file, 'identity plan'), read(report, 'test report'), read(receipt, 'execution receipt'))));
+      const execution = read(receipt, 'execution receipt');
+      const proof = verify(read(file, 'identity plan'), read(report, 'test report'), execution);
+      console.log(JSON.stringify({
+        ...proof,
+        arm: process.env.PARITY_ARM,
+        shard: Number(process.env.PARITY_SHARD) || undefined,
+        sha: process.env.GITHUB_SHA,
+        runId: process.env.GITHUB_RUN_ID,
+        exitCode: execution.exitCode,
+      }));
     } else {
       throw new Error('Expected plan or verify');
     }
