@@ -5796,9 +5796,12 @@ both runtimes after receiving sync was added.
   and reversible insertions. Fake-only native writes verify Claude, Codex and
   AGY add/remove bytes. The staged `setup::publication::apply` fixtures pin
   the byte CAS, AGY link ownership and native recoverable backups.
-- [ ] Complete setup, owned skill
+- [x] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
+  Superseded (12-07): guided extension selection and the installation plan
+  are CLI-48e, and the owned skill registry is CLI-48e's owned extension skill
+  preview with CLI-41d.
   **Handoff — setup and skills:** Explicit Codex and Agy setup and removal
   use native consent, durable usage choice, exact settings backups and
   nonblocking setup-record publication. Paired fake-home fixtures compare
@@ -5818,7 +5821,11 @@ both runtimes after receiving sync was added.
   pins refusal before settings writes for an unmarked or linked module.
   The fixture also pins preservation of a neighboring skill. Next port
   guided setup's extension selection and installation plan.
-- [ ] Native production upgrade and consented Go uninstall. Release preview maps
+- [x] Native production upgrade and consented Go uninstall. Superseded
+  (12-07): refresh from the activated binary is CLI-48, verified retention
+  CLI-41c, former native prefixes CLI-48j, and owned integration cleanup on
+  uninstall CLI-39. PR and schema-ahead acquisition stay open in CLI-48c and
+  CLI-41a. Release preview maps
   `native_install::release::{discover_latest,upgrade_metadata}` with bounded
   HTTPS, official URL migration, record, manifest and archive digest bindings.
   Loopback-only fixtures check exact/latest selection and tamper boundaries.
