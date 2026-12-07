@@ -2823,7 +2823,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		t.Fatalf("named promptless output or capture = %q %s", promptless, captures())
 	}
 	working := rawState(true)
-	assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, func() string {
+	assertManagedAgyRememberedPromptRefusals(t, ctx, db, "not_admitted", callback, func() string {
 		return rawState(false) + captures()
 	})
 	if out := normalize(callback("later-context")); out != promptless || rawState(true) != working {
@@ -3474,7 +3474,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				WHERE request_id='req_22222222-2222-4222-8222-222222222222'`)
 			const laterRequest = "req_55555555-5555-4555-8555-555555555555"
 			seedIncoming("44444444-4444-4444-8444-444444444444", laterRequest, "ignored", 2)
-			assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, func() string {
+			assertManagedAgyRememberedPromptRefusals(t, ctx, db, "in_progress", callback, func() string {
 				return snapshot() + rawState()
 			})
 			noOp := normalize(callback("later-context"))
@@ -3916,7 +3916,7 @@ func managedAgyLaterPromptWithMode(t *testing.T, ctx context.Context, db *sql.DB
 	return out
 }
 
-func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context, db *sql.DB,
+func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context, db *sql.DB, reason string,
 	callback func(string) string, state func() string,
 ) {
 	t.Helper()
@@ -3945,8 +3945,8 @@ func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context,
 		}
 		return state() + rows
 	}
-	var step, reason, detail *string
-	if err := db.QueryRowContext(ctx, "SELECT step,reason,detail FROM launch_observations").Scan(&step, &reason, &detail); err != nil {
+	var priorStep, priorReason, priorDetail *string
+	if err := db.QueryRowContext(ctx, "SELECT step,reason,detail FROM launch_observations").Scan(&priorStep, &priorReason, &priorDetail); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
@@ -3968,7 +3968,7 @@ func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context,
 		if err := db.QueryRowContext(ctx, "SELECT json_array(status,step,reason,detail) FROM launch_observations").Scan(&diagnostic); err != nil {
 			t.Fatal(err)
 		}
-		const want = `["admitted","input","not_admitted","stopped:unknown:not_current"]`
+		want := fmt.Sprintf(`["admitted","input",%q,"stopped:unknown:not_current"]`, reason)
 		if diagnostic != want {
 			t.Fatalf("%s: later PreInvocation diagnostic = %s, want %s", test.name, diagnostic, want)
 		}
@@ -3976,7 +3976,7 @@ func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context,
 			provider_session_id='agy-fixture-session',driver_state=?,driver_state_version=?,stale_at_ms=?,resume_pending_at_ms=?`,
 			driverState, version, stale, pending)
 	}
-	write("UPDATE launch_observations SET step=?,reason=?,detail=?", step, reason, detail)
+	write("UPDATE launch_observations SET step=?,reason=?,detail=?", priorStep, priorReason, priorDetail)
 }
 
 // Native commits the activity before best-effort form storage. Compare form
