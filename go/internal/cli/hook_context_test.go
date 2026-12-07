@@ -744,17 +744,29 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	fake := filepath.Join(bin, provider)
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	contexts := make(map[string]string)
+	// Per arm: after each hook, how often the consented extension had been
+	// run so far. A hook answer that lacks the extension's line then shows
+	// whether the extension ran for it (its answer was dropped) or was never
+	// started (the collector's deadline was already spent).
+	extension := make(map[string][]string)
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
-			contexts[rt.name] = checkIndependentPrompt(t, ctx, fake, rt.binary, provider, stopMode)
+			note := func(line string) { extension[rt.name] = append(extension[rt.name], line) }
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("ctxfix runs per hook: %s", strings.Join(extension[rt.name], "; "))
+				}
+			})
+			contexts[rt.name] = checkIndependentPrompt(t, ctx, fake, rt.binary, provider, stopMode, note)
 		})
 	}
 	if native, ok := contexts["Rust"]; ok && contexts["Go"] != native {
-		t.Fatalf("independent SessionStart differs\nGo: %s\nRust: %s", contexts["Go"], native)
+		t.Fatalf("independent SessionStart differs\nGo: %s\nRust: %s\nctxfix runs per hook, Go: %s\nctxfix runs per hook, Rust: %s",
+			contexts["Go"], native, strings.Join(extension["Go"], "; "), strings.Join(extension["Rust"], "; "))
 	}
 }
 
-func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, provider, stopMode string) string {
+func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, provider, stopMode string, note func(string)) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -846,6 +858,9 @@ IFS= read -r keep
 		read(ctx, stage+".done")
 		out, stderr := read(ctx, stage+".out"), read(ctx, stage+".err")
 		t.Logf("%s stdout=%q stderr=%q", stage, out, stderr)
+		// The fixture extension appends one line each time it is run.
+		ran, _ := os.ReadFile(trace)
+		note(fmt.Sprintf("%s %d", stage, strings.Count(string(ran), "\n")))
 		if stderr != "" {
 			t.Fatalf("%s diagnostic = %q", stage, stderr)
 		}

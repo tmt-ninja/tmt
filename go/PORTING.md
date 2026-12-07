@@ -2546,6 +2546,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.
   Native `extension_hooks.rs::context_contributions` runs fingerprint-verified consented extensions after caller proof. The collector shares a 300 ms deadline, caps each stream at 1024 bytes and accepts only strict 240-scalar summaries. `TestCallerContextPublishesOnlyConsentedBoundedContribution` pairs Go and native Rust for consent, input minimization, quoted output, late omission, recursion and unbound bypass.
+  The collector keeps native's order (`:578-610`, go-2 12-08): the consents are read and the core executable resolved before the shared 300 ms starts, and an answer the runner returned without error is kept with no second look at the clock; the caller's render deadline stays the outer bound, so no budget grows (`TestContextContributionKeepsAnAnswerTheRunnerReturned`). Before, Go started the clock first and dropped an answer that arrived as the cap passed, which native keeps: two Go-arm sightings of a hook answer without the extension's line (runs 47872225428, 47921616100). Open, not changed: Go's runner returns only after its pipes are drained and cleanup is confirmed, and any runner error is no contribution; native's runner tail is not read. Both context pairs now print, on failure, how often the fixture extension had run after each hook, so a next sighting shows whether the extension ran.
   Verified tmux command parity is complete for exact endpoint evidence:
   linked windows retain their shared pane identity, and a server without
   registered metadata yields unavailable without asking extensions. The
@@ -3202,6 +3203,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       marker with `show-options` and writes under `if-shell` only while the
       marker is still this binding's. That guarded write is the pane-badge
       divergence already on the list for Ben (#6938, comment 7476460130).
+  - [ ] Open proof: an independent Claude on a pure approved external host
+    has its approval prompts and finished tools observed (`ObserveClaudeActivity`
+    takes `independentHookHost`), proven by the storage unit
+    `TestClaudeActivityOfAnIndependentCallerOnItsHost` only. No hosted row
+    drives a Claude form on an external host.
   - [ ] Open: a repeated envelope member outside the eight the typed
     decoder knows is accepted by both arms; not paired.
 - [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
