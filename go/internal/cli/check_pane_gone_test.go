@@ -78,14 +78,42 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 			// A missing marker detaches and never retires, also a temporary
 			// identity (reconcile :142-149).
 			code: "NAME_NOT_FOUND", message: "Identity 'worker' is not active.", status: 3, present: true},
-		// Rows that cannot be read are Unknown while the recorded server
-		// process lives and Dead once it is gone; neither is a listing that
-		// answered without the pane.
-		{name: "unreadable rows, server process alive", lifetime: core.LifetimeTemporary, list: "not a binding row\n",
+		// Rows that cannot be read. Native parse_snapshot (tmux/evidence.rs
+		// server :71-97, rows :105-160) refuses with a sentence of its own,
+		// whatever became of the recorded server process, and
+		// recipient_failure prints it with the suggestion. {server} stands
+		// for the four server fields of a valid row.
+		{name: "no server fields, server process alive", lifetime: core.LifetimeTemporary, list: "not a binding row\n",
 			serverPID: uint64(os.Getpid()),
-			code:      "RECONCILIATION_FAILED", message: endpoint, status: 1, present: true, bound: true},
-		{name: "unreadable rows, server process gone", lifetime: core.LifetimeTemporary, list: "not a binding row\n",
+			code:      "RECONCILIATION_FAILED", message: "tmux server evidence is empty.", status: 1, restore: true,
+			present: true, bound: true},
+		{name: "no server fields, server process gone", lifetime: core.LifetimeTemporary, list: "not a binding row\n",
 			serverPID: 2147483000,
+			code:      "RECONCILIATION_FAILED", message: "tmux server evidence is empty.", status: 1, restore: true,
+			present: true, bound: true},
+		{name: "a row short of its fields", lifetime: core.LifetimeTemporary, list: "{server}\t%9\n",
+			serverPID: uint64(os.Getpid()),
+			code:      "RECONCILIATION_FAILED", message: "tmux endpoint snapshot contains inconsistent server evidence.", status: 1,
+			restore: true, present: true, bound: true},
+		{name: "rows that disagree on the server", lifetime: core.LifetimeTemporary,
+			list:      "{server}\t%9\t433\t\n{server}0\t%9\t433\t\n",
+			serverPID: uint64(os.Getpid()),
+			code:      "RECONCILIATION_FAILED", message: "tmux endpoint snapshot contains inconsistent server evidence.", status: 1,
+			restore: true, present: true, bound: true},
+		{name: "a pane without a process", lifetime: core.LifetimeTemporary, list: "{server}\t%9\tnone\t\n",
+			serverPID: 2147483000,
+			code:      "RECONCILIATION_FAILED", message: "tmux endpoint snapshot contains incomplete pane evidence.", status: 1,
+			restore: true, present: true, bound: true},
+		{name: "one pane listed as two processes", lifetime: core.LifetimeTemporary,
+			list:      "{server}\t%9\t433\t\n{server}\t%9\t434\t\n",
+			serverPID: uint64(os.Getpid()),
+			code:      "RECONCILIATION_FAILED", message: "tmux endpoint snapshot contains conflicting pane evidence.", status: 1,
+			restore: true, present: true, bound: true},
+		// Go only, an open PORTING line: a valid row for a pane outside the
+		// scope is refused by Go's parser and has no native sentence (native
+		// accepts the row), so check keeps its own sentence.
+		{name: "a row outside the scope", lifetime: core.LifetimeTemporary, list: "{server}\t%77\t433\t\n",
+			serverPID: uint64(os.Getpid()),
 			code:      "RECONCILIATION_FAILED", message: endpoint, status: 1, present: true, bound: true},
 		// A listing that fails with no socket at the recorded path. Native
 		// current_identity_presence :308-311 takes current_snapshot
@@ -208,7 +236,8 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					return ports.Bounded{Stdout: []byte(tc.list)}, tc.listErr
+					fields := fmt.Sprintf("%s\t%s\t%d\t%s", server.Socket, server.ID, server.PID, server.StartTime)
+					return ports.Bounded{Stdout: []byte(strings.ReplaceAll(tc.list, "{server}", fields))}, tc.listErr
 				case "display-message":
 					start := server.StartTime
 					if tc.restarted {
