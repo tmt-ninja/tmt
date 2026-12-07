@@ -7386,6 +7386,24 @@ both runtimes after receiving sync was added.
   file: a selected missing item whose approved version is not a string
   would pass native's JSON comparison of the apply result and fail Go's
   string comparison (`parseCompleteExtensionChildResult`).
+- [x] The repair offer and an absent command link (go-4; traced after the
+  sweep of `native_install/repair.rs`; no code). Native's `required()`
+  (`repair.rs` :42-76) admits a damaged extension release for repair when
+  `check_links(true)` passes, and that accepts an ABSENT command link
+  (`publication.rs` :234-259); Go's reader gives repair authority only
+  when the link is present and managed (`extension_receipt.go`
+  `ownedLink`). No native reader that shows the offer reaches `required()`
+  with the link absent, so the two cannot be told apart: `extension ls`
+  and every upgrade plan read the inventory, which answers
+  PartiallyRemoved before it inspects (tmt-cli
+  `extension_install_command/setup.rs` :61-71); `extension upgrade
+  <name>` and `extension install` ask `installed()` first, which fails
+  with "has an activation but no command link" (`extension_install_command.rs`
+  :225-239, `list_upgrade.rs` :30-32 before :123); the use check does not
+  inspect a used extension whose link is absent (`native_install/uses.rs`
+  :392-401), and for the caller's own declaration (:367) a failure is
+  only "unavailable", never an offer. Go stops at the same places
+  (`ReadExtensionInstallation`: partiallyRemoved before the receipt).
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
