@@ -2027,6 +2027,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     reads `ls`, `ls --room`, `room show`, `identity show` and the offline
     `whoami` refusal matched after normalizing fixture UUIDs and paths.
     No production paths or board fixtures were changed.
+- First-use server ID race (#6938): native `tmux/mod.rs` ensure_server_id_on
+  (:454-506) treats a set-only-if-unset that fails with an exit code as
+  another initializer winning, reads the option back once and uses the
+  winner's ID when valid; a cleanup failure, a denied socket or an invalid
+  readback still refuse. `Client.EnsureServerID`, the bind's entry
+  (`cli/binding_mutation.go` bind) and the direct talk's, now takes that
+  branch as `SnapshotPane` already did; before, the loser of two first
+  commands on a server answered "Could not verify the identity binding."
+  `TestTwoFirstCommandsAgreeOnOneServerID` forces the race on one fake server
+  option, `TestSnapshotServerIDReadsBackCompletedInitialization` pins every
+  refusal through the same entry, and `TestTwoFirstBindsOnAFreshServerMatchNative`
+  is the both-arm pair in a private tmux server. Hosted witness: TypeScript
+  `claude-channel.e2e` 'a direct dispatch to an opted-in session uses the
+  channel, or reports it unavailable, never paste', which starts two workers
+  together. Open, owner go-2: `EnsureServerIDForPane` (guarded add) still
+  returns a failed guarded set as is; its set runs inside an if-shell pane
+  guard, so a lost race and a failed guard need telling apart first.
 
 ## go-3 (cli, output)
 
