@@ -55,9 +55,15 @@ type bindingCLI struct {
 	host     bindingHost
 	lookup   func(string) (string, bool)
 	discover callerDiscovery
-	process  func(context.Context, int) (runtime.Observation, error)
-	ancestry func(context.Context, int, int, int) (bool, error)
-	here     *tmux.PaneSnapshot
+	// discoverRequired and requiredCaller are native caller_pane_required:
+	// name, whoami, unbind and ls --here cannot do without the caller's
+	// pane, so the check of a supplied TMUX and TMUX_PANE gets
+	// tmux.RequiredCallerTimeout and reports running out of it.
+	discoverRequired callerDiscovery
+	requiredCaller   bool
+	process          func(context.Context, int) (runtime.Observation, error)
+	ancestry         func(context.Context, int, int, int) (bool, error)
+	here             *tmux.PaneSnapshot
 	// hereExternal is ls --here's caller session on an approved external
 	// host: its pane target before ':', empty when the target has none.
 	hereExternal *string
@@ -105,6 +111,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		}
 	}
 	if inv.path[0] == "ls" && inv.has("here") {
+		cli.requiredCaller = true
 		var failure *output.Failure
 		// Native labeled_caller_pane on the caller's host: an approved
 		// external host's verified pane before tmux.
@@ -129,6 +136,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		}
 	}
 	if inv.path[0] == "name" || inv.path[0] == "whoami" {
+		cli.requiredCaller = true
 		// Native binding preflight resolves the caller pane before storage,
 		// so an outside or stale caller leaves no database behind. Its host
 		// is the caller's (binding_command.rs run_with, caller_host with
@@ -187,6 +195,7 @@ func newBindingCLI(store ports.Store, lookup func(string) (string, bool)) bindin
 	if client, err := newTmuxClient(); err == nil {
 		b.host = client
 		b.discover = client.DiscoverCaller
+		b.discoverRequired = client.DiscoverRequiredCaller
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	b.process, b.ancestry = observer.Observe, observer.InProcessTree
@@ -239,6 +248,13 @@ func bindingRejected(err error) *output.Failure {
 
 func bindingUnverified() *output.Failure {
 	return bindingFailure("RECONCILIATION_FAILED", "Could not verify the identity binding. No successful binding change is claimed.", 1)
+}
+
+// callerBudgetFailure is native TmuxError::caller_budget as the binding
+// commands report it (tmux/io_tests.rs:247): the pane was neither found nor
+// ruled out, so this is never PANE_NOT_FOUND.
+func callerBudgetFailure() *output.Failure {
+	return bindingFailure("RECONCILIATION_FAILED", tmux.ErrCallerBudget.Error()+" (ETIMEDOUT).", 1)
 }
 
 func bindingPaneMissing(target string) *output.Failure {
@@ -446,7 +462,14 @@ func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failu
 		// Native caller.rs resolve checks supplied TMUX and TMUX_PANE with
 		// one display-message on the claimed pane: its ID, socket and server
 		// PID must be the claimed ones (claims_pane).
-		seen, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		discover := b.discover
+		if b.requiredCaller && b.discoverRequired != nil {
+			discover = b.discoverRequired
+		}
+		seen, err := discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		if errors.Is(err, tmux.ErrCallerBudget) {
+			return callerClaim{}, callerBudgetFailure()
+		}
 		if err != nil || seen.Pane != claim.pane || seen.Server.PID != claim.serverPID {
 			failure = callerPaneMissing()
 		}

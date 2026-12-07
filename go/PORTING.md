@@ -2039,6 +2039,21 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   presents drift after `extension install|upgrade|rm` (ExtensionInstall
   reaches the normal postamble), but Go dispatches those before root
   resolution in execute, so they print no drift warning yet.
+- Required caller budget (#4260): native `tmux/mod.rs` REQUIRED_CALLER_TIMEOUT
+  and caller_pane_required (:49-66, :401-422) map to
+  `tmux.RequiredCallerTimeout`, `Client.DiscoverRequiredCaller` and
+  `tmux.ErrCallerBudget`. For `name`, `whoami`, `unbind` and `ls --here` the
+  one command that checks a supplied TMUX and TMUX_PANE gets 5 s, not the
+  1 s of every other tmux command, and running out of it is
+  RECONCILIATION_FAILED 'tmux did not answer within 5 s while checking the
+  caller pane (ETIMEDOUT).', never PANE_NOT_FOUND.
+  `TestRequiredCallerCheckReportsItsBudget` and
+  `TestRequiredCallerBudgetIsNotAMissingPane` pin the bound and the mapping;
+  the unchanged `native/caller-pane-budget.test.ts` cases are the native
+  pair. Open: native gives an external host's driver the same budget for
+  the same commands and reports 'Host driver <name> did not answer within
+  N s while checking the caller pane' (host.rs:353, :436, :703-731, #6926);
+  Go's external caller check has no such report yet.
 - Herdr driver hint: native `skill_reminder.rs` eligible_for_driver_hint,
   driver_hint and present_driver_hint (:93-187) map to the cli
   `driverHintEligible` table, `driverHint` and `presentDriverHint`; native

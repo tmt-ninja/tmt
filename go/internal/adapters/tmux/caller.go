@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -33,58 +34,98 @@ type callerPane struct {
 	dead                                        bool
 }
 
+// RequiredCallerTimeout is native tmux/mod.rs REQUIRED_CALLER_TIMEOUT: the
+// budget of the one command that checks supplied TMUX and TMUX_PANE for a
+// command that cannot do without the caller's pane (#4260). A loaded
+// machine, or a wrapper in front of tmux, can take longer than
+// operationTimeout to answer; waiting is better than a wrong "no pane".
+const RequiredCallerTimeout = 5 * time.Second
+
+// ErrCallerBudget is native TmuxError::caller_budget: that command ran out
+// of RequiredCallerTimeout, so the pane was neither found nor ruled out.
+// Its text is native caller_budget_message("tmux", ...).
+var ErrCallerBudget = errors.New("tmux did not answer within 5 s while checking the caller pane")
+
 // DiscoverCaller verifies a complete claim directly. For partial evidence it
 // admits one pane in the caller's ancestry on the single selected server.
 // Neither path requires or initializes tmux metadata.
 func (c Client) DiscoverCaller(ctx context.Context, socket string, serverPID uint64, paneID string, processID int) (PaneSnapshot, error) {
+	snapshot, _, err := c.discoverCaller(ctx, socket, serverPID, paneID, processID, operationTimeout)
+	return snapshot, err
+}
+
+// DiscoverRequiredCaller is native Tmux::caller_pane_required, for name,
+// whoami, unbind and ls --here: a supplied TMUX and TMUX_PANE claim this
+// very pane, so the command that checks them gets RequiredCallerTimeout, and
+// running out of it is ErrCallerBudget, never absence. A cleanup failure
+// keeps its own error; evidence that was read and does not match, and
+// discovery without a complete claim, stay as DiscoverCaller reports them.
+func (c Client) DiscoverRequiredCaller(ctx context.Context, socket string, serverPID uint64, paneID string, processID int) (PaneSnapshot, error) {
+	budget := operationTimeout
+	if socket != "" && paneID != "" {
+		budget = RequiredCallerTimeout
+	}
+	snapshot, timedOut, err := c.discoverCaller(ctx, socket, serverPID, paneID, processID, budget)
+	if timedOut && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return PaneSnapshot{}, ErrCallerBudget
+	}
+	return snapshot, err
+}
+
+// discoverCaller also reports whether the command checking a complete claim
+// ran out of budget.
+func (c Client) discoverCaller(ctx context.Context, socket string, serverPID uint64, paneID string, processID int, budget time.Duration) (PaneSnapshot, bool, error) {
 	if paneID != "" && !validPane(paneID) || serverPID > math.MaxInt32 ||
 		(socket == "") != (serverPID == 0) || socket != "" && (!validSocket(socket) || !utf8.ValidString(socket)) {
-		return PaneSnapshot{}, errCaller
+		return PaneSnapshot{}, false, errCaller
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	observer := runtime.Observer{Process: c.Process}
 	var selected callerPane
 	if socket != "" && paneID != "" {
-		text, err := c.run(ctx, socket, 4096, nil, "display-message", "-p", "-t", paneID, callerFormat)
+		text, err := c.runCommandWithin(ctx, budget, 4096, nil, []string{"-u", "-S", socket},
+			[]string{"display-message", "-p", "-t", paneID, callerFormat})
 		if err != nil {
-			return PaneSnapshot{}, err
+			// The command's budget ran out, not the caller's own context.
+			return PaneSnapshot{}, errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil, err
 		}
 		var ok bool
 		selected, ok = parseCallerPane(strings.TrimSuffix(text, "\n"))
 		if !ok || selected.socket != socket || selected.serverPID != serverPID || selected.pane != paneID || selected.dead {
-			return PaneSnapshot{}, errCaller
+			return PaneSnapshot{}, false, errCaller
 		}
 	} else {
 		ancestry, err := observer.CallerAncestry(ctx, processID)
 		if err != nil {
-			return PaneSnapshot{}, err
+			return PaneSnapshot{}, false, err
 		}
 		text, err := c.runPaneRead(ctx, socket, 64*1024, "list-panes", "-a", "-F", callerFormat)
 		if err != nil {
-			return PaneSnapshot{}, err
+			return PaneSnapshot{}, false, err
 		}
 		selected, err = selectCallerPane(text, socket, serverPID, paneID, ancestry)
 		if err == ErrCallerUnobserved && ctx.Err() != nil {
-			return PaneSnapshot{}, ctx.Err()
+			return PaneSnapshot{}, false, ctx.Err()
 		}
 		if err != nil {
-			return PaneSnapshot{}, err
+			return PaneSnapshot{}, false, err
 		}
 	}
 
 	if socket == "" {
 		if err := invoke.CheckTmuxTestObservedSocket(selected.socket, os.Environ()); err != nil {
-			return PaneSnapshot{}, err
+			return PaneSnapshot{}, false, err
 		}
 	}
 	starts, err := observer.ObserveStarts(ctx, []int{int(selected.serverPID), int(selected.panePID)})
 	if err != nil {
-		return PaneSnapshot{}, err
+		return PaneSnapshot{}, false, err
 	}
 	serverStart, paneStart := starts[int(selected.serverPID)].Start, starts[int(selected.panePID)].Start
 	if serverStart == "" || paneStart == "" || ctx.Err() != nil {
-		return PaneSnapshot{}, errCaller
+		return PaneSnapshot{}, false, errCaller
 	}
 	return PaneSnapshot{
 		Pane:          ports.PaneRef{Server: selected.socket, PaneID: selected.pane},
@@ -92,7 +133,7 @@ func (c Client) DiscoverCaller(ctx context.Context, socket string, serverPID uin
 		ServerProcess: core.ProcessIncarnation{PID: selected.serverPID, StartIdentity: serverStart},
 		Process:       core.ProcessIncarnation{PID: selected.panePID, StartIdentity: paneStart},
 		Marker:        bindingMarker(selected.marker),
-	}, nil
+	}, false, nil
 }
 
 func selectCallerPane(text, socket string, serverPID uint64, paneID string, ancestry []int) (callerPane, error) {

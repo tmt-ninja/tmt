@@ -48,6 +48,7 @@ func (app application) runUnbind(ctx context.Context, root home.Root) output.Rep
 		return failure
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
+	cli.requiredCaller = true
 	// Native binding_command.rs run_with: unbind takes the caller's host
 	// (caller_host with CallerNeed::Pane): the built-in member's pane, else
 	// an approved external host's verified pane, before tmux.

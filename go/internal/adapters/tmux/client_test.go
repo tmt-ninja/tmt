@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -41,4 +42,38 @@ type failingRunner struct{}
 
 func (failingRunner) Run(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
 	return ports.Bounded{}, context.DeadlineExceeded
+}
+
+// slowRunner answers only when its command's bound or context ends, as a
+// tmux that never replies does.
+type slowRunner struct{ bounds *[]time.Duration }
+
+func (r slowRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	*r.bounds = append(*r.bounds, spec.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, spec.Timeout)
+	defer cancel()
+	<-ctx.Done()
+	return ports.Bounded{}, ctx.Err()
+}
+
+// Native Tmux::caller_pane_required (tmux/mod.rs:401-422): a complete claim's
+// one check gets the required budget and running out of it is the budget
+// error; without a complete claim, or when the caller's own context ends,
+// nothing is reported as the budget.
+func TestRequiredCallerCheckReportsItsBudget(t *testing.T) {
+	var bounds []time.Duration
+	client := Client{Path: "/bin/false", Process: slowRunner{&bounds}}
+	_, timedOut, err := client.discoverCaller(context.Background(), "/tmp/private-test/s", 7, "%1", 1, 20*time.Millisecond)
+	if !timedOut || !errors.Is(err, context.DeadlineExceeded) || len(bounds) != 1 || bounds[0] != 20*time.Millisecond {
+		t.Fatalf("claimed check: timedOut=%v err=%v bounds=%v", timedOut, err, bounds)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, timedOut, err := client.discoverCaller(cancelled, "/tmp/private-test/s", 7, "%1", 1, 20*time.Millisecond); timedOut || err == nil {
+		t.Fatalf("a cancelled caller is not the budget: timedOut=%v err=%v", timedOut, err)
+	}
+	if RequiredCallerTimeout != 5*time.Second || operationTimeout != time.Second ||
+		ErrCallerBudget.Error() != "tmux did not answer within 5 s while checking the caller pane" {
+		t.Fatalf("native bounds or text changed: %v %v %q", RequiredCallerTimeout, operationTimeout, ErrCallerBudget)
+	}
 }

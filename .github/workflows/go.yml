@@ -972,6 +972,8 @@ jobs:
                   ("test/native/storage-fixture.test.ts", "preserves reference-7 bytes and SQL evidence"),
                   ("test/native/storage-fixture.test.ts", "preserves reference-8 bytes and SQL evidence"),
                   ("test/native/herdr.test.ts", "lists an existing identity that holds the name without running Herdr"),
+                  ("test/native/caller-pane-budget.test.ts", "waits for a slow tmux instead of claiming there is no pane"),
+                  ("test/native/caller-pane-budget.test.ts", "reports a tmux that outlasts the budget as slow, not as a missing pane"),
               ],
               "e2e": [
                   ("test/e2e/performance-baseline.e2e.test.ts", "measures fresh CLI processes against observable output, state, and tmux fan-out"),
