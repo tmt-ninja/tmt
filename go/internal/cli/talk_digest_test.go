@@ -22,6 +22,11 @@ type heldTalkRequests struct {
 	accept func(core.PrepareRequest, bool) (core.PreparedRequest, error)
 }
 
+// The held recipient's driver does not capture replies (#7126).
+func (heldTalkRequests) ReplyCapturingDriver(context.Context, core.IdentityID) (core.DriverName, error) {
+	return "", nil
+}
+
 func (f heldTalkRequests) Prepare(_ context.Context, in core.PrepareRequest) (core.PreparedRequest, error) {
 	return f.accept(in, false)
 }

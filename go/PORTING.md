@@ -34,8 +34,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     verified idle Digest start a capture after the fresh launch proof for
     the exact paste, limited to one replyable request and five notes.
     `TestManagedAgyIdleDigestCaptureMatchesNative` pairs the typed text,
-    captured final, and next held request. Individual request delivery routes
-    still need to invoke the capture start method.
+    captured final, and next held request. Talk, API dispatch wake and
+    send-now share cli releasedRequestText (native delivery.rs
+    deliver_released :221-243, talk_command.rs :405-412, dispatch/wake.rs
+    :54-82): a recipient whose verified activity driver captures replies
+    (RequestService.ReplyCapturingDriver, core CapturesReplies: agy) gets the
+    captured frame, its capture starts on that exact text before input, and a
+    false start types nothing; dispatch leaves an unknown answer claimed.
+    Talk reads the capturing driver before storing the request
+    (preparation.rs reply_capture): a storage error is native's
+    REQUEST_STATE_ERROR through storage_access, and an agy without its
+    turn-end hook refuses with REPLY_CAPTURE_UNAVAILABLE, nothing stored.
+    A capture storage error after a claim keeps the claim on every route.
+    `TestManagedAgyCapturedRequestRoutesMatchNative` pairs the three routes,
+    an answered request's refused final and the unhooked talk.
   - Schema 103 stores terminal sends with their request, applies the native
     rate and pending limits, and records the first final on Deny, expiry or
     typing result. Ordinary replies cannot settle terminal sends. go-2 owns

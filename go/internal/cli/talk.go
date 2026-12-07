@@ -54,6 +54,10 @@ type talkPlan struct {
 	expectedBinding *core.Binding
 	deadline        time.Time
 	now             func() time.Time
+	// captured is native Prepared.captured: the recipient's driver records
+	// its turn's final as the reply, decided once before the request is
+	// stored (preparation.rs:213-217).
+	captured bool
 }
 
 func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
@@ -495,6 +499,15 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	offline := binding != nil && !directPane && app.talkBindingLost(ctx, *recipient, *binding)
 	if offline {
 		req.Wait = false
+	}
+	if binding != nil && !offline {
+		// Native preparation.rs:213-216 reads reply_capture before the
+		// preamble and before the request is stored.
+		captured, failure := app.talkReplyCapture(ctx, plan, *recipient, *binding, req.RequestID)
+		if failure != nil {
+			return failure
+		}
+		plan.captured = captured
 	}
 	if binding != nil && !offline && plan.preambleEvery > 0 {
 		var profile *core.TextProfile
