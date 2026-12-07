@@ -2454,12 +2454,40 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   one listing that resolution reuses.
   `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
-- [ ] Named talk tmux calls differ from native (core-opus, open; with
-  core-codex, after the evidence step prints the lists). Observed in run
-  47811977815 for a member bound with `add`: ready 5 list-panes native,
-  4 Go; pane gone 6 commands native, 7 Go; unreachable 3 list-panes
-  native, 6 commands Go. Unexplained from source: native's third
-  list-panes for an unreachable server. No design before that read.
+- [ ] Named talk recipient reads differ from native by one (core-opus,
+  open; with core-codex; code waits for the pair-evidence step). From
+  the trace of run 47811977815 split by server, for a member bound with
+  `add`. It is the trace of an older head (before the order port and the
+  whoami warm-up) and is unverified on the current one; the first
+  evidence run confirms or refutes it.
+
+  | Row | Recipient's server, native | Recipient's server, Go |
+  | --- | --- | --- |
+  | ready | 3 filtered list-panes | 2 filtered list-panes |
+  | pane gone | 1 filtered list-panes, 1 display-message | 2 filtered list-panes, 1 display-message |
+  | unreachable | 2 filtered list-panes | 2 filtered list-panes |
+
+  The display-message is the probe's own server identity read when the
+  filtered listing comes back empty (native tmux/mod.rs :657-662, Go
+  binding.go `ProbeBindings`), not a separate step. On the caller's
+  server both arms issued the same reads, and both end every row with
+  one unfiltered `list-panes -a` carrying window and layout fields: the
+  workspace capture of the server the command runs in (native
+  tmux/workspace.rs), which is why per-talk totals looked one higher
+  than the source count. In the unreachable row native never read the
+  caller (it refused first) and Go did; the order port removes that, so
+  that row is expected to equal native's three commands. Left to do:
+  one more recipient listing when ready (native: status, status after
+  recover, resolve's snapshot), one fewer when the pane is gone (native
+  stops at the first probe that proves the loss). core-codex: the first
+  verified observation may be passed into recovery; it is never the
+  final offline decision after a CAS miss or an inconclusive sample.
+- [ ] check.go direct-pane tmux error text through
+  `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
+  commit of its own. Goes into the next core-opus commit that touches
+  check.go; only the text source moves (budget and not-started paths),
+  check keeps its gate and its LookPath case; existing units unchanged;
+  go-1 reads.
 - [x] Named talk settles the recipient before the caller (core-opus).
   Native order (preparation.rs): the implicit caller's host is selected
   (:20-24), then the recipient's status and resolution (:53-97), the
