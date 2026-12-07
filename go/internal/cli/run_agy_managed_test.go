@@ -2763,6 +2763,13 @@ func TestManagedAgyBeforeDigestTranscriptMatchesNative(t *testing.T) {
 	})
 }
 
+// CLI-34: the worker form of an Antigravity tool callback names its server
+// only when the event is admitted (native provider_hook_command.rs
+// execute(worker=true), :2459-2483 for a finish with nothing waiting).
+func TestManagedAgyToolWorkerNamesItsServerLikeNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"tool worker"})
+}
+
 func TestManagedAgyLegacyDigestNoticeMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"digest legacy empty", "digest legacy merged"})
 }
@@ -3288,6 +3295,50 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	if strings.HasPrefix(scenario, "await ") {
 		return managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
+	}
+	if scenario == "tool worker" {
+		// CLI-34: native provider_hook_command.rs execute(worker=true) names
+		// the bound server in its Observation only for an admitted tool
+		// event. Each worker stage reports its exit status and stdout; the
+		// server is compared with this test's own, the context by presence.
+		observe := func(stage string) string {
+			t.Helper()
+			raw := callback("worker-" + stage)
+			if err := os.Remove(filepath.Join(fixture, "worker-"+stage)); err != nil {
+				t.Fatal(err)
+			}
+			exit, body, _ := strings.Cut(raw, "\n")
+			var observation struct {
+				Version   int    `json:"version"`
+				Context   string `json:"context"`
+				Workspace *struct {
+					Host   string `json:"host"`
+					Socket string `json:"socket"`
+				} `json:"workspace"`
+			}
+			if body == "" || json.Unmarshal([]byte(body), &observation) != nil {
+				return fmt.Sprintf("%s: %s stdout=%q", stage, exit, body)
+			}
+			workspace := "null"
+			if w := observation.Workspace; w != nil {
+				workspace = "other:" + w.Host
+				if w.Host == "tmux" && w.Socket == server.Socket {
+					workspace = "own-server"
+				}
+			}
+			return fmt.Sprintf("%s: %s workspace=%s version=%d context=%t", stage, exit, workspace,
+				observation.Version, observation.Context != "")
+		}
+		// A tool starts and is replayed, finishes and is replayed with
+		// nothing left waiting, then a tool of another conversation.
+		var rows []string
+		for _, stage := range []string{"tool-pre", "tool-pre", "tool-post", "tool-post", "tool-foreign"} {
+			rows = append(rows, observe(stage))
+		}
+		if !strings.Contains(rows[0], "status=0 workspace=own-server") {
+			t.Fatalf("admitted tool start did not name its server: %s", rows[0])
+		}
+		return strings.Join(rows, "\n")
 	}
 	evidence := sessionless + "\n" + running + "\n" + response
 	if scenario == "startup" {
