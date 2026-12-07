@@ -214,20 +214,60 @@ func TestExchangeHousekeepingRequiresAdmittedIdentity(t *testing.T) {
 }
 
 func TestExchangeListenInterruptDuringOpen(t *testing.T) {
+	const requestID core.RequestID = "req_startup_listener_fixture"
 	for _, tc := range []struct {
-		name    string
-		openErr error
-		code    string
-		message string
+		name, selector string
+		due, openFails bool
+		status         int
+		code, message  string
 	}{
-		{"open succeeds", nil, "INTERRUPTED", "Interrupted while listening for incoming activity."},
-		{"open fails", errors.New("fixture storage error"), "X_ERROR", "Could not complete the exchange operation."},
+		// Native listen.rs:211–222 and interrupt.rs:123–129 observe SIGINT at the wait.
+		{name: "interrupted wait", selector: "worker", status: 1, code: "INTERRUPTED",
+			message: "Interrupted while listening for incoming activity."},
+		// Native listen.rs:160–165 resolves the selector before observing SIGINT.
+		{name: "missing identity", selector: "missing", status: 3, code: "NAME_NOT_FOUND",
+			message: "Identity 'missing' was not found."},
+		// Native listen.rs:50–62,183–209 returns a due page with exit 0.
+		{name: "page already due", selector: "worker", due: true, status: 0},
+		// Native listen.rs:149–159 preserves genuine storage errors.
+		{name: "genuine open failure", selector: "worker", openFails: true, status: 1, code: "X_ERROR",
+			message: "Could not complete the exchange operation."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
 			parent, stop := context.WithTimeout(t.Context(), 5*time.Second)
 			defer stop()
 			deadline, _ := parent.Deadline()
+			_, worker, sender := requestIdentitiesFixture()
+			if !tc.openFails {
+				fixture, err := storage.Open(parent, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now().UnixMilli()
+				if err := fixture.Write(parent, func(tx ports.StoreTx) error {
+					if err := tx.Identities().Insert(*worker, uint64(now)); err != nil {
+						return err
+					}
+					return tx.Identities().Insert(*sender, uint64(now))
+				}); err != nil {
+					t.Fatal(errors.Join(err, fixture.Close()))
+				}
+				if tc.due {
+					_, err := storage.NewRequestService(fixture, exchangeFixtureClock(now)).Enqueue(parent, core.PrepareRequest{
+						RequestID: requestID, AttemptID: "a_startup_listener_fixture", Kind: core.RequestKindRequest,
+						Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID},
+						Recipient: &worker.ID, Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker.ID},
+						Message: "private startup fixture", ExpiresAtMs: uint64(now + 120000), RetentionDays: 1,
+					})
+					if err != nil {
+						t.Fatal(errors.Join(err, fixture.Close()))
+					}
+				}
+				if err := fixture.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var interrupt context.CancelFunc
 			notify := func(ctx context.Context) (context.Context, context.CancelFunc) {
 				child, cancel := context.WithCancel(ctx)
@@ -240,19 +280,37 @@ func TestExchangeListenInterruptDuringOpen(t *testing.T) {
 				}
 				// Model SIGINT at the opener barrier, before storage reports its result.
 				interrupt()
-				if tc.openErr != nil {
-					return nil, tc.openErr
+				if tc.openFails {
+					return nil, errors.New("fixture storage error")
 				}
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
 				return storage.Open(ctx, root)
 			}
-			inv := invocation{path: []string{"x", "listen"}, options: map[string]string{"identity": "worker"}}
+			args := []string{"x", "listen", "--identity", tc.selector}
+			if tc.due {
+				// A valid positive timeout below half a nanosecond converts to
+				// zero in both runtimes, so the first page is due without sleeping.
+				args = append(args, "--timeout", "0.0000000001s")
+			}
+			inv, parseFailure := parse(args)
+			if parseFailure != nil {
+				t.Fatalf("parse listener arguments: %#v", parseFailure)
+			}
 			report := (application{}).runRequestWithOpen(parent, resolvedRoot(root), inv, io.Discard, open, notify)
+			if tc.due {
+				page, ok := report.(listenReport)
+				if !ok || page.ExitStatus() != tc.status || page.Reason != "messages" ||
+					page.IdentityID != worker.ID || page.NextAfter != nil || len(page.Items) != 1 ||
+					page.Items[0].RequestID != requestID || page.Items[0].Acknowledged {
+					t.Fatalf("listener result = %#v, want exit 0 and the exact unread request", report)
+				}
+				return
+			}
 			failure, ok := report.(*output.Failure)
-			if !ok || failure.Code != tc.code || failure.Message != tc.message || failure.ExitStatus() != 1 {
-				t.Fatalf("listener result = %#v, want exit 1 %s: %s", report, tc.code, tc.message)
+			if !ok || failure.Code != tc.code || failure.Message != tc.message || failure.ExitStatus() != tc.status {
+				t.Fatalf("listener result = %#v, want exit %d %s: %s", report, tc.status, tc.code, tc.message)
 			}
 		})
 	}

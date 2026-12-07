@@ -31,7 +31,6 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 	listenInterrupt func(context.Context) (context.Context, context.CancelFunc),
 ) (report output.Report) {
 	app.requestDiagnostics = stderr
-	callerContext := ctx
 	var root home.Root
 	var selected identitySelection
 	var body string
@@ -41,6 +40,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 	var talk talkPlan
 	var sendDelay time.Duration
 	var listenStarted time.Time
+	var listenWait context.Context
 	switch command {
 	case "talk":
 		var stop context.CancelFunc
@@ -80,7 +80,8 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 			case "listen":
 				listenStarted = time.Now()
 				var stop context.CancelFunc
-				ctx, stop = listenInterrupt(ctx)
+				// Native latches the signal for the wait without cancelling startup or reads.
+				listenWait, stop = listenInterrupt(ctx)
 				defer stop()
 			}
 		}
@@ -113,12 +114,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 	}
 
 	if app.requests == nil {
-		openContext := ctx
-		if !listenStarted.IsZero() {
-			// Native latches SIGINT without cancelling the listener's storage open.
-			openContext = callerContext
-		}
-		store, err := open(openContext, root)
+		store, err := open(ctx, root)
 		if err != nil {
 			if flow {
 				return exchangeFlowFailure(err)
@@ -160,7 +156,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 			return readExchangeFlow(ctx, reader, app.store, inv)
 		}
 		if !listenStarted.IsZero() {
-			return app.listenX(ctx, inv, selected, listenStarted)
+			return app.listenX(ctx, listenWait, inv, selected, listenStarted)
 		}
 		return app.exchange(ctx, inv, selected)
 	default:
