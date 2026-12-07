@@ -91,6 +91,7 @@ func canonicalHookID(value string) bool {
 
 // openExistingHookStore keeps native's writer reserve and never creates or
 // migrates storage. Capture preparation itself uses its separate zero-wait read.
+// Callers must supply a deadline so the store wait leaves the writer reserve; without one, no store is opened.
 func openExistingHookStore(ctx context.Context, root home.Root) (*storage.Storage, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok || ctx.Err() != nil {
