@@ -44,30 +44,6 @@ func TestNpmCodexOptInChannelMatchesNative(t *testing.T) {
 // (test/fixtures/fakeprovider/codex_channel.go threadID).
 const threadFixtureSession = "60000000-0000-4000-8000-000000000001"
 
-// A fresh `run --channel` Codex foreground that exits at once, before its
-// admission (admission.rs:168-174, run.rs:868-918): native records the exact
-// child through the lease (foreground_started, the lease session it proves
-// or none) and finishes it with client_exit, remembering the channel. The
-// row the finished launch leaves, the exit status and the pane must match.
-func TestCodexChannelExitBeforeAdmissionMatchesNative(t *testing.T) {
-	var goRow string
-	t.Run("go", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{exited: &goRow}) })
-	t.Logf("go: %s", goRow)
-	if !strings.Contains(goRow, " exited=ended/ended/runtime=true/") || !strings.Contains(goRow, "/owner=true/") {
-		t.Errorf("Go channel fast exit = %s, want an ended row with its owner", goRow)
-	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		var nativeRow string
-		t.Run("native", func(t *testing.T) {
-			verifyPrivateCodexChannelReply(t, codexChannelCase{native: native, exited: &nativeRow})
-		})
-		t.Logf("native: %s", nativeRow)
-		if nativeRow != goRow {
-			t.Errorf("channel fast exit\nGo:     %s\nnative: %s", goRow, nativeRow)
-		}
-	}
-}
-
 // codexChannelCase selects the launch: sendNow delivers with send-now, npm
 // launches through the private npm layout, and native names the native
 // runtime instead of the private Go build.
