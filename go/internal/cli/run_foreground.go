@@ -787,6 +787,16 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	if admitted == nil && startupLive {
 		_ = warn(stderr, flavor.Binary+": command started, but runtime ownership could not be recorded; automatic delivery is not established.")
 	}
+	// Native run.rs:941-952 runs for a plain program too: a start hook that
+	// replaced it, or raced this admission, gives its session this launch's
+	// preset while this exact owner still holds the binding.
+	associate, stopAssociate := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	if err := store.Write(associate, func(tx ports.StoreTx) error {
+		return tx.Bindings().AssociateAdmittedLaunchPreset(*entry.binding, owner, admitted)
+	}); err != nil {
+		_ = warn(stderr, flavor.Binary+": could not associate this launch preset with its admitted session.")
+	}
+	stopAssociate()
 	if admitted != nil {
 		app.refreshRuntimePaneBadge(ctx, root, *admitted, true)
 	}

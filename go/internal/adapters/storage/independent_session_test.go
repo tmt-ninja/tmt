@@ -208,6 +208,64 @@ func TestCommitIndependentSessionReplacesAPlainProgramInItsProcess(t *testing.T)
 	}
 }
 
+// A start hook can race a plain launch's foreground admission
+// (run_command/run.rs:941-952): the hook adopts the unkeyed binding first,
+// then admit_foreground keeps that hook key on the same child (channel.rs
+// admitted_key), adds the owner and the plain program, and the launch's
+// preset takes the session.
+func TestPlainLaunchAdmissionKeepsAStartThatRacedItLikeNative(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "ps-v1:owner"}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().RecordLaunchPreset(binding.IdentityID, &ports.LaunchPresetCapture{
+			Executable: "/w/claude_mini", Model: new("opus"), Binding: bindingID1, Owner: owner}, false)
+		return err
+	})
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	claimed := *before.PriorBinding
+	child := core.ProcessIncarnation{PID: 77, StartIdentity: "ps-v1:child"}
+	const session = "55555555-5555-4555-8555-555555555555"
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(ports.InitialSessionAdoption{Expected: claimed, Fence: before.Fence,
+			Runtime: child, Driver: core.DriverClaude, ProviderSession: session, ObservedAtMs: 2700})
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	program := "claude_mini"
+	var admitted *core.Binding
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		var err error
+		admitted, err = tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: claimed, Owner: owner, Runtime: child,
+			PlainProgram: &program, Outcome: ports.PlainRunning, ObservedAtMs: 2800})
+		if err != nil {
+			return err
+		}
+		return tx.Bindings().AssociateAdmittedLaunchPreset(claimed, owner, admitted)
+	})
+	if admitted == nil {
+		t.Fatal("the foreground admission refused the hook-keyed child")
+	}
+	state := admitted.Session
+	if state.RuntimeState != "running" || state.Runtime == nil || *state.Runtime != child ||
+		state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
+		state.LaunchOwner == nil || *state.LaunchOwner != owner || state.PlainProgram == nil || *state.PlainProgram != program {
+		t.Fatalf("admitted = %+v", state)
+	}
+	var preset string
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		metadata, err := tx.Identities().ReadMetadata(binding.IdentityID)
+		preset = metadata["resume.launch"]
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(preset, `"harness":"claude","session":"`+session+`"`) {
+		t.Fatalf("preset = %s", preset)
+	}
+}
+
 // driver_state.rs:386-418: unreadable prior activity of the same remembered
 // session counts as absent; the owned start still records itself and
 // suppresses startup idle for its exact session and runtime.

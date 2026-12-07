@@ -3,6 +3,7 @@ package storage
 import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"reflect"
 )
 
 // AdmitPlainLaunch is native admission.rs admit_foreground without a driver
@@ -19,43 +20,47 @@ func (r bindingRows) AdmitPlainLaunch(admission ports.PlainAdmission) (*core.Bin
 		return nil, nil
 	}
 	current, err := r.FindByIdentity(admission.Expected.IdentityID)
-	if err != nil || !matchBinding(current, &admission.Expected, false) {
+	if err != nil || !matchBinding(current, &admission.Expected, false) && !hookKeyedChild(current, admission.Expected, runtime) {
 		return nil, err
 	}
 	old := current.Session
 	sameChild := old.Runtime != nil && *old.Runtime == runtime
 	otherOwner := old.LaunchOwner != nil && *old.LaunchOwner != owner
-	// The new key carries no provider session, so a recorded one differs.
-	otherSession := old.ProviderSessionID != nil
+	// Native admitted_key (run_command/channel.rs:324-344): a key a start
+	// hook already recorded on this child is kept with its provider
+	// session; a new key carries none.
+	var session *string
+	if sameChild {
+		session = old.ProviderSessionID
+	}
 	ended := old.RuntimeState == "ended"
 	state, transition := "running", string(core.LaunchTransitionStarted)
 	keepRefusal := false
 	switch admission.Outcome {
 	case ports.PlainRunning:
-		turnover := old.RuntimeState == "unknown" && old.LastTransition != nil && *old.LastTransition == "ended" && sameChild
-		if sameChild && (otherOwner || ended || otherSession && !turnover) {
+		if sameChild && (otherOwner || ended) {
 			return nil, nil
 		}
 		// admit_launched keeps a known provider end of the same key.
-		if sameChild && !otherSession && old.RuntimeState == "unknown" && old.LastTransition != nil && *old.LastTransition == "ended" {
+		if sameChild && old.RuntimeState == "unknown" && old.LastTransition != nil && *old.LastTransition == "ended" {
 			state, transition = old.RuntimeState, *old.LastTransition
 		}
 	case ports.PlainExited:
-		if sameChild && (otherOwner || otherSession) {
+		if sameChild && otherOwner {
 			return nil, nil
 		}
 		state, transition, keepRefusal = "ended", "ended", true
 	case ports.PlainStopped:
-		if sameChild && (ended || otherOwner || otherSession) {
+		if sameChild && (ended || otherOwner) {
 			return nil, nil
 		}
 		state, keepRefusal = "unknown", true
 	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = ?, last_transition = ?,
-		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = NULL,
+		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
 		launch_owner_pid = ?, launch_owner_start_identity = ?,
 		runtime_start_refusal = CASE WHEN ? THEN runtime_start_refusal END, plain_program = ?
-		WHERE id = ? AND identity_id = ?`, state, transition, runtime.PID, runtime.StartIdentity,
+		WHERE id = ? AND identity_id = ?`, state, transition, runtime.PID, runtime.StartIdentity, session,
 		owner.PID, owner.StartIdentity, keepRefusal, admission.PlainProgram, current.ID, current.IdentityID))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during plain launch admission")
@@ -75,4 +80,19 @@ func (r bindingRows) AdmitPlainLaunch(admission ports.PlainAdmission) (*core.Bin
 		}
 	}
 	return r.FindByIdentity(current.IdentityID)
+}
+
+// hookKeyedChild is native admit_foreground's claim check
+// (run_command/admission.rs, channel.rs:199-204): the claimed binding
+// still holds the pane, and a start hook that raced this admission keyed
+// its session on this exact child.
+func hookKeyedChild(current *core.Binding, expected core.Binding, child core.ProcessIncarnation) bool {
+	// Only a hook's own admission: it keyed a session and holds no owner.
+	if current == nil || current.Session.Runtime == nil || *current.Session.Runtime != child ||
+		current.Session.ProviderSessionID == nil || current.Session.LaunchOwner != nil {
+		return false
+	}
+	claimed, held := expected, *current
+	claimed.Session, held.Session = core.BindingSessionState{}, core.BindingSessionState{}
+	return reflect.DeepEqual(claimed, held)
 }
