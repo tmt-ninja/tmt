@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -50,36 +51,31 @@ func (r storageReport) JSON() any {
 	var colab any = pathDocument{Path: f.ColabPath}
 	if f.Database != nil {
 		db := f.Database
-		document := map[string]any{
-			"path": f.DatabasePath, "present": true, "bytes": db.Bytes, "walBytes": db.WALBytes,
-			"pageSize": nil, "pageCount": nil, "freePages": nil, "freeBytes": nil, "autoVacuum": nil, "error": db.PageError,
-		}
+		// Native storage_command.rs document (:40-90), in its written order.
+		var pageSize, pageCount, freePages, freeBytes, autoVacuum any
 		if pages := db.Pages; pages != nil {
-			document["pageSize"], document["pageCount"] = pages.PageSize, pages.PageCount
-			document["freePages"], document["freeBytes"] = pages.FreePages, pages.FreeBytes()
-			document["autoVacuum"] = pages.AutoVacuum
+			pageSize, pageCount = pages.PageSize, pages.PageCount
+			freePages, freeBytes, autoVacuum = pages.FreePages, pages.FreeBytes(), pages.AutoVacuum
 		}
-		database = document
+		database = (&orderedDocument{}).set("path", f.DatabasePath).set("present", true).set("bytes", db.Bytes).
+			set("walBytes", db.WALBytes).set("pageSize", pageSize).set("pageCount", pageCount).set("freePages", freePages).
+			set("freeBytes", freeBytes).set("autoVacuum", autoVacuum).set("error", db.PageError).value()
 	}
 	if n := f.Notes; n != nil {
-		notes = map[string]any{
-			"path": f.NotesPath, "present": true, "bytes": n.Bytes, "files": n.Files, "complete": n.Complete,
-		}
+		notes = (&orderedDocument{}).set("path", f.NotesPath).set("present", true).set("bytes", n.Bytes).
+			set("files", n.Files).set("complete", n.Complete).value()
 	}
 	if c := f.Colab; c != nil {
-		backups := make([]map[string]any, 0, len(c.Backups))
+		backups := make([]jsontext.Value, 0, len(c.Backups))
 		for _, backup := range c.Backups {
-			backups = append(backups, map[string]any{"path": backup.Path, "bytes": backup.Bytes})
+			backups = append(backups, (&orderedDocument{}).set("path", backup.Path).set("bytes", backup.Bytes).value())
 		}
-		colab = map[string]any{
-			"path": f.ColabPath, "present": true, "bytes": c.Bytes, "walBytes": c.WALBytes, "backups": backups,
-		}
+		colab = (&orderedDocument{}).set("path", f.ColabPath).set("present", true).set("bytes", c.Bytes).
+			set("walBytes", c.WALBytes).set("backups", backups).value()
 	}
 	pending, command := r.compaction()
-	return map[string]any{
-		"dataRoot": f.DataRoot, "database": database, "notes": notes, "colab": colab,
-		"compaction": map[string]any{"pending": pending, "command": command},
-	}
+	return (&orderedDocument{}).set("dataRoot", f.DataRoot).set("database", database).set("notes", notes).set("colab", colab).
+		set("compaction", (&orderedDocument{}).set("pending", pending).set("command", command)).value()
 }
 
 func (r storageReport) Human(w io.Writer) error {
@@ -190,14 +186,15 @@ func (r storageCompactionReport) HumanStream() output.Stream { return output.Std
 func (r storageCompactionReport) ExitStatus() int            { return 0 }
 
 func (r storageCompactionReport) JSON() any {
-	document := map[string]any{"status": r.Status}
+	// Native database_compaction_command.rs (:16-28).
+	document := (&orderedDocument{}).set("status", r.Status)
 	switch r.Status {
 	case storage.CompactionCompacted:
-		document["bytesBefore"], document["bytesAfter"] = r.BytesBefore, r.BytesAfter
+		document.set("bytesBefore", r.BytesBefore).set("bytesAfter", r.BytesAfter)
 	case storage.CompactionRefused:
-		document["reason"] = r.Reason
+		document.set("reason", r.Reason)
 	}
-	return document
+	return document.value()
 }
 
 func (r storageCompactionReport) Human(w io.Writer) error {

@@ -6795,11 +6795,39 @@ paired row or a port closes it.
   order and takes each number's form from the setting's declared kind in
   `settingFields`. Pair: `TestConfigShowJSONBytesMatchNative` compares the
   whole document in three worlds (defaults, a global file, a local
-  override), byte-equal in run 47867394252. Not compared: a theme
-  with several colours, which native keeps in the order read and Go sorts.
-- [ ] Documents printed from Go maps. `config --json` was one; any other
-  command whose JSON report is a map prints sorted keys where native
-  prints source order. The class exists and is unaudited.
+  override), byte-equal in run 47867394252. A theme keeps the order the
+  global file wrote it and reports the first problem in that order, as
+  native (`config/document.rs` theme :194-213): two more worlds in the pair.
+- [ ] `--json` documents in native's member order (go-4). Go printed these
+  from maps, so their keys came out sorted where native writes its source
+  order (serde_json preserve_order): the same document to a parser, a
+  different text. Each is now built with the one `orderedDocument`
+  (`cli/ordered_document.go`) in native's order:
+  `channel inspect` (`channel_command.rs` :330-356, :424), `storage`
+  (`storage_command.rs` :40-90), the compaction report
+  (`database_compaction_command.rs` :16-28), `identity meta`
+  (`identity_command.rs` :555-580), `driver ls` and `driver install`
+  (`driver_command.rs` :36-63, :258-263), `host ls` with an ambiguous
+  caller (`host_command.rs` :39-41) and the guarded add refusal
+  (`binding_command.rs` :1168-1172). Open until the pairs are green:
+  `TestJSONDocumentsKeepNativeMemberOrder` (identity meta set, storage with
+  sizes masked) and the text comparison added to the existing `driver ls`
+  pair in `driver_approval_test.go`.
+  Thin: `channel inspect` with an enrollment, a compacted or refused
+  compaction, the ambiguous `host ls` and the guarded refusal have no
+  both-arm row that reaches them without a live channel, a database with
+  free pages, two caller hosts or a pane; they are pinned to native's
+  source order in the unit `TestOrderedDocumentsFollowNativeSource`.
+  Read and equal by the alphabet, unchanged: preamble show and set, the
+  workspace socket hint, role show, identity status, error objects.
+- [ ] Struct-built `--json` reports: field order against native's is
+  unaudited. One difference seen while reading: a partial `ls --detected`
+  is error, status, identities, detected in native
+  (`binding_command/presentation.rs` :150-164) and identities, detected,
+  status, error in Go (`binding_list.go` :944).
+- [ ] Documents built from maps outside the CLI (mcp, channel, api,
+  about a hundred literals): protocol requests and replies a client
+  parses; their member order against native's is unaudited.
 - [x] Driver address colour (go-4, from go-5). Native `cli/src/driver_style.rs:7`
   `token` maps a driver descriptor's hue to a style role (magenta review,
   cyan link, amber waiting, green working, neutral or not built in dimmed)

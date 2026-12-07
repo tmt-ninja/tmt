@@ -35,7 +35,9 @@ type configShow struct {
 	settings resolvedConfig
 	paths    map[string]string
 	theme    map[string]string
-	problem  *clistyle.ThemeError
+	// themeOrder is the theme's keys in the order the global file wrote them.
+	themeOrder []string
+	problem    *clistyle.ThemeError
 }
 
 func (r configShow) HumanStream() output.Stream { return output.Stdout }
@@ -60,94 +62,49 @@ var configShowOrder = []struct{ path, key string }{
 // that order, every member in native's order and every number in the form of
 // its Rust field (an f64 setting always carries a fraction).
 func (r configShow) JSON() any {
-	text := func(value any) []byte {
-		body, err := json.Marshal(value)
-		if err != nil {
-			return []byte("null")
-		}
-		return body
-	}
 	fields := make(map[string]settingField, len(settingFields))
 	for _, field := range settingFields {
 		fields[field.key] = field
 	}
-	var resolved, sources orderedConfigObject
+	// A dotted path opens its container where its first member stands.
+	var resolved, sources orderedDocument
+	nested := map[*orderedDocument]map[string]*orderedDocument{&resolved: {}, &sources: {}}
+	put := func(document *orderedDocument, path string, value any) {
+		container, key := splitSettingPath(path)
+		if container == "" {
+			document.set(key, value)
+			return
+		}
+		child := nested[document][container]
+		if child == nil {
+			child = &orderedDocument{}
+			nested[document][container] = child
+		}
+		child.set(key, value)
+		document.set(container, child)
+	}
 	for _, member := range configShowOrder {
 		field, setting := fields[member.key], r.settings[member.key]
-		resolved.put(member.path, field.jsonValue(setting.value))
+		put(&resolved, member.path, jsontext.Value(field.jsonValue(setting.value)))
 		if field.editable && !strings.HasPrefix(member.path, "defaults.") {
-			sources.put(member.key, text(setting.source))
+			put(&sources, member.key, setting.source)
 		}
 	}
-	// Native collects the theme into a map in the order it was read; Go
-	// keeps it sorted.
-	var theme orderedConfigObject
-	for _, key := range slices.Sorted(maps.Keys(r.theme)) {
-		theme.put(key, text(r.theme[key]))
+	// Native keeps the theme in the order the file wrote it.
+	var theme orderedDocument
+	for _, key := range r.themeOrder {
+		theme.set(key, r.theme[key])
 	}
-	resolved.put("theme", theme.bytes())
-	sources.put("theme", text(r.themeSource()))
-	var paths, document orderedConfigObject
-	paths.put("global", text(r.paths["global"]))
-	paths.put("local", text(r.paths["local"]))
-	problem := []byte("null")
+	resolved.set("theme", &theme)
+	sources.set("theme", r.themeSource())
+	var paths, document orderedDocument
+	paths.set("global", r.paths["global"]).set("local", r.paths["local"])
+	var problem any
 	if r.problem != nil {
-		var object orderedConfigObject
-		object.put("key", text(r.problem.Key))
-		object.put("message", text(r.problem.Message))
-		problem = object.bytes()
+		problem = (&orderedDocument{}).set("key", r.problem.Key).set("message", r.problem.Message)
 	}
-	document.put("resolved", resolved.bytes())
-	document.put("sources", sources.bytes())
-	document.put("paths", paths.bytes())
-	document.put("themeError", problem)
-	return jsontext.Value(document.bytes())
-}
-
-// orderedConfigObject is a JSON object written in insertion order; a dotted
-// name opens a nested object under its first part.
-type orderedConfigObject struct {
-	names  []string
-	values map[string][]byte
-	nested map[string]*orderedConfigObject
-}
-
-func (o *orderedConfigObject) put(name string, value []byte) {
-	if o.values == nil {
-		o.values, o.nested = map[string][]byte{}, map[string]*orderedConfigObject{}
-	}
-	container, key := splitSettingPath(name)
-	if container == "" {
-		if _, seen := o.values[key]; !seen && o.nested[key] == nil {
-			o.names = append(o.names, key)
-		}
-		o.values[key] = value
-		return
-	}
-	child := o.nested[container]
-	if child == nil {
-		child = &orderedConfigObject{}
-		o.nested[container] = child
-		o.names = append(o.names, container)
-	}
-	child.put(key, value)
-}
-
-func (o *orderedConfigObject) bytes() []byte {
-	out := []byte{'{'}
-	for index, name := range o.names {
-		if index != 0 {
-			out = append(out, ',')
-		}
-		label, _ := json.Marshal(name)
-		out = append(append(out, label...), ':')
-		if child := o.nested[name]; child != nil {
-			out = append(out, child.bytes()...)
-		} else {
-			out = append(out, o.values[name]...)
-		}
-	}
-	return append(out, '}')
+	document.set("resolved", &resolved).set("sources", &sources).set("paths", &paths).set("themeError", problem)
+	return document.value()
 }
 
 func (r configShow) themeSource() string {
@@ -237,8 +194,8 @@ func runConfig(ctx context.Context, root home.Root, inv invocation) output.Repor
 			}
 			values["user.name"] = settingValue{value: login, source: "default"}
 		}
-		theme, problem := readConfigTheme(global)
-		return configShow{settings: values, theme: theme, problem: problem,
+		theme, order, problem := readConfigTheme(global)
+		return configShow{settings: values, theme: theme, themeOrder: order, problem: problem,
 			paths: map[string]string{"global": files.Path(config.Global), "local": files.Path(config.Local)}}
 	}
 	switch inv.path[1] {
@@ -271,34 +228,42 @@ func configFileFailure(err error) *output.Failure {
 	return failure
 }
 
-func readConfigTheme(global *config.Document) (map[string]string, *clistyle.ThemeError) {
+// readConfigTheme is native config/document.rs theme (:194-213) followed by
+// Theme::parse: the entries in the order the global file wrote them, and the
+// first problem in that order.
+func readConfigTheme(global *config.Document) (map[string]string, []string, *clistyle.ThemeError) {
 	theme := make(map[string]string)
 	raw := global.Get("theme")
 	if raw == nil {
-		return theme, nil
+		return theme, nil, nil
 	}
 	var values config.Document
 	if err := json.Unmarshal(raw, &values); err != nil {
-		return theme, &clistyle.ThemeError{Key: "theme", Message: "must be an object of settings"}
+		return theme, nil, &clistyle.ThemeError{Key: "theme", Message: "must be an object of settings"}
 	}
-	keys := values.Keys()
-	slices.Sort(keys)
-	for _, key := range keys {
+	order := values.Keys()
+	for _, key := range order {
 		var value *string
 		if err := json.Unmarshal(values.Get(key), &value); err != nil || value == nil {
-			return map[string]string{}, &clistyle.ThemeError{Key: "theme." + key, Message: "must be a string"}
+			return map[string]string{}, nil, &clistyle.ThemeError{Key: "theme." + key, Message: "must be a string"}
 		}
 		theme[key] = *value
 	}
 	if theme["base"] == "auto" {
-		return theme, &clistyle.ThemeError{Key: "theme.base", Message: "auto only works for the board, not in config.json"}
+		return theme, order, &clistyle.ThemeError{Key: "theme.base", Message: "auto only works for the board, not in config.json"}
 	}
-	_, err := clistyle.ParseTheme("theme", theme)
-	var problem *clistyle.ThemeError
-	if err != nil && !errors.As(err, &problem) {
-		return theme, &clistyle.ThemeError{Key: "theme", Message: err.Error()}
+	// One entry at a time, so the problem reported is the first in the file.
+	for _, key := range order {
+		_, err := clistyle.ParseTheme("theme", map[string]string{key: theme[key]})
+		var problem *clistyle.ThemeError
+		switch {
+		case errors.As(err, &problem):
+			return theme, order, problem
+		case err != nil:
+			return theme, order, &clistyle.ThemeError{Key: "theme", Message: err.Error()}
+		}
 	}
-	return theme, problem
+	return theme, order, nil
 }
 
 func setConfig(ctx context.Context, files config.Files, key, text string, global bool) output.Report {

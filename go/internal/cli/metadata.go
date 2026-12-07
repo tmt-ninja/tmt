@@ -165,20 +165,21 @@ type metadataReport struct {
 func (r metadataReport) HumanStream() output.Stream { return output.Stdout }
 func (r metadataReport) ExitStatus() int            { return 0 }
 func (r metadataReport) JSON() any {
-	doc := map[string]any{"identityId": r.id}
+	// Native identity_command.rs Report json (:555-580).
+	doc := (&orderedDocument{}).set("identityId", r.id)
 	switch r.action {
 	case "apply":
-		doc["changed"] = r.changed
+		doc.set("changed", r.changed)
 	case "set":
-		doc["key"], doc["value"], doc["changed"] = r.key, r.value, r.changed
+		doc.set("key", r.key).set("value", r.value).set("changed", r.changed)
 	case "show":
-		doc["key"], doc["value"] = r.key, r.value
+		doc.set("key", r.key).set("value", r.value)
 	case "ls":
-		doc["metadata"] = r.metadata
+		doc.set("metadata", r.metadata)
 	case "rm":
-		doc["key"], doc["removed"] = r.key, r.changed
+		doc.set("key", r.key).set("removed", r.changed)
 	}
-	return doc
+	return doc.value()
 }
 
 func (r metadataReport) Human(w io.Writer) error {
