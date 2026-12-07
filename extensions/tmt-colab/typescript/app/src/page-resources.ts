@@ -160,7 +160,7 @@ function links(body: string, context: ResourceContext): Candidate[] {
       if (node.kind === 'paragraph' || node.kind === 'heading') inlines(node.children);
       if (node.kind === 'table') for (const row of [node.head, ...node.rows]) row.forEach(inlines);
       if (node.kind === 'quote') blocks(node.children);
-      if (node.kind === 'list') for (const item of node.items) blocks(item);
+      if (node.kind === 'list') for (const item of node.items) blocks(item.blocks);
     }
   };
   blocks(

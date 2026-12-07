@@ -1,12 +1,13 @@
 import { useRouter } from '@tanstack/react-router';
 import {
+  DividerBlock,
   HeadingBlock,
   ListItemBlock,
   QuoteBlock,
   TableBlock,
   TextBlock,
 } from '@tmt/browser-ui/blocks';
-import { Fragment, useContext, useMemo, type ReactNode } from 'react';
+import { Fragment, useContext, useMemo, useRef, type ReactNode } from 'react';
 import {
   classifyHref,
   markdownLine,
@@ -17,6 +18,7 @@ import {
 } from '../markdown.js';
 import { OutsideLinkContext } from '../page-link-bar.js';
 import { shortLinkRoute } from '../page-link-request.js';
+import { useScrollEdges } from '../scroll-edges.js';
 import { text } from '../strings.js';
 import { MessageText } from './message-text.js';
 import './markdown-text.css';
@@ -120,14 +122,9 @@ function blockOf(block: Block, context: Context, nesting: number): ReactNode {
         </HeadingBlock>
       );
     case 'code':
-      // The page code block's box and body; a long line scrolls inside it.
-      return (
-        <div data-slot="code-block" className="tmt-block-code">
-          <pre className="tmt-block-code-body" data-wrap="false">
-            <code>{block.value}</code>
-          </pre>
-        </div>
-      );
+      return <MarkdownCode value={block.value} />;
+    case 'divider':
+      return <DividerBlock />;
     case 'quote':
       return <QuoteBlock>{blocksOf(block.children, context, nesting)}</QuoteBlock>;
     case 'list': {
@@ -137,13 +134,13 @@ function blockOf(block: Block, context: Context, nesting: number): ReactNode {
           key={index}
           as="li"
           marker={block.ordered ? 'number' : 'bullet'}
-          number={block.start + index}
-          indent={indent}
+          number={item.number}
+          indent={block.ordered ? 0 : indent}
         >
-          {blocksOf(item, context, nesting + 1)}
+          {blocksOf(item.blocks, context, nesting + 1)}
         </ListItemBlock>
       ));
-      return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;
+      return block.ordered ? <ol start={block.items[0]?.number}>{items}</ol> : <ul>{items}</ul>;
     }
     case 'table':
       return (
@@ -155,6 +152,18 @@ function blockOf(block: Block, context: Context, nesting: number): ReactNode {
       );
   }
 }
+function MarkdownCode({ value }: { value: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useScrollEdges(box, 'pre', value);
+  return (
+    <div ref={box} data-slot="code-block" className="tmt-block-code">
+      <pre className="tmt-block-code-body" data-wrap="false">
+        <code>{value}</code>
+      </pre>
+    </div>
+  );
+}
+
 function inlines(nodes: readonly Inline[], context: Context): ReactNode {
   return nodes.map((node, index) => {
     switch (node.kind) {

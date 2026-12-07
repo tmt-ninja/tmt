@@ -6,7 +6,7 @@ import { shortLocation, shortLocationPrefix, validPagePrefix } from './short-lin
  * HTML: the renderer turns it into React elements, so no author text is ever parsed as markup.
  *
  * Blocks: paragraph, `#` to `###` headings, fenced code, block quote, bullet and numbered lists
- * (nested to `MAX_DEPTH`) and pipe tables (a header row, a delimiter row, then body rows; up to
+ * (nested to `MAX_DEPTH`), thematic breaks and pipe tables (a header row, a delimiter row, then body rows; up to
  * `MAX_COLUMNS` columns; alignment colons are read and not kept). Inline: `code`, **strong**, *emphasis* and `[text](link)`. Everything else
  * stays literal text: raw HTML, entities as typed, deeper headings, images and any other syntax. A
  * source over `MAX_SOURCE` characters, or a tree over `MAX_NODES`, falls back to plain paragraphs.
@@ -20,8 +20,9 @@ export type Block =
   | { kind: 'paragraph'; children: Inline[] }
   | { kind: 'heading'; level: 1 | 2 | 3; children: Inline[] }
   | { kind: 'code'; value: string }
+  | { kind: 'divider' }
   | { kind: 'quote'; children: Block[] }
-  | { kind: 'list'; ordered: boolean; start: number; items: Block[][] }
+  | { kind: 'list'; ordered: boolean; items: { number?: number; blocks: Block[] }[] }
   | { kind: 'table'; head: Inline[][]; rows: Inline[][][] };
 
 export const MAX_SOURCE = 20_000;
@@ -37,6 +38,8 @@ interface MarkdownOptions {
   /** An index can admit targets against its current page and mount context. */
   classifyLink?: (href: string) => HrefKind;
   shell?: boolean;
+  /** Structured paste keeps standalone rule text as it did before message dividers. */
+  thematicBreaks?: boolean;
 }
 interface Budget extends MarkdownOptions {
   nodes: number;
@@ -145,6 +148,8 @@ function tableAt(lines: readonly string[], at: number): number {
   return columns <= MAX_COLUMNS && cells(delimiter).length === columns ? columns : 0;
 }
 
+const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
 const startsBlock = (lines: readonly string[], at: number) => {
   const line = lines[at]!;
   return (
@@ -189,6 +194,13 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
           ? { kind: 'paragraph', children: [{ kind: 'text', value: inner.join('\n') }] }
           : { kind: 'quote', children: blocks(inner, depth + 1, budget, origin) },
       );
+      continue;
+    }
+    // A thematic break takes precedence over a list marker at the start of a block.
+    if (budget.thematicBreaks !== false && THEMATIC_BREAK.test(line)) {
+      i++;
+      spend(budget);
+      out.push({ kind: 'divider' });
       continue;
     }
     const item = ITEM.exec(line);
@@ -250,7 +262,7 @@ function list(
   const first = ITEM.exec(lines[start]!)!;
   const ordered = /\d/.test(first[2]!);
   const base = first[1]!.length;
-  const items: Block[][] = [];
+  const items: Extract<Block, { kind: 'list' }>['items'] = [];
   let i = start;
   while (i < lines.length) {
     const match = ITEM.exec(lines[i]!);
@@ -276,15 +288,16 @@ function list(
       i++;
     }
     spend(budget);
-    items.push(
-      depth >= MAX_DEPTH
-        ? [{ kind: 'paragraph', children: [{ kind: 'text', value: content.join('\n') }] }]
-        : blocks(content, depth + 1, budget, origin),
-    );
+    items.push({
+      number: ordered ? Number.parseInt(match[2]!, 10) : undefined,
+      blocks:
+        depth >= MAX_DEPTH
+          ? [{ kind: 'paragraph', children: [{ kind: 'text', value: content.join('\n') }] }]
+          : blocks(content, depth + 1, budget, origin),
+    });
   }
-  const number = ordered ? Number.parseInt(first[2]!, 10) : 1;
   spend(budget);
-  out.push({ kind: 'list', ordered, start: Number.isFinite(number) ? number : 1, items });
+  out.push({ kind: 'list', ordered, items });
   return i;
 }
 
@@ -511,11 +524,13 @@ export function markdownLine(source: string, origin: string): PhrasingInline[] {
           gap();
           out.push({ kind: 'code', value: line(node.value) });
           break;
+        case 'divider':
+          break;
         case 'quote':
           blocks(node.children);
           break;
         case 'list':
-          node.items.forEach(blocks);
+          for (const item of node.items) blocks(item.blocks);
           break;
         case 'table':
           for (const row of [node.head, ...node.rows])
