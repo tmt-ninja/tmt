@@ -43,7 +43,13 @@ func TestStoreOpenTimingPairLogsBothArms(t *testing.T) {
 		t.Fatal(build.err)
 	}
 	log := newStoreTimingLog(t)
-	arms := []storeTimingArm{{"native", native, "TMT_HOME"}, {"go", build.path, flavor.EnvHome}}
+	// The oracle of this job is a dev-profile build (its own crates are not
+	// optimised); a release-profile native joins as a third arm when the job
+	// provides one.
+	arms := []storeTimingArm{{"native-dev", native, "TMT_HOME"}, {"go", build.path, flavor.EnvHome}}
+	if released := os.Getenv("TMT_GO_PARITY_NATIVE_RELEASE"); released != "" {
+		arms = append(arms, storeTimingArm{"native-release", released, "TMT_HOME"})
+	}
 	const freshSamples, warmSamples = 7, 15
 
 	// created[i] is a home whose database arm i created first.
@@ -71,12 +77,16 @@ func TestStoreOpenTimingPairLogsBothArms(t *testing.T) {
 	}
 	// Each arm's first open of a database the other arm created. A refusal is
 	// a result here, not a failure: it is logged with its exit status.
-	for index, arm := range arms {
-		world := t.TempDir()
-		other := arms[len(arms)-1-index]
-		other.run(t, world, true, "identity", "create", "Fresh", "--json")
-		result := arm.run(t, world, false, "identity", "create", "Second", "--json")
-		log.sample(arm.name, "first-open-of-"+other.name+"-created", 0, result)
+	for _, arm := range arms {
+		for _, other := range arms {
+			if (arm.name == "go") == (other.name == "go") {
+				continue // Go against each native arm, both ways.
+			}
+			world := t.TempDir()
+			other.run(t, world, true, "identity", "create", "Fresh", "--json")
+			result := arm.run(t, world, false, "identity", "create", "Second", "--json")
+			log.sample(arm.name, "first-open-of-"+other.name+"-created", 0, result)
+		}
 	}
 	logGoStoreSplit(t, log, freshSamples, warmSamples)
 }
