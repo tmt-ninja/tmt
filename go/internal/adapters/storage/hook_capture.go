@@ -124,7 +124,7 @@ func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core
 ) (core.HookCaptureReceipt, error) {
 	c := event.Capture
 	if !event.Valid() || c == nil || p.Driver != core.DriverClaude && p.Driver != core.DriverCodex || c.Provider != string(p.Driver) ||
-		p.Expected.Server.Host != "tmux" || p.Owner != (core.ProcessIncarnation{}) || p.Expected.Session.LaunchOwner != nil ||
+		!independentHookHost(&p.Expected) || p.Owner != (core.ProcessIncarnation{}) || p.Expected.Session.LaunchOwner != nil ||
 		c.Identity != p.Expected.IdentityID || c.Binding != p.Expected.ID || c.Session != p.ProviderSession ||
 		c.PID != p.Runtime.PID || c.Start != p.Runtime.StartIdentity || c.NowMs != p.ObservedAtMs || !equalOptionalText(c.Turn, p.Turn) {
 		return core.HookCaptureReceipt{}, errors.New("invalid independent direct capture")

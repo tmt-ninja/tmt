@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -20,6 +21,69 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
+
+type busyHookCatalogPrepare struct {
+	*sql.Conn
+	cause error
+}
+
+func (c busyHookCatalogPrepare) PrepareContext(context.Context, string) (*sql.Stmt, error) {
+	return nil, c.cause
+}
+
+func TestHookQueuePrepareBusyAllowsOneDirectCapture(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store, stop := capturePreparationFixture(t)
+	queue := testHookOpen(t, home.Root{Dir: filepath.Dir(store.path), Database: store.path})
+	stop.Turn = nil
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().ObserveDigestPrompt(ports.DigestPromptObservation{
+			Expected: stop.Expected, Owner: stop.Owner, Runtime: stop.Runtime,
+			ProviderSession: stop.ProviderSession, ObservedAtMs: stop.ObservedAtMs - 1,
+		})
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	event, err := store.PrepareHookCapture(ctx, stop)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted {
+		t.Fatalf("prepare direct final = %+v, %v", event, err)
+	}
+	conn, err := queue.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault := busyHookCatalogPrepare{Conn: conn, cause: &BusyError{cause: errors.New("private validation prepare failure")}}
+	if err := validateHookCatalog(ctx, fault, false); !IsBusy(err) || errors.Is(err, ErrHookQueueUnavailable) {
+		t.Errorf("write-time catalog validation should preserve BUSY: %v", err)
+	}
+	admission := validateOpenHookCatalog(ctx, fault)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(admission, ErrHookQueueUnavailable) || IsBusy(admission) {
+		t.Fatalf("prepare BUSY did not select direct fallback: %v", admission)
+	}
+	first, err := store.CommitCapture(ctx, *event)
+	if err != nil || first.Outcome != core.HookCaptureCommitted {
+		t.Fatalf("direct final = %+v, %v", first, err)
+	}
+	replay, err := store.CommitCapture(ctx, *event)
+	if err != nil || !reflect.DeepEqual(first, replay) {
+		t.Fatalf("replay = %+v, %v; want %+v", replay, err, first)
+	}
+	var queued, receipts, finals int
+	if err := queue.db.QueryRowContext(ctx, "SELECT count(*) FROM hook_writes WHERE event_id=?", event.ID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hook_capture_receipts WHERE event_id=?),
+		(SELECT count(*) FROM recent_responses WHERE text=?)`, event.ID, stop.Final.Text).Scan(&receipts, &finals); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 || receipts != 1 || finals != 1 {
+		t.Fatalf("published %d queue rows, %d receipts and %d finals", queued, receipts, finals)
+	}
+}
 
 func TestHookWriteDiagnosticKeepsTransactionPhase(t *testing.T) {
 	store := bindingFixture(t)
@@ -803,6 +867,10 @@ func TestLateClaudeFinalLeavesNewerBoundPassthroughOpen(t *testing.T) {
 		event.Capture.Provisional || event.Capture.Batch == nil {
 		t.Fatalf("first batch final preparation = %+v, %v", event, err)
 	}
+	queue := testHookOpen(t, home.Root{Dir: filepath.Dir(store.path), Database: store.path})
+	if publication, err := queue.Enqueue(ctx, *event); err != nil || publication.Status != core.HookPublicationQueued {
+		t.Fatalf("enqueue older final = %+v, %v", publication, err)
+	}
 	next := stop.ObservedAtMs + 1
 	prompt(next)
 	seedClaudeCaptureInputs(t, store, stop.ProviderSession, next)
@@ -821,8 +889,15 @@ func TestLateClaudeFinalLeavesNewerBoundPassthroughOpen(t *testing.T) {
 		return value
 	}
 	before := snapshot()
-	if receipt, err := store.CommitCapture(ctx, *event); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+	entry, err := queue.NextUncommitted(ctx, nil)
+	if err != nil || entry == nil || entry.Event.ID != event.ID {
+		t.Fatalf("older queued final = %+v, %v", entry, err)
+	}
+	if receipt, err := store.CommitCapture(ctx, entry.Event); err != nil || receipt.Outcome != core.HookCaptureCommitted {
 		t.Fatalf("late final = %+v, %v", receipt, err)
+	}
+	if err := queue.MarkCommitted(ctx, entry.Event.ID); err != nil {
+		t.Fatal(err)
 	}
 	if after := snapshot(); after != before {
 		t.Fatalf("late final changed the new prompt or passthrough: before=%s after=%s", before, after)
@@ -976,5 +1051,63 @@ func TestCommitCaptureWithinRestoresWaitAfterBusy(t *testing.T) {
 	}
 	if receipt, err := reader.CommitCapture(ctx, event); err != nil || receipt.EventID != event.ID {
 		t.Fatalf("capture after lock release = %+v, %v", receipt, err)
+	}
+}
+
+// An independent Claude turn end carries the consented usage follow-up and
+// its transcript path into the queued event, as native observe_turn's
+// CaptureFollowUp does (provider_hook_command.rs:537-541); a learning
+// follow-up has no launch to belong to and is still refused.
+func TestIndependentClaudeStopCarriesTheUsageFollowUp(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverClaude)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	var fingerprint string
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		fingerprint, err = tx.Bindings().ReadCaptureSelectionFingerprint(binding.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source := "/private/claude/projects/p/session.jsonl"
+	p := ports.HookCapturePreparation{Expected: binding, Runtime: adoption.Runtime, Driver: core.DriverClaude,
+		ProviderSession: adoption.ProviderSession, CaptureSelectionFingerprint: fingerprint,
+		ObservedAtMs: uint64(time.Now().UnixMilli()), FollowUp: core.HookCaptureFollowUp{Usage: true, Transcript: &source}}
+	event, err := store.PrepareHookCapture(ctx, p)
+	if err != nil || event == nil || !event.FollowUp.Usage || event.FollowUp.Transcript == nil || *event.FollowUp.Transcript != source {
+		t.Fatalf("usage follow-up event = %+v (%v)", event, err)
+	}
+	// No turn was admitted, so the capture itself is not applied; its receipt
+	// is still written (no batch) and the usage read finds it by event and
+	// identity, whatever the outcome.
+	if event.Capture.Admitted != core.HookCaptureNoAdmittedStart {
+		t.Fatalf("admission = %q, want a Stop with no admitted turn", event.Capture.Admitted)
+	}
+	if _, err := store.CommitCapture(ctx, *event); err != nil {
+		t.Fatal(err)
+	}
+	coordinates := *event
+	coordinates.FollowUp.Transcript = nil
+	if _, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil {
+		t.Fatalf("usage target after a Stop with no admitted turn: %v", err)
+	}
+	plain := p
+	plain.FollowUp = core.HookCaptureFollowUp{}
+	if event, err := store.PrepareHookCapture(ctx, plain); err != nil || event == nil || event.FollowUp.Usage || event.FollowUp.Transcript != nil {
+		t.Fatalf("event without consent = %+v (%v), want no follow-up", event, err)
+	}
+	learning := p
+	learning.FollowUp.Learning = &core.HookCaptureLearning{}
+	if event, err := store.PrepareHookCapture(ctx, learning); err != nil || event != nil {
+		t.Fatalf("learning follow-up on an independent capture = %+v (%v), want refused", event, err)
 	}
 }

@@ -91,6 +91,15 @@ type claudeUsageLocation struct {
 	projects, accountConfig, label, root string
 }
 
+// UsageConsented is native setup::usage_consented for Claude
+// (setup/mod.rs:179-200): the owned Stop entry is installed and the setup
+// record does not opt that settings file out. It reads what the queued
+// collector reads and nothing else.
+func UsageConsented(root home.Root) bool {
+	_, consented := consentedClaudeUsage(root)
+	return consented
+}
+
 func consentedClaudeUsage(root home.Root) (claudeUsageLocation, bool) {
 	dir, err := sys.PhysicalWorkingDirectory()
 	if err != nil {
