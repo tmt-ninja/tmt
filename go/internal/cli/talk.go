@@ -412,13 +412,14 @@ func (r talkReport) correlated(failure *output.Failure) *output.Failure {
 	return failure
 }
 
-// goObserverFailure keeps Go's own observer suggestion for the sites whose
-// native outcome PORTING still lists as untraced (transport, cleanup and
-// the Go-only sentences); no new caller may use it.
-func (r talkReport) goObserverFailure(code, message string, status int) *output.Failure {
-	failure := r.failure(code, message, status)
-	failure.Suggestion = fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s --json'. Do not resend solely because the observer ended.", r.RequestID)
-	return failure
+// requestFailure keeps a typed request refusal's own code and gives every
+// other error native state_error's shape.
+func (r talkReport) requestFailure(root home.Root, err error, possibleDelivery bool) *output.Failure {
+	var typed *core.RequestFailure
+	if errors.As(err, &typed) && typed != nil && typed.Code != "REQUEST_WITHDRAWN" {
+		return talkFailure(err)
+	}
+	return r.stateFailure(root, err, possibleDelivery)
 }
 
 // stateFailure is native Correlation::state_error (:191-238): a withdrawn
@@ -766,7 +767,8 @@ func (app application) releaseTalkWait(ctx context.Context, root home.Root, prep
 	}
 	if err != nil {
 		if _, failed := (*result).(*output.Failure); !failed {
-			*result = report.goObserverFailure("CLEANUP_ERROR", "Could not release the request observer. Effects may already have occurred.", 1)
+			// Native finish_wait (talk_command.rs :639-641): state_error(error, true).
+			*result = report.stateFailure(root, err, true)
 		}
 	}
 }
