@@ -308,9 +308,10 @@ export async function mountRenderer(
     /** A desktop block preview uses the full iframe width, without a page annotation lane. */
     inlinePreview?: boolean;
     /** A mockup's Auto stage (#7244): the frame lays the page out at its natural width, centred,
-     * and a root that would collapse at that width takes the whole width. */
+     * and a root that would collapse at that width takes the whole width. The handle's `setFit`
+     * changes it in place. */
     mockupFit?: boolean;
-    /** With `mockupFit`: the narrowest width the page fits in, each time it changes. */
+    /** While fitting: the narrowest width the page fits in, each time it changes. */
     onFitWidth?(width: number): void;
     /** The theme the frame paints instead of the app's (a mockup stage's Light or Dark); the
      * handle's `setTheme` changes it, and absent follows the app. */
@@ -351,6 +352,8 @@ export async function mountRenderer(
   resize(): void;
   /** Paint `theme` instead of the app's (`options.theme`); absent follows the app again. */
   setTheme(theme?: Theme): void;
+  /** A block preview's Auto stage (`options.mockupFit`) turned on or off, in the open frame. */
+  setFit(fit: boolean): void;
   /** Update the checkbox interaction as admission changes, preserving the mounted frame. */
   setTaskCheckboxes(enabled: boolean): void;
   editLocks(locks: RenderEditLock[]): void;
@@ -481,6 +484,16 @@ export async function mountRenderer(
   };
   let chosenTheme = options.theme;
   const frameTheme = () => chosenTheme ?? getTheme();
+  // A mockup stage's Auto, which its toolbar changes without a new frame (#7354 follow-up).
+  let fitting = options.mockupFit === true;
+  const sendFit = () => {
+    if (stopped || !ready || !options.inlinePreview) return;
+    channel.port1.postMessage({
+      type: 'colab.render.fit',
+      renderId: snapshot.renderId,
+      fit: fitting,
+    });
+  };
   const sendTheme = () => {
     if (stopped || !ready) return;
     channel.port1.postMessage({
@@ -795,9 +808,7 @@ export async function mountRenderer(
     }
     // A mockup's Auto page adds the width it fits in to its height reports (#7244).
     const fields =
-      options.mockupFit && value.type === 'colab.render.height' && Object.hasOwn(value, 'width')
-        ? 4
-        : 3;
+      fitting && value.type === 'colab.render.height' && Object.hasOwn(value, 'width') ? 4 : 3;
     if (ready && value.renderId === snapshot.renderId && Object.keys(value).length === fields) {
       if (
         value.type === 'colab.render.height' &&
@@ -807,7 +818,7 @@ export async function mountRenderer(
       ) {
         // A mockup's Auto page also says the narrowest width it fits in (#7244).
         if (
-          options.mockupFit &&
+          fitting &&
           typeof value.width === 'number' &&
           Number.isFinite(value.width) &&
           value.width >= 0
@@ -982,6 +993,7 @@ export async function mountRenderer(
     if (!settled) settleTimer = setTimeout(settle, SETTLE_GRACE_MS);
     // A choice can change between source init and the bound acknowledgement.
     sendTheme();
+    sendFit();
     sendTaskCheckboxes();
     queueViewport();
     images(imageInput);
@@ -1913,7 +1925,7 @@ export async function mountRenderer(
         ...(taskCheckboxes ? { taskCheckboxes: true } : {}),
         ...(options.layout ? { layout: options.layout } : {}),
         ...(options.inlinePreview ? { inlinePreview: true } : {}),
-        ...(options.mockupFit ? { mockupFit: true } : {}),
+        ...(fitting ? { mockupFit: true } : {}),
         ...(boundRuntime ? { runtime: boundRuntime } : {}),
         ...(bundle && ds ? { ds: { script: ds.script, style: ds.style } } : {}),
       },
@@ -2123,6 +2135,12 @@ export async function mountRenderer(
     setTheme: (theme?: Theme) => {
       chosenTheme = theme;
       sendTheme();
+    },
+    setFit: (fit: boolean) => {
+      if (fit === fitting) return;
+      fitting = fit;
+      if (!fit) pendingFitWidth = undefined;
+      sendFit();
     },
     setTaskCheckboxes: (enabled: boolean) => {
       if (taskCheckboxes === enabled) return;

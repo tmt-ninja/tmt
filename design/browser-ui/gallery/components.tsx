@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Copy, Plus, Settings, Trash2, TriangleAlert } from 'lucide-react';
 import {
   BrandLockup,
@@ -13,7 +13,6 @@ import {
   BrowserIconAction,
   BrowserList,
   BrowserListRow,
-  BrowserListTable,
   BrowserPageSubheader,
   BrowserMenu,
   BrowserNotice,
@@ -29,6 +28,7 @@ import {
   type BrowserTab,
   BusyMark,
 } from '../src/react.js';
+import { createListTable } from '../src/list-table-host.js';
 import { DsScope } from '../src/ui/theme.js';
 import { ActionExample } from './action-example.js';
 import { Cell, Cells, FramePair, Pair, Section, noop, type Theme } from './kit.js';
@@ -694,6 +694,31 @@ export function TabsSection() {
   );
 }
 
+/** The framework-free list table, as its hosts build it: there is no React entry for it. */
+function PeopleTable() {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const table = createListTable(
+      [
+        { id: 'name', label: 'Name' },
+        { id: 'role', label: 'Role', hideBelow: 'phone' },
+      ],
+      'People',
+      'gallery-people-table',
+    );
+    const ben = document.createElement('a');
+    ben.href = '#list';
+    ben.textContent = 'Ben';
+    table.body.append(
+      table.row([ben, new Text('Owner')]),
+      table.row([new Text('Mei'), new Text('Member')]),
+    );
+    host.current!.append(table.root);
+    return () => table.root.remove();
+  }, []);
+  return <div ref={host} />;
+}
+
 export function ListSection() {
   return (
     <Section id="list">
@@ -708,26 +733,7 @@ export function ListSection() {
                 <BrowserAction type="button" variant="primary" label="Invite" onActivate={noop} />
               }
             />
-            <BrowserListTable
-              label="People"
-              className="gallery-people-table"
-              columns={[
-                { id: 'name', label: 'Name' },
-                { id: 'role', label: 'Role', hideBelow: 'phone' },
-              ]}
-              rows={[
-                {
-                  id: 'ben',
-                  cells: [
-                    <a key="ben" href="#list">
-                      Ben
-                    </a>,
-                    'Owner',
-                  ],
-                },
-                { id: 'mei', cells: ['Mei', 'Member'] },
-              ]}
-            />
+            <PeopleTable />
           </>
         )}
       </Pair>

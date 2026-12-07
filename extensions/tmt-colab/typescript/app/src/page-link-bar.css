@@ -8,9 +8,20 @@
   overflow: auto;
   padding: 20px;
   border: 1px solid var(--tmt-ui-surface-rule);
-  background: var(--c-sheet);
-  color: var(--c-text);
-  font: 14px/1.5 var(--f-body);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
+  font: 14px/1.5 var(--tmt-ui-font-body);
+}
+.page-link-bar[data-surface] {
+  --colab-link-gap: min(
+    var(--tmt-ui-space-m),
+    var(--colab-link-width) / 4,
+    var(--colab-link-height) / 4
+  );
+  top: calc(var(--colab-link-top) + var(--colab-link-gap));
+  right: calc(var(--colab-link-right) + var(--colab-link-gap));
+  width: min(640px, calc(var(--colab-link-width) - 2 * var(--colab-link-gap)));
+  max-height: calc(var(--colab-link-height) - 2 * var(--colab-link-gap));
 }
 .page-link-bar h2 {
   margin: 8px 0 12px;
@@ -18,17 +29,17 @@
 }
 .page-link-bar small,
 .page-link-hint {
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .page-link-url {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: var(--f-mono);
-  color: var(--c-muted);
+  font-family: var(--tmt-ui-font-mono);
+  color: var(--tmt-ui-color-secondary);
   unicode-bidi: isolate;
 }
 .page-link-url span {
-  color: var(--c-text);
+  color: var(--tmt-ui-color-text);
 }
 .page-link-actions {
   display: flex;

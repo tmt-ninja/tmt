@@ -2,6 +2,20 @@
 import { base64url } from './canonical-bytes.js';
 import { readRegistry, writeRegistry } from './browser-store.js';
 import {
+  fields,
+  json,
+  LIMIT,
+  name,
+  parseCatalog,
+  reference,
+  RemoteRegistryError,
+  storedCatalog,
+  target,
+  valid,
+  type RemoteCatalog,
+  type RemoteReference,
+} from './registry-catalog.js';
+import {
   currentDoor,
   currentRemote,
   remoteRole,
@@ -10,16 +24,6 @@ import {
   type ViewerRole,
 } from './remote-state.js';
 
-export interface RemoteReference {
-  readonly name: string;
-  readonly kind: 'local';
-  readonly url: string;
-  readonly project: null;
-}
-export interface RemoteCatalog {
-  readonly version: 1;
-  readonly entries: readonly RemoteReference[];
-}
 /** Ephemeral presentation; it never enters catalog persistence or management authority. */
 export interface RemoteRegistryRow {
   readonly id: string;
@@ -80,84 +84,8 @@ export interface RegistryHandoff {
   readonly catalog: RemoteCatalog;
   readonly hint?: NavigationHint;
 }
-export class RemoteRegistryError extends Error {
-  constructor(
-    readonly code:
-      | 'REMOTE_SELECTOR_INVALID'
-      | 'REMOTE_SELECTOR_CONFLICT'
-      | 'REMOTE_SELECTOR_UNAVAILABLE',
-    message: string,
-  ) {
-    super(message);
-  }
-}
-const LIMIT = 8192;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const empty: RemoteCatalog = { version: 1, entries: [] };
-function valid(
-  condition: boolean,
-  message = 'The remote name or link is invalid',
-): asserts condition {
-  if (!condition) throw new RemoteRegistryError('REMOTE_SELECTOR_INVALID', message);
-}
-function fields(value: unknown, keys: readonly string[]): Record<string, unknown> {
-  valid(typeof value === 'object' && value !== null && !Array.isArray(value));
-  const object = value as Record<string, unknown>;
-  valid(Object.keys(object).sort().join(',') === [...keys].sort().join(','));
-  return object;
-}
-function name(value: unknown): asserts value is string {
-  valid(typeof value === 'string' && /^[a-z0-9-]{1,63}$/.test(value) && value !== 'local');
-}
-function target(entry: RemoteReference): string {
-  return new URL(entry.url).href;
-}
-export async function reference(alias: string, address: string): Promise<RemoteReference> {
-  name(alias);
-  valid(typeof address === 'string' && address.length <= LIMIT);
-  let url: URL;
-  try {
-    url = new URL(address);
-  } catch {
-    valid(false);
-  }
-  valid(
-    address.length <= 2048 &&
-      /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) &&
-      address.endsWith('/') &&
-      !url.search &&
-      !url.hash &&
-      !url.username &&
-      !url.password,
-  );
-  return { name: alias, kind: 'local', url: address, project: null };
-}
-export async function parseCatalog(value: unknown): Promise<RemoteCatalog> {
-  const row = fields(value, ['version', 'entries']);
-  valid(row.version === 1 && Array.isArray(row.entries));
-  valid(
-    row.entries.length <= 16,
-    'This browser can store at most 16 remotes. Remove one before adding another.',
-  );
-  const entries: RemoteReference[] = [];
-  for (const raw of row.entries as unknown[]) {
-    const r = fields(raw, ['name', 'kind', 'url', 'project']);
-    const entry = await reference(r.name as string, r.url as string);
-    valid(entry.kind === r.kind && entry.project === r.project);
-    valid(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
-    entries.push(Object.freeze(entry));
-  }
-  const catalog = { version: 1 as const, entries: Object.freeze(entries) };
-  valid(
-    encoder.encode(json(catalog)).length <= LIMIT,
-    'The remote list is too large to store in this browser. Remove one before adding another.',
-  );
-  return Object.freeze(catalog);
-}
-function json(catalog: RemoteCatalog): string {
-  return JSON.stringify(catalog);
-}
 function decode(value: string): unknown {
   valid(/^[A-Za-z0-9_-]+$/.test(value));
   try {
@@ -271,22 +199,7 @@ export async function mergeImport(
 async function snapshot(): Promise<{ raw: unknown; catalog: RemoteCatalog }> {
   try {
     const raw = await readRegistry();
-    valid(
-      raw === undefined ||
-        (typeof raw === 'string' && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT),
-    );
-    if (raw === undefined) return { raw, catalog: empty };
-    const saved = fields(JSON.parse(raw), ['version', 'entries']);
-    valid(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
-    const entries = (saved.entries as unknown[]).filter((entry) => {
-      const row = fields(entry, ['name', 'kind', 'url', 'project']);
-      // Previously saved hosted references never enter a live catalog or handoff.
-      return row.kind !== 'firestore';
-    });
-    valid(raw === JSON.stringify({ version: 1, entries: saved.entries }));
-    const catalog = await parseCatalog({ version: 1, entries });
-    valid(JSON.stringify({ version: 1, entries }) === json(catalog));
-    return { raw, catalog };
+    return { raw, catalog: await storedCatalog(raw) };
   } catch {
     throw new RemoteRegistryError('REMOTE_SELECTOR_UNAVAILABLE', 'The remotes could not be read');
   }

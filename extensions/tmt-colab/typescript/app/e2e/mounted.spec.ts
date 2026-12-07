@@ -6,7 +6,14 @@ import {
   type Locator,
 } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import { homeList, showAllPages } from '../test/home-list.js';
+import {
+  homeList,
+  homeOverview,
+  LIST_ADDRESS,
+  backToPageList,
+  openMountedList,
+  showAllPages,
+} from '../test/home-list.js';
 import { text } from '../src/strings.js';
 import * as c from '@tmt/colab-client';
 
@@ -350,7 +357,7 @@ for (const width of [1440, 390]) {
         );
       }),
     );
-    await page.goto(mount);
+    await openMountedList(page, mount);
     const pinnedTitles = page.locator('.tmt-page-list-pins a');
     await expect(homeList(page)).toBeVisible();
     await expect(pinnedTitles).toHaveText(['First owner pin', 'Second owner pin']);
@@ -366,8 +373,11 @@ test('mounted owner discovers a pinned space; registration failure stays blocked
 }) => {
   await fixture(page);
   await page.goto(mount);
-  await expect(homeList(page)).toBeVisible();
+  // A bare owner mount opens Home (#7113); the list has its own address.
+  await expect(homeOverview(page)).toBeVisible();
   await expect(page).toHaveURL(/\/colab\/$/);
+  await page.goto(new URL('/colab/?work=list', page.url()).href);
+  await expect(homeList(page)).toBeVisible();
   await showAllPages(page);
   await expect(page.locator(`[data-page-id="${pageId}"] a`)).toBeVisible();
   await page.route(`**${mount}api/devices/register`, (route) =>
@@ -385,8 +395,15 @@ test('discovery cannot silently replace an existing mount pin or conflicting fra
   await fixture(page);
   await page.goto(mount);
   await expect(page).toHaveURL(/\/colab\/$/);
+  // Home (#7113); the list opens in the same document, and Back returns to Home, so the fragment
+  // below lands on the running app as it did on the list.
+  await expect(homeOverview(page)).toBeVisible();
+  await backToPageList(page);
+  await expect(page).toHaveURL(LIST_ADDRESS);
   await showAllPages(page);
   await expect(page.locator(`[data-page-id="${pageId}"] a`)).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/colab\/$/);
   await page.goto(`/colab/#space=${'a'.repeat(32)}`);
   await expect(page.getByRole('alert')).toContainText('does not match the pinned space');
   await expect(page.locator('iframe')).toHaveCount(0);
@@ -441,7 +458,7 @@ test('verified metadata with no wraps keeps the page blocked and opens no render
       socket.send(JSON.stringify({ ...common, streams: [], more: false }));
     });
   });
-  await page.goto(mount);
+  await openMountedList(page, mount);
   await showAllPages(page);
   await page.locator(`[data-page-id="${pageId}"] a`).click();
   await expect(page.getByRole('alert')).toContainText('no verified page key');
@@ -497,13 +514,14 @@ test('another tab opens while the first registration is still pending', async ({
     await page.goto(mount);
     await registered;
     await other.goto(mount);
-    await expect(homeList(other)).toBeVisible();
+    // A bare owner mount opens Home (#7113).
+    await expect(homeOverview(other)).toBeVisible();
     await expect(page.getByText('Opening space')).toBeVisible();
     expect(await reopens(page)).toBe(1);
     expect(await reopens(other)).toBe(1);
     release();
-    await expect(homeList(page)).toBeVisible();
-    await expect(homeList(other)).toBeVisible();
+    await expect(homeOverview(page)).toBeVisible();
+    await expect(homeOverview(other)).toBeVisible();
     expect(await reopens(page)).toBe(1);
     expect(await reopens(other)).toBe(1);
     expect(requests).toBe(2);
@@ -515,7 +533,7 @@ test('another tab opens while the first registration is still pending', async ({
 
 test('empty owner space names the product page-create command', async ({ page }) => {
   await fixture(page, false, true);
-  await page.goto(mount);
+  await openMountedList(page, mount);
   await expect(homeList(page)).toBeVisible();
   await expect(
     page.getByText('tmt colab page create --title "Notes"', { exact: true }),
@@ -634,7 +652,7 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
       await route.abort();
     } else await route.fulfill({ json: result });
   });
-  await page.goto(mount);
+  await openMountedList(page, mount);
   await expect(homeList(page)).toBeVisible();
   await showAllPages(page);
   await page
@@ -645,8 +663,9 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   const dialog = page.locator('dialog.management-dialog');
   const audience = dialog.getByRole('button', { name: /^Who can open this page/ });
   await expect(audience).toBeVisible();
-  const managementBody = dialog.locator('.management-dialog-body');
-  const closeManagement = dialog.getByRole('button', { name: 'Close', exact: true });
+  // The design system's dialog body scrolls under its fixed header.
+  const managementBody = dialog.locator('.tmt-ui-dialog-body');
+  const closeManagement = dialog.getByRole('button', { name: /^Close / });
   const originalViewport = page.viewportSize()!;
   const scrollCaptures = process.env.COLAB_MANAGE_SCROLL_CAPTURE_DIR;
   if (scrollCaptures) await mkdir(scrollCaptures, { recursive: true });
@@ -791,7 +810,7 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath('share-mobile.png') });
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Close / }).click();
   await expect(page.getByRole('button', { name: /^More for/ })).toBeFocused();
 });
 
@@ -912,7 +931,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
     });
     if (operation === 'page.delete' && selected.pageId === other) closeStaleListContext?.();
   });
-  await page.goto(mount);
+  await openMountedList(page, mount);
   await expect(homeList(page)).toBeVisible();
   await showAllPages(page);
   const row = (id: string) => page.locator(`.page-list-table [data-page-id="${id}"]`);
@@ -923,16 +942,16 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await manage.click();
   const dialog = page.locator('dialog.management-dialog');
   await expect(dialog).toContainText('local only');
-  await expect(dialog.getByRole('heading', { level: 2 })).toBeFocused();
-  await expect(dialog.getByRole('heading', { level: 2 })).toHaveCSS('outline-style', 'none');
-  await expect(dialog).not.toBeFocused();
-  await page.keyboard.press('Tab');
-  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  // Focus opens on the dialog's first control, its Close, named for the page; the keyboard ring
+  // shows once the keyboard moves focus.
+  const close = dialog.getByRole('button', { name: /^Close / });
   await expect(close).toBeFocused();
-  // An edge-bordered Colab button: one 2px frame of the focus colour drawn over its border.
+  await expect(dialog).toHaveAccessibleName(/\S/);
+  await page.keyboard.press('Tab');
+  await expect(close).not.toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
   await expect(close).toHaveCSS('outline-style', 'solid');
-  await expect(close).toHaveCSS('outline-width', '2px');
-  await expect(close).toHaveCSS('outline-offset', '-2px');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(row(pageId).getByRole('button', { name: /^More for/ })).toBeFocused();
@@ -940,7 +959,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
     .getByRole('button', { name: /^More for/ })
     .click();
   await manage.click();
-  await expect(dialog.getByRole('heading', { level: 2 })).toBeFocused();
+  await expect(close).toBeFocused();
   await expect(close).toBeEnabled();
   await close.click();
   await expect(dialog).toHaveCount(0);
@@ -978,14 +997,15 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await dialog.getByRole('button', { name: 'Archive and stop edits', exact: true }).click();
   await expect(dialog.getByRole('status')).toContainText('Done.');
   expect(management.find((request) => request.operation === 'page.archive')?.pageId).toBe(pageId);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Close / }).click();
   await expect(row(pageId)).toHaveCount(0);
   await expect(row(other)).toBeVisible();
   await page.getByRole('tab', { name: /^Archived/ }).click();
-  await expect(row(pageId)).toContainText('Archived');
   await row(pageId)
     .getByRole('button', { name: /^More for/ })
     .click();
+  // The stage is a fact in the row menu (#7113).
+  await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('Archived');
   await expect(page.getByRole('menu').locator('.retention-hint')).toHaveText('kept forever');
   await page.getByRole('menu').press('Escape');
   await expect(row(pageId).getByRole('link')).toHaveCount(1);
@@ -1027,7 +1047,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   expect(requests).toBe(4);
   await expect(dialog.getByRole('button', { name: 'Manage another change' })).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Close / }).click();
   await expect(page.getByText('No archived pages.', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: /^All, \d+\+?$/ }).click();
   await row(other)
@@ -1058,7 +1078,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   expect(requests).toBe(5);
   expect(contexts).toHaveLength(sockets);
   await expect(page.locator('iframe')).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Close / }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('.page-list-table [data-page-id]')).toHaveCount(0);
   await expect(
@@ -1103,7 +1123,7 @@ test.describe('relative retention evidence', () => {
         },
       }),
     );
-    await page.goto(mount);
+    await openMountedList(page, mount);
     await expect(homeList(page)).toBeVisible();
     await showAllPages(page);
     const row = page.locator(`.page-list-table [data-page-id="${pageId}"]`);
@@ -1147,7 +1167,7 @@ test.describe('relative retention evidence', () => {
           fullPage: true,
         });
         await dialog.getByRole('button', { name: /^Who can open this page/ }).press('Escape');
-        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await dialog.getByRole('button', { name: /^Close / }).click();
       }
     }
     warning = 'not-in-cloud';
@@ -1163,7 +1183,7 @@ test.describe('relative retention evidence', () => {
     await expect(
       dialog.getByRole('button', { name: 'Set access expiry', exact: true }),
     ).toBeEnabled();
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     warning = '';
     now = expires - 10 * 86400000;
     await page.clock.setFixedTime(now);
@@ -1177,7 +1197,7 @@ test.describe('relative retention evidence', () => {
       'color',
       await page.locator('section.home').evaluate((home) => {
         const probe = home.appendChild(document.createElement('span'));
-        probe.style.color = 'var(--c-muted)';
+        probe.style.color = 'var(--tmt-ui-color-secondary)';
         const color = getComputedStyle(probe).color;
         probe.remove();
         return color;
@@ -1192,7 +1212,7 @@ test('the list keeps its tab across a reload, Back and Forward, and a fresh visi
   page,
 }) => {
   await fixture(page);
-  await page.goto(mount);
+  await openMountedList(page, mount);
   await showAllPages(page);
   const row = page.locator(`[data-page-id="${pageId}"] a`);
   const href = await row.getAttribute('href');
@@ -1206,11 +1226,11 @@ test('the list keeps its tab across a reload, Back and Forward, and a fresh visi
   await page.goto(new URL(href!, page.url()).href);
   await expect(page).toHaveURL(/\/p\//);
   await page.goBack();
-  await expect(page).toHaveURL(/\/colab\/$/);
+  await expect(page).toHaveURL(LIST_ADDRESS);
   await expect(discussion).toHaveAttribute('aria-selected', 'true');
   await page.goForward();
   await expect(page).toHaveURL(/\/p\//);
-  await page.goto(mount);
+  await openMountedList(page, mount);
   await expect(page.getByRole('tab', { name: /^All, \d+\+?$/ })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -1225,7 +1245,7 @@ for (const status of [403])
     page,
   }) => {
     await fixture(page);
-    await page.goto(mount);
+    await openMountedList(page, mount);
     await showAllPages(page);
     await page.locator(`[data-page-id="${pageId}"] a`).click();
     await expect(page).toHaveURL(/\/p\//);
@@ -1252,13 +1272,13 @@ for (const status of [403])
     await expect(page.locator(`[data-page-id="${pageId}"] a`)).toBeVisible();
     expect(registrations).toBe(1);
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(page).toHaveURL(/\/colab\/$/);
+    await expect(page).toHaveURL(LIST_ADDRESS);
   });
 test('Back to the list still ends in the error when a refreshed session is refused again', async ({
   page,
 }) => {
   await fixture(page);
-  await page.goto(mount);
+  await openMountedList(page, mount);
   await showAllPages(page);
   await page.locator(`[data-page-id="${pageId}"] a`).click();
   await expect(page).toHaveURL(/\/p\//);

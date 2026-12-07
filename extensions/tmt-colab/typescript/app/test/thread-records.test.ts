@@ -1,3 +1,4 @@
+import { formatAskMessage } from '../src/ask-intent.js';
 import { readFileSync } from 'node:fs';
 import * as Y from 'yjs';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
@@ -1297,4 +1298,48 @@ it('a refused attention publication leaves no handled record and an explicit ret
   await f.store.acknowledgeNeedsYou([target]);
   expect(f.batches).toHaveLength(1);
   expect(readNeedsYouAcknowledgements(f.own, fixture.scope, a).size).toBe(1);
+});
+
+it('a Work page Chat turn records the page it was said on, and its Ask names it (#7314)', async () => {
+  const f = storeFixture();
+  const sub = '00000000-0000-4000-8000-000000000021';
+  const block = '00000000-0000-4000-8000-000000000022';
+  const origin = await f.store.createChat('@agent From the sub-page', undefined, { pageId: sub });
+  await f.store.reply(origin.thread, 'And this block', '1', undefined, undefined, undefined, {
+    pageId: sub,
+    blockId: block,
+  });
+  await f.store.reply(origin.thread, 'Said here', '1');
+  const [thread] = readThreads(
+    f.own,
+    fixture.scope,
+    () => new Uint8Array(32),
+    () => true,
+  ).filter(isChatThread);
+  expect(thread.comments.map((comment) => comment.fromPage)).toEqual([
+    { pageId: sub },
+    { pageId: sub, blockId: block },
+    undefined,
+  ]);
+  expect(
+    formatAskMessage({
+      title: 'GUI squad',
+      url: 'https://x/p/1',
+      quote: '',
+      comment: 'Hi',
+      from: { pageId: sub },
+    }),
+  ).toContain(`Link: https://x/p/1\nSaid on: page ${sub}\n`);
+  expect(
+    formatAskMessage({
+      title: 'GUI squad',
+      url: 'https://x/p/1',
+      quote: '',
+      comment: 'Hi',
+      from: { pageId: sub, blockId: block },
+    }),
+  ).toContain(`Said on: colab://block/${sub}/${block}`);
+  expect(
+    formatAskMessage({ title: 'T', url: 'https://x/p/1', quote: '', comment: 'Hi' }),
+  ).not.toContain('Said on');
 });

@@ -190,6 +190,19 @@ pub fn prepare(
         edit.body.clone()
     };
     let mut source = open()?;
+    // A team has one Work page (#7314).
+    if edit.action == "page.set"
+        && let Some(team) = body.get("team").and_then(Value::as_str)
+    {
+        crate::work_admission::admit_team(
+            &source.layout,
+            &source.store,
+            &source.keyring,
+            &mut source.decoder,
+            &edit.page,
+            team,
+        )?;
+    }
     let mut removed = None;
     let body = match edit.action.as_str() {
         "page.convert" => serde_json::json!({"convertedAt": clock()?}),

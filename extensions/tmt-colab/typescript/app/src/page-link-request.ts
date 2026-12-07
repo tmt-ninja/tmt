@@ -52,6 +52,45 @@ export type PageLinkTarget =
 
 const PAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+/** The Colab page link forms remote-channel-v1 names (#7353): `/p/<id>`, `/colab/p/<id>` and the
+ * reader entry `/read/<linkId>`, each 4 to 64 of [A-Za-z0-9_-], with no query or credentials. */
+const COLAB_PATH = /^\/(?:(read)|(?:colab\/)?p)\/([A-Za-z0-9_-]{4,64})$/u;
+
+export interface ColabLink {
+  origin: string;
+  kind: 'page' | 'reader';
+  id: string;
+  /** A reader link's fragment carries its bearer seed: read its `page=` only, never show it. */
+  hash: string;
+}
+
+/** A URL in a Colab page link form, on any origin. The form grants nothing: the caller decides
+ * whether its origin is this app's or a registered remote's. */
+export function colabLink(value: string): ColabLink | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return;
+  }
+  const match = COLAB_PATH.exec(url.pathname);
+  if (!match || url.username || url.password || url.search) return;
+  return { origin: url.origin, kind: match[1] ? 'reader' : 'page', id: match[2]!, hash: url.hash };
+}
+
+/** How the link bar prints an outside link: a reader link's fragment, its bearer seed, as `#…`. */
+export function shownLink(href: string): { origin: string; rest: string } {
+  const url = new URL(href);
+  const rest = href.slice(url.origin.length);
+  return {
+    origin: url.origin,
+    rest:
+      colabLink(href)?.kind === 'reader' && url.hash
+        ? rest.slice(0, rest.indexOf('#')) + '#…'
+        : rest,
+  };
+}
+
 /** Only this trusted base and space may select app navigation; author bases have no role. */
 export function classifyPageLink(
   href: string,

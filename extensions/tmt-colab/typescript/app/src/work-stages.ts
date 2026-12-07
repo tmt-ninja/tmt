@@ -13,17 +13,20 @@ function followed(work: StoredWork | undefined): string {
  * list the space home last loaded, followed as other views refresh it. A page without sub-pages
  * reads nothing extra; a page with some makes one fresh read so their titles and states are known.
  * Deeper levels come from the same list's parent links, never from a read of another page.
+ * `ancestors` asks for that one read on a page without sub-pages too: its Chat needs to know the
+ * Work page above it (#7314).
  */
 export function useLinkedPages(
   transport: PageTransport,
   space: string | undefined,
   work: StoredWork | undefined,
+  ancestors = false,
 ): {
   /** Whether the existing owner list has been observed, including an empty list. */
   observed: boolean;
   pages?: readonly PageSummary[];
 } {
-  const key = followed(work);
+  const key = ancestors ? `ancestors ${followed(work)}` : followed(work);
   const [pages, setPages] = useState<readonly PageSummary[] | undefined>(() =>
     rememberedPages(transport, space),
   );

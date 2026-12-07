@@ -8,14 +8,20 @@ import { compactCount, createSeriesChart, topLayers } from '@tmt/browser-ui/char
 import { pageLoading } from './page-loading.js';
 import {
   createDigestSource,
+  DEFAULT_INTERVAL,
   pricingVersion,
   providerRecords,
+  SIMULATION_INTERVALS,
   USAGE_RANGES,
   type DigestReport,
   type DigestSource,
+  type SavingsDocument,
+  type SavingsMember,
+  type SimulationInterval,
   type UsageDocument,
   type UsageRange,
 } from './digest-source.js';
+import { commandCopy } from './command-copy.js';
 import {
   cachedRatio,
   coverage,
@@ -33,6 +39,8 @@ import {
   resetsIn,
   runwayWords,
   savingsView,
+  compareView,
+  wakeRows,
   summaryProviders,
   seatMix,
   tokenSeries,
@@ -94,6 +102,9 @@ interface DigestViewState {
   allSeats: boolean;
   lines: boolean;
   order: SeatOrder;
+  /** The interval the comparison reads, and the member it shows; both survive a refresh. */
+  interval: SimulationInterval;
+  member?: string;
   dispose: (() => void)[];
 }
 
@@ -161,6 +172,11 @@ function table(head: readonly string[], rows: readonly (readonly (string | Node)
   }
   node.append(body);
   return node;
+}
+
+/** A column of words in a table of figures: the body font from the start, header included. */
+function textColumn(grid: HTMLTableElement, column: number): void {
+  for (const row of grid.rows) row.cells[column]!.dataset.text = '';
 }
 
 /** The leaf's boxed tabs as a two-way choice for one panel; `aria-selected` marks the active one. */
@@ -1177,6 +1193,7 @@ function savingsCard(report: DigestReport): HTMLElement | undefined {
   // Whose saved wake-ups the cost covers, or why it is unknown, sits in the cost's own tile.
   if (view.costNote) tiles.at(-1)!.append(el('dd', 'usage-note digest-cost-note', view.costNote));
   body.push(bareTiles(...tiles));
+  if (view.addedNote) body.push(el('p', 'usage-note digest-savings-added', view.addedNote));
   if (!view.rows.length)
     body.push(el('p', 'usage-note', 'No member held messages for a digest in this range.'));
   else {
@@ -1208,6 +1225,7 @@ function savingsCard(report: DigestReport): HTMLElement | undefined {
       }),
     );
     grid.dataset.roomy = '';
+    textColumn(grid, 6);
     for (const row of grid.rows)
       // Phone width keeps the name and the measured saving, which large figures still fit beside.
       for (const cell of [1, 2, 4, 5, 6]) row.cells[cell]!.dataset.compactHide = '';
@@ -1226,6 +1244,207 @@ function savingsCard(report: DigestReport): HTMLElement | undefined {
     ),
   );
   return card(id, title, body, { subtitle });
+}
+
+/** #7347: an interval the machine could not read, and what the comparison shows instead. */
+interface IntervalFailure {
+  /** The interval the tabs select: the failed one when no table is shown for it. */
+  selected: SimulationInterval;
+  /** Why, under the tabs. */
+  reason: string;
+  /** Whether the table read at the document's interval still shows. */
+  table: boolean;
+}
+
+/** #7347: one member's actual deliveries beside the same arrivals at a fixed interval, with the
+ * commands to try it and to put the setting back. A failed interval says why under the tabs. */
+function comparison(
+  doc: SavingsDocument,
+  member: SavingsMember,
+  chooseInterval: (interval: SimulationInterval) => void,
+  failure?: IntervalFailure,
+): Node[] {
+  const view = compareView(doc, member);
+  const nodes: Node[] = [
+    el('h3', 'digest-compare-title', `Compare intervals · ${view.name}`),
+    el('p', 'usage-note', `Current setting: ${view.setting}.`),
+  ];
+  if (view.empty && !failure) return [...nodes, el('p', 'usage-note', view.empty)];
+  const why = el('p', 'usage-note digest-compare-why');
+  why.id = 'digest-compare-why';
+  if (failure) notAvailable(why, failure.reason);
+  const tabs = (controls: string) =>
+    tabChoice(
+      'Simulated interval',
+      controls,
+      SIMULATION_INTERVALS.map((value) => ({ value, text: value })),
+      failure?.selected ?? doc.interval,
+      chooseInterval,
+    );
+  // Nothing was read at the chosen interval: its tabs and why, and no figures for another one.
+  if (failure && !failure.table) return [...nodes, tabs(why.id), why];
+  if (view.empty)
+    return [...nodes, ...(failure ? [tabs(why.id), why] : []), el('p', 'usage-note', view.empty)];
+  const grid = table(['Policy', 'Deliveries', 'Median delay', 'Delay p90'], view.rows);
+  grid.id = 'digest-compare-table';
+  // The simulated policy's name and interval, parted so a phone can stack them.
+  const policy = grid.tBodies[0]!.rows[1]!.cells[0]!;
+  policy.replaceChildren(
+    'Simulated',
+    el('span', 'digest-compare-sep', ' · '),
+    el('span', 'digest-compare-interval', doc.interval),
+  );
+  grid.setAttribute('aria-label', `${view.name}: actual and simulated deliveries`);
+  // A phone narrower than the table scrolls it, never the page.
+  const scroll = el('div', ui.tableScroll);
+  scroll.append(grid);
+  nodes.push(
+    tabs(grid.id),
+    ...(failure ? [why] : []),
+    scroll,
+    // The report's own words about its estimate.
+    ...doc.notes.map((note) => el('p', 'usage-note', note)),
+  );
+  if (view.auto) nodes.push(el('p', 'usage-note', view.auto));
+  if (typeof view.commands === 'string') nodes.push(el('p', 'usage-note', view.commands));
+  else {
+    const command = (label: string, text: string) => {
+      const line = el('div', 'digest-compare-command');
+      line.append(el('p', 'usage-note', label), commandCopy(text));
+      return line;
+    };
+    nodes.push(
+      command(`Try ${doc.interval}:`, view.commands.set),
+      command('Put it back:', view.commands.restore),
+      el(
+        'p',
+        'usage-note',
+        'Copy runs nothing: paste a command in a terminal. Put it back restores the setting this report read.',
+      ),
+    );
+  }
+  return nodes;
+}
+
+/** #7347: who Digest wakes most in the range, and what a fixed interval would change for one. */
+function wakeCard(
+  report: DigestReport,
+  state: DigestViewState,
+  chooseInterval: (interval: SimulationInterval) => void,
+  failure?: IntervalFailure,
+): HTMLElement | undefined {
+  const savings = report.savings;
+  if (!savings) return undefined;
+  const id = 'digest-wakes';
+  const title = 'Wake-ups by member';
+  const subtitle = 'Who Digest wakes most in this range, and what a fixed interval would change.';
+  if (!savings.document) {
+    const why = el('p', 'usage-note');
+    why.id = 'digest-wakes-why';
+    notAvailable(why, savings.unavailable ?? 'Wake-ups are not available.');
+    // An interval the machine could not read keeps the choice, so another one can be read.
+    const nodes: Node[] =
+      savings.interval === DEFAULT_INTERVAL
+        ? [why]
+        : [
+            tabChoice(
+              'Simulated interval',
+              why.id,
+              SIMULATION_INTERVALS.map((value) => ({ value, text: value })),
+              savings.interval,
+              chooseInterval,
+            ),
+            why,
+          ];
+    return card(id, title, nodes, { subtitle });
+  }
+  const doc = savings.document;
+  const rows = wakeRows(doc);
+  if (!rows.length)
+    return card(
+      id,
+      title,
+      [el('p', 'usage-note', 'No member was woken or held messages in this range.')],
+      { subtitle },
+    );
+  const members = new Map(doc.members.map((member) => [member.id, member]));
+  const compare = el('div', 'digest-compare');
+  compare.id = 'digest-compare';
+  const grid = table(
+    [
+      'Member',
+      'Wake-ups',
+      'Samples',
+      'Idle arrivals',
+      'Waiting · unknown',
+      'Tokens per wake',
+      'Cost per wake',
+    ],
+    rows.map((row) => {
+      const label = el('span');
+      const button = el('button', ui.tableSelect);
+      button.type = 'button';
+      button.title = row.name;
+      button.dataset.member = row.id;
+      button.setAttribute('aria-controls', compare.id);
+      // The report's name as text, never markup, cut like a seat name.
+      button.append(el('span', 'digest-seat', row.name));
+      const meta = [
+        row.samples,
+        row.idle && `Idle ${row.idle}`,
+        row.tokens && `${row.tokens} tokens`,
+      ];
+      label.append(button, el('span', ui.tableCompactMeta, meta.filter(Boolean).join(' · ')));
+      // A blank cost says why to a screen reader and on hover.
+      const cost = el('span', undefined, row.cost);
+      if (row.costWhy) {
+        cost.title = row.costWhy;
+        cost.append(el('span', ui.visuallyHidden, row.costWhy));
+      }
+      return [label, row.wakeUps, row.samples, row.idle, row.waitingUnknown, row.tokens, cost];
+    }),
+  );
+  grid.dataset.roomy = '';
+  textColumn(grid, 2);
+  const lines = [...grid.tBodies[0]!.rows];
+  for (const row of grid.rows)
+    // Phone width keeps the name, the wake-ups and the cost; the compact line carries the rest.
+    for (const cell of [2, 3, 4, 5]) row.cells[cell]!.dataset.compactHide = '';
+  const select = (member: string) => {
+    state.member = member;
+    for (const line of lines) {
+      const button = line.querySelector<HTMLButtonElement>('button[data-member]')!;
+      const current = button.dataset.member === member;
+      button.setAttribute('aria-current', String(current));
+      if (current) line.dataset.selected = '';
+      else delete line.dataset.selected;
+    }
+    compare.replaceChildren(...comparison(doc, members.get(member)!, chooseInterval, failure));
+  };
+  for (const line of lines) {
+    const button = line.querySelector<HTMLButtonElement>('button[data-member]')!;
+    button.addEventListener('click', () => select(button.dataset.member!));
+  }
+  select(state.member && members.has(state.member) ? state.member : rows[0]!.id);
+  const scroll = el('div', `${ui.tableScroll} digest-wakes-scroll`);
+  scroll.tabIndex = 0;
+  scroll.setAttribute('role', 'region');
+  scroll.setAttribute('aria-label', 'Wake-ups by member');
+  scroll.append(grid);
+  return card(
+    id,
+    title,
+    [
+      scroll,
+      el(
+        'p',
+        'usage-note',
+        'Ranked by wake-ups in this range. Idle arrivals is the share of messages that arrived while the member was idle, of those whose state is known. A blank figure was not measured; it is never zero.',
+      ),
+      compare,
+    ],
+    { subtitle },
+  );
 }
 
 /** The sources the usage read does not carry yet, one line each, with the method below. */
@@ -1339,12 +1558,32 @@ export function digestPage(
   let shown = '';
   // The last good report on screen, for the range being shown.
   let good: DigestReport | undefined;
+  // #7347: the last report whose wake-ups were read, in this range, for an interval that fails.
+  let lastWakes: DigestReport | undefined;
+  /** The wake-ups card. An interval whose wake-ups the machine could not read keeps the last
+   * ranking and member, with that interval chosen and its reason under the tabs. */
+  function wakesOf(report: DigestReport): HTMLElement | undefined {
+    const savings = report.savings;
+    if (savings?.document) {
+      lastWakes = report;
+      return wakeCard(report, state, chooseInterval);
+    }
+    const kept = lastWakes?.savings;
+    if (savings && kept?.document && kept.interval !== savings.interval)
+      return wakeCard(lastWakes!, state, chooseInterval, {
+        selected: savings.interval,
+        reason: `${savings.interval} could not be read. ${savings.unavailable ?? 'Wake-ups are not available.'}`,
+        table: false,
+      });
+    return wakeCard(report, state, chooseInterval);
+  }
   // The token chart's Absolute/Share choice survives a refresh.
   const state: DigestViewState = {
     share: false,
     allSeats: false,
     lines: false,
     order: readSeatOrder(),
+    interval: DEFAULT_INTERVAL,
     dispose: [],
   };
   signal?.addEventListener(
@@ -1426,6 +1665,7 @@ export function digestPage(
     const doc = report.document;
     state.dispose.splice(0).forEach((dispose) => dispose());
     const covered = coverageNotice(doc);
+    const wakes = wakesOf(report);
     const saved = savingsCard(report);
     const allowanceGroups = providerGroups(report.allowance);
     panel!.replaceChildren(
@@ -1437,6 +1677,7 @@ export function digestPage(
       sharesCard(doc),
       trendCard(doc),
       exchangeCard(doc, state),
+      ...(wakes ? [wakes] : []),
       ...(saved ? [saved] : []),
       coverageCard(),
     );
@@ -1491,11 +1732,36 @@ export function digestPage(
       button.tabIndex = selected ? 0 : -1;
     }
     rememberView();
+    lastWakes = undefined;
     state.dispose.splice(0).forEach((dispose) => dispose());
     panel!.replaceChildren(seatsHead, pageLoading());
-    const report = await source.report(range, signal);
+    const report = await source.report(range, signal, false, state.interval);
     if (mine !== generation || signal?.aborted) return;
     paint(report);
+  }
+  /** #7347: another interval is another read; the page keeps the last report until it answers. */
+  async function chooseInterval(interval: SimulationInterval) {
+    const previous = state.interval;
+    state.interval = interval;
+    const range = current;
+    const mine = ++generation;
+    document.getElementById('digest-wakes')?.setAttribute('aria-busy', 'true');
+    const report = await source.report(range, signal, false, interval);
+    if (mine !== generation || signal?.aborted) return;
+    const kept = (report.unavailable || !report.document) && good;
+    refreshed(report);
+    if (kept) {
+      // The page keeps the last report, read at the previous interval: so do the choice and the
+      // later reads, and the tabs show the interval the table does.
+      state.interval = previous;
+      const wakes = wakeCard(kept, state, chooseInterval, {
+        selected: previous,
+        reason: `${interval} could not be read. ${report.unavailable ?? 'Usage is not available.'} Showing ${previous}.`,
+        table: true,
+      });
+      if (wakes) document.getElementById('digest-wakes')?.replaceWith(wakes);
+    }
+    document.getElementById('digest-wakes')?.removeAttribute('aria-busy');
   }
   void show(current);
   // Refresh at the terminal Digest's cadence while mounted and visible. The initial read
@@ -1509,7 +1775,7 @@ export function digestPage(
       }
       const range = current;
       const mine = generation;
-      const report = await source.report(range, signal, true);
+      const report = await source.report(range, signal, true, state.interval);
       if (signal.aborted || range !== current || mine !== generation) return true;
       refreshed(report);
       return !report.unavailable;

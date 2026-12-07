@@ -1,11 +1,13 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vite-plus/test';
-import { MarkdownText } from '../src/components/markdown-text.js';
+import { InlineMarkdownText, MarkdownText } from '../src/components/markdown-text.js';
 import {
   classifyHref,
+  MAX_COLUMNS,
   MAX_DEPTH,
   MAX_SOURCE,
+  markdownPlainText,
   parseMarkdown,
   type Block,
   type Inline,
@@ -16,6 +18,10 @@ const parse = (source: string) => parseMarkdown(source, origin);
 const render = (value: string, names: string[] = []) =>
   renderToStaticMarkup(createElement(MarkdownText, { value, names, origin }));
 /** The text a tree shows, markers removed. */
+/** The page's block parts, as a message draws them. */
+const P = '<p data-slot="text-block" class="tmt-block-text">';
+const item = (marker: 'bullet' | 'number', indent: number, label = '') =>
+  `<li data-slot="list-item" class="tmt-block-list" data-marker="${marker}" data-indent="${indent}"><span class="tmt-block-list-marker" aria-hidden="true">${label}</span><div class="tmt-block-list-text">`;
 const words = (nodes: readonly Inline[]): string =>
   nodes
     .map((node) =>
@@ -38,7 +44,7 @@ it('keeps plain text as paragraphs, with newlines inside a paragraph kept as tex
 
 it('renders emphasis, strong text, inline code and escapes', () => {
   expect(render('a **bold** and *em* and `code` and \\*literal\\*')).toBe(
-    '<div class="markdown-body "><p>a <strong>bold</strong> and <em>em</em> and <code>code</code> and *literal*</p></div>',
+    `<div class="markdown-body ">${P}a <strong>bold</strong> and <em>em</em> and <code class="tmt-block-inline-code">code</code> and *literal*</p></div>`,
   );
   // Unmatched or word-internal markers stay literal.
   expect(words(paragraph(parse('snake_case_name and 2 * 3 * 4 and **open')[0]).children)).toBe(
@@ -58,19 +64,114 @@ it('renders fenced code as text, lists, numbered lists and quotes', () => {
     '- one\n- two\n  - nested\n\n3. third\n4. fourth\n\n> quoted\n> text',
   ).replaceAll('>\n\n<', '><');
   expect(html).toContain(
-    '<ul><li><p>one</p></li><li><p>two</p><ul><li><p>nested</p></li></ul></li></ul>',
+    `<ul>${item('bullet', 0)}${P}one</p></div></li>${item('bullet', 0)}${P}two</p>` +
+      `<ul>${item('bullet', 1)}${P}nested</p></div></li></ul></div></li></ul>`,
   );
-  expect(html).toContain('<ol start="3"><li><p>third</p></li><li><p>fourth</p></li></ol>');
-  expect(html).toContain('<blockquote><p>quoted\ntext</p></blockquote>');
+  expect(html).toContain(
+    `<ol start="3">${item('number', 0, '3.')}${P}third</p></div></li>` +
+      `${item('number', 0, '4.')}${P}fourth</p></div></li></ol>`,
+  );
+  expect(html).toContain(
+    `<blockquote data-slot="quote-block" class="tmt-block-quote">${P}quoted\ntext</p></blockquote>`,
+  );
+  // Fenced code is the page's code block, scrolling a long line inside it.
+  expect(render('```sh\n<b>x</b>\n```')).toBe(
+    '<div class="markdown-body "><div data-slot="code-block" class="tmt-block-code">' +
+      '<pre class="tmt-block-code-body" data-wrap="false"><code>&lt;b&gt;x&lt;/b&gt;</code></pre></div></div>',
+  );
 });
 
 it('keeps unsupported syntax as the text the author wrote', () => {
-  const source = '# Heading\n\n| a | b |\n|---|---|\n\n![image](https://example.com/x.png)\n\n---';
+  const source =
+    '#### Deep heading\n\n#nospace\n\n![image](https://example.com/x.png)\n\n| a |\n---';
   const tree = parse(source);
   expect(tree.every((block) => block.kind === 'paragraph')).toBe(true);
-  expect(render(source)).not.toContain('<h1');
-  expect(render(source)).not.toContain('<img');
-  expect(render(source)).toContain('# Heading');
+  expect(render(source)).not.toMatch(/<(h\d|img|hr|table)[ >]/);
+  expect(render(source)).toContain('#### Deep heading');
+  expect(render(source)).toContain('#nospace');
+});
+
+it('retains the source numbers in nested Markdown lists', () => {
+  const html = render('- outer\n  1. one\n  7. seven').replaceAll('>\n\n<', '><');
+  expect(html).toContain(
+    `<ol start="1">${item('number', 0, '1.')}${P}one</p></div></li>` +
+      `${item('number', 0, '7.')}${P}seven</p></div></li></ol>`,
+  );
+});
+
+it('draws standalone thematic breaks as page dividers and leaves them out of previews', () => {
+  const source = 'before\n\n---\nafter';
+  expect(parse(source).map((block) => block.kind)).toEqual(['paragraph', 'divider', 'paragraph']);
+  expect(render(source).replaceAll('>\n\n<', '><')).toContain(
+    'before</p><hr data-slot="divider-block" class="tmt-block-divider"/>' + P + 'after</p>',
+  );
+  expect(markdownPlainText(source, origin)).toBe('before after');
+  for (const marker of ['---', '* * *', '  ___'])
+    expect(parse(marker)).toEqual([{ kind: 'divider' }]);
+  expect(parse('```\n---\n```')).toEqual([{ kind: 'code', value: '---' }]);
+  expect(words(paragraph(parse('before\n---')[0]).children)).toBe('before\n---');
+});
+
+it('reads # to ### headings in the page heading sizes', () => {
+  const tree = parse('# One *em*\n## Two ##\n### Three\ntext after');
+  expect(tree.slice(0, 3)).toEqual([
+    {
+      kind: 'heading',
+      level: 1,
+      children: [
+        { kind: 'text', value: 'One ' },
+        { kind: 'emphasis', children: [{ kind: 'text', value: 'em' }] },
+      ],
+    },
+    { kind: 'heading', level: 2, children: [{ kind: 'text', value: 'Two' }] },
+    { kind: 'heading', level: 3, children: [{ kind: 'text', value: 'Three' }] },
+  ]);
+  // A heading line ends a paragraph, and the next line starts one.
+  expect(words(paragraph(tree[3]).children)).toBe('text after');
+  expect(parse('before\n## Split')[1]?.kind).toBe('heading');
+  expect(render('# One\n### Three')).toBe(
+    '<div class="markdown-body "><h2 data-slot="heading-block" class="tmt-block-heading" data-level="2">One</h2>' +
+      '\n\n<h3 data-slot="heading-block" class="tmt-block-heading" data-level="3">Three</h3></div>',
+  );
+});
+
+it('reads a pipe table: header, delimiter and body rows, with inline marks and escaped pipes', () => {
+  const tree = parse(
+    '| a | **b** |\n|:--|--:|\n| 1 | 2 \\| 3 |\n| x |\n| y | z | extra |\n\nafter',
+  );
+  const table = tree[0] as Extract<Block, { kind: 'table' }>;
+  expect(table.kind).toBe('table');
+  expect(table.head.map(words)).toEqual(['a', 'b']);
+  expect(table.head[1]![0]!.kind).toBe('strong');
+  // Short rows are filled and long rows cut to the header's columns.
+  expect(table.rows.map((row) => row.map(words))).toEqual([
+    ['1', '2 | 3'],
+    ['x', ''],
+    ['y', 'z'],
+  ]);
+  expect(words(paragraph(tree[1]).children)).toBe('after');
+  // Pipes need not frame the row; a paragraph line before the header stays a paragraph.
+  const bare = parse('intro\na | b\n--- | ---\n1 | 2');
+  expect(words(paragraph(bare[0]).children)).toBe('intro');
+  expect((bare[1] as Extract<Block, { kind: 'table' }>).rows.map((row) => row.map(words))).toEqual([
+    ['1', '2'],
+  ]);
+  // A delimiter whose cell count differs, or more than MAX_COLUMNS columns, is no table.
+  expect(parse('| a | b |\n|---|\n| 1 | 2 |').every((block) => block.kind === 'paragraph')).toBe(
+    true,
+  );
+  const wide = `|${' c |'.repeat(MAX_COLUMNS + 1)}\n|${'---|'.repeat(MAX_COLUMNS + 1)}`;
+  expect(parse(wide).every((block) => block.kind === 'paragraph')).toBe(true);
+  const widest = `|${' c |'.repeat(MAX_COLUMNS)}\n|${'---|'.repeat(MAX_COLUMNS)}`;
+  expect(parse(widest)[0]?.kind).toBe('table');
+  // It draws as the page's table block, its cells' text never markup.
+  const html = render('| a | <b>x</b> |\n|---|---|\n| 1 | [p](/p/deadbeef) |');
+  expect(html).toContain(
+    '<div data-slot="table-block" class="tmt-block-table" data-density="roomy">',
+  );
+  expect(html).toContain('<table class="tmt-ui-table" aria-label="Table in the message">');
+  expect(html).toContain('<th scope="col">&lt;b&gt;x&lt;/b&gt;</th>');
+  expect(html).toContain('<a class="tmt-block-link" href="/p/deadbeef">p</a>');
 });
 
 it('opens same-space page links and keeps outside links inert', () => {
@@ -89,7 +190,7 @@ it('opens same-space page links and keeps outside links inert', () => {
   });
   expect(classifyHref('http://localhost:3000/x', origin).kind).toBe('outside');
   const html = render('[page](/p/deadbeef) and [site](https://example.com/a)');
-  expect(html).toContain('<a class="markdown-link" href="/p/deadbeef">page</a>');
+  expect(html).toContain('<a class="tmt-block-link" href="/p/deadbeef">page</a>');
   // An outside link is the words and the URL, never an anchor.
   expect(html).toContain('site (https://example.com/a)');
   expect(html.match(/<a /g)).toHaveLength(1);
@@ -174,7 +275,7 @@ it('keeps mentions working in text and inside emphasis, not inside code', () => 
   const html = render('ask **@Atlas** or `@Atlas` or @Atlas', ['Atlas']);
   expect(html.match(/agent-chip"/g)).toHaveLength(2);
   expect(html).toMatch(/<strong><span class="agent-chip"/);
-  expect(html).toContain('<code>@Atlas</code>');
+  expect(html).toContain('<code class="tmt-block-inline-code">@Atlas</code>');
 });
 
 it('falls back to plain text for a body that is too large, too deep or too busy', () => {
@@ -262,4 +363,22 @@ it('still pairs other delimiters and links after an earlier opener found no clos
     'link',
   ]);
   expect(words(nodes)).toBe('a *b c x*y and z then d and h');
+});
+
+it('draws a body as one line of phrasing for a preview, and as plain text', () => {
+  const source =
+    '## Plan\n\nA **bold** and *em* `x` [link](/p/deadbeef) [out](https://example.com)\nnext line\n\n' +
+    '- item\n\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode\nblock\n```';
+  const html = renderToStaticMarkup(
+    createElement(InlineMarkdownText, { value: source, origin, names: [] }),
+  );
+  // No wrapper, no blocks and no links: strong, emphasis and inline code only.
+  expect(html).not.toMatch(/<(div|p|h\d|ul|li|blockquote|table|pre|a|button)[ >]/);
+  expect(html).toBe(
+    'Plan A <strong>bold</strong> and <em>em</em> <code class="tmt-block-inline-code">x</code> link out (https://example.com) next line item quote a b 1 2 <code class="tmt-block-inline-code">code block</code>',
+  );
+  expect(markdownPlainText(source, origin)).toBe(
+    'Plan A bold and em x link out (https://example.com) next line item quote a b 1 2 code block',
+  );
+  expect(markdownPlainText('', origin)).toBe('');
 });

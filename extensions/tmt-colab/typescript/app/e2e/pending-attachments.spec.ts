@@ -408,7 +408,7 @@ test('Chat drop routing clears on close and never admits another surface', async
   await panel.dispatchEvent('dragenter', { dataTransfer: drag });
   await expect(panel.getByTestId('attachment-drop-overlay')).toBeVisible();
   await page
-    .locator('#ask-page-fixture .tmt-side-panel')
+    .locator('#ask-page-fixture .tmt-side-panel[aria-label="Page panel"]')
     .getByRole('button', { name: 'Close (Esc)', exact: true })
     .click();
   await expect(panel).toBeHidden();

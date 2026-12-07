@@ -59,9 +59,13 @@ function diagramTheme(host: Element, dark: boolean): DiagramTheme {
 }
 
 let drawer: Promise<typeof import('./diagram-draw.js')> | undefined;
+/** Each drawing's own SVG id. Mermaid first removes any element that already has the id it draws
+ * under, so a redraw under the block's id alone would take the kept drawing off the page before the
+ * new one lands. */
+let draws = 0;
 
 export interface DiagramBlockProps {
-  /** The block's ID: the drawn SVG's own, so two diagrams never share their styles. */
+  /** The block's ID: its drawings' SVG ids start with it, so two diagrams never share their styles. */
   id: string;
   title?: string;
   /** The block's text: its Mermaid source. */
@@ -104,7 +108,7 @@ export function DiagramBlock({
     drawer ??= import('./diagram-draw.js');
     void drawer
       .then(({ drawDiagram }) =>
-        drawDiagram(`diagram-${id}`, admitted.source, diagramTheme(host, dark)),
+        drawDiagram(`diagram-${id}-${++draws}`, admitted.source, diagramTheme(host, dark)),
       )
       .then(
         (drawn) => live && setView({ key, drawn }),
@@ -121,7 +125,12 @@ export function DiagramBlock({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, host, id]);
   const shown = view.key === key ? view : undefined;
-  const drawn = shown?.drawn && 'svg' in shown.drawn ? shown.drawn.svg : undefined;
+  const fresh = shown?.drawn && 'svg' in shown.drawn ? shown.drawn.svg : undefined;
+  // While a new source or theme draws, the last drawing stays in place: the block keeps its
+  // height instead of shrinking to "Drawing…" and growing back.
+  const kept =
+    !shown && admitted.ok && view.drawn && 'svg' in view.drawn ? view.drawn.svg : undefined;
+  const drawn = fresh ?? kept;
   const error = shown?.drawn && 'error' in shown.drawn ? shown.drawn.error : undefined;
   // Mermaid can locate an unexpected EOF on the line after the authored source.
   const lastLine = error?.line === undefined ? undefined : source.split('\n').length;
@@ -138,7 +147,8 @@ export function DiagramBlock({
     <figure
       ref={setHost}
       className="structured-diagram"
-      data-state={drawn ? 'drawn' : error || why ? 'refused' : 'drawing'}
+      data-state={fresh ? 'drawn' : error || why ? 'refused' : 'drawing'}
+      aria-busy={kept ? true : undefined}
       data-kind={admitted.ok ? admitted.kind : undefined}
     >
       {title && <figcaption className="structured-diagram-title">{title}</figcaption>}

@@ -74,6 +74,30 @@
 .tmt-side-panel-body > .discussion-region[data-panel='comments'] {
   overflow: auto;
 }
+/* Once the region scrolls, the caption above it gains its rule, so a turn scrolled up under the
+   caption is cut at an edge rather than against the caption's controls (#7378). The scroll drives
+   it; at the top, or with nothing to scroll, there is no rule. */
+:has(> .tmt-side-panel-body > .discussion-region[data-panel='comments']) {
+  timeline-scope: --colab-comments-scroll;
+}
+.tmt-side-panel-body > .discussion-region[data-panel='comments'] {
+  scroll-timeline: --colab-comments-scroll block;
+}
+.tmt-side-panel-caption:has(> .discussion-caption) {
+  position: relative;
+  z-index: 1;
+  animation: colab-caption-edge linear both;
+  animation-timeline: --colab-comments-scroll;
+  animation-range: 0 var(--tmt-ui-space-s);
+}
+@keyframes colab-caption-edge {
+  from {
+    box-shadow: 0 var(--tmt-ui-rule-width) 0 transparent;
+  }
+  to {
+    box-shadow: 0 var(--tmt-ui-rule-width) 0 var(--tmt-ui-surface-rule);
+  }
+}
 /* A selected thread waits under a selection's window, mounted and hidden. */
 .discussion-region[data-panel='comments'] > .comments-panel[hidden] {
   display: none;

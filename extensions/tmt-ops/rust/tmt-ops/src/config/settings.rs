@@ -50,6 +50,8 @@ impl Config {
         }
         out.notices
             .extend(self.obsolete_work_notice().map(str::to_owned));
+        let (scrollback, source) = self.terminal_scrollback()?;
+        out.push("terminal.scrollback", json!(scrollback), source);
         let (startup_tab, notice) = self.startup_tab();
         out.push(
             "board.startup_tab",

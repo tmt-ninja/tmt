@@ -228,6 +228,8 @@ export const text = {
     empty: 'No matching block',
     keys: { choose: 'choose', insert: 'insert', open: 'open', back: 'back', close: 'close' },
   },
+  /** A Colab link on a registered remote: another space, so only its alias names it (#7354). */
+  remotePageChip: (alias: string) => `${alias} · Colab page`,
   pageLink: {
     close: 'Close',
     external: 'Open this link in a new tab?',
@@ -450,7 +452,8 @@ export const text = {
   tidyChecklistsPrompt:
     "Tidy this page's checklists by the Colab rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.",
   resources: {
-    tab: '資源',
+    tab: 'Resources',
+    close: 'Close Resources',
     search: 'Search resources',
     showRemoved: 'Show removed',
     askAgent: 'Ask agent to update',
@@ -635,7 +638,6 @@ export const text = {
   filesRemoveHint:
     'The file reference will be removed from this page. Files on your computer stay unchanged.',
   filesRemoveConfirm: 'Remove file',
-  filesClose: 'Close',
   filesCancel: 'Cancel',
   filesEmpty: 'No files yet.',
   filesListLabel: 'Page files',
@@ -694,6 +696,7 @@ export const text = {
   commentsResolvedHint: 'Resolved threads are under Resolved in the thread filter.',
   commentsEmptyNone: 'No comments yet.',
   commentsEmptyNoneHint: 'Select text on the page, or turn on Selection mode, to start a thread.',
+  commentsEmptyBlocksHint: 'Select text or use Comment on a block to start a thread.',
   commentsEmptyTitle: 'Nothing waiting here.',
   commentsEmptyCaughtUp: 'You are caught up in this view.',
   /** The Comments panel's pressed toggle: resolved threads are hidden until it is on. */
@@ -908,6 +911,8 @@ export const text = {
   askRateLimited: 'Remote is busy. Try again later.',
   askIntentConflict: 'This operation already has a different message. Write a new message.',
   askRemoteClosed: 'Remote is closed. Reconnect before writing another message.',
+  /** A Markdown table's accessible name in a comment or Chat body. */
+  markdownTable: 'Table in the message',
   askSessionEnded: 'Your Remote session ended. Reconnect before writing another message.',
   askInputTooLarge: 'Remote rejected the message size. Write a shorter message.',
   askStateUnavailable: 'Remote cannot read this operation yet. Check again later.',
@@ -1383,6 +1388,57 @@ export const text = {
       open: 'Open',
     },
   },
+  /** Home (n3, #7113): a greeting, what needs the reader and what changed lately. */
+  homeOverview: {
+    title: 'Home',
+    greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
+    summary: (needs: number, waiting: number) =>
+      needs === 0
+        ? 'Nothing needs you right now.'
+        : `${needs} ${needs === 1 ? 'page needs' : 'pages need'} you` +
+          (waiting ? `, ${waiting} waiting on your answer.` : '.'),
+    needsYou: 'Needs you',
+    waiting: 'Waiting',
+    open: 'Open',
+    openPage: (title: string) => `Open ${title}`,
+    nothingNeedsYou: 'Nothing is waiting on you.',
+    recent: 'Recent updates',
+    noRecent: 'No pages yet.',
+  },
+  /** A page under a team's Work page joins that page's one Chat (#7314). */
+  teamChat: {
+    joined: (team: string, page: string) =>
+      `This is ${team}'s Chat, on ${page}. Everyone who can see that page sees it, and each turn says it was said here.`,
+    opening: (team: string) => `Opening ${team}'s Chat…`,
+    stayed: (team: string) =>
+      `${team}'s Work page could not be opened for you, so this Chat stays on this page.`,
+    saidOn: 'Said on',
+  },
+  /** The multi-level team tree on Work home and a Work page's My team (#7314). */
+  teamWork: {
+    view: 'Team',
+    lead: (members: number) => `leads ${members}`,
+    needsYou: (count: number) => `Needs you ${count}`,
+    waitingCard: 'Waiting on you',
+    progressCard: 'Overall progress',
+    updatedCard: 'Updated today',
+    questions: (count: number) => `${count} ${count === 1 ? 'question' : 'questions'}`,
+    pagesCount: (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`,
+    direct: (count: number) => `Reporting to you ${count}`,
+    expandHint: 'Expand a row for the next level',
+    expand: (name: string) => `Show ${name}'s team`,
+    collapse: (name: string) => `Hide ${name}'s team`,
+    open: (name: string) => `Open ${name}'s Work page`,
+    openTodos: (name: string) => `Open ${name}'s to-dos`,
+    progress: (done: number, total: number) => `${done} of ${total} done`,
+    myTeam: 'My team',
+    directMembers: (count: number) => `${count} direct ${count === 1 ? 'member' : 'members'}`,
+    nobody: 'Nobody has a to-do here yet.',
+    up: 'Up:',
+    workPageOf: (team: string) => `${team}'s Work page`,
+    otherPages: 'Other pages',
+    noTeams: 'No team Work pages yet. A lead marks one with tmt colab page set PAGE --team NAME.',
+  },
   workHome: {
     homeTab: 'Home',
     listTab: 'List',
@@ -1549,6 +1605,8 @@ export const text = {
     /** A stage tab with no page while some pages have not reported their sub-pages yet. */
     readingDetails: 'Reading page details…',
     subpagesDone: (done: number, total: number) => `${done} of ${total} sub-pages done`,
+    /** The Progress column's count beside its bar (#7113): which kind it counts, in short. */
+    progressCount: { subpages: 'sub-pages', todos: 'to-dos' },
     todosDone: (done: number, total: number) => `${done} of ${total} to-dos done`,
     manageProjects: 'Manage projects',
     projects: 'Projects',

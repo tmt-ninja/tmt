@@ -186,7 +186,7 @@ test('Manage captures the persistent More opener after the shared menu closes', 
   await (await pageAction(page, 'Manage page')).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Close Remote header', exact: true }).click();
   await expect(page.getByRole('button', { name: 'More', exact: true })).toBeFocused();
 });
 

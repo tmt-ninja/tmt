@@ -242,6 +242,7 @@ function project(doc: Y.Doc, complete = true) {
         key !== 'priority' &&
         key !== 'next' &&
         key !== 'blocked' &&
+        key !== 'team' &&
         key !== 'attachments' &&
         key !== 'convertedAt' &&
         key !== 'legacyLayout',
@@ -273,6 +274,7 @@ function project(doc: Y.Doc, complete = true) {
     ...(meta.has('priority') ? { priority: meta.get('priority') } : {}),
     ...(meta.has('next') ? { next: meta.get('next') } : {}),
     ...(meta.has('blocked') ? { blocked: meta.get('blocked') } : {}),
+    ...(meta.has('team') ? { team: meta.get('team') } : {}),
     ...(meta.has('convertedAt') ? { convertedAt: meta.get('convertedAt') } : {}),
     ...(meta.has('legacyLayout') ? { legacyLayout: meta.get('legacyLayout') } : {}),
   };

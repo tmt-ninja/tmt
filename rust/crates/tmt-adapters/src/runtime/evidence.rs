@@ -121,15 +121,8 @@ pub(crate) fn observe_main_in_pane(
     deadline: Instant,
     executable: &str,
 ) -> Option<ProcessIncarnation> {
-    let snapshot = query_ps(
-        runner,
-        &["-A".into(), "-o".into(), "pid=,ppid=,comm=".into()],
-        deadline,
-        4 * 1024 * 1024,
-    )
-    .ok()?;
-    let text = std::str::from_utf8(&snapshot.stdout).ok()?;
-    let process = main_ancestor(text, caller, pane, executable)?;
+    let ancestry = Ancestry::read(runner, caller, deadline)?;
+    let process = main_ancestor_in(&ancestry.rows()?, caller, pane, executable)?;
     match observe_runtime_process(runner, process, deadline).ok()? {
         ProcessObservation::Live(value) => Some(value),
         _ => None,
@@ -173,7 +166,11 @@ pub(crate) fn live_supersession(
 }
 
 fn main_ancestor(text: &str, caller: u64, pane: u64, executable: &str) -> Option<u64> {
-    let process = ancestor(text, caller, pane, executable)?;
+    main_ancestor_in(&rows(text)?, caller, pane, executable)
+}
+
+fn main_ancestor_in(rows: &Rows<'_>, caller: u64, pane: u64, executable: &str) -> Option<u64> {
+    let process = named_ancestor_in(rows, caller, pane, executable, false)?;
     // Starting above this provider must find no second provider on the same
     // pane ancestry. The pane itself may be the provider after shell exec.
     if process != pane
@@ -181,7 +178,7 @@ fn main_ancestor(text: &str, caller: u64, pane: u64, executable: &str) -> Option
             .iter()
             .filter(|driver| driver.runtime.is_some())
             .flat_map(|driver| driver.descriptor.executables.iter())
-            .any(|name| ancestor(text, process, pane, name).is_some())
+            .any(|name| named_ancestor_in(rows, process, pane, name, false).is_some())
     {
         return None;
     }
@@ -243,21 +240,14 @@ pub(crate) fn movable_process(
     if recorded.pid() == pane {
         return None;
     }
-    let snapshot = query_ps(
-        runner,
-        &["-A".into(), "-o".into(), "pid=,ppid=,comm=".into()],
-        deadline,
-        4 * 1024 * 1024,
-    )
-    .ok()?;
-    let text = std::str::from_utf8(&snapshot.stdout).ok()?;
-    let parsed = rows(text)?;
+    let ancestry = Ancestry::read(runner, recorded.pid(), deadline)?;
+    let parsed = ancestry.rows()?;
     if Path::new(row(&parsed, recorded.pid())?.1).file_name()
         != Some(std::ffi::OsStr::new(executable))
     {
         return None;
     }
-    (classify_recorded(runner, text, recorded, pane, deadline) == RecordedRuntime::Main)
+    (classify_rows(runner, &parsed, recorded, pane, deadline) == RecordedRuntime::Main)
         .then(|| recorded.clone())
 }
 
@@ -284,7 +274,20 @@ pub(crate) fn classify_recorded(
     pane: u64,
     deadline: Instant,
 ) -> RecordedRuntime {
-    let placement = placement(snapshot, recorded.pid(), pane);
+    match rows(snapshot) {
+        Some(rows) => classify_rows(runner, &rows, recorded, pane, deadline),
+        None => RecordedRuntime::Unknown,
+    }
+}
+
+fn classify_rows(
+    runner: &impl CommandRunner,
+    rows: &Rows<'_>,
+    recorded: &ProcessIncarnation,
+    pane: u64,
+    deadline: Instant,
+) -> RecordedRuntime {
+    let placement = placement_in(rows, recorded.pid(), pane);
     if placement == RecordedRuntime::Unknown {
         return placement;
     }
@@ -297,11 +300,16 @@ pub(crate) fn classify_recorded(
 /// Only a complete chain decides: a provider seen below a missing link, a
 /// loop or the step bound is still `Unknown`. The walk ends at the pane or at
 /// the PID 1 row, and the pane is checked first.
+#[cfg(test)]
 fn placement(text: &str, recorded: u64, pane: u64) -> RecordedRuntime {
-    let Some(rows) = rows(text) else {
-        return RecordedRuntime::Unknown;
-    };
-    if row(&rows, recorded).is_none() {
+    match rows(text) {
+        Some(rows) => placement_in(&rows, recorded, pane),
+        None => RecordedRuntime::Unknown,
+    }
+}
+
+fn placement_in(rows: &Rows<'_>, recorded: u64, pane: u64) -> RecordedRuntime {
+    if row(rows, recorded).is_none() {
         return RecordedRuntime::Unknown;
     }
     // The pane process itself may be the provider after a shell exec.
@@ -315,7 +323,7 @@ fn placement(text: &str, recorded: u64, pane: u64) -> RecordedRuntime {
         if !seen.insert(pid) {
             return RecordedRuntime::Unknown;
         }
-        let Some((parent, command)) = row(&rows, pid) else {
+        let Some((parent, command)) = row(rows, pid) else {
             return RecordedRuntime::Unknown;
         };
         if pid == pane {
@@ -346,8 +354,56 @@ fn builtin_provider(command: &str) -> bool {
         .any(|executable| name == Some(std::ffi::OsStr::new(executable)))
 }
 
+#[cfg(test)]
 fn ancestor(text: &str, caller: u64, pane: u64, executable: &str) -> Option<u64> {
     named_ancestor(text, caller, pane, executable, false)
+}
+
+/// Each PID's `(parent, command)` row; `None` for a malformed or repeated row.
+type Rows<'a> = HashMap<u64, Option<(u64, &'a str)>>;
+
+/// The rows a walk up from one process needs (#7368). A runner that reads links and names
+/// natively gives the verified named chain from that process to PID 1: another user's
+/// process and the PID 1 anchor have empty names, so they never match a provider, and an
+/// unverifiable chain is no answer at all, never a ps read. Only a runner without native
+/// reads keeps the one bounded `ps -A` snapshot.
+enum Ancestry {
+    Native(Vec<crate::process::ancestry::NamedLink>),
+    Snapshot(String),
+}
+
+impl Ancestry {
+    fn read(runner: &impl CommandRunner, from: u64, deadline: Instant) -> Option<Self> {
+        match crate::process::ancestry::native_named_links(runner, from, deadline) {
+            Some(links) => links.ok().map(Self::Native),
+            None => {
+                let snapshot = query_ps(
+                    runner,
+                    &["-A".into(), "-o".into(), "pid=,ppid=,comm=".into()],
+                    deadline,
+                    4 * 1024 * 1024,
+                )
+                .ok()?;
+                String::from_utf8(snapshot.stdout).ok().map(Self::Snapshot)
+            }
+        }
+    }
+
+    fn rows(&self) -> Option<Rows<'_>> {
+        match self {
+            Self::Native(links) => {
+                let mut rows: Rows<'_> = links
+                    .iter()
+                    .map(|(pid, parent, name)| (*pid, Some((*parent, name.as_str()))))
+                    .collect();
+                if links.last().is_some_and(|(_, parent, _)| *parent == 1) {
+                    rows.insert(1, Some((0, "")));
+                }
+                Some(rows)
+            }
+            Self::Snapshot(text) => rows(text),
+        }
+    }
 }
 
 /// One `pid=,ppid=,comm=` row per PID. A line that does not start with a PID
@@ -356,7 +412,7 @@ fn ancestor(text: &str, caller: u64, pane: u64, executable: &str) -> Option<u64>
 /// that does not is unaffected by it, since other processes start and exit
 /// while ps reads the table (#5354). A reader that proves something by the
 /// absence of rows, as replacement discovery does, must refuse any `None`.
-fn rows(text: &str) -> Option<HashMap<u64, Option<(u64, &str)>>> {
+fn rows(text: &str) -> Option<Rows<'_>> {
     let mut rows = HashMap::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
         let (pid, tail) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -373,7 +429,7 @@ fn rows(text: &str) -> Option<HashMap<u64, Option<(u64, &str)>>> {
 }
 
 /// The PID's one well-formed row, if it has one.
-fn row<'a>(rows: &HashMap<u64, Option<(u64, &'a str)>>, pid: u64) -> Option<(u64, &'a str)> {
+fn row<'a>(rows: &Rows<'a>, pid: u64) -> Option<(u64, &'a str)> {
     rows.get(&pid).copied().flatten()
 }
 
@@ -384,7 +440,16 @@ fn named_ancestor(
     executable: &str,
     include_caller: bool,
 ) -> Option<u64> {
-    let rows = rows(text)?;
+    named_ancestor_in(&rows(text)?, caller, pane, executable, include_caller)
+}
+
+fn named_ancestor_in(
+    rows: &Rows<'_>,
+    caller: u64,
+    pane: u64,
+    executable: &str,
+    include_caller: bool,
+) -> Option<u64> {
     let mut pid = caller;
     let mut seen = HashSet::new();
     let mut runtime = None;
@@ -392,7 +457,7 @@ fn named_ancestor(
         if !seen.insert(pid) {
             return None;
         }
-        let (parent, command) = row(&rows, pid)?;
+        let (parent, command) = row(rows, pid)?;
         if (include_caller || pid != caller)
             && Path::new(command)
                 .file_name()
@@ -981,5 +1046,138 @@ mod direct_child_tests {
         ] {
             assert!(direct_child(text, 10, "codex").is_err(), "{text}");
         }
+    }
+
+    /// A runner that answers links, names and observations natively and launches no
+    /// process: every walk-up read must come from the verified native chain (#7368).
+    struct NativeTree {
+        /// pid -> (parent, start seconds, name); `None` names another user's process.
+        links: HashMap<u64, (u64, u64, Option<&'static str>)>,
+        /// Pids whose name cannot be read.
+        unreadable: Vec<u64>,
+    }
+
+    impl NativeTree {
+        fn new(rows: &[(u64, u64, Option<&'static str>)]) -> Self {
+            Self {
+                links: rows
+                    .iter()
+                    .enumerate()
+                    .map(|(depth, (pid, parent, name))| {
+                        (*pid, (*parent, 10_000 - depth as u64, *name))
+                    })
+                    .collect(),
+                unreadable: Vec::new(),
+            }
+        }
+
+        fn incarnation(&self, pid: u64) -> ProcessIncarnation {
+            ProcessIncarnation::new(pid, &format!("native-{}", self.links[&pid].1)).unwrap()
+        }
+    }
+
+    impl CommandRunner for NativeTree {
+        fn process_link(
+            &self,
+            pid: u64,
+            _: Instant,
+        ) -> Option<crate::process::ancestry::ProcessLink> {
+            let (parent, start, _) = self.links.get(&pid)?;
+            Some(crate::process::ancestry::ProcessLink {
+                observation: ProcessObservation::Live(self.incarnation(pid)),
+                parent: *parent,
+                start: crate::process::ancestry::StartOrder::precise(*start, 0),
+            })
+        }
+
+        fn process_name(&self, pid: u64, _: Instant) -> Option<crate::process::NativeText<String>> {
+            use crate::process::NativeText;
+            Some(match self.links.get(&pid) {
+                _ if self.unreadable.contains(&pid) => NativeText::Unreadable,
+                Some((_, _, Some(name))) => NativeText::Read((*name).to_owned()),
+                Some((_, _, None)) => NativeText::Denied,
+                None => NativeText::Unreadable,
+            })
+        }
+
+        fn process_observation(&self, pid: u64, _: Instant) -> Option<ProcessObservation> {
+            Some(ProcessObservation::Live(self.incarnation(pid)))
+        }
+
+        fn execute(
+            &self,
+            _: crate::process::CommandRequest<'_>,
+        ) -> Result<crate::process::CommandOutput, crate::process::CommandError> {
+            panic!("a native walk-up read must not launch ps")
+        }
+    }
+
+    fn soon() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(5)
+    }
+
+    /// The caller 50 runs under tmt 40, a shell 30, Claude 20 and the pane shell 10.
+    fn pane_tree(between: Option<&'static str>) -> NativeTree {
+        NativeTree::new(&[
+            (50, 40, Some("tmt")),
+            (40, 30, Some("/usr/local/bin/tmt")),
+            (30, 20, between),
+            (20, 10, Some("claude")),
+            (10, 5, Some("-zsh")),
+            (5, 1, Some("tmux")),
+        ])
+    }
+
+    #[test]
+    fn the_main_provider_in_a_pane_is_found_from_native_links_without_ps() {
+        let tree = pane_tree(Some("sh"));
+        assert_eq!(
+            observe_main_in_pane(&tree, 50, 10, soon(), "claude"),
+            Some(tree.incarnation(20))
+        );
+        // Another user's process between the provider and the caller is verified but named
+        // by nothing, so it is never a provider and never hides the main one.
+        let denied = pane_tree(None);
+        assert_eq!(
+            observe_main_in_pane(&denied, 50, 10, soon(), "claude"),
+            Some(denied.incarnation(20))
+        );
+        // A nested provider makes no main one; an unreadable name fails closed, never ps.
+        let nested = pane_tree(Some("claude"));
+        assert_eq!(
+            observe_main_in_pane(&nested, 50, 10, soon(), "claude"),
+            None
+        );
+        let mut unreadable = pane_tree(Some("sh"));
+        unreadable.unreadable.push(30);
+        assert_eq!(
+            observe_main_in_pane(&unreadable, 50, 10, soon(), "claude"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_recorded_runtime_is_placed_from_native_links_without_ps() {
+        let tree = pane_tree(Some("sh"));
+        let recorded = tree.incarnation(20);
+        assert_eq!(
+            movable_process(&tree, &recorded, 10, soon(), "claude"),
+            Some(recorded.clone())
+        );
+        // Outside the pane: the chain reaches the PID 1 anchor, a proven non-main runtime.
+        assert_eq!(
+            movable_process(&tree, &recorded, 99, soon(), "claude"),
+            None
+        );
+        let tree = pane_tree(Some("claude"));
+        assert_eq!(
+            movable_process(&tree, &tree.incarnation(30), 10, soon(), "claude"),
+            None
+        );
+        let built = Ancestry::read(&tree, 30, soon()).unwrap();
+        let built = built.rows().unwrap();
+        assert_eq!(row(&built, 1), Some((0, "")), "the anchor row has no name");
+        assert_eq!(placement_in(&built, 30, 10), RecordedRuntime::ProvenNonMain);
+        assert_eq!(placement_in(&built, 30, 99), RecordedRuntime::ProvenNonMain);
     }
 }

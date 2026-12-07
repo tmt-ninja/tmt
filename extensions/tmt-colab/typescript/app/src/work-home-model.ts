@@ -61,6 +61,8 @@ export interface WorkSearch {
   day?: number;
   more?: string[];
   order?: true;
+  /** The team tree's expanded Work pages (#7314), by page ID. */
+  open?: string[];
 }
 const projectName = (name: unknown): name is string =>
   typeof name === 'string' && projectNameError(name) === undefined;
@@ -73,6 +75,7 @@ export function validateWorkSearch(search: Record<string, unknown>): WorkSearch 
     day: undefined,
     more: undefined,
     order: undefined,
+    open: undefined,
   };
   if (search.order === true) out.order = true;
   if (projectName(search.project)) out.project = search.project;
@@ -85,6 +88,16 @@ export function validateWorkSearch(search: Record<string, unknown>): WorkSearch 
       ...new Set(search.more.filter((name) => name === '' || projectName(name))),
     ].slice(0, 32) as string[];
     if (names.length) out.more = names;
+  }
+  if (Array.isArray(search.open)) {
+    const ids = [
+      ...new Set(
+        search.open.filter(
+          (id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id),
+        ),
+      ),
+    ].slice(0, 64);
+    if (ids.length) out.open = ids;
   }
   return out;
 }

@@ -619,7 +619,7 @@ test('chat: a failed message survives closing and reopening Chat', async ({ page
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await expect(input).toHaveText('', { useInnerText: true });
   await page
-    .locator('.tmt-side-panel')
+    .locator('.tmt-side-panel[aria-label="Page panel"]')
     .getByRole('button', { name: 'Close (Esc)', exact: true })
     .click();
   await (await pageAction(fixtureRoot, 'Chat')).click();

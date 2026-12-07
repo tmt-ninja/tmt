@@ -130,7 +130,13 @@ export const blockComponents: ComponentDoc[] = [
     name: 'Image block',
     description: 'A compact image collection with captions, a viewer and optional file cards.',
     preview: () => <ImageBlock images={images} />,
-    usage: `${entry('ImageBlock')}<ImageBlock images={images} layout="carousel" />`,
+    usage: `${entry('ImageBlock')}<ImageBlock images={images} layout="carousel" />
+
+// A host's own images (a Chat attachment) open in the same viewer, inside the host's Dialog.
+${entry('ImageViewer')}<Dialog open onOpenChange={(open) => !open && close()}>
+  <ImageViewer images={images} index={index} failed={new Set()} onMove={move}
+    onClose={close} onCloseAutoFocus={returnFocus} onDownload={download} />
+</Dialog>`,
     variants: [
       ['Grid', () => <ImageBlock images={images} layout="grid" />],
       [

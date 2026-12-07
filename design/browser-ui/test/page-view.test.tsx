@@ -41,7 +41,7 @@ describe('page view', () => {
     expect(html).toContain('data-page-id="two"');
     expect(html).toContain('tmt-page-view-state');
   });
-  it('keeps the existing Colab list stage chip', () => {
+  it('leaves the Colab list stage to the row menu, not the page-view state', () => {
     const html = renderToStaticMarkup(
       <UiTheme>
         <PageListTable
@@ -60,8 +60,10 @@ describe('page view', () => {
         />
       </UiTheme>,
     );
-    expect(html).toContain('tmt-page-list-stage');
+    // Stage is a fact in the closed row menu (#7113); the row shows neither chip.
+    expect(html).not.toContain('tmt-page-list-stage');
     expect(html).not.toContain('tmt-page-view-state');
+    expect(html).toContain('aria-label="More for One"');
   });
   it('shows an explicit empty state', () => {
     expect(renderToStaticMarkup(<PageView title="Pages" rows={[]} />)).toContain(

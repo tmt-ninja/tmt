@@ -67,8 +67,16 @@ impl Fake {
 
     /// The viewer under test, with its events on a channel.
     fn viewer(&self, timing: Timing) -> (Stream, mpsc::Receiver<StreamEvent>) {
+        self.viewer_keeping(timing, 0)
+    }
+
+    fn viewer_keeping(
+        &self,
+        timing: Timing,
+        history: usize,
+    ) -> (Stream, mpsc::Receiver<StreamEvent>) {
         let (events, received) = mpsc::channel();
-        let stream = Stream::open_with(self.address.clone(), timing, move |event| {
+        let stream = Stream::open_with(self.address.clone(), timing, history, move |event| {
             let _ = events.send(event);
         });
         (stream, received)
@@ -104,7 +112,7 @@ impl Peer {
         self.receive().expect("a frame from the viewer")
     }
 
-    fn send(&mut self, message: ServerMessage) {
+    pub fn send(&mut self, message: ServerMessage) {
         self.socket.write_all(&message.encode()).unwrap();
     }
 
@@ -600,7 +608,7 @@ fn a_stream_that_cannot_be_reached_is_lost_after_the_allowed_tries() {
     let address = fake.address.clone();
     drop(fake);
     let (events, received) = mpsc::channel();
-    let _stream = Stream::open_with(address, quick(), move |event| {
+    let _stream = Stream::open_with(address, quick(), 0, move |event| {
         let _ = events.send(event);
     });
     let mut attempts = 0;
@@ -687,4 +695,33 @@ fn a_busy_program_is_published_at_the_publish_rate_not_per_frame() {
         (1..=4).contains(&screens),
         "200 output frames came out as {screens} screens"
     );
+}
+
+#[test]
+fn the_reader_scrolls_back_at_once_and_typing_returns_to_the_live_screen_first() {
+    use tmt_tui::components::terminal::Scroll;
+    let fake = Fake::new();
+    let (stream, events) = fake.viewer_keeping(quick(), 50);
+    let mut peer = fake.accept();
+    peer.attach(size(10, 2), b"");
+    screen(&events);
+    let lines: String = (1..=6).map(|line| format!("line {line}\r\n")).collect();
+    peer.send(ServerMessage::Output(lines.into_bytes()));
+    screen_where(&events, |frame| frame.row_text(0) == "line 6");
+
+    stream.scroll(Scroll::Back(2));
+    let back = screen_where(&events, |frame| frame.scrolled == 2);
+    assert_eq!(back.row_text(0), "line 4");
+    assert_eq!(back.cursor, None);
+
+    // Output while scrolled keeps the reader's lines in view.
+    peer.send(ServerMessage::Output(b"line 7\r\n".to_vec()));
+    let kept = screen_where(&events, |frame| frame.scrolled == 3);
+    assert_eq!(kept.row_text(0), "line 4");
+
+    // Typing goes to the program and the view returns to the live screen.
+    stream.input(b"x");
+    assert_eq!(peer.expect(), ClientMessage::Input(b"x".to_vec()));
+    let live = screen_where(&events, |frame| frame.scrolled == 0);
+    assert_eq!(live.row_text(0), "line 7");
 }

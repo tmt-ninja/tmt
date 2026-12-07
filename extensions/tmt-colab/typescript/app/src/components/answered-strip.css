@@ -14,6 +14,10 @@
   padding: 0 6px 0 10px;
   font-size: 13px;
 }
+.answered-strip[aria-expanded='false']:focus-visible {
+  border-radius: var(--tmt-ui-radius-card);
+  outline-offset: calc(-2 * var(--tmt-ui-focus-width));
+}
 .answered-strip-mark {
   display: inline-flex;
   color: var(--tmt-ui-color-working);

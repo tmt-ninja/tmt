@@ -15,7 +15,7 @@
   margin: 0 0 var(--tmt-ui-space-s);
   font-size: 12px;
   font-weight: 600;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .tidy-group-title {
   min-width: 0;
@@ -43,7 +43,7 @@
   color: var(--tmt-ui-color-text);
 }
 .tidy-group li[data-checked] .tidy-text {
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   text-decoration: line-through;
 }
 .tidy-mark {

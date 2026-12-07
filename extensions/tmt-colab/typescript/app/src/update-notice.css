@@ -14,21 +14,11 @@
   padding-inline: var(--tmt-ui-header-padding-inline);
   overflow: hidden;
   white-space: nowrap;
-  color: var(--c-text);
+  color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-sheet);
   border-bottom: 1px solid var(--tmt-ui-color-edge);
 }
 .update-notice[data-serve-older] {
   white-space: normal;
   line-height: 1.35;
-}
-/* Inside the TMT web shell the row is the bar's last line: in flow under the header, as wide as
-   Colab's column, sticky with the bar. The bar's own growth moves the page down. */
-.tmt-ui-shell-bar:has(> .update-notice) {
-  display: flex;
-  flex-direction: column;
-}
-.tmt-ui-shell-bar > .update-notice {
-  position: static;
-  order: 1;
 }

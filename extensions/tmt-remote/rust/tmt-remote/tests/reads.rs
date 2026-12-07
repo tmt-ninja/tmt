@@ -1,4 +1,4 @@
-//! Real-socket acceptance of Digest usage, savings, and limits reads: the composed shell's
+//! Real-socket acceptance of Digest usage, savings simulation, and limits reads: the composed shell's
 //! admission, the exact query grammar, and that a rejected request costs no read.
 use std::{
     fs,
@@ -96,7 +96,6 @@ impl Fixture {
                  'ops limits --json') printf '{{\"version\":1,\"limitHistory\":[{{\"provider\":\"codex\"}}]}}';;\n\
                  'digest usage report --since 7d --json') printf '{{\"version\":1,\"since\":\"7d\"}}';;\n\
                  'digest usage report --since 24h --json') printf '{{\"version\":1,\"since\":\"24h\"}}';;\n\
-                 'digest decisions --report --since 24h --json') printf '{{\"version\":1,\"since\":\"24h\",\"members\":[],\"total\":{{}}}}';;\n\
                  'digest decisions --report --since 24h --recompute 5m --json') printf '{{\"version\":1,\"since\":\"24h\",\"members\":[],\"total\":{{}},\"recompute\":{{\"intervalMs\":300000,\"estimate\":true}}}}';;\n\
                  *) exit 3;;\nesac\n",
                 root.display()
@@ -172,7 +171,7 @@ impl Drop for Fixture {
 }
 
 #[test]
-fn an_owner_session_reads_limits_usage_and_savings() {
+fn an_owner_session_reads_limits_usage_and_a_savings_simulation() {
     let door = Fixture::new(Owner::steady(), true);
     let (status, body) = door.get("/x/-/limits");
     assert_eq!(status, 200, "{body}");
@@ -192,24 +191,19 @@ fn an_owner_session_reads_limits_usage_and_savings() {
         serde_json::from_str::<serde_json::Value>(&body).unwrap()["since"],
         "7d"
     );
-    let (status, body) = door.get("/x/-/digest/savings/24h");
-    assert_eq!(status, 200, "{body}");
-    let savings: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(savings["state"], "ok");
-    assert_eq!(savings["report"]["members"], serde_json::json!([]));
     let (status, body) = door.get("/x/-/digest/savings/24h/5m");
     assert_eq!(status, 200, "{body}");
     let simulated: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(simulated["state"], "ok", "{body}");
     assert_eq!(simulated["interval"], "5m");
     assert_eq!(simulated["report"]["recompute"]["estimate"], true);
-    // Usage, savings and a simulation of one range are separate reads, never one shared answer.
+    assert_eq!(simulated["report"]["members"], serde_json::json!([]));
+    // Usage and a simulation of one range are separate reads, never one shared answer.
     let calls = door.calls();
     assert!(
         calls.contains(&"digest decisions --report --since 24h --recompute 5m --json".to_owned())
     );
     assert!(calls.contains(&"digest usage report --since 24h --json".to_owned()));
-    assert!(calls.contains(&"digest decisions --report --since 24h --json".to_owned()));
 }
 
 #[test]
@@ -224,13 +218,13 @@ fn a_shared_answer_is_still_rechecked_against_the_session_that_asks_for_it() {
         }),
         true,
     );
-    let (status, _) = door.get("/x/-/digest/savings/24h");
+    let (status, _) = door.get("/x/-/digest/savings/24h/5m");
     assert_eq!(status, 200);
-    let (status, body) = door.get("/x/-/digest/savings/24h");
+    let (status, body) = door.get("/x/-/digest/savings/24h/5m");
     assert_eq!((status, body.as_str()), (404, "{}"));
     assert_eq!(
         door.calls(),
-        ["digest decisions --report --since 24h --json"],
+        ["digest decisions --report --since 24h --recompute 5m --json"],
         "the second request read nothing: it was the shared answer, withheld"
     );
 }
@@ -261,7 +255,6 @@ fn without_a_live_owner_session_every_read_is_the_generic_404_and_runs_nothing()
         "/x/-/digest/24h",
         "/x/-/digest/7d",
         "/x/-/digest/bad",
-        "/x/-/digest/savings/24h",
         "/x/-/digest/savings/24h/5m",
     ] {
         let (status, body) = door.send("GET", path, &format!("Cookie: {OWNER}\r\n"));
@@ -287,14 +280,12 @@ fn cross_site_and_non_get_requests_are_refused_before_any_read() {
         &format!("Cookie: {OWNER}\r\nOrigin: http://evil.example\r\n"),
     );
     assert_eq!(status, 403);
-    for path in ["/x/-/digest/savings/24h", "/x/-/digest/savings/24h/5m"] {
-        let (status, _) = door.send(
-            "GET",
-            path,
-            &format!("Cookie: {OWNER}\r\nSec-Fetch-Site: cross-site\r\n"),
-        );
-        assert_eq!(status, 403, "{path}");
-    }
+    let (status, _) = door.send(
+        "GET",
+        "/x/-/digest/savings/24h/5m",
+        &format!("Cookie: {OWNER}\r\nSec-Fetch-Site: cross-site\r\n"),
+    );
+    assert_eq!(status, 403);
     for method in ["POST", "PUT", "DELETE", "PATCH"] {
         let (status, _) = door.send(
             method,
@@ -322,6 +313,9 @@ fn an_unknown_range_is_the_generic_404_and_a_query_is_the_edge_framing_refusal()
         "/x/-/digest/savings",
         "/x/-/digest/savings/",
         "/x/-/digest/savings/1h",
+        // The measured-only savings route is retired (#7347): a range alone is no read.
+        "/x/-/digest/savings/24h",
+        "/x/-/digest/savings/7d",
         "/x/-/digest/savings/24h/x",
         "/x/-/digest/savings/24h/1m",
         "/x/-/digest/savings/24h/5m/",
@@ -366,7 +360,7 @@ fn a_session_revoked_or_regranted_during_the_read_gets_the_generic_404_not_the_d
 }
 
 #[test]
-fn a_savings_read_whose_session_ends_or_is_regranted_during_it_answers_the_generic_404() {
+fn a_simulation_read_whose_session_ends_or_is_regranted_during_it_answers_the_generic_404() {
     for (change_after, end_after) in [(None, Some(1)), (Some(1), None)] {
         let door = Fixture::new(
             Arc::new(Owner {
@@ -376,7 +370,7 @@ fn a_savings_read_whose_session_ends_or_is_regranted_during_it_answers_the_gener
             }),
             true,
         );
-        let (status, body) = door.get("/x/-/digest/savings/24h");
+        let (status, body) = door.get("/x/-/digest/savings/24h/5m");
         assert_eq!(
             (status, body.as_str()),
             (404, "{}"),
@@ -384,7 +378,7 @@ fn a_savings_read_whose_session_ends_or_is_regranted_during_it_answers_the_gener
         );
         assert_eq!(
             door.calls(),
-            ["digest decisions --report --since 24h --json"]
+            ["digest decisions --report --since 24h --recompute 5m --json"]
         );
     }
 }
@@ -396,7 +390,7 @@ fn without_a_configured_read_source_the_routes_do_not_exist_and_other_mounts_are
         "/x/-/limits",
         "/x/-/digest/24h",
         "/x/-/digest/7d",
-        "/x/-/digest/savings/24h",
+        "/x/-/digest/savings/24h/5m",
     ] {
         assert_eq!(door.get(path).0, 404, "{path}");
     }

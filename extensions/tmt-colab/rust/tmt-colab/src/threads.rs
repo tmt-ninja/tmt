@@ -100,6 +100,17 @@ struct CommentRecord {
     sequence: Option<String>,
     #[serde(default, deserialize_with = "comment_attachments")]
     attachments: Option<attachment::MessageAttachments>,
+    /// The page (and block) a Work page's Chat turn was said on (#7314); absent elsewhere.
+    #[serde(default)]
+    from_page: Option<FromPage>,
+}
+/// Where a turn in a Work page's Chat was said: a page under it, and optionally one of its blocks.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FromPage {
+    page_id: String,
+    #[serde(default)]
+    block_id: Option<String>,
 }
 fn comment_attachments<'de, D: Deserializer<'de>>(
     d: D,
@@ -210,6 +221,12 @@ pub(crate) fn validate_record(root: &str, key: &str, value: &Value) -> Result<()
             // An explicit null is not an absent field.
             require(value.get("sequence").is_none_or(Value::is_string))?;
             require(value.get("questionId").is_none_or(Value::is_string))?;
+            require(value.get("fromPage").is_none_or(Value::is_object))?;
+            require(
+                value
+                    .pointer("/fromPage/blockId")
+                    .is_none_or(Value::is_string),
+            )?;
             let v: CommentRecord = serde_json::from_value(value.clone()).map_err(|_| Invalid)?;
             require(
                 root == "messages"
@@ -236,6 +253,14 @@ pub(crate) fn validate_record(root: &str, key: &str, value: &Value) -> Result<()
                 require(values::decimal(sequence, false)? <= MAX_SEQUENCE)?;
             }
             require(v.body.len() <= COMMENT_BODY_BYTES)?;
+            // Said on another page of the space: never the record's own page.
+            if let Some(from) = &v.from_page {
+                values::generated_id(&from.page_id)?;
+                require(from.page_id != v.page_id)?;
+                if let Some(block) = &from.block_id {
+                    values::generated_id(block)?;
+                }
+            }
             let attachments = v.attachments.as_ref().map_or(&[][..], List::as_slice);
             attachment::validate_attachment_list(
                 attachments,
@@ -285,6 +310,27 @@ mod tests {
         other = thread.clone();
         other["anchor"]["block"] = serde_json::json!("00000000-0000-4000-8000-000000000012");
         assert!(!retained_anchor(&other, Some(&existing)));
+    }
+    #[test]
+    fn a_work_page_chat_turn_names_another_page_and_maybe_its_block() {
+        let f: Value = serde_json::from_str(include_str!(
+            "../../../contracts/vectors/discussion-v1.json"
+        ))
+        .unwrap();
+        let comment = f["comment"].clone();
+        let key = format!("{}:1", comment["messageId"].as_str().unwrap());
+        for case in f["fromPageCases"].as_array().unwrap() {
+            let mut value = comment.clone();
+            value["fromPage"] = case["fromPage"].clone();
+            assert_eq!(
+                validate_record("messages", &key, &value).is_ok(),
+                case["valid"] == true,
+                "{}",
+                case["name"]
+            );
+        }
+        // A comment without it, as every existing one, stays valid.
+        validate_record("messages", &key, &comment).unwrap();
     }
     #[test]
     fn comment_sequence_is_a_canonical_decimal_up_to_two_to_the_53_minus_1() {

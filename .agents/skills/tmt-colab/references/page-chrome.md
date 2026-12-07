@@ -103,8 +103,9 @@ progress marks remain in the outline.
 
 On a wide page the reading column's content is centred between the screen's left edge and the
 side rail, or a pushing panel (#7194). The outline strip at the screen edge pushes it right only
-when it would come within 16px of the strip. Hovering the strip floats the outline over the
-column's start; the float closes when the pointer leaves it or on Escape.
+when it would come within 16px of the strip. Hovering the strip opens the outline with a gap on
+its content-facing side. While the list is open, a tick jumps directly to its heading. The list
+closes when the pointer leaves the strip and list or on Escape.
 
 On headers with a project group (`page-projects.tsx`), the group follows the title as one
 writer-only button: up to three 22px pills, a count of the rest, and Plus; an empty group
@@ -145,8 +146,11 @@ and opening clears it without resizing the dock. Comments shows
 the open-thread count (`.dock-count`, held while threads verify), as plain text; unseen status
 stays in the action's accessible name. The dock motion clips the window to the dock and is
 suppressed under reduced motion; a panel already open on mount has no opening motion.
-Comments and Chat controls hide during selection mode or an annotation. The capsule fits at
-320 px; Comments has no keyboard shortcut.
+The rail opens Chat, Comments, To-dos when available and the separate Resources panel. On phones, the
+sheet sits above the rail so readers can switch panels directly.
+Resources counts the non-removed entries in its default list. Only HTML pages keep Selection
+mode, for picking whole rendered elements. Block pages offer Annotate for selected text and
+Comment on the block. Comments has no keyboard shortcut.
 Its mark plus `Unread` (also on the Chat menu entry) is device-local reply attention,
 not the unresolved/Unseen count. Only visible Chat history at its end clears it;
 toast dismissal/expiry, closing and reload do not. Close/Escape restores the opener.
@@ -498,7 +502,7 @@ retains its draft, input node and Not-notified warning. A reserved status line
 keeps the quote, messages and composer still through a status change. The reply composer stays last and pinned. Page-level comments are sent from Chat;
 Discussion does not offer a separate creation action, including in an empty filter.
 Escape closes the panel from inside it; on the page it still falls through to the
-annotation window and selection mode. `Show in the page` scrolls to the passage
+annotation window and HTML Selection mode. `Show in the page` scrolls to the passage
 and leaves the panel open. Opening the dock or changing its filter keeps the page offset; arrows and explicit
 passage navigation retain their existing reveal behavior. Colab's explicit close handler
 returns focus to the Comments action before the closing clip can keep the old

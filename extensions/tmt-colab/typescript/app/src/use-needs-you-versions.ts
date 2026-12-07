@@ -8,6 +8,7 @@ export function useNeedsYouVersions(source: string, candidates: readonly NeedsYo
     candidates.map((item) => [
       item.kind,
       item.id,
+      item.blockId ?? null,
       item.version ?? JSON.stringify([item.title, item.agents]),
     ]),
   );
@@ -18,8 +19,15 @@ export function useNeedsYouVersions(source: string, candidates: readonly NeedsYo
   }>();
   useEffect(() => {
     let current = true;
-    const targets = JSON.parse(signature) as [NeedsYouCandidate['kind'], string, string][];
-    const wanted = new Set(targets.map(([kind, id]) => `${kind}:${id}`));
+    const targets = JSON.parse(signature) as [
+      NeedsYouCandidate['kind'],
+      string,
+      string | null,
+      string,
+    ][];
+    const wanted = new Set(
+      targets.filter(([, , blockId]) => blockId === null).map(([kind, id]) => `${kind}:${id}`),
+    );
     const fragments = new Map<string, string | undefined>();
     if (wanted.size) {
       const template = document.createElement('template');
@@ -46,9 +54,9 @@ export function useNeedsYouVersions(source: string, candidates: readonly NeedsYo
     }
     const versions = new Map<string, string>();
     void Promise.all(
-      targets.map(async ([kind, id, owner]) => {
+      targets.map(async ([kind, id, blockId, owner]) => {
         const key = `${kind}:${id}`;
-        const fragment = fragments.get(key);
+        const fragment = blockId ?? fragments.get(key);
         if (fragment !== undefined)
           versions.set(key, encodeBinary(await digest(utf8(JSON.stringify([fragment, owner])))));
       }),

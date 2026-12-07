@@ -291,8 +291,13 @@ means existing enrichment, attention, history, cron or HOME exchanges remain sch
 | `stage`       | `observe::observe`, `observation.document`, `squad_view`: named squad acquisition (digest and bodies are deferred) |
 | `stage`       | `snapshot_publish`: fresh event send                                                                               |
 | `stage`       | `all_view`: complete HOME base acquisition/projection                                                              |
+| `stage`       | `exit.<step>`: one board-exit step after the terminal is restored, listed below                                    |
 | `first_frame` | `draw`: first successful terminal draw, including a loading screen                                                 |
 | `fresh_board` | `draw`: first successful draw after an accepted current-tab snapshot                                               |
+
+The exit steps run in this order: `exit.lane`, `exit.acknowledgments`, `exit.view_state`,
+`exit.labels`, `exit.usage_reader`, `exit.clock`, `exit.worker` and `exit.core`. The last
+one recorded before a slow exit names the step still running.
 
 Stage durations include their called work and stop before trace serialization;
 outer stages include enabled inner trace emission overhead. Failed Result stages

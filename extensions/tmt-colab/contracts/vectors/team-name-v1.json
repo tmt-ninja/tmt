@@ -1,0 +1,16 @@
+{
+  "description": "A Work page's team name (#7314): 1 to 64 lowercase letters, digits and hyphens, starting and ending with a letter or digit. The owner (page_state.rs) and the browser fold (fold-protocol.ts) read these cases.",
+  "cases": [
+    { "name": "a squad", "team": "tmt-gui", "valid": true },
+    { "name": "one letter", "team": "a", "valid": true },
+    { "name": "digits", "team": "squad-7", "valid": true },
+    { "name": "64 characters", "team": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": true },
+    { "name": "65 characters", "team": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": false },
+    { "name": "empty", "team": "", "valid": false },
+    { "name": "uppercase", "team": "Tmt-gui", "valid": false },
+    { "name": "leading hyphen", "team": "-gui", "valid": false },
+    { "name": "trailing hyphen", "team": "gui-", "valid": false },
+    { "name": "a space", "team": "tmt gui", "valid": false },
+    { "name": "not a string", "team": 7, "valid": false }
+  ]
+}

@@ -1,58 +1,156 @@
-import { CornerDownRight } from 'lucide-react';
-import { useContext, useMemo, type ReactNode } from 'react';
+import { CornerDownRight, ExternalLink, FileText } from 'lucide-react';
+import { useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { BrowserChip } from '@tmt/browser-ui/react';
+import '@tmt/browser-ui/chips-action.css';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
 import {
   projectReplyBlockReferences,
   ReplyBlockReferenceContext,
+  ReplyPageReferenceContext,
   revealReplyBlock,
   type ReplyBlockReference,
   type ReplyBlockScope,
+  type ReplyPageReference,
+  type ReplyPageScope,
+  type ReplyRemoteReference,
 } from '../reply-block-references.js';
-import { MarkdownText } from './markdown-text.js';
+import { OutsideLinkContext } from '../page-link-bar.js';
+import { MarkdownText, PageLink } from './markdown-text.js';
 
 /** The admitted parent supplies the current label and decides if the cited block can be jumped to. */
 export function BlockReferenceChip({
   reference,
   scope,
+  remove,
+  removeDisabled,
 }: {
   reference: ReplyBlockReference;
   scope: ReplyBlockScope;
+  remove?(): void;
+  removeDisabled?: boolean;
 }) {
   const { blockId, label, state } = reference;
+  const jump = {
+    'data-block-reference': blockId,
+    'data-state': state,
+    disabled: state === 'deleted',
+    'aria-label': state === 'live' ? `Jump to ${label}` : undefined,
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      if (event.isTrusted && state === 'live') revealReplyBlock(scope, blockId);
+    },
+  };
+  const content = (
+    <>
+      {state === 'live' && <CornerDownRight aria-hidden="true" size="1em" />}
+      <span className="reply-reference-label" title={label}>
+        {label}
+      </span>
+    </>
+  );
+  return remove ? (
+    <BrowserChip
+      label={label}
+      labelButton={jump}
+      content={content}
+      removeLabel={`Remove block reference: ${label}`}
+      disabled={removeDisabled}
+      onRemove={(event) => {
+        if (event.isTrusted) remove();
+      }}
+    />
+  ) : (
+    <button {...jump} type="button" className="reply-block-reference">
+      {content}
+    </button>
+  );
+}
+
+/** A cited page of this space (#7354): its icon and title, opening it as a page link does. */
+export function PageReferenceChip({
+  reference,
+  scope,
+}: {
+  reference: ReplyPageReference;
+  scope: ReplyPageScope;
+}) {
+  return (
+    <PageLink
+      href={scope.hrefForPage(reference.pageId)}
+      className="reply-block-reference reply-page-reference"
+      data-page-reference={reference.pageId}
+    >
+      {reference.icon ? (
+        <span aria-hidden="true">{reference.icon}</span>
+      ) : (
+        <FileText aria-hidden="true" />
+      )}
+      <span className="reply-reference-label" title={reference.label}>
+        {reference.label}
+      </span>
+    </PageLink>
+  );
+}
+
+/** A Colab page on a registered remote (#7354): named by its alias, opened only through the
+ * confirmation bar. The URL stays in this handler; no attribute carries it. */
+export function RemoteReferenceChip({
+  reference,
+  scope,
+}: {
+  reference: ReplyRemoteReference;
+  scope: ReplyPageScope;
+}) {
   return (
     <button
       type="button"
       className="reply-block-reference"
-      data-block-reference={blockId}
-      data-state={state}
-      disabled={state === 'deleted'}
-      aria-label={state === 'live' ? `Jump to ${label}` : undefined}
       onClick={(event) => {
-        if (event.isTrusted && state === 'live') revealReplyBlock(scope, blockId);
+        if (event.isTrusted) scope.openOutside?.(reference.href, event.currentTarget);
       }}
     >
-      {state === 'live' && <CornerDownRight aria-hidden="true" />}
-      <span>{label}</span>
+      <ExternalLink aria-hidden="true" />
+      <span className="reply-reference-label" title={reference.label}>
+        {reference.label}
+      </span>
     </button>
   );
 }
 
 export function useBlockReferenceText(value: string) {
   const scope = useContext(ReplyBlockReferenceContext);
+  const pageScope = useContext(ReplyPageReferenceContext);
+  const outside = useContext(OutsideLinkContext);
   const projected = useMemo(
     () =>
-      scope && value.length <= MAX_SOURCE && /colab:\/\/block\/|https?:\/\//u.test(value)
-        ? projectReplyBlockReferences(parseMarkdown(value, location.origin), scope)
+      (scope || pageScope) &&
+      value.length <= MAX_SOURCE &&
+      /colab:\/\/(?:block|page)\/|https?:\/\//u.test(value)
+        ? projectReplyBlockReferences(
+            parseMarkdown(value, location.origin, outside ? { outsideLinks: true } : undefined),
+            scope,
+            pageScope,
+          )
         : undefined,
-    [value, scope],
+    [value, scope, pageScope, outside],
   );
-  const references =
-    scope && projected?.references.length
+  const chips = [
+    ...(scope && projected
       ? projected.references.map((reference) => (
           <BlockReferenceChip key={reference.blockId} reference={reference} scope={scope} />
         ))
-      : undefined;
-  return { tree: projected?.body, references };
+      : []),
+    ...(pageScope && projected
+      ? projected.pages.map((reference) => (
+          <PageReferenceChip key={reference.pageId} reference={reference} scope={pageScope} />
+        ))
+      : []),
+    ...(pageScope && projected
+      ? projected.remotes.map((reference) => (
+          <RemoteReferenceChip key={reference.key} reference={reference} scope={pageScope} />
+        ))
+      : []),
+  ];
+  return { tree: projected?.body, references: chips.length ? chips : undefined };
 }
 
 /** The agent and human turns share citation projection. The body keeps the reply-specific byline. */

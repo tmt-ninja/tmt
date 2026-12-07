@@ -1,7 +1,8 @@
 import { UiTheme } from '../src/ui/index.js';
 import { PageTable, samplePages } from './page-table.js';
 
-/** The dense data table (A6) for the e2e: `state`, `density`, `rows` and `selected` set the case. */
+/** The dense data table (A6) for the e2e: `state`, `density`, `rows`, `selected`, `plain` and
+ * `facts` (a menu-only column) set the case. */
 export function DataTableFrame({ params }: { params: URLSearchParams }) {
   const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
   const state = params.get('state');
@@ -17,6 +18,7 @@ export function DataTableFrame({ params }: { params: URLSearchParams }) {
           error={<p>Could not load pages. They come back when this machine reconnects.</p>}
           initialSelected={params.get('selected')?.split(',') ?? []}
           onOpen={(page) => document.body.setAttribute('data-opened', page.id)}
+          facts={params.has('facts')}
           {...(params.has('plain') ? { actions: undefined, menu: undefined } : {})}
         />
       </main>

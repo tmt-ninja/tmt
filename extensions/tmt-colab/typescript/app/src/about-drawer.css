@@ -11,7 +11,7 @@
 }
 .tmt-ui-drawer[data-panel='about'] section > p {
   margin: 0 0 15px;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   font: 11px/1.8 var(--tmt-ui-font-body);
 }
 .tmt-ui-drawer[data-panel='about'] section > p:last-child {

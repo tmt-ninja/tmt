@@ -7,10 +7,9 @@ export const WORK_HOME_PATH = '/work';
 export const WORK_LIST_PATH = '/work/list';
 export type WorkTab = 'home' | 'list';
 
-/** Whether a router path is the page list, with or without its search. */
+/** Whether a router path is the page list, with or without its search. `/` is Home (#7113). */
 export function isListPath(path: string): boolean {
-  const route = path.split('?', 1)[0];
-  return route === WORK_LIST_PATH || route === '/';
+  return path.split('?', 1)[0] === WORK_LIST_PATH;
 }
 
 /** The search part of a list path (`?stage=all`), or nothing for a bare list. */

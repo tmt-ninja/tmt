@@ -3,7 +3,7 @@ use crate::{
     bounded_file,
     process::{
         CommandRunner,
-        ps::query_ps,
+        ancestry::{PsField, TextError, process_text},
         runtime::{ProcessObservation, observe_runtime_process},
     },
     runtime::{evidence, lifecycle::ForegroundLaunch},
@@ -218,24 +218,14 @@ fn observe_interpreter(
         return InterpreterObservation::Refused("interpreter_executable");
     }
     evidence.exe = "env";
-    let Ok(out) = query_ps(
-        &runner,
-        &[
-            "-o".into(),
-            "args=".into(),
-            "-p".into(),
-            launcher.pid().to_string().into(),
-        ],
-        deadline,
-        32 * 1024,
-    ) else {
-        evidence.argv = "unavailable";
-        return InterpreterObservation::Refused("interpreter_argv_read");
+    let args = match process_text(runner, launcher.pid(), PsField::Args, deadline, 32 * 1024) {
+        Ok(args) => args,
+        Err(error) => {
+            evidence.argv = argv_error(error);
+            return InterpreterObservation::Refused("interpreter_argv_read");
+        }
     };
-    let Ok(args) = std::str::from_utf8(&out.stdout) else {
-        evidence.argv = "invalid_utf8";
-        return InterpreterObservation::Refused("interpreter_argv_read");
-    };
+    let args = args.as_str();
     let mut words = args.split_whitespace();
     let observed = if words.next() == Some(INTERPRETER)
         && words.next() == Some("node")
@@ -266,6 +256,14 @@ fn observe_interpreter(
     observed
 }
 
+/// The evidence word for an argv read that has no text.
+fn argv_error(error: TextError) -> &'static str {
+    match error {
+        TextError::Unavailable | TextError::Command(_) => "unavailable",
+        TextError::InvalidUtf8 => "invalid_utf8",
+    }
+}
+
 fn is_node(comm: &str) -> bool {
     Path::new(comm.trim())
         .file_name()
@@ -292,21 +290,8 @@ fn observe_selected(
             return evidence.refuse(&launch, "package_changed", deadline);
         }
         evidence = ProbeEvidence::EMPTY;
-        let read_comm = || {
-            query_ps(
-                &runner,
-                &[
-                    "-o".into(),
-                    "comm=".into(),
-                    "-p".into(),
-                    launcher.pid().to_string().into(),
-                ],
-                deadline,
-                16 * 1024,
-            )
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-        };
+        let read_comm =
+            || process_text(runner, launcher.pid(), PsField::Comm, deadline, 16 * 1024).ok();
         let Some(command) = read_comm() else {
             evidence.comm = "unavailable";
             return evidence.refuse(&launch, "comm_read", deadline);
@@ -340,29 +325,14 @@ fn observe_selected(
             }
         }
         if node {
-            let args = match query_ps(
-                &runner,
-                &[
-                    "-o".into(),
-                    "args=".into(),
-                    "-p".into(),
-                    launcher.pid().to_string().into(),
-                ],
-                deadline,
-                32 * 1024,
-            ) {
-                Ok(out) => match String::from_utf8(out.stdout) {
+            let args =
+                match process_text(runner, launcher.pid(), PsField::Args, deadline, 32 * 1024) {
                     Ok(text) => text,
-                    Err(_) => {
-                        evidence.argv = "invalid_utf8";
+                    Err(error) => {
+                        evidence.argv = argv_error(error);
                         return evidence.refuse(&launch, "node_argv_read", deadline);
                     }
-                },
-                Err(_) => {
-                    evidence.argv = "unavailable";
-                    return evidence.refuse(&launch, "node_argv_read", deadline);
-                }
-            };
+                };
             if !shim.matches_arguments(&args) {
                 evidence.argv = "other";
                 return evidence.refuse(&launch, "node_argv_mismatch", deadline);
@@ -377,20 +347,9 @@ fn observe_selected(
                 super::NAME,
             ) {
                 Ok(Some(native)) => {
-                    let unchanged_args = query_ps(
-                        &runner,
-                        &[
-                            "-o".into(),
-                            "args=".into(),
-                            "-p".into(),
-                            launcher.pid().to_string().into(),
-                        ],
-                        deadline,
-                        32 * 1024,
-                    )
-                    .ok()
-                    .and_then(|out| String::from_utf8(out.stdout).ok())
-                    .is_some_and(|args| shim.matches_arguments(&args));
+                    let unchanged_args =
+                        process_text(runner, launcher.pid(), PsField::Args, deadline, 32 * 1024)
+                            .is_ok_and(|args| shim.matches_arguments(&args));
                     if unchanged_args && shim.unchanged() && Instant::now() < deadline {
                         return ProcessObservation::Live(native);
                     }
@@ -463,6 +422,36 @@ mod tests {
         straddled: bool,
         changed: bool,
         sampled_argv: std::cell::Cell<bool>,
+        /// Answers `comm` and `argv` natively; ps then serves only the `-A` snapshot.
+        native: bool,
+    }
+
+    impl InterpreterHandoff<'_> {
+        fn comm(&self) -> String {
+            let reads = self.comm_reads.get() + 1;
+            self.comm_reads.set(reads);
+            if reads == 1 || !self.becomes_node {
+                self.first_comm.into()
+            } else {
+                "node\n".into()
+            }
+        }
+
+        fn args(&self) -> String {
+            self.sampled_argv.set(true);
+            let first = self.comm_reads.get() == 1 || !self.becomes_node;
+            let script = if first && self.wrong_script {
+                Path::new("/wrong/codex.js")
+            } else {
+                &self.shim.selected
+            };
+            let interpreter = if first && !self.straddled {
+                "/usr/bin/env node"
+            } else {
+                "/usr/bin/node"
+            };
+            format!("{interpreter} {}", script.display())
+        }
     }
 
     impl CommandRunner for InterpreterHandoff<'_> {
@@ -473,33 +462,40 @@ mod tests {
             assert_eq!(request.deadline, self.deadline);
             let output = if request.args[3] == "-A" {
                 "1 0 init\n4 1 sh\n5 4 tmt\n10 5 node\n20 10 codex\n".into()
-            } else if request.args[4] == "comm=" {
-                let reads = self.comm_reads.get() + 1;
-                self.comm_reads.set(reads);
-                if reads == 1 || !self.becomes_node {
-                    self.first_comm.into()
-                } else {
-                    "node\n".into()
-                }
             } else {
-                assert_eq!(request.args[4], "args=");
-                self.sampled_argv.set(true);
-                let first = self.comm_reads.get() == 1 || !self.becomes_node;
-                let script = if first && self.wrong_script {
-                    Path::new("/wrong/codex.js")
+                assert!(
+                    !self.native,
+                    "a native comm or argv read must not launch ps"
+                );
+                if request.args[4] == "comm=" {
+                    self.comm()
                 } else {
-                    &self.shim.selected
-                };
-                let interpreter = if first && !self.straddled {
-                    "/usr/bin/env node"
-                } else {
-                    "/usr/bin/node"
-                };
-                format!("{interpreter} {}", script.display())
+                    assert_eq!(request.args[4], "args=");
+                    self.args()
+                }
             };
             Ok(crate::process::CommandOutput {
                 stdout: output.into_bytes(),
                 stderr: vec![],
+            })
+        }
+
+        fn process_name(&self, pid: u64, _: Instant) -> Option<crate::process::NativeText<String>> {
+            assert_eq!(pid, 10);
+            self.native
+                .then(|| crate::process::NativeText::Read(self.comm().trim().to_owned()))
+        }
+
+        fn process_argv(
+            &self,
+            pid: u64,
+            _: Instant,
+        ) -> Option<crate::process::NativeText<Vec<String>>> {
+            assert_eq!(pid, 10);
+            self.native.then(|| {
+                crate::process::NativeText::Read(
+                    self.args().split(' ').map(str::to_owned).collect(),
+                )
             })
         }
 
@@ -538,7 +534,13 @@ mod tests {
         let (command, environment) = shim(&directory.path);
         let shim = NpmShim::selected(&command, &environment).unwrap().unwrap();
         let owner = incarnation(5);
-        for first_comm in ["codex", "env"] {
+        // The native rows read comm and argv with no ps (#7368); ps still serves `-A`.
+        for (first_comm, native) in [
+            ("codex", false),
+            ("env", false),
+            ("codex", true),
+            ("env", true),
+        ] {
             let deadline = Instant::now() + Duration::from_secs(1);
             let runner = InterpreterHandoff {
                 shim: &shim,
@@ -550,6 +552,7 @@ mod tests {
                 straddled: false,
                 changed: false,
                 sampled_argv: false.into(),
+                native,
             };
             let observed = observe_selected(
                 &runner,
@@ -594,6 +597,7 @@ mod tests {
                 straddled: false,
                 changed: false,
                 sampled_argv: false.into(),
+                native: false,
             };
             assert_eq!(
                 observe_selected(
@@ -630,6 +634,7 @@ mod tests {
             straddled: false,
             changed: false,
             sampled_argv: false.into(),
+            native: false,
         };
         assert_eq!(
             observe_selected(
@@ -667,6 +672,7 @@ mod tests {
             straddled: false,
             changed: false,
             sampled_argv: false.into(),
+            native: false,
         };
         assert_eq!(
             observe_selected(
@@ -720,6 +726,7 @@ mod tests {
             straddled: true,
             changed,
             sampled_argv: false.into(),
+            native: false,
         };
         assert_eq!(
             observe_selected(

@@ -30,7 +30,7 @@ async function mount(
   await page.evaluate(
     async ({ size, pinned }) => {
       const path = '/test/page-list-browser.tsx';
-      await (await import(path)).mountPageList(size, '/', pinned);
+      await (await import(path)).mountPageList(size, '/work/list', pinned);
     },
     { size, pinned },
   );
@@ -77,7 +77,7 @@ test('read-only shortcuts retain a disabled Manage control with an explanation',
   await page.goto('/');
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('unmanaged', '/', 'automatic');
+    await (await import(path)).mountPageList('unmanaged', '/work/list', 'automatic');
   });
   await openWideMenu(page);
   const manage = manageShortcuts(page);
@@ -114,7 +114,7 @@ for (const width of [390, 1440])
           const path = '/test/page-list-browser.tsx';
           await (
             await import(path)
-          ).mountPageList(state === 'read-only' ? 'unmanaged' : 'work', '/', 'automatic');
+          ).mountPageList(state === 'read-only' ? 'unmanaged' : 'work', '/work/list', 'automatic');
         }, state);
         await openWideMenu(page);
         if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
@@ -138,7 +138,7 @@ for (const width of [390, 1440])
       await page.screenshot({ path: capturePath(`menu-rail-empty-${width}-${theme}.png`) });
       await page.evaluate(async () => {
         const path = '/test/page-list-browser.tsx';
-        await (await import(path)).mountPageList('shells', '/', 'automatic');
+        await (await import(path)).mountPageList('shells', '/work/list', 'automatic');
       });
       await openWideMenu(page);
       if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
@@ -247,7 +247,7 @@ test('Manage creates and reorders explicit shortcuts and the side menu follows i
   await mount(page);
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('stages', '/?scope=design', 'automatic');
+    await (await import(path)).mountPageList('stages', '/work/list?scope=design', 'automatic');
   });
   await openWideMenu(page);
   await closeMenu(page);
@@ -461,7 +461,7 @@ test('Save records the displayed default view when a linked project is gone', as
   await mount(page);
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('stages', '/?scope=gone', 'automatic');
+    await (await import(path)).mountPageList('stages', '/work/list?scope=gone', 'automatic');
   });
   await openWideMenu(page);
   await closeMenu(page);
@@ -525,7 +525,7 @@ test('a failed migration write leaves it to retry on the next load', async ({ pa
   });
   await page.evaluate(async () => {
     const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('stages', '/', ['ops']);
+    await (await import(path)).mountPageList('stages', '/work/list', ['ops']);
   });
   await openWideMenu(page);
   await expect(rail(page).locator('a[data-id="all"]')).toBeVisible();
@@ -551,7 +551,7 @@ test('no shortcut record is read or written before the space is defined', async 
     };
     Object.assign(window, { shortcutStorageCalls: calls });
     const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('stages', '/', ['design'], false);
+    await (await import(path)).mountPageList('stages', '/work/list', ['design'], false);
   });
   await openWideMenu(page);
   await expect(page.getByRole('button', { name: 'Save as shortcut', exact: true })).toBeVisible();
@@ -784,7 +784,7 @@ test('unknown sidebar counts appear only after the required summaries arrive', a
   await page.goto('/');
   await page.evaluate(async () => {
     const fixturePath = '/test/page-list-browser.tsx';
-    await (await import(fixturePath)).mountPageList('cold', '/', 'automatic');
+    await (await import(fixturePath)).mountPageList('cold', '/work/list', 'automatic');
     const storePath = '/src/shortcut-store.ts';
     const { ShortcutStore } = await import(storePath);
     const { pageListSpace } = await import(fixturePath);
