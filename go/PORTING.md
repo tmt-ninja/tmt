@@ -3241,7 +3241,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] With the hook queue unavailable the usage-only Stop writes nothing:
     it is fenced out of the direct capture, as native skips that capture
     when there is no activity (`provider_hook_command.rs:586-592`), but
-    native then runs the usage follow-up (:605) and Go does not. Needs a
+    native then runs the usage follow-up (:623) and Go does not. Needs a
     storage entry that writes a `not_applicable` receipt without a capture
     (go-1's file); not taken with the direct follow-up above.
   - [ ] A launch-scoped Codex Stop with no turn id keeps its old path
@@ -3249,7 +3249,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - Written, proof owed (go-3, 12-08): the usage follow-up after a DIRECT
     capture, taken when the hook queue file is missing or its schema is not
     this binary's. Native runs the same `flush_capture_follow_up` there as
-    the queue's flusher (`provider_hook_command.rs:599-605`, `:648-725`).
+    the queue's flusher (`provider_hook_command.rs:619-623`, `:648-725`).
     Go now does for every provider with a collector after
     `commitDirectProviderCapture` (it was Agy only, so Pi and the launched
     Claude and Codex turn ends dropped it) and after the independent Stop's

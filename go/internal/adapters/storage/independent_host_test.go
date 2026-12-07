@@ -99,7 +99,7 @@ func TestIndependentClaudeStopOnAnExternalPaneKeepsThePIDReuseFence(t *testing.T
 // A direct capture of an independent Stop leaves its wake turn open when a
 // usage follow-up will measure it on the recorded batch, and closes it
 // unmeasured otherwise, as native does only without usage
-// (provider_hook_command.rs:579-588).
+// (provider_hook_command.rs:593-602).
 func TestIndependentDirectCaptureLeavesTheWakeTurnToItsUsageFollowUp(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, usage := range []bool{true, false} {

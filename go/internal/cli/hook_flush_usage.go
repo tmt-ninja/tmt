@@ -56,7 +56,7 @@ func finishQueuedHookFollowUp(ctx context.Context, root home.Root, reader *stora
 
 // finishDirectHookUsage runs the usage follow-up after a direct capture of
 // an unavailable queue, as native does after its direct capture
-// (provider_hook_command.rs:599-605). It is best effort: the capture and its
+// (provider_hook_command.rs:619-623). It is best effort: the capture and its
 // receipt are already committed.
 func (app application) finishDirectHookUsage(ctx context.Context, root home.Root, event core.HookCaptureEvent) {
 	capture := event.Capture

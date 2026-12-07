@@ -23,7 +23,7 @@ func (app application) publishPreparedProviderCaptureWithFailure(ctx context.Con
 	recordFailure func(core.HookPublication, error),
 ) (bool, error) {
 	// Native follows a direct capture with the same follow-up the queue's
-	// flusher runs, for every provider (provider_hook_command.rs:599-605,
+	// flusher runs, for every provider (provider_hook_command.rs:619-623,
 	// flush_capture_follow_up :648-725).
 	var followUp func(context.Context, core.HookCaptureEvent)
 	if reader, ok := store.(ports.HookUsageStore); ok && event.FollowUp.Usage &&

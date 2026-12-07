@@ -83,7 +83,7 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 		if provider.label == "" {
 			// The hook queue removed before the Stop: the capture is committed
 			// directly and native runs the same usage follow-up after it
-			// (provider_hook_command.rs:599-605). The Stop that names no
+			// (provider_hook_command.rs:619-623). The Stop that names no
 			// turn has no direct capture and is not ported there (PORTING).
 			cases = append(cases, usageCase{true, true})
 		}
