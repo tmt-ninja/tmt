@@ -73,7 +73,10 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 		previous.PID != event.Runtime.PID || previous.Start != event.Runtime.StartIdentity || now < previous.LastActivityMs {
 		return fallback, nil
 	}
-	encoded, next, err := activityDocument(document, launchActivity{
+	// Native after_activity sets the activity on the decoded document and
+	// writes it (driver_state.rs :558-577): startup-idle suppression and the
+	// other optional evidence stay beside it.
+	encoded, next, err := runtimeActivityDocument(document, &launchActivity{
 		Session: event.ProviderSession, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity, State: to,
 		SinceMs: now, LastActivityMs: now,
 	})
