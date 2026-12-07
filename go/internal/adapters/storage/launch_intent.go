@@ -195,7 +195,20 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 	status := "admitted"
 	var step, reason *string
-	if admission.Observed == ports.LaunchExited {
+	if admission.Observed == ports.LaunchStopped {
+		// Native record_stopped_launch (binding/session.rs:329-358) keeps
+		// the admitted key (resumed or lease session, never a staged one,
+		// admission.rs:168) and the owner for duplicate refusal, Unknown and
+		// without delivery. The observation is Admitted when the key learned
+		// a session, else Settled as a storage conflict (admission.rs:272-293).
+		runtimeState = "unknown"
+		if (intent.Resume == nil || intent.Resume.PendingAtMs == nil) && admission.LeaseSession == "" {
+			session = nil
+		}
+		if session == nil {
+			status, step, reason = "settled", new("storage"), new("conflict")
+		}
+	} else if admission.Observed == ports.LaunchExited {
 		// Native record_launched_exit retains the exact incarnation, without
 		// learning a staged session or admitting it for live delivery.
 		if stored.observedAt != nil && *stored.observedAt > now {
@@ -238,7 +251,9 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, err
 		}
 	}
-	if admission.Observed == ports.LaunchLive {
+	// Native set_session_state closes open captures on a new key
+	// (bindings.rs:274-288); every Live or Stopped admission keys a new child.
+	if admission.Observed != ports.LaunchExited {
 		if _, err := r.exec("UPDATE capture_batches SET closed_ms = MAX(created_ms, ?1) WHERE binding_id = ?2 AND closed_ms IS NULL",
 			now, binding.ID); err != nil {
 			return nil, err
@@ -303,7 +318,8 @@ func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original st
 }
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
-	if admission.Observed >= ports.LaunchStopped {
+	if admission.Observed > ports.LaunchStopped || admission.Observed == ports.LaunchStopped &&
+		(admission.Intent.Driver == agyDriver || admission.Intent.Driver == piDriver) {
 		return false
 	}
 	lease := admission.LeaseSession

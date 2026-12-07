@@ -637,3 +637,79 @@ func TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow(t *testing.T) {
 	updated, err := affectedOne(res, err)
 	requireBindingChange(t, updated, err, true)
 }
+
+// Native record_stopped_launch (binding/session.rs:329-358, oracle
+// stopped_launch_retains_exact_ownership_without_live_admission) for a child
+// observed Stopped before admission (admission.rs:172-186): the exact child
+// and owner are kept as Unknown, Started or Resumed, without live delivery.
+// The launch observation is Admitted when the key carries a session (a
+// resume), else Settled as a storage conflict (admission.rs:272-293). A
+// replay of the same child changes nothing.
+func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
+	parallelStorageFixture(t)
+	child := core.ProcessIncarnation{PID: 602, StartIdentity: "stopped-child"}
+	for _, tc := range []struct {
+		name       string
+		resume     bool
+		transition string
+		status     string
+		reason     *string
+	}{
+		{name: "fresh", transition: "started", status: "settled", reason: new("conflict")},
+		{name: "resume", resume: true, transition: "resumed", status: "admitted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			var intent ports.LaunchIntent
+			if tc.resume {
+				seedResumeFixture(t, store)
+				publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+				intent = pendingResumeFixture(t, store, 601, 2500)
+			} else {
+				binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+				intent = ports.LaunchIntent{Expected: binding, Driver: core.DriverClaude, CreatedAtMs: 2500,
+					ExpiresAtMs: 3000, Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().CreateLaunchIntent(intent)
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+			}
+			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
+				Observed: ports.LaunchStopped}
+			var got *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				var err error
+				got, err = tx.Bindings().AdmitLaunch(attempt)
+				return err
+			})
+			if got == nil {
+				t.Fatal("stopped launch refused")
+			}
+			s := got.Session
+			var wantSession *string
+			if tc.resume {
+				wantSession = &intent.Resume.ProviderSession
+			}
+			if s.RuntimeState != "unknown" || s.LastTransition == nil || *s.LastTransition != tc.transition ||
+				s.Runtime == nil || *s.Runtime != child || s.LaunchOwner == nil || *s.LaunchOwner != intent.Owner ||
+				!sameOptionalString(s.ProviderSessionID, wantSession) || s.PlainProgram != nil {
+				t.Fatalf("stopped launch = %+v", s)
+			}
+			var status string
+			var reason *string
+			if err := store.db.QueryRowContext(t.Context(), `SELECT status, reason FROM launch_observations
+				WHERE binding_id=?`, bindingID1).Scan(&status, &reason); err != nil ||
+				status != tc.status || !sameOptionalString(reason, tc.reason) {
+				t.Fatalf("stopped launch observation = %s %v, %v", status, reason, err)
+			}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				replay, err := tx.Bindings().AdmitLaunch(attempt)
+				if err != nil || replay != nil {
+					t.Fatalf("stopped replay = %+v, %v", replay, err)
+				}
+				return nil
+			})
+		})
+	}
+}
