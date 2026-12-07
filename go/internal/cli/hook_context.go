@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -855,10 +856,14 @@ func unboundHookContext() string {
 // bind_remembered; rebound, its fresh pane probe, continues the callback as
 // Bound.
 func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation,
-	session string,
+	session string, discoverWithoutStore bool,
 ) (text string, failed bool, rebound *core.EndpointProbe) {
-	// Without storage there is no binding evidence; observe nothing more.
 	if info, err := os.Lstat(root.Database); err != nil || !info.Mode().IsRegular() {
+		// Native discovers the default tmux caller before looking for a
+		// binding. A missing store still rules out context or adoption.
+		if discoverWithoutStore && errors.Is(err, os.ErrNotExist) {
+			return "", app.discoverClaudeStartupWithoutStore(ctx, root), nil
+		}
 		return "", false, nil
 	}
 	var current hookCallerObservation
@@ -907,6 +912,21 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 		return "", false, fresh
 	}
 	return unboundHookContext(), false, nil
+}
+
+func (app application) discoverClaudeStartupWithoutStore(ctx context.Context, root home.Root) bool {
+	caller := app.caller
+	if caller.discover == nil {
+		return false
+	}
+	socket, _ := caller.lookup("TMUX")
+	pane, _ := caller.lookup("TMUX_PANE")
+	if socket != "" || pane != "" || app.startingHookOffTmux(root) {
+		return false
+	}
+	// DiscoverCaller already owns the cap and the probe's process group.
+	_, err := caller.discover(ctx, "", 0, "", os.Getpid())
+	return errors.Is(err, context.DeadlineExceeded) || tmux.IsInterruptedProbe(err)
 }
 
 // hookCallerObservation is one callback's caller claim and pane probe.

@@ -827,6 +827,7 @@ jobs:
                   ("test/native/setup.test.ts", "honors CODEX_HOME without changing provider trust or config"),
                   ("test/native/setup.test.ts", "silently ignores a valid hook with no resolvable caller pane"),
                   ("test/native/setup.test.ts", "fails open without context or storage on malformed, excessive or incomplete hook input"),
+                  ("test/native/setup.test.ts", "fails open and terminates a stalled probe and its descendant"),
                   ("test/native/installation.test.ts", "runs a moved native binary from a path with spaces and prints exact canonical guidance"),
                   ("test/native/installation.test.ts", "initializes the exact local file without storage, tmux, or global configuration"),
                   ("test/native/installation.test.ts", "refuses an existing malformed file, an ancestor file, and a broken link"),
