@@ -1,0 +1,279 @@
+package cli
+
+import (
+	"bytes"
+	"database/sql"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// A talk to a named member decides and resolves its recipient at
+// preparation (native talk_command/preparation.rs :53-97). Each arm runs the
+// same four cases against its own private servers, with every tmux command
+// it issues traced:
+//
+//   - ready: the pane is there. The talk is interrupted in its --delay, so
+//     the row ends after preparation; resolution has touched the binding.
+//   - pane gone: the request is queued for the inbox.
+//   - server unreachable: its socket is hidden while its process lives.
+//     recipient_failure (target.rs :171-197), and nothing is stored.
+//   - dead server, stale socket file: a recorded divergence (PORTING, talk
+//     preparation status (3)). Native's probe is Dead on ESRCH alone and the
+//     talk is queued like a gone pane; Go's listing keeps the tmux error
+//     while the socket file exists and refuses, storing nothing. A change to
+//     absentRecordedServer turns this row equal.
+//
+// The documents of the first three cases are compared across the arms. The
+// tmux command lists are logged for each arm and held to the three read-only
+// commands; their exact per-arm lists follow this run (PORTING: named talk
+// tmux calls).
+func TestNamedTalkPreparationMatchesNative(t *testing.T) {
+	launcher := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if launcher.err != nil {
+		t.Fatal(launcher.err)
+	}
+	identifier := regexp.MustCompile(`req_[0-9a-f-]{36}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	documents := map[string]map[string]string{}
+	for _, implementation := range []struct{ name, path string }{
+		{"Go", launcher.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+	} {
+		t.Run(implementation.name, func(t *testing.T) {
+			native := implementation.name == "Rust"
+			if native && (implementation.path == "" || !flavor.NativeCompatible) {
+				t.Skip("nativecompat oracle not configured")
+			}
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := storagetest.Seed(t, filepath.Join(world, "state"))
+			nativeRoot, goRoot := filepath.Join(world, "unused-native"), root.Dir
+			if flavor.NativeCompatible {
+				nativeRoot, goRoot = root.Dir, filepath.Join(world, "unused-go")
+			}
+			dir := filepath.Join(world, "bin")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			trace := tmuxtest.TraceWrapper(t, dir)
+			path := dir + string(os.PathListSeparator) + clitest.ToolPath
+			// The caller's server, the members' server and one that dies.
+			home, remote, dead := tmuxtest.Start(t), tmuxtest.Start(t), tmuxtest.Start(t)
+			newPane := func(server *tmuxtest.Server) string {
+				return strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
+					"/bin/sh", "-c", `printf 'named-talk-fixture\n'; read -r ignored`))
+			}
+			environment := func(server *tmuxtest.Server, caller string) []string {
+				pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", caller, "#{pid}"))
+				return []string{
+					"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+					"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot, "PATH=" + path,
+					"TMUX=" + server.Socket + "," + pid + ",0", "TMUX_PANE=" + caller,
+				}
+			}
+			run := func(executable string, server *tmuxtest.Server, caller string, args ...string) ports.Bounded {
+				t.Helper()
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: executable, Args: args, Dir: world, Timeout: 20 * time.Second,
+					MaxOut: 16 << 10, MaxStderr: 4096, Env: environment(server, caller),
+				})
+				if err != nil || result.Truncated {
+					t.Fatalf("%v exit=%d stdout=%q stderr=%q (%v)", args, result.ExitCode, result.Stdout, result.Stderr, err)
+				}
+				return result
+			}
+			caller := newPane(home)
+			bind := func(server *tmuxtest.Server, name string) string {
+				t.Helper()
+				pane := newPane(server)
+				if added := run(launcher.path, server, pane, "add", pane, name, "--save", "--json"); added.ExitCode != 0 {
+					t.Fatalf("add %s: %q %q", name, added.Stdout, added.Stderr)
+				}
+				return pane
+			}
+			// Names no sentence contains, and the same pane ID for the two
+			// members whose documents are compared with each other.
+			bind(remote, "Able")
+			gone := bind(remote, "Quill")
+			newPane(dead)
+			if stale := bind(dead, "Rook"); stale != gone {
+				t.Fatalf("fixture needs the same pane ID for Quill and Rook: %q, %q", gone, stale)
+			}
+			db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=rw&_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			scalar := func(query string, args ...any) (value string) {
+				t.Helper()
+				if err := db.QueryRowContext(t.Context(), query, args...).Scan(&value); err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			attempts := func() string { return scalar("SELECT COUNT(*) FROM request_attempts") }
+			verified := func(name string) string {
+				return scalar(`SELECT b.last_verified_at FROM identities i JOIN bindings b ON b.identity_id=i.id
+					WHERE i.canonical_name=?`, name)
+			}
+			// One row: the document with this arm's own names taken out, and
+			// the tmux commands the CLI issued for it.
+			sockets := strings.NewReplacer(remote.Socket, "<remote>", dead.Socket, "<dead>", home.Socket, "<home>")
+			document := func(status int, stdout, stderr []byte) string {
+				return fmt.Sprintf("status=%d stdout=%s stderr=%s", status,
+					identifier.ReplaceAllString(sockets.Replace(string(stdout)), "<id>"), sockets.Replace(string(stderr)))
+			}
+			begin := func() {
+				t.Helper()
+				if err := os.WriteFile(trace, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			commands := func(row string) {
+				t.Helper()
+				data, err := os.ReadFile(trace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				issued := tmuxtest.TraceCommands(data)
+				t.Logf("%s %s tmux commands (%d): %s\n%s", implementation.name, row, len(issued), strings.Join(issued, " "), data)
+				for _, command := range issued {
+					if !slices.Contains([]string{"list-panes", "display-message", "show-options"}, command) {
+						t.Errorf("%s: tmux %s is not a read of the recipient or the caller", row, command)
+					}
+				}
+			}
+			talk := func(row string, args ...string) string {
+				t.Helper()
+				begin()
+				result := run(implementation.path, home, caller, append([]string{"talk"}, args...)...)
+				commands(row)
+				return document(result.ExitCode, result.Stdout, result.Stderr)
+			}
+			rows := map[string]string{}
+			documents[implementation.name] = rows
+
+			// Ready. Resolution touches the active binding before the delay;
+			// that write is the row's signal that preparation is done.
+			if _, err := db.ExecContext(t.Context(), "UPDATE bindings SET last_verified_at='2100'"); err != nil {
+				t.Fatal(err)
+			}
+			begin()
+			var stdout, stderr bytes.Buffer
+			waiting := exec.CommandContext(t.Context(), implementation.path, "talk", "Able", "ready row", "--delay", "30s", "--json")
+			waiting.Dir, waiting.Env, waiting.Stdout, waiting.Stderr = world, environment(home, caller), &stdout, &stderr
+			waiting.WaitDelay = 5 * time.Second
+			if err := clitest.Start(waiting); err != nil {
+				t.Fatal(err)
+			}
+			exited := false
+			defer func() {
+				if !exited {
+					_ = waiting.Process.Kill()
+					_ = waiting.Wait()
+				}
+			}()
+			waitForPrivateFake(t, t.Context(), func() (bool, error) { return verified("able") != "2100", nil })
+			if err := waiting.Process.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+			err = waiting.Wait()
+			exited = true
+			status := waiting.ProcessState.ExitCode()
+			if err != nil && status < 0 {
+				t.Fatalf("interrupted talk: %v stdout=%q stderr=%q", err, stdout.Bytes(), stderr.Bytes())
+			}
+			commands("ready")
+			rows["ready"] = document(status, stdout.Bytes(), stderr.Bytes())
+			if stored := attempts(); stored != "0" {
+				t.Errorf("ready: a talk interrupted in its delay stored %s attempts", stored)
+			}
+
+			// Pane gone: only this member's pane, on this test's own server.
+			remote.Run("kill-pane", "-t", gone)
+			rows["pane gone"] = talk("pane gone", "Quill", "gone row", "--detach", "--json")
+
+			// Server unreachable: the socket is hidden, the process lives.
+			hidden := remote.Socket + ".hidden"
+			if err := os.Rename(remote.Socket, hidden); err != nil {
+				t.Fatal(err)
+			}
+			restored := false
+			restore := func() {
+				if !restored {
+					restored = true
+					if err := os.Rename(hidden, remote.Socket); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			defer restore()
+			before := attempts()
+			rows["server unreachable"] = talk("server unreachable", "Able", "unreachable row", "--detach", "--json")
+			if after := attempts(); after != before {
+				t.Errorf("server unreachable: attempts went from %s to %s", before, after)
+			}
+			restore()
+
+			// Dead server with a stale socket file. The server is this
+			// test's own; its process is proved gone before the file is put
+			// back in place of the socket tmux removed.
+			serverPID := strings.TrimSpace(dead.Run("display-message", "-p", "#{pid}"))
+			var pid int
+			if _, err := fmt.Sscanf(serverPID, "%d", &pid); err != nil || pid <= 0 {
+				t.Fatalf("dead server pid %q: %v", serverPID, err)
+			}
+			dead.Run("kill-server")
+			waitForPrivateFake(t, t.Context(), func() (bool, error) {
+				found, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), pid)
+				return err == nil && found.State == runtime.Gone, nil
+			})
+			if err := os.WriteFile(dead.Socket, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			before = attempts()
+			rows["dead server, stale socket"] = talk("dead server, stale socket", "Rook", "stale row", "--detach", "--json")
+			stored := attempts() != before
+			if native {
+				// Queued exactly like a gone pane.
+				want := strings.NewReplacer("Quill", "Rook", "quill", "rook").Replace(rows["pane gone"])
+				if rows["dead server, stale socket"] != want || !stored {
+					t.Errorf("native dead server (stored %t):\n%s\nwant its gone-pane document:\n%s", stored, rows["dead server, stale socket"], want)
+				}
+			} else {
+				want := `status=1 stdout={"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (tmux exit 1).",` +
+					`"suggestion":"Restore access to the tmux server at '<dead>' and retry this command."}}` + "\n stderr="
+				if rows["dead server, stale socket"] != want || stored {
+					t.Errorf("Go dead server (stored %t):\n%s\nwant\n%s", stored, rows["dead server, stale socket"], want)
+				}
+			}
+			for _, row := range []string{"ready", "pane gone", "server unreachable", "dead server, stale socket"} {
+				t.Logf("%s %s: %s", implementation.name, row, rows[row])
+			}
+		})
+	}
+	oracle, ok := documents["Rust"]
+	if !ok {
+		return
+	}
+	for _, row := range []string{"ready", "pane gone", "server unreachable"} {
+		if documents["Go"][row] != oracle[row] {
+			t.Errorf("%s\nGo:\n%s\nnative:\n%s", row, documents["Go"][row], oracle[row])
+		}
+	}
+}
