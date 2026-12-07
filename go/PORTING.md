@@ -5046,9 +5046,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     native's `@tmt.` or `@tmux-team.` namespace exists at any level.
   - Gap list: the isolated `setup --status` suggests
     `tmt-go setup <provider> --usage`, which the isolated flavor refuses.
-  - [ ] `uninstall` and a native-form Antigravity hook: unpaired on both
-    arms. The merged build did not plan a hand-written one (run
-    47855815953); seed form or planner gap unknown.
+  - [x] `uninstall` and the Antigravity hooks (go-4). The earlier seed was
+    the gap, not a planner: native keeps Antigravity's named hooks under
+    the container key `tmt`, not `hooks` (`setup/document.rs`
+    `container_key` :66-70; flat entries for SessionStart and
+    PreInvocation, the `ask_question` matcher group for PreToolUse and
+    PostToolUse, `setup/shipped_hooks.rs` :25-35), and both planners list
+    Antigravity (`setup/removal.rs` `plan_hook_removal` :32-90;
+    `install/setup_hooks.go`). The seed is now in that form: the merged
+    control asserts the hooks removed and the user's key kept, the isolated
+    arm that the file is untouched. Pair, hosted-only:
+    `TestUninstallRemovesProviderHooksMatchesNative` (exit, the --json
+    removed and kept lists, and the Claude, Codex and Antigravity files
+    afterwards): both arms equal in run 47896113021, each leaving the
+    user's key and empty TMT event lists.
+  - [ ] Limits of that pair: Antigravity is seeded with two of its four
+    events (SessionStart flat, PreToolUse under `ask_question`), not
+    PreInvocation or PostToolUse; the Claude allowance mod and the skill
+    link are seeded but stay bystanders no arm is shown to remove
+    (uninstall removes a skill link only through the root's owner record,
+    and none is seeded).
 - [x] Isolated Ops hotkeys delegation. The installed Ops companion receives
   the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
   can still modify shared tmux configuration and load keys on a selected
