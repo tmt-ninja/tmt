@@ -356,6 +356,13 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 				if !ok || queued.Status != "queued" || !queued.Offline || !settled {
 					t.Fatalf("expected a settled offline request: %+v", report)
 				}
+				// Native recipient_recovery for a bound recipient
+				// (talk_command.rs :163-169), not the unbound inbox hints.
+				recovery := "The recipient must pull with " + flavor.Binary + " inbox --identity Worker --json. In the recipient's pane, " +
+					"start a new turn or session, or run " + flavor.Binary + " resume Worker there to repair live delivery."
+				if queued.Suggestion != recovery {
+					t.Fatalf("offline suggestion = %q, want %q", queued.Suggestion, recovery)
+				}
 			} else if failure, ok := report.(*output.Failure); !ok || failure.Code != "DELIVERY_PREPARATION_FAILED" || !enqueued || !settled || !released {
 				t.Fatalf("unproved loss bypassed the live readiness fence: %+v", report)
 			}

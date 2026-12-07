@@ -664,7 +664,10 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		report.Status, report.Offline, report.boundOffline = "queued", true, offline
 		report.Notification, report.WaitingFor = "not_attempted", "recipient_inbox_pull"
 		report.unbound = binding == nil
-		report.Suggestion = strings.Join(report.inboxHints(), "; ")
+		// Native Correlation::recipient_recovery (talk_command.rs :157-170):
+		// the inbox hints for an unbound recipient, and for a bound one
+		// that is offline the pull and the resume that repairs delivery.
+		report.Suggestion = report.recipientRecovery()
 		if offline {
 			result := app.deliverQueuedTalk(ctx, plan, delivery.PasteTarget{Identity: *recipient}, prepared, report, false, senderName)
 			if queued, ok := result.(talkReport); ok && queued.boundOffline && queued.Response == nil &&
