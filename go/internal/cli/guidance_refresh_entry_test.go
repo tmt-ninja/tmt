@@ -182,6 +182,23 @@ func TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation workers require the merged nativecompat build")
 	}
+	if flavor.Trial {
+		// The trial refuses this worker before any effect (cli.go dispatch;
+		// TestTrialUpgradePreservesEveryPrivateInstallEntry pins the whole
+		// refused set), so the fixture below has nothing to observe.
+		world := t.TempDir()
+		for key, value := range installProviderFixture(t, world) {
+			t.Setenv(key, value)
+		}
+		before := snapshotInstallFixture(t, world)
+		var stdout, stderr bytes.Buffer
+		status := (application{}).run(t.Context(), []string{"__native-refresh-skills", "--json"}, &stdout, &stderr)
+		if status != 1 || !strings.Contains(stdout.String(), `"code":"NATIVE_UPGRADE_TRIAL_REFUSED"`) || stderr.Len() != 0 ||
+			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatalf("trial worker = %d, stdout %q, stderr %q", status, &stdout, &stderr)
+		}
+		return
+	}
 	runFixture := func(t *testing.T, native string) []string {
 		t.Helper()
 		world, err := filepath.EvalSymlinks(t.TempDir())
