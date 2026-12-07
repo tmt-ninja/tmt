@@ -1577,6 +1577,7 @@ jobs:
                   ("test/e2e/hand-resume.e2e.test.ts", "tmux/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
                   ("test/e2e/hand-resume.e2e.test.ts", "external/claude: refuses a live replacement, then adopts an ended session and records its next turn"),
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "records claude usage only for the remembered conversation"),
               ],
           }
           project = "/workspace/typescript"

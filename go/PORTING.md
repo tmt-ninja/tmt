@@ -3212,10 +3212,25 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] The independent Stop's queue-unavailable branch closes its direct
     writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
     follows a successful direct capture with the usage follow-up
-    (`provider_hook_command.rs:603-624`).
-  - [ ] The launched Claude and Codex turn ends (`prepareClaudeStopCapture`,
-    `prepareCodexTerminalCapture`) do not set the follow-up yet; next commit
-    once the pair shows the independent path green.
+    (`provider_hook_command.rs:603-624`). The owned turn ends have the same
+    gap (go-2): `publishPreparedProviderCaptureWithFailure` runs a follow-up
+    after a direct commit only for Agy (`cli/hook_capture_publish.go:27-33`),
+    so a Claude or Codex turn end settled directly drops its usage silently.
+  - [ ] Route of a turn end with no follow-up, older than the usage port
+    (seen in seat run 47906141008): native commits it directly and queues
+    nothing (`provider_hook_command.rs:586-600`); Go publishes it through
+    the hook queue, so a no-consent Claude Stop showed one queued write on
+    Go and none on native. The event carries no follow-up
+    (`TestTurnEndFollowUpCarriesUsageOnlyWithConsent`); the route itself is
+    unread and has to be held against the queue-count rule.
+  - First run declared (go-3, 12-08): usage-hooks `records claude usage only
+    for the remembered conversation` is selected; it also asserts the
+    consumption record, which this port did not touch, so a red there names
+    the next gap rather than this one.
+  - Written, proof owed: the launched Claude and Codex turn ends set the
+    same follow-up for a full, uninterrupted turn end (`recordClaudeStop`,
+    `commitCodexActivity`); the before-digest capture does not, as native
+    `TurnMode::BeforeDigest` (:538).
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
