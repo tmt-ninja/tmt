@@ -464,6 +464,17 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	var binding *core.Binding
 	var directPane bool
 	var room *core.MeetingRoom
+	// Native preparation.rs :21-25: an implicit sender's host is chosen
+	// before the room and any recipient work, and :145 hands that same
+	// choice to the caller's observation. Its one failure is a selection
+	// read that could not be stopped. An explicit sender reads no host.
+	if plan.sender == nil && app.caller.selectExternal != nil {
+		observe, failure := app.caller.selectExternal(ctx)
+		if failure != nil {
+			return failure
+		}
+		app.caller.external = observe
+	}
 	// Native names::is_pane_target reads every approved host's target syntax.
 	approvals := host.ReadExternalApprovals(plan.root)
 	targets := approvals.Targets()
@@ -502,7 +513,8 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		}
 		return talkFailure(err)
 	}
-	// A name miss ends before any caller discovery or host observation.
+	// A name miss ends before any caller discovery or host observation;
+	// only the implicit sender's host choice above precedes it, as native.
 	if !directPane && recipient == nil {
 		return identityMissing(plan.target)
 	}

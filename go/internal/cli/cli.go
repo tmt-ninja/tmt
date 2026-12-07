@@ -306,6 +306,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
 	app.caller.external = app.observeImplicitCaller(root)
+	app.caller.selectExternal = app.selectImplicitCaller(root)
 	if app.processEntry && registersExternalHosts(invocation) {
 		// Native main.rs:173 register_approved: approved hosts' pane IDs and
 		// targets are known to every name check and identity lookup.

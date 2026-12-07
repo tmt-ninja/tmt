@@ -1390,6 +1390,7 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 	endpoint := &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
 		Message:    "Could not execute tmux operation (tmux exit 1).",
 		Suggestion: "Restore access to the tmux server at '" + socket + "' and retry this command."}
+	cleanup := bindingFailure("CLEANUP_ERROR", "Could not clean up the host driver. Inspect it before retrying.", 1)
 	stranger, other := "Nobody", binding
 	other.ID = "another-binding"
 	for _, tc := range []struct {
@@ -1400,11 +1401,14 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 		expected *core.Binding
 		// caller is what the process ancestry recognizes for an implicit
 		// sender; nil is an unrecognized caller.
-		caller  *runtime.RecognizedCaller
-		want    *output.Failure
-		refused string
-		warned  bool
-		writes  []string
+		caller *runtime.RecognizedCaller
+		// unstopped is an implicit sender's host choice whose read could
+		// not be stopped.
+		unstopped bool
+		want      *output.Failure
+		refused   string
+		warned    bool
+		writes    []string
 	}{
 		// Native answers the runtime's refusal, and prints the anonymous
 		// sender warning, in identity_context::select (identity_context.rs
@@ -1412,6 +1416,11 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 		// at preparation.rs :145: after the recipient. Step :21-25 before
 		// the recipient only chooses the caller's host (caller_context.rs
 		// :32-34).
+		// The one thing native settles before the recipient: which host an
+		// implicit sender runs in (preparation.rs :21-25, caller_context.rs
+		// :32-34). Its failure is answered before any recipient read.
+		{name: "unstopped host choice and unreachable recipient", probeErr: unreachable, unstopped: true, want: cleanup},
+		{name: "unstopped host choice and healthy recipient", probe: live, unstopped: true, want: cleanup},
 		{name: "refused runtime and unreachable recipient", probeErr: unreachable, want: endpoint,
 			caller: &runtime.RecognizedCaller{Driver: core.DriverCodex, Host: core.HostAmbiguous}},
 		{name: "refused runtime and healthy recipient", probe: live, writes: []string{"touch"}, refused: "CALLER_IDENTITY_AMBIGUOUS",
@@ -1466,6 +1475,9 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 			app := application{
 				store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
 				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+					if tc.unstopped {
+						t.Error("the recipient was read after the host choice failed")
+					}
 					if text := printed(); text != "" {
 						t.Errorf("stderr before the recipient's listing: %q", text)
 					}
@@ -1476,6 +1488,14 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 						t.Fatal("a refused talk was stored")
 						return core.PreparedRequest{}, nil
 					}}}},
+			}
+			app.caller.selectExternal = func(context.Context) (callerObservation, *output.Failure) {
+				if tc.unstopped {
+					return nil, cleanup
+				}
+				return func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+					return callerClaim{}, core.EndpointProbe{}, nil, false
+				}, nil
 			}
 			// A cancelled context ends an accepted talk at the delay, after
 			// preparation and before anything is stored.

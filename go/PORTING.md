@@ -2482,14 +2482,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native's lines are the proof. The handoff recheck has no command-line
   surface (the driver switch sets it) and is unit only. In the room row
   of the pair the sender is not a member either.
-- [ ] The caller's host choice before the recipient (core-opus, open,
-  low). Native talk chooses which host an implicit caller runs in before
-  any recipient work (preparation.rs :21-25, caller_context::host,
-  Host::for_caller); its one failure is CLEANUP_ERROR "Could not tell
-  which host this command runs in" when a selection read cannot be
-  stopped. Go has no such answer and consults external hosts inside the
-  caller's observation, after the recipient. Visible only on that failed
-  cleanup.
+- [x] The caller's host choice comes before the recipient (core-opus).
+  Native talk chooses which host an implicit sender runs in before the
+  room and any recipient work (preparation.rs :21-25,
+  caller_context::host, Host::for_caller) and hands that choice to the
+  caller's observation (:145). `selectImplicitCaller` is that choice
+  alone; talk() takes it first and the later observation uses its
+  result, so the driver is read once. An explicit sender reads no host.
+  Unit only (`TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff`,
+  the two unstopped rows): it needs an approved external host whose
+  read cannot be stopped.
+- [ ] Message of an unstopped host choice (open, low, older than the
+  order port). Native: CLEANUP_ERROR "Could not tell which host this
+  command runs in: a process started to look for the caller's pane
+  could not be stopped. ..." (caller_context.rs :66-73). Go:
+  CLEANUP_ERROR "Could not clean up the host driver. Inspect it before
+  retrying." (`externalFocusFailure`). Same code and status, different
+  text; every command that selects the caller's host shares it.
 - [ ] Thin row: the live inspection for a named recipient's staged
   transport error (core-opus, open, low). For a named, bound recipient
   whose wake was claimed and whose host input then failed, the
