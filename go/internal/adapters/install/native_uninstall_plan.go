@@ -80,49 +80,15 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	}
 	plan.prefix = absolute
 	plan.root, plan.userHome = root, userHome
-	// Native lists hooks and their mods, the Pi extension, the Herdr keys,
-	// then skills, before the prefix's products, in removal order.
-	if plan.hooks, err = planHookRemoval(root, userHome); err != nil {
-		return plan, err
-	}
-	for _, step := range plan.hooks {
-		switch step.kind {
-		case hookStepRemove:
-			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: step.settings, Kind: "hooks"})
-		case hookStepKeep:
-			plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: step.settings, Reason: step.reason})
-		}
-		if step.mod != nil && step.kind != hookStepKeep {
-			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: step.mod.target, Kind: "mod"})
+	// The isolated flavor refuses every setup and install that writes provider
+	// settings, the Pi extension, Herdr keys or shared skills, so it owns
+	// nothing there: whatever it would find is the native installation's.
+	// Its uninstall plans only its own prefix namespace and data root.
+	if flavor.NativeCompatible {
+		if err := plan.planSharedIntegrations(root, userHome); err != nil {
+			return plan, err
 		}
 	}
-	piTarget, piManaged, piForeign, err := planPiExtensionUninstall(userHome)
-	if err != nil {
-		return plan, err
-	}
-	if piManaged {
-		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: piTarget, Kind: "extension"})
-	} else if piForeign {
-		plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: piTarget, Reason: "it is not TMT's extension"})
-	}
-	plan.piExtension = piManaged
-	if plan.herdrKeys, err = managedHerdrConfig(invoke.LookupEnv); err != nil {
-		return plan, err
-	}
-	if plan.herdrKeys != "" {
-		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: plan.herdrKeys, Kind: "keys"})
-	}
-	removal, err := planSkillsUninstall(root, userHome)
-	if err != nil {
-		return plan, err
-	}
-	for _, target := range removal.removed {
-		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: target, Kind: "skill"})
-	}
-	for _, target := range removal.kept {
-		plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: target, Reason: "it is no longer TMT's link"})
-	}
-	plan.skills = len(removal.removed) != 0 || len(removal.kept) != 0
 
 	// Native removes every official extension in the prefix before the CLI.
 	if plan.extensions, err = planExtensionProductsUninstall(absolute); err != nil {
@@ -202,6 +168,56 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	plan.dataInfo, plan.dataTarget = info, actualData
 	plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: root.Dir, Kind: "data"})
 	return plan, nil
+}
+
+// planSharedIntegrations plans what the merged build owns outside its prefix
+// and data root, in native's removal order.
+func (p *NativeUninstallPlan) planSharedIntegrations(root home.Root, userHome string) error {
+	// Native lists hooks and their mods, the Pi extension, the Herdr keys,
+	// then skills, before the prefix's products, in removal order.
+	var err error
+	if p.hooks, err = planHookRemoval(root, userHome); err != nil {
+		return err
+	}
+	for _, step := range p.hooks {
+		switch step.kind {
+		case hookStepRemove:
+			p.Entries = append(p.Entries, NativeUninstallEntry{Path: step.settings, Kind: "hooks"})
+		case hookStepKeep:
+			p.Kept = append(p.Kept, NativeUninstallKeep{Path: step.settings, Reason: step.reason})
+		}
+		if step.mod != nil && step.kind != hookStepKeep {
+			p.Entries = append(p.Entries, NativeUninstallEntry{Path: step.mod.target, Kind: "mod"})
+		}
+	}
+	piTarget, piManaged, piForeign, err := planPiExtensionUninstall(userHome)
+	if err != nil {
+		return err
+	}
+	if piManaged {
+		p.Entries = append(p.Entries, NativeUninstallEntry{Path: piTarget, Kind: "extension"})
+	} else if piForeign {
+		p.Kept = append(p.Kept, NativeUninstallKeep{Path: piTarget, Reason: "it is not TMT's extension"})
+	}
+	p.piExtension = piManaged
+	if p.herdrKeys, err = managedHerdrConfig(invoke.LookupEnv); err != nil {
+		return err
+	}
+	if p.herdrKeys != "" {
+		p.Entries = append(p.Entries, NativeUninstallEntry{Path: p.herdrKeys, Kind: "keys"})
+	}
+	removal, err := planSkillsUninstall(root, userHome)
+	if err != nil {
+		return err
+	}
+	for _, target := range removal.removed {
+		p.Entries = append(p.Entries, NativeUninstallEntry{Path: target, Kind: "skill"})
+	}
+	for _, target := range removal.kept {
+		p.Kept = append(p.Kept, NativeUninstallKeep{Path: target, Reason: "it is no longer TMT's link"})
+	}
+	p.skills = len(removal.removed) != 0 || len(removal.kept) != 0
+	return nil
 }
 
 func pathContains(parent, child string) bool {

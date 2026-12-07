@@ -144,12 +144,11 @@ func TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative(t *testing
 			t.Fatalf("talk did not diagnose the recipient's checklist: %q", talk.Stderr)
 		}
 		mask := strings.NewReplacer(queued.RequestID, "<request>")
-		// The warning names the checklist's owner; what follows the second
-		// colon is each runtime's own storage error text and is logged, not
-		// compared.
-		warning, detail, _ := strings.Cut(d.mask(string(talk.Stderr)), ">: ")
-		t.Logf("%s flush detail: %s", w.rt.name, strings.TrimSpace(detail))
-		d.got = append(d.got, "stdout -> "+mask.Replace(d.mask(string(talk.Stdout))), "stderr -> "+warning+">: <detail>",
+		// The whole warning is compared, with only the checklist owner's
+		// ID masked: the detail after it is native's own text for the
+		// failed read (storage/requests/digest.rs :317-323), not a
+		// runtime's driver error.
+		d.got = append(d.got, "stdout -> "+mask.Replace(d.mask(string(talk.Stdout))), "stderr -> "+d.mask(string(talk.Stderr)),
 			fmt.Sprintf("stderr lines -> %d", strings.Count(string(talk.Stderr), "\n")))
 		var stored []string
 		for _, row := range w.everyTable()["request_attempts"] {

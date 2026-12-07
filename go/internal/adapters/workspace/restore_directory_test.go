@@ -176,3 +176,24 @@ func TestRestoreDirectoryWithoutAnExistingParentUsesHomeThenRoot(t *testing.T) {
 		t.Errorf("parentPath(a) = %q, %t, want the empty parent", got, ok)
 	}
 }
+
+// Native tmux/workspace_restore/tests.rs:853
+// a_directory_reached_through_a_link_is_the_same_directory: a pane that
+// reports the saved directory through a link is where it was saved; a
+// different real directory is not.
+func TestRestoreDirectoryReachedThroughALinkIsTheSameDirectory(t *testing.T) {
+	root := t.TempDir()
+	real, link := filepath.Join(root, "real"), filepath.Join(root, "link")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if !sameDirectory(link, real) || !sameDirectory(real, link) {
+		t.Fatalf("%s and %s are one directory", link, real)
+	}
+	if sameDirectory(root, real) {
+		t.Fatalf("%s is not %s", root, real)
+	}
+}

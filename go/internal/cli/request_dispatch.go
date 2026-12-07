@@ -41,6 +41,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 	talkWait := ctx
 	var sendDelay time.Duration
 	var listenStarted time.Time
+	var listenWait context.Context
 	switch command {
 	case "talk":
 		if root, failure = source.discover(); failure != nil {
@@ -82,7 +83,8 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 			case "listen":
 				listenStarted = time.Now()
 				var stop context.CancelFunc
-				ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+				// Native latches the signal for the wait without cancelling startup or reads.
+				listenWait, stop = notifyInterrupt(ctx)
 				defer stop()
 			}
 		}
@@ -157,7 +159,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 			return readExchangeFlow(ctx, reader, app.store, inv)
 		}
 		if !listenStarted.IsZero() {
-			return app.listenX(ctx, inv, selected, listenStarted)
+			return app.listenX(ctx, listenWait, inv, selected, listenStarted)
 		}
 		return app.exchange(ctx, inv, selected)
 	default:

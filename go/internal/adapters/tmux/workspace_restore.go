@@ -21,6 +21,29 @@ import (
 
 var ErrWorkspaceRestoreChanged = errors.New("The tmux server or restore target changed while the workspace was being restored.")
 
+// restoreStateChanged is native state_changed
+// (tmux/workspace_restore.rs:1212-1217): tmux itself refused a fenced command,
+// so the error names what no longer matched, the command's target or the
+// server. It is still ErrWorkspaceRestoreChanged to errors.Is.
+type restoreStateChanged struct{ target string }
+
+func (e restoreStateChanged) Error() string {
+	target := e.target
+	if target == "" {
+		target = "the server"
+	}
+	return "tmux no longer matched " + target + " while restoring, so the restore stopped before touching it. " +
+		"Something else changed that session, window or pane; leave it alone and restore again"
+}
+
+func (restoreStateChanged) Is(target error) bool { return target == ErrWorkspaceRestoreChanged }
+
+// ErrWorkspaceSessionListUnexpected is native unexpected("the session list")
+// (tmux/workspace_restore.rs:1218-1221): tmux's own answer could not be read,
+// which is not a change of server or target.
+var ErrWorkspaceSessionListUnexpected = errors.New("tmux answered with something unexpected about the session list, so the restore stopped. " +
+	"A different tmux version may be running; restore again, and report it if it repeats")
+
 const workspaceRestoredOption = flavor.OptionNamespace + "workspace-restored"
 const restoreRefused = "__TMT_GO_RESTORE_REFUSED__"
 
@@ -147,7 +170,7 @@ func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarg
 		return "", err
 	}
 	if strings.TrimSpace(body) == restoreRefused {
-		return "", ErrWorkspaceRestoreChanged
+		return "", restoreStateChanged{target: at}
 	}
 	return body, nil
 }
@@ -305,13 +328,20 @@ func (h *WorkspaceRestoreHost) SetBorderStatus(ctx context.Context, target Resto
 	return err
 }
 
-// ReleaseWindowSize is native release_window_size (tmux/workspace_restore.rs:983-998),
-// which sends the unset with no condition of its own. Go also requires the
-// window's option to still be `manual`, so it never removes a size someone set
-// meanwhile: Divergence for the final gap review (Ben decides), PORTING CLI-34.
+// ReleaseWindowSize is native release_window_size
+// (tmux/workspace_restore.rs:983-998): one unset of the window's own option,
+// asked at the created pane and fenced on the server alone (`&[]`), so a
+// restore that failed because that pane changed still gives the window back
+// to its clients. Decided (Ben, 2026-12-07, Colab question): per native. It
+// carries no condition on the pane, the window or the option's value.
 func (h *WorkspaceRestoreHost) ReleaseWindowSize(ctx context.Context, target RestoredTarget) error {
-	_, err := h.guarded(ctx, &target, []string{formatEqual("window-size", "manual")},
-		"set-option", "-wu", "-t", target.Window, "window-size")
+	if h.owned[target.Pane] != target {
+		return ErrWorkspaceRestoreChanged
+	}
+	_, refused, err := h.serverGuarded(ctx, target.Pane, nil, "set-option", "-wu", "-t", target.Window, "window-size")
+	if err == nil && refused {
+		return restoreStateChanged{target: target.Pane}
+	}
 	return err
 }
 
@@ -421,8 +451,14 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 	sessions := make(map[string]*pending)
 	for line := range strings.SplitSeq(strings.TrimSuffix(raw, "\n"), "\n") {
 		row, ok := decodeRow(line, 11)
-		if !ok || row[0] != strconv.Itoa(h.server.PID) || row[1] != h.nativeTime ||
-			!workspaceTopologyID(row[2], '$') || !workspaceTopologyID(row[4], '@') || !validPane(row[6]) {
+		// A row that is not a row is tmux answering unexpectedly (native
+		// inspect_live, :744-773). Native skips such a row and refuses only
+		// when every row is shapeless; Go refuses at the first one, a
+		// labelled divergence (PORTING CLI-34).
+		if !ok || !workspaceTopologyID(row[2], '$') || !workspaceTopologyID(row[4], '@') || !validPane(row[6]) {
+			return nil, ErrWorkspaceSessionListUnexpected
+		}
+		if row[0] != strconv.Itoa(h.server.PID) || row[1] != h.nativeTime {
 			return nil, ErrWorkspaceRestoreChanged
 		}
 		session := sessions[row[2]]

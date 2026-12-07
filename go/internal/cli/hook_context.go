@@ -480,6 +480,111 @@ func commitBoundStart(ctx context.Context, store ports.Store, current *core.Resu
 	return current
 }
 
+func matchesIndependentSession(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, driver core.DriverName,
+	mode core.ResumeRuntimeMode,
+) bool {
+	state, selected := current.PriorBinding.Session, current.Selected
+	return state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil && *state.Runtime == runtime &&
+		state.ProviderSessionID != nil && current.PreferredDriver != nil && *current.PreferredDriver == driver &&
+		selected != nil && selected.Driver == driver && selected.Mode == mode && selected.ProviderSession == *state.ProviderSessionID
+}
+
+// A stale terminal SessionEnd for a verified key is native's refused proposal
+// (provider_hook_command.rs:1808-1822), reported through the lifecycle warning.
+func staleIndependentSessionEnd(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, driver core.DriverName,
+	mode core.ResumeRuntimeMode, session string,
+) bool {
+	state := current.PriorBinding.Session
+	return state.RuntimeState == "running" && matchesIndependentSession(current, runtime, driver, mode) &&
+		*state.ProviderSessionID != session
+}
+
+// independentTurnover admits an ordinary start after the exact ownerless
+// process ended its previous session, as in the Claude and Codex proposals.
+// The same transaction fences that binding and its remembered selection.
+func (app application) independentTurnover(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation,
+	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string,
+) (output.Report, bool) {
+	state := current.PriorBinding.Session
+	if state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionEnded) ||
+		!matchesIndependentSession(current, runtime, driver, mode) {
+		return nil, false
+	}
+	return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
+		core.LaunchTransitionStarted), true
+}
+
+// admitIndependentStart commits the admission of a proved start on an
+// ownerless binding with the event's own transition, remembers the session
+// in the same transaction and answers the start context.
+func (app application) admitIndependentStart(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation,
+	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string, transition core.LaunchTransition,
+) output.Report {
+	binding := *current.PriorBinding
+	next, ok := binding.Session.Admit(runtime, &session, transition)
+	if !ok {
+		return app.hookFailed(string(driver), nil, false)
+	}
+	var committed bool
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		committed, err = tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+			Expected: binding, Fence: current.Fence, Next: next, Driver: driver, Mode: mode,
+			ProviderSession: session, Model: model, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
+	if err != nil || !committed {
+		return app.hookFailed(string(driver), nil, false)
+	}
+	text, available := hookStartContextTextWithSession(ctx, root, binding, session, probe, false, &next)
+	app.refreshHookPaneBadge(ctx, root, binding)
+	noteHookWorkspace(ctx, binding.Server)
+	if !available {
+		return hookReport{}
+	}
+	return hookReport{context: encodeHookContext(text)}
+}
+
+// independentResumedFirstKey is native's proposal for a start on a binding
+// with no key (ClaudeObservation::propose, drivers/claude.rs:60-139; the
+// Codex proposal, drivers/codex.rs:200-242): with nothing to compare it
+// against, the start is admitted with the event's own transition, so a
+// hand-started provider that was resumed is running and resumed, and
+// commit_session remembers it (provider_hook_command.rs:2360-2430). Any
+// binding that already has a key sets declined and is left to its own path.
+func (app application) independentResumedFirstKey(ctx context.Context, root home.Root, driver core.DriverName,
+	mode core.ResumeRuntimeMode, session string, model *string, declined *bool,
+) independentHookUse {
+	return func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		if !unadmittedHookKey(current) {
+			*declined = true
+			return hookReport{}
+		}
+		// Native refused_start runs on the stored state before the admission
+		// (provider_hook_command.rs:1783-1806, :2089-2102): another recorded
+		// driver, or the pane's own process, is refused and the reason is
+		// recorded under the same fence. No key means no previous process.
+		if reason, refused := callerStartRefusal(ctx, current, driver, runtime, livenessUnknown); refused {
+			binding := *current.PriorBinding
+			_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+				_, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+					Expected: binding, Fence: current.Fence, Driver: driver, ProviderSession: session,
+					Refusal: &reason, ObservedAtMs: hookNowMs(),
+				})
+				return err
+			})
+			return app.hookFailed(string(driver), nil, false)
+		}
+		return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
+			core.LaunchTransitionResumed)
+	}
+}
+
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
 	lifecycle claude.Lifecycle, model *string,
 ) (output.Report, bool) {
@@ -507,6 +612,16 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && state.PlainProgram != nil &&
 			state.Runtime != nil && *state.Runtime == runtime {
 			return app.replacePlainWithClaude(ctx, root, store, current, probe, runtime, lifecycle, model, body)
+		}
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted {
+			if report, handled := app.independentTurnover(ctx, root, store, current, probe, runtime,
+				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model); handled {
+				return report
+			}
+		}
+		if !lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionEnded &&
+			staleIndependentSessionEnd(current, runtime, core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session) {
+			return app.hookFailed("claude", body, false)
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != lifecycle.Session {

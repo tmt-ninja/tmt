@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -261,13 +262,114 @@ func TestPreparedProviderCaptureQueuesOnceAndDrainsByIdentity(t *testing.T) {
 // committed. Refused stages still check their exact prior state.
 func waitPrivateHookCaptures(t *testing.T, ctx context.Context, root home.Root) {
 	t.Helper()
-	queue, err := storage.OpenHookQueue(ctx, root, 100*time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer queue.Close()
-	waitForPrivateFake(t, ctx, func() (bool, error) {
+	waitForPrivateHookCaptureState(t, ctx, root, nil)
+}
+
+func waitForPrivateHookCaptureState(t *testing.T, ctx context.Context, root home.Root, afterQueue func(context.Context) (string, error)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var queue *storage.HookQueue
+	defer func() {
+		if queue != nil {
+			_ = queue.Close()
+		}
+	}()
+	err := pollPrivateHookReadiness(ctx, func() (string, error) {
+		if queue == nil {
+			var err error
+			queue, err = storage.OpenHookQueue(ctx, root, 100*time.Millisecond)
+			if err != nil {
+				return "queue open", err
+			}
+		}
 		entry, err := queue.NextUncommitted(ctx, nil)
-		return entry == nil, err
+		if err != nil {
+			return "queue read", err
+		}
+		if entry != nil {
+			return "uncommitted event remains", nil
+		}
+		if afterQueue != nil {
+			return afterQueue(ctx)
+		}
+		return "", nil
 	})
+	if err != nil {
+		t.Fatalf("fixture Stop readiness wait: %v", err)
+	}
+}
+
+func pollPrivateHookReadiness(ctx context.Context, probe func() (string, error)) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	waiting := "first read"
+	var busy error
+	for ctx.Err() == nil {
+		stage, err := probe()
+		if stage == "" && err == nil {
+			return nil
+		}
+		if err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			break
+		}
+		// Only SQLite BUSY is transient here, including its extended codes.
+		const sqliteBusy = 5
+		var coded interface{ Code() int }
+		if err != nil && (!errors.As(err, &coded) || coded.Code()&0xff != sqliteBusy) {
+			return fmt.Errorf("%s: %w", stage, err)
+		}
+		waiting, busy = stage, err
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
+	}
+	if busy != nil {
+		return fmt.Errorf("%s still returned SQLITE_BUSY at deadline: %w (last read: %v)", waiting, ctx.Err(), busy)
+	}
+	return fmt.Errorf("%s: %w", waiting, ctx.Err())
+}
+
+type privateHookSQLiteError int
+
+func (e privateHookSQLiteError) Code() int     { return int(e) }
+func (e privateHookSQLiteError) Error() string { return fmt.Sprintf("fixture SQLite code %d", e) }
+
+func TestPrivateHookReadinessRetriesOnlyBusy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var calls int
+	err := pollPrivateHookReadiness(ctx, func() (string, error) {
+		calls++
+		switch calls {
+		case 1:
+			return "queue open", privateHookSQLiteError(5)
+		case 2:
+			return "queue read", privateHookSQLiteError(5 | 2<<8)
+		default:
+			return "", nil
+		}
+	})
+	if err != nil || calls != 3 {
+		t.Fatalf("transient BUSY: calls=%d, err=%v", calls, err)
+	}
+	err = pollPrivateHookReadiness(ctx, func() (string, error) {
+		return "queue read", privateHookSQLiteError(6)
+	})
+	if !errors.Is(err, privateHookSQLiteError(6)) {
+		t.Fatalf("non-BUSY: %v", err)
+	}
+
+	expiring, expire := context.WithCancel(t.Context())
+	defer expire()
+	calls = 0
+	err = pollPrivateHookReadiness(expiring, func() (string, error) {
+		calls++
+		expire()
+		return "queue open", privateHookSQLiteError(5)
+	})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "queue open still returned SQLITE_BUSY") || calls != 1 {
+		t.Fatalf("persistent BUSY: calls=%d, err=%v", calls, err)
+	}
 }

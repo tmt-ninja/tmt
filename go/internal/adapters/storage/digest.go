@@ -82,9 +82,27 @@ func readDigestChecklist(r records, where string, args ...any) (*digestChecklist
 	return optional(&c, err)
 }
 
+// activeDigest is native storage/requests/digest.rs active (:317-323). Its
+// failure is the one a user reads (talk's flush warning prints it), so it
+// carries native's text, classify's "<operation> failed" (storage/errors.rs
+// :130-142), and keeps the driver's error as its cause.
 func activeDigest(r records, id core.IdentityID) (*digestChecklistRow, error) {
-	return readDigestChecklist(r, "identity_id=? AND state='claimed'", id)
+	checklist, err := readDigestChecklist(r, "identity_id=? AND state='claimed'", id)
+	if err != nil {
+		return nil, &readFailure{operation: "Read active digest checklist", cause: err}
+	}
+	return checklist, nil
 }
+
+// readFailure names the read that failed as native names it; the cause
+// stays reachable through errors.Is and errors.As.
+type readFailure struct {
+	operation string
+	cause     error
+}
+
+func (e *readFailure) Error() string { return e.operation + " failed" }
+func (e *readFailure) Unwrap() error { return e.cause }
 
 func exactDigest(r records, id core.IdentityID, checklist core.DigestChecklistID) (*digestChecklistRow, error) {
 	c, err := readDigestChecklist(r, "id=?", checklist)

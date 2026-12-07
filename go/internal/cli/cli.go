@@ -160,6 +160,41 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	return 0
 }
 
+// presentPostamble is native main.rs:206-214 for a command that returned
+// before execute resolved its root: the Herdr driver hint whatever the
+// status, else one drift warning after a success. The root is only read
+// from the environment here (native skill_reminder.rs present_driver_hint
+// :175-177 shows nothing when its paths cannot be discovered); no store is
+// opened, no host is asked and no root is moved. Recording a shown hint is
+// the one write, as in native (hint_cadence.rs due_today).
+func (app application) presentPostamble(inv invocation, status int, stderr io.Writer) {
+	hinted, drift := driverHintEligible(inv), driftEligible(inv)
+	if !hinted && !drift {
+		return
+	}
+	userHome, err := invoke.UserHomeDir()
+	if err != nil {
+		return
+	}
+	// Native discovers its paths, admitting or refusing the root, before
+	// it records a hint (skill_reminder.rs :175-180, config/paths.rs
+	// :127-145). This postamble moves no state, so a root that still waits
+	// for its managed move gets neither line.
+	if rootCutoverPending(userHome) {
+		return
+	}
+	root, err := home.Resolve(invoke.LookupEnv, userHome)
+	if err != nil {
+		return
+	}
+	if hinted && presentDriverHint(root, stderr) {
+		return
+	}
+	if drift && status == 0 {
+		app.presentSkillDrift(root, userHome, stderr)
+	}
+}
+
 // API help is rendered from embedded pages and cannot open request storage.
 func adapterHelpOnly(args []string) bool {
 	return slices.Equal(args, []string{"help", "api"}) ||
@@ -201,13 +236,22 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 
 	if len(invocation.path) == 2 && invocation.path[0] == "extension" {
+		// These three run before the root is resolved; native's are
+		// ExtensionInstall, which reaches the ordinary postamble.
+		code, early := 0, true
 		switch invocation.path[1] {
 		case "install":
-			return app.runExtensionInstall(ctx, invocation, stdout, stderr)
+			code = app.runExtensionInstall(ctx, invocation, stdout, stderr)
 		case "upgrade":
-			return app.runExtensionUpgrade(ctx, invocation, stdout, stderr)
+			code = app.runExtensionUpgrade(ctx, invocation, stdout, stderr)
 		case "rm":
-			return app.runExtensionRemove(ctx, invocation, stdout, stderr)
+			code = app.runExtensionRemove(ctx, invocation, stdout, stderr)
+		default:
+			early = false
+		}
+		if early {
+			app.presentPostamble(invocation, code, stderr)
+			return code
 		}
 	}
 

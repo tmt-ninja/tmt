@@ -1,6 +1,10 @@
 package storage
 
 import (
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
+
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -41,18 +45,41 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	if err != nil || current == nil || current.Fence != event.Fence || !matchBinding(current.PriorBinding, &expected, false) {
 		return false, err
 	}
-	// The driver's state follows only its own remembered session; a new
-	// session starts from none (native remember then driver_state).
+	transition := core.LaunchTransition(*next.LastTransition)
+	selected := current.Selected
+	keepsProcess := state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil &&
+		*state.Runtime == *next.Runtime && state.ProviderSessionID != nil
+	matchesOld := keepsProcess && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver &&
+		selected != nil && selected.Driver == event.Driver && selected.Mode == event.Mode &&
+		selected.ProviderSession == *state.ProviderSessionID
+	// A compacted start changes only the transition on an exact live key.
+	if transition == core.LaunchTransitionCompacted &&
+		(expected.Server.Host != "tmux" || event.Driver != core.DriverClaude && event.Driver != core.DriverCodex ||
+			state.RuntimeState != "running" || !matchesOld || selected.ProviderSession != event.ProviderSession) {
+		return false, nil
+	}
+
 	var previous *core.ResumeDriverState
-	if selected := current.Selected; selected != nil && selected.Driver == event.Driver &&
-		selected.ProviderSession == event.ProviderSession {
+	if selected != nil && selected.Driver == event.Driver && selected.ProviderSession == event.ProviderSession {
 		previous = selected.State
+	} else if transition == core.LaunchTransitionStarted && matchesOld && state.RuntimeState == "unknown" &&
+		state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded) {
+		// Native SessionPreferences::remember keeps the prior same-harness state
+		// across a session change. after_start keeps its valid model only.
+		// The exact old key, mode and transition are the caller's turnover
+		// fence; native's state-retention rule itself only compares harness.
+		if readDriverState(selected.State) != nil {
+			previous = selected.State
+		}
 	}
 	var encoded *string
 	var version *uint16
-	if next.LaunchOwner == nil {
+	switch {
+	case transition == core.LaunchTransitionCompacted:
+		encoded, version, err = independentCompactionDocument(previous, event)
+	case next.LaunchOwner == nil:
 		encoded, version, err = independentStartDocument(previous, event.Model, event.ObservedAtMs)
-	} else {
+	default:
 		// commit_session takes event.launch_state when the admitted key keeps
 		// its owner (provider_hook_command.rs:2420-2424), not fresh here:
 		// driver_state.rs:386-418 keeps same-process activity or suppresses
@@ -96,6 +123,71 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	}
 	err = r.rememberDriverSession(expected.IdentityID, event.Driver, string(event.Mode), event.ProviderSession, encoded, version)
 	return err == nil, err
+}
+
+// independentCompactionDocument is native driver_state::after_compaction
+// without after_launch_start: preserve the validated activity and consumption
+// of this conversation, but do not start idle or carry old usage or observed model.
+func independentCompactionDocument(previous *core.ResumeDriverState, event ports.IndependentSessionCommit) (*string, *uint16, error) {
+	decoded := readDriverState(previous)
+	var prior map[string]json.RawMessage
+	if decoded != nil {
+		prior, _, _ = loadActivityDocument(&previous.JSON, &previous.Version)
+	}
+	document, err := startedDocument(prior, ports.LaunchActivityObservation{Model: event.Model, ObservedAtMs: event.ObservedAtMs})
+	if err != nil {
+		return nil, nil, err
+	}
+	if decoded != nil {
+		if decoded.activity != nil {
+			activity, err := json.Marshal(decoded.activity)
+			if err != nil {
+				return nil, nil, err
+			}
+			document["activity"] = activity
+		}
+		if decoded.consumption != nil {
+			document["consumption"] = json.RawMessage(decoded.consumption)
+		}
+	}
+
+	for _, optional := range []struct {
+		field   string
+		version uint16
+	}{{"observed", 5}, {"consumption", 4}} {
+		if document[optional.field] != nil {
+			encoded, err := encodeIndependentCompaction(document)
+			if optional.field == "consumption" && errors.Is(err, errOversizedDriverState) {
+				encoded, err = fitDriverConsumption(document, encodeIndependentCompaction)
+			}
+			if !errors.Is(err, errOversizedDriverState) {
+				return &encoded, &optional.version, err
+			}
+			delete(document, optional.field)
+		}
+	}
+	if len(document) == 0 {
+		return nil, nil, nil
+	}
+	version := uint16(1)
+	if document["activity"] != nil {
+		version = 3
+	}
+	encoded, err := encodeIndependentCompaction(document)
+	return &encoded, &version, err
+}
+
+func encodeIndependentCompaction(document map[string]json.RawMessage) (string, error) {
+	data, err := jsonv2.Marshal(struct {
+		Model       json.RawMessage `json:"model,omitempty"`
+		Activity    json.RawMessage `json:"activity,omitempty"`
+		Observed    json.RawMessage `json:"observed,omitempty"`
+		Consumption json.RawMessage `json:"consumption,omitempty"`
+	}{document["model"], document["activity"], document["observed"], document["consumption"]})
+	if len(data) > 4096 {
+		return "", errOversizedDriverState
+	}
+	return string(data), err
 }
 
 // independentSessionMode is each driver's native lifecycle.mode for an

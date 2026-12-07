@@ -91,6 +91,7 @@ func canonicalHookID(value string) bool {
 
 // openExistingHookStore keeps native's writer reserve and never creates or
 // migrates storage. Capture preparation itself uses its separate zero-wait read.
+// Callers must supply a deadline so the store wait leaves the writer reserve; without one, no store is opened.
 func openExistingHookStore(ctx context.Context, root home.Root) (*storage.Storage, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok || ctx.Err() != nil {
@@ -283,6 +284,27 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return app.runIndependentClaudePrompt(ctx, root, body, promptSession)
 	}
 	if !ok && decoded && !inv.has("activity-only") {
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionCompacted && claude.IsStartupHook(body) {
+			var reported struct {
+				Model *string `json:"model"`
+			}
+			if json.Unmarshal(body, &reported) == nil {
+				if report, handled := app.runIndependentCompaction(ctx, root, core.DriverClaude,
+					core.ResumeRuntimeDefault, lifecycle.Session, reported.Model); handled {
+					return report
+				}
+			}
+		}
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionResumed {
+			var declined bool
+			report, handled := app.withIndependentHostHook(ctx, root, "claude", nil,
+				func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) },
+				app.independentResumedFirstKey(ctx, root, core.DriverClaude, core.ResumeRuntimeDefault,
+					lifecycle.Session, claude.StartupModel(body), &declined), app.hookFailed("claude", body, false))
+			if handled && !declined {
+				return report
+			}
+		}
 		session, model := claude.IndependentStartup(body)
 		if session != "" || lifecycle.Transition == core.LaunchTransitionEnded {
 			if report, handled := app.runIndependentClaudeLifecycle(ctx, root, body, lifecycle, model); handled {
@@ -410,6 +432,59 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{context: context}
 	}
 	return hookReport{}
+}
+
+// runIndependentCompaction reuses the ordinary caller proof, then keeps the
+// exact running key through the writer and both context reads. The provider
+// event, not a prior transition in storage, requests the notes reminder.
+func (app application) runIndependentCompaction(ctx context.Context, root home.Root, driver core.DriverName,
+	mode core.ResumeRuntimeMode, session string, model *string,
+) (output.Report, bool) {
+	var otherHost bool
+	use := func(store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe,
+		runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		binding := *current.PriorBinding
+		if binding.Server.Host != "tmux" {
+			otherHost = true
+			return hookReport{}
+		}
+		state := binding.Session
+		if state.RuntimeState != "running" || !matchesIndependentSession(current, runtime, driver, mode) ||
+			*state.ProviderSessionID != session {
+			return hookReport{}
+		}
+		next, ok := state.Transition(runtime, &session, core.LaunchTransitionCompacted, nil)
+		if !ok {
+			return app.hookFailed(string(driver), nil, false)
+		}
+		next.StartRefusal = nil
+		var committed bool
+		err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+			var err error
+			committed, err = tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+				Expected: binding, Fence: current.Fence, Next: next, Driver: driver, Mode: mode,
+				ProviderSession: session, Model: model, ObservedAtMs: hookNowMs(),
+			})
+			return err
+		})
+		if err != nil || !committed {
+			return app.hookFailed(string(driver), nil, false)
+		}
+		text, available := hookStartContextTextWithSession(ctx, root, binding, session, probe, true, &next)
+		if !available {
+			return app.hookFailed(string(driver), nil, false)
+		}
+		app.refreshHookPaneBadge(ctx, root, binding)
+		noteHookWorkspace(ctx, binding.Server)
+		return hookReport{context: encodeHookContext(text)}
+	}
+	observe := app.withIndependentClaude
+	if driver == core.DriverCodex {
+		observe = app.withIndependentCodex
+	}
+	report, handled := observe(ctx, root, nil, use)
+	return report, handled && !otherHost
 }
 
 // Match the native hook supervisor's publication reserve. A cosmetic refresh
