@@ -202,12 +202,27 @@ func (d *snapshotDecoder) command(value jsontext.Value) SnapshotCommand {
 	return SnapshotCommand{Argv: argv, Owner: d.process(obj["owner"])}
 }
 
+// editableDocument is native json_document::parse in front of a typed decode
+// (workspace/wire.rs:99, :137, :243, generations.rs:62, capture.rs:67): a
+// number means what JavaScript makes of it, so a whole value written 1.0 or
+// 1e3 reads as that integer and a value outside binary64 reads as null.
+func editableDocument(data []byte, invalid error) ([]byte, error) {
+	normalized, err := core.NormalizeJSONDocument(data)
+	if err != nil {
+		return nil, invalid
+	}
+	return normalized, nil
+}
+
 func decodeSnapshotCommandMarker(value string) *SnapshotCommand {
 	if value == "" || len(value) > 48*1024 || strings.ContainsAny(value, "\r\n") {
 		return nil
 	}
 	body, err := base64.RawURLEncoding.Strict().DecodeString(value)
 	if err != nil {
+		return nil
+	}
+	if body, err = editableDocument(body, errSnapshot); err != nil {
 		return nil
 	}
 	var d snapshotDecoder
@@ -223,6 +238,10 @@ func decodeSnapshotCommandMarker(value string) *SnapshotCommand {
 func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if len(data) > maxDocumentBytes {
 		return Snapshot{}, errSnapshot
+	}
+	data, err := editableDocument(data, errSnapshot)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	var d snapshotDecoder
 	doc := d.object(data)

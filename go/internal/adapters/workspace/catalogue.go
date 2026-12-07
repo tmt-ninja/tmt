@@ -180,7 +180,14 @@ func decodeCatalogue(data []byte) (*Catalogue, error) {
 			Shrink       *bool   `json:"shrink"`
 		} `json:"entries"`
 	}
-	if len(data) > maxDocumentBytes || json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)) != nil ||
+	if len(data) > maxDocumentBytes {
+		return nil, errCatalogue
+	}
+	data, err := editableDocument(data, errCatalogue)
+	if err != nil {
+		return nil, err
+	}
+	if json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)) != nil ||
 		wire.Version != 1 || len(wire.Entries) == 0 || len(wire.Entries) > maxReadEntries {
 		return nil, errCatalogue
 	}
